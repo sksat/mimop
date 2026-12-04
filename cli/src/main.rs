@@ -1,9 +1,11 @@
 mod assert_cmd;
 mod check;
 mod output;
+mod rtt_reader;
 mod run;
 #[cfg(feature = "scenario")]
 mod scenario_cmd;
+mod semihost_cmd;
 
 use std::process;
 
@@ -26,6 +28,8 @@ enum Commands {
     Run(run::RunArgs),
     /// Run firmware and check expected values
     Check(check::CheckArgs),
+    /// Run an ELF as a Cargo runner using Arm semihosting
+    TestRunner(semihost_cmd::TestRunnerArgs),
     #[cfg(feature = "scenario")]
     /// Print TypeScript declarations for supported boards
     ScenarioTypes,
@@ -37,6 +41,7 @@ fn main() {
     let exit_code = match cli.command {
         Commands::Run(args) => run::cmd_run(&args),
         Commands::Check(args) => check::cmd_check(&args),
+        Commands::TestRunner(args) => semihost_cmd::cmd_test_runner(&args),
         #[cfg(feature = "scenario")]
         Commands::ScenarioTypes => {
             print!("{}", scenario_cmd::types());

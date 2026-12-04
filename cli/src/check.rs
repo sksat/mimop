@@ -43,7 +43,7 @@ pub struct CheckArgs {
     #[arg(long)]
     pub expect_halt: bool,
 
-    /// Expect the system NOT to halt (default if no halt expectation given).
+    /// Expect no halt; with --semihosting, an exit is a clean stop and nonzero firmware status fails the check.
     #[arg(long)]
     pub expect_no_halt: bool,
 }
@@ -57,29 +57,16 @@ struct Failure {
 /// `essiun check`. Returns the process exit code: 0 when every check
 /// passes, 1 when a check fails, 2 for invalid input or a failed run.
 pub fn cmd_check(args: &CheckArgs) -> i32 {
-    // Firmware and board always come from the CLI flags; fixtures only
-    // contribute their assertion lists.
-    let fixture_assertions = match load_fixture_assertions(&args.fixtures) {
-        Ok(list) => list,
+    if args.run_args.semihosting {
+        return cmd_check_semihosting(args);
+    }
+    let parsed_assertions = match parse_assertions(args) {
+        Ok(v) => v,
         Err(e) => {
-            eprintln!("error: {}", e);
+            eprintln!("error: {e}");
             return 2;
         }
     };
-
-    // Parse all --assert expressions up-front so we fail fast on bad
-    // syntax (rather than running firmware first and then failing).
-    let mut parsed_assertions: Vec<ParsedAssertion> = Vec::new();
-    for expr in &args.assertions {
-        match parse_assertion(expr, None) {
-            Ok(a) => parsed_assertions.push(a),
-            Err(e) => {
-                eprintln!("error: {}", e);
-                return 2;
-            }
-        }
-    }
-    parsed_assertions.extend(fixture_assertions);
 
     let (board, result, scenario) = match run::execute(&args.run_args) {
         Ok(r) => r,
@@ -89,28 +76,8 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     };
 
-    let mut failures: Vec<Failure> = Vec::new();
-
-    if let Some(expected) = &args.expect_uart {
-        let actual = String::from_utf8_lossy(&result.uart0_tx);
-        if actual != *expected {
-            failures.push(Failure {
-                check: "expect-uart".to_string(),
-                expected: format!("{:?}", expected),
-                actual: format!("{:?}", actual),
-            });
-        }
-    }
-    if let Some(expected) = &args.expect_uart_contains {
-        let actual = String::from_utf8_lossy(&result.uart0_tx);
-        if !actual.contains(expected.as_str()) {
-            failures.push(Failure {
-                check: "expect-uart-contains".to_string(),
-                expected: format!("contains {:?}", expected),
-                actual: format!("{:?}", actual),
-            });
-        }
-    }
+    let (mut failures, assertion_failures) =
+        evaluate_checks(args, &parsed_assertions, board.as_ref(), &result.uart0_tx);
 
     // Halt expectations: default to failing on unexpected halt.
     if args.expect_halt && !result.halted {
@@ -140,21 +107,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         });
     }
 
-    let ctx = CliAssertContext::new(board.as_ref());
-    for assertion in &parsed_assertions {
-        if let Err(reason) = evaluate_assertion(assertion, &ctx) {
-            let label = assertion
-                .name
-                .as_ref()
-                .map(|n| format!("assert '{}'", n))
-                .unwrap_or_else(|| format!("assert '{}'", assertion.source));
-            failures.push(Failure {
-                check: label,
-                expected: assertion.source.clone(),
-                actual: reason,
-            });
-        }
-    }
+    failures.extend(assertion_failures);
 
     if failures.is_empty() && run::scenario_passed(&scenario) {
         if args.run_args.verbose {
@@ -175,6 +128,104 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
         1
     }
+}
+
+fn cmd_check_semihosting(args: &CheckArgs) -> i32 {
+    let assertions = match parse_assertions(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    let outcome = match crate::semihost_cmd::execute_run(&args.run_args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    let (mut failures, assertion_failures) =
+        evaluate_checks(args, &assertions, outcome.board.as_ref(), &outcome.uart);
+    failures.extend(assertion_failures);
+    let passed = if args.expect_halt {
+        outcome.halted && !outcome.exited && outcome.status == 101
+    } else {
+        outcome.exited && !outcome.halted && outcome.status == 0
+    };
+    let failed = !passed || !failures.is_empty();
+    for f in &failures {
+        eprintln!(
+            "  [{}] expected: {}, actual: {}",
+            f.check, f.expected, f.actual
+        );
+    }
+    if failed {
+        eprintln!(
+            "FAILED: check --semihosting (firmware status {})",
+            outcome.status
+        );
+        1
+    } else {
+        0
+    }
+}
+
+fn parse_assertions(args: &CheckArgs) -> Result<Vec<ParsedAssertion>, String> {
+    // Parse before running firmware, including fixture expressions.
+    let fixture_assertions = load_fixture_assertions(&args.fixtures)?;
+    let mut assertions = args
+        .assertions
+        .iter()
+        .map(|expr| parse_assertion(expr, None))
+        .collect::<Result<Vec<_>, _>>()?;
+    assertions.extend(fixture_assertions);
+    Ok(assertions)
+}
+
+fn evaluate_checks(
+    args: &CheckArgs,
+    assertions: &[ParsedAssertion],
+    board: &dyn run::CliBoard,
+    uart: &[u8],
+) -> (Vec<Failure>, Vec<Failure>) {
+    let mut failures = Vec::new();
+    let actual = String::from_utf8_lossy(uart);
+    if let Some(expected) = &args.expect_uart
+        && actual != *expected
+    {
+        failures.push(Failure {
+            check: "expect-uart".to_string(),
+            expected: format!("{:?}", expected),
+            actual: format!("{:?}", actual),
+        });
+    }
+    if let Some(expected) = &args.expect_uart_contains
+        && !actual.contains(expected.as_str())
+    {
+        failures.push(Failure {
+            check: "expect-uart-contains".to_string(),
+            expected: format!("contains {:?}", expected),
+            actual: format!("{:?}", actual),
+        });
+    }
+    let ctx = CliAssertContext::new(board);
+    let mut assertion_failures = Vec::new();
+    for assertion in assertions {
+        if let Err(reason) = evaluate_assertion(assertion, &ctx) {
+            let label = assertion
+                .name
+                .as_ref()
+                .map(|n| format!("assert '{}'", n))
+                .unwrap_or_else(|| format!("assert '{}'", assertion.source));
+            assertion_failures.push(Failure {
+                check: label,
+                expected: assertion.source.clone(),
+                actual: reason,
+            });
+        }
+    }
+    (failures, assertion_failures)
 }
 
 fn load_fixture_assertions(paths: &[PathBuf]) -> Result<Vec<ParsedAssertion>, String> {

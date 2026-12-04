@@ -1,0 +1,238 @@
+use std::{path::PathBuf, process::Command};
+
+fn target_installed() -> bool {
+    let output = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+        .join("lib/rustlib/thumbv6m-none-eabi")
+        .exists()
+}
+
+fn example_target(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
+fn output(out: &std::process::Output) -> String {
+    format!(
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn example(name: &str, board: &str, args: &[&str]) -> std::process::Output {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../examples")
+        .join(name);
+    Command::new("cargo")
+        .current_dir(dir)
+        .arg("test")
+        .args(args)
+        .env("CARGO_TARGET_DIR", example_target(name))
+        .env(
+            "CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER",
+            format!(
+                "{} test-runner --board {board}",
+                env!("CARGO_BIN_EXE_essiun")
+            ),
+        )
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn semihosting_hello_cargo_runner() {
+    if !target_installed() {
+        eprintln!("skipped: thumbv6m-none-eabi target unavailable");
+        return;
+    }
+    for board in ["pico", "pico2"] {
+        let out = example("semihosting-hello", board, &["--test", "hello"]);
+        assert!(out.status.success(), "{}", output(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("Hello from semihosting!"),
+            "{}",
+            output(&out)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Hello on stderr!"),
+            "{}",
+            output(&out)
+        );
+    }
+    let out = example(
+        "semihosting-hello",
+        "pico",
+        &["--test", "hello", "--", "foo", "--bar"],
+    );
+    assert!(out.status.success(), "{}", output(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|line| line.starts_with("cmdline: hello-")
+                && line.trim_end_matches('\0').ends_with(" foo --bar")),
+        "{}",
+        output(&out)
+    );
+    let out = example("semihosting-hello", "pico", &["--test", "fail"]);
+    assert!(!out.status.success(), "{}", output(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("exit status: 1"),
+        "{}",
+        output(&out)
+    );
+
+    let deps = example_target("semihosting-hello").join("thumbv6m-none-eabi/debug/deps");
+    let find_elf = |prefix: &str| {
+        std::fs::read_dir(&deps)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(prefix)
+                    && path.extension().is_none()
+            })
+            .unwrap()
+    };
+    let elf = find_elf("hello-");
+    let fail_elf = find_elf("fail-");
+    let bin = env!("CARGO_BIN_EXE_essiun");
+    let timeout = Command::new(bin)
+        .args(["test-runner", "--timeout", "0"])
+        .arg(&elf)
+        .output()
+        .unwrap();
+    assert_eq!(timeout.status.code(), Some(124), "{}", output(&timeout));
+    let run = Command::new(bin)
+        .arg("run")
+        .arg(&elf)
+        .arg("--semihosting")
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(0), "{}", output(&run));
+    let fault_policy = Command::new(bin)
+        .arg("run")
+        .arg(&elf)
+        .args([
+            "--semihosting",
+            "--board",
+            "pico2",
+            "--fault-policy",
+            "halt",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        fault_policy.status.code(),
+        Some(0),
+        "{}",
+        output(&fault_policy)
+    );
+    let unsupported_policy = Command::new(bin)
+        .arg("run")
+        .arg(&elf)
+        .args(["--semihosting", "--fault-policy", "halt"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        unsupported_policy.status.code(),
+        Some(2),
+        "{}",
+        output(&unsupported_policy)
+    );
+    assert!(
+        String::from_utf8_lossy(&unsupported_policy.stderr).contains("--fault-policy"),
+        "{}",
+        output(&unsupported_policy)
+    );
+    let check = Command::new(bin)
+        .arg("check")
+        .arg(&elf)
+        .args(["--semihosting", "--expect-no-halt"])
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(0), "{}", output(&check));
+    let expect_halt = Command::new(bin)
+        .arg("check")
+        .arg(&elf)
+        .args(["--semihosting", "--expect-halt"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        expect_halt.status.code(),
+        Some(1),
+        "{}",
+        output(&expect_halt)
+    );
+    let fail_run = Command::new(bin)
+        .arg("run")
+        .arg(&fail_elf)
+        .arg("--semihosting")
+        .output()
+        .unwrap();
+    assert_eq!(fail_run.status.code(), Some(1), "{}", output(&fail_run));
+}
+
+#[test]
+fn defmt_test_cargo_runner() {
+    if !target_installed() {
+        eprintln!("skipped: thumbv6m-none-eabi target unavailable");
+        return;
+    }
+    let out = example("defmt-test-hello", "pico", &["--test", "integration"]);
+    assert!(out.status.success(), "{}", output(&out));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("all tests passed!"), "{}", output(&out));
+    let out = example(
+        "defmt-test-hello",
+        "pico",
+        &["--test", "integration", "--features", "fail"],
+    );
+    assert!(!out.status.success(), "{}", output(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("intentional failure"),
+        "{}",
+        output(&out)
+    );
+}
+
+#[test]
+fn direct_cli_errors() {
+    let bin = env!("CARGO_BIN_EXE_essiun");
+    let unsupported = Command::new(bin)
+        .args(["test-runner", "--board", "arduino-uno", "missing.elf"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        unsupported.status.code(),
+        Some(2),
+        "{}",
+        output(&unsupported)
+    );
+    assert!(
+        String::from_utf8_lossy(&unsupported.stderr).contains("semihosting is not supported"),
+        "{}",
+        output(&unsupported)
+    );
+    let conflict = Command::new(bin)
+        .args(["run", "missing.elf", "--semihosting", "--gdb", "1234"])
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(2), "{}", output(&conflict));
+    let ignored = Command::new(bin)
+        .args(["run", "missing.elf", "--semihosting", "--press-button", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(ignored.status.code(), Some(2), "{}", output(&ignored));
+    assert!(
+        String::from_utf8_lossy(&ignored.stderr).contains("--press-button"),
+        "{}",
+        output(&ignored)
+    );
+}

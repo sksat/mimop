@@ -1,0 +1,371 @@
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    rtt_reader::RttReader,
+    run::{Board, CliBoard, FaultPolicyArg, RunArgs},
+};
+use clap::Args;
+use essiun_core::{
+    semihosting::{Semihost, SemihostBoard, SemihostStop, run_semihosting_until},
+    time::Tick,
+};
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum RttMode {
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Args)]
+pub struct TestRunnerArgs {
+    /// Board to emulate (default: pico)
+    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    board: Board,
+    /// Virtual tick limit (default: 10 seconds at board sys_clk)
+    #[arg(long)]
+    timeout: Option<u64>,
+    /// RTT output mode (default: auto, when _SEGGER_RTT exists)
+    #[arg(long, value_enum, default_value_t = RttMode::Auto)]
+    rtt: RttMode,
+    /// Print load and stop details
+    #[arg(long)]
+    verbose: bool,
+    /// ELF firmware to run
+    elf: PathBuf,
+    /// Arguments passed through to SYS_GET_CMDLINE
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<String>,
+}
+
+pub(crate) struct Outcome {
+    pub board: Box<dyn CliBoard>,
+    pub status: i32,
+    pub exited: bool,
+    pub halted: bool,
+    pub uart: Vec<u8>,
+}
+
+fn quote_arg(arg: &str) -> String {
+    if arg.is_empty()
+        || arg
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+    {
+        format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        arg.to_owned()
+    }
+}
+
+fn cmdline(path: &Path, args: &[String]) -> String {
+    std::iter::once(
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned(),
+    )
+    .chain(args.iter().cloned())
+    .map(|a| quote_arg(&a))
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+fn drive<T: CliBoard + SemihostBoard + 'static>(
+    mut board: T,
+    data: &[u8],
+    cmdline: &str,
+    timeout: Option<u64>,
+    rtt: RttMode,
+    verbose: bool,
+    fault_policy: Option<FaultPolicyArg>,
+) -> Result<Outcome, String> {
+    let loaded = board.load_elf(data)?;
+    if let Some(policy) = fault_policy {
+        board
+            .set_fault_policy(policy.into())
+            .map_err(|e| format!("--fault-policy: {e}"))?;
+    }
+    if verbose {
+        eprintln!("ELF loaded: entry=0x{:08x}", loaded.entry_point);
+    }
+    let hz = board.sys_clk_hz();
+    let limit = Tick(timeout.unwrap_or(hz.saturating_mul(10)));
+    let mut host = Semihost::new(cmdline, hz, 0);
+    let range = board.rtt_capability().map(|cap| cap.scan_range);
+    let enabled = match rtt {
+        RttMode::Off => false,
+        RttMode::On => true,
+        RttMode::Auto => RttReader::find_rtt_symbol(data).is_some() && range.is_some(),
+    };
+    if enabled && range.is_none() {
+        return Err("RTT is not supported on this board".into());
+    }
+    let mut reader = if enabled {
+        let range = range.unwrap();
+        Some(RttReader::new(data, range.sram_base, range.sram_size))
+    } else {
+        None
+    };
+    // 1 ms bounds a continuously written 1 KiB RTT ring to practical log rates.
+    let interval = (hz / 1000).max(1);
+    let (status, exited, halted) = loop {
+        let next = Tick(board.current_tick().0.saturating_add(interval).min(limit.0));
+        let stop = run_semihosting_until(&mut board, &mut host, next);
+        let out = host.take_stdout();
+        if !out.is_empty() {
+            io::stdout().write_all(&out).map_err(|e| e.to_string())?;
+            io::stdout().flush().map_err(|e| e.to_string())?;
+        }
+        io::stderr()
+            .write_all(&host.take_stderr())
+            .map_err(|e| e.to_string())?;
+        for op in host.take_warnings() {
+            eprintln!("warning: unsupported semihosting operation 0x{op:x}");
+        }
+        if let Some(reader) = &mut reader
+            && let Some(cap) = board.rtt_capability()
+        {
+            reader.poll(cap.memory);
+        }
+        match stop {
+            SemihostStop::Call(_) => continue,
+            SemihostStop::Limit if next < limit => continue,
+            SemihostStop::Exit(exit) => {
+                let (code, diagnostic) = exit.status();
+                if let Some(text) = diagnostic {
+                    eprintln!("{text}");
+                }
+                break (code, true, false);
+            }
+            SemihostStop::Halted => {
+                eprintln!("HALTED: {}", board.halt_reason().unwrap_or("no progress"));
+                if let Some(lockup) = board.lockup_report() {
+                    eprintln!("{lockup}");
+                }
+                break (101, false, true);
+            }
+            SemihostStop::Limit => {
+                eprintln!("TIMEOUT: virtual tick limit {} reached", limit.0);
+                break (124, false, false);
+            }
+        }
+    };
+    let uart = board.drain_uart_tx(0);
+    io::stdout().write_all(&uart).map_err(|e| e.to_string())?;
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    Ok(Outcome {
+        board: Box::new(board),
+        status,
+        exited,
+        halted,
+        uart,
+    })
+}
+
+fn execute(
+    board: Board,
+    path: &Path,
+    args: &[String],
+    timeout: Option<u64>,
+    rtt: RttMode,
+    verbose: bool,
+    circuit: Option<&Path>,
+    fault_policy: Option<FaultPolicyArg>,
+) -> Result<Outcome, String> {
+    if matches!(board, Board::ArduinoUno) {
+        return Err("semihosting is not supported on this board".into());
+    }
+    let data =
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if !data.starts_with(b"\x7fELF") {
+        return Err("semihosting requires an ELF firmware file".into());
+    }
+    let line = cmdline(path, args);
+    macro_rules! board {
+        ($ty:ty) => {{
+            let mut board = <$ty>::new();
+            if let Some(path) = circuit {
+                let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let graph = serde_json::from_str(&json)
+                    .map_err(|e| format!("invalid circuit JSON: {e}"))?;
+                CliBoard::load_circuit(&mut board, &graph)?;
+            }
+            drive(board, &data, &line, timeout, rtt, verbose, fault_policy)
+        }};
+    }
+    match board {
+        Board::Pico => board!(essiun_rp_pico::PicoSystem),
+        Board::Pico2 => board!(essiun_rp_pico2::Pico2System),
+        Board::XiaoRp2040 => board!(essiun_xiao_rp2040::XiaoRp2040System),
+        Board::XiaoRp2350 => board!(essiun_xiao_rp2350::XiaoRp2350System),
+        Board::ArduinoUno => unreachable!(),
+    }
+}
+
+pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
+    match execute(
+        args.board,
+        &args.elf,
+        &args.args,
+        args.timeout,
+        args.rtt,
+        args.verbose,
+        None,
+        None,
+    ) {
+        Ok(out) => out.status,
+        Err(e) => {
+            eprintln!("error: {e}");
+            2
+        }
+    }
+}
+
+fn validate_run(args: &RunArgs) -> Result<(), String> {
+    let mut bad = Vec::new();
+    if args.gdb.is_some() {
+        bad.push("--gdb");
+    }
+    if args.bmp.is_some() {
+        bad.push("--bmp");
+    }
+    if args.steps.is_some() {
+        bad.push("--steps");
+    }
+    if args.trace {
+        bad.push("--trace");
+    }
+    if args.trace_regs {
+        bad.push("--trace-regs");
+    }
+    if args.vcd.is_some() {
+        bad.push("--vcd");
+    }
+    if args.vcd_signals.is_some() {
+        bad.push("--vcd-signals");
+    }
+    if !args.input.is_empty() {
+        bad.push("--input");
+    }
+    if !args.stimulus.is_empty() {
+        bad.push("--stimulus");
+    }
+    if !args.stimulus_map.is_empty() {
+        bad.push("--stimulus-map");
+    }
+    if args.record_input.is_some() {
+        bad.push("--record-input");
+    }
+    if !args.press_button.is_empty() {
+        bad.push("--press-button");
+    }
+    if args.gpio_in.is_some() {
+        bad.push("--gpio-in");
+    }
+    if args.load_addr.is_some() {
+        bad.push("--load-addr");
+    }
+    if args.entry_point.is_some() {
+        bad.push("--entry-point");
+    }
+    if args.initial_sp.is_some() {
+        bad.push("--initial-sp");
+    }
+    if args.profile {
+        bad.push("--profile");
+    }
+    #[cfg(feature = "scenario")]
+    {
+        if args.scenario.is_some() {
+            bad.push("--scenario");
+        }
+        if args.scenario_report.is_some() {
+            bad.push("--scenario-report");
+        }
+        if args.seed != 0 {
+            bad.push("--seed");
+        }
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "--semihosting cannot be combined with {}",
+            bad.join(", ")
+        ))
+    }
+}
+
+pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
+    validate_run(args)?;
+    execute(
+        args.board,
+        &args.firmware,
+        &[],
+        args.timeout,
+        if args.rtt { RttMode::On } else { RttMode::Off },
+        args.verbose,
+        args.circuit.as_deref(),
+        args.fault_policy,
+    )
+}
+
+pub fn cmd_run(args: &RunArgs) -> i32 {
+    match execute_run(args) {
+        Ok(out) => out.status,
+        Err(e) => {
+            eprintln!("error: {e}");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cmdline_quoting() {
+        assert_eq!(
+            cmdline(
+                Path::new("/tmp/fw.elf"),
+                &["foo".into(), "a b".into(), "a\"b".into()]
+            ),
+            "fw.elf foo \"a b\" \"a\\\"b\""
+        );
+    }
+    #[test]
+    fn exit_mapping() {
+        use essiun_core::semihosting::ExitRequest;
+        assert_eq!(
+            ExitRequest {
+                reason: 0x20026,
+                subcode: Some(0)
+            }
+            .status()
+            .0,
+            0
+        );
+        assert_eq!(
+            ExitRequest {
+                reason: 0x20026,
+                subcode: Some(42)
+            }
+            .status()
+            .0,
+            42
+        );
+        assert_eq!(
+            ExitRequest {
+                reason: 0x20023,
+                subcode: None
+            }
+            .status()
+            .0,
+            1
+        );
+    }
+}
