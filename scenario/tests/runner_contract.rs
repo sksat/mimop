@@ -367,6 +367,43 @@ fn explicit_zero_limit_stops_at_initial_boundary() {
     assert!(settled.passed, "{settled}");
 }
 #[test]
+fn crossing_run_limit_does_not_resolve_sleep() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(1),
+        },
+        |s| async move {
+            s.sleep(ticks(1)).await?;
+            Ok(())
+        },
+    );
+    assert!(!outcome.passed, "{outcome}");
+    assert_eq!(outcome.end_tick, 2);
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::RunLimit);
+    assert_eq!(failure.pending[0].description, "sleep");
+}
+#[test]
+fn sleep_completing_at_run_limit_passes() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(2),
+        },
+        |s| async move {
+            s.sleep(ticks(2)).await?;
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.end_tick, 2);
+}
+#[test]
 fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
     use essiun_scenario::Runner;
     use essiun_wave::signal::SignalKind;

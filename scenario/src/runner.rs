@@ -466,6 +466,14 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
                 }
             }
             let tick = self.board.current_tick().0;
+            if tick > self.config.limit_ticks.unwrap() {
+                shared.borrow_mut().engine.fail(Failure::new(
+                    FailureKind::RunLimit,
+                    tick,
+                    "run limit reached",
+                ));
+                break;
+            }
             let pads = self.sample();
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
