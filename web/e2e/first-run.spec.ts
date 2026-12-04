@@ -109,9 +109,13 @@ test("first run and persistent invalid file error", async ({ page }) => {
 });
 
 test("empty-state file button opens chooser from the keyboard", async ({ page }) => {
+  // Subscribe before focusing: Playwright enables file-chooser interception
+  // asynchronously when the listener is added, and a key press sent right
+  // after it could open the picker before interception was on (no event,
+  // although the app had clicked the enabled input with user activation).
+  const chooserPromise = page.waitForEvent("filechooser");
   const choose = page.getByRole("button", { name: "Choose ELF file" });
   await choose.focus();
-  const chooserPromise = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   const chooser = await chooserPromise;
   await chooser.setFiles(firmware);
