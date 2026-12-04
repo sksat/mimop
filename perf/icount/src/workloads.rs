@@ -204,6 +204,26 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "c",
         Path::PollFastForward(90.0),
     ),
+    // pico-sdk busy_wait_us_32: spin on TIMERAWL - start < 250 between SIO
+    // GPIO toggles. TIMER busy-wait fast-forward; full 2M-tick run: 98.40%
+    // fast-forwarded (windows end every BATCH_CAP ticks and at each toggle).
+    (
+        "rp2040",
+        "timer_busy_wait",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
+    // 64-bit waits: a TIMELR/TIMEHR latched-pair loop and pico-sdk
+    // busy_wait_until (TIMERAWH / TIMERAWL), 250 us each. Full 2M-tick run:
+    // 97.96% fast-forwarded.
+    (
+        "rp2040",
+        "timer_busy_wait64",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
     // GPIO toggle through one-step dispatch.
     ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
     // Arithmetic loop through one-step dispatch.

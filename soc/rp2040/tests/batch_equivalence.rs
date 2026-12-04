@@ -4444,3 +4444,690 @@ fn poll_ff_inline_dma_slot_before_slow_pio_step_matches_step_one() {
         }
     }
 }
+
+// --- TIMER busy-wait loops ---
+
+/// `busy_wait_us_32` shape:
+/// `loop: ldr r3,[r2]; subs r3,r3,r1; cmp r3,r0; bls loop;`
+/// `str r4,[r5]; adds r4,#1; ldr r1,[r2]; b loop`
+const TIMER_BUSY_WAIT: [u16; 8] = [
+    0x6813, // ldr r3, [r2]
+    0x1A5B, // subs r3, r3, r1
+    0x4283, // cmp r3, r0
+    0xD9FB, // bls loop
+    0x602C, // str r4, [r5]
+    0x3401, // adds r4, #1
+    0x6811, // ldr r1, [r2]
+    0xE7F7, // b loop
+];
+
+/// Same loop but polling TIMERAWL with a byte load.
+const TIMER_BUSY_WAIT_BYTE: [u16; 8] = [
+    0x7813, // ldrb r3, [r2]
+    0x1A5B, // subs r3, r3, r1
+    0x4283, // cmp r3, r0
+    0xD9FB, // bls loop
+    0x602C, // str r4, [r5]
+    0x3401, // adds r4, #1
+    0x7811, // ldrb r1, [r2]
+    0xE7F7, // b loop
+];
+
+/// Core 0 spins on `TIMELR`; core 1 spins on `TIMEHR`.
+const TIMER_TIMELR_SPIN: [u16; 2] = [
+    0x6820, // ldr r0, [r4]
+    0xE7FD, // b loop
+];
+const TIMER_TIMEHR_SPIN: [u16; 2] = [
+    0x6829, // ldr r1, [r5]
+    0xE7FD, // b loop
+];
+
+/// 64-bit latched compare loop, target r3:r2, current r1:r0:
+/// `loop: ldr r0,[r4] (TIMELR); ldr r1,[r5] (TIMEHR);`
+/// `cmp r3,r1; bhi loop; bne done; cmp r2,r0; bhi loop;`
+/// `done: str r6,[r7]; adds r6,#1; adds r2,#40; movs r0,#0;`
+/// `adcs r3,r0; b loop`
+const TIMER_LATCHED64: [u16; 13] = [
+    0x6820, // ldr r0, [r4]  TIMELR (low, latches high)
+    0x6829, // ldr r1, [r5]  TIMEHR (latched high)
+    0x428B, // cmp r3, r1
+    0xD8FB, // bhi loop
+    0xD101, // bne done
+    0x4282, // cmp r2, r0
+    0xD8F8, // bhi loop
+    0x603E, // done: str r6, [r7]
+    0x3601, // adds r6, #1
+    0x3228, // adds r2, #40
+    0x2000, // movs r0, #0   (carry-preserving zero register)
+    0x4143, // adcs r3, r0
+    0xE7F2, // b loop
+];
+
+/// Same 64-bit latched loop, but TIMEHR is read before TIMELR so the high
+/// word comes from the latch set by the previous lap.
+const TIMER_LATCHED64_REVERSED: [u16; 13] = [
+    0x6829, // ldr r1, [r5]  TIMEHR (previous lap's latch)
+    0x6820, // ldr r0, [r4]  TIMELR (low, latches high)
+    0x428B, // cmp r3, r1
+    0xD8FB, // bhi loop
+    0xD101, // bne done
+    0x4282, // cmp r2, r0
+    0xD8F8, // bhi loop
+    0x603E, // done: str r6, [r7]
+    0x3601, // adds r6, #1
+    0x3228, // adds r2, #40
+    0x2000, // movs r0, #0
+    0x4143, // adcs r3, r0
+    0xE7F2, // b loop
+];
+
+/// pico-sdk `busy_wait_until` shape on TIMERAWH/TIMERAWL:
+/// `c: cmp r3,r1; bhi exit; bne reload; ldr r3,[r4] (TIMERAWL);`
+/// `cmp r3,r0; bcc reload;`
+/// `exit: str r6,[r5]; adds r6,#1; adds r0,#40; adcs r1,r1,r7;`
+/// `ldr r3,[r2] (TIMERAWH); b c;`
+/// `reload: ldr r3,[r2] (TIMERAWH); b c`
+const TIMER_BUSY_WAIT_UNTIL: [u16; 14] = [
+    0x428B, // c: cmp r3, r1
+    0xD803, // bhi exit
+    0xD108, // bne reload
+    0x6823, // ldr r3, [r4]  TIMERAWL
+    0x4283, // cmp r3, r0
+    0xD305, // bcc reload
+    0x602E, // exit: str r6, [r5]
+    0x3601, // adds r6, #1
+    0x3028, // adds r0, #40
+    0x4179, // adcs r1, r1, r7 (r7 is zero)
+    0x6813, // ldr r3, [r2]  TIMERAWH
+    0xE7F3, // b c
+    0x6813, // reload: ldr r3, [r2]  TIMERAWH
+    0xE7F1, // b c
+];
+
+/// `busy_wait_us_32` with the TIMERAWL address loaded from an SRAM literal
+/// each lap (`ldr r2,[pc,#16]` at the loop head).
+const TIMER_BUSY_WAIT_LITERAL: [u16; 12] = [
+    0x4A04, // ldr r2, [pc, #16] -> 0x4005_4028
+    0x6813, // ldr r3, [r2]
+    0x1A5B, // subs r3, r3, r1
+    0x4283, // cmp r3, r0
+    0xD9FA, // bls loop
+    0x602C, // str r4, [r5]
+    0x3401, // adds r4, #1
+    0x6811, // ldr r1, [r2]
+    0xE7F6, // b loop
+    0xBF00, // nop (aligns the literal)
+    0x4028, 0x4005, // 0x4005_4028
+];
+
+/// `loop: ldr r3,[r2] (TIMERAWL); str r3,[r5]; adds r4,#1; b loop` — a
+/// store every lap means the lap is never fast-forwarded.
+const TIMER_STORE_LOOP: [u16; 4] = [
+    0x6813, // ldr r3, [r2]
+    0x602B, // str r3, [r5]
+    0x3401, // adds r4, #1
+    0xE7FB, // b loop
+];
+
+/// Two TIMERAWL reads per lap, three `mov r8,r8` NOPs apart:
+/// `loop: ldr r0,[r2]; mov r8,r8 x3; ldr r1,[r2]; cmp r1,r0;`
+/// `bne done; b loop; done: str r4,[r5]; adds r4,#1; b loop`
+const TIMER_TWO_READS: [u16; 12] = [
+    0x6810, // ldr r0, [r2]
+    0x46C0, // mov r8, r8 (nop-like)
+    0x46C0, // mov r8, r8
+    0x46C0, // mov r8, r8
+    0x6811, // ldr r1, [r2]
+    0x4281, // cmp r1, r0
+    0xD101, // bne done
+    0xE7F7, // b loop
+    0x46C0, // nop (done is at 18)
+    0x602C, // done: str r4, [r5]
+    0x3401, // adds r4, #1
+    0xE7F3, // b loop
+];
+
+/// The near-wrap preset applied by `TIMELW` then `TIMEHW`: the low word
+/// wraps (and TIMEHR changes) at 40 us = 5000 ticks into the run.
+const TIMER_NEAR_WRAP: u64 = 0x0000_0001_FFFF_FFD8;
+
+/// Preset the free-running counter to `preset`, then set `r3:r2` to
+/// `preset + 40 us` as the latched-loop target.
+fn timer_preset(sys: &mut Rp2040System, preset: u64) {
+    // Tick 0 has current_us == 0, so TIMELW sets the low word and the
+    // following TIMEHW composes the full value from it.
+    sys.periph.timer.write(Tick(0), 0x04, preset as u32);
+    sys.periph.timer.write(Tick(0), 0x00, (preset >> 32) as u32);
+}
+
+fn timer_latched64(code: &[u16], near_wrap: bool) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[4] = 0x4005_400C; // TIMELR
+    sys.core0.cpu.r[5] = 0x4005_4008; // TIMEHR
+    sys.core0.cpu.r[7] = 0x2000_0800; // counter
+    sys.core0.cpu.r[6] = 0;
+    if near_wrap {
+        timer_preset(&mut sys, TIMER_NEAR_WRAP);
+        let target = TIMER_NEAR_WRAP + 40;
+        sys.core0.cpu.r[3] = (target >> 32) as u32;
+        sys.core0.cpu.r[2] = target as u32;
+    } else {
+        sys.core0.cpu.r[3] = 0;
+        sys.core0.cpu.r[2] = 40;
+    }
+    sys
+}
+
+fn timer_busy_wait_until(near_wrap: bool) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(&TIMER_BUSY_WAIT_UNTIL, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[2] = 0x4005_4024; // TIMERAWH
+    sys.core0.cpu.r[4] = 0x4005_4028; // TIMERAWL
+    sys.core0.cpu.r[5] = 0x2000_0800; // counter
+    sys.core0.cpu.r[6] = 0;
+    sys.core0.cpu.r[7] = 0;
+    if near_wrap {
+        timer_preset(&mut sys, TIMER_NEAR_WRAP);
+        let target = TIMER_NEAR_WRAP + 40;
+        sys.core0.cpu.r[1] = (target >> 32) as u32; // hi_target
+        sys.core0.cpu.r[0] = target as u32; // lo_target
+        sys.core0.cpu.r[3] = (TIMER_NEAR_WRAP >> 32) as u32; // current hi
+    } else {
+        sys.core0.cpu.r[1] = 0; // hi_target
+        sys.core0.cpu.r[0] = 40; // lo_target (40 us)
+        sys.core0.cpu.r[3] = 0; // current hi
+    }
+    sys
+}
+
+fn timer_two_reads() -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(&TIMER_TWO_READS, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[2] = 0x4005_4028; // TIMERAWL
+    sys.core0.cpu.r[5] = 0x2000_0800; // counter
+    sys.core0.cpu.r[4] = 0;
+    sys
+}
+
+/// Core 0 runs the 40 us `busy_wait_us_32` shape against `timer_addr`,
+/// storing its wait counter at 0x2000_0800.
+fn timer_busy_wait(code: &[u16], timer_addr: u32) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[2] = timer_addr;
+    sys.core0.cpu.r[0] = 40;
+    sys.core0.cpu.r[1] = 0;
+    sys.core0.cpu.r[5] = 0x2000_0800;
+    sys.core0.cpu.r[4] = 0;
+    sys
+}
+
+/// The loop must not end the CPU-only window on every TIMERAWL read: after
+/// 40k ticks it stays fused and only the wait boundaries leave the window.
+#[test]
+fn timer_busy_wait_us32_matches_step_one() {
+    let make = || timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert!(
+        probe.fused_ticks() > 30_000,
+        "TIMERAWL busy-wait must stay fused: {}",
+        probe.fused_ticks()
+    );
+    assert!(
+        probe.batch_exits() < 200,
+        "TIMERAWL busy-wait exits too often: {}",
+        probe.batch_exits()
+    );
+    assert!(
+        probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+        "busy-wait loop never completed a wait"
+    );
+    assert!(
+        probe.poll_ff_ticks() > 25_000,
+        "TIMERAWL busy-wait must be fast-forwarded: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+#[test]
+fn timer_busy_wait_us32_xor_alias_matches_step_one() {
+    let make = || timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_5028);
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert!(
+        probe.poll_ff_ticks() > 25_000,
+        "XOR-aliased TIMERAWL busy-wait must be fast-forwarded: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+#[test]
+fn timer_latched64_matches_step_one_and_skips() {
+    for near_wrap in [false, true] {
+        eprintln!("timer_latched64 near_wrap={near_wrap}");
+        let make = || timer_latched64(&TIMER_LATCHED64, near_wrap);
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(40_000));
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "near_wrap={near_wrap}: latched 64-bit loop must be fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
+        assert!(
+            probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+            "near_wrap={near_wrap}: latched loop never advanced its counter"
+        );
+    }
+}
+
+#[test]
+fn timer_latched64_high_before_low_matches_step_one_and_skips() {
+    for near_wrap in [false, true] {
+        eprintln!("timer_latched64_reversed near_wrap={near_wrap}");
+        let make = || timer_latched64(&TIMER_LATCHED64_REVERSED, near_wrap);
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(40_000));
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "near_wrap={near_wrap}: TIMEHR-before-TIMELR loop must be fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
+        assert!(
+            probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+            "near_wrap={near_wrap}: reversed latched loop never advanced its counter"
+        );
+    }
+}
+
+#[test]
+fn timer_busy_wait_until_matches_step_one_and_skips() {
+    for near_wrap in [false, true] {
+        eprintln!("timer_busy_wait_until near_wrap={near_wrap}");
+        let make = || timer_busy_wait_until(near_wrap);
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(40_000));
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "near_wrap={near_wrap}: busy_wait_until loop must be fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
+        assert!(
+            probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+            "near_wrap={near_wrap}: busy_wait_until never advanced its counter"
+        );
+    }
+}
+
+#[test]
+fn timer_busy_wait_sram_literal_matches_step_one_and_skips() {
+    let make = || timer_busy_wait(&TIMER_BUSY_WAIT_LITERAL, 0x4005_4028);
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert!(
+        probe.poll_ff_ticks() > 0,
+        "SRAM-literal TIMERAWL busy-wait must be fast-forwarded: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(
+        probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+        "SRAM-literal busy-wait never completed a wait"
+    );
+}
+
+/// `loop: ldr r3,[r2] (TIMERAWL); adds r4,#1; cmp r3,r0; bcc loop;`
+/// `str r4,[r5]; adds r0,#40; b loop` — the lap count in r4 means no lap is
+/// ever a fixed point.
+const TIMER_COUNTING_LOOP: [u16; 7] = [
+    0x6813, // 0x00 loop: ldr r3, [r2]
+    0x3401, // 0x02 adds r4, #1
+    0x4283, // 0x04 cmp r3, r0
+    0xD3FB, // 0x06 bcc loop
+    0x602C, // 0x08 str r4, [r5]
+    0x3028, // 0x0A adds r0, #40
+    0xE7F8, // 0x0C b loop
+];
+
+/// Laps that never reach a fixed point are still simulated exactly, but
+/// `timer_fast_forward` gives up after a few of them and backs off, so most
+/// of this loop runs in the fused loop instead of being simulated lap by lap.
+#[test]
+fn timer_counting_loop_matches_step_one_and_backs_off() {
+    let make = || timer_busy_wait(&TIMER_COUNTING_LOOP, 0x4005_4028);
+    check(make, 300);
+    let exit = first_counter_change(&make);
+    compare_ticks(make, exit - 150, exit + 150);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert!(
+        probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+        "counting loop never completed a wait"
+    );
+    assert!(
+        probe.poll_ff_ticks() < 10_000,
+        "non-fixed-point laps must back off: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+#[test]
+fn timer_store_loop_is_not_fast_forwarded() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        load(&TIMER_STORE_LOOP, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.r[2] = 0x4005_4028; // TIMERAWL
+        sys.core0.cpu.r[5] = 0x2000_0800;
+        sys.core0.cpu.r[4] = 0;
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "a lap that stores to SRAM must never be fast-forwarded"
+    );
+}
+
+#[test]
+fn timer_busy_wait_byte_read_matches_step_one() {
+    let make = || timer_busy_wait(&TIMER_BUSY_WAIT_BYTE, 0x4005_4028);
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "sub-word TIMER reads are not fast-forwarded"
+    );
+}
+
+#[test]
+fn timer_two_reads_straddling_boundary_matches_step_one_and_skips() {
+    let make = timer_two_reads;
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(40_000));
+    assert!(
+        probe.poll_ff_ticks() > 0,
+        "two-read TIMERAWL lap must be fast-forwarded: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(
+        probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+        "two-read loop never completed a sample"
+    );
+}
+
+/// The same busy-wait with TIMER_IRQ_0 armed so the alarm fires mid-wait.
+fn timer_busy_wait_irq(alarm_us: u32) -> Rp2040System {
+    let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+    load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.nvic.write_reg(0xE000_E100, 1);
+    sys.periph.timer.write(Tick(0), 0x38, 1);
+    let now_us = (sys.current_tick.0 / 125) as u32;
+    sys.periph.timer.write(Tick(0), 0x10, now_us + alarm_us);
+    sys
+}
+
+#[test]
+fn timer_busy_wait_timer_irq_matches_step_one() {
+    for us in [3, 7, 13, 20, 37] {
+        eprintln!("TIMERAWL busy-wait with alarm at {us}us");
+        let make = || timer_busy_wait_irq(us);
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(30_000));
+        assert!(
+            probe.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "{us}us: alarm did not fire mid-wait"
+        );
+        if us >= 13 {
+            assert!(
+                probe.poll_ff_ticks() > 0,
+                "{us}us: an alarm beyond the minimum window must still allow skips: {}",
+                probe.poll_ff_ticks()
+            );
+        }
+    }
+}
+
+#[test]
+fn timer_busy_wait_with_inline_pio_matches_step_one_and_skips() {
+    for divider in [1, 3] {
+        let make = || {
+            let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+            pio_program(&mut sys, 0, &SLOW_PULL, divider);
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(40_000));
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "PIO divider {divider}: TIMERAWL busy-wait must be fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
+        assert!(
+            probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+            "PIO divider {divider}: busy-wait never completed a wait"
+        );
+    }
+}
+
+#[test]
+fn timer_busy_wait_sleeping_core1_matches_step_one_and_skips() {
+    let make = || {
+        dual(&TIMER_BUSY_WAIT, &[0xBF20, 0xE7FE], |s| {
+            s.core0.cpu.r[2] = 0x4005_4028; // TIMERAWL
+            s.core0.cpu.r[0] = 40;
+            s.core0.cpu.r[1] = 0;
+            s.core0.cpu.r[5] = 0x2000_0800;
+            s.core0.cpu.r[4] = 0;
+        })
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(probe.core1.is_wfe_sleeping(), "core 1 must stay asleep");
+    assert!(
+        probe.poll_ff_ticks() > 5_000,
+        "sleeping core 1 must not block TIMER fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(
+        probe.bus.sram().read32(0x2000_0800).unwrap() > 0,
+        "core 0 busy-wait never completed a wait"
+    );
+}
+
+#[test]
+fn timer_busy_wait_firmware_matches_step_one_and_skips() {
+    for name in ["timer_busy_wait", "timer_busy_wait64"] {
+        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            eprintln!("skipping {name}: toolchain unavailable");
+            continue;
+        };
+        eprintln!("{name}");
+        compare_every_tick(|| elf_system(&elf), 1_000);
+        compare(
+            elf_system(&elf),
+            elf_system(&elf),
+            &[3_000, 10_000, 40_000, 200_000],
+        );
+        let mut probe = elf_system(&elf);
+        probe.run_until(Tick(200_000));
+        assert!(
+            probe.poll_ff_ticks() > 100_000,
+            "{name}: TIMER busy-wait fast-forwarded only {} ticks",
+            probe.poll_ff_ticks()
+        );
+        // Every tick around the end of the first wait after tick 1000 (the
+        // next SIO toggle of GPIO 25).
+        let mut reference = elf_system(&elf);
+        while reference.current_tick.0 < 1_000 {
+            reference.step_one();
+        }
+        let initial = reference.periph.sio.gpio.out();
+        while reference.periph.sio.gpio.out() == initial {
+            assert!(reference.current_tick.0 < 100_000, "{name}: no toggle");
+            reference.step_one();
+        }
+        let toggle = reference.current_tick.0;
+        compare_ticks(|| elf_system(&elf), toggle - 100, toggle + 100);
+    }
+}
+
+/// Tick at which the SRAM counter at 0x2000_0800 first changes under
+/// `step_one` (the end of the first wait of the hand-assembled loops).
+fn first_counter_change(make: &dyn Fn() -> Rp2040System) -> u64 {
+    let mut reference = make();
+    let start = reference.bus.sram().read32(0x2000_0800).unwrap();
+    while reference.bus.sram().read32(0x2000_0800).unwrap() == start {
+        assert!(
+            reference.current_tick.0 < 60_000,
+            "the loop never completed a wait"
+        );
+        reference.step_one();
+    }
+    reference.current_tick.0
+}
+
+type TimerCase = (&'static str, Box<dyn Fn() -> Rp2040System>, bool);
+
+/// The skip stops and the real exiting lap must land on exactly the ticks
+/// `step_one` uses: compare every tick around the first wait exit, and
+/// around the low-word wrap of the near-wrap presets.
+#[test]
+fn timer_fast_forward_exits_match_step_one_every_tick() {
+    let wrap = (0x1_0000_0000 - (TIMER_NEAR_WRAP & 0xFFFF_FFFF)) * 125;
+    let cases: [TimerCase; 6] = [
+        (
+            "us32",
+            Box::new(|| timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028)),
+            false,
+        ),
+        (
+            "latched64 near wrap",
+            Box::new(|| timer_latched64(&TIMER_LATCHED64, true)),
+            true,
+        ),
+        (
+            "latched64 reversed near wrap",
+            Box::new(|| timer_latched64(&TIMER_LATCHED64_REVERSED, true)),
+            true,
+        ),
+        (
+            "busy_wait_until near wrap",
+            Box::new(|| timer_busy_wait_until(true)),
+            true,
+        ),
+        ("two reads", Box::new(timer_two_reads), false),
+        (
+            "inline PIO div 3",
+            Box::new(|| {
+                let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+                pio_program(&mut sys, 0, &SLOW_PULL, 3);
+                sys
+            }),
+            false,
+        ),
+    ];
+    for (name, make, near_wrap) in &cases {
+        let exit = first_counter_change(make.as_ref());
+        eprintln!("{name}: first wait exit at tick {exit}");
+        compare_ticks(make, exit - 150, exit + 150);
+        if *near_wrap && wrap.abs_diff(exit) > 150 {
+            eprintln!("{name}: low-word wrap at tick {wrap}");
+            compare_ticks(make, wrap - 150, wrap + 150);
+        }
+    }
+}
+
+/// `loop: ldr r6,[r2] (TIMERAWH); ldr r1,[r5] (TIMEHR); cmp r1,r3; bne exit;`
+/// `ldr r1,[r4] (TIMELR); movs r1,#0; cmp r6,r6; b loop; exit: b exit`
+const TIMER_STALE_LATCH: [u16; 9] = [
+    0x6816, // 0x00 loop: ldr r6, [r2]  TIMERAWH (0 here)
+    0x6829, // 0x02 ldr r1, [r5]  TIMEHR (the latch)
+    0x4299, // 0x04 cmp r1, r3
+    0xD103, // 0x06 bne exit (0x10)
+    0x6821, // 0x08 ldr r1, [r4]  TIMELR (refreshes the latch)
+    0x2100, // 0x0A movs r1, #0
+    0x42B6, // 0x0C cmp r6, r6  (N=0 Z=1 C=1 V=0)
+    0xE7F7, // 0x0E b loop
+    0xE7FE, // 0x10 exit: b exit
+];
+
+/// A lap that returns to an identical `CpuState` but changes the TIMELR
+/// latch is not a fixed point: the next lap's TIMEHR read returns the new
+/// latch. Here the first lap after the TIMERAWH read reads the stale latch 5
+/// (equal to r3) and refreshes it to 0, so the second lap takes `bne exit`.
+/// The window is armed first by running the loop with r3 = 0 and a fresh
+/// latch (a fixed point that fast-forwards).
+#[test]
+fn timer_stale_latch_is_not_a_fixed_point() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        load(&TIMER_STALE_LATCH, 0x2000_0000, &mut sys);
+        let cpu = &mut sys.core0.cpu;
+        cpu.pc = 0x2000_0000;
+        cpu.r[2] = 0x4005_4024; // TIMERAWH
+        cpu.r[4] = 0x4005_400C; // TIMELR
+        cpu.r[5] = 0x4005_4008; // TIMEHR
+        cpu.r[3] = 0;
+        sys.run_until(Tick(2_000));
+        assert!(sys.poll_ff_ticks() > 0, "arming prelude must fast-forward");
+        let cpu = &mut sys.core0.cpu;
+        cpu.pc = 0x2000_0000;
+        cpu.r[1] = 0;
+        cpu.r[6] = 0;
+        cpu.r[3] = 5;
+        cpu.apsr.n = false;
+        cpu.apsr.z = true;
+        cpu.apsr.c = true;
+        cpu.apsr.v = false;
+        sys.periph.timer.set_latched_high(5);
+        sys
+    };
+    let start = make().current_tick.0;
+    compare(
+        make(),
+        make(),
+        &[start + 1, start + 9, start + 300, start + 3_000],
+    );
+    compare_ticks(make, start, start + 400);
+    let mut probe = make();
+    probe.run_until(Tick(start + 2_000));
+    assert_eq!(probe.core0.cpu.pc, 0x2000_0010, "the loop must reach exit");
+}
+
+#[test]
+fn timer_dual_core_latency_reads_match_step_one() {
+    let make = || {
+        dual(&TIMER_TIMELR_SPIN, &TIMER_TIMEHR_SPIN, |s| {
+            s.core0.cpu.r[4] = 0x4005_400C; // TIMELR
+            s.core1.cpu.r[5] = 0x4005_4008; // TIMEHR
+        })
+    };
+    compare(make(), make(), &LADDER);
+    compare_every_tick(make, 300);
+}

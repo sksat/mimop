@@ -82,15 +82,23 @@ struct StepEffects {
     /// reset at step start, so the invariant is "0 between steps".
     cpu_flags: u32,
     /// Set by a core 0 read of a pollable PIO status register
-    /// (`PioBlock::is_poll_register`) or of SIO FIFO_ST; consumed by the
-    /// fused loop, which may then try a polling fast-forward. A stale value
-    /// is harmless: the fast-forward proves everything itself.
+    /// (`PioBlock::is_poll_register`), SIO FIFO_ST, or a TIMER time register
+    /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
+    /// which may then try a polling fast-forward. A stale value is harmless:
+    /// the fast-forward proves everything itself.
     poll_hint: bool,
+    /// Set together with `poll_hint` by a CPU read of a TIMER time register
+    /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL). Performance-only dispatch hint
+    /// for the polling fast-forward; a stale value is harmless.
+    poll_timer: bool,
     /// Ends a quiet batch tick through the full tail when an access can
     /// affect another block, a fault occurs, or CPU control flow needs it.
     /// A window starts with no asserted IRQ line or dirty GPIO. DMA runs
     /// after both CPUs; an MMIO effect, code write, or enabled completion IRQ
-    /// finishes that tick through the full tail.
+    /// finishes that tick through the full tail. TIMER time reads
+    /// (TIMEHR/TIMELR/TIMERAWH/TIMERAWL) are pure functions of the tick and
+    /// stay window-local (TIMELR's latch is unobservable before a window
+    /// ends).
     /// Inline PIO steps after CPU0 and CPU1 in PIO0 then PIO1 order and is
     /// allowed only with both PIO IRQ routes disabled. Local FIFO accesses do
     /// not change SM deadlines; IRQ settling is gated on routing. All PIO
@@ -844,6 +852,199 @@ macro_rules! impl_poll_probe_bus {
 impl_poll_probe_bus!(PollProveBus);
 impl_poll_probe_bus!(PollReplayBus);
 
+/// Bus for one simulated TIMER busy-wait lap. Allows naturally aligned
+/// 32-bit ordinary-memory reads (up to [`POLL_LAP_MAX_MEMORY_READS`]) and
+/// reads of the four TIMER time registers (up to the same cap), with the
+/// TIMELR latch carried in `latch`. Every other access is a violation. No
+/// writes, fetches, probes or sysreg accesses are allowed: the lap being
+/// proven must contain none of them.
+struct TimerLapBus<'a> {
+    timer: &'a Timer,
+    bus: &'a ArbitratedBus,
+    /// Tick of the instruction currently executing.
+    tick: Tick,
+    latch: u32,
+    /// Phases at which TIMER time registers were read, in lap order.
+    timer_phases: LapReads<u64>,
+    /// Number of ordinary-memory reads so far.
+    memory_reads: usize,
+    /// Phase of the instruction currently executing.
+    phase: u64,
+    violation: bool,
+}
+
+impl TimerLapBus<'_> {
+    fn fail<T>(&mut self, address: u32) -> Result<T, BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+}
+
+impl BusAccessor<MasterId> for TimerLapBus<'_> {
+    fn read8(&mut self, _ctx: &MasterId, address: u32) -> Result<u8, BusError> {
+        self.fail(address)
+    }
+
+    fn read16(&mut self, _ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.fail(address)
+    }
+
+    fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        if SystemBus::is_memory_candidate(address) {
+            if address.is_multiple_of(4)
+                && self.memory_reads < POLL_LAP_MAX_MEMORY_READS
+                && let Some(value) = self.bus.peek_read32(address)
+            {
+                self.memory_reads += 1;
+                return Ok(value);
+            }
+            return self.fail(address);
+        }
+        if let MmioRegion::Timer {
+            offset: offset @ (0x08 | 0x0C | 0x24 | 0x28),
+            ..
+        } = decode_mmio(address)
+            && self.timer_phases.len() < POLL_LAP_MAX_MEMORY_READS
+            && let Some(value) = self.timer.time_read(self.tick, offset, &mut self.latch)
+        {
+            self.timer_phases.push(self.phase);
+            return Ok(value);
+        }
+        self.fail(address)
+    }
+
+    fn read_sysreg32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        self.fail(address)
+    }
+
+    fn write8(&mut self, _ctx: &MasterId, address: u32, _value: u8) -> Result<(), BusError> {
+        self.fail(address)
+    }
+
+    fn write16(&mut self, _ctx: &MasterId, address: u32, _value: u16) -> Result<(), BusError> {
+        self.fail(address)
+    }
+
+    fn write32(&mut self, _ctx: &MasterId, address: u32, _value: u32) -> Result<(), BusError> {
+        self.fail(address)
+    }
+
+    fn probe(
+        &self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Err(BusError::Unmapped { address })
+    }
+
+    fn probe_words(
+        &self,
+        _ctx: &MasterId,
+        address: u32,
+        _count: u32,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Err(BusError::Unmapped { address })
+    }
+
+    fn fetch16(&mut self, _ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.fail(address)
+    }
+
+    fn read_exclusive(
+        &mut self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        self.fail(address)
+    }
+
+    fn write_exclusive(
+        &mut self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+        _value: u32,
+    ) -> Result<bool, BusError> {
+        self.fail(address)
+    }
+}
+
+/// One simulated TIMER busy-wait lap.
+struct TimerLap {
+    /// CPU state after the lap.
+    exit: CpuState,
+    /// TIMELR latch after the lap.
+    latch: u32,
+    /// Instructions (ticks) per lap.
+    period: u64,
+    /// Bus reads in the lap: TIMER time reads plus ordinary-memory reads.
+    reads: u64,
+    /// Phases of the TIMER time reads (only the first `timer_reads` entries).
+    timer_phases: [u64; 4],
+    timer_reads: usize,
+}
+
+/// Simulate one lap from `state` for real against a [`TimerLapBus`]. The lap
+/// must return to `state.pc` with at least one TIMER time read, and contain no
+/// write, fetch, probe, sub-word or other MMIO access, no SEV/WFE and no
+/// exception return. A decode-cache miss or running past [`POLL_LAP_MAX`]
+/// fails: the real loop must be executing the same cached instructions.
+fn simulate_timer_lap(
+    state: &CpuState,
+    latch: u32,
+    start: u64,
+    cache: &DecodeCache,
+    timer: &Timer,
+    bus: &ArbitratedBus,
+) -> Option<TimerLap> {
+    let mut sim = state.clone();
+    let mut lapbus = TimerLapBus {
+        timer,
+        bus,
+        tick: Tick(start),
+        latch,
+        timer_phases: LapReads::new(),
+        memory_reads: 0,
+        phase: 0,
+        violation: false,
+    };
+    for phase in 0..POLL_LAP_MAX {
+        let (insn, width) = cache.lookup(sim.pc)?;
+        lapbus.tick = Tick(start + phase as u64);
+        lapbus.phase = phase as u64;
+        let result = execute::execute_decoded(&mut sim, &mut lapbus, &MasterId::Cpu0, insn, width);
+        if result.is_err()
+            || lapbus.violation
+            || sim.sev_requested
+            || sim.wfe_requested
+            || crate::cpu::exception::is_exc_return(sim.pc)
+        {
+            return None;
+        }
+        if sim.pc == state.pc {
+            let timer_reads = lapbus.timer_phases.len();
+            if timer_reads == 0 {
+                return None;
+            }
+            let mut timer_phases = [0u64; 4];
+            timer_phases[..timer_reads].copy_from_slice(&lapbus.timer_phases);
+            return Some(TimerLap {
+                exit: sim,
+                latch: lapbus.latch,
+                period: (phase + 1) as u64,
+                reads: timer_reads as u64 + lapbus.memory_reads as u64,
+                timer_phases,
+                timer_reads,
+            });
+        }
+    }
+    None
+}
+
 /// Maximum instructions in a provable polling lap.
 const POLL_LAP_MAX: usize = 16;
 
@@ -1206,6 +1407,154 @@ fn poll_fast_forward_plain(
     Some((Tick(cur), next_pio, quiet_gpio))
 }
 
+/// Consecutive non-fixed-point laps after which [`timer_fast_forward`] stops
+/// simulating (performance only; see there).
+const TIMER_LAP_MAX_UNFIXED: u32 = 4;
+
+/// Fast-forward a proven TIMER busy-wait lap. Unlike [`poll_fast_forward_plain`]
+/// the lap is not necessarily a fixed point across its read values: the
+/// microsecond counter changes every [`crate::timer::TICKS_PER_US`] ticks.
+/// Each lap is simulated concretely, and when a lap's exit state (and TIMELR
+/// latch) equals its entry state the following identical laps are counted in
+/// bulk until the earliest read would cross a microsecond boundary. This is
+/// the same contract as the plain path: called at a tick boundary (`tick` not
+/// executed yet, PIO stepped for every tick before it), returns the new tick,
+/// PIO deadline and GPIO-resolve state (no DMA slot: never called in an
+/// inline-DMA window), or `None` when nothing was skipped.
+/// A failed attempt leaves CPU, latch, PIO and profile untouched.
+#[cold]
+#[inline(never)]
+fn timer_fast_forward(
+    cpu: &mut CpuState,
+    cache: &DecodeCache,
+    bus: &mut SystemBus<'_>,
+    resolved_gpio: &mut GpioState,
+    mut quiet_gpio: QuietGpioResolve,
+    mut next_pio: u64,
+    tick: Tick,
+    end: Tick,
+    backoff: &mut PollFfBackoff,
+) -> Option<PollFfStop> {
+    // The dispatch hint belongs to the instruction that just ran.
+    bus.effects.poll_timer = false;
+    // Same defence in depth as the plain path: the dispatch never calls this
+    // in an inline-DMA window (DMA could rewrite ordinary memory).
+    if end.0 - tick.0 < POLL_FF_MIN_TICKS || bus.dma.has_active_channels() {
+        return None;
+    }
+    if cpu.pc == backoff.pc && backoff.skip > 0 {
+        backoff.skip -= 1;
+        return None;
+    }
+    let h = tick.0;
+    let mut t = h;
+    let mut state = cpu.clone();
+    let mut latch = bus.periph.timer.latched_high();
+    let mut reads = 0u64;
+    let mut first_failed = false;
+    // Consecutive committed laps that were not fixed points. A busy-wait has
+    // one or two per microsecond (the lap whose read value changed); a loop
+    // whose state keeps changing (e.g. one that also counts laps) gains
+    // nothing from lap-by-lap simulation, so stop and back off instead.
+    let mut unfixed = 0u32;
+    let mut diverged = false;
+    loop {
+        let Some(lap) = simulate_timer_lap(&state, latch, t, cache, &bus.periph.timer, &*bus.bus)
+        else {
+            // Only a simulation failure (not the window bound) feeds backoff.
+            if t == h {
+                first_failed = true;
+            }
+            break;
+        };
+        if lap.period > end.0 - t {
+            break;
+        }
+        let lap_start = t;
+        t += lap.period;
+        reads = reads.saturating_add(lap.reads);
+        if lap.exit == state && lap.latch == latch {
+            // The following laps start in this same state, one period apart,
+            // and read the same values as long as each TIMER read stays in
+            // its simulated microsecond. `n` is how many more whole laps fit
+            // before the earliest such boundary or the window end.
+            let period = lap.period;
+            let mut n = (end.0 - t) / period;
+            for &offset in &lap.timer_phases[..lap.timer_reads] {
+                let read_tick = t.saturating_add(offset);
+                let boundary = Timer::next_value_change(Tick(lap_start.saturating_add(offset)));
+                if boundary <= read_tick {
+                    n = 0;
+                    break;
+                }
+                let need = (boundary - read_tick).div_ceil(period);
+                if need < n {
+                    n = need;
+                }
+            }
+            t = t.saturating_add(n.saturating_mul(period));
+            reads = reads.saturating_add(n.saturating_mul(lap.reads));
+            unfixed = 0;
+        } else {
+            unfixed += 1;
+        }
+        state = lap.exit;
+        latch = lap.latch;
+        if unfixed >= TIMER_LAP_MAX_UNFIXED {
+            diverged = true;
+            break;
+        }
+    }
+    if t == h || diverged {
+        // Performance only: the laps committed so far are exact either way.
+        if first_failed || diverged {
+            if backoff.pc == cpu.pc {
+                backoff.backoff = (backoff.backoff * 2).clamp(1, 64);
+            } else {
+                backoff.pc = cpu.pc;
+                backoff.backoff = 1;
+            }
+            backoff.skip = backoff.backoff;
+        }
+        if t == h {
+            return None;
+        }
+    } else {
+        backoff.pc = u32::MAX;
+    }
+    // The lap touches no PIO / SIO / GPIO, so PIO evolution is independent of
+    // the skipped CPU instructions. An event at `t` belongs to the resumed
+    // tick, so only events strictly before it run here.
+    while next_pio < t {
+        step_quiet_pio(
+            bus.periph,
+            resolved_gpio,
+            &mut quiet_gpio,
+            bus.profile,
+            Tick(next_pio),
+        );
+        next_pio = pio_next_due(bus.periph);
+    }
+    let skipped = t - h;
+    *cpu = state;
+    bus.periph.timer.set_latched_high(latch);
+    bus.profile.add_total_steps(skipped);
+    bus.profile.add_cpu_steps(skipped);
+    bus.profile.add_irq_checks(skipped);
+    if bus.periph.timer.has_armed_alarms() {
+        bus.profile.add_timer_settles(skipped);
+    }
+    bus.profile.add_bus_reads(reads);
+    bus.bus.reset_banks();
+    Some(PollFfStop {
+        tick: Tick(t),
+        next_pio,
+        batch_dma_next: u64::MAX,
+        quiet_gpio,
+        code_dirty: false,
+    })
+}
+
 /// How an inline-DMA event tick ended in the fast-forward.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FfEventKind {
@@ -1455,9 +1804,12 @@ fn poll_fast_forward_dma(
     })
 }
 
-/// Fast-forward entry point. The non-DMA instantiation keeps the original
-/// loop (including its `has_active_channels()` defence in depth); the DMA
-/// instantiation replays inline events and returns the updated DMA slot.
+/// Fast-forward entry point. A TIMER time read dispatches to the concrete
+/// TIMER lap simulator (except in inline-DMA windows, where DMA could rewrite
+/// the memory words a lap reads, so the conservative DMA path stays). The
+/// non-DMA instantiation otherwise keeps the original PIO/FIFO loop (including
+/// its `has_active_channels()` defence in depth); the DMA instantiation
+/// replays inline events and returns the updated DMA slot.
 #[cold]
 #[inline(never)]
 fn poll_fast_forward<const INLINE_DMA: bool>(
@@ -1473,6 +1825,23 @@ fn poll_fast_forward<const INLINE_DMA: bool>(
     backoff: &mut PollFfBackoff,
     lap_cache: &mut PollLapCache,
 ) -> Option<PollFfStop> {
+    // A TIMER time read set `poll_timer` (DESIGN.md §12.1). Only a load and a
+    // branch here: `timer_fast_forward` clears the hint itself, so the PIO
+    // and FIFO_ST paths keep their previous entry cost. Inline-DMA windows
+    // never read the hint; it is cleared at the next window start.
+    if !INLINE_DMA && bus.effects.poll_timer {
+        return timer_fast_forward(
+            cpu,
+            cache,
+            bus,
+            resolved_gpio,
+            quiet_gpio,
+            next_pio,
+            tick,
+            end,
+            backoff,
+        );
+    }
     if !INLINE_DMA {
         return poll_fast_forward_plain(
             cpu,
@@ -1990,8 +2359,9 @@ impl Rp2040System {
     }
 
     /// Ticks that `run_until` skipped by fast-forwarding a proven polling loop
-    /// (core 0 spinning on a PIO status or SIO FIFO_ST read). Diagnostic only:
-    /// `step_one` never counts. These ticks are also counted in `fused_ticks`.
+    /// (core 0 spinning on a PIO status, SIO FIFO_ST, or TIMER time read).
+    /// Diagnostic only: `step_one` never counts. These ticks are also counted
+    /// in `fused_ticks`.
     pub fn poll_ff_ticks(&self) -> u64 {
         self.poll_ff_ticks
     }
@@ -2145,12 +2515,13 @@ impl Rp2040System {
     /// Run awake CPU0 alone with one bus view. A tick requiring post-step
     /// processing leaves the view before using the shared `step_cpu` tail.
     /// `POLL_FF` adds the polling fast-forward call site only once a previous
-    /// window has actually seen a pollable PIO status or core 0 FIFO_ST read;
-    /// the false instantiation is the original loop with no per-tick
-    /// fast-forward work. With inline DMA the fast-forward replays each DMA
-    /// slot and PIO step in the skipped range and returns the updated DMA
-    /// slot; with inline PIO but no DMA it runs with `next_pio` from PIO only,
-    /// and without inline PIO it runs with `next_pio == u64::MAX`.
+    /// window has actually seen a pollable PIO status, core 0 FIFO_ST, or
+    /// TIMER time read; the false instantiation is the original loop with no
+    /// per-tick fast-forward work. With inline DMA the fast-forward replays
+    /// each DMA slot and PIO step in the skipped range and returns the
+    /// updated DMA slot; with inline PIO but no DMA it runs with `next_pio`
+    /// from PIO only, and without inline PIO it runs with
+    /// `next_pio == u64::MAX`.
     #[inline(never)]
     fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool, const POLL_FF: bool>(
         &mut self,
@@ -2172,6 +2543,7 @@ impl Rp2040System {
                 effects: &mut self.effects,
             };
             sys_bus.effects.poll_hint = false;
+            sys_bus.effects.poll_timer = false;
             let mut tick = self.current_tick;
             let mut slow_result = None;
             let mut dma_escaped = false;
@@ -4724,7 +5096,10 @@ impl<'a> SystemBus<'a> {
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
     /// reads (SIO FIFO pop, UART DR pop, timer latch). A FIFO_ST read is
     /// side-effect free and window-local: it never breaks the batch, and a
-    /// core 0 read arms the polling fast-forward.
+    /// core 0 read arms the polling fast-forward. TIMER time reads
+    /// (TIMEHR/TIMELR/TIMERAWH/TIMERAWL) are likewise pure functions of the
+    /// tick and stay window-local, with a core 0 read setting the timer
+    /// dispatch hint.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
@@ -4739,9 +5114,21 @@ impl<'a> SystemBus<'a> {
         }
         let region = decode_mmio(address);
         let fifo_st = matches!(region, MmioRegion::Sio { offset: 0x050 });
-        self.effects.batch_break |= !fifo_st && !self.pio_access_stays_local(&region, false);
+        let timer_time = matches!(
+            region,
+            MmioRegion::Timer {
+                offset: 0x08 | 0x0C | 0x24 | 0x28,
+                ..
+            }
+        );
+        self.effects.batch_break |=
+            !fifo_st && !timer_time && !self.pio_access_stays_local(&region, false);
         if fifo_st && self.core_id == 0 {
             self.effects.poll_hint = true;
+        }
+        if timer_time && self.core_id == 0 {
+            self.effects.poll_hint = true;
+            self.effects.poll_timer = true;
         }
         match region {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
