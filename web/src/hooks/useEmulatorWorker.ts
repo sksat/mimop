@@ -384,13 +384,24 @@ export function useEmulatorWorker(board: Board) {
   const dismissSampleError = useCallback(() => setSampleError(null), []);
 
   const failFileRead = useCallback((name: string, message: string) => {
+    const reason = message.replace(/\.+$/, "");
+    if (loaded && !loadingRef.current) {
+      // The read failed before any load_elf was sent, so the worker
+      // still holds the current firmware: keep it usable and report the
+      // failure as a persistent (dismissable) error instead.
+      setError(
+        `Could not read ${name}: ${reason}. ${fileName} is still loaded; ` +
+          "choose the file again to retry.",
+      );
+      return;
+    }
     lastLoadRef.current = null;
     setFileName(name);
     setLoaded(false);
     setLoading(false);
     setLoadErrorKind("read");
-    setLoadError(`Could not read ${name}: ${message.replace(/\.+$/, "")}.`);
-  }, []);
+    setLoadError(`Could not read ${name}: ${reason}.`);
+  }, [loaded, fileName]);
 
   const run = useCallback(() => {
     send({ type: "run" });

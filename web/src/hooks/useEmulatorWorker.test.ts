@@ -205,6 +205,26 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loadError).toBe("Could not read unreadable.elf: disk error.");
   });
 
+  it("keeps loaded firmware usable when another file cannot be read", () => {
+    // The read fails in the page before any load_elf reaches the worker,
+    // so the worker still holds current.elf.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "current.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.failFileRead("unreadable.elf", "disk error"));
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.uiState).toBe("ready");
+    expect(result.current.fileName).toBe("current.elf");
+    expect(result.current.loadError).toBeNull();
+    expect(result.current.error).toBe(
+      "Could not read unreadable.elf: disk error. current.elf is still " +
+        "loaded; choose the file again to retry.",
+    );
+    // Reset still re-sends the firmware the worker holds.
+    act(() => result.current.reset());
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "reset" });
+  });
+
   it("restores paused firmware after a sample fetch fails before loading", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "current.elf"));
