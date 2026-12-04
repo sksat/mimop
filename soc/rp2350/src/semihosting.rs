@@ -1,5 +1,6 @@
 //! Instruction-boundary semihosting hook for the ARM cores.
 use crate::cpu::Apsr;
+use crate::mpu::Access;
 use crate::system::{CpuCore, Rp2350System};
 
 // ARMv8-M ITSTATE[7:4] gates instruction execution; a skipped BKPT is not a host call.
@@ -47,6 +48,18 @@ impl SemihostTarget for Rp2350System {
                 || (cpu.reg.it_state & 0x0f != 0
                     && !condition_matches(cpu.reg.it_state >> 4, &cpu.reg.apsr))
             {
+                continue;
+            }
+            let (mpu, scs) = if core == 0 {
+                (&self.mpu0, &self.scs0)
+            } else {
+                (&self.mpu1, &self.scs1)
+            };
+            // Match step_core's fetch-side policy inputs. permits also checks
+            // the default execute map and System-space execute prohibition.
+            let privileged = crate::cpu::coproc::is_privileged(cpu);
+            let negative = mpu.enabled() && crate::sysexc::execution_priority_is_negative(cpu, scs);
+            if !mpu.permits(pc, Access::Execute, privileged, negative) {
                 continue;
             }
             let mut bytes = [0; 2];
@@ -104,6 +117,32 @@ mod tests {
             c.reg.sp_main = 0x2008_0000;
         }
         s
+    }
+    #[test]
+    fn mpu_execute_never_bkpt_takes_memmanage_instead_of_semihosting() {
+        for (xn, pending) in [(true, None), (false, Some(0))] {
+            let mut s = system(0xbeab);
+            s.mpu0.write(crate::mpu::reg::MAIR0, 0x44);
+            s.mpu0
+                .write(crate::mpu::reg::RBAR, (PC & !0x1f) | u32::from(xn));
+            s.mpu0.write(crate::mpu::reg::RLAR, (PC & !0x1f) | 1);
+            s.mpu0.write(
+                crate::mpu::reg::CTRL,
+                crate::mpu::ctrl::ENABLE | crate::mpu::ctrl::PRIVDEFENA,
+            );
+            assert_eq!(s.semihost_pending(), pending, "XN={xn}");
+            if xn {
+                s.set_fault_policy(crate::system::FaultPolicy::HaltBeforeDelivery);
+                assert!(!s.step_one());
+                assert!(
+                    s.halt_reason()
+                        .expect("fetch fault")
+                        .contains("FetchError(AccessViolation"),
+                    "{:?}",
+                    s.halt_reason()
+                );
+            }
+        }
     }
     #[test]
     fn write0_and_exit_at_boundary() {
