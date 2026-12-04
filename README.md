@@ -238,7 +238,8 @@ Exit codes are 0 for pass, 1 for a scenario or assertion failure, and 2 for
 invalid input such as a TypeScript compile error or incompatible flags.
 
 - Time is virtual board time; durations round up to ticks. Without `--timeout`,
-  scenarios have a ten virtual second run limit (`--timeout` itself takes ticks).
+  scenarios have a ten virtual second run limit (`--timeout` itself takes ticks;
+  an explicit `--timeout 0` stops at the initial boundary).
 - GPIO edges and UART lines are observed after each board step. A level wait
   can resolve immediately; edge and line waits see only later boundaries.
 - Deadlines include their target tick. Waits resume in registration order, one

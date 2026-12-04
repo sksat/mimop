@@ -376,6 +376,7 @@ impl Engine {
                 self.now,
                 format!("always state became false: {}", state.describe()),
             );
+            f.condition = Some(state.describe());
             f.monitor = description.clone();
             self.fail(f);
         }
@@ -451,6 +452,7 @@ impl Engine {
                 MonitorKind::Always(state) if pads_changed && !state.test(pads) => {
                     violation = Some((
                         format!("always state became false: {}", state.describe()),
+                        state.describe(),
                         None,
                         None,
                         monitor.description.clone(),
@@ -463,6 +465,7 @@ impl Engine {
                     let matched = events.iter().find(|e| cond.matches(e)).unwrap();
                     violation = Some((
                         format!("never event matched: {}", matched.kind.describe()),
+                        cond.describe(),
                         None,
                         None,
                         monitor.description.clone(),
@@ -488,6 +491,12 @@ impl Engine {
                     {
                         violation = Some((
                             "implication response deadline elapsed".into(),
+                            format!(
+                                "{} -> {} within {}",
+                                trigger.describe(),
+                                response.describe(),
+                                crate::time::format_tick(*within, self.outcome.sys_clk_hz)
+                            ),
                             Some(trigger_tick),
                             Some(deadline),
                             monitor.description.clone(),
@@ -501,8 +510,9 @@ impl Engine {
                 break;
             }
         }
-        if let Some((message, trigger_tick, deadline, monitor, site)) = violation {
+        if let Some((message, condition, trigger_tick, deadline, monitor, site)) = violation {
             let mut f = Failure::new(FailureKind::MonitorViolation, tick, message);
+            f.condition = Some(condition);
             f.trigger_tick = trigger_tick;
             f.deadline = deadline;
             f.monitor = monitor;
@@ -679,9 +689,11 @@ mod tests {
             }],
         );
         e.observe(6, 0, &[]);
+        let failure = e.outcome.failure.unwrap();
+        assert_eq!(failure.kind, FailureKind::MonitorViolation);
         assert_eq!(
-            e.outcome.failure.unwrap().kind,
-            FailureKind::MonitorViolation
+            failure.condition.as_deref(),
+            Some("rise(gpio1) -> rise(gpio2) within 2us")
         );
     }
     #[test]
@@ -742,10 +754,9 @@ mod tests {
                 kind: EventKind::Fall(3),
             }],
         );
-        assert_eq!(
-            e.outcome.failure.unwrap().kind,
-            FailureKind::MonitorViolation
-        );
+        let failure = e.outcome.failure.unwrap();
+        assert_eq!(failure.kind, FailureKind::MonitorViolation);
+        assert_eq!(failure.condition.as_deref(), Some("fall(gpio3)"));
         let mut e = engine();
         let counter = e.count(Condition::Rise(2));
         assert_eq!(
@@ -754,10 +765,9 @@ mod tests {
         );
         let mut e = engine();
         e.always(State::Level(1, true), None);
-        assert_eq!(
-            e.outcome.failure.unwrap().kind,
-            FailureKind::MonitorViolation
-        );
+        let failure = e.outcome.failure.unwrap();
+        assert_eq!(failure.kind, FailureKind::MonitorViolation);
+        assert_eq!(failure.condition.as_deref(), Some("gpio1 high"));
     }
     #[test]
     fn sleep_overshoot_and_zero_time_guard() {

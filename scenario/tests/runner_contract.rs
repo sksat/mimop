@@ -127,7 +127,7 @@ fn input_is_seen_after_next_step_and_event_tick_is_observed() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.gpio(2)?.set(true)?;
@@ -149,7 +149,7 @@ fn line_contains_bytes_before_wait_registration() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.sleep(ticks(2)).await?;
@@ -170,7 +170,7 @@ fn uart_drop_is_input_rejected() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.uart(0)?.send("x", None)?;
@@ -190,7 +190,7 @@ fn uart_queue_full_continuation_is_reported() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.uart(0)?.send("x", Some(9600))?;
@@ -212,7 +212,7 @@ fn halt_with_pending_main_is_board_halted() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.sleep(ticks(10)).await?;
@@ -228,7 +228,7 @@ fn pending_implication_at_completion_is_inconclusive() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.monitor()
@@ -247,7 +247,7 @@ fn monitor_violation_has_rust_registration_site() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.monitor().always(gpio(2).is_high());
@@ -259,6 +259,34 @@ fn monitor_violation_has_rust_registration_site() {
     assert!(failure.site.unwrap().file.ends_with("runner_contract.rs"));
 }
 #[test]
+fn explicit_zero_limit_stops_at_initial_boundary() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(0),
+        },
+        |s| async move {
+            s.sleep(ticks(2)).await?;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome.end_tick, 0);
+    assert_eq!(outcome.failure.unwrap().kind, FailureKind::RunLimit);
+
+    let mut board = Fake::default();
+    let settled = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(0),
+        },
+        |_s| async { Ok(()) },
+    );
+    assert!(settled.passed, "{settled}");
+}
+#[test]
 fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
     use essiun_scenario::Runner;
     use essiun_wave::signal::SignalKind;
@@ -267,7 +295,7 @@ fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report()
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
     );
     let outcome = runner.run_with_initial_hook(
@@ -293,7 +321,7 @@ fn timeout_is_delivered_to_rust_task_and_can_be_caught() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             let failure = s.wait(gpio(25).rise()).within(ticks(1)).await.unwrap_err();
@@ -314,7 +342,7 @@ fn from_event_with_elapsed_deadline_times_out_immediately() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             let ready = s.wait(uart(0).line("ready")).await?;
@@ -342,7 +370,7 @@ fn failing_scenario_continuation_returns_labelled_error() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             s.uart(0)?.send("x", None)?;
@@ -365,7 +393,7 @@ fn run_limit_lists_pending_wait() {
         &mut board,
         RunConfig {
             seed: 42,
-            limit_ticks: 4,
+            limit_ticks: Some(4),
         },
         |s| async move {
             s.wait(gpio(25).rise()).within(ticks(100)).await?;
@@ -393,7 +421,7 @@ fn simultaneous_waiters_resume_and_apply_inputs_in_order() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             let a = s.clone();
@@ -427,7 +455,7 @@ fn level_wait_returns_level_event() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             let event = s.wait(gpio(2).level(false)).await?;
@@ -444,7 +472,7 @@ fn zero_time_resumption_guard_fails_at_runner_boundary() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 20,
+            limit_ticks: Some(20),
         },
         |s| async move {
             loop {

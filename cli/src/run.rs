@@ -766,13 +766,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
 
     let trace = args.trace || args.trace_regs;
-    #[cfg(feature = "scenario")]
-    let default_limit = if args.scenario.is_some() {
-        sys.sys_clk_hz().saturating_mul(10)
-    } else {
-        100_000
-    };
-    #[cfg(not(feature = "scenario"))]
     let default_limit = 100_000;
     let limit = Tick(args.timeout.unwrap_or(default_limit));
 
@@ -829,7 +822,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
     #[cfg(feature = "scenario")]
     if let Some(compiled) = scenario_source {
-        let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled, limit.0)?;
+        let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled)?;
         let (report, outcome) = outcome;
         for warning in &report.warnings {
             eprintln!("input: {warning}");

@@ -10,7 +10,7 @@
 //! at or after their target. All time uses board ticks. UART regexes use Rust
 //! regex syntax, without lookaround or backreferences. Named RNG streams are
 //! independent and may be claimed once per run.
-//! A zero `RunConfig::limit_ticks` selects ten virtual seconds. A completed
+//! An absent `RunConfig::limit_ticks` selects ten virtual seconds. A completed
 //! main task passes only after spawned tasks settle and monitor obligations
 //! clear. Abandoned waits are warnings. UART sends report accepted bytes,
 //! retries, and drops by request index; drops fail the run. The Rust async

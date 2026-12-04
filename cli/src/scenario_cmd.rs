@@ -69,7 +69,6 @@ pub fn drive<'a>(
     board: &'a mut dyn CliBoard,
     session: Session<'a>,
     compiled: ts::CompiledScript,
-    limit: u64,
 ) -> Result<(SessionReport, ScenarioOutcome), String> {
     let recording = if let Some(path) = &args.vcd {
         let gpio_count = board.gpio_output_state().pin_count;
@@ -86,7 +85,7 @@ pub fn drive<'a>(
         session,
         RunConfig {
             seed: args.seed,
-            limit_ticks: limit,
+            limit_ticks: args.timeout,
         },
     );
     let outcome = ts::run_compiled_with_runner(&mut runner, compiled, |session, board| {

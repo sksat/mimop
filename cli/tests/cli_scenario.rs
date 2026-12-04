@@ -200,10 +200,18 @@ fn failure_and_input_errors() {
         stderr.contains("MonitorViolation") && stderr.contains("s6_too_tight.ts:4:"),
         "{stderr}"
     );
+    assert!(
+        stderr.contains("rise(gpio3) -> rise(gpio4) within 10us"),
+        "{stderr}"
+    );
     let data = json(&report);
     assert_eq!(data["passed"], false);
     assert_eq!(data["seed"], 0);
     assert_eq!(data["failure"]["kind"], "MonitorViolation");
+    assert_eq!(
+        data["failure"]["condition"],
+        "rise(gpio3) -> rise(gpio4) within 10us"
+    );
     assert_eq!(data["failure"]["site"]["line"], 4);
     let bad = run_example(&fw, &script, &["--steps", "10"]);
     assert_eq!(bad.status.code(), Some(2));
@@ -213,6 +221,17 @@ fn failure_and_input_errors() {
     let output = run_example(&fw, &compile, &[]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("bad.ts:1:"));
+}
+#[test]
+fn explicit_zero_timeout_stops_scenario_at_initial_boundary() {
+    let Some(fw) = build("s6") else {
+        return;
+    };
+    let output = run_example(&fw, &fixture("s6_too_tight.ts"), &["--timeout", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("RunLimit"), "{stderr}");
+    assert!(stderr.contains("tick 0"), "{stderr}");
 }
 #[test]
 fn determinism_vcd_and_replay() {

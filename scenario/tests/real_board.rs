@@ -12,7 +12,7 @@ fn pico_mirrors_input_and_is_deterministic() {
             &mut board,
             RunConfig {
                 seed: 42,
-                limit_ticks: 1000,
+                limit_ticks: Some(1000),
             },
             |s| async move {
                 s.gpio_named("GP2")?.set(true)?;
@@ -38,7 +38,7 @@ fn rust_wait_validates_soc_pin_range() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move {
             s.wait(gpio(40).level(false)).await?;
@@ -53,7 +53,7 @@ fn rust_wait_validates_soc_pin_range() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move { s.wait(gpio(48).rise()).await.map(|_| ()) },
     );
@@ -68,7 +68,7 @@ fn rust_wait_validates_soc_pin_range() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move {
             s.count(gpio(48).rise());
@@ -85,7 +85,7 @@ fn rust_wait_validates_soc_pin_range() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move {
             s.monitor().always(gpio(48).is_low());
@@ -104,7 +104,7 @@ fn uno_mirrors_d2_to_d13() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 1000,
+            limit_ticks: Some(1000),
         },
         |s| async move {
             s.gpio_named("D2")?.set(true)?;
@@ -122,7 +122,7 @@ fn spawned_task_keeps_the_run_alive() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move {
             let child = s.clone();
@@ -146,7 +146,7 @@ fn spawned_rejection_fails_fast() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |s| async move {
             let child = s.clone();
@@ -171,7 +171,7 @@ fn stalled_and_run_limit_are_distinct() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 100,
+            limit_ticks: Some(100),
         },
         |_| async move {
             std::future::pending::<()>().await;
@@ -184,7 +184,7 @@ fn stalled_and_run_limit_are_distinct() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 10,
+            limit_ticks: Some(10),
         },
         |s| async move {
             s.sleep(ticks(100)).await?;
@@ -202,7 +202,7 @@ fn time_only_boundaries_do_not_replay_earlier_events() {
         &mut board,
         RunConfig {
             seed: 0,
-            limit_ticks: 1000,
+            limit_ticks: Some(1000),
         },
         |s| async move {
             let rises = s.count(gpio(25).rise());

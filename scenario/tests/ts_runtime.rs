@@ -10,7 +10,7 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
         &mut pico(),
         RunConfig {
             seed: 42,
-            limit_ticks: 1000,
+            limit_ticks: Some(1000),
         },
         source,
         "test.ts",
@@ -45,7 +45,7 @@ fn runaway_budget_is_per_quiescence() {
     let mut board = pico();
     let yielding = run_ts(
         &mut board,
-        RunConfig { seed: 0, limit_ticks: 300_000 },
+        RunConfig { seed: 0, limit_ticks: Some(300_000) },
         "export default async function(s) { for (let i=0; i<300; i++) { let sum=0; for (let j=0; j<5000; j++) sum+=j; await s.sleep('1us'); } }",
         "yielding.ts",
     ).unwrap();
@@ -57,7 +57,7 @@ fn observing_pin_outside_drive_mask_is_allowed() {
     let mut board = essiun_rp_pico2::Pico2System::new();
     let outcome = run_ts(
         &mut board,
-        RunConfig { seed: 0, limit_ticks: 100 },
+        RunConfig { seed: 0, limit_ticks: Some(100) },
         "export default async function(s) { await s.wait(s.gpio(40).low()); try { s.gpio(40).set(true); } catch(e) { s.log(e.message); } }",
         "pico2.ts",
     ).unwrap();
@@ -133,6 +133,10 @@ fn monitor_violation_has_site() {
         "{o}"
     );
     assert_eq!(o.failure.as_ref().unwrap().site.as_ref().unwrap().line, 2);
+    assert_eq!(
+        o.failure.as_ref().unwrap().condition.as_deref(),
+        Some("rise(gpio25) -> rise(gpio24) within 8ns")
+    );
 }
 #[test]
 fn unhandled_rejection_is_script_error() {
@@ -174,7 +178,7 @@ fn evaluated_module_import_has_no_loader() {
 #[test]
 fn uno_named_pins_drive_mirror() {
     let mut board = uno();
-    let o=run_ts(&mut board,RunConfig { seed:0,limit_ticks:1000 },"export default async function(s) { s.gpio('D2').set(true); await s.wait(s.gpio('D13').rise(),{within:'1ms'}); }","uno.ts").unwrap();
+    let o=run_ts(&mut board,RunConfig { seed:0,limit_ticks:Some(1000) },"export default async function(s) { s.gpio('D2').set(true); await s.wait(s.gpio('D13').rise(),{within:'1ms'}); }","uno.ts").unwrap();
     assert!(o.passed, "{o}");
 }
 #[test]

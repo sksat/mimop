@@ -17,7 +17,7 @@ use std::task::{Context, Poll, Wake, Waker};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RunConfig {
     pub seed: u64,
-    pub limit_ticks: u64,
+    pub limit_ticks: Option<u64>,
 }
 pub struct Runner<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> {
     board: &'a mut B,
@@ -87,9 +87,11 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
         )
     }
     pub fn with_session(board: &'a mut B, session: Session<'a>, mut config: RunConfig) -> Self {
-        if config.limit_ticks == 0 {
-            config.limit_ticks = board.sys_clk_hz().saturating_mul(10);
-        }
+        config.limit_ticks = Some(
+            config
+                .limit_ticks
+                .unwrap_or_else(|| board.sys_clk_hz().saturating_mul(10)),
+        );
         Self {
             board,
             session,
@@ -400,7 +402,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
                 ));
                 break;
             }
-            if self.board.current_tick().0 >= self.config.limit_ticks {
+            if self.board.current_tick().0 >= self.config.limit_ticks.unwrap() {
                 shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::RunLimit,
                     self.board.current_tick().0,

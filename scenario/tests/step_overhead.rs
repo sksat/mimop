@@ -24,7 +24,7 @@ fn bench_step_overhead() {
         &mut b,
         RunConfig {
             seed: 0,
-            limit_ticks: n * 2,
+            limit_ticks: Some(n * 2),
         },
         |s| async move {
             let _c = s.count(gpio(25).rise());
@@ -60,7 +60,7 @@ fn bench_ts_step_overhead() {
     let t = Instant::now();
     let o = essiun_scenario::ts::run_ts(
         &mut b,
-        RunConfig { seed: 0, limit_ticks: n * 2 },
+        RunConfig { seed: 0, limit_ticks: Some(n * 2) },
         "export default async function(s) { const c = s.count(s.gpio(25).rise()); await s.sleep('100ms'); }",
         "bench.ts",
     ).unwrap();
