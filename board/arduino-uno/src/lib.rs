@@ -474,7 +474,7 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         }
         self.system
             .adc
-            .inject_channel_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+            .set_channel_input_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
         Ok(())
     }
 }

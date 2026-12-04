@@ -741,14 +741,6 @@ fn resolve_gpio_with(
     profile: &mut ProfileCounters,
 ) {
     profile.inc_gpio_resolves();
-    let ((lo_out, lo_oe), (hi_out, hi_oe)) = gpio_output_levels(periph);
-    resolved_gpio.set_out(lo_out);
-    resolved_gpio.set_oe(lo_oe);
-    resolved_gpio_hi.set_out(hi_out);
-    resolved_gpio_hi.set_oe(hi_oe);
-}
-
-fn gpio_output_levels(periph: &Peripherals) -> ((u32, u32), (u32, u32)) {
     let sio_out = periph.sio.gpio.out();
     let sio_oe = periph.sio.gpio.oe();
     let pio0_out = periph.pio0.gpio_out();
@@ -776,15 +768,13 @@ fn gpio_output_levels(periph: &Peripherals) -> ((u32, u32), (u32, u32)) {
         | (pio1_oe & pio1_mask)
         | (pio2_oe & pio2_mask)
         | hstx_mask;
+    resolved_gpio.set_out(lo_out);
+    resolved_gpio.set_oe(lo_oe);
+
     // Hi bank remains SIO-only until PIO GPIOBASE is wired.
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-    (
-        (lo_out, lo_oe),
-        (
-            periph.sio.gpio_hi.out() & hi_sio_mask,
-            periph.sio.gpio_hi.oe() & hi_sio_mask,
-        ),
-    )
+    resolved_gpio_hi.set_out(periph.sio.gpio_hi.out() & hi_sio_mask);
+    resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
 }
 
 fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
@@ -793,10 +783,14 @@ fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
     }
     // Readback observes the current pad drive; silicon's two-cycle input
     // synchronizer is outside this model's instruction-level timing.
-    let ((lo_out, lo_oe), (hi_out, hi_oe)) = gpio_output_levels(periph);
+    // Resolve into scratch state so the hot resolve path stays untouched;
+    // reads of GPIO_IN are rare compared with resolves.
+    let mut lo = GpioState::default();
+    let mut hi = GpioState::default();
+    resolve_gpio_with(periph, &mut lo, &mut hi, &mut ProfileCounters::default());
     match offset {
-        0x004 => Some((lo_out & lo_oe) | (periph.sio.gpio.input() & !lo_oe)),
-        0x008 => Some(((hi_out & hi_oe) | (periph.sio.gpio_hi.input() & !hi_oe)) & 0xffff),
+        0x004 => Some((lo.out() & lo.oe()) | (periph.sio.gpio.input() & !lo.oe())),
+        0x008 => Some(((hi.out() & hi.oe()) | (periph.sio.gpio_hi.input() & !hi.oe())) & 0xffff),
         _ => None,
     }
 }
