@@ -18,9 +18,18 @@ export function useEmulatorWorker(board: Board) {
   const [loadErrorKind, setLoadErrorKind] = useState<"read" | "load" | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
-  const samplePreviousRef = useRef<{ loaded: boolean; fileName: string | null } | null>(null);
+  const samplePreviousRef = useRef<{
+    loaded: boolean;
+    fileName: string | null;
+  } | null>(null);
   const lastLoadRef = useRef<{ data: Uint8Array; name: string } | null>(null);
   const loadingRef = useRef(false);
+  const loadInProgressRef = useRef(false);
+  const [loadInProgress, setLoadInProgress] = useState(false);
+  const setLoadBusy = useCallback((value: boolean) => {
+    loadInProgressRef.current = value;
+    setLoadInProgress(value);
+  }, []);
   const [running, setRunning] = useState(false);
   const [halted, setHalted] = useState(false);
   const [haltReason, setHaltReason] = useState<string | undefined>(undefined);
@@ -205,6 +214,7 @@ export function useEmulatorWorker(board: Board) {
           setWasmReady(true);
           break;
         case "load_done":
+          setLoadBusy(false);
           setRttAvailable(event.rtt);
           loadingRef.current = false;
           setLoading(false);
@@ -221,6 +231,7 @@ export function useEmulatorWorker(board: Board) {
           break;
         case "error":
           if (loadingRef.current) {
+            setLoadBusy(false);
             loadingRef.current = false;
             setLoading(false);
             setLoaded(false);
@@ -283,9 +294,17 @@ export function useEmulatorWorker(board: Board) {
       workerRef.current = null;
       worker.terminate();
     };
-  }, [board, setWarning, appendUartOutput]);
+  }, [board, setWarning, appendUartOutput, setLoadBusy]);
+
+  const beginFileRead = useCallback(() => {
+    if (loadInProgressRef.current || running) return false;
+    setLoadBusy(true);
+    return true;
+  }, [running, setLoadBusy]);
 
   const loadElf = useCallback((data: Uint8Array, name = "firmware") => {
+    if (loadingRef.current) return;
+    setLoadBusy(true);
     samplePreviousRef.current = null;
     setSampleError(null);
     loadingRef.current = true;
@@ -319,10 +338,11 @@ export function useEmulatorWorker(board: Board) {
     // worker posts right after `load_done`.
     setGpio(undefined);
     send({ type: "load_elf", data });
-  }, [setWarning, resetAllUartOutput]);
+  }, [setWarning, resetAllUartOutput, setLoadBusy]);
 
   const reset = useCallback(() => {
-    if (!loaded) return;
+    if (!loaded || loadInProgressRef.current) return;
+    setLoadBusy(true);
     loadingRef.current = true;
     setLoading(true);
     // Like loadElf: Run / Step stay disabled until the worker confirms
@@ -343,16 +363,18 @@ export function useEmulatorWorker(board: Board) {
     setGpio(undefined);
     setWarning(null);
     send({ type: "reset" });
-  }, [loaded, resetAllUartOutput, setWarning]);
+  }, [loaded, resetAllUartOutput, setWarning, setLoadBusy]);
 
   const retryLoad = useCallback(() => {
     const last = lastLoadRef.current;
-    if (last) loadElf(last.data, last.name);
+    if (last && !loadInProgressRef.current) loadElf(last.data, last.name);
   }, [loadElf]);
 
   const dismissError = useCallback(() => setError(null), []);
 
   const beginSampleLoad = useCallback((name: string) => {
+    if (loadInProgressRef.current || running) return false;
+    setLoadBusy(true);
     samplePreviousRef.current = { loaded, fileName };
     setSampleError(null);
     setFileName(name);
@@ -360,9 +382,15 @@ export function useEmulatorWorker(board: Board) {
     setLoadError(null);
     setLoadErrorKind(null);
     setLoaded(false);
-  }, [loaded, fileName]);
+    return true;
+  }, [loaded, fileName, running, setLoadBusy]);
 
-  const failSampleLoad = useCallback((name: string, title: string, message: string) => {
+  const failSampleLoad = useCallback((
+    name: string,
+    title: string,
+    message: string,
+  ) => {
+    setLoadBusy(false);
     const previous = samplePreviousRef.current;
     samplePreviousRef.current = null;
     const reason = message.replace(/\.+$/, "");
@@ -370,7 +398,9 @@ export function useEmulatorWorker(board: Board) {
       setFileName(previous.fileName);
       setLoaded(true);
       setLoading(false);
-      setSampleError(`Could not load sample ${title}: ${reason}. ${previous.fileName} is still loaded.`);
+      setSampleError(
+        `Could not load sample ${title}: ${reason}. ${previous.fileName} is still loaded.`,
+      );
       return;
     }
     lastLoadRef.current = null;
@@ -379,11 +409,12 @@ export function useEmulatorWorker(board: Board) {
     setLoading(false);
     setLoadErrorKind("load");
     setLoadError(`${reason}.`);
-  }, []);
+  }, [setLoadBusy]);
 
   const dismissSampleError = useCallback(() => setSampleError(null), []);
 
   const failFileRead = useCallback((name: string, message: string) => {
+    setLoadBusy(false);
     const reason = message.replace(/\.+$/, "");
     if (loaded && !loadingRef.current) {
       // The read failed before any load_elf was sent, so the worker
@@ -401,7 +432,7 @@ export function useEmulatorWorker(board: Board) {
     setLoading(false);
     setLoadErrorKind("read");
     setLoadError(`Could not read ${name}: ${reason}.`);
-  }, [loaded, fileName]);
+  }, [loaded, fileName, setLoadBusy]);
 
   const run = useCallback(() => {
     send({ type: "run" });
@@ -473,6 +504,8 @@ export function useEmulatorWorker(board: Board) {
     failFileRead,
     failSampleLoad,
     beginSampleLoad,
+    beginFileRead,
+    loadInProgress,
     wasmReady,
     loaded,
     running,

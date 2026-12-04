@@ -4,7 +4,7 @@ import { getSamplesForBoard, loadSample } from "../samples";
 import type { Sample } from "../samples";
 
 interface LoaderCallbacks {
-  beginSampleLoad: (name: string) => void;
+  beginSampleLoad: (name: string) => boolean;
   failSampleLoad: (name: string, title: string, message: string) => void;
   loadElf: (bytes: Uint8Array, name: string) => void;
   retryLoad: () => void;
@@ -26,7 +26,7 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
   }, [board]);
 
   const loadSelectedSample = useCallback(async (sample: Sample) => {
-    beginSampleLoad(sample.file);
+    if (!beginSampleLoad(sample.file)) return;
     try {
       const bytes = await loadSample(sample);
       failedSample.current = null;

@@ -69,7 +69,10 @@ test("first run and persistent invalid file error", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
-  await expect(page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" })).toBeEnabled();
+  await expect(
+    page.getByRole("toolbar", { name: "Emulator controls" })
+      .getByRole("button", { name: "Open ELF…" }),
+  ).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Ready",

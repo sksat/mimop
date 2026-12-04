@@ -66,7 +66,10 @@ export function DebugDrawer({
 
   useEffect(() => {
     if (!open) return;
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -129,7 +132,9 @@ export function DebugDrawer({
       aria-labelledby="debug-drawer-title"
     >
       <div className="debug-drawer-header">
-        <h2 className="debug-drawer-title" id="debug-drawer-title">Debug snapshot</h2>
+        <h2 className="debug-drawer-title" id="debug-drawer-title">
+          Debug snapshot
+        </h2>
         {envelope && (
           <div className="debug-drawer-meta">
             <span>board: {envelope.board}</span>

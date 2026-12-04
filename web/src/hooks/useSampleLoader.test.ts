@@ -22,7 +22,7 @@ const sample: Sample = {
 };
 
 const callbacks = {
-  beginSampleLoad: vi.fn(),
+  beginSampleLoad: vi.fn(() => true),
   failSampleLoad: vi.fn(),
   loadElf: vi.fn(),
   retryLoad: vi.fn(),

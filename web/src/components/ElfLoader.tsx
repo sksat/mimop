@@ -14,6 +14,9 @@ interface ElfLoaderProps {
   loadError: string | null;
   loadErrorKind: "read" | "load" | null;
   disabled: boolean;
+  loadInProgress?: boolean;
+  onBeginRead?: () => boolean;
+  onReadingChange?: (reading: boolean) => void;
   onLoad: (data: Uint8Array, name: string) => void;
   onReadError: (name: string, message: string) => void;
   onRetry: () => void;
@@ -30,6 +33,9 @@ export function ElfLoader({
   loadError,
   loadErrorKind,
   disabled,
+  loadInProgress = false,
+  onBeginRead,
+  onReadingChange,
   onLoad,
   onReadError,
   onRetry,
@@ -42,9 +48,10 @@ export function ElfLoader({
   const [readingName, setReadingName] = useState<string | null>(null);
   const [dropMessage, setDropMessage] = useState<string | null>(null);
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const blocked = disabled || state === "loading" || readingName !== null;
+  const blocked =
+    disabled || loadInProgress || state === "loading" || readingName !== null;
   const blockedReason =
-    state === "loading" || readingName !== null
+    loadInProgress || state === "loading" || readingName !== null
       ? "Wait for firmware to finish loading"
       : "Pause the emulator to load other firmware";
 
@@ -60,17 +67,23 @@ export function ElfLoader({
         notifyBlocked();
         return;
       }
+      if (onBeginRead && !onBeginRead()) {
+        notifyBlocked();
+        return;
+      }
       lastFileRef.current = file;
       setReadingName(file.name);
+      onReadingChange?.(true);
       try {
         onLoad(new Uint8Array(await file.arrayBuffer()), file.name);
       } catch (error) {
         onReadError(file.name, String(error));
       } finally {
         setReadingName(null);
+        onReadingChange?.(false);
       }
     },
-    [blocked, notifyBlocked, onLoad, onReadError],
+    [blocked, notifyBlocked, onBeginRead, onLoad, onReadError, onReadingChange],
   );
 
   useEffect(() => {
@@ -143,7 +156,9 @@ export function ElfLoader({
           Loading {readingName ?? fileName}…
         </p>
       )}
-      {compact && state === "no-firmware" && <span className="elf-file-name">None</span>}
+      {compact && state === "no-firmware" && (
+        <span className="elf-file-name">None</span>
+      )}
       {state !== "no-firmware" &&
         state !== "loading" &&
         state !== "load-failed" &&
@@ -184,15 +199,17 @@ export function ElfLoader({
             <p id="sample-group-label">Try a sample</p>
             {samples.map((sample) => (
               <button
-                  key={sample.id}
-                  type="button"
-                  className="elf-sample-row"
-                  aria-label={`${sample.title}: ${sample.description}`}
-                  disabled={blocked}
-                  onClick={() => void onLoadSample(sample)}
-                >
-                  <span className="elf-sample-title">{sample.title}</span>
-                  <span className="elf-sample-description">{sample.description}</span>
+                key={sample.id}
+                type="button"
+                className="elf-sample-row"
+                aria-label={`${sample.title}: ${sample.description}`}
+                disabled={blocked}
+                onClick={() => void onLoadSample(sample)}
+              >
+                <span className="elf-sample-title">{sample.title}</span>
+                <span className="elf-sample-description">
+                  {sample.description}
+                </span>
               </button>
             ))}
           </div>

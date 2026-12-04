@@ -91,8 +91,13 @@ function UartTerminalImpl({
       return;
     }
     if (!previous && !userCollapsed.current) setExpanded(true);
-    if ((userCollapsed.current && !expanded) || (expanded && !atBottom.current)) {
-      const added = output.startsWith(previous) ? output.slice(previous.length) : output;
+    if (
+      (userCollapsed.current && !expanded) ||
+      (expanded && !atBottom.current)
+    ) {
+      const added = output.startsWith(previous)
+        ? output.slice(previous.length)
+        : output;
       setUnreadLines((count) => count + (added.match(/\n/g) ?? []).length);
       setHasUnread(true);
     }
@@ -128,48 +133,43 @@ function UartTerminalImpl({
       >
         <span className="uart-label">{portName}</span>
         {!output && <span className="uart-empty">No output yet</span>}
-        {hasUnread && <span className="uart-unread">New output{unreadLines > 0 ? `: ${unreadLines} ${unreadLines === 1 ? "line" : "lines"}` : ""}</span>}
+        {hasUnread && (
+          <span className="uart-unread">
+            New output
+            {unreadLines > 0 &&
+              `: ${unreadLines} ${unreadLines === 1 ? "line" : "lines"}`}
+          </span>
+        )}
       </button>
       {/*
         Kept mounted while collapsed (only `hidden`): unmounting would
         drop an unsent RX draft and the chosen line ending.
       */}
       <div id={paneId} hidden={!expanded}>
-      <textarea
-        ref={textareaRef}
-        readOnly
-        value={displayed}
-        aria-label={outputAriaLabel}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
-          if (atBottom.current) {
-            setUnreadLines(0);
-            setHasUnread(false);
-          }
-        }}
-        style={{
-          width: "100%",
-          height,
-          fontFamily: "monospace",
-          fontSize: 13,
-          backgroundColor: "#1a1a1a",
-          color: "#0f0",
-          border: "1px solid #333",
-          borderRadius: 4,
-          padding: 8,
-          resize: "vertical",
-          display: "block",
-          marginTop: 4,
-        }}
-      />
-      {onSend && (
-        <UartRxInput
-          label={portName}
-          defaultLineEnding={defaultLineEnding}
-          onSend={onSend}
+        <textarea
+          ref={textareaRef}
+          className="uart-output"
+          readOnly
+          value={displayed}
+          aria-label={outputAriaLabel}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            atBottom.current =
+              el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+            if (atBottom.current) {
+              setUnreadLines(0);
+              setHasUnread(false);
+            }
+          }}
+          style={{ height }}
         />
-      )}
+        {onSend && (
+          <UartRxInput
+            label={portName}
+            defaultLineEnding={defaultLineEnding}
+            onSend={onSend}
+          />
+        )}
       </div>
     </div>
   );
@@ -245,45 +245,45 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
     >
       <label className="uart-send-field">
         <span>{inputAriaLabel}</span>
-      <input
-        type="text"
-        value={text}
-        aria-label={inputAriaLabel}
-        placeholder="Type text and press Enter"
-        onChange={(e) => setText(e.target.value)}
-        onCompositionStart={() => {
-          composingRef.current = true;
-        }}
-        onCompositionEnd={() => {
-          composingRef.current = false;
-        }}
-        onKeyDown={(e) => {
-          // Guard IME composition: browsers still deliver keydown
-          // (keyCode 229 on legacy paths, `isComposing` on modern
-          // ones) while the user is confirming a candidate. Both
-          // signals covered so behaviour is consistent across
-          // Chromium / Firefox / Safari.
-          if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !composingRef.current &&
-            !e.nativeEvent.isComposing
-          ) {
-            e.preventDefault();
-            handleSend();
-          }
-        }}
-        style={{
-          width: "100%",
-          fontFamily: "monospace",
-          fontSize: 13,
-          backgroundColor: "#1a1a1a",
-          color: "#0f0",
-          border: "1px solid #333",
-          borderRadius: 4,
-          padding: "6px 8px",
-        }}
-      />
+        <input
+          type="text"
+          value={text}
+          aria-label={inputAriaLabel}
+          placeholder="Type text and press Enter"
+          onChange={(e) => setText(e.target.value)}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+          }}
+          onKeyDown={(e) => {
+            // Guard IME composition: browsers still deliver keydown
+            // (keyCode 229 on legacy paths, `isComposing` on modern
+            // ones) while the user is confirming a candidate. Both
+            // signals covered so behaviour is consistent across
+            // Chromium / Firefox / Safari.
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !composingRef.current &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              handleSend();
+            }
+          }}
+          style={{
+            width: "100%",
+            fontFamily: "monospace",
+            fontSize: 13,
+            backgroundColor: "#1a1a1a",
+            color: "#0f0",
+            border: "1px solid #333",
+            borderRadius: 4,
+            padding: "6px 8px",
+          }}
+        />
       </label>
       <select
         aria-label="Line ending"

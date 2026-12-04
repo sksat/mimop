@@ -18,11 +18,53 @@ interface SampleEntry {
   id: string;
   boards: string[];
   title: string;
+  file: string;
 }
 
 const samples: SampleEntry[] = available
   ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[])
   : [];
+
+if (samples.length > 0) {
+  test("blocks file actions and page drops during a sample fetch", async ({ page }) => {
+    const sample = samples[0];
+    let releaseFetch = () => {};
+    let markFetchStarted = () => {};
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
+    const fetchReleased = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    await page.route(`**/firmware/${sample.file}`, async (route) => {
+      markFetchStarted();
+      await fetchReleased;
+      await route.continue();
+    });
+    await page.goto("/");
+    await page.getByRole("combobox", { name: "Board" })
+      .selectOption(sample.boards[0]);
+    await page.getByRole("button", { name: new RegExp(sample.title) }).click();
+    await fetchStarted;
+    await expect(page.getByRole("button", { name: "Open ELF…" }))
+      .toBeDisabled();
+    await expect(page.getByRole("combobox", { name: "Try a sample" }))
+      .toBeDisabled();
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["drop"], "dropped.elf"));
+      window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer }));
+    });
+    await expect(
+      page.getByRole("status").filter({
+        hasText: "Wait for firmware to finish loading",
+      }),
+    ).toBeVisible();
+    releaseFetch();
+    await expect(page.getByRole("status", { name: "Emulator state" }))
+      .toHaveText("Ready");
+  });
+}
 for (const board of [
   "pico",
   "xiao-rp2040",

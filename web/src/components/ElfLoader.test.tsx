@@ -100,6 +100,28 @@ describe("ElfLoader", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Wait for firmware to finish loading");
   });
 
+  it("rejects a page drop during a sample fetch", () => {
+    const onLoad = vi.fn();
+    render(
+      <ElfLoader
+        {...base}
+        disabled
+        loadInProgress
+        onLoad={onLoad}
+      />,
+    );
+    fireEvent.drop(document.body, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["x"], "drop.elf")],
+      },
+    });
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Wait for firmware to finish loading",
+    );
+  });
+
   it("identifies a failed file read and retries the same file", async () => {
     const onLoad = vi.fn();
     const onReadError = vi.fn();

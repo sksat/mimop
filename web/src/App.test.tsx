@@ -20,6 +20,19 @@ const hookState = {
   pushUartRx: vi.fn(),
 };
 
+vi.mock("./hooks/useSampleLoader", () => ({
+  useSampleLoader: () => ({
+    samples: [{
+      id: "blink", boards: ["pico"], title: "Blink",
+      description: "Toggles LED", file: "blink.elf", size: 1,
+      sha256: "abc", license: "MPL-2.0", source: ["blink.s"],
+    }],
+    loadSelectedSample: vi.fn(),
+    loadFile: vi.fn(),
+    retry: vi.fn(),
+  }),
+}));
+
 // The real hook spins up a Web Worker and instantiates the WASM module,
 // neither of which exists under jsdom. Routing is the subject here, so
 // stub the hook with a ready, idle emulator.
@@ -52,6 +65,8 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     debugSnapshotRaw: undefined,
     loadElf: vi.fn(),
     failFileRead: vi.fn(),
+    beginFileRead: vi.fn(() => true),
+    loadInProgress: false,
     retryLoad: vi.fn(),
     beginSampleLoad: vi.fn(),
     failSampleLoad: vi.fn(),
@@ -227,6 +242,18 @@ describe("App board routing", () => {
 });
 
 describe("workbench setup", () => {
+  it("disables empty-state samples while a file read is pending", () => {
+    render(<App />);
+    const file = new File(["elf"], "pending.elf");
+    vi.spyOn(file, "arrayBuffer").mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByLabelText("Firmware file"), {
+      target: { files: [file] },
+    });
+    expect(screen.getByRole("button", { name: "Blink: Toggles LED" }))
+      .toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose ELF file" }))
+      .toBeDisabled();
+  });
   it("keeps a primary file action and full-row samples in the empty state", () => {
     render(<App />);
     const empty = screen.getByRole("region", { name: "Load firmware to start" });

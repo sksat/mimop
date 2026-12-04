@@ -63,7 +63,9 @@ async function manifest(): Promise<Sample[]> {
 
 export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
   manifestPromise ??= manifest();
-  return (await manifestPromise).filter((sample) => sample.boards.includes(board));
+  return (await manifestPromise).filter((sample) =>
+    sample.boards.includes(board),
+  );
 }
 
 export async function loadSample(sample: Sample): Promise<Uint8Array> {

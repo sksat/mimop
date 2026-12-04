@@ -13,6 +13,7 @@ interface ControlsProps {
   onPause: () => void;
   onStep: () => void;
   onReset: () => void;
+  loadInProgress?: boolean;
   onSetTargetSpeed: (target: SpeedTarget) => void;
   /**
    * UI-5 follow-up: the DebugDrawer toggle now lives here (next to Run /
@@ -48,6 +49,12 @@ function formatSpeed(speed: number): string {
   return `${speed.toExponential(1)}x`;
 }
 
+function controlHint(halted: boolean, haltReason?: string): string {
+  if (!halted) return "Load firmware to enable Run and Step";
+  const detail = haltReason ? `: ${haltReason}` : "";
+  return `Halted${detail}. Reset or load another firmware to continue.`;
+}
+
 export function Controls({
   running,
   loaded,
@@ -61,12 +68,14 @@ export function Controls({
   onPause,
   onStep,
   onReset,
+  loadInProgress = false,
   onSetTargetSpeed,
   debugDrawerOpen,
   onToggleDebugDrawer,
   showHint = true,
 }: ControlsProps) {
-  const selectValue = targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
+  const selectValue =
+    targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
 
   return (
     <div className="controls-strip">
@@ -93,41 +102,51 @@ export function Controls({
         >
           Step
         </button>
-        <button className="btn" onClick={onReset} disabled={!loaded}>Reset</button>
+        <button
+          className="btn"
+          onClick={onReset}
+          disabled={!loaded || loadInProgress}
+        >
+          Reset
+        </button>
       </div>
       <label className="speed-field">
-          <span>Speed</span>
-          <select
-            className="speed-select"
-            value={selectValue}
-            onChange={(e) => {
-              const v = e.target.value;
-              onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
-            }}
-          >
-            {SPEED_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+        <span>Speed</span>
+        <select
+          className="speed-select"
+          value={selectValue}
+          onChange={(e) => {
+            const v = e.target.value;
+            onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
+          }}
+        >
+          {SPEED_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
       </label>
       {showHint && (!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
-          {halted
-            ? `Halted${haltReason ? `: ${haltReason}` : ""}. Reset or load another firmware to continue.`
-            : "Load firmware to enable Run and Step"}
+          {controlHint(halted, haltReason)}
         </p>
       )}
       <div className="tick-display">
-        <span className="tick-value">{tick.toLocaleString()}</span> ticks (<span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
+        <span className="tick-value">{tick.toLocaleString()}</span> ticks (
+        <span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
         {speed !== undefined && (
           <span className="tick-speed">
             <span className="tick-value">{formatSpeed(speed)}</span> realtime
           </span>
         )}
       </div>
-      <button type="button" className="btn debug-drawer-toggle" onClick={onToggleDebugDrawer} aria-expanded={debugDrawerOpen}>
+      <button
+        type="button"
+        className="btn debug-drawer-toggle"
+        onClick={onToggleDebugDrawer}
+        aria-expanded={debugDrawerOpen}
+      >
         Debug
       </button>
     </div>

@@ -29,6 +29,8 @@
   --chip-text: #888;
 
   --led-green-on: #00ff44;
+  --uart-output-text: #00ff44;
+  --uart-output-bg: #141418;
   --led-green-glow: rgba(0, 255, 68, 0.6);
 
   --accent-raspberry: #c51a4a;
@@ -816,6 +818,19 @@ body {
 .warning-banner { color: var(--text-info); background: var(--bg-info); }
 .output-heading { margin: 0 0 8px; font: 600 18px var(--font-ui); color: var(--text-primary); }
 .uart-pane { margin-bottom: 8px; }
+.uart-output {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  background: var(--uart-output-bg);
+  color: var(--uart-output-text);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  resize: vertical;
+  display: block;
+  margin-top: 4px;
+}
 .uart-disclosure { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); background: var(--bg-panel); color: var(--text-primary); text-align: left; cursor: pointer; }
 .uart-disclosure .uart-label { font-family: var(--font-ui); font-weight: 600; }
 .uart-empty, .rtt-capability { color: var(--text-muted); font: 12px var(--font-ui); }

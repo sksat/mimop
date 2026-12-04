@@ -27,6 +27,7 @@ describe("chrome contrast", () => {
     ["text-primary", "bg-button"], ["accent-green", "bg-button"],
     ["accent-orange", "bg-button"], ["text-warning", "bg-warning"],
     ["text-error", "bg-error"], ["text-info", "bg-info"],
+    ["uart-output-text", "uart-output-bg"],
     ["led-green-on", "bg-workbench"],
   ];
   it.each(pairs)("%s on %s is at least 4.5:1", (fg, bg) => {

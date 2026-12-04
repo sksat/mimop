@@ -211,7 +211,13 @@ describe("useEmulatorWorker", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "current.elf"));
     simulateEvent({ type: "load_done", rtt: false });
+    act(() => expect(result.current.beginFileRead()).toBe(true));
+    expect(result.current.loadInProgress).toBe(true);
+    const commandCount = mockWorker.postMessage.mock.calls.length;
+    act(() => result.current.reset());
+    expect(mockWorker.postMessage).toHaveBeenCalledTimes(commandCount);
     act(() => result.current.failFileRead("unreadable.elf", "disk error"));
+    expect(result.current.loadInProgress).toBe(false);
     expect(result.current.loaded).toBe(true);
     expect(result.current.uiState).toBe("ready");
     expect(result.current.fileName).toBe("current.elf");
@@ -496,6 +502,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
     act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
     act(() => result.current.loadElf(new Uint8Array([2])));
 
     simulateEvent({ type: "uart", port: 0, data: "first load", epoch: 1 });

@@ -79,8 +79,31 @@ function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
 const UART_HEIGHT_SINGLE = 200;
 const UART_HEIGHT_STACKED = 150;
 
-function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (board: Board) => void }) {
+function toolbarHint(
+  running: boolean,
+  loading: boolean,
+  halted: boolean,
+  haltReason?: string,
+): string {
+  if (running) return "Pause the emulator to load other firmware";
+  if (loading) return "Wait for firmware to finish loading";
+  if (halted) {
+    const detail = haltReason ? `: ${haltReason}` : "";
+    return `Halted${detail}. Reset or load another firmware to continue.`;
+  }
+  return "Load firmware to enable Run and Step";
+}
+
+function Workbench({
+  board,
+  onBoardChange,
+}: {
+  board: Board;
+  onBoardChange: (board: Board) => void;
+}) {
   const emu = useEmulatorWorker(board);
+  const [readingFile, setReadingFile] = useState(false);
+  const loadBusy = emu.loadInProgress || readingFile;
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const sampleLoader = useSampleLoader(board, emu);
@@ -122,78 +145,127 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot}
       />
 
-      <div className="workbench-toolbar" role="toolbar" aria-label="Emulator controls">
+      <div
+        className="workbench-toolbar"
+        role="toolbar"
+        aria-label="Emulator controls"
+      >
         <div className="toolbar-setup">
-          <BoardSelector board={board} onChange={onBoardChange} disabled={false} />
+          <BoardSelector
+            board={board}
+            onChange={onBoardChange}
+            disabled={false}
+          />
           <div className="firmware-field">
             <span className="firmware-label">Firmware</span>
             <ElfLoader
-          compact
-          inputRef={firmwareInputRef}
-          boardName={getBoardInfo(board).displayName}
-          samples={sampleLoader.samples}
-          onLoadSample={sampleLoader.loadSelectedSample}
-          state={emu.uiState}
-          fileName={emu.fileName}
-          loadError={emu.loadError}
-          loadErrorKind={emu.loadErrorKind}
-          disabled={emu.running}
-          onLoad={sampleLoader.loadFile}
-          onReadError={emu.failFileRead}
-          onRetry={sampleLoader.retry}
-        />
+              compact
+              inputRef={firmwareInputRef}
+              boardName={getBoardInfo(board).displayName}
+              samples={sampleLoader.samples}
+              onLoadSample={sampleLoader.loadSelectedSample}
+              state={emu.uiState}
+              fileName={emu.fileName}
+              loadError={emu.loadError}
+              loadErrorKind={emu.loadErrorKind}
+              disabled={emu.running || loadBusy}
+              loadInProgress={loadBusy}
+              onBeginRead={emu.beginFileRead}
+              onReadingChange={setReadingFile}
+              onLoad={sampleLoader.loadFile}
+              onReadError={emu.failFileRead}
+              onRetry={sampleLoader.retry}
+            />
           </div>
           <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
         </div>
         <div className="toolbar-run">
-        <Controls
-          showHint={false}
-          running={emu.running}
-          loaded={emu.loaded}
-          halted={emu.halted}
-          haltReason={emu.haltReason}
-          tick={emu.tick}
-          sysClkHz={emu.sysClkHz}
-          speed={emu.speed}
-          targetSpeed={emu.targetSpeed}
-          onRun={emu.run}
-          onPause={emu.pause}
-          onStep={emu.step}
-          onReset={emu.reset}
-          onSetTargetSpeed={emu.setTargetSpeed}
-          debugDrawerOpen={debugDrawerOpen}
-          onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
-        />
+          <Controls
+            showHint={false}
+            running={emu.running}
+            loaded={emu.loaded}
+            halted={emu.halted}
+            haltReason={emu.haltReason}
+            tick={emu.tick}
+            sysClkHz={emu.sysClkHz}
+            speed={emu.speed}
+            targetSpeed={emu.targetSpeed}
+            onRun={emu.run}
+            onPause={emu.pause}
+            onStep={emu.step}
+            onReset={emu.reset}
+            loadInProgress={loadBusy}
+            onSetTargetSpeed={emu.setTargetSpeed}
+            debugDrawerOpen={debugDrawerOpen}
+            onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
+          />
         </div>
-        {(!emu.loaded || emu.halted || emu.running || emu.uiState === "loading") && (
-          <p id={!emu.loaded || emu.halted ? "run-step-hint" : undefined} className="toolbar-hint">
-            {emu.running ? "Pause the emulator to load other firmware" : emu.uiState === "loading" ? "Wait for firmware to finish loading" : emu.halted ? `Halted${emu.haltReason ? `: ${emu.haltReason}` : ""}. Reset or load another firmware to continue.` : "Load firmware to enable Run and Step"}
+        {(!emu.loaded || emu.halted || emu.running || loadBusy) && (
+          <p
+            id={!emu.loaded || emu.halted ? "run-step-hint" : undefined}
+            className="toolbar-hint"
+          >
+            {toolbarHint(emu.running, loadBusy, emu.halted, emu.haltReason)}
           </p>
         )}
       </div>
 
       <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
         <div className="workbench-sidebar">
-          <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
+          <BoardArt
+            board={board}
+            ledOn={emu.ledOn}
+            ledRgb={emu.ledRgb}
+            gpio={emu.gpio}
+          />
         </div>
         <div className="workbench-controls">
           {emu.sampleError && (
             <div className="notice notice-error" role="alert">
               <span>{emu.sampleError}</span>
-              <button type="button" onClick={sampleLoader.retry}>Try again</button>
-              <button type="button" aria-label="Dismiss sample error" onClick={emu.dismissSampleError}>Dismiss</button>
+              <button
+                type="button"
+                onClick={sampleLoader.retry}
+                disabled={loadBusy}
+              >
+                Try again
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss sample error"
+                onClick={emu.dismissSampleError}
+              >
+                Dismiss
+              </button>
             </div>
           )}
           {(emu.uiState === "no-firmware" || emu.uiState === "load-failed") && (
             <section className="firmware-empty" aria-label="Load firmware to start">
               <h2>Load firmware to start</h2>
-              <p>Choose an ELF file built for {getBoardInfo(board).displayName}, or drop it anywhere on this page.</p>
-              <button type="button" className="btn elf-choose-primary" onClick={() => firmwareInputRef.current?.click()}>Choose ELF file</button>
+              <p>
+                Choose an ELF file built for {getBoardInfo(board).displayName},
+                or drop it anywhere on this page.
+              </p>
+              <button
+                type="button"
+                className="btn elf-choose-primary"
+                disabled={emu.running || loadBusy}
+                onClick={() => firmwareInputRef.current?.click()}
+              >
+                Choose ELF file
+              </button>
               {sampleLoader.samples.length > 0 && (
                 <div className="elf-samples" role="group" aria-label="Try a sample">
                   <p>Try a sample</p>
                   {sampleLoader.samples.map((sample) => (
-                    <button key={sample.id} type="button" className="elf-sample-row" aria-label={`${sample.title}: ${sample.description}`} onClick={() => void sampleLoader.loadSelectedSample(sample)}>
+                    <button
+                      key={sample.id}
+                      type="button"
+                      className="elf-sample-row"
+                      aria-label={`${sample.title}: ${sample.description}`}
+                      disabled={emu.running || loadBusy}
+                      onClick={() => void sampleLoader.loadSelectedSample(sample)}
+                    >
                       <span className="elf-sample-title">{sample.title}</span>
                       <span className="elf-sample-description">{sample.description}</span>
                     </button>
@@ -234,12 +306,20 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
               />
             )}
             {emu.rttAvailable === false && (
-              <p className="rtt-capability">RTT: not used by this firmware (no _SEGGER_RTT symbol)</p>
+              <p className="rtt-capability">
+                RTT: not used by this firmware (no _SEGGER_RTT symbol)
+              </p>
             )}
             {emu.error && (
               <div className="notice notice-error" role="alert">
                 <span>{emu.error}</span>
-                <button type="button" aria-label="Dismiss error" onClick={emu.dismissError}>Dismiss</button>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={emu.dismissError}
+                >
+                  Dismiss
+                </button>
               </div>
             )}
             {emu.warning && (
