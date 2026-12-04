@@ -23,6 +23,14 @@ impl Default for Resets {
 }
 
 impl Resets {
+    pub fn watchdog_selected(&self) -> u32 {
+        self.wdsel
+    }
+
+    pub fn assert_watchdog_selected(&mut self) -> u32 {
+        self.reset |= self.wdsel;
+        self.wdsel
+    }
     pub fn new() -> Self {
         Self::default()
     }

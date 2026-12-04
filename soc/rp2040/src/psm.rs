@@ -56,17 +56,25 @@ impl Psm {
 
     /// §2.13: each stage follows the previous one unless forced on.
     fn derive_done(&self) -> u32 {
+        self.derive_done_with_off(self.frce_off)
+    }
+
+    fn derive_done_with_off(&self, off: u32) -> u32 {
         let mut done = 0;
         let mut previous_on = true;
         for bit in 0..17 {
-            let on =
-                self.frce_off & (1 << bit) == 0 && (previous_on || self.frce_on & (1 << bit) != 0);
+            let on = off & (1 << bit) == 0 && (previous_on || self.frce_on & (1 << bit) != 0);
             if on {
                 done |= 1 << bit;
             }
             previous_on = on;
         }
         done
+    }
+
+    /// Domains whose DONE would fall when WDSEL forces stages off.
+    pub fn watchdog_reset_domains(&self) -> u32 {
+        self.done & !self.derive_done_with_off(self.frce_off | self.wdsel)
     }
 
     /// Returns the domains whose DONE bit fell, i.e. that entered reset.
@@ -132,6 +140,15 @@ mod tests {
         psm.write(8, u32::MAX, WriteKind::Normal);
         assert_eq!(psm.read(8), 0x1ffff);
         psm.write(12, 0, WriteKind::Normal);
+        assert_eq!(psm.read(12), 0x1ffff);
+    }
+
+    #[test]
+    fn watchdog_cascade_stops_at_forced_on_stage() {
+        let mut psm = Psm::new();
+        psm.write(0, 1 << 14, WriteKind::Normal);
+        psm.write(8, 1 << 3, WriteKind::Normal);
+        assert_eq!(psm.watchdog_reset_domains(), ((1 << 14) - (1 << 3)));
         assert_eq!(psm.read(12), 0x1ffff);
     }
 }

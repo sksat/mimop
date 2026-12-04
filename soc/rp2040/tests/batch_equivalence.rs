@@ -50,6 +50,10 @@ fn state(sys: &Rp2040System) -> String {
         "pwm {:?}\nrtc {:?}\nio_bank0 {:?}\nclocks {:?}\nstubs {:?}\ndma {:?}\n",
         p.pwm, p.rtc, p.io_bank0, p.clocks, p.stubs, sys.dma
     );
+    s += &format!(
+        "watchdog {:?}\npsm {:?}\nresets {:?}\nvreg {:?}\n",
+        p.watchdog, p.psm, p.resets, p.vreg
+    );
     // IO_BANK0 / CLOCKS / stub registers live in HashMaps: sort their
     // `{k: v, ..}` Debug entries so iteration order doesn't matter.
     let mut s = sort_map_entries(&s);
@@ -5436,5 +5440,128 @@ fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
             "wrong IRQ source for {count} bytes: {source:#x}"
         );
         assert_eq!(log.read32(0x2000_1004), Some(count as u32));
+    }
+}
+
+fn watchdog_spin(load_value: u32, start: u64) -> Rp2040System {
+    let mut sys = parked_loop();
+    sys.current_tick = Tick(start);
+    sys.set_boot_params(0x2000_0000, 0x2004_0000, 0);
+    sys.periph.psm.write(8, 0x1ffff, WriteKind::Normal);
+    sys.periph
+        .watchdog
+        .write(4, load_value, WriteKind::Normal, start);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, start);
+    sys
+}
+
+#[test]
+fn watchdog_deadlines_cross_cpu_only_windows() {
+    for start in [0, 1, 63, 124, 125, 126, 255, 256] {
+        let make = || watchdog_spin(14, start);
+        let mut probe = make();
+        probe.run_until(Tick(start + 1300));
+        assert!(probe.batched_ticks() > 0, "start {start}");
+        assert_eq!(
+            probe.periph.watchdog.read(8, start + 1300),
+            1,
+            "start {start}"
+        );
+        compare(
+            make(),
+            make(),
+            &[
+                start + 1,
+                start + 124,
+                start + 125,
+                start + 749,
+                start + 875,
+                start + 1000,
+                start + 1300,
+            ],
+        );
+    }
+}
+
+#[test]
+fn watchdog_timeout_in_timer_poll_fast_forward() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+        sys.periph.psm.write(8, 0x1fffc, WriteKind::Normal);
+        sys.periph
+            .watchdog
+            .write(4, 10, WriteKind::Normal, sys.current_tick.0);
+        sys.periph
+            .watchdog
+            .write(0, 1 << 30, WriteKind::Set, sys.current_tick.0);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(2000));
+    assert!(probe.poll_ff_ticks() > 0);
+    assert_eq!(probe.periph.watchdog.read(8, 2000), 1, "watchdog must fire");
+    compare(
+        make(),
+        make(),
+        &[1, 124, 125, 249, 250, 500, 626, 1000, 2000],
+    );
+}
+
+#[test]
+fn watchdog_trigger_write_exits_batch() {
+    let make = || {
+        let mut sys = parked_loop();
+        load(&[0xbf00, 0x6001, 0xe7fe], 0x2000_0100, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0100;
+        sys.core0.cpu.r[0] = 0x4005_a000;
+        sys.core0.cpu.r[1] = 1 << 31;
+        sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+        sys.set_boot_params(0x2000_0000, 0x2004_0000, 0);
+        sys
+    };
+    compare(make(), make(), &[1, 2, 3, 4, 20, 300]);
+}
+
+#[test]
+fn watchdog_dual_pio_dma_windows() {
+    let mut cases: Vec<Box<dyn Fn() -> Rp2040System>> = vec![
+        Box::new(|| {
+            let mut sys = watchdog_spin(8, 0);
+            load(&[0xe7fe], 0x2000_0200, &mut sys);
+            sys.launch_core1(0x2000_0200, 0x2004_0000, 0);
+            sys
+        }),
+        Box::new(|| {
+            let mut sys = pio_with_code(&[0xe7fe]);
+            let now = sys.current_tick.0;
+            sys.periph.psm.write(8, 0x1fffc, WriteKind::Normal);
+            sys.periph.watchdog.write(4, 8, WriteKind::Normal, now);
+            sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, now);
+            sys
+        }),
+        Box::new(|| {
+            let mut sys = dma_copy();
+            let now = sys.current_tick.0;
+            sys.periph.psm.write(8, 0x1fffc, WriteKind::Normal);
+            sys.periph.watchdog.write(4, 8, WriteKind::Normal, now);
+            sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, now);
+            sys
+        }),
+    ];
+    for make in cases.drain(..) {
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 1000));
+        assert!(probe.batched_ticks() > 0);
+        assert_eq!(
+            probe.periph.watchdog.read(8, start + 1000),
+            1,
+            "watchdog must fire"
+        );
+        compare(
+            make(),
+            make(),
+            &[start + 1, start + 249, start + 500, start + 1000],
+        );
     }
 }

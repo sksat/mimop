@@ -1,3 +1,4 @@
+pub mod reset;
 mod sysctrl;
 use std::collections::HashMap;
 
@@ -18,6 +19,7 @@ use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute;
 use crate::cpu::state::CpuState;
 use crate::dma::DmaController;
+use crate::errata::{ErrataSet, Erratum, RP2040_E1};
 use crate::i2c::{I2C_SIZE, I2C0_BASE, I2C1_BASE, I2c, IC_DATA_CMD};
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::multicore::{BootAction, Core1BootProtocol};
@@ -2017,6 +2019,7 @@ pub struct Rp2040System {
     fused_dual_ticks: u64,
     batch_exits: u64,
     code_cache_flushes: u64,
+    errata: ErrataSet,
 }
 
 impl Default for Rp2040System {
@@ -2097,6 +2100,20 @@ impl Rp2040System {
             fused_dual_ticks: 0,
             batch_exits: 0,
             code_cache_flushes: 0,
+            errata: ErrataSet::default(),
+        }
+    }
+
+    pub fn errata(&self) -> &ErrataSet {
+        &self.errata
+    }
+
+    pub fn set_erratum_enabled(&mut self, erratum: &Erratum, enabled: bool) {
+        self.errata.set_enabled(erratum, enabled);
+        if erratum.id == RP2040_E1.id {
+            self.periph
+                .watchdog
+                .set_decrement(if enabled { 2 } else { 1 }, self.current_tick.0);
         }
     }
 
@@ -2329,6 +2346,10 @@ impl Rp2040System {
         self.settle_pwm_irqs();
         self.settle_rtc_irqs();
         self.check_pending_irqs();
+
+        if self.current_tick.0 >= self.periph.watchdog.deadline() {
+            self.watchdog_reset();
+        }
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
@@ -3219,6 +3240,7 @@ impl Rp2040System {
         }
         let now = self.current_tick.0;
         let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
+        end = end.min(self.periph.watchdog.deadline());
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
@@ -4401,8 +4423,13 @@ impl DebugTarget for Rp2040System {
         let ext_gpio = self.external_gpio_input;
         let board_gpio = self.board_gpio_input;
         let circuit_gpio = self.circuit_gpio_input;
+        let errata = self.errata;
 
         *self = Rp2040System::new();
+        self.errata = errata;
+        self.periph
+            .watchdog
+            .set_decrement(if errata.is_enabled(&RP2040_E1) { 2 } else { 1 }, 0);
 
         // Restore memory contents
         *self.bus.rom_mut() = rom_snapshot;
@@ -5444,6 +5471,7 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
+                debug_assert!(!Watchdog::contains(addr) || self.effects.batch_break);
                 if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
                         self.periph.io_bank0.write(addr, value);
@@ -7676,7 +7704,7 @@ mod tests {
         sys.current_tick = Tick(3_000);
         assert_ne!(sys.periph.xosc.read(4, sys.current_tick.0) & (1 << 31), 0);
         assert_eq!(sys.periph.pll_sys.output_hz(true), Some(125_000_000));
-        assert_eq!(sys.periph.watchdog.read(0x2c), 0x601);
+        assert_eq!(sys.periph.watchdog.read(0x2c, sys.current_tick.0), 0x601);
     }
 
     #[test]

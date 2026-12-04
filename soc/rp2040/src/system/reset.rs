@@ -1,0 +1,253 @@
+//! SoC reset domains. RunPin acts between ticks; WATCHDOG acts after the firing tick.
+//!
+//! clk_sys remains 125 MHz through CLOCKS reset. TIMER starts at zero in the
+//! current global microsecond cell, so an off-grid reset can shift its first
+//! increment by less than one microsecond.
+
+use super::*;
+use crate::watchdog::WatchdogCause;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetCause {
+    RunPin,
+    WatchdogTimer,
+    WatchdogForce,
+}
+
+const ALL_DOMAINS: u32 = 0x1ffff;
+const ALL_RESETS: u32 = 0x01ff_ffff;
+
+impl Rp2040System {
+    /// Apply rst_n_run at the host's current step boundary.
+    pub fn run_pin_reset(&mut self) {
+        self.reset_with_cause(ResetCause::RunPin);
+    }
+
+    fn reset_with_cause(&mut self, cause: ResetCause) {
+        match cause {
+            ResetCause::RunPin => {
+                self.periph.watchdog.reset_run();
+                self.periph.psm = Psm::new();
+                self.periph.vreg.reset_run();
+                self.apply_reset_domains(ALL_DOMAINS, ALL_RESETS, false);
+            }
+            ResetCause::WatchdogTimer | ResetCause::WatchdogForce => {
+                let domains = self.periph.psm.watchdog_reset_domains();
+                let peripherals = if domains & (1 << 3) != 0 {
+                    ALL_RESETS
+                } else {
+                    self.periph.resets.assert_watchdog_selected()
+                };
+                self.apply_reset_domains(domains, peripherals, true);
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn watchdog_reset(&mut self) {
+        let cause = self.periph.watchdog.fire(self.current_tick.0);
+        self.reset_with_cause(match cause {
+            WatchdogCause::Timer => ResetCause::WatchdogTimer,
+            WatchdogCause::Force => ResetCause::WatchdogForce,
+        });
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn apply_reset_domains(&mut self, domains: u32, peripherals: u32, watchdog: bool) {
+        let now = self.current_tick;
+        let p = &mut self.periph;
+        if domains & 1 != 0 {
+            Self::reset_stub(p, 0x4006_0000);
+        }
+        if domains & (1 << 1) != 0 {
+            p.xosc = Xosc::new();
+        }
+        if domains & (1 << 2) != 0 {
+            p.clocks = Clocks::new();
+            p.uart_clock_refresh_at = None;
+        }
+        if domains & (1 << 3) != 0 {
+            p.resets = Resets::new();
+        }
+        if domains & (1 << 4) != 0 {
+            self.bus.reset_banks();
+        }
+        if domains & (1 << 12) != 0 {
+            Self::reset_stub(p, 0x1800_0000);
+        }
+        if domains & (1 << 13) != 0 && watchdog {
+            p.vreg.reset_psm_domain();
+        }
+        if domains & (1 << 14) != 0 {
+            p.sio = Sio::new();
+            self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 0) != 0 {
+            p.adc.reset_keep_host_inputs();
+        }
+        if peripherals & (1 << 2) != 0 {
+            self.dma = DmaController::new();
+        }
+        if peripherals & (1 << 3) != 0 {
+            p.i2c0 = I2c::new();
+        }
+        if peripherals & (1 << 4) != 0 {
+            p.i2c1 = I2c::new();
+        }
+        if peripherals & (1 << 5) != 0 {
+            p.io_bank0 = IoBank0::new(0x4001_4000, 30);
+            self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 8) != 0 {
+            Self::reset_stub(p, 0x4001_c000);
+        }
+        if peripherals & (1 << 10) != 0 {
+            p.pio0 = PioBlock::new();
+            self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 11) != 0 {
+            p.pio1 = PioBlock::new();
+            self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 12) != 0 {
+            p.pll_sys = Pll::new(0x4002_8000);
+        }
+        if peripherals & (1 << 13) != 0 {
+            p.pll_usb = Pll::new(0x4002_c000);
+        }
+        if peripherals & (1 << 14) != 0 {
+            p.pwm = Pwm::new();
+            self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 15) != 0 {
+            p.rtc.reset_at(now);
+        }
+        if peripherals & (1 << 16) != 0 {
+            p.spi0 = Spi::new();
+        }
+        if peripherals & (1 << 17) != 0 {
+            p.spi1 = Spi::new();
+        }
+        if peripherals & (1 << 21) != 0 {
+            p.timer.reset_at(now);
+        }
+        if peripherals & (1 << 22) != 0 {
+            p.uart0.reset_keep_host_state();
+        }
+        if peripherals & (1 << 23) != 0 {
+            p.uart1.reset_keep_host_state();
+        }
+        if peripherals & (1 << 24) != 0 {
+            Self::reset_stub(p, 0x5010_0000);
+            Self::reset_stub(p, 0x5011_0000);
+        }
+        if domains & (1 << 2) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
+            p.update_uart_clock(now.0);
+        }
+        if domains & (1 << 15) != 0 {
+            self.core0 = Core::new(true);
+            self.core_debug[0] = crate::core_debug::CoreDebugRegs::new();
+            self.fpb = crate::core_debug::Rp2040FpbUnit::new();
+            self.debug_halted[0] = false;
+            self.skip_bp_once[0] = false;
+            self.pending_exception_entry[0] = false;
+            self.halted = false;
+            self.halt_reason = None;
+            if watchdog
+                && p.watchdog.scratch(4) == 0xb007_c0d3
+                && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d
+            {
+                self.core0.cpu.sp_main = p.watchdog.scratch(6);
+                self.core0.cpu.pc = p.watchdog.scratch(7) & !1;
+                p.watchdog.set_scratch(4, 0);
+            } else if let Some(params) = &self.boot_params {
+                self.core0.cpu.pc = params.entry_point;
+                self.core0.cpu.sp_main = params.initial_sp;
+                self.core0.nvic.write_reg(0xE000_ED08, params.vtor);
+            }
+        }
+        if domains & (1 << 16) != 0 {
+            self.core1 = Core::new(false);
+            self.boot_protocol = Core1BootProtocol::new();
+            self.core_debug[1] = crate::core_debug::CoreDebugRegs::new();
+            self.debug_halted[1] = false;
+            self.skip_bp_once[1] = false;
+            self.pending_exception_entry[1] = false;
+        }
+        self.effects = StepEffects {
+            gpio_dirty: true,
+            ..StepEffects::default()
+        };
+        self.batch_dma_escaped = false;
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff {
+            pc: u32::MAX,
+            skip: 0,
+            backoff: 0,
+        };
+        self.poll_lap_cache.lap = None;
+        if domains & ((1 << 15) | (1 << 16)) != 0 {
+            self.flush_code_caches();
+        }
+        self.bus.reset_banks();
+        self.resolve_gpio();
+        let pin_levels = self.gpio_pin_level();
+        self.periph.sio.gpio.set_input(pin_levels);
+    }
+
+    fn reset_stub(periph: &mut Peripherals, address: u32) {
+        if let Some(stub) = periph.stubs.iter_mut().find(|stub| stub.contains(address)) {
+            *stub = crate::stubs::create_all_stubs()
+                .into_iter()
+                .find(|replacement| replacement.contains(address))
+                .unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use essiun_core::bus::BusAccessor;
+
+    #[test]
+    fn run_pin_clears_reset_domain_execution_and_irq_state() {
+        let mut sys = Rp2040System::new();
+        sys.set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
+        sys.bus
+            .write32(&MasterId::Cpu0, 0x2000_0100, 0x1234_5678)
+            .unwrap();
+        sys.core0.nvic.set_pending(0);
+        sys.pending_exception_entry[0] = true;
+        sys.core1.set_running(true);
+        sys.core1.nvic.set_pending(1);
+        sys.periph.timer.write(sys.current_tick, 0x10, 10);
+        sys.current_tick = Tick(375);
+        sys.run_pin_reset();
+        assert_eq!(sys.current_tick, Tick(375));
+        assert_eq!(sys.bus.peek_read32(0x2000_0100), Some(0x1234_5678));
+        assert_eq!(sys.core0.nvic.pending(), 0);
+        assert!(!sys.pending_exception_entry[0]);
+        assert!(!sys.core1.is_running());
+        assert_eq!(sys.core1.nvic.pending(), 0);
+        assert!(!sys.periph.timer.has_armed_alarms());
+        assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x28), 0);
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
+    }
+
+    #[test]
+    fn watchdog_proc0_reset_drops_pending_exception_without_resetting_timer() {
+        let mut sys = Rp2040System::new();
+        sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+        sys.periph.timer.write(sys.current_tick, 0x38, 1);
+        sys.core0.nvic.set_pending(0);
+        sys.pending_exception_entry[0] = true;
+        sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        assert_eq!(sys.core0.nvic.pending(), 0);
+        assert!(!sys.pending_exception_entry[0]);
+        assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x38), 1);
+    }
+}

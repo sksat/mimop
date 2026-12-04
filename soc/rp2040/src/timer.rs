@@ -42,6 +42,11 @@ pub const SYS_CLK_HZ: u64 = 125_000_000;
 pub const TICKS_PER_US: u64 = SYS_CLK_HZ / 1_000_000;
 
 impl Timer {
+    /// Reset the counter within the current global microsecond cell.
+    pub fn reset_at(&mut self, tick: Tick) {
+        *self = Self::new();
+        self.offset = -((tick.0 / TICKS_PER_US) as i64);
+    }
     pub fn new() -> Self {
         Self::default()
     }

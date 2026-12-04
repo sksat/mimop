@@ -175,6 +175,14 @@ impl Default for Adc {
 }
 
 impl Adc {
+    /// Host analog inputs survive a peripheral reset.
+    pub fn reset_keep_host_inputs(&mut self) {
+        let input_mv = self.input_mv;
+        let temp_code = self.temp_code;
+        *self = Self::new();
+        self.input_mv = input_mv;
+        self.temp_code = temp_code;
+    }
     pub fn new() -> Self {
         Self {
             en: false,

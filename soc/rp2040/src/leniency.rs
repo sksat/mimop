@@ -8,7 +8,6 @@ pub enum Leniency {
     HostDrainBypassedWire,
     PsmProc0ResetIgnored,
     ResetsAccessUngated,
-    WatchdogResetIgnored,
 }
 
 impl Leniency {
@@ -16,14 +15,13 @@ impl Leniency {
         match self {
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {
-                "TIMER counts at 1 MHz without a configured watchdog tick"
+                "TIMER and WATCHDOG count at 1 MHz without a configured watchdog tick"
             }
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
             Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
             Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
-            Self::WatchdogResetIgnored => "WATCHDOG reset countdown and trigger are not modelled",
         }
     }
 }
@@ -44,7 +42,6 @@ impl LeniencyBits {
             Leniency::HostDrainBypassedWire,
             Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,
-            Leniency::WatchdogResetIgnored,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

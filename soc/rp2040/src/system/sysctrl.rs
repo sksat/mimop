@@ -39,7 +39,7 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.pll_usb.read(addr & 0xfff, stable));
     }
     if Watchdog::contains(addr) {
-        return Some(periph.watchdog.read(addr & 0xfff));
+        return Some(periph.watchdog.read(addr & 0xfff, now));
     }
     periph
         .stubs
@@ -101,10 +101,7 @@ pub(super) fn write(
         return true;
     }
     if Watchdog::contains(addr) {
-        periph.watchdog.write(addr & 0xfff, value, kind);
-        if periph.watchdog.read(0) & (3 << 30) != 0 {
-            periph.leniency.record(Leniency::WatchdogResetIgnored);
-        }
+        periph.watchdog.write(addr & 0xfff, value, kind, now);
         return true;
     }
     for stub in &mut periph.stubs {

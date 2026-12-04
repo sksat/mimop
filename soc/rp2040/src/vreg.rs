@@ -22,6 +22,18 @@ impl Default for Vreg {
 }
 
 impl Vreg {
+    /// rst_n_run records that the RUN pin caused the last chip reset.
+    pub fn reset_run(&mut self) {
+        *self = Self::new();
+        self.chip_reset = 1 << 16;
+    }
+
+    /// The chip-level reset latch survives PSM watchdog resets.
+    pub fn reset_psm_domain(&mut self) {
+        let chip_reset = self.chip_reset;
+        *self = Self::new();
+        self.chip_reset = chip_reset;
+    }
     pub fn new() -> Self {
         Self::default()
     }

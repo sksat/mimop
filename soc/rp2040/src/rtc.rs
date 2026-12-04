@@ -188,6 +188,11 @@ impl Default for Rtc {
 }
 
 impl Rtc {
+    /// Reset at the current absolute tick so later enable starts from this epoch.
+    pub fn reset_at(&mut self, now: Tick) {
+        *self = Self::new();
+        self.last_step_tick = now;
+    }
     pub fn new() -> Self {
         Self {
             clkdiv_m1: 0,

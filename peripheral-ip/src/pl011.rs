@@ -577,6 +577,23 @@ impl Uart {
         self.rx_baud_override
     }
 
+    /// Preserve bytes already shifted onto the wire and host RX pacing configuration.
+    pub fn reset_keep_host_state(&mut self) {
+        let output = std::mem::take(&mut self.tx_output);
+        let baud = self.rx_baud_override;
+        let tx_wire_enabled = self.tx_wire_enabled;
+        let ref_clk_hz = self.ref_clk_hz;
+        let sys_clk_hz = self.sys_clk_hz;
+        let host_drain_bypassed_wire = self.host_drain_bypassed_wire;
+        *self = Self::new();
+        self.tx_output = output;
+        self.rx_baud_override = baud;
+        self.tx_wire_enabled = tx_wire_enabled;
+        self.ref_clk_hz = ref_clk_hz;
+        self.sys_clk_hz = sys_clk_hz;
+        self.host_drain_bypassed_wire = host_drain_bypassed_wire;
+    }
+
     /// Number of bits on the wire per RX frame: start + data + parity + stop.
     fn rx_frame_bits(&self) -> u64 {
         let data_bits = 5 + ((self.lcr_h >> LCR_H_WLEN_SHIFT) & 0x3) as u64;
@@ -1551,5 +1568,23 @@ mod tests {
             uart.write(0, b'B' as u32);
         }
         assert_eq!(uart.ris & INT_TX, 0);
+    }
+
+    #[test]
+    fn reset_keeps_only_completed_host_output_and_baud_override() {
+        let mut uart = Uart::new();
+        uart.tx_output.push(b'A');
+        uart.set_rx_baud_override(Some(115_200));
+        uart.write(0, b'B' as u32);
+        uart.inject_rx(b'C');
+        uart.rx_pending.push_back(PendingRx {
+            byte: b'D',
+            due: 100,
+        });
+        uart.reset_keep_host_state();
+        assert_eq!(uart.drain_tx(), b"A");
+        assert_eq!(uart.rx_baud_override(), Some(115_200));
+        assert!(uart.rx_fifo.is_empty());
+        assert!(uart.rx_pending.is_empty());
     }
 }
