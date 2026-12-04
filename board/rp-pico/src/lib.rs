@@ -593,6 +593,9 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
     }
     fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
         self.system.run_pin_reset();
+        if let Some(circuit) = &mut self.circuit {
+            circuit.propagate_output(u64::from(self.system.pin_levels()));
+        }
         Ok(())
     }
     fn drive_gpio(
@@ -817,6 +820,50 @@ mod board_io_detail_tests {
         ));
         board.step_one();
         assert!(board.soc().current_tick > tick);
+    }
+
+    #[test]
+    fn run_pin_reset_updates_circuit_outputs_at_the_boundary() {
+        use essiun_circuit::device::DeviceType;
+        use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+        use essiun_circuit::runtime::DeviceState;
+        let mut board = PicoSystem::new();
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        board.soc_mut().core0.cpu.pc = 0x2000_0000;
+        board
+            .soc_mut()
+            .set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
+        board
+            .load_circuit(&CircuitGraph {
+                devices: vec![DeviceInstance {
+                    device_type: DeviceType::Led,
+                    label: "led".into(),
+                }],
+                connections: vec![Connection {
+                    gpio: 3,
+                    device_index: 0,
+                    port: "anode".into(),
+                }],
+            })
+            .unwrap();
+        // GPIO3 to SIO, then drive it high.
+        board.soc_mut().write_io_bank0(0x4001_4000 + 3 * 8 + 4, 5);
+        board.soc_mut().write_sio(0x24, 1 << 3);
+        board.soc_mut().write_sio(0x14, 1 << 3);
+        board.step_one();
+        assert_eq!(
+            board.circuit().unwrap().device_state(0),
+            Some(&DeviceState::Led { on: true })
+        );
+        board.reset().unwrap();
+        assert_eq!(
+            board.circuit().unwrap().device_state(0),
+            Some(&DeviceState::Led { on: false })
+        );
     }
 
     #[test]

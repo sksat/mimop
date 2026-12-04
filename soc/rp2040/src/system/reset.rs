@@ -143,7 +143,7 @@ impl Rp2040System {
             Self::reset_stub(p, 0x5010_0000);
             Self::reset_stub(p, 0x5011_0000);
         }
-        if domains & (1 << 2) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
+        if domains & ((1 << 1) | (1 << 2)) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
             p.update_uart_clock(now.0);
         }
         if domains & (1 << 15) != 0 {
@@ -235,6 +235,32 @@ mod tests {
         assert!(!sys.periph.timer.has_armed_alarms());
         assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x28), 0);
         assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
+    }
+
+    #[test]
+    fn watchdog_xosc_reset_refreshes_uart_reference_clock() {
+        let mut sys = Rp2040System::new();
+        let now = 10_000_000;
+        sys.current_tick = Tick(now);
+        sys.periph.xosc.write(0, 0xfab_aa0, WriteKind::Normal, 0);
+        sys.periph
+            .clocks
+            .write(0x48, (1 << 11) | (4 << 5), WriteKind::Normal);
+        sys.periph.update_uart_clock(now);
+        for (offset, value) in [(0x24, 1), (0x2c, 0x60), (0x30, 0x301)] {
+            sys.periph.uart0.write(offset, value);
+        }
+        let on_xosc = sys.periph.uart0.tx_line_config();
+        // FRCE_ON.CLOCKS stops the cascade: only XOSC restarts, and clk_peri
+        // must stop following the oscillator that is no longer stable.
+        sys.periph.psm.write(0, 1 << 2, WriteKind::Normal);
+        sys.periph.psm.write(8, 1 << 1, WriteKind::Normal);
+        sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, now);
+        sys.watchdog_reset();
+        for (offset, value) in [(0x24, 1), (0x2c, 0x60), (0x30, 0x301)] {
+            sys.periph.uart0.write(offset, value);
+        }
+        assert_ne!(sys.periph.uart0.tx_line_config(), on_xosc);
     }
 
     #[test]

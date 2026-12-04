@@ -488,6 +488,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
     }
     fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
         self.system.run_pin_reset();
+        if let Some(circuit) = &mut self.circuit {
+            circuit.propagate_output(u64::from(self.system.pin_levels()));
+        }
         Ok(())
     }
     fn drive_gpio(
