@@ -584,7 +584,7 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
   - 0x0020-0x005F: I/O レジスタ (IN/OUT 命令で 0x00-0x3F としてもアクセス可能)
   - 0x0060-0x00FF: 拡張 I/O レジスタ (STS/LDS でのみアクセス)
   - 0x0100-0x08FF: SRAM (2KB)
-- **EEPROM**: 1KB (初期フェーズではサポートしない)
+- **EEPROM**: 1KB (`soc/atmega328p/src/eeprom.rs` で実装済み。下記ペリフェラル参照)
 
 #### CPU
 
