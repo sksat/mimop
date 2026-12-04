@@ -87,7 +87,7 @@ import { createHandler } from "./emulator.worker";
 import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
 
 describe("scenario worker", () => {
-  it("reports compile diagnostics without starting execution", async () => {
+  it("reports compile diagnostics without resetting or starting execution", async () => {
     const events: WorkerEvent[] = [];
     const ordinary = createMockBridge();
     const scenario = {
@@ -108,9 +108,12 @@ describe("scenario worker", () => {
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "scenario_run", source: "bad", seed: "0" });
     await vi.waitFor(() => expect(events.some((e) => e.type === "scenario_compile_error")).toBe(true));
-    expect(events).toContainEqual({ type: "scenario_compile_error", epoch: 2,
+    expect(events).toContainEqual({ type: "scenario_compile_error", epoch: 1,
       diagnostics: [{ message: "bad source" }] });
+    expect(scenario.scenario_start).not.toHaveBeenCalled();
     expect(scenario.scenario_resume).not.toHaveBeenCalled();
+    expect(ordinary.free).not.toHaveBeenCalled();
+    expect(events.some((e) => e.type === "scenario_started")).toBe(false);
   });
   it("acknowledges Stop without producing an outcome", async () => {
     const events: WorkerEvent[] = [];
@@ -159,7 +162,7 @@ describe("scenario worker", () => {
     handle({ type: "scenario_run", source: "second", seed: "0" });
     resolveModule({
       create: () => scenario as unknown as ScenarioBridgeLike,
-      compile: () => "{}",
+      compile: () => '{"ok":true}',
       types: () => "",
     });
     await vi.waitFor(() => expect(events.some((event) => event.type === "scenario_done")).toBe(true));
@@ -243,7 +246,7 @@ describe("scenario worker", () => {
       (() => ordinary) as CreateEmulator,
       async () => ({
         create: () => scenario as unknown as ScenarioBridgeLike,
-        compile: () => JSON.stringify({ diagnostics: [] }),
+        compile: () => JSON.stringify({ ok: true, diagnostics: [] }),
         types: () => "board types",
       }),
     );

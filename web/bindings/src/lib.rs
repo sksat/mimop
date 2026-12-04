@@ -63,12 +63,18 @@ impl EmulatorBridge {
             .firmware
             .clone()
             .ok_or_else(|| JsValue::from_str("no firmware loaded"))?;
+        // Compile before the reset: a rejected script must leave the board
+        // where the user left it.
+        let compiled = match scenario::compile_script(source) {
+            Ok(compiled) => compiled,
+            Err(rejected) => return Ok(rejected),
+        };
         // The same reset as `load_elf`, so RTT/defmt output works again once
         // the run has ended (it is not polled while the run is active).
         self.load_elf(&firmware)?;
         Ok(self
             .scenario
-            .start(&mut self.system, source, seed, limit_ticks))
+            .start(&mut self.system, compiled, seed, limit_ticks))
     }
 
     #[cfg(feature = "scenario")]
@@ -523,6 +529,26 @@ mod tests {
         assert_eq!(bridge.current_tick(), tick);
         bridge.scenario_stop();
         assert!(bridge.step_one());
+    }
+
+    #[cfg(feature = "scenario")]
+    #[test]
+    fn rejected_script_leaves_the_board_untouched() {
+        let Some(elf) =
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
+        else {
+            return;
+        };
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        bridge.load_elf(&elf).unwrap();
+        bridge.run_slice(1000.0);
+        let tick = bridge.current_tick();
+        let result: serde_json::Value =
+            serde_json::from_str(&bridge.scenario_start("enum X { A }", "0", None).unwrap())
+                .unwrap();
+        assert_eq!(result["status"], "compile_error");
+        assert_eq!(bridge.current_tick(), tick);
+        assert!(!bridge.scenario_active());
     }
 
     #[cfg(feature = "scenario")]

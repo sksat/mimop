@@ -588,6 +588,20 @@ export function createHandler(
       if (generation !== scenarioGeneration || !emu) {
         return;
       }
+      // Rejected scripts must not reset the board, stop a free run or
+      // clear the terminals, so compile before the transition.
+      const compiled = JSON.parse(module.compile(source)) as {
+        ok?: boolean;
+        diagnostics?: unknown[];
+      };
+      if (compiled.ok !== true) {
+        post({
+          type: "scenario_compile_error",
+          epoch: uartEpoch,
+          diagnostics: Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [],
+        });
+        return;
+      }
       let candidate = scenarioBridge;
       if (!candidate) {
         candidate = module.create(board);

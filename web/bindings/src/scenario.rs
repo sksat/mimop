@@ -41,6 +41,13 @@ pub(crate) fn compile(source: &str) -> String {
     }
 }
 
+/// `Err` carries the `compile_error` status JSON that `scenario_start` returns.
+pub(crate) fn compile_script(source: &str) -> Result<ts::CompiledScript, String> {
+    ts::compile(source, FILE_NAME).map_err(|error| {
+        json!({"status": "compile_error", "diagnostics": error.diagnostics}).to_string()
+    })
+}
+
 pub(crate) fn types(board: &str) -> Result<String, String> {
     let system = WebSystem::new(board)?;
     Ok(dts::generate(&[BoardTypeInfo::from_board(
@@ -57,17 +64,10 @@ impl ScenarioState {
     pub(crate) fn start(
         &mut self,
         system: &mut WebSystem,
-        source: &str,
+        compiled: ts::CompiledScript,
         seed: u64,
         limit_ticks: Option<u64>,
     ) -> String {
-        let compiled = match ts::compile(source, FILE_NAME) {
-            Ok(compiled) => compiled,
-            Err(error) => {
-                return json!({"status": "compile_error", "diagnostics": error.diagnostics})
-                    .to_string();
-            }
-        };
         self.cursor = [0; UART_PORTS];
         // The board was just reset; bytes a previous run left undrained
         // belong to the old firmware instance.
@@ -216,8 +216,13 @@ mod tests {
         let mut system = WebSystem::new("pico").unwrap();
         system.load_elf(&elf).unwrap();
         let mut state = ScenarioState::default();
-        let mut progress: Value =
-            serde_json::from_str(&state.start(&mut system, source, 17, None)).unwrap();
+        let mut progress: Value = serde_json::from_str(&state.start(
+            &mut system,
+            compile_script(source).unwrap(),
+            17,
+            None,
+        ))
+        .unwrap();
         let mut streamed = String::new();
         for budget in [1, 997, u64::MAX] {
             streamed.push_str(&state.drain_uart(&mut system, 0));
@@ -239,11 +244,11 @@ mod tests {
         system.load_elf(&elf).unwrap();
         let mut state = ScenarioState::default();
         let source = "export default async function(s) { await s.sleep('1s'); }";
-        state.start(&mut system, source, 0, None);
+        state.start(&mut system, compile_script(source).unwrap(), 0, None);
         state.resume(&mut system, 50_000);
         state.stop(&system);
         system.load_elf(&elf).unwrap();
-        state.start(&mut system, source, 0, None);
+        state.start(&mut system, compile_script(source).unwrap(), 0, None);
         assert_eq!(state.drain_uart(&mut system, 0), "");
     }
 
@@ -255,7 +260,7 @@ mod tests {
         let mut state = ScenarioState::default();
         state.start(
             &mut system,
-            "export default async function(s) { await s.sleep('1s'); }",
+            compile_script("export default async function(s) { await s.sleep('1s'); }").unwrap(),
             0,
             None,
         );

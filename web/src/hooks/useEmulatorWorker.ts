@@ -320,9 +320,6 @@ export function useEmulatorWorker(board: Board) {
           break;
         case "scenario_compile_error":
           if (event.epoch < uartEpochRef.current) break;
-          uartEpochRef.current = event.epoch;
-          setUartEpoch(event.epoch);
-          resetAllUartOutput();
           setScenarioDiagnostics(event.diagnostics);
           setScenario("compile-error");
           break;
