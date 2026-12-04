@@ -219,6 +219,10 @@ pub struct Sio {
     pub gpio: GpioState,
     /// GPIO32-47 + QSPI/USB pins (hi bank window).
     pub gpio_hi: GpioState,
+    /// The system-owned host layer enables pad loopback without changing legacy raw SIO tests.
+    host_input_active: bool,
+    pad_levels_lo: u32,
+    pad_levels_hi: u32,
     /// Inter-core 4-deep FIFOs (both directions) — see [`InterCoreFifo`].
     pub fifo: InterCoreFifo,
     /// Hardware spinlock state, bit n = SPINLOCKn claimed (SPINLOCK_ST).
@@ -252,6 +256,19 @@ impl Sio {
         Self::default()
     }
 
+    pub(crate) fn set_host_input(&mut self, levels: u64) {
+        self.gpio.set_input(levels as u32);
+        self.gpio_hi.set_input((levels >> 32) as u32 & 0xffff);
+        self.host_input_active = true;
+    }
+
+    pub(crate) fn refresh_pad_levels(&mut self, lo: u32, hi: u32) {
+        if self.host_input_active {
+            self.pad_levels_lo = lo;
+            self.pad_levels_hi = hi & 0xffff;
+        }
+    }
+
     /// SPINLOCK_ST: bitmap of claimed spinlocks.
     pub fn spinlock_state(&self) -> u32 {
         self.spinlocks
@@ -272,8 +289,10 @@ impl Sio {
     /// claims the lock (side-effecting); every other read is pure.
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
-            0x000 => core_id,           // CPUID
-            0x004 => self.gpio.input(), // GPIO_IN
+            0x000 => core_id, // CPUID
+            0x004 if self.host_input_active => self.pad_levels_lo,
+            0x004 => self.gpio.input(),
+            0x008 if self.host_input_active => self.pad_levels_hi,
             0x008 => self.gpio_hi.input(),
             0x010 => self.gpio.out(), // GPIO_OUT
             0x014 => self.gpio_hi.out(),
@@ -294,7 +313,9 @@ impl Sio {
     pub fn debug_read(&self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,
+            0x004 if self.host_input_active => self.pad_levels_lo,
             0x004 => self.gpio.input(),
+            0x008 if self.host_input_active => self.pad_levels_hi,
             0x008 => self.gpio_hi.input(),
             0x010 => self.gpio.out(),
             0x014 => self.gpio_hi.out(),

@@ -735,7 +735,7 @@ fn gpio_pin_level_lo_of(resolved_gpio: &GpioState) -> u32 {
 /// counter therefore can exceed `total_steps`.
 #[inline(always)]
 fn resolve_gpio_with(
-    periph: &Peripherals,
+    periph: &mut Peripherals,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
@@ -775,6 +775,10 @@ fn resolve_gpio_with(
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
     resolved_gpio_hi.set_out(periph.sio.gpio_hi.out() & hi_sio_mask);
     resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
+    periph.sio.refresh_pad_levels(
+        gpio_pin_level_lo_of(resolved_gpio),
+        gpio_pin_level_lo_of(resolved_gpio_hi),
+    );
 }
 
 /// Non-PIO GPIO inputs are fixed for one quiet window. CPU writes to SIO,
@@ -812,7 +816,7 @@ impl QuietGpioResolve {
     #[inline(always)]
     fn settle(
         &mut self,
-        periph: &Peripherals,
+        periph: &mut Peripherals,
         gpio: &mut GpioState,
         gpio_hi: &mut GpioState,
         profile: &mut ProfileCounters,
@@ -836,6 +840,9 @@ impl QuietGpioResolve {
         gpio.set_oe(oe);
         gpio_hi.set_out(self.hi_out);
         gpio_hi.set_oe(self.hi_oe);
+        periph
+            .sio
+            .refresh_pad_levels(gpio_pin_level_lo_of(gpio), gpio_pin_level_lo_of(gpio_hi));
     }
 }
 
@@ -1213,6 +1220,17 @@ fn step_due_pio_and_settle_gpio_with(
 }
 
 impl Rp2350System {
+    /// Apply the host input word before the next instruction or PIO sample.
+    pub fn set_external_gpio_input(&mut self, levels: u64) {
+        self.resolved_gpio.set_input(levels as u32);
+        self.resolved_gpio_hi
+            .set_input((levels >> 32) as u32 & 0xffff);
+        self.periph.sio.set_host_input(levels);
+        self.periph.sio.refresh_pad_levels(
+            gpio_pin_level_lo_of(&self.resolved_gpio),
+            gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+        );
+    }
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
     }
@@ -2747,7 +2765,7 @@ impl Rp2350System {
                 // A FIFO-local full-word TXF write can occur in a dual-core
                 // CPU-only window too. Keep its ordinary tick-end resolve.
                 resolve_gpio_with(
-                    &self.periph,
+                    &mut self.periph,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
@@ -3336,7 +3354,7 @@ impl Rp2350System {
             // original operations: its local stores settle in quiet_tick_tail;
             // MMIO, faults and exception returns take settle_tick above.
             resolve_gpio_with(
-                &self.periph,
+                &mut self.periph,
                 &mut self.resolved_gpio,
                 &mut self.resolved_gpio_hi,
                 &mut self.profile,
@@ -3520,7 +3538,7 @@ impl Rp2350System {
     #[cfg(test)]
     fn resolve_gpio(&mut self) {
         resolve_gpio_with(
-            &self.periph,
+            &mut self.periph,
             &mut self.resolved_gpio,
             &mut self.resolved_gpio_hi,
             &mut self.profile,
@@ -10780,5 +10798,104 @@ mod tests {
                 expected.ok_or(BusError::AccessViolation { address })
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod host_input_contract_tests {
+    use super::*;
+    fn bus_read(sys: &mut Rp2350System, offset: u32) -> u32 {
+        let mut effects = BusEffects::default();
+        let mut bus = SystemBus {
+            bus: &mut sys.bus,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            monitor: &mut sys.global_monitor,
+            tick: Tick::ZERO,
+            core_id: 0,
+            effects: &mut effects,
+        };
+        bus.read32(&(), SIO_BASE + offset).unwrap()
+    }
+
+    #[test]
+    fn sio_bus_reads_input_and_output_pad_levels() {
+        let mut sys = Rp2350System::new();
+        sys.set_external_gpio_input((1 << 3) | (1 << 35));
+        assert_eq!(bus_read(&mut sys, 4) & 8, 8);
+        assert_eq!(bus_read(&mut sys, 8) & 8, 8);
+        sys.periph
+            .io_bank0
+            .write(IO_BANK0_BASE + 4 + 3 * 8, u32::from(FUNCSEL_SIO));
+        sys.periph.sio.gpio.set_oe(1 << 3);
+        sys.periph.sio.gpio.set_out(0);
+        resolve_gpio_with(
+            &mut sys.periph,
+            &mut sys.resolved_gpio,
+            &mut sys.resolved_gpio_hi,
+            &mut sys.profile,
+        );
+        assert_eq!(bus_read(&mut sys, 4) & 8, 0);
+        sys.periph.sio.gpio.set_out(1 << 3);
+        resolve_gpio_with(
+            &mut sys.periph,
+            &mut sys.resolved_gpio,
+            &mut sys.resolved_gpio_hi,
+            &mut sys.profile,
+        );
+        assert_eq!(bus_read(&mut sys, 4) & 8, 8);
+    }
+
+    #[test]
+    fn pio_wait_and_in_sample_host_change() {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.pc = 0x2000_0000;
+        core.reg.sp_main = 0x2008_0000;
+        sys.periph.pio0.instr_mem[0] = 0x20a0;
+        sys.periph.pio0.instr_mem[1] = 0x4001;
+        sys.periph.pio0.sm_config[0].in_base = 3;
+        sys.periph.pio0.set_ctrl(1, Tick::ZERO);
+        sys.step_one();
+        assert_eq!(sys.periph.pio0.sm[0].pc, 0);
+        sys.set_external_gpio_input(1 << 3);
+        sys.step_one();
+        assert_eq!(sys.periph.pio0.sm[0].pc, 1);
+        sys.step_one();
+        assert_ne!(sys.periph.pio0.sm[0].isr, 0);
+    }
+
+    #[test]
+    fn sio_input_reflects_pio_driven_pad() {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.pc = 0x2000_0000;
+        core.reg.sp_main = 0x2008_0000;
+        sys.set_external_gpio_input(0);
+        sys.periph
+            .io_bank0
+            .write(IO_BANK0_BASE + 4, u32::from(FUNCSEL_PIO0));
+        sys.periph.pio0.instr_mem[0] = 0xe081;
+        sys.periph.pio0.instr_mem[1] = 0xe001;
+        sys.periph.pio0.instr_mem[2] = 0x0002;
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.set_ctrl(1, Tick::ZERO);
+        sys.step_one();
+        sys.step_one();
+        assert_eq!(bus_read(&mut sys, 4) & 1, 1);
     }
 }

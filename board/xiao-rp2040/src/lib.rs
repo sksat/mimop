@@ -134,6 +134,8 @@ pub struct XiaoRp2040System {
     system: Rp2040System,
     bootsel_pressed: bool,
     circuit: Option<ExternalCircuit>,
+    host_drive: essiun_core::board_io::GpioDrive,
+    button_labels: Vec<(String, usize)>,
 }
 
 impl XiaoRp2040System {
@@ -142,6 +144,8 @@ impl XiaoRp2040System {
             system: Rp2040System::new(),
             bootsel_pressed: false,
             circuit: None,
+            host_drive: essiun_core::board_io::GpioDrive::default(),
+            button_labels: Vec::new(),
         }
     }
 
@@ -198,6 +202,13 @@ impl XiaoRp2040System {
         let input = circuit.compute_gpio_input();
         self.system.set_circuit_gpio_input(input);
         circuit.propagate_output(u64::from(self.system.pin_levels()));
+        self.button_labels = graph
+            .devices
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.device_type == essiun_circuit::device::DeviceType::PushButton)
+            .map(|(i, d)| (d.label.clone(), i))
+            .collect();
         self.circuit = Some(circuit);
         Ok(())
     }
@@ -205,6 +216,7 @@ impl XiaoRp2040System {
     /// Unload the current external circuit, resetting circuit GPIO input to 0.
     pub fn unload_circuit(&mut self) {
         self.circuit = None;
+        self.button_labels.clear();
         self.system.set_circuit_gpio_input(0);
     }
 
@@ -297,9 +309,13 @@ impl XiaoRp2040System {
         self.system.halt_reason()
     }
 
-    /// Inject test/CLI GPIO input. Does NOT conflict with circuit-level
-    /// GPIO input (separate layers, OR-merged).
+    /// Replaces the whole host drive word; circuit inputs remain a separate
+    /// OR-merged layer.
     pub fn set_gpio_input(&mut self, value: u32) {
+        self.host_drive = essiun_core::board_io::GpioDrive {
+            drive: (1u64 << 30) - 1,
+            level: u64::from(value) & ((1u64 << 30) - 1),
+        };
         self.system.set_gpio_input(value);
     }
 }
@@ -415,5 +431,244 @@ impl essiun_core::board::BoardControl for XiaoRp2040System {
 
     fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         self.system.set_uart_rx_baud_override(index, baud);
+    }
+}
+
+#[cfg(test)]
+mod board_io_contract_tests {
+    use super::*;
+    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+
+    #[test]
+    fn host_drive_and_release_are_sampled_and_reported() {
+        let mut board = XiaoRp2040System::new();
+        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
+        board.drive_gpio(2, Some(true)).unwrap();
+        assert_eq!(
+            board.external_gpio_drive(),
+            GpioDrive { drive: 4, level: 4 }
+        );
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, Some(false)).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
+            board.drive_gpio(30, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(!board.input_capabilities().reset);
+        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+    }
+
+    #[test]
+    fn aliases_and_uart_capabilities_match_board() {
+        let board = XiaoRp2040System::new();
+        assert_eq!(board.pin_by_name("GP2"), Some(2));
+        assert_eq!(board.pin_label(2), "gpio2");
+        assert_eq!(board.input_capabilities().paced_uart_ports, 3);
+        assert_eq!(board.uart_tx_line_config(7), None);
+    }
+}
+
+/// RP2040 inputs are OR-merged with board and circuit layers: low cannot
+/// override another high layer, and release samples low without a pull model.
+/// Duplicate circuit button labels resolve to the first device in graph order.
+impl essiun_core::board_io::BoardInput for XiaoRp2040System {
+    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
+        essiun_core::board_io::InputCapabilities {
+            gpio_drive_mask: (1u64 << 30) - 1,
+            buttons: std::iter::once("bootsel".to_string())
+                .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
+                .collect(),
+            adc_channels: 0b1111,
+            paced_uart_ports: 0b11,
+            reset: false,
+        }
+    }
+    fn drive_gpio(
+        &mut self,
+        pin: u8,
+        level: Option<bool>,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if pin >= 30 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "GPIO {pin}"
+            )));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.system
+            .set_gpio_input((self.host_drive.drive & self.host_drive.level) as u32);
+        Ok(())
+    }
+    fn set_button(
+        &mut self,
+        name: &str,
+        pressed: bool,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if name.eq_ignore_ascii_case("bootsel") {
+            self.set_bootsel(pressed);
+            return Ok(());
+        }
+        if let Some((_, index)) = self.button_labels.iter().find(|(label, _)| label == name) {
+            let result = if pressed {
+                self.press_button(*index)
+            } else {
+                self.release_button(*index)
+            };
+            return result
+                .map_err(|e| essiun_core::board_io::InputError::InvalidArgument(format!("{e:?}")));
+        }
+        Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            "button {name}"
+        )))
+    }
+    fn set_adc_voltage(
+        &mut self,
+        channel: u8,
+        volts: f64,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if channel > 3 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        self.system
+            .periph
+            .adc
+            .set_channel_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+        Ok(())
+    }
+}
+
+impl essiun_core::board_io::BoardSignals for XiaoRp2040System {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(u64::from(self.system.pin_levels()))
+    }
+    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.tx_line_config(),
+            1 => self.system.periph.uart1.tx_line_config(),
+            _ => None,
+        }
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.rx_line_config(),
+            1 => self.system.periph.uart1.rx_line_config(),
+            _ => None,
+        }
+    }
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
+            return (pin < 30).then_some(pin);
+        }
+        let n = name.trim().to_ascii_lowercase();
+        let index = n
+            .strip_prefix('d')
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|i| *i < 11)
+            .or_else(|| {
+                n.strip_prefix('a')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|i| *i < 4)
+            })?;
+        match XiaoRp2040Meta::PIN_MAP[index].function {
+            PinFunction::Gpio(pin) | PinFunction::GpioAdc(pin, _) => Some(pin),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod board_io_detail_tests {
+    use super::*;
+    use essiun_core::board::{BoardControl, BoardSystem};
+    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+
+    #[test]
+    fn drive_survives_firmware_reload() {
+        let mut board = XiaoRp2040System::new();
+        board.drive_gpio(2, Some(true)).unwrap();
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        assert_eq!(board.external_gpio_drive().level & 4, 4);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn uart_line_config_uses_programmed_registers_and_rx_override() {
+        let mut board = XiaoRp2040System::new();
+        assert_eq!(board.uart_tx_line_config(0), None);
+        board.soc_mut().periph.uart0.write(0x024, 26);
+        board.soc_mut().periph.uart0.write(0x028, 3);
+        board.soc_mut().periph.uart0.write(0x02c, 3 << 5);
+        let tx = board.uart_tx_line_config(0).unwrap();
+        assert_eq!(
+            (tx.data_bits, tx.parity, tx.stop_bits),
+            (8, UartParity::None, 1)
+        );
+        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        let rx = board.uart_rx_line_config(0).unwrap();
+        assert_eq!(rx.bit_ticks_den, 9600);
+        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+    }
+    #[test]
+    fn header_aliases_follow_pin_map() {
+        let board = XiaoRp2040System::new();
+        assert_eq!(board.pin_by_name("D3"), Some(29));
+        assert_eq!(board.pin_by_name("A0"), Some(26));
+        assert_eq!(board.pin_by_name("D10"), Some(3));
+        assert_eq!(board.pin_by_name("D11"), None);
+    }
+
+    #[test]
+    fn bootsel_is_advertised_and_settable() {
+        let mut board = XiaoRp2040System::new();
+        assert_eq!(board.input_capabilities().buttons, vec!["bootsel"]);
+        board.set_button("bootsel", true).unwrap();
+        assert!(board.bootsel_pressed());
+    }
+
+    #[test]
+    fn raw_gpio_word_replaces_host_drive() {
+        let mut board = XiaoRp2040System::new();
+        board.drive_gpio(2, Some(false)).unwrap();
+        board.set_gpio_input(4);
+        assert_eq!(board.external_gpio_drive().drive, (1u64 << 30) - 1);
+        assert_eq!(board.external_gpio_drive().level, 4);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+    #[test]
+    fn adc_voltage_validation_and_half_up_conversion() {
+        let mut board = super::XiaoRp2040System::new();
+        board.set_adc_voltage(0, 1.2345).unwrap();
+        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc.step(Tick(250));
+        assert_eq!(board.soc_mut().periph.adc.read(4), 1235 * 4095 / 3300);
+        assert!(matches!(
+            board.set_adc_voltage(4, 1.0),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            board.set_adc_voltage(0, f64::NAN),
+            Err(InputError::InvalidArgument(_))
+        ));
     }
 }

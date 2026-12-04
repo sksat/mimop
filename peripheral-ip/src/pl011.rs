@@ -423,13 +423,52 @@ impl Uart {
         if let Some(baud) = self.rx_baud_override {
             return Some((frame_bits * self.sys_clk_hz, u64::from(baud)));
         }
+        let (bit_num, bit_den) = self.programmed_bit_ticks()?;
+        Some((frame_bits * bit_num, bit_den))
+    }
+
+    /// Programmed TX bit time and framing in system ticks.
+    pub fn tx_line_config(&self) -> Option<essiun_core::board_io::UartLineConfig> {
+        self.line_config(false)
+    }
+
+    /// RX framing with the host's optional baud override.
+    pub fn rx_line_config(&self) -> Option<essiun_core::board_io::UartLineConfig> {
+        self.line_config(true)
+    }
+
+    fn line_config(&self, rx: bool) -> Option<essiun_core::board_io::UartLineConfig> {
+        use essiun_core::board_io::{UartLineConfig, UartParity};
+        let (bit_ticks_num, bit_ticks_den) = if rx {
+            if let Some(baud) = self.rx_baud_override {
+                (self.sys_clk_hz, u64::from(baud))
+            } else {
+                self.programmed_bit_ticks()?
+            }
+        } else {
+            self.programmed_bit_ticks()?
+        };
+        Some(UartLineConfig {
+            bit_ticks_num,
+            bit_ticks_den,
+            data_bits: 5 + ((self.lcr_h >> LCR_H_WLEN_SHIFT) & 3) as u8,
+            parity: if self.lcr_h & LCR_H_PEN == 0 {
+                UartParity::None
+            } else if self.lcr_h & (1 << 2) != 0 {
+                UartParity::Even
+            } else {
+                UartParity::Odd
+            },
+            stop_bits: if self.lcr_h & LCR_H_STP2 != 0 { 2 } else { 1 },
+        })
+    }
+
+    fn programmed_bit_ticks(&self) -> Option<(u64, u64)> {
         if self.ibrd == 0 && self.fbrd == 0 {
             return None;
         }
-        // 4 * bit_time_in_ref_cycles == 64 * IBRD + FBRD
-        let quarter_bit_time = 64 * u64::from(self.ibrd) + u64::from(self.fbrd);
         Some((
-            frame_bits * quarter_bit_time * self.sys_clk_hz,
+            (64 * u64::from(self.ibrd) + u64::from(self.fbrd)) * self.sys_clk_hz,
             4 * UART_REF_CLK_HZ,
         ))
     }
@@ -690,6 +729,34 @@ mod tests {
         // Divisor-exact: 10 bits * (64*26+3)/4 ref cycles * 125e6 / 48e6
         // = 10852 ticks = 86.8 µs — one frame at ~115200 baud.
         assert_eq!(uart.rx_frame_ticks(), Some(FRAME_TICKS_115200));
+    }
+
+    #[test]
+    fn line_config_preserves_exact_bit_time_and_frame_format() {
+        let mut uart = Uart::new();
+        assert_eq!(uart.tx_line_config(), None);
+        uart.write(0x024, 26);
+        uart.write(0x028, 3);
+        uart.write(0x02c, (3 << 5) | (1 << 1) | (1 << 2) | (1 << 3));
+        let config = uart.tx_line_config().unwrap();
+        assert_eq!(
+            (config.bit_ticks_num, config.bit_ticks_den),
+            ((64 * 26 + 3) * 125_000_000, 4 * UART_REF_CLK_HZ)
+        );
+        assert_eq!(
+            (config.data_bits, config.parity, config.stop_bits),
+            (8, essiun_core::board_io::UartParity::Even, 2)
+        );
+        assert_eq!(
+            config.bit_ticks_num * 12 / config.bit_ticks_den,
+            uart.rx_frame_ticks().unwrap()
+        );
+        uart.set_rx_baud_override(Some(9600));
+        assert_eq!(uart.rx_line_config().unwrap().bit_ticks_den, 9600);
+        assert_eq!(
+            uart.tx_line_config().unwrap().bit_ticks_den,
+            4 * UART_REF_CLK_HZ
+        );
     }
 
     #[test]

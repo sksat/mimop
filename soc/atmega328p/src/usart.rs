@@ -397,6 +397,63 @@ impl AvrUsart {
         cycles_per_bit * self.frame_bits()
     }
 
+    /// TX framing and exact bit time in system clock cycles.
+    pub fn tx_line_config(&self) -> Option<essiun_core::board_io::UartLineConfig> {
+        self.line_config(false)
+    }
+
+    /// RX framing, including the replay baud override.
+    pub fn rx_line_config(&self) -> Option<essiun_core::board_io::UartLineConfig> {
+        self.line_config(true)
+    }
+
+    fn line_config(&self, rx: bool) -> Option<essiun_core::board_io::UartLineConfig> {
+        use essiun_core::board_io::{UartLineConfig, UartParity};
+        if !(self.ubrr0_programmed || rx && self.rx_baud_override.is_some()) {
+            return None;
+        }
+        let (bit_ticks_num, bit_ticks_den) = if rx {
+            self.rx_baud_override
+                .map(|baud| (SYS_CLK_HZ, u64::from(baud)))
+                .unwrap_or((
+                    if self.ucsr0a & (1 << U2X0) != 0 {
+                        8
+                    } else {
+                        16
+                    } * (u64::from(self.ubrr0) + 1),
+                    1,
+                ))
+        } else {
+            (
+                (if self.ucsr0a & (1 << U2X0) != 0 {
+                    8
+                } else {
+                    16
+                }) * (u64::from(self.ubrr0) + 1),
+                1,
+            )
+        };
+        let width = ((self.ucsr0b >> UCSZ02) & 1) << 2 | ((self.ucsr0c >> 1) & 3);
+        let data_bits = match width {
+            0..=3 => 5 + width,
+            7 => 9,
+            _ => return None,
+        };
+        let parity = match (self.ucsr0c >> 4) & 3 {
+            0 => UartParity::None,
+            2 => UartParity::Even,
+            3 => UartParity::Odd,
+            _ => return None,
+        };
+        Some(UartLineConfig {
+            bit_ticks_num,
+            bit_ticks_den,
+            data_bits,
+            parity,
+            stop_bits: if self.ucsr0c & 8 != 0 { 2 } else { 1 },
+        })
+    }
+
     /// Number of bits in one frame: start + data + parity + stop.
     fn frame_bits(&self) -> u64 {
         // UCSZ0[1:0] in UCSR0C bits 2:1; UCSZ02 in UCSR0B bit 2.
@@ -1412,5 +1469,39 @@ mod tests {
             prop_assert!(usart.ucsr0a & (1 << RXC0) != 0);
             prop_assert_eq!(usart.io_read(0xC6), Some(b'M'));
         }
+    }
+}
+
+#[cfg(test)]
+mod line_config_contract_tests {
+    use super::*;
+    use essiun_core::board_io::UartParity;
+
+    #[test]
+    fn programmed_bit_time_and_override_are_exact() {
+        let mut usart = AvrUsart::new();
+        assert_eq!(usart.tx_line_config(), None);
+        usart.io_write(0xC4, 103);
+        let tx = usart.tx_line_config().unwrap();
+        assert_eq!(
+            (
+                tx.bit_ticks_num,
+                tx.bit_ticks_den,
+                tx.data_bits,
+                tx.parity,
+                tx.stop_bits
+            ),
+            (1664, 1, 8, UartParity::None, 1)
+        );
+        assert_eq!(tx.bit_ticks_num * 10, usart.frame_cycles());
+        usart.io_write(0xC2, 0x3e);
+        let tx = usart.tx_line_config().unwrap();
+        assert_eq!(
+            (tx.data_bits, tx.parity, tx.stop_bits),
+            (8, UartParity::Odd, 2)
+        );
+        usart.set_rx_baud_override(Some(9600));
+        let rx = usart.rx_line_config().unwrap();
+        assert_eq!((rx.bit_ticks_num, rx.bit_ticks_den), (SYS_CLK_HZ, 9600));
     }
 }

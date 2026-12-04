@@ -75,6 +75,7 @@ pub struct AvrAdc {
     /// only exercise the AC's ACME path may use `inject_channel_mv` to set the
     /// mV without forcing a particular reference voltage.
     channel_inputs_mv: [u32; 6],
+    voltage_channels: u8,
     /// System-clock countdown until the in-progress conversion completes.
     /// 0 means no conversion in progress.
     convert_countdown: u32,
@@ -146,6 +147,7 @@ impl AvrAdc {
             result: 0,
             channel_inputs: [0; 6],
             channel_inputs_mv: [0; 6],
+            voltage_channels: 0,
             convert_countdown: 0,
             first_done: false,
             read_high_latch: None,
@@ -157,6 +159,7 @@ impl AvrAdc {
     pub fn set_channel_raw(&mut self, channel: usize, raw: u16) {
         if channel < 6 {
             self.channel_inputs[channel] = raw.min(1023);
+            self.voltage_channels &= !(1 << channel);
         }
     }
 
@@ -185,6 +188,7 @@ impl AvrAdc {
     pub fn inject_channel_mv(&mut self, channel: usize, mv: u32) {
         if channel < 6 {
             self.channel_inputs_mv[channel] = mv;
+            self.voltage_channels |= 1 << channel;
         }
     }
 
@@ -226,6 +230,15 @@ impl AvrAdc {
     fn sample(&self) -> u16 {
         let mux = self.admux & MUX_MASK;
         match mux {
+            0..=5 if self.voltage_channels & (1 << mux) != 0 => {
+                let reference = if self.admux & 0xC0 == 0xC0 {
+                    1100
+                } else {
+                    5000
+                };
+                ((u64::from(self.channel_inputs_mv[mux as usize]) * 1024 / reference).min(1023))
+                    as u16
+            }
             0..=5 => self.channel_inputs[mux as usize],
             // 0b1000: temperature sensor (~25°C → ~0.314V at 1.1V ref ≈ 292)
             0b1000 => 292,
@@ -577,6 +590,20 @@ mod tests {
         // 512 = 0x200 → ADCL=0x00, ADCH=0x02
         assert_eq!(adc.io_read(0x78), Some(0x00));
         assert_eq!(adc.io_read(0x79), Some(0x02));
+    }
+
+    #[test]
+    fn injected_voltage_uses_firmware_selected_reference() {
+        let mut adc = AvrAdc::new();
+        adc.inject_channel_mv(0, 1100);
+        adc.io_write(0x7C, 0x40);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
+        run_until_done(&mut adc, 25 * 128 + 10);
+        assert_eq!(adc.observable_result(), 225);
+        adc.io_write(0x7C, 0xC0);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
+        run_until_done(&mut adc, 13 * 128 + 10);
+        assert_eq!(adc.observable_result(), 1023);
     }
 
     #[test]

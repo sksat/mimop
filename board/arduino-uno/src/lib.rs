@@ -17,13 +17,27 @@ const LED_PIN: u8 = 5;
 /// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
 pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
+    host_drive: essiun_core::board_io::GpioDrive,
 }
 
 impl ArduinoUnoSystem {
     pub fn new() -> Self {
-        Self {
+        let mut board = Self {
             system: Atmega328pSystem::new(),
-        }
+            host_drive: essiun_core::board_io::GpioDrive::default(),
+        };
+        board.apply_host_drive();
+        board
+    }
+
+    fn apply_host_drive(&mut self) {
+        let gpio = &mut self.system.gpio;
+        gpio.portb.host_drive = self.host_drive.drive as u8;
+        gpio.portc.host_drive = (self.host_drive.drive >> 8) as u8;
+        gpio.portd.host_drive = (self.host_drive.drive >> 15) as u8;
+        gpio.portb.pin_input = self.host_drive.level as u8;
+        gpio.portc.pin_input = (self.host_drive.level >> 8) as u8;
+        gpio.portd.pin_input = (self.host_drive.level >> 15) as u8;
     }
 
     /// LED on D13 (PB5): true if output-enabled and high.
@@ -52,6 +66,7 @@ impl Default for ArduinoUnoSystem {
 impl BoardSystem for ArduinoUnoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system = Atmega328pSystem::new();
+        self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         Ok(LoadResult {
             segments_loaded,
@@ -130,6 +145,7 @@ impl BoardSystem for ArduinoUnoSystem {
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
             self.system = Atmega328pSystem::new();
+            self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             Ok(LoadResult {
                 segments_loaded: 1,
@@ -364,5 +380,260 @@ mod tests {
             .find(|e| e["name"].as_str().unwrap().eq_ignore_ascii_case("r0"))
             .expect("r0 entry");
         assert_eq!(r0["bit_width"].as_u64(), Some(8));
+    }
+}
+
+#[cfg(test)]
+mod board_io_contract_tests {
+    use super::*;
+    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+
+    #[test]
+    fn host_drive_and_release_are_sampled_and_reported() {
+        let mut board = ArduinoUnoSystem::new();
+        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 23) - 1);
+        board.drive_gpio(2, Some(true)).unwrap();
+        assert_eq!(
+            board.external_gpio_drive(),
+            GpioDrive { drive: 4, level: 4 }
+        );
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, Some(false)).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
+            board.drive_gpio(23, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(!board.input_capabilities().reset);
+        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+    }
+
+    #[test]
+    fn aliases_and_uart_capabilities_match_board() {
+        let board = ArduinoUnoSystem::new();
+        assert_eq!(board.pin_by_name("GP2"), Some(2));
+        assert_eq!(board.pin_label(2), "gpio2");
+        assert_eq!(board.input_capabilities().paced_uart_ports, 1);
+        assert_eq!(board.uart_tx_line_config(7), None);
+    }
+}
+
+impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
+    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
+        essiun_core::board_io::InputCapabilities {
+            gpio_drive_mask: (1u64 << 23) - 1,
+            buttons: Vec::new(),
+            adc_channels: 0b11_1111,
+            paced_uart_ports: 1,
+            reset: false,
+        }
+    }
+    fn drive_gpio(
+        &mut self,
+        pin: u8,
+        level: Option<bool>,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if pin >= 23 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "GPIO {pin}"
+            )));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.apply_host_drive();
+        Ok(())
+    }
+    fn set_adc_voltage(
+        &mut self,
+        channel: u8,
+        volts: f64,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if channel > 5 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        self.system
+            .adc
+            .inject_channel_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+        Ok(())
+    }
+}
+
+impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        let gpio = &self.system.gpio;
+        Some(
+            u64::from(gpio.portb.read_pin())
+                | (u64::from(gpio.portc.read_pin() & 0x7f) << 8)
+                | (u64::from(gpio.portd.read_pin()) << 15),
+        )
+    }
+    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        (port == 0)
+            .then(|| self.system.usart0.tx_line_config())
+            .flatten()
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        (port == 0)
+            .then(|| self.system.usart0.rx_line_config())
+            .flatten()
+    }
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
+            return (pin < 23).then_some(pin);
+        }
+        let n = name.trim().to_ascii_lowercase();
+        if let Some(index) = n.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()) {
+            return match index {
+                0..=7 => Some(15 + index),
+                8..=13 => Some(index - 8),
+                _ => None,
+            };
+        }
+        if let Some(index) = n.strip_prefix('a').and_then(|n| n.parse::<u8>().ok()) {
+            return (index < 6).then_some(8 + index);
+        }
+        let (base, digits) = if let Some(n) = n.strip_prefix("pb") {
+            (0, n)
+        } else if let Some(n) = n.strip_prefix("pc") {
+            (8, n)
+        } else if let Some(n) = n.strip_prefix("pd") {
+            (15, n)
+        } else {
+            return None;
+        };
+        let bit = digits.parse::<u8>().ok()?;
+        (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)
+    }
+}
+
+#[cfg(test)]
+mod board_io_detail_tests {
+    use super::*;
+    use essiun_core::board::{BoardControl, BoardSystem};
+    use essiun_core::board_io::{BoardInput, BoardSignals, UartParity};
+
+    #[test]
+    fn firmware_samples_host_input_on_next_instruction() {
+        let mut board = ArduinoUnoSystem::new();
+        board.soc_mut().gpio.portb.ddr = 0xff;
+        for (i, instruction) in [0xB109u16, 0xB905, 0xCFFD].iter().enumerate() {
+            board
+                .soc_mut()
+                .load_flash(i * 2, &instruction.to_le_bytes());
+        }
+        board.drive_gpio(17, Some(true)).unwrap();
+        BoardSystem::step_one(&mut board);
+        BoardSystem::step_one(&mut board);
+        assert_ne!(board.soc().gpio.portb.port & 4, 0);
+    }
+
+    #[test]
+    fn driven_transition_sets_int0_edge_flag() {
+        let mut board = ArduinoUnoSystem::new();
+        board.soc_mut().load_flash(0, &0xCFFFu16.to_le_bytes());
+        board.drive_gpio(17, Some(false)).unwrap();
+        board.soc_mut().extint.prime_pins(0, 0, 0);
+        board.soc_mut().extint.io_write(0x69, 0b11);
+        board.soc_mut().extint.io_write(0x3D, 1);
+        board.drive_gpio(17, Some(true)).unwrap();
+        BoardSystem::step_one(&mut board);
+        assert!(board.soc().extint.int0_pending());
+    }
+
+    #[test]
+    fn drive_survives_firmware_reload() {
+        let mut board = ArduinoUnoSystem::new();
+        board.drive_gpio(2, Some(true)).unwrap();
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        assert_eq!(board.external_gpio_drive().level & 4, 4);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn uart_line_config_uses_programmed_registers_and_rx_override() {
+        let mut board = ArduinoUnoSystem::new();
+        assert_eq!(board.uart_tx_line_config(0), None);
+        board.soc_mut().usart0.io_write(0xC4, 103);
+        let tx = board.uart_tx_line_config(0).unwrap();
+        assert_eq!(
+            (
+                tx.bit_ticks_num,
+                tx.bit_ticks_den,
+                tx.data_bits,
+                tx.parity,
+                tx.stop_bits
+            ),
+            (1664, 1, 8, UartParity::None, 1)
+        );
+        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        let rx = board.uart_rx_line_config(0).unwrap();
+        assert_eq!(rx.bit_ticks_den, 9600);
+        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+    }
+    #[test]
+    fn uno_aliases_and_pullup_release() {
+        let mut board = ArduinoUnoSystem::new();
+        assert_eq!(board.pin_by_name("D0"), Some(15));
+        assert_eq!(board.pin_by_name("D13"), Some(5));
+        assert_eq!(board.pin_by_name("A5"), Some(13));
+        assert_eq!(board.pin_by_name("PB5"), Some(5));
+        assert_eq!(board.pin_by_name("PD2"), Some(17));
+        board.soc_mut().gpio.portb.port = 1 << 2;
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, Some(false)).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn buttons_are_not_advertised() {
+        let mut board = ArduinoUnoSystem::new();
+        assert!(board.input_capabilities().buttons.is_empty());
+        assert!(matches!(
+            board.set_button("bootsel", true),
+            Err(essiun_core::board_io::InputError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn adc_channels_accept_voltage_and_reject_invalid_values() {
+        let mut board = ArduinoUnoSystem::new();
+        assert_eq!(board.input_capabilities().adc_channels, 0b11_1111);
+        board.set_adc_voltage(0, 1.1).unwrap();
+        board.soc_mut().adc.io_write(0x7C, 0xC0);
+        board.soc_mut().adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
+        for _ in 0..(25 * 128) {
+            board.soc_mut().adc.tick();
+        }
+        assert_eq!(board.soc().adc.observable_result(), 1023);
+        assert!(matches!(
+            board.set_adc_voltage(6, 1.0),
+            Err(essiun_core::board_io::InputError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            board.set_adc_voltage(0, f64::INFINITY),
+            Err(essiun_core::board_io::InputError::InvalidArgument(_))
+        ));
     }
 }

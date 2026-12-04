@@ -231,6 +231,8 @@ pub struct PicoSystem {
     bootsel_pressed: bool,
     usb_attached: bool,
     circuit: Option<ExternalCircuit>,
+    host_drive: essiun_core::board_io::GpioDrive,
+    button_labels: Vec<(String, usize)>,
 }
 
 impl PicoSystem {
@@ -240,6 +242,8 @@ impl PicoSystem {
             bootsel_pressed: false,
             usb_attached: false,
             circuit: None,
+            host_drive: essiun_core::board_io::GpioDrive::default(),
+            button_labels: Vec::new(),
         }
     }
 
@@ -252,6 +256,8 @@ impl PicoSystem {
             bootsel_pressed: false,
             usb_attached: false,
             circuit: None,
+            host_drive: essiun_core::board_io::GpioDrive::default(),
+            button_labels: Vec::new(),
         }
     }
 
@@ -298,6 +304,13 @@ impl PicoSystem {
         let input = circuit.compute_gpio_input();
         self.system.set_circuit_gpio_input(input);
         circuit.propagate_output(u64::from(self.system.pin_levels()));
+        self.button_labels = graph
+            .devices
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.device_type == essiun_circuit::device::DeviceType::PushButton)
+            .map(|(i, d)| (d.label.clone(), i))
+            .collect();
         self.circuit = Some(circuit);
         Ok(())
     }
@@ -305,6 +318,7 @@ impl PicoSystem {
     /// Unload the current external circuit, resetting circuit GPIO input to 0.
     pub fn unload_circuit(&mut self) {
         self.circuit = None;
+        self.button_labels.clear();
         self.system.set_circuit_gpio_input(0);
     }
 
@@ -403,9 +417,13 @@ impl PicoSystem {
         self.system.halt_reason()
     }
 
-    /// Inject test/CLI GPIO input. Does NOT conflict with board-level or
-    /// circuit-level GPIO input (separate layers, OR-merged).
+    /// Replaces the whole host drive word; board and circuit inputs remain
+    /// separate OR-merged layers.
     pub fn set_gpio_input(&mut self, value: u32) {
+        self.host_drive = essiun_core::board_io::GpioDrive {
+            drive: (1u64 << 30) - 1,
+            level: u64::from(value) & ((1u64 << 30) - 1),
+        };
         self.system.set_gpio_input(value);
     }
 }
@@ -518,5 +536,273 @@ impl essiun_core::board::BoardControl for PicoSystem {
 
     fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         self.system.set_uart_rx_baud_override(index, baud);
+    }
+}
+
+#[cfg(test)]
+mod board_io_contract_tests {
+    use super::*;
+    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+
+    #[test]
+    fn host_drive_and_release_are_sampled_and_reported() {
+        let mut board = PicoSystem::new();
+        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
+        board.drive_gpio(2, Some(true)).unwrap();
+        assert_eq!(
+            board.external_gpio_drive(),
+            GpioDrive { drive: 4, level: 4 }
+        );
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, Some(false)).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
+            board.drive_gpio(30, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(!board.input_capabilities().reset);
+        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+    }
+
+    #[test]
+    fn aliases_and_uart_capabilities_match_board() {
+        let board = PicoSystem::new();
+        assert_eq!(board.pin_by_name("GP2"), Some(2));
+        assert_eq!(board.pin_label(2), "gpio2");
+        assert_eq!(board.input_capabilities().paced_uart_ports, 3);
+        assert_eq!(board.uart_tx_line_config(7), None);
+    }
+}
+
+/// RP2040 inputs are OR-merged with board and circuit layers: low cannot
+/// override another high layer, and release samples low without a pull model.
+/// Duplicate circuit button labels resolve to the first device in graph order.
+impl essiun_core::board_io::BoardInput for PicoSystem {
+    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
+        essiun_core::board_io::InputCapabilities {
+            gpio_drive_mask: (1u64 << 30) - 1,
+            buttons: std::iter::once("bootsel".to_string())
+                .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
+                .collect(),
+            adc_channels: 0b1111,
+            paced_uart_ports: 0b11,
+            reset: false,
+        }
+    }
+    fn drive_gpio(
+        &mut self,
+        pin: u8,
+        level: Option<bool>,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if pin >= 30 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "GPIO {pin}"
+            )));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.system
+            .set_gpio_input((self.host_drive.drive & self.host_drive.level) as u32);
+        Ok(())
+    }
+    fn set_button(
+        &mut self,
+        name: &str,
+        pressed: bool,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if name.eq_ignore_ascii_case("bootsel") {
+            self.set_bootsel(pressed);
+            return Ok(());
+        }
+        if let Some((_, index)) = self.button_labels.iter().find(|(label, _)| label == name) {
+            let result = if pressed {
+                self.press_button(*index)
+            } else {
+                self.release_button(*index)
+            };
+            return result
+                .map_err(|e| essiun_core::board_io::InputError::InvalidArgument(format!("{e:?}")));
+        }
+        Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            "button {name}"
+        )))
+    }
+    fn set_adc_voltage(
+        &mut self,
+        channel: u8,
+        volts: f64,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if channel > 3 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        self.system
+            .periph
+            .adc
+            .set_channel_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+        Ok(())
+    }
+}
+
+impl essiun_core::board_io::BoardSignals for PicoSystem {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(u64::from(self.system.pin_levels()))
+    }
+    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.tx_line_config(),
+            1 => self.system.periph.uart1.tx_line_config(),
+            _ => None,
+        }
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.rx_line_config(),
+            1 => self.system.periph.uart1.rx_line_config(),
+            _ => None,
+        }
+    }
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        essiun_core::board_io::default_pin_by_name(name).filter(|pin| *pin < 30)
+    }
+}
+
+#[cfg(test)]
+mod board_io_detail_tests {
+    use super::*;
+    use essiun_core::board::{BoardControl, BoardSystem};
+    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+
+    #[test]
+    fn firmware_samples_host_input_on_next_instruction() {
+        let mut board = PicoSystem::new();
+        let pc = 0x2000_0000;
+        let code = [0x4801u16, 0x6801, 0xe7fe];
+        for (i, instruction) in code.iter().enumerate() {
+            board
+                .soc_mut()
+                .bus
+                .sram_mut()
+                .load(pc + (i as u32) * 2, &instruction.to_le_bytes());
+        }
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(pc + 8, &0xD000_0004u32.to_le_bytes());
+        board.soc_mut().core0.cpu.pc = pc;
+        board.drive_gpio(2, Some(true)).unwrap();
+        BoardSystem::step_one(&mut board);
+        BoardSystem::step_one(&mut board);
+        assert_ne!(board.soc().core0.cpu.r[1] & 4, 0);
+    }
+
+    #[test]
+    fn circuit_button_names_preserve_device_order_and_first_duplicate_wins() {
+        use essiun_circuit::device::DeviceType;
+        use essiun_circuit::graph::{CircuitGraph, DeviceInstance};
+        let mut board = PicoSystem::new();
+        let graph = CircuitGraph {
+            devices: vec![
+                DeviceInstance {
+                    device_type: DeviceType::PushButton,
+                    label: "key".into(),
+                },
+                DeviceInstance {
+                    device_type: DeviceType::PushButton,
+                    label: "key".into(),
+                },
+            ],
+            connections: Vec::new(),
+        };
+        board.load_circuit(&graph).unwrap();
+        assert_eq!(
+            board.input_capabilities().buttons,
+            vec!["bootsel", "key", "key"]
+        );
+        board.set_button("key", true).unwrap();
+        assert!(matches!(
+            board.circuit().unwrap().device_state(0),
+            Some(essiun_circuit::runtime::DeviceState::PushButton { pressed: true })
+        ));
+        assert!(matches!(
+            board.circuit().unwrap().device_state(1),
+            Some(essiun_circuit::runtime::DeviceState::PushButton { pressed: false })
+        ));
+    }
+
+    #[test]
+    fn raw_gpio_word_replaces_host_drive_and_cannot_pull_other_layer_low() {
+        let mut board = PicoSystem::new();
+        board.set_gpio_input(4);
+        assert_eq!(board.external_gpio_drive().drive, (1u64 << 30) - 1);
+        assert_eq!(board.external_gpio_drive().level, 4);
+        board.set_usb_attached(true);
+        board.drive_gpio(24, Some(false)).unwrap();
+        assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 24), 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn drive_survives_firmware_reload() {
+        let mut board = PicoSystem::new();
+        board.drive_gpio(2, Some(true)).unwrap();
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        assert_eq!(board.external_gpio_drive().level & 4, 4);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn uart_line_config_uses_programmed_registers_and_rx_override() {
+        let mut board = PicoSystem::new();
+        assert_eq!(board.uart_tx_line_config(0), None);
+        board.soc_mut().periph.uart0.write(0x024, 26);
+        board.soc_mut().periph.uart0.write(0x028, 3);
+        board.soc_mut().periph.uart0.write(0x02c, 3 << 5);
+        let tx = board.uart_tx_line_config(0).unwrap();
+        assert_eq!(
+            (tx.data_bits, tx.parity, tx.stop_bits),
+            (8, UartParity::None, 1)
+        );
+        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        let rx = board.uart_rx_line_config(0).unwrap();
+        assert_eq!(rx.bit_ticks_den, 9600);
+        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+    }
+    #[test]
+    fn adc_voltage_validation_and_half_up_conversion() {
+        let mut board = super::PicoSystem::new();
+        board.set_adc_voltage(0, 1.2345).unwrap();
+        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc.step(Tick(250));
+        assert_eq!(board.soc_mut().periph.adc.read(4), 1235 * 4095 / 3300);
+        assert!(matches!(
+            board.set_adc_voltage(4, 1.0),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            board.set_adc_voltage(0, f64::NAN),
+            Err(InputError::InvalidArgument(_))
+        ));
     }
 }

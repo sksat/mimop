@@ -20,12 +20,14 @@ const LED_GPIO: u8 = 25;
 /// [`Rp2350System`] and adds the GPIO25 LED.
 pub struct Pico2System {
     pub system: Rp2350System,
+    host_drive: essiun_core::board_io::GpioDrive,
 }
 
 impl Pico2System {
     pub fn new() -> Self {
         Self {
             system: Rp2350System::new(),
+            host_drive: essiun_core::board_io::GpioDrive::default(),
         }
     }
 
@@ -37,6 +39,7 @@ impl Pico2System {
     pub fn with_arch(arch: ArchSel) -> Self {
         Self {
             system: Rp2350System::with_arch(arch),
+            host_drive: essiun_core::board_io::GpioDrive::default(),
         }
     }
 
@@ -65,6 +68,8 @@ impl BoardSystem for Pico2System {
         let fault_policy = self.system.fault_policy();
         self.system = Rp2350System::with_arch(self.system.arch_sel());
         self.system.set_fault_policy(fault_policy);
+        self.system
+            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
@@ -647,5 +652,198 @@ mod tests {
         assert_eq!(r.hfsr, 1 << 30, "FORCED");
         assert_eq!((r.bfar, r.mmfar), (None, None));
         assert!(r.to_string().contains("core0 lockup in HardFault"), "{r}");
+    }
+}
+
+#[cfg(test)]
+mod board_io_contract_tests {
+    use super::*;
+    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+
+    #[test]
+    fn host_drive_and_release_are_sampled_and_reported() {
+        let mut board = Pico2System::new();
+        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 48) - 1);
+        board.drive_gpio(2, Some(true)).unwrap();
+        assert_eq!(
+            board.external_gpio_drive(),
+            GpioDrive { drive: 4, level: 4 }
+        );
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, Some(false)).unwrap();
+        assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);
+        board.drive_gpio(2, None).unwrap();
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
+            board.drive_gpio(48, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert!(!board.input_capabilities().reset);
+        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+    }
+
+    #[test]
+    fn aliases_and_uart_capabilities_match_board() {
+        let board = Pico2System::new();
+        assert_eq!(board.pin_by_name("GP2"), Some(2));
+        assert_eq!(board.pin_label(2), "gpio2");
+        assert_eq!(board.input_capabilities().paced_uart_ports, 3);
+        assert_eq!(board.uart_tx_line_config(7), None);
+    }
+}
+
+impl essiun_core::board_io::BoardInput for Pico2System {
+    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
+        essiun_core::board_io::InputCapabilities {
+            gpio_drive_mask: (1u64 << 48) - 1,
+            buttons: Vec::new(),
+            adc_channels: 0,
+            paced_uart_ports: 0b11,
+            reset: false,
+        }
+    }
+    fn drive_gpio(
+        &mut self,
+        pin: u8,
+        level: Option<bool>,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if pin >= 48 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "GPIO {pin}"
+            )));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.system
+            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+        Ok(())
+    }
+}
+
+impl essiun_core::board_io::BoardSignals for Pico2System {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        let lo = &self.system.resolved_gpio;
+        let hi = &self.system.resolved_gpio_hi;
+        Some(
+            u64::from((lo.out() & lo.oe()) | (lo.input() & !lo.oe()))
+                | (u64::from(((hi.out() & hi.oe()) | (hi.input() & !hi.oe())) & 0xffff) << 32),
+        )
+    }
+    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.tx_line_config(),
+            1 => self.system.periph.uart1.tx_line_config(),
+            _ => None,
+        }
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+        match port {
+            0 => self.system.periph.uart0.rx_line_config(),
+            1 => self.system.periph.uart1.rx_line_config(),
+            _ => None,
+        }
+    }
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        essiun_core::board_io::default_pin_by_name(name).filter(|pin| *pin < 48)
+    }
+}
+
+#[cfg(test)]
+mod board_io_detail_tests {
+    use super::*;
+    use essiun_core::board::{BoardControl, BoardSystem};
+    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+
+    #[test]
+    fn firmware_samples_host_input_on_next_instruction() {
+        let mut board = Pico2System::new();
+        let pc = 0x2000_0000;
+        let code = [0x4801u16, 0x6801, 0xe7fe];
+        for (i, instruction) in code.iter().enumerate() {
+            board
+                .soc_mut()
+                .bus
+                .sram_mut()
+                .load(pc + (i as u32) * 2, &instruction.to_le_bytes());
+        }
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(pc + 8, &0xD000_0004u32.to_le_bytes());
+        let essiun_rp2350::system::CpuCore::Arm(core) = &mut board.soc_mut().core0 else {
+            unreachable!()
+        };
+        core.reg.pc = pc;
+        core.reg.sp_main = 0x2008_0000;
+        board.drive_gpio(2, Some(true)).unwrap();
+        BoardSystem::step_one(&mut board);
+        BoardSystem::step_one(&mut board);
+        let essiun_rp2350::system::CpuCore::Arm(core) = &board.soc().core0 else {
+            unreachable!()
+        };
+        assert_ne!(core.reg.r[1] & 4, 0);
+    }
+
+    #[test]
+    fn drive_survives_firmware_reload() {
+        let mut board = Pico2System::new();
+        board.drive_gpio(2, Some(true)).unwrap();
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        assert_eq!(board.external_gpio_drive().level & 4, 4);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+
+    #[test]
+    fn uart_line_config_uses_programmed_registers_and_rx_override() {
+        let mut board = Pico2System::new();
+        assert_eq!(board.uart_tx_line_config(0), None);
+        board.soc_mut().periph.uart0.write(0x024, 26);
+        board.soc_mut().periph.uart0.write(0x028, 3);
+        board.soc_mut().periph.uart0.write(0x02c, 3 << 5);
+        let tx = board.uart_tx_line_config(0).unwrap();
+        assert_eq!(
+            (tx.data_bits, tx.parity, tx.stop_bits),
+            (8, UartParity::None, 1)
+        );
+        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        let rx = board.uart_rx_line_config(0).unwrap();
+        assert_eq!(rx.bit_ticks_den, 9600);
+        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+    }
+    #[test]
+    fn adc_is_not_advertised() {
+        let mut board = super::Pico2System::new();
+        assert_eq!(board.input_capabilities().adc_channels, 0);
+        assert!(matches!(
+            board.set_adc_voltage(0, 1.0),
+            Err(InputError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn buttons_are_not_advertised() {
+        let mut board = Pico2System::new();
+        assert!(board.input_capabilities().buttons.is_empty());
+        assert!(matches!(
+            board.set_button("bootsel", true),
+            Err(InputError::Unsupported(_))
+        ));
     }
 }

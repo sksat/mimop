@@ -26,14 +26,8 @@
 //! CRm c0/c1 = OUT lo/hi, c4/c5 = OE lo/hi, c8/c9 = IN lo/hi. IN is the pad
 //! input (`SIO GPIO_IN` / `GPIO_HI_IN`), not the OUT latch.
 //!
-//! KNOWN LIMITATION (inherited from `crate::sio`, not specific to GPIOC):
-//! the SIO `GPIO_IN` / `GPIO_HI_IN` values are not updated from the pads.
-//! Nothing in the system copies the resolved pad level (external input
-//! layer or an output looped back through the pad) into
-//! `Sio::gpio` / `Sio::gpio_hi`; they hold only what `set_input` stored
-//! directly (the tests do this). So the IN reads here return the same
-//! value as an `LDR` from `GPIO_IN`, which on the full system is 0 unless
-//! a test presets it, where silicon would return the pad level.
+//! The host input layer feeds SIO pad state. Legacy tests that directly set
+//! SIO input without that layer retain their raw input behavior.
 //!
 //! Every other CP0 encoding — `MCR #4`, other opc1/CRm/CRn/opc2 values,
 //! `CDP`, and all `MCR2`/`MRC2`/`MCRR2`/`MRRC2` forms — is rejected by the

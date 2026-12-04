@@ -126,6 +126,50 @@ fn compare(mut reference: Rp2350System, mut candidate: Rp2350System) {
     }
 }
 
+#[test]
+fn host_input_change_between_windows_matches_step_one() {
+    let mut reference = parked_loop();
+    let mut candidate = parked_loop();
+    for sys in [&mut reference, &mut candidate] {
+        sys.periph.pio0.instr_mem[0] = 0x20a0;
+        sys.periph.pio0.instr_mem[1] = 0x4001;
+        sys.periph.pio0.instr_mem[2] = 0x0002;
+        sys.periph.pio0.sm_config[0].in_base = 3;
+        sys.periph.pio0.set_ctrl(1, Tick::ZERO);
+    }
+    candidate.run_until(Tick(200));
+    while reference.current_tick().0 < 200 {
+        reference.step_one();
+    }
+    reference.set_external_gpio_input(1 << 3);
+    candidate.set_external_gpio_input(1 << 3);
+    candidate.run_until(Tick(400));
+    while reference.current_tick().0 < 400 {
+        reference.step_one();
+    }
+    assert_eq!(
+        candidate.resolved_gpio.input(),
+        reference.resolved_gpio.input()
+    );
+    assert_eq!(
+        candidate.periph.pio0.last_gpio_in(),
+        reference.periph.pio0.last_gpio_in()
+    );
+    assert_ne!(candidate.periph.pio0.sm[0].isr, 0);
+    assert_eq!(
+        candidate.periph.pio0.sm[0].pc,
+        reference.periph.pio0.sm[0].pc
+    );
+    assert_eq!(
+        candidate.periph.pio0.sm[0].isr,
+        reference.periph.pio0.sm[0].isr
+    );
+    assert_eq!(
+        candidate.periph.sio.gpio.input(),
+        reference.periph.sio.gpio.input()
+    );
+}
+
 /// Recreate the optimized system at every tick so each `run_until` call can
 /// actually batch. Compare its state with a continuously stepped reference.
 fn compare_every_tick(make: impl Fn() -> Rp2350System) {

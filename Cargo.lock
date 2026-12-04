@@ -945,6 +945,9 @@ dependencies = [
 [[package]]
 name = "essiun-peripheral-ip"
 version = "0.1.0"
+dependencies = [
+ "essiun-core",
+]
 
 [[package]]
 name = "essiun-rp-common"

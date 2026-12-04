@@ -11,7 +11,7 @@
 //! - PIND=0x29, DDRD=0x2A, PORTD=0x2B
 
 /// A single GPIO port (8 pins).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GpioPort {
     /// Data direction (1=output, 0=input).
     pub ddr: u8,
@@ -19,18 +19,28 @@ pub struct GpioPort {
     pub port: u8,
     /// Pin input value (external state).
     pub pin_input: u8,
+    /// Host-driven inputs; released inputs sample the internal pull-up.
+    pub host_drive: u8,
+}
+
+impl Default for GpioPort {
+    fn default() -> Self {
+        Self {
+            ddr: 0,
+            port: 0,
+            pin_input: 0,
+            host_drive: u8::MAX,
+        }
+    }
 }
 
 impl GpioPort {
     /// Read PINx: for output pins returns PORTx value, for input pins returns pin_input.
     ///
-    /// Pull-up behavior: when DDR=0 and PORT=1, the MCU enables an internal pull-up.
-    /// In our model, `pin_input` represents the resolved external state. The external
-    /// circuit layer is responsible for incorporating pull-up effects when no external
-    /// driver is present. `read_pin()` returns `pin_input` directly for input pins,
-    /// allowing external drivers to override pull-ups.
+    /// Released input pins sample the PORT pull-up; a driven input overrides it.
     pub fn read_pin(&self) -> u8 {
-        (self.port & self.ddr) | (self.pin_input & !self.ddr)
+        (self.port & self.ddr)
+            | (((self.pin_input & self.host_drive) | (self.port & !self.host_drive)) & !self.ddr)
     }
 
     /// Write to PINx: toggle corresponding PORTx bits (write-1-to-toggle).
@@ -156,8 +166,23 @@ mod tests {
             ddr: 0x0F,
             port: 0xAB,
             pin_input: 0xCD,
+            ..Default::default()
         };
         assert_eq!(port.read_pin(), 0xCB);
+    }
+
+    #[test]
+    fn released_input_follows_pullup_and_driven_low_wins() {
+        let mut port = GpioPort {
+            port: 0b100,
+            host_drive: 0,
+            ..Default::default()
+        };
+        assert_eq!(port.read_pin() & 0b100, 0b100);
+        port.host_drive = 0b100;
+        assert_eq!(port.read_pin() & 0b100, 0);
+        port.pin_input = 0b100;
+        assert_eq!(port.read_pin() & 0b100, 0b100);
     }
 
     #[test]
@@ -197,7 +222,7 @@ mod proptests {
     proptest! {
         #[test]
         fn pin_read_output_reflects_port(ddr: u8, port: u8, pin_input: u8) {
-            let p = GpioPort { ddr, port, pin_input };
+            let p = GpioPort { ddr, port, pin_input, ..Default::default() };
             let result = p.read_pin();
             for bit in 0..8 {
                 let mask = 1 << bit;
@@ -213,7 +238,7 @@ mod proptests {
 
         #[test]
         fn pin_toggle_is_xor(port_init: u8, toggle: u8) {
-            let mut p = GpioPort { ddr: 0, port: port_init, pin_input: 0 };
+            let mut p = GpioPort { ddr: 0, port: port_init, pin_input: 0, ..Default::default() };
             p.write_pin(toggle);
             prop_assert_eq!(p.port, port_init ^ toggle);
         }

@@ -1,20 +1,30 @@
 use std::fmt;
 
+/// One board-held host stimulus layer, independent of circuit and fixed wiring.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpioDrive {
+    /// Pins for which the host specifies a level.
     pub drive: u64,
+    /// High pins within the host-driven mask.
     pub level: u64,
 }
 
+/// Inputs a board can apply truthfully through its current SoC model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InputCapabilities {
+    /// SoC pins that accept host GPIO drive.
     pub gpio_drive_mask: u64,
+    /// Button names accepted by `set_button`, in device order.
     pub buttons: Vec<String>,
+    /// Bitmask of voltage-injectable ADC channels.
     pub adc_channels: u32,
+    /// Bitmask of UART ports accepting paced RX.
     pub paced_uart_ports: u8,
+    /// Warm reset is deferred until each board has a state contract.
     pub reset: bool,
 }
 
+/// A stimulus the board cannot represent or a malformed argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputError {
     Unsupported(String),
@@ -30,6 +40,7 @@ impl fmt::Display for InputError {
 }
 impl std::error::Error for InputError {}
 
+/// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities::default()
@@ -43,19 +54,24 @@ pub trait BoardInput {
     fn set_adc_voltage(&mut self, _channel: u8, _volts: f64) -> Result<(), InputError> {
         Err(InputError::Unsupported("ADC".into()))
     }
+    /// Deferred until warm-reset behavior is specified for each board's host state.
     fn reset(&mut self) -> Result<(), InputError> {
         Err(InputError::Unsupported("reset".into()))
     }
 }
 
+/// UART wire timing and framing as programmed by firmware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UartLineConfig {
+    /// Exact bit time in system ticks: numerator / denominator.
     pub bit_ticks_num: u64,
     pub bit_ticks_den: u64,
+    /// Data width programmed in the peripheral.
     pub data_bits: u8,
     pub parity: UartParity,
     pub stop_bits: u8,
 }
+/// UART parity of one programmed frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UartParity {
     None,
@@ -63,6 +79,7 @@ pub enum UartParity {
     Odd,
 }
 
+/// Resolve a SoC GPIO number without board specific header aliases.
 pub fn default_pin_by_name(name: &str) -> Option<u8> {
     let n = name.trim().to_ascii_lowercase();
     let digits = n
@@ -77,10 +94,13 @@ pub fn default_pin_by_name(name: &str) -> Option<u8> {
     digits.parse().ok()
 }
 
+/// Sampled board signals; the GPIO drive is only the host stimulus layer.
 pub trait BoardSignals {
+    /// Effective pad levels after output enable and external input resolution.
     fn gpio_pad_levels(&self) -> Option<u64> {
         None
     }
+    /// Host GPIO stimulus, excluding board wiring and external circuits.
     fn external_gpio_drive(&self) -> GpioDrive {
         GpioDrive::default()
     }
