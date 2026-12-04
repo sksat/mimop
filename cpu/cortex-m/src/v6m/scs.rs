@@ -4,6 +4,7 @@ use super::nvic::Nvic;
 use super::systick::{self, SysTick};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// ARMv6-M B1.5 exception identities used by arbitration and vector lookup.
 pub enum Exception {
     Nmi,
     HardFault,
@@ -14,6 +15,7 @@ pub enum Exception {
 }
 
 impl Exception {
+    /// Architectural exception number (ARMv6-M B1.5.2).
     pub fn number(self) -> u8 {
         match self {
             Self::Nmi => 2,
@@ -25,6 +27,7 @@ impl Exception {
         }
     }
 
+    /// Decode an architectural exception number; reserved numbers return None.
     pub fn from_number(n: u8) -> Option<Self> {
         match n {
             2 => Some(Self::Nmi),
@@ -39,6 +42,7 @@ impl Exception {
 }
 
 #[derive(Debug, Clone, Default)]
+/// ARMv6-M B3.4 SCB pending, active, and programmable priority state.
 pub struct Scb {
     pending: u32,
     active: u32,
@@ -50,34 +54,42 @@ pub struct Scb {
 }
 
 impl Scb {
+    /// Test the latched pending bit for a system exception.
     pub fn is_pending(&self, exception: Exception) -> bool {
         self.pending & (1 << exception.number()) != 0
     }
 
+    /// Latch a system exception pending bit until entry or explicit clear.
     pub fn set_pending(&mut self, exception: Exception) {
         self.pending |= 1 << exception.number();
     }
 
+    /// Clear a system exception pending bit.
     pub fn clear_pending(&mut self, exception: Exception) {
         self.pending &= !(1 << exception.number());
     }
 
+    /// Mark an exception active after successful entry.
     pub fn set_active(&mut self, exception: Exception) {
         self.active |= 1 << exception.number();
     }
 
+    /// Clear active state on exception return.
     pub fn clear_active(&mut self, exception: Exception) {
         self.active &= !(1 << exception.number());
     }
 
+    /// Return the system pending bitmap; bit positions are exception numbers.
     pub fn pending(&self) -> u32 {
         self.pending
     }
 
+    /// Consume AIRCR.SYSRESETREQ; the SoC decides reset behavior.
     pub fn take_sysreset_request(&mut self) -> bool {
         std::mem::take(&mut self.reset_request)
     }
 
+    /// Return architectural exception priority; NMI and HardFault are negative.
     pub fn priority(&self, exception: Exception) -> i16 {
         match exception {
             Exception::Nmi => -2,
@@ -91,44 +103,36 @@ impl Scb {
 }
 
 #[derive(Debug, Clone)]
+/// Per-core ARMv6-M PPB state; the SoC supplies the reference-clock period.
 pub struct Scs<const N: usize> {
+    /// External IRQ state (ARMv6-M B3.4.3).
     pub nvic: Nvic<N>,
+    /// System exception state (ARMv6-M B3.4.2).
     pub scb: Scb,
+    /// Per-core SysTick state (ARMv6-M B3.3).
     pub systick: SysTick,
     calib: u32,
-    pub ipsr: u8,
-}
-
-impl<const N: usize> std::ops::Deref for Scs<N> {
-    type Target = Nvic<N>;
-    fn deref(&self) -> &Self::Target {
-        &self.nvic
-    }
-}
-
-impl<const N: usize> std::ops::DerefMut for Scs<N> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.nvic
-    }
 }
 
 impl<const N: usize> Scs<N> {
+    /// Create per-core SCS with SoC reference-clock ticks and calibration value.
     pub fn new(reference_ticks: u64, calib: u32) -> Self {
         Self {
             nvic: Nvic::new(),
             scb: Scb::default(),
             systick: SysTick::new(reference_ticks),
             calib,
-            ipsr: 0,
         }
     }
 
+    /// Advance SysTick through `now` and latch its interrupt when TICKINT is set.
     pub fn advance(&mut self, now: u64) {
         if self.systick.advance(now) != 0 && self.systick.tickint() {
             self.scb.set_pending(Exception::SysTick);
         }
     }
 
+    /// Return architectural exception priority; NMI and HardFault are negative.
     pub fn priority(&self, exception: Exception) -> i16 {
         match exception {
             Exception::Irq(n) => self.nvic.irq_priority(n) as i16,
@@ -136,6 +140,7 @@ impl<const N: usize> Scs<N> {
         }
     }
 
+    /// Compute preemption priority from active exceptions and PRIMASK.
     pub fn execution_priority(&self, primask: bool) -> i16 {
         let mut result = 256;
         let mut active = self.scb.active;
@@ -179,11 +184,13 @@ impl<const N: usize> Scs<N> {
         best
     }
 
+    /// Select the highest pending exception that can preempt now.
     pub fn highest_pending(&self, primask: bool) -> Option<Exception> {
         self.pending_candidate()
             .filter(|&e| self.priority(e) < self.execution_priority(primask))
     }
 
+    /// Select the highest pending exception that can preempt now.
     pub fn highest_pending_for_wake(&self, _primask: bool) -> Option<Exception> {
         self.pending_candidate()
             .filter(|&e| self.priority(e) < self.execution_priority(false))
@@ -232,10 +239,12 @@ impl<const N: usize> Scs<N> {
         Some(value)
     }
 
+    /// Read PPB register with zero IPSR; use `read_with_ipsr` for ICSR.VECTACTIVE.
     pub fn read(&mut self, addr: u32, now: u64) -> Option<u32> {
-        self.read_with_ipsr(addr, now, self.ipsr)
+        self.read_with_ipsr(addr, now, 0)
     }
 
+    /// Read PPB register at `now`, supplying CPU IPSR for ICSR.VECTACTIVE.
     pub fn read_with_ipsr(&mut self, addr: u32, now: u64, ipsr: u8) -> Option<u32> {
         self.advance(now);
         let v = self.read_inner(addr, ipsr);
@@ -245,17 +254,24 @@ impl<const N: usize> Scs<N> {
         v
     }
 
+    /// Read PPB register without side effects and with zero IPSR.
     pub fn peek(&self, addr: u32, now: u64) -> Option<u32> {
-        let mut copy = self.clone();
-        copy.advance(now);
-        copy.read_inner(addr, copy.ipsr)
+        self.peek_with_ipsr(addr, now, 0)
     }
 
+    /// Read without side effects, supplying the CPU IPSR for ICSR.VECTACTIVE.
+    pub fn peek_with_ipsr(&self, addr: u32, now: u64, ipsr: u8) -> Option<u32> {
+        let mut copy = self.clone();
+        copy.advance(now);
+        copy.read_inner(addr, ipsr)
+    }
+
+    /// Apply a PPB write before the SysTick edge at `now` (ARMv6-M B3.3).
     pub fn write(&mut self, addr: u32, value: u32, now: u64) -> bool {
-        self.advance(now);
+        self.advance(now.saturating_sub(1));
         match addr {
             0xE000_E010..=0xE000_E018 if addr & 3 == 0 => {
-                self.systick.write(addr - 0xE000_E000, value)
+                self.systick.write_on_tick(addr - 0xE000_E000, value, now)
             }
             0xE000_E01C => {}
             0xE000_ED04 => {
@@ -327,10 +343,10 @@ mod tests {
     #[test]
     fn scb_active_irq_and_svc_state() {
         let mut scs = Scs::<26>::new(125, 0);
-        scs.ipsr = 11;
+
         scs.nvic.set_pending(0);
         assert_ne!(scs.read(0xE000_ED04, 0).unwrap() & (1 << 22), 0);
-        assert_eq!(scs.read(0xE000_ED04, 0).unwrap() & 0x3f, 11);
+        assert_eq!(scs.read_with_ipsr(0xE000_ED04, 0, 11).unwrap() & 0x3f, 11);
         scs.write(0xE000_ED24, 1 << 15, 0);
         assert_eq!(scs.read(0xE000_ED24, 0), Some(1 << 15));
         scs.write(0xE000_ED24, 0, 0);

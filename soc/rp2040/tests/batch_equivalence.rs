@@ -5452,6 +5452,7 @@ fn watchdog_spin(load_value: u32, start: u64) -> Rp2040System {
         .watchdog
         .write(4, load_value, WriteKind::Normal, start);
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, start);
+    sys.refresh_system_deadline();
     sys
 }
 
@@ -5508,6 +5509,7 @@ fn watchdog_timeout_in_timer_poll_fast_forward() {
         sys.periph
             .watchdog
             .write(0, 1 << 30, WriteKind::Set, sys.current_tick.0);
+        sys.refresh_system_deadline();
         sys
     };
     let mut probe = make();
@@ -5551,6 +5553,7 @@ fn watchdog_dual_pio_dma_windows() {
             sys.periph.psm.write(8, 0x1fffc, WriteKind::Normal);
             sys.periph.watchdog.write(4, 8, WriteKind::Normal, now);
             sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, now);
+            sys.refresh_system_deadline();
             sys
         }),
         Box::new(|| {
@@ -5559,6 +5562,7 @@ fn watchdog_dual_pio_dma_windows() {
             sys.periph.psm.write(8, 0x1fffc, WriteKind::Normal);
             sys.periph.watchdog.write(4, 8, WriteKind::Normal, now);
             sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, now);
+            sys.refresh_system_deadline();
             sys
         }),
     ];
@@ -5578,4 +5582,85 @@ fn watchdog_dual_pio_dma_windows() {
             &[start + 1, start + 249, start + 500, start + 1000],
         );
     }
+}
+
+fn systick_firmware(thread: &[u16], handler: &[u16]) -> Rp2040System {
+    let mut sys = parked_loop();
+    load(thread, 0x2000_0100, &mut sys);
+    load(handler, 0x2000_0200, &mut sys);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_003c, &0x2000_0201u32.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0038, &0x2000_0301u32.to_le_bytes());
+    load(&[0x4770], 0x2000_0300, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0100;
+    sys.write_ppb(0, 0xE000_ED08, 0x2000_0000);
+    sys.write_ppb(0, 0xE000_E014, 5);
+    sys.write_ppb(0, 0xE000_E010, 7);
+    sys
+}
+
+fn compare_exception_events(make: impl Fn() -> Rp2040System, ticks: u64) {
+    let event = |sys: &Rp2040System| {
+        (
+            sys.core0.cpu.ipsr,
+            sys.core0.cpu.pc,
+            sys.core0.scs.scb.pending(),
+            sys.core0.sleep_kind(),
+        )
+    };
+    let mut reference = make();
+    let initial = event(&reference);
+    let mut states = Vec::new();
+    for tick in 1..=ticks {
+        reference.step_one();
+        states.push((tick, event(&reference)));
+    }
+    let mut batched = make();
+    for (index, &(tick, expected)) in states.iter().enumerate() {
+        let previous = if index == 0 {
+            initial
+        } else {
+            states[index - 1].1
+        };
+        let next = states.get(index + 1).map(|state| state.1);
+        if expected != previous || next.is_some_and(|next| next != expected) || tick == ticks {
+            batched.run_until(Tick(tick));
+            assert_eq!(event(&batched), expected, "event tick {}", tick - 1);
+        }
+    }
+    assert!(batched.batched_ticks() > 0);
+}
+
+#[test]
+fn periodic_systick_event_ticks_match() {
+    let make = || systick_firmware(&[0xE7FE], &[0x4770]);
+    compare_exception_events(make, 64);
+    compare(make(), make(), &[32, 128, 512]);
+}
+
+#[test]
+fn wfi_systick_event_ticks_match() {
+    let make = || systick_firmware(&[0xBF30, 0xE7FD], &[0x4770]);
+    compare_exception_events(make, 64);
+    compare(make(), make(), &[32, 128, 512]);
+}
+
+#[test]
+fn pendsv_yield_from_systick_event_ticks_match() {
+    let make = || {
+        let mut sys = systick_firmware(&[0xE7FE], &[0x4802, 0x4903, 0x6001, 0x4770]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_020c, &0xE000_ED04u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0210, &0x1000_0000u32.to_le_bytes());
+        sys.write_ppb(0, 0xE000_ED20, 0x00C0_0000);
+        sys
+    };
+    compare_exception_events(make, 64);
+    compare(make(), make(), &[32, 128, 512]);
 }

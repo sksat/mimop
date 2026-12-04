@@ -230,7 +230,7 @@ impl EmulatorProbe {
         match addr {
             core_debug::DHCSR_ADDR => {
                 let halted = DebugTarget::is_halted(&self.sys, 0);
-                let sleeping = self.sys.is_wfe_sleeping(0);
+                let sleeping = self.sys.is_sleeping(0);
                 self.sys.core_debug[0].read_dhcsr(halted, sleeping)
             }
             core_debug::DCRDR_ADDR => self.sys.core_debug[0].read_dcrdr(),

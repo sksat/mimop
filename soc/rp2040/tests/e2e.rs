@@ -4086,12 +4086,12 @@ fn nested_irq_preemption_and_return() {
     sys.core0.nvic.write_reg(0xE000ED08, vtor);
 
     // IRQ0 handler (low priority): MOVS R5, #10; WFI; MOVS R5, #20; BX LR
-    // The WFI lets us pause inside the handler so IRQ1 can preempt.
+    // WFI suspends the handler until the higher-priority IRQ1 wakes it.
     // After return from IRQ1, execution continues with MOVS R5, #20.
     let handler0_addr = 0x20020000u32;
     let handler0_code: &[u16] = &[
         0x250A, // MOVS R5, #10
-        0xBF30, // WFI (hint, no-op in emulator — acts as NOP)
+        0xBF30, // WFI
         0x2514, // MOVS R5, #20
         0x4770, // BX LR
     ];
@@ -4150,7 +4150,7 @@ fn nested_irq_preemption_and_return() {
 
     // Now pend IRQ1 (high priority) — should preempt IRQ0 handler
     sys.core0.nvic.set_pending(1);
-    sys.step_one(); // WFI (NOP) then check_pending → IRQ1 preempts
+    sys.step_one(); // WFI retires, then IRQ1 wakes and preempts
     // After this step: IRQ1's exception_entry runs, we're now in IRQ1 handler
     sys.step_one(); // execute MOVS R6, #99
     assert_eq!(sys.core0.cpu.r[6], 99, "IRQ1 handler should set R6=99");
@@ -4206,12 +4206,12 @@ fn same_priority_irq_does_not_preempt_handler() {
     let vtor = 0x20010000u32;
     sys.core0.nvic.write_reg(0xE000ED08, vtor);
 
-    // IRQ0 handler: MOVS R5, #10; WFI (acts as NOP); MOVS R5, #20; BX LR.
-    // The WFI gives a step where check_pending_irqs evaluates IRQ1 pending.
+    // IRQ0 handler: MOVS R5, #10; NOP; MOVS R5, #20; BX LR.
+    // The NOP gives a step where check_pending_irqs evaluates IRQ1 pending.
     let handler0_addr = 0x20020000u32;
     let handler0_code: &[u16] = &[
         0x250A, // MOVS R5, #10
-        0xBF30, // WFI
+        0xBF00, // NOP
         0x2514, // MOVS R5, #20
         0x4770, // BX LR
     ];
@@ -4255,7 +4255,7 @@ fn same_priority_irq_does_not_preempt_handler() {
 
     // Pend IRQ1 at the same priority — must NOT preempt.
     sys.core0.nvic.set_pending(1);
-    sys.step_one(); // WFI (NOP); check_pending sees IRQ1 pending but cannot preempt
+    sys.step_one(); // NOP; check_pending sees IRQ1 pending but cannot preempt
     sys.step_one(); // MOVS R5, #20 — proves we stayed in IRQ0's handler
     assert_eq!(
         sys.core0.cpu.r[5], 20,

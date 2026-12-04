@@ -92,7 +92,11 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     // delivery gives the same fast status-101 failure for panic-probe's UDF
     // instead of spinning in cortex-m-rt's HardFault loop until the timeout.
     let policy = fault_policy.or_else(|| {
-        matches!(board_name, Board::Pico2 | Board::XiaoRp2350).then_some(FaultPolicyArg::Halt)
+        matches!(
+            board_name,
+            Board::Pico2 | Board::XiaoRp2350 | Board::Pico | Board::XiaoRp2040
+        )
+        .then_some(FaultPolicyArg::Halt)
     });
     if let Some(policy) = policy {
         board

@@ -1,5 +1,6 @@
 use essiun_core::time::Tick;
 
+use crate::core::{RpScs, SleepKind};
 use crate::cpu::state::{Apsr, CpuState, ExecMode};
 use crate::sio::GpioState;
 use crate::system::Rp2040System;
@@ -23,6 +24,8 @@ pub struct NvicSnapshot {
 pub struct CoreSnapshot {
     pub cpu: CpuSnapshot,
     pub nvic: NvicSnapshot,
+    pub scs: RpScs,
+    pub sleep_kind: Option<SleepKind>,
     pub running: bool,
     pub wfe_sleeping: bool,
     pub event_register: bool,
@@ -59,6 +62,8 @@ pub struct CpuSnapshot {
     pub primask: bool,
     pub control: u8,
     pub mode: ExecMode,
+    pub ipsr: u8,
+    pub epsr_t: bool,
 }
 
 impl CpuSnapshot {
@@ -84,6 +89,8 @@ impl From<&CpuState> for CpuSnapshot {
             primask: cpu.primask,
             control: cpu.control,
             mode: cpu.mode,
+            ipsr: cpu.ipsr,
+            epsr_t: cpu.epsr_t,
         }
     }
 }
@@ -122,6 +129,10 @@ impl SnapshotRecorder {
             .map(|&addr| (addr, sys.bus.sram().read32(addr)))
             .collect();
 
+        let mut scs0 = sys.core0.scs.clone();
+        scs0.advance(sys.current_tick.0.saturating_sub(1));
+        let mut scs1 = sys.core1.scs.clone();
+        scs1.advance(sys.current_tick.0.saturating_sub(1));
         let core0 = CoreSnapshot {
             cpu: CpuSnapshot::from(&sys.core0.cpu),
             nvic: NvicSnapshot {
@@ -130,6 +141,8 @@ impl SnapshotRecorder {
                 active: sys.core0.scs.nvic.active(),
                 active_exception_depth: sys.core0.active_exception_depth(),
             },
+            scs: scs0,
+            sleep_kind: sys.core0.sleep_kind(),
             running: sys.core0.is_running(),
             wfe_sleeping: sys.core0.is_wfe_sleeping(),
             event_register: sys.core0.event_register(),
@@ -142,6 +155,8 @@ impl SnapshotRecorder {
                 active: sys.core1.scs.nvic.active(),
                 active_exception_depth: sys.core1.active_exception_depth(),
             },
+            scs: scs1,
+            sleep_kind: sys.core1.sleep_kind(),
             running: sys.core1.is_running(),
             wfe_sleeping: sys.core1.is_wfe_sleeping(),
             event_register: sys.core1.event_register(),
@@ -221,18 +236,18 @@ impl SnapshotRecorder {
                     snap.nvic_enabled, snap.nvic_pending, snap.nvic_active
                 ));
             }
-            if snap.core0.wfe_sleeping || snap.core0.event_register {
+            if snap.core0.sleep_kind.is_some() || snap.core0.event_register {
                 out.push_str(&format!(
-                    "  Core0: wfe_sleeping={} event_register={}\n",
-                    snap.core0.wfe_sleeping, snap.core0.event_register
+                    "  Core0: sleep_kind={:?} event_register={}\n",
+                    snap.core0.sleep_kind, snap.core0.event_register
                 ));
             }
             if snap.core1.running {
                 out.push_str(&format!(
-                    "  Core1: PC={:#010x} running={} wfe_sleeping={} event_register={}\n",
+                    "  Core1: PC={:#010x} running={} sleep_kind={:?} event_register={}\n",
                     snap.core1.cpu.pc,
                     snap.core1.running,
-                    snap.core1.wfe_sleeping,
+                    snap.core1.sleep_kind,
                     snap.core1.event_register
                 ));
                 let n1 = &snap.core1.nvic;

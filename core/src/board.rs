@@ -226,8 +226,8 @@ pub trait BoardSystem {
 
     /// Select how architectural CPU faults are handled
     /// ([`FaultPolicy`]). Default: unsupported — boards whose SoC has no
-    /// selectable fault delivery (RP2040, AVR) return `Err` and keep their
-    /// fixed behaviour. RP2350 boards forward it to the SoC.
+    /// selectable fault delivery (AVR) return `Err` and keep their
+    /// fixed behaviour. RP2040 and RP2350 boards forward it to the SoC.
     fn set_fault_policy(&mut self, _policy: FaultPolicy) -> Result<(), String> {
         Err("fault policy selection is not supported on this board".to_string())
     }

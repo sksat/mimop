@@ -174,8 +174,8 @@ fn wfe_runner_passes() {
     run_with(&WFE, RunConfig { cases: 256 }, init_rp2040_state).expect("WFE runner must pass");
 }
 
-// WFI spec deferred — current execute treats WFI as NOP. Re-add once
-// system-level suspension semantics are implemented.
+// WFI suspension is a SoC scheduling effect; the instruction-level spec
+// runner does not observe sleep or wake ticks.
 
 #[test]
 fn sev_spec_validates() {

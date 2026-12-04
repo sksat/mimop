@@ -139,21 +139,35 @@ fn check_prints_the_lockup_report_on_failure() {
 }
 
 #[test]
-fn boards_without_fault_delivery_reject_an_explicit_policy() {
+fn rp2040_boards_deliver_and_halt() {
     let elf = write_elf("rp2040.elf");
-    let (code, stderr) = run(&[
-        "run",
-        elf.to_str().unwrap(),
-        "--board",
-        "pico",
-        "--timeout",
-        "10",
-        "--fault-policy",
-        "halt",
-    ]);
-    assert_eq!(code, 2, "{stderr}");
-    assert!(stderr.contains("--fault-policy"), "{stderr}");
-    assert!(stderr.contains("not supported"), "{stderr}");
+    for board in ["pico", "xiao-rp2040"] {
+        let base = [
+            "run",
+            elf.to_str().unwrap(),
+            "--board",
+            board,
+            "--timeout",
+            "100",
+        ];
+        let mut deliver = base.to_vec();
+        deliver.extend(["--fault-policy", "deliver"]);
+        let (code, stderr) = run(&deliver);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("LOCKUP: core0 in HardFault"), "{stderr}");
+        assert!(stderr.contains("INVSTATE"), "{stderr}");
+        assert!(
+            stderr.contains("CFSR=0x00000000 HFSR=0x00000000"),
+            "{stderr}"
+        );
+
+        let mut halt = base.to_vec();
+        halt.extend(["--fault-policy", "halt"]);
+        let (code, stderr) = run(&halt);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("UndefinedInstruction"), "{stderr}");
+        assert!(!stderr.contains("LOCKUP:"), "{stderr}");
+    }
 }
 
 #[test]

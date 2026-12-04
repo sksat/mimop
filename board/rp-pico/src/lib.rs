@@ -460,6 +460,19 @@ impl essiun_core::board::BoardSystem for PicoSystem {
         PicoSystem::halt_reason(self)
     }
 
+    fn set_fault_policy(&mut self, policy: essiun_core::board::FaultPolicy) -> Result<(), String> {
+        self.system.set_fault_policy(policy);
+        Ok(())
+    }
+
+    fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
+        Some(self.system.fault_policy())
+    }
+
+    fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+        self.system.lockup_report()
+    }
+
     fn current_tick(&self) -> Tick {
         self.system.current_tick
     }

@@ -2,7 +2,7 @@ pub mod reset;
 mod sysctrl;
 use std::collections::HashMap;
 
-use essiun_core::board::UartRxAccept;
+use essiun_core::board::{FaultPolicy, LockupReport, UartRxAccept};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
@@ -111,6 +111,7 @@ const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
 /// SIO FIFO write event targeting core 1.
 const CPU_EFFECT_FIFO_CORE1: u32 = 1 << 2;
 const CPU_EFFECT_PSM_PROC1_RESET: u32 = 1 << 3;
+const CPU_EFFECT_SYSTEM_DEADLINE_DIRTY: u32 = 1 << 4;
 
 fn write_psm(
     periph: &mut Peripherals,
@@ -1082,6 +1083,7 @@ fn simulate_timer_lap(
             || lapbus.violation
             || sim.sev_requested
             || sim.wfe_requested
+            || sim.wfi_requested
             || crate::cpu::exception::is_exc_return(sim.pc)
         {
             return None;
@@ -1183,6 +1185,7 @@ fn prove_poll_lap(
             || probe.violation
             || sim.sev_requested
             || sim.wfe_requested
+            || sim.wfi_requested
             || crate::cpu::exception::is_exc_return(sim.pc)
         {
             return None;
@@ -1238,6 +1241,7 @@ fn materialize_lap_state(
             !probe.violation
                 && !cpu.sev_requested
                 && !cpu.wfe_requested
+                && !cpu.wfi_requested
                 && !crate::cpu::exception::is_exc_return(cpu.pc),
             "fast-forward lap must replay without side effects"
         );
@@ -1971,6 +1975,9 @@ pub struct Rp2040System {
     /// Set only when the current CPU-only window exits through a DMA slot.
     batch_dma_escaped: bool,
     halted: bool,
+    fault_policy: FaultPolicy,
+    lockup_report: Option<LockupReport>,
+    next_system_deadline: u64,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
     /// SDK multicore boot protocol handler (active when Core 1 is not running).
@@ -2077,6 +2084,9 @@ impl Rp2040System {
             },
             batch_dma_escaped: false,
             halted: false,
+            fault_policy: FaultPolicy::Deliver,
+            lockup_report: None,
+            next_system_deadline: u64::MAX,
             halt_reason: None,
             boot_protocol: Core1BootProtocol::new(),
             debug_halted: [false; 2],
@@ -2107,6 +2117,117 @@ impl Rp2040System {
         }
     }
 
+    /// Select architectural fault delivery for both RP2040 cores.
+    pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
+        self.fault_policy = policy;
+    }
+
+    /// Return the selected architectural fault delivery policy.
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+
+    /// Return a lockup report; ARMv6-M has no CFSR or HFSR.
+    pub fn lockup_report(&self) -> Option<LockupReport> {
+        self.lockup_report.clone()
+    }
+
+    fn make_lockup_report(core: usize, cpu: &CpuState, cause: String) -> LockupReport {
+        let cause = if cause.contains("InvalidState") {
+            "INVSTATE".into()
+        } else {
+            cause
+        };
+        let active_exception = cpu.ipsr as u16;
+        let active_name = match active_exception {
+            2 => "NMI",
+            3 => "HardFault",
+            0 => "Thread mode",
+            _ => "Handler",
+        };
+        LockupReport {
+            core: core as u32,
+            cause,
+            active_exception,
+            active_name: active_name.into(),
+            pc: cpu.pc,
+            cfsr: 0,
+            hfsr: 0,
+            bfar: None,
+            mmfar: None,
+        }
+    }
+
+    /// Apply a host PPB write at the current virtual tick and update deadlines.
+    pub fn write_ppb(&mut self, core: usize, addr: u32, value: u32) -> bool {
+        let scs = match core {
+            0 => &mut self.core0.scs,
+            1 => &mut self.core1.scs,
+            _ => return false,
+        };
+        let accepted = scs.write(addr, value, self.current_tick.0);
+        self.refresh_system_deadline();
+        self.consume_sysreset_request();
+        accepted
+    }
+
+    #[cold]
+    fn consume_sysreset_request(&mut self) {
+        if self.core0.scs.scb.take_sysreset_request() || self.core1.scs.scb.take_sysreset_request()
+        {
+            self.halt_reason = Some("AIRCR.SYSRESETREQ is not modelled on RP2040".into());
+            self.halted = true;
+        }
+    }
+
+    /// Recompute the shared deadline after host code directly changes public timer state.
+    pub fn refresh_system_deadline(&mut self) {
+        self.next_system_deadline = self
+            .periph
+            .watchdog
+            .deadline()
+            .min(self.core0.scs.systick.next_fire())
+            .min(if self.core1.is_running() && !self.debug_halted[1] {
+                self.core1.scs.systick.next_fire()
+            } else {
+                u64::MAX
+            });
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_system_deadline(&self) {
+        debug_assert_eq!(
+            self.next_system_deadline,
+            self.periph
+                .watchdog
+                .deadline()
+                .min(self.core0.scs.systick.next_fire())
+                .min(if self.core1.is_running() && !self.debug_halted[1] {
+                    self.core1.scs.systick.next_fire()
+                } else {
+                    u64::MAX
+                })
+        );
+    }
+
+    #[cold]
+    fn dispatch_system_deadline(&mut self) {
+        let now = self.current_tick.0;
+        if now >= self.periph.watchdog.deadline() {
+            self.watchdog_reset();
+        }
+        if now >= self.core0.scs.systick.next_fire() {
+            self.core0.scs.advance(now);
+        }
+        if self.core1.is_running()
+            && !self.debug_halted[1]
+            && now >= self.core1.scs.systick.next_fire()
+        {
+            self.core1.scs.advance(now);
+        }
+        self.refresh_system_deadline();
+    }
+
     fn refresh_watchdog_debug_pause(&mut self) {
         self.periph
             .watchdog
@@ -2121,6 +2242,7 @@ impl Rp2040System {
                 core.scs.systick.resume(self.current_tick.0);
             }
         }
+        self.refresh_system_deadline();
     }
 
     pub fn errata(&self) -> &ErrataSet {
@@ -2133,6 +2255,7 @@ impl Rp2040System {
             self.periph
                 .watchdog
                 .set_decrement(if enabled { 2 } else { 1 }, self.current_tick.0);
+            self.refresh_system_deadline();
         }
     }
 
@@ -2180,6 +2303,7 @@ impl Rp2040System {
             initial_sp: result.initial_sp,
             vtor: result.vtor,
         });
+        self.refresh_system_deadline();
         Ok(result)
     }
 
@@ -2212,6 +2336,7 @@ impl Rp2040System {
         self.core1.reset_active_exceptions();
         self.core1.invalidate_decode_cache();
         self.core1.set_running(true);
+        self.refresh_system_deadline();
     }
 
     /// Execute one step: find the earliest due tick, drain ALL subsystems
@@ -2248,7 +2373,7 @@ impl Rp2040System {
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
         if RUN_CORE0
-            && !self.core0.is_wfe_sleeping()
+            && !self.core0.is_sleeping()
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
         {
@@ -2262,7 +2387,7 @@ impl Rp2040System {
         // completes; see `enter_pending_exception` for the defer policy.
         if RUN_CORE1
             && self.core1.is_running()
-            && !self.core1.is_wfe_sleeping()
+            && !self.core1.is_sleeping()
             && !self.debug_halted[1]
             && !self.pending_exception_entry[1]
         {
@@ -2366,11 +2491,12 @@ impl Rp2040System {
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
         self.settle_rtc_irqs();
-        self.check_pending_irqs();
-
-        if self.current_tick.0 >= self.periph.watchdog.deadline() {
-            self.watchdog_reset();
+        #[cfg(debug_assertions)]
+        self.assert_system_deadline();
+        if self.current_tick.0 >= self.next_system_deadline {
+            self.dispatch_system_deadline();
         }
+        self.check_pending_irqs();
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
@@ -2556,7 +2682,7 @@ impl Rp2040System {
                 self.core1.is_running(),
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !self.core0.is_wfe_sleeping() && (!core1_running || self.core1.is_wfe_sleeping()) {
+            if !self.core0.is_sleeping() && (!core1_running || self.core1.is_sleeping()) {
                 if self.poll_ff_armed {
                     if INLINE_DMA {
                         // Active DMA always implies inline PIO, so this is
@@ -2586,7 +2712,7 @@ impl Rp2040System {
                 }
                 continue;
             }
-            if core1_running && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping()) {
+            if core1_running && (!self.core0.is_sleeping() || !self.core1.is_sleeping()) {
                 if self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end) {
                     return;
                 }
@@ -2594,8 +2720,8 @@ impl Rp2040System {
             }
             self.profile.inc_total_steps();
             if !INLINE_PIO
-                && self.core0.is_wfe_sleeping()
-                && (!core1_running || self.core1.is_wfe_sleeping())
+                && self.core0.is_sleeping()
+                && (!core1_running || self.core1.is_sleeping())
             {
                 // Every running core sleeps and nothing inside the window
                 // can wake one: an actionable NVIC pending bit is excluded
@@ -2614,7 +2740,7 @@ impl Rp2040System {
             // tick through the tail *including* CPU1's instruction (as in
             // step_one), and CPU1 only runs on a tick CPU0 did not break.
             self.effects.batch_break = false;
-            if !self.core0.is_wfe_sleeping() {
+            if !self.core0.is_sleeping() {
                 self.step_cpu(0);
                 if self.effects.batch_break {
                     self.batch_exits += 1;
@@ -2623,7 +2749,7 @@ impl Rp2040System {
                 }
             }
             // Re-read the sleep state: CPU0's SEV this tick wakes CPU1.
-            if core1_running && !self.core1.is_wfe_sleeping() {
+            if core1_running && !self.core1.is_sleeping() {
                 self.step_cpu(1);
                 if self.effects.batch_break {
                     self.batch_exits += 1;
@@ -2673,6 +2799,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
+                ipsr: cpu.ipsr,
                 core_id: 0,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -2744,6 +2871,7 @@ impl Rp2040System {
                             || sys_bus.bus.is_code_dirty()
                             || cpu.sev_requested
                             || cpu.wfe_requested
+                            || cpu.wfi_requested
                             || crate::cpu::exception::is_exc_return(cpu.pc)))
                 {
                     slow_result = Some(result);
@@ -2943,8 +3071,8 @@ impl Rp2040System {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
-        let awake0 = !self.core0.is_wfe_sleeping();
-        let awake1 = !self.core1.is_wfe_sleeping();
+        let awake0 = !self.core0.is_sleeping();
+        let awake1 = !self.core1.is_sleeping();
         debug_assert!(
             awake1,
             "run_dual_quiet requires an awake core 1; sleeping/not-running core 1 ticks use run_core0_quiet"
@@ -2958,6 +3086,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic: nvic1,
+                ipsr: cpu1.ipsr,
                 core_id: 1,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -3061,6 +3190,7 @@ impl Rp2040System {
                                         || sys_bus.bus.is_code_dirty()
                                         || $cpu.sev_requested
                                         || $cpu.wfe_requested
+                                        || $cpu.wfi_requested
                                         || crate::cpu::exception::is_exc_return($cpu.pc)))
                             {
                                 slow = Some(($core, Some(result)));
@@ -3169,7 +3299,7 @@ impl Rp2040System {
                 }
                 // SEV may have woken CPU1. step_cpu also flushes code changed
                 // by CPU0 before CPU1 fetches on this same tick.
-                if !self.core1.is_wfe_sleeping() {
+                if !self.core1.is_sleeping() {
                     self.step_cpu(1);
                 }
             }
@@ -3218,6 +3348,8 @@ impl Rp2040System {
     ///   stalled mid-exception-entry;
     /// - PWM has no enabled slice; DMA runs inline after both CPUs;
     /// - no GPIO re-resolve is pending (`gpio_dirty`);
+    /// - `t` precedes the cached watchdog/SysTick deadline, so sleepers
+    ///   can skip directly to the tick that may wake them;
     /// - no peripheral IRQ line is asserted (the settle functions would
     ///   re-pend it) and no NVIC that `check_pending_irqs` looks at has an
     ///   IRQ both pending and enabled (so it does nothing: no exception
@@ -3246,18 +3378,18 @@ impl Rp2040System {
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
+        #[cfg(debug_assertions)]
+        self.assert_system_deadline();
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
             || nvic_busy(&self.core0.scs.nvic)
             || self.core0.scs.scb.pending() != 0
-            || self.core0.scs.systick.next_fire() != u64::MAX
             || (self.core1.is_running()
                 && (self.debug_halted[1]
                     || self.pending_exception_entry[1]
                     || nvic_busy(&self.core1.scs.nvic)
-                    || self.core1.scs.scb.pending() != 0
-                    || self.core1.scs.systick.next_fire() != u64::MAX))
+                    || self.core1.scs.scb.pending() != 0))
             || self.effects.gpio_dirty
             || self.periph.pwm.has_any_enabled()
         {
@@ -3265,7 +3397,7 @@ impl Rp2040System {
         }
         let now = self.current_tick.0;
         let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
-        end = end.min(self.periph.watchdog.deadline());
+        end = end.min(self.next_system_deadline);
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
@@ -3379,6 +3511,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
+                ipsr: cpu.ipsr,
                 core_id: core_id as u32,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -3448,16 +3581,19 @@ impl Rp2040System {
         match result {
             Ok(()) => {}
             Err(e) => {
-                if execute::classify(&e) == execute::FaultClass::HardFault
+                if self.fault_policy == FaultPolicy::Deliver
+                    && execute::classify(&e) == execute::FaultClass::HardFault
                     && scs.execution_priority(false) <= -1
                 {
                     self.halt_reason = Some(
                         crate::cpu::exception::Lockup::new(core_id, cpu.pc, format!("{e:?}"))
                             .to_string(),
                     );
+                    self.lockup_report =
+                        Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
                     self.halted = true;
-                } else if execute::classify(&e) == execute::FaultClass::HardFault
-                    && !matches!(e, execute::CpuError::UndefinedInstruction { .. })
+                } else if self.fault_policy == FaultPolicy::Deliver
+                    && execute::classify(&e) == execute::FaultClass::HardFault
                 {
                     scs.scb
                         .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
@@ -3473,6 +3609,7 @@ impl Rp2040System {
         }
 
         // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
+        let mut active_before_return = 0;
         let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
             && crate::cpu::exception::is_exc_return(cpu.pc)
         {
@@ -3480,6 +3617,7 @@ impl Rp2040System {
             // fault): settle this tick through the full step_one tail.
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
+            active_before_return = cpu.ipsr;
             match crate::cpu::exception::return_exception(
                 cpu,
                 &mut self.bus,
@@ -3495,7 +3633,13 @@ impl Rp2040System {
                             | crate::cpu::exception::ExceptionError::InvalidState
                     ) {
                         cpu.pc = cpu.exc_return_pc;
-                        if scs.execution_priority(false) <= -1 {
+                        if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                            self.halt_reason = Some(format!(
+                                "exception return error: {e:?} at core {core_id} PC={:#010x}, tick={}",
+                                cpu.pc, self.current_tick.0
+                            ));
+                            self.halted = true;
+                        } else if scs.execution_priority(false) <= -1 {
                             self.halt_reason = Some(
                                 crate::cpu::exception::Lockup::new(
                                     core_id,
@@ -3504,6 +3648,8 @@ impl Rp2040System {
                                 )
                                 .to_string(),
                             );
+                            self.lockup_report =
+                                Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
                             self.halted = true;
                         } else {
                             scs.scb
@@ -3525,6 +3671,35 @@ impl Rp2040System {
 
         // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
         if did_exception_return {
+            if !cpu.epsr_t {
+                if matches!(active_before_return, 2 | 3) {
+                    self.halt_reason = Some(
+                        crate::cpu::exception::Lockup::new(
+                            core_id,
+                            cpu.pc,
+                            "INVSTATE on exception return",
+                        )
+                        .to_string(),
+                    );
+                    let mut report = Self::make_lockup_report(
+                        core_id,
+                        cpu,
+                        "INVSTATE on exception return".into(),
+                    );
+                    report.active_exception = active_before_return as u16;
+                    report.active_name = if active_before_return == 2 {
+                        "NMI"
+                    } else {
+                        "HardFault"
+                    }
+                    .into();
+                    self.lockup_report = Some(report);
+                    self.halted = true;
+                } else {
+                    scs.scb
+                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                }
+            }
             let core = if core_id == 0 {
                 &mut self.core0
             } else {
@@ -3544,26 +3719,48 @@ impl Rp2040System {
         };
         let sev_requested = core.cpu.sev_requested;
         let wfe_requested = core.cpu.wfe_requested;
+        let wfi_requested = core.cpu.wfi_requested;
         let svc_requested = core.cpu.svc_requested;
         core.cpu.sev_requested = false;
         core.cpu.wfe_requested = false;
+        core.cpu.wfi_requested = false;
         core.cpu.svc_requested = false;
         if svc_requested {
             let svc = essiun_cortex_m::v6m::scs::Exception::SvCall;
             if core.scs.execution_priority(false) <= -1 {
-                self.halt_reason = Some(
-                    crate::cpu::exception::Lockup::new(
+                if self.fault_policy == FaultPolicy::Deliver {
+                    self.halt_reason = Some(
+                        crate::cpu::exception::Lockup::new(
+                            core_id,
+                            core.cpu.pc,
+                            "SVC in NMI or HardFault",
+                        )
+                        .to_string(),
+                    );
+                    self.lockup_report = Some(Self::make_lockup_report(
                         core_id,
-                        core.cpu.pc,
-                        "SVC in NMI or HardFault",
-                    )
-                    .to_string(),
-                );
+                        &core.cpu,
+                        "SVC in NMI or HardFault".into(),
+                    ));
+                } else {
+                    self.halt_reason = Some(format!(
+                        "SVC cannot preempt at core {core_id} PC={:#010x}, tick={}",
+                        core.cpu.pc, self.current_tick.0
+                    ));
+                }
                 self.halted = true;
             } else if core.scs.priority(svc) >= core.scs.execution_priority(core.cpu.primask) {
-                core.scs
-                    .scb
-                    .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                    self.halt_reason = Some(format!(
+                        "SVC cannot preempt at core {core_id} PC={:#010x}, tick={}",
+                        core.cpu.pc, self.current_tick.0
+                    ));
+                    self.halted = true;
+                } else {
+                    core.scs
+                        .scb
+                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                }
             } else {
                 core.scs.scb.set_pending(svc);
             }
@@ -3576,10 +3773,19 @@ impl Rp2040System {
             // it (core 0 woken by core 1 runs on the next tick anyway). This
             // lets `run_core0_quiet` run windows in which core 1 sleeps.
             self.effects.batch_break |=
-                core_id == 0 && self.core1.is_running() && self.core1.is_wfe_sleeping();
+                core_id == 0 && self.core1.is_running() && self.core1.is_sleeping();
             // SEV sets event register for ALL cores and wakes sleeping cores
             self.core0.signal_event();
             self.core1.signal_event();
+        }
+        if wfi_requested {
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            core.set_wfi_sleeping(true);
+            core.cpu.pc = core.cpu.pc.wrapping_sub(2);
         }
         if wfe_requested {
             let core = if core_id == 0 {
@@ -3623,6 +3829,12 @@ impl Rp2040System {
         }
         if flags & CPU_EFFECT_FIFO_CORE1 != 0 {
             self.handle_fifo_event(1);
+        }
+        if flags & CPU_EFFECT_SYSTEM_DEADLINE_DIRTY != 0 {
+            self.consume_sysreset_request();
+        }
+        if flags & (CPU_EFFECT_SYSTEM_DEADLINE_DIRTY | CPU_EFFECT_PSM_PROC1_RESET) != 0 {
+            self.refresh_system_deadline();
         }
     }
 
@@ -3736,7 +3948,6 @@ impl Rp2040System {
         } else {
             &mut self.core1.scs
         };
-        scs.advance(self.current_tick.0);
         if scs.nvic.pending() | scs.scb.pending() == 0 {
             return;
         }
@@ -3752,10 +3963,10 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn enter_pending_exception(&mut self, core_id: usize) {
-        let was_wfe_sleeping = if core_id == 0 {
-            self.core0.is_wfe_sleeping()
+        let was_sleeping = if core_id == 0 {
+            self.core0.is_sleeping()
         } else {
-            self.core1.is_wfe_sleeping()
+            self.core1.is_sleeping()
         };
 
         let (cpu, scs) = if core_id == 0 {
@@ -3766,7 +3977,7 @@ impl Rp2040System {
         let primask = cpu.primask;
 
         // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
-        let should_wake_wfe = was_wfe_sleeping && scs.highest_pending_for_wake(primask).is_some();
+        let should_wake_wfe = was_sleeping && scs.highest_pending_for_wake(primask).is_some();
 
         // ARMv6-M B1-226 ReturnAddress(): for IRQ, the stacked PC must be
         // "Address of Next Instruction to be executed after an interrupt".
@@ -3848,7 +4059,7 @@ impl Rp2040System {
                             crate::cpu::exception::Lockup::new(
                                 core_id,
                                 cpu.pc,
-                                "invalid HardFault vector",
+                                "INVSTATE: invalid HardFault vector",
                             )
                             .to_string()
                         } else {
@@ -3862,6 +4073,13 @@ impl Rp2040System {
                             )
                         },
                     );
+                    if e == crate::cpu::exception::ExceptionError::Lockup {
+                        self.lockup_report = Some(Self::make_lockup_report(
+                            core_id,
+                            cpu,
+                            "InvalidState".into(),
+                        ));
+                    }
                     self.halted = true;
                     false
                 }
@@ -3883,6 +4101,35 @@ impl Rp2040System {
         // WFE wake: regardless of whether exception entry occurred
         if should_wake_wfe {
             core.wake();
+        }
+        if entered_exception && !core.cpu.epsr_t {
+            if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                self.halt_reason = Some(format!(
+                    "InvalidState at core {core_id} PC={:#010x}, tick={}",
+                    core.cpu.pc, self.current_tick.0
+                ));
+                self.halted = true;
+            } else if core.cpu.ipsr == 2 {
+                self.halt_reason = Some(
+                    crate::cpu::exception::Lockup::new(
+                        core_id,
+                        core.cpu.pc,
+                        "INVSTATE in NMI vector",
+                    )
+                    .to_string(),
+                );
+                self.lockup_report = Some(Self::make_lockup_report(
+                    core_id,
+                    &core.cpu,
+                    "INVSTATE in NMI vector".into(),
+                ));
+                self.halted = true;
+            } else {
+                core.scs
+                    .scb
+                    .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                self.enter_pending_exception(core_id);
+            }
         }
     }
 
@@ -4310,6 +4557,15 @@ impl Rp2040System {
         }
     }
 
+    /// Whether the core is suspended by WFE or WFI.
+    pub fn is_sleeping(&self, core_id: usize) -> bool {
+        if core_id == 0 {
+            self.core0.is_sleeping()
+        } else {
+            self.core1.is_sleeping()
+        }
+    }
+
     /// Returns the event register state for the given core.
     pub fn event_register(&self, core_id: usize) -> bool {
         if core_id == 0 {
@@ -4328,15 +4584,15 @@ impl Rp2040System {
     /// Includes PC, tick, halt status, and UART TX buffer contents.
     pub fn debug_summary(&self) -> String {
         let mut s = format!(
-            "core0: PC={:#010x} wfe_sleep={}",
+            "core0: PC={:#010x} sleep={}",
             self.core0.cpu.pc,
-            self.core0.is_wfe_sleeping()
+            self.core0.is_sleeping()
         );
         if self.core1.is_running() {
             s.push_str(&format!(
-                " | core1: PC={:#010x} wfe_sleep={}",
+                " | core1: PC={:#010x} sleep={}",
                 self.core1.cpu.pc,
-                self.core1.is_wfe_sleeping()
+                self.core1.is_sleeping()
             ));
         }
         s.push_str(&format!(
@@ -4365,7 +4621,11 @@ impl Rp2040System {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
-            MmioRegion::Ppb => self.core0.scs.peek(address, self.current_tick.0),
+            MmioRegion::Ppb => {
+                self.core0
+                    .scs
+                    .peek_with_ipsr(address, self.current_tick.0, self.core0.cpu.ipsr)
+            }
             // debug_read_reg peeks the RX FIFO instead of popping it.
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
@@ -4528,8 +4788,10 @@ impl DebugTarget for Rp2040System {
         let board_gpio = self.board_gpio_input;
         let circuit_gpio = self.circuit_gpio_input;
         let errata = self.errata;
+        let fault_policy = self.fault_policy;
 
         *self = Rp2040System::new();
+        self.fault_policy = fault_policy;
         self.errata = errata;
         self.periph
             .watchdog
@@ -4615,13 +4877,6 @@ impl DebugTarget for Rp2040System {
             22 => cpu.control = (value & 0x03) as u8,
             _ => return false,
         }
-        if reg == 16 {
-            if core == 0 {
-                self.core0.scs.ipsr = self.core0.cpu.ipsr;
-            } else {
-                self.core1.scs.ipsr = self.core1.cpu.ipsr;
-            }
-        }
         true
     }
 
@@ -4672,6 +4927,7 @@ impl DebugTarget for Rp2040System {
                 self.current_tick.0,
             )
         {
+            self.refresh_system_deadline();
             return 4;
         }
         let mut count = 0;
@@ -5101,14 +5357,19 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                sysctrl::write(
-                    self.periph,
-                    self.effects,
-                    addr,
-                    value,
-                    write_kind,
-                    self.current_tick.0,
-                )
+                {
+                    if Watchdog::contains(addr) {
+                        self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+                    }
+                    sysctrl::write(
+                        self.periph,
+                        self.effects,
+                        addr,
+                        value,
+                        write_kind,
+                        self.current_tick.0,
+                    )
+                }
             }
         }
     }
@@ -5243,6 +5504,7 @@ fn fill_decode_entry(
 struct SystemBus<'a> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut RpScs,
+    ipsr: u8,
     core_id: u32,
     periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
@@ -5392,7 +5654,11 @@ impl<'a> SystemBus<'a> {
         }
         match region {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
-            MmioRegion::Ppb => self.nvic.read(address, self.current_tick.0),
+            MmioRegion::Ppb => {
+                self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+                self.nvic
+                    .read_with_ipsr(address, self.current_tick.0, self.ipsr)
+            }
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
                     &mut self.periph.pio0
@@ -5490,7 +5756,10 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
-            MmioRegion::Ppb => self.nvic.write(address, value, self.current_tick.0),
+            MmioRegion::Ppb => {
+                self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+                self.nvic.write(address, value, self.current_tick.0)
+            }
             MmioRegion::Pio {
                 index,
                 offset,
@@ -5619,14 +5888,19 @@ impl<'a> SystemBus<'a> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                sysctrl::write(
-                    self.periph,
-                    self.effects,
-                    addr,
-                    value,
-                    write_kind,
-                    self.current_tick.0,
-                )
+                {
+                    if Watchdog::contains(addr) {
+                        self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+                    }
+                    sysctrl::write(
+                        self.periph,
+                        self.effects,
+                        addr,
+                        value,
+                        write_kind,
+                        self.current_tick.0,
+                    )
+                }
             }
         }
     }
@@ -5953,6 +6227,407 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn systick_deadline_and_wfi_sleep() {
+        let mut sys = Rp2040System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xE7FEu16.to_le_bytes());
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.cpu.primask = true;
+        sys.core0.scs.write(0xE000_E014, 2, 0);
+        sys.core0.scs.write(0xE000_E010, 7, 0);
+        sys.refresh_system_deadline();
+        assert_eq!(sys.next_system_deadline, 3);
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert!(
+            !sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+        sys.step_one();
+        assert!(
+            sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                || sys.core0.cpu.ipsr == 15
+        );
+    }
+
+    fn systick_sleep_system(primask: bool) -> Rp2040System {
+        let mut sys = Rp2040System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0100, &0xBF30u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0102, &0x2042u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0200, &0x4770u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_003c, &0x2000_0201u32.to_le_bytes());
+        sys.core0.cpu.pc = 0x2000_0100;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.cpu.primask = primask;
+        sys.core0.scs.write(0xE000_ED08, 0x2000_0000, 0);
+        sys.core0.scs.write(0xE000_E014, 2, 0);
+        sys.core0.scs.write(0xE000_E010, 7, 0);
+        sys.refresh_system_deadline();
+        sys
+    }
+
+    #[test]
+    fn wfi_wakes_on_exact_systick_tick() {
+        let mut sys = systick_sleep_system(false);
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        for _ in 1..3 {
+            sys.step_one();
+            assert!(sys.core0.is_sleeping());
+        }
+        sys.step_one();
+        assert_eq!(sys.current_tick.0, 4);
+        assert!(!sys.core0.is_sleeping());
+        assert_eq!(sys.core0.cpu.ipsr, 15);
+        assert_eq!(
+            sys.bus.sram().read32(sys.core0.cpu.sp_main + 24),
+            Some(0x2000_0102)
+        );
+    }
+
+    #[test]
+    fn wfi_primask_wakes_without_entering_handler() {
+        let mut sys = systick_sleep_system(true);
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(!sys.core0.is_sleeping());
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0102);
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[0], 0x42);
+    }
+
+    #[test]
+    fn cvr_write_on_due_tick_cancels_firing() {
+        let mut sys = systick_sleep_system(true);
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert_eq!(sys.current_tick.0, 3);
+        sys.core0.scs.write(0xE000_E018, 0, 3);
+        sys.refresh_system_deadline();
+        assert_eq!(sys.next_system_deadline, 6);
+        sys.step_one();
+        assert!(
+            !sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+    }
+
+    #[test]
+    fn due_tick_csr_and_rvr_writes_use_new_configuration() {
+        let mut disabled = systick_sleep_system(true);
+        for _ in 0..3 {
+            disabled.step_one();
+        }
+        disabled.write_ppb(0, 0xE000_E010, 5);
+        disabled.step_one();
+        assert!(
+            !disabled
+                .core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+
+        let mut reloaded = systick_sleep_system(true);
+        for _ in 0..3 {
+            reloaded.step_one();
+        }
+        reloaded.write_ppb(0, 0xE000_E014, 7);
+        assert_eq!(reloaded.next_system_deadline, 3);
+        reloaded.step_one();
+        assert!(
+            reloaded
+                .core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+    }
+
+    #[test]
+    fn cpu_cvr_write_on_due_tick_cancels_firing() {
+        let mut sys = hardfault_system(&[0xBF00, 0xBF00, 0xBF00, 0x6008, 0xE7FE], &[0xE7FE]);
+        sys.core0.cpu.primask = true;
+        sys.core0.cpu.r[0] = 0;
+        sys.core0.cpu.r[1] = 0xE000_E018;
+        sys.write_ppb(0, 0xE000_E014, 2);
+        sys.write_ppb(0, 0xE000_E010, 7);
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(
+            !sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+        assert_eq!(sys.next_system_deadline, 6);
+    }
+
+    #[test]
+    fn external_systick_uses_microsecond_grid() {
+        let mut sys = systick_sleep_system(true);
+        sys.core0.scs.write(0xE000_E010, 3, 0);
+        sys.refresh_system_deadline();
+        assert_eq!(sys.next_system_deadline, 375);
+    }
+
+    fn hardfault_system(code: &[u16], handler: &[u16]) -> Rp2040System {
+        let mut sys = Rp2040System::new();
+        let code_bytes: Vec<u8> = code.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let handler_bytes: Vec<u8> = handler.iter().flat_map(|v| v.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(0x2000_0100, &code_bytes);
+        sys.bus.sram_mut().load(0x2000_0200, &handler_bytes);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_000c, &0x2000_0201u32.to_le_bytes());
+        sys.core0.cpu.pc = 0x2000_0100;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.write_ppb(0, 0xE000_ED08, 0x2000_0000);
+        sys
+    }
+
+    #[test]
+    fn bx_even_enters_hardfault_with_invalid_stacked_t() {
+        let mut sys = hardfault_system(&[0x4700], &[0xE7FE]);
+        sys.core0.cpu.r[0] = 0x2000_0300;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+        assert_eq!(
+            sys.bus.sram().read32(sys.core0.cpu.sp_main + 24),
+            Some(0x2000_0300)
+        );
+        assert_eq!(
+            sys.bus.sram().read32(sys.core0.cpu.sp_main + 28).unwrap() & (1 << 24),
+            0
+        );
+    }
+
+    #[test]
+    fn udf_delivers_or_halts_by_policy() {
+        let mut deliver = hardfault_system(&[0xDE00], &[0xE7FE]);
+        deliver.step_one();
+        assert_eq!(deliver.core0.cpu.ipsr, 3);
+        let mut halt = hardfault_system(&[0xDE00], &[0xE7FE]);
+        halt.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+        halt.step_one();
+        assert!(halt.is_halted());
+        assert!(halt.halt_reason().unwrap().contains("UndefinedInstruction"));
+        assert!(halt.lockup_report().is_none());
+    }
+
+    #[test]
+    fn invalid_nmi_vector_locks_up() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0xE7FE]);
+        sys.core0
+            .scs
+            .scb
+            .set_pending(essiun_cortex_m::v6m::scs::Exception::Nmi);
+        sys.step_one();
+        assert!(sys.is_halted());
+        assert_eq!(sys.lockup_report().unwrap().active_exception, 2);
+    }
+
+    #[test]
+    fn fault_in_hardfault_reports_lockup() {
+        let mut sys = hardfault_system(&[0xDE00], &[0xDE00]);
+        sys.step_one();
+        sys.step_one();
+        assert!(sys.is_halted());
+        let report = sys.lockup_report().unwrap();
+        assert_eq!(report.active_exception, 3);
+        assert_eq!((report.cfsr, report.hfsr), (0, 0));
+    }
+
+    #[test]
+    fn svc_under_primask_escalates_to_hardfault() {
+        let mut sys = hardfault_system(&[0xDF00], &[0xE7FE]);
+        sys.core0.cpu.primask = true;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+    }
+
+    #[test]
+    fn core1_systick_uses_its_own_deadline() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0xE7FE]);
+        sys.core1.set_running(true);
+        sys.core1.cpu.pc = 0x2000_0100;
+        sys.core1.cpu.sp_main = 0x2003_0000;
+        sys.core1.cpu.primask = true;
+        sys.write_ppb(1, 0xE000_E014, 2);
+        sys.write_ppb(1, 0xE000_E010, 7);
+        assert_eq!(sys.next_system_deadline, 3);
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(
+            sys.core1
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+    }
+
+    #[test]
+    fn debug_halt_pauses_systick() {
+        let mut sys = systick_sleep_system(true);
+        essiun_core::debug::DebugTarget::halt(&mut sys, 0);
+        assert_eq!(sys.next_system_deadline, u64::MAX);
+        for _ in 0..10 {
+            sys.step_one();
+        }
+        assert!(
+            !sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+        essiun_core::debug::DebugTarget::resume(&mut sys, 0);
+        assert_eq!(sys.next_system_deadline, 13);
+    }
+
+    #[test]
+    fn debug_halt_on_due_tick_cancels_systick_edge() {
+        let mut sys = systick_sleep_system(true);
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert_eq!(sys.current_tick.0, 3);
+        essiun_core::debug::DebugTarget::halt(&mut sys, 0);
+        sys.step_one();
+        assert!(
+            !sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
+        essiun_core::debug::DebugTarget::resume(&mut sys, 0);
+        assert_eq!(sys.next_system_deadline, 5);
+    }
+
+    #[test]
+    fn watchdog_and_systick_share_deadline() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0xE7FE]);
+        sys.core0.cpu.primask = true;
+        sys.write_ppb(0, 0xE000_E014, 124);
+        sys.write_ppb(0, 0xE000_E010, 7);
+        sys.periph.watchdog.write(4, 1, WriteKind::Normal, 0);
+        sys.periph.watchdog.write(0, 1 << 30, WriteKind::Normal, 0);
+        sys.refresh_system_deadline();
+        assert_eq!(sys.next_system_deadline, 125);
+        for _ in 0..125 {
+            sys.step_one();
+        }
+        assert_eq!(sys.periph.watchdog.read(8, 125), 0);
+        sys.step_one();
+        assert_eq!(sys.periph.watchdog.read(8, 125), 1);
+    }
+
+    #[test]
+    fn sysresetreq_halts_with_explicit_reason() {
+        let mut sys = hardfault_system(&[0x6008], &[0xE7FE]);
+        sys.core0.cpu.r[0] = 0x05FA_0004;
+        sys.core0.cpu.r[1] = 0xE000_ED0C;
+        sys.step_one();
+        assert!(sys.is_halted());
+        assert_eq!(
+            sys.halt_reason(),
+            Some("AIRCR.SYSRESETREQ is not modelled on RP2040")
+        );
+    }
+
+    #[test]
+    fn wfi_ignores_event_register_and_sev() {
+        let mut sys = systick_sleep_system(true);
+        sys.core0.set_event();
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        assert!(sys.core0.event_register());
+        sys.core0.signal_event();
+        sys.step_one();
+        assert!(sys.core0.is_sleeping());
+        assert!(sys.core0.event_register());
+    }
+
+    #[test]
+    fn pendsv_from_systick_runs_without_thread_instruction() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0x4802, 0x4903, 0x6001, 0x4770]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_003c, &0x2000_0201u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0038, &0x2000_0301u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0300, &0x4770u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_020c, &0xE000_ED04u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0210, &0x1000_0000u32.to_le_bytes());
+        sys.write_ppb(0, 0xE000_ED20, 0x00C0_0000);
+        sys.write_ppb(0, 0xE000_E014, 5);
+        sys.write_ppb(0, 0xE000_E010, 7);
+        for _ in 0..6 {
+            sys.step_one();
+        }
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 15);
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert_eq!(sys.core0.cpu.ipsr, 14);
+    }
+
+    #[test]
+    fn invalid_t_restored_from_hardfault_locks_up() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0x4770]);
+        let sp = 0x2003_ffe0;
+        sys.core0.cpu.pc = 0x2000_0200;
+        sys.core0.cpu.sp_main = sp;
+        sys.core0.cpu.lr = 0xffff_fff9;
+        sys.core0.cpu.mode = crate::cpu::state::ExecMode::Handler;
+        sys.core0.cpu.ipsr = 3;
+        sys.core0
+            .scs
+            .scb
+            .set_active(essiun_cortex_m::v6m::scs::Exception::HardFault);
+        sys.core0.push_active_exception(3);
+        sys.bus
+            .sram_mut()
+            .load(sp + 24, &0x2000_0100u32.to_le_bytes());
+        sys.step_one();
+        assert!(sys.is_halted());
+        let report = sys.lockup_report().unwrap();
+        assert_eq!(report.active_exception, 3);
+        assert!(report.cause.contains("INVSTATE"));
+    }
+
+    #[test]
     fn uart_irq_and_dreq_wiring() {
         let mut sys = Rp2040System::new();
         for (index, irq) in [(0, 20), (1, 21)] {
@@ -6110,6 +6785,7 @@ mod tests {
             let mut bus = SystemBus {
                 bus: &mut sys.bus,
                 nvic,
+                ipsr: 0,
                 core_id: 0,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
@@ -6187,6 +6863,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
+            ipsr: 0,
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -6244,6 +6921,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
+            ipsr: 0,
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -6325,6 +7003,7 @@ mod tests {
             let mut bus = SystemBus {
                 bus: &mut sys.bus,
                 nvic,
+                ipsr: 0,
                 core_id: 0,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
@@ -7906,6 +8585,7 @@ mod tests {
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
+            ipsr: 0,
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -7930,6 +8610,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
+            ipsr: 0,
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,

@@ -13,7 +13,7 @@ impl SemihostTarget for Rp2040System {
         for core in 0..2u8 {
             let c = if core == 0 { &self.core0 } else { &self.core1 };
             if (core == 1 && !c.is_running())
-                || c.is_wfe_sleeping()
+                || c.is_sleeping()
                 || DebugTarget::is_halted(self, core)
                 || self.pending_exception_entry[core as usize]
             {

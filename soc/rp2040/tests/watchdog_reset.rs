@@ -26,8 +26,11 @@ fn watchdog_timeout_and_run_pin_contract() {
     sys.periph
         .watchdog
         .write(0x0c, 0x1234, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     assert_eq!(sys.periph.watchdog.deadline(), 375);
     for _ in 0..375 {
         sys.step_one();
@@ -56,11 +59,14 @@ fn force_and_erratum_toggle() {
     sys.core0.cpu.pc = 0x2000_0000;
     sys.set_erratum_enabled(&RP2040_E1, false);
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     assert_eq!(sys.periph.watchdog.deadline(), 750);
     sys.set_erratum_enabled(&RP2040_E1, true);
     assert_eq!(sys.periph.watchdog.deadline(), 375);
     sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     sys.step_one();
     assert_eq!(sys.periph.watchdog.read(8, 1), 2);
 }
@@ -70,7 +76,9 @@ fn toggling_e1_mid_count_keeps_remaining_time_value() {
     let mut sys = spin();
     sys.set_erratum_enabled(&RP2040_E1, false);
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     sys.run_until(essiun_core::time::Tick(126));
     assert_eq!(sys.periph.watchdog.read(0, 126) & 0x00ff_ffff, 5);
     sys.set_erratum_enabled(&RP2040_E1, true);
@@ -87,7 +95,9 @@ fn debugger_reset_rewinds_tick_but_keeps_erratum() {
     assert_eq!(sys.current_tick.0, 0);
     assert!(!sys.errata().is_enabled(&RP2040_E1));
     sys.periph.watchdog.write(4, 4, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     assert_eq!(sys.periph.watchdog.deadline(), 500);
 }
 
@@ -99,14 +109,19 @@ fn watchdog_boot_magic_and_fallback() {
     sys.periph
         .watchdog
         .write(0x1c, 0xb007_c0d3, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph
         .watchdog
         .write(0x20, entry ^ 0x4ff8_3f2d, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph
         .watchdog
         .write(0x24, 0x2000_3000, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0x28, entry, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     sys.step_one();
     assert_eq!(sys.core0.cpu.pc, entry & !1);
     assert_eq!(sys.core0.cpu.sp_main, 0x2000_3000);
@@ -118,8 +133,11 @@ fn watchdog_boot_magic_and_fallback() {
     bad.periph
         .watchdog
         .write(0x1c, 0xb007_c0d3, WriteKind::Normal, 0);
+    bad.refresh_system_deadline();
     bad.periph.watchdog.write(0x20, 0, WriteKind::Normal, 0);
+    bad.refresh_system_deadline();
     bad.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    bad.refresh_system_deadline();
     bad.step_one();
     assert_eq!(bad.core0.cpu.pc, 0x2000_0000);
     assert_eq!(bad.periph.watchdog.read(0x1c, 1), 0);
@@ -134,7 +152,9 @@ fn fresh_watchdog_rate_follows_e1_registry() {
         1
     };
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     assert_eq!(sys.periph.watchdog.deadline(), 125 * 6u64.div_ceil(dec));
 }
 
@@ -157,7 +177,9 @@ fn debugger_pause_freezes_and_resume_preserves_remaining_count() {
     let mut sys = spin();
     sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     sys.run_until(essiun_core::time::Tick(126));
     DebugTarget::halt(&mut sys, 0);
     let remaining = sys.periph.watchdog.read(0, 126) & 0x00ff_ffff;
@@ -177,8 +199,11 @@ fn watchdog_runs_when_debug_pause_bit_is_clear() {
     let mut sys = spin();
     sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
     sys.periph.watchdog.write(0, 1 << 25, WriteKind::Clr, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(4, 2, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     DebugTarget::halt(&mut sys, 0);
     sys.run_until(essiun_core::time::Tick(300));
     assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 1);
@@ -189,7 +214,9 @@ fn watchdog_runs_when_debug_pause_bit_is_clear() {
 fn core1_debug_pause_freezes_watchdog() {
     let mut sys = spin();
     sys.periph.watchdog.write(4, 2, WriteKind::Normal, 0);
+    sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     DebugTarget::halt(&mut sys, 1);
     sys.run_until(essiun_core::time::Tick(300));
     assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 0);
@@ -204,6 +231,7 @@ fn watchdog_selection_is_selective() {
     let mut none = spin();
     none.periph.timer.write(none.current_tick, 0x38, 1);
     none.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    none.refresh_system_deadline();
     none.step_one();
     assert_eq!(none.periph.watchdog.read(8, 1), 2);
     assert_eq!(none.periph.timer.debug_read(none.current_tick, 0x38), 1);
@@ -216,6 +244,7 @@ fn watchdog_selection_is_selective() {
     core1.launch_core1(0x2000_0200, 0x2000_4000, 0);
     core1.periph.psm.write(8, 1 << 16, WriteKind::Normal);
     core1.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    core1.refresh_system_deadline();
     core1.step_one();
     assert!(!core1.core1.is_running());
     assert_eq!(core1.core0.cpu.pc, 0x2000_0000);
@@ -229,6 +258,7 @@ fn watchdog_selection_is_selective() {
     periph.periph.uart0.write(0x030, 0x301);
     periph.periph.uart1.write(0x030, 0x301);
     periph.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    periph.refresh_system_deadline();
     periph.step_one();
     assert_eq!(
         periph.periph.resets.read(0) & ((1 << 21) | (1 << 22)),
@@ -249,6 +279,7 @@ fn psm_resets_domain_takes_precedence_over_resets_wdsel() {
     sys.periph.vreg.write(4, 0, WriteKind::Normal);
     let chip_reset = sys.periph.vreg.read(8);
     sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
     sys.step_one();
     assert_eq!(sys.periph.resets.read(4), 0);
     assert_eq!(sys.periph.uart0.read(0x030), 0);
@@ -368,6 +399,7 @@ fn reset_translates_firmware_timer_gpio_uart_trace() {
             sys.periph
                 .watchdog
                 .write(0, 1 << 31, WriteKind::Set, reset_tick);
+            sys.refresh_system_deadline();
             sys.step_one();
         } else {
             sys.run_pin_reset();

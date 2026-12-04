@@ -136,9 +136,6 @@ pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(DecodedInsn, u32), CpuError> {
-    if !state.epsr_t {
-        return Err(CpuError::InvalidState);
-    }
     let hw1 = bus.read16(ctx, state.pc)?;
     let hw2 = if decode::is_32bit_prefix(hw1) {
         Some(bus.read16(ctx, state.pc + 2)?)
@@ -159,9 +156,6 @@ pub fn execute_decoded<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
     width: u32,
 ) -> Result<(), CpuError> {
-    if !state.epsr_t {
-        return Err(CpuError::InvalidState);
-    }
     if execute_insn(state, bus, ctx, insn)? {
         state.pc = state.pc.wrapping_add(width);
     }
@@ -702,6 +696,9 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             }
             state.set_sp(addr);
             if pc {
+                if !state.epsr_t {
+                    return Err(CpuError::InvalidState);
+                }
                 return Ok(false);
             }
         }
@@ -740,6 +737,9 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
                 // Clear Thumb bit for PC
                 state.pc = addr & !1;
                 state.epsr_t = addr & 1 != 0;
+                if !state.epsr_t {
+                    return Err(CpuError::InvalidState);
+                }
             }
             return Ok(false);
         }
@@ -753,6 +753,9 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             } else {
                 state.pc = addr & !1;
                 state.epsr_t = addr & 1 != 0;
+                if !state.epsr_t {
+                    return Err(CpuError::InvalidState);
+                }
             }
             return Ok(false);
         }
@@ -821,15 +824,14 @@ mod tests {
     }
 
     #[test]
-    fn bx_even_faults_on_next_instruction() {
+    fn bx_even_faults_on_branch() {
         let (mut state, mut bus) = setup(0x2000_0000, &[0x4700]);
         state.r[0] = 0x2000_0010;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.pc, 0x2000_0010);
         assert_eq!(
             execute_one(&mut state, &mut bus, &()),
             Err(CpuError::InvalidState)
         );
+        assert_eq!(state.pc, 0x2000_0010);
     }
 
     #[test]

@@ -27,14 +27,9 @@ use super::*;
 //
 // # Deferred specs
 //
-// - **WFI**: ARM v6-M architecturally suspends execution until an
-//   interrupt or event arrives. The current `execute.rs` collapses
-//   `WFI` into the same arm as `NOP` ("handled at system level"
-//   comment, no system-level wakeup wired). Adding a NOP-shaped
-//   spec for WFI would bless the placeholder behavior and fail any
-//   future implementation that introduces real suspension semantics.
-//   Re-add once `state.wfi_requested` (or equivalent) is plumbed
-//   through the scheduler.
+// - **WFI**: The executor raises a retired request and the RP2040 scheduler
+//   suspends execution until an actionable exception wakes it. The ISA spec
+//   runner only observes register state, so it cannot validate wake timing.
 // - **BKPT**: Same rationale as WFI. Architecturally `BKPT` raises a
 //   debug exception (or halts when no debugger is attached). The
 //   current `execute.rs` treats it as a NOP ("treated as NOP in

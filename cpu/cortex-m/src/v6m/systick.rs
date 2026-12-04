@@ -1,14 +1,23 @@
 //! ARMv6-M SysTick, evaluated lazily in virtual processor-clock ticks.
 
+/// ARMv6-M B3.3 SysTick control/status register offset.
 pub const SYST_CSR: u32 = 0x010;
+/// ARMv6-M B3.3 SysTick reload register offset.
 pub const SYST_RVR: u32 = 0x014;
+/// ARMv6-M B3.3 SysTick current-value register offset.
 pub const SYST_CVR: u32 = 0x018;
+/// ARMv6-M B3.3 SysTick calibration register offset.
 pub const SYST_CALIB: u32 = 0x01C;
 
+/// ARMv6-M B3.3 SysTick CSR bit positions.
 pub mod csr {
+    /// Enable counter clocking.
     pub const ENABLE: u32 = 1 << 0;
+    /// Pend SysTick on a 1-to-0 counter transition.
     pub const TICKINT: u32 = 1 << 1;
+    /// Select processor clock instead of SoC reference clock.
     pub const CLKSOURCE: u32 = 1 << 2;
+    /// Sticky counter transition flag, cleared by CSR read.
     pub const COUNTFLAG: u32 = 1 << 16;
 }
 
@@ -77,6 +86,7 @@ fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
 }
 
 impl SysTick {
+    /// Create a counter with a SoC-supplied reference period in processor ticks.
     pub fn new(reference_ticks: u64) -> Self {
         Self {
             reference_ticks: reference_ticks.max(1),
@@ -144,15 +154,18 @@ impl SysTick {
         events
     }
 
+    /// Freeze counter while its core is debug-halted.
     pub fn pause(&mut self, now: u64) {
         if self.paused {
             return;
         }
-        self.advance(now);
+        self.advance(now.saturating_sub(1));
+        self.base = now;
         self.paused = true;
         self.recompute_next_fire();
     }
 
+    /// Resume counter at `now` without counting halted time.
     pub fn resume(&mut self, now: u64) {
         if !self.paused {
             return;
@@ -162,6 +175,7 @@ impl SysTick {
         self.recompute_next_fire();
     }
 
+    /// Whether a transition should pend the SysTick exception.
     pub fn tickint(&self) -> bool {
         self.tickint
     }
@@ -213,6 +227,16 @@ impl SysTick {
             self.countflag = false;
         }
         v
+    }
+
+    /// Apply a PPB write before the clock edge of `now` (ARMv6-M B3.3).
+    /// A CVR write on a due tick cancels that tick's pending transition.
+    pub fn write_on_tick(&mut self, offset: u32, value: u32, now: u64) {
+        self.advance(now.saturating_sub(1));
+        if offset == SYST_CVR {
+            self.base = now;
+        }
+        self.write(offset, value);
     }
 
     /// Software write (the caller has already called [`Self::advance`]

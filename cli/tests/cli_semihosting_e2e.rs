@@ -233,22 +233,22 @@ fn semihosting_hello_cargo_runner() {
         "{}",
         output(&fault_policy)
     );
-    let unsupported_policy = Command::new(bin)
+    let rp2040_policy = Command::new(bin)
         .arg("run")
         .arg(&elf)
         .args(["--semihosting", "--fault-policy", "halt"])
         .output()
         .unwrap();
     assert_eq!(
-        unsupported_policy.status.code(),
-        Some(2),
+        rp2040_policy.status.code(),
+        Some(0),
         "{}",
-        output(&unsupported_policy)
+        output(&rp2040_policy)
     );
     assert!(
-        String::from_utf8_lossy(&unsupported_policy.stderr).contains("--fault-policy"),
+        String::from_utf8_lossy(&rp2040_policy.stdout).contains("Hello from semihosting!"),
         "{}",
-        output(&unsupported_policy)
+        output(&rp2040_policy)
     );
     let check = Command::new(bin)
         .arg("check")

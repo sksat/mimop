@@ -6,6 +6,7 @@ use super::scs::{Exception, Scs};
 use super::state::{CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// ARMv6-M B1.5 exception entry/return failure; bus faults stay emulator stops.
 pub enum ExceptionError {
     Bus(essiun_core::bus::BusError),
     InvalidReturn,
@@ -14,13 +15,18 @@ pub enum ExceptionError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Lockup context when HardFault cannot preempt or its vector is invalid.
 pub struct Lockup {
+    /// Index of the locking core.
     pub core: usize,
+    /// PC in the faulting context.
     pub pc: u32,
+    /// Architectural or emulator cause of lockup.
     pub cause: String,
 }
 
 impl Lockup {
+    /// Capture core, PC, and cause at the lockup boundary.
     pub fn new(core: usize, pc: u32, cause: impl Into<String>) -> Self {
         Self {
             core,
@@ -92,7 +98,6 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     state.pc = vector & !1;
     state.epsr_t = vector & 1 != 0;
     state.ipsr = exception.number();
-    scs.ipsr = state.ipsr;
     state.mode = ExecMode::Handler;
     match exception {
         Exception::Irq(irq) => {
@@ -149,7 +154,6 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     state.lr = frame[5];
     state.pc = frame[6] & !1;
     state.restore_xpsr(frame[7]);
-    scs.ipsr = state.ipsr;
     let next_sp = sp.wrapping_add(32) | ((frame[7] >> 9 & 1) << 2);
     if psp {
         state.sp_process = next_sp;

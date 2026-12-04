@@ -156,6 +156,7 @@ impl Rp2040System {
             self.pending_exception_entry[0] = false;
             self.halted = false;
             self.halt_reason = None;
+            self.lockup_report = None;
             let scratch_magic = watchdog && p.watchdog.scratch(4) == 0xb007_c0d3;
             if scratch_magic {
                 p.watchdog.set_scratch(4, 0);

@@ -16,6 +16,13 @@ use essiun_cortex_m::v6m::scs::Scs;
 
 pub type RpScs = Scs<26>;
 
+/// Instruction that suspended execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepKind {
+    Wfe,
+    Wfi,
+}
+
 /// Maximum nesting depth for active exceptions.
 /// Cortex-M0+ has 4 priority levels for external IRQs, plus system exceptions.
 const MAX_EXCEPTION_DEPTH: usize = 8;
@@ -25,7 +32,7 @@ pub struct Core {
     pub scs: RpScs,
     decode_cache: DecodeCache,
     event_register: bool,
-    wfe_sleeping: bool,
+    sleep_kind: Option<SleepKind>,
     running: bool,
     /// Stack of active exception numbers (architectural, i.e., IRQ + 16).
     /// Tracks nesting order for correct active bit clearing on exception return.
@@ -54,7 +61,7 @@ impl Core {
             scs: RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0),
             decode_cache: DecodeCache::new(),
             event_register: false,
-            wfe_sleeping: false,
+            sleep_kind: None,
             running,
             active_exception_stack: Vec::new(),
         }
@@ -69,11 +76,26 @@ impl Core {
     }
 
     pub fn is_wfe_sleeping(&self) -> bool {
-        self.wfe_sleeping
+        self.sleep_kind == Some(SleepKind::Wfe)
     }
 
     pub fn set_wfe_sleeping(&mut self, sleeping: bool) {
-        self.wfe_sleeping = sleeping;
+        self.sleep_kind = sleeping.then_some(SleepKind::Wfe);
+    }
+
+    /// Whether execution is suspended by WFE or WFI.
+    pub fn is_sleeping(&self) -> bool {
+        self.sleep_kind.is_some()
+    }
+
+    /// Kind of sleep, if any; WFI leaves the event register untouched.
+    pub fn sleep_kind(&self) -> Option<SleepKind> {
+        self.sleep_kind
+    }
+
+    /// Enter or leave WFI sleep after the instruction retires.
+    pub fn set_wfi_sleeping(&mut self, sleeping: bool) {
+        self.sleep_kind = sleeping.then_some(SleepKind::Wfi);
     }
 
     pub fn event_register(&self) -> bool {
@@ -90,13 +112,15 @@ impl Core {
 
     /// Wake this core from WFE sleep.
     pub fn wake(&mut self) {
-        self.wfe_sleeping = false;
+        self.sleep_kind = None;
     }
 
     /// Set event and wake (SEV-like behavior).
     pub fn signal_event(&mut self) {
         self.event_register = true;
-        self.wfe_sleeping = false;
+        if self.sleep_kind == Some(SleepKind::Wfe) {
+            self.sleep_kind = None;
+        }
     }
 
     /// Destructure into mutable references to CPU, NVIC, and decode cache.
