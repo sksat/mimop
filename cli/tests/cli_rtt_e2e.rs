@@ -14,7 +14,7 @@ fn essiun_bin() -> Option<std::path::PathBuf> {
         Some(bin)
     } else {
         eprintln!(
-            "essiun CLI binary not found at {:?}. Run: cargo build -p essiun-cli",
+            "essiun CLI binary not found at {:?}. Run: cargo build -p essiun",
             bin
         );
         None

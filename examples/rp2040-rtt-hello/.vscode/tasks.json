@@ -11,7 +11,7 @@
         {
             "label": "essiun: Start GDB Server",
             "type": "shell",
-            "command": "cargo run -p essiun-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --gdb 3333",
+            "command": "cargo run -p essiun -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --gdb 3333",
             "options": {
                 "cwd": "${workspaceFolder}/../.."
             },
@@ -38,7 +38,7 @@
         {
             "label": "essiun: Start BMP Server",
             "type": "shell",
-            "command": "cargo run -p essiun-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
+            "command": "cargo run -p essiun -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
             "options": {
                 "cwd": "${workspaceFolder}/../.."
             },

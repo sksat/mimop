@@ -41,7 +41,7 @@ def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
 
 
 WORKSPACE = [
-    pkg("essiun-cli", deps=["essiun-core", "essiun-rp-pico", "essiun-arduino-uno"]),
+    pkg("essiun", deps=["essiun-core", "essiun-rp-pico", "essiun-arduino-uno"]),
     pkg("essiun-rp-pico", deps=["essiun-rp2040", "essiun-core", "essiun-circuit"],
         dev_deps=["essiun-testkit"]),
     pkg("essiun-rp2040", deps=["essiun-core", "essiun-rp-common", "essiun-peripheral-ip"],
@@ -83,7 +83,7 @@ class PublishOrderTest(unittest.TestCase):
             "essiun-atmega328p", "essiun-rp-common",
             "essiun-arduino-uno", "essiun-rp2040",
             "essiun-rp-pico",
-            "essiun-cli",
+            "essiun",
         ]
         self.assertEqual(release.publish_order(WORKSPACE), expected)
         self.assertEqual(release.publish_order(list(reversed(WORKSPACE))), expected)

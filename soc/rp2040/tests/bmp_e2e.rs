@@ -130,7 +130,7 @@ fn essiun_build_args(profile_dir: &std::ffi::OsStr) -> Option<Vec<String>> {
         other => other,
     };
     Some(
-        ["build", "-p", "essiun-cli", "--profile", profile]
+        ["build", "-p", "essiun", "--profile", profile]
             .map(String::from)
             .to_vec(),
     )
@@ -210,7 +210,7 @@ fn start_bmp_server_with_firmware(
     let essiun = target_dir.join("essiun");
     if !essiun.exists() {
         // WF-G/WF-H: build into the same profile directory we are about to
-        // look in. A bare `cargo build -p essiun-cli` always writes
+        // look in. A bare `cargo build -p essiun` always writes
         // target/debug/essiun, so under `cargo test --release` or a custom
         // `--profile` the fallback built a binary the check below could
         // never find, and the tests silently skipped instead of running.
@@ -282,7 +282,7 @@ fn essiun_build_args_follow_the_test_profile_dir() {
     let args = |dir: &str| essiun_build_args(std::ffi::OsStr::new(dir));
     let expected = |profile: &str| {
         Some(
-            ["build", "-p", "essiun-cli", "--profile", profile]
+            ["build", "-p", "essiun", "--profile", profile]
                 .map(String::from)
                 .to_vec(),
         )

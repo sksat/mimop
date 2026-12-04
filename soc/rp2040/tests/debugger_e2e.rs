@@ -491,7 +491,7 @@ mod real_debugger {
 
     /// Locate the essiun CLI binary from the Cargo target directory.
     /// Does NOT invoke cargo build (would deadlock under cargo test).
-    /// The binary must be built before running tests (cargo build -p essiun-cli).
+    /// The binary must be built before running tests (cargo build -p essiun).
     fn essiun_bin() -> Option<PathBuf> {
         // Try CARGO_TARGET_DIR, then default workspace target/debug/
         let target_dir = std::env::var("CARGO_TARGET_DIR")
@@ -506,7 +506,7 @@ mod real_debugger {
             Some(bin)
         } else {
             eprintln!(
-                "essiun CLI binary not found at {:?}. Run: cargo build -p essiun-cli",
+                "essiun CLI binary not found at {:?}. Run: cargo build -p essiun",
                 bin
             );
             None

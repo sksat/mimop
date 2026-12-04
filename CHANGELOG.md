@@ -37,7 +37,7 @@ Initial public release.
   RP2040, Seeeduino XIAO RP2350, and Arduino UNO.
 - **External circuit model** (`essiun-circuit`): GPIO connection graph with
   LED and push-button devices.
-- **CLI** (`essiun-cli`, binary `essiun`): `run` and `check` subcommands, ELF /
+- **`essiun` crate**: library facade re-exporting the SoC, board and circuit crates, plus the CLI (binary `essiun`): `run` and `check` subcommands, ELF /
   raw binary / UF2 / Intel HEX input, instruction traces, a register / memory
   assertion DSL with TOML fixtures, and, for RP2040 boards, a GDB remote
   protocol server, SEGGER RTT and defmt log decoding, and a Black Magic

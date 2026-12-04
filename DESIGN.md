@@ -1558,7 +1558,7 @@ Phase A に相当する初期項目 (TOML fixture フォーマット、仮想時
 - 型エラー (bool と int の比較等) を `AssertError` で返す。起動時 1 回パース、AST を再利用 (毎命令でパースしない)。
 
 **S-3 C. CLI 統合**
-- `essiun-cli` に `--assert '<expr>'` と `--fixture <path>` を追加。
+- `essiun-cli` (現 `essiun`) に `--assert '<expr>'` と `--fixture <path>` を追加。
 - 既存 `--expect-reg r0=42` を **廃止** (互換シムなし)。プロジェクト内 CI スクリプトは文字列置換で移行する。
 - `Rp2040System` / `Rp2350System` / `Atmega328pSystem` それぞれに `AssertContext` impl を追加 (SoC 側で `r0`-`r15` / `sp` / `lr` / `pc` / `halted` / `gpio<N>` 等の変数を解決)。
 

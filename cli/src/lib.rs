@@ -1,0 +1,34 @@
+//! # essiun
+//!
+//! essiun is a deterministic microcontroller emulator for the RP2040, the
+//! RP2350 (Arm cores) and the ATmega328P, built for testing firmware on a
+//! host and in the browser (WebAssembly).
+//!
+//! This crate is the single entry point: it re-exports the SoC, board and
+//! circuit crates so that depending on `essiun` is enough, and it also
+//! ships the `essiun` command-line runner, debugger and test harness
+//! (`cargo install essiun`).
+//!
+//! | Module | Crate | Contents |
+//! |---|---|---|
+//! | [`core`] | `essiun-core` | `BoardSystem`, virtual time, bus traits, assert DSL |
+//! | [`circuit`] | `essiun-circuit` | external circuit model (LEDs, buttons) |
+//! | [`rp2040`] | `essiun-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
+//! | [`rp2350`] | `essiun-rp2350` | RP2350 SoC (Cortex-M33 ×2, FPU/DSP, MPU, PIO, DMA) |
+//! | [`atmega328p`] | `essiun-atmega328p` | ATmega328P SoC (AVR) |
+//! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno` | board profiles |
+
+pub use essiun_atmega328p as atmega328p;
+pub use essiun_circuit as circuit;
+pub use essiun_core as core;
+pub use essiun_rp2040 as rp2040;
+pub use essiun_rp2350 as rp2350;
+
+/// Board profiles: a SoC plus its fixed on-board wiring.
+pub mod boards {
+    pub use essiun_arduino_uno as arduino_uno;
+    pub use essiun_rp_pico as rp_pico;
+    pub use essiun_rp_pico2 as rp_pico2;
+    pub use essiun_xiao_rp2040 as xiao_rp2040;
+    pub use essiun_xiao_rp2350 as xiao_rp2350;
+}

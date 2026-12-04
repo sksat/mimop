@@ -23,7 +23,7 @@ publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存
 2. `essiun-atmega328p`, `essiun-rp-common`
 3. `essiun-arduino-uno`, `essiun-rp2040`, `essiun-rp2350`
 4. `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`
-5. `essiun-cli`
+5. `essiun`
 
 versioned な dev-dependency (`version` を書いた dev-dependency) は package の manifest に残り、crates.io は upload 時にその crate の存在を要求する。そのため `order` は versioned dev-dependency も依存として順序に含め、path だけの dev-dependency (cargo が package 時に削除する) は無視する。
 
@@ -71,7 +71,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
 - [ ] crates.io (GitHub アカウントでログイン) → Account Settings → API Tokens で token を作る。
   - Scopes: `publish-new`、`publish-update`
-  - Crates: `essiun-*`
+  - Crates: `essiun` と `essiun-*` (pattern を 2 つ登録する。`essiun-*` は `essiun` 自体に一致しない)
   - Expiration: 初回 release の数日後
 - [ ] GitHub の environment `crates-io` に secret `CARGO_REGISTRY_TOKEN` として登録する (repository secret ではなく environment secret にする)。
 
@@ -133,7 +133,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
 - [ ] crates.io で 13 crate すべてが新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/essiun-core/X.Y.Z/builds` など)。
-- [ ] 素の環境で `cargo install essiun-cli --locked` が通り、`essiun --version` が `essiun X.Y.Z` を表示する。
+- [ ] 素の環境で `cargo install essiun --locked` が通り、`essiun --version` が `essiun X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `essiun --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
 - [ ] <https://sksat.github.io/essiun/> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge (CI、crates.io、docs.rs) が正しく表示される。

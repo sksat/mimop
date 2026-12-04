@@ -23,11 +23,11 @@ description: |
 ### Phase 1: プロファイル
 
 **重要**: criterion ベンチマークバイナリを直接 perf にかけるとサンプルが `ld-linux` に誤帰属される。
-必ず **essiun-cli** を profiling プロファイルでビルドし、ファームウェア実行をプロファイルすること。
+必ず **essiun** (CLI) を profiling プロファイルでビルドし、ファームウェア実行をプロファイルすること。
 
 1. profiling プロファイルでビルド（`debug = true` + 最適化あり）:
    ```bash
-   cargo build --profile profiling -p essiun-cli
+   cargo build --profile profiling -p essiun
    ```
 
 2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:
@@ -52,7 +52,7 @@ description: |
    LTO + codegen-units=1 により関数は `step_one` にインライン化されるが、
    perf report は DWARF 情報から `(inlined)` としてインライン元を正しく表示する。
    **注意**: `--sort=sym` だけだとインライン関数が見えない。`--sort=dso,sym` を使うこと。
-   **注意**: essiun-cli は `default = ["profile"]` でプロファイルカウンタが有効。
+   **注意**: essiun は `default = ["profile"]` でプロファイルカウンタが有効。
    CLI の perf プロファイルには ~2-3% のカウンタオーバーヘッドが乗る
    （criterion ベンチ・perf_regression テストには乗らない）。
 
@@ -69,7 +69,7 @@ description: |
 
 - **criterion バイナリを直接 perf にかけない**: criterion のフォーク/イテレーション制御が perf のアドレスマッピングを壊し、サンプルが `ld-linux-x86-64.so.2` に誤帰属される
 - **`cargo flamegraph --bench` も同様の問題**: gnuplot サブプロセス等が計測に混入する
-- **正しい方法**: `essiun-cli` の `run` コマンドでファームウェアを実行し、そのプロセスを perf で計測する
+- **正しい方法**: `essiun` の `run` コマンドでファームウェアを実行し、そのプロセスを perf で計測する
 - **サンプル数**: 57 サンプルでもインライン関数レベルの self% は十分信頼できる（±2-3%程度の誤差）
 
 ### Phase 2: 最適化対象の選定

@@ -855,6 +855,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "essiun-arduino-uno",
+ "essiun-atmega328p",
+ "essiun-circuit",
+ "essiun-core",
+ "essiun-rp-pico",
+ "essiun-rp-pico2",
+ "essiun-rp2040",
+ "essiun-rp2350",
+ "essiun-xiao-rp2040",
+ "essiun-xiao-rp2350",
+ "gdbstub",
+ "object 0.38.1",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "essiun-arduino-uno"
 version = "0.1.0"
 dependencies = [
@@ -881,27 +903,6 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "essiun-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "essiun-arduino-uno",
- "essiun-atmega328p",
- "essiun-circuit",
- "essiun-core",
- "essiun-rp-pico",
- "essiun-rp-pico2",
- "essiun-rp2040",
- "essiun-xiao-rp2040",
- "essiun-xiao-rp2350",
- "gdbstub",
- "object 0.38.1",
- "serde",
- "serde_json",
- "toml 0.8.23",
 ]
 
 [[package]]

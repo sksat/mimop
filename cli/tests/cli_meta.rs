@@ -1,6 +1,6 @@
 //! Top-level `essiun --help` / `--version` output. The release workflow
 //! smoke-tests every prebuilt binary with `essiun --version`, and the help
-//! text is the first thing a `cargo install essiun-cli` user sees.
+//! text is the first thing a `cargo install essiun` user sees.
 
 use std::process::Command;
 

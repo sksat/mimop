@@ -1,5 +1,5 @@
 [package]
-name = "essiun-cli"
+name = "essiun"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,9 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-# Binary-only crate: docs.rs has nothing to document, so point at the CLI
-# section of the README instead.
-documentation = "https://github.com/sksat/essiun#cli-usage"
-description = "Command-line runner, debugger, and test harness for the essiun microcontroller emulator"
-keywords = ["emulator", "microcontroller", "rp2040", "avr", "cli"]
+documentation = "https://docs.rs/essiun"
+description = "essiun microcontroller emulator (RP2040, RP2350, ATmega328P): library facade over the SoC and board crates, and the `essiun` command-line runner, debugger and test harness"
+keywords = ["emulator", "microcontroller", "rp2040", "rp2350", "avr"]
 categories = ["command-line-utilities", "emulators", "development-tools"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
 # repository: they build firmware from sibling crates' directories and
@@ -20,9 +18,16 @@ categories = ["command-line-utilities", "emulators", "development-tools"]
 # `scripts/release.py check-package` enforces this allow-list in CI.
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
+[lib]
+name = "essiun"
+path = "src/lib.rs"
+
 [[bin]]
 name = "essiun"
 path = "src/main.rs"
+# The library and the binary share the name; document only the library
+# (avoids the rustdoc output collision).
+doc = false
 
 [features]
 # `profile` is opt-in: the hotpath counters cost ~4-5% of runtime and
@@ -40,6 +45,7 @@ profile = [
 [dependencies]
 essiun-core = { path = "../core", version = "0.1.0" }
 essiun-rp2040 = { path = "../soc/rp2040", version = "0.1.0" }
+essiun-rp2350 = { path = "../soc/rp2350", version = "0.1.0" }
 essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
 essiun-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
 essiun-xiao-rp2040 = { path = "../board/xiao-rp2040", version = "0.1.0" }

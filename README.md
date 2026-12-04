@@ -1,7 +1,7 @@
 # essiun
 
 [![CI](https://github.com/sksat/essiun/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/essiun/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/essiun-cli.svg)](https://crates.io/crates/essiun-cli)
+[![crates.io](https://img.shields.io/crates/v/essiun.svg)](https://crates.io/crates/essiun)
 [![docs.rs](https://img.shields.io/docsrs/essiun-core)](https://docs.rs/essiun-core)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/essiun/blob/main/LICENSE)
 
@@ -111,7 +111,7 @@ checksums in `SHA256SUMS`.
 ### From crates.io
 
 ```sh
-cargo install essiun-cli --locked
+cargo install essiun --locked
 ```
 
 This installs the `essiun` binary. The minimum supported Rust version is 1.90.
@@ -197,7 +197,7 @@ for local development.
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
-| [`essiun-cli`](https://crates.io/crates/essiun-cli) | Command-line runner, debugger, and test harness (`essiun` binary) |
+| [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |
 | `essiun-wasm` | WebAssembly / browser bindings (not published to crates.io) |
 

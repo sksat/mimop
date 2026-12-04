@@ -136,7 +136,7 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build essiun
         shell: bash
-        run: cargo build --release --locked -p essiun-cli --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p essiun --target "${{ matrix.target }}"
       - name: Smoke test
         shell: bash
         env:
