@@ -57,7 +57,7 @@ SOFTWARE.
 
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
-Upstream: <https://github.com/raspberrypi/pico-sdk> (version 2.3.0).
+`third_party/pico-sdk/` is a git submodule of <https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit `079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause. Its nested submodules are not needed for these UART examples. The separately listed excerpts below predate this test integration.
 
 | File | Contents |
 |---|---|
@@ -100,6 +100,15 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSE
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Raspberry Pi pico-examples (BSD-3-Clause)
+
+`third_party/pico-examples/` is a git submodule of
+<https://github.com/raspberrypi/pico-examples.git> pinned to tag `sdk-2.3.1`
+(commit `0d62f75bafc2c8120d3276c3343d1a9195e909e9`), licensed BSD-3-Clause. The RP2350 SDK tests build
+`hello_world/serial/hello_serial.c`, `blink/blink.c` and
+`timer/hello_timer/hello_timer.c` directly from this submodule. Its license
+is in `third_party/pico-examples/LICENSE.TXT`.
 
 ## Pico pinout artwork (CC0 1.0)
 

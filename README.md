@@ -391,3 +391,5 @@ and the web version bundle third-party Rust crates (and npm packages, for the
 web version); their license texts ship as `THIRD-PARTY-LICENSES.txt` in each
 release archive and at
 <https://sksat.github.io/essiun/THIRD-PARTY-LICENSES.txt>.
+
+RP2350 SDK firmware tests use pinned pico-sdk and pico-examples submodules. Initialise them with `git submodule update --init third_party/pico-sdk third_party/pico-examples` (no recursive update needed).

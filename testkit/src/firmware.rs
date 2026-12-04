@@ -49,6 +49,75 @@ fn m33_firmware_dir(manifest_dir: &str) -> PathBuf {
     candidates[0].clone()
 }
 
+/// ELFs built from the unmodified pico-sdk RP2350 examples.
+pub struct SdkElfs {
+    pub hello_serial: Vec<u8>,
+    pub blink: Vec<u8>,
+    pub hello_timer: Vec<u8>,
+}
+
+/// Build pico-sdk 2.3.1 examples from scratch in a private CMake tree per call.
+/// This costs tens of seconds per test binary; callers can cache the result.
+/// Missing SDK or toolchain returns `None` locally, or panics with
+/// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
+pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let sdk = std::env::var_os("PICO_SDK_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace.join("third_party/pico-sdk"));
+    let examples = workspace.join("third_party/pico-examples");
+    if !sdk.join("pico_sdk_version.cmake").exists()
+        || !examples.join("hello_world/serial/hello_serial.c").exists()
+    {
+        require_toolchain_or_skip(
+            "RP2350 SDK submodules not initialised; run \
+             `git submodule update --init third_party/pico-sdk third_party/pico-examples`",
+        );
+        return None;
+    }
+    let sdk = std::fs::canonicalize(&sdk).unwrap();
+    if !require_tools(&["cmake", "arm-none-eabi-gcc"]) {
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-sdk"),
+        manifest.join("../../soc/rp2350/tests/firmware-sdk"),
+        manifest.join("../soc/rp2350/tests/firmware-sdk"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|path| path.join("CMakeLists.txt").exists())
+        .unwrap_or(&candidates[0]);
+    let out = build_scratch_dir();
+    run_step(
+        Command::new("cmake")
+            .arg("-S")
+            .arg(dir)
+            .arg("-B")
+            .arg(&out)
+            .args([
+                "-DPICO_PLATFORM=rp2350-arm-s",
+                "-DPICO_BOARD=pico2",
+                "-DPICO_NO_PICOTOOL=1",
+                "-DCMAKE_BUILD_TYPE=Release",
+            ])
+            .env("PICO_SDK_PATH", sdk),
+    );
+    let jobs = std::env::var("ESSIUN_FW_JOBS").unwrap_or_else(|_| "3".into());
+    run_step(
+        Command::new("cmake")
+            .arg("--build")
+            .arg(&out)
+            .args(["-j", &jobs]),
+    );
+    Some(SdkElfs {
+        hello_serial: read_elf(&out.join("hello_serial.elf")),
+        blink: read_elf(&out.join("blink.elf")),
+        hello_timer: read_elf(&out.join("hello_timer.elf")),
+    })
+}
+
 fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
 }

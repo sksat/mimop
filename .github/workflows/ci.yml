@@ -100,6 +100,8 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Initialise RP2350 SDK submodules
+        run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - run: cargo test --workspace
         env:
           ESSIUN_REQUIRE_FIRMWARE: "1"
@@ -178,13 +180,16 @@ jobs:
           python-version: "3.12"
       - name: Sync PlatformIO environment
         run: uv sync --project soc/atmega328p/tests/firmware-pio
+      - name: Initialise RP2350 SDK submodules
+        run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-
           cargo test --release --locked
           -p essiun-rp2040 -p essiun-rp2350 -p essiun-atmega328p
           -p essiun-rp-pico -p essiun-rp-pico2 -p essiun-xiao-rp2040 -p essiun-arduino-uno
           --features essiun-rp2040/profile,essiun-rp2350/profile
-          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential
+          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
+        env:
       - name: PIO step vs step_reference unit tests (release)
         # `essiun-core/profile` matches the step above for essiun-core, but a
         # one-package build still unifies dependency features differently,

@@ -1,0 +1,313 @@
+//! Unmodified pico-sdk 2.3.1 examples on the RP2350 SoC.
+
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use essiun_core::time::Tick;
+use essiun_rp2350::leniency::Leniency;
+use essiun_rp2350::system::{CpuCore, Rp2350System};
+use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+
+const HZ: u64 = 150_000_000;
+const TICKS_PER_US: u64 = 150;
+const STARTUP_US: u64 = 282 * 256 / 12;
+static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
+
+fn firmware() -> Option<&'static SdkElfs> {
+    FIRMWARE
+        .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
+        .as_ref()
+}
+
+fn assert_leniencies(sys: &Rp2350System) {
+    assert_eq!(
+        sys.leniencies(),
+        vec![
+            Leniency::RomLookupIgnoresSecurity,
+            Leniency::ResetsAccessUngated,
+            Leniency::PllInstantLock,
+            Leniency::TimerWithoutTick,
+            Leniency::FixedSysClock,
+        ]
+    );
+}
+
+#[test]
+fn uart_host_drain_leniency_covers_both_ports() {
+    for port in 0..2 {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::HostDrainBypassedWire));
+        let uart = if port == 0 {
+            &mut sys.periph.uart0
+        } else {
+            &mut sys.periph.uart1
+        };
+        uart.write(0, b'Q' as u32);
+        assert_eq!(uart.drain_tx(), b"Q");
+        assert!(sys.leniencies().contains(&Leniency::HostDrainBypassedWire));
+    }
+}
+
+fn advance(sys: &mut Rp2350System, tick: u64) {
+    sys.run_until(Tick(tick));
+    assert!(!sys.is_halted(), "halt at {tick}: {:?}", sys.halt_reason());
+    assert_eq!(sys.current_tick().0, tick);
+}
+
+fn frame_ticks(sys: &Rp2350System) -> u64 {
+    let uart = &sys.periph.uart0;
+    let (ibrd, fbrd) = (uart.read(0x24), uart.read(0x28));
+    let peri = sys
+        .periph
+        .sysctrl
+        .clk_peri_hz(sys.current_tick().0)
+        .unwrap();
+    assert_eq!(peri, HZ);
+    assert!(ibrd > 0);
+    (10 * (64 * u64::from(ibrd) + u64::from(fbrd)) * HZ).div_ceil(4 * peri)
+}
+
+fn watch_lines(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64>) {
+    let mut bytes = Vec::new();
+    let mut lines = Vec::new();
+    while sys.current_tick().0 < end {
+        let now = sys.current_tick().0;
+        let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
+        advance(sys, next.max(now + 1).min(end));
+        for byte in sys.periph.uart0.drain_tx() {
+            bytes.push(byte);
+            if byte == b'\n' {
+                lines.push(sys.current_tick().0);
+            }
+        }
+        if bytes.ends_with(b"Done\r\n") {
+            break;
+        }
+    }
+    (bytes, lines)
+}
+
+#[test]
+fn sdk_hello_serial_and_partitioned_replay() {
+    let Some(fw) = firmware() else { return };
+    let start = Instant::now();
+    let end = 2_100_000 * TICKS_PER_US;
+    let mut single = Rp2350System::new();
+    single.load_elf(&fw.hello_serial).unwrap();
+    let (bytes, times) = watch_lines(&mut single, end);
+    assert_leniencies(&single);
+    assert_eq!(bytes, b"Hello, world!\r\n".repeat(3));
+    assert_eq!(times.len(), 3);
+    let frame = frame_ticks(&single);
+    let line_ticks = 15 * frame;
+    for (i, &tick) in times.iter().enumerate() {
+        let expected = (STARTUP_US + i as u64 * 1_000_000) * TICKS_PER_US + line_ticks;
+        assert!(
+            (expected..=expected + 7_500).contains(&tick),
+            "line {i} at {tick}, expected {expected}"
+        );
+    }
+    let mut partitioned = Rp2350System::new();
+    partitioned.load_elf(&fw.hello_serial).unwrap();
+    let mut replay_bytes = Vec::new();
+    let mut replay_times = Vec::new();
+    for &target in &[end / 7, end / 3, end * 2 / 3, end] {
+        let (part, part_times) = watch_lines(&mut partitioned, target);
+        replay_bytes.extend(part);
+        replay_times.extend(part_times);
+    }
+    assert_eq!(replay_bytes, bytes);
+    assert_eq!(replay_times, times);
+    let mut one_shot = Rp2350System::new();
+    one_shot.load_elf(&fw.hello_serial).unwrap();
+    advance(&mut one_shot, end);
+    assert_eq!(one_shot.periph.uart0.drain_tx(), bytes);
+    match (&single.core0, &partitioned.core0) {
+        (CpuCore::Arm(a), CpuCore::Arm(b)) => assert_eq!(a.reg, b.reg),
+        _ => panic!("expected Arm cores"),
+    }
+    assert_eq!(single.resolved_gpio, partitioned.resolved_gpio);
+    match (&single.core0, &one_shot.core0) {
+        (CpuCore::Arm(a), CpuCore::Arm(b)) => assert_eq!(a.reg, b.reg),
+        _ => panic!("expected Arm cores"),
+    }
+    assert_eq!(single.resolved_gpio, one_shot.resolved_gpio);
+    eprintln!(
+        "sdk_hello_serial_and_partitioned_replay: {:.3}s; UART={:?}; line ticks={times:?}; frame={frame}",
+        start.elapsed().as_secs_f64(),
+        String::from_utf8_lossy(&bytes)
+    );
+}
+
+#[test]
+fn sdk_blink() {
+    let Some(fw) = firmware() else { return };
+    let start = Instant::now();
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&fw.blink).unwrap();
+    for i in 0..6 {
+        advance(
+            &mut sys,
+            (STARTUP_US + 125_000 + i * 250_000) * TICKS_PER_US,
+        );
+        assert_eq!(
+            sys.resolved_gpio.is_output_high(25),
+            i % 2 == 0,
+            "half period {i}"
+        );
+    }
+    assert_leniencies(&sys);
+    eprintln!(
+        "sdk_blink: {:.3}s; UART={:?}",
+        start.elapsed().as_secs_f64(),
+        sys.periph.uart0.drain_tx()
+    );
+}
+
+#[test]
+fn sdk_hello_timer() {
+    let Some(fw) = firmware() else { return };
+    let start = Instant::now();
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&fw.hello_timer).unwrap();
+    // The SDK arms hardware alarm 3 for the two-second callback. The example
+    // busy-spins until then, which takes over 40 seconds in a debug emulator.
+    let (bytes, times) = watch_lines(&mut sys, 400_000 * TICKS_PER_US);
+    assert_leniencies(&sys);
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text, "Hello Timer!\r\n");
+    assert_eq!(times.len(), 1);
+    let expected = STARTUP_US * TICKS_PER_US + 14 * frame_ticks(&sys);
+    assert!((expected..=expected + 7_500).contains(&times[0]));
+    let timer = &sys.periph.timer0;
+    assert_eq!(timer.debug_read(sys.current_tick(), 0x28), 400_000);
+    assert_eq!(timer.debug_read(sys.current_tick(), 0x20), 1 << 3);
+    assert_eq!(timer.debug_read(sys.current_tick(), 0x3c), 0);
+    assert_eq!(
+        timer.debug_read(sys.current_tick(), 0x40) & (1 << 3),
+        1 << 3
+    );
+    let alarm_us = u64::from(timer.debug_read(sys.current_tick(), 0x1c));
+    assert!(
+        alarm_us.abs_diff(STARTUP_US + 2_000_000) < 150,
+        "alarm at {alarm_us} us"
+    );
+    eprintln!(
+        "sdk_hello_timer: {:.3}s; UART={text:?}; line ticks={times:?}",
+        start.elapsed().as_secs_f64()
+    );
+}
+
+fn watch_lines_until_halt(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64>) {
+    let mut bytes = Vec::new();
+    let mut lines = Vec::new();
+    while sys.current_tick().0 < end && !sys.is_halted() {
+        let now = sys.current_tick().0;
+        let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
+        sys.run_until(Tick(next.max(now + 1).min(end)));
+        for byte in sys.periph.uart0.drain_tx() {
+            bytes.push(byte);
+            if byte == b'\n' {
+                lines.push(sys.current_tick().0);
+            }
+        }
+    }
+    assert!(sys.is_halted(), "no halt before {end}");
+    // Once execution stops at _exit, the wire cannot advance. Use the same
+    // PL011 inactive-transmitter host drain used by RP2040 for pending bytes.
+    sys.periph.uart0.write(0x30, 0);
+    for byte in sys.periph.uart0.drain_tx() {
+        bytes.push(byte);
+        if byte == b'\n' {
+            lines.push(sys.current_tick().0);
+        }
+    }
+    (bytes, lines)
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "the example busy-spins 2 s of virtual time; run in release (CI release-equivalence job)"
+)]
+fn sdk_hello_timer_full() {
+    use object::{Object, ObjectSymbol};
+
+    let Some(fw) = firmware() else { return };
+    let start = Instant::now();
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&fw.hello_timer).unwrap();
+    let (bytes, times) = watch_lines_until_halt(&mut sys, 12_100_000 * TICKS_PER_US);
+    let text = String::from_utf8(bytes).unwrap();
+    eprintln!("sdk_hello_timer_full output:\n{text}");
+    let lines: Vec<_> = text.split_terminator("\r\n").collect();
+    assert_eq!(lines.len(), 16, "{text:?}");
+    assert_eq!(lines[0], "Hello Timer!");
+    // pico-sdk src/common/pico_time/time.c make_alarm_id packs index 15 << 16 | sequence 1.
+    assert_eq!(lines[1], "Timer 983041 fired!");
+    assert_eq!(lines[7], "cancelled... 1");
+    assert_eq!(lines[14], "cancelled... 1");
+    assert_eq!(lines[15], "Done");
+    let repeat = |line: &str| -> u64 {
+        line.strip_prefix("Repeat at ")
+            .unwrap_or_else(|| panic!("unexpected line {line:?}"))
+            .parse()
+            .unwrap()
+    };
+    let positive: Vec<_> = lines[2..7].iter().map(|line| repeat(line)).collect();
+    let negative: Vec<_> = lines[8..14].iter().map(|line| repeat(line)).collect();
+    assert!(
+        positive[0].abs_diff(2_500_000 + STARTUP_US) < 3_000,
+        "{positive:?}"
+    );
+    assert!(positive[0].abs_diff(times[1] / TICKS_PER_US + 500_000) < 3_000);
+    for pair in positive.windows(2) {
+        let delta = pair[1] - pair[0];
+        // The callback only formats and queues one short UART line; its CPU time is under 1 ms.
+        assert!(
+            (500_001..501_000).contains(&delta),
+            "positive delta {delta}: {positive:?}"
+        );
+    }
+    for pair in negative.windows(2) {
+        assert_eq!(pair[1] - pair[0], 500_000, "{negative:?}");
+    }
+    assert!(
+        negative[0].abs_diff(7_500_000 + STARTUP_US) < 3_000,
+        "{negative:?}"
+    );
+    assert!(times[15] / TICKS_PER_US >= STARTUP_US + 12_000_000);
+    assert!((times[15] / TICKS_PER_US).abs_diff(STARTUP_US + 12_000_000) < 5_000);
+    assert!(
+        sys.halt_reason().unwrap_or("").contains("Breakpoint"),
+        "{:?}",
+        sys.halt_reason()
+    );
+    let file = object::File::parse(&*fw.hello_timer).unwrap();
+    let pc = match &sys.core0 {
+        CpuCore::Arm(core) => core.reg.pc,
+        _ => panic!("expected Arm core"),
+    };
+    let in_exit = file.symbols().any(|symbol| {
+        matches!(symbol.name(), Ok("_exit" | "__breakpoint"))
+            && (symbol.address() as u32 & !1
+                ..(symbol.address() as u32 & !1) + symbol.size().max(2) as u32)
+                .contains(&pc)
+    });
+    assert!(in_exit, "PC {pc:#x} is outside _exit/__breakpoint");
+    assert_eq!(
+        sys.leniencies(),
+        vec![
+            Leniency::RomLookupIgnoresSecurity,
+            Leniency::HostDrainBypassedWire,
+            Leniency::ResetsAccessUngated,
+            Leniency::PllInstantLock,
+            Leniency::TimerWithoutTick,
+            Leniency::FixedSysClock,
+        ]
+    );
+    eprintln!(
+        "sdk_hello_timer_full: {:.3}s; UART={text:?}; line ticks={times:?}; PC={pc:#x}",
+        start.elapsed().as_secs_f64()
+    );
+}
