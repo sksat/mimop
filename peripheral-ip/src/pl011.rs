@@ -65,6 +65,8 @@ pub struct Uart {
     tx_output: Vec<u8>,
     tx_frame_phase_acc: u64,
     tx_wire_enabled: bool,
+    tx_capacity_cached: usize,
+    next_wire_due: u64,
     rt_due: Option<u64>,
     ifls: u32,
     dmacr: u32,
@@ -129,6 +131,8 @@ impl Default for Uart {
             tx_output: Vec::new(),
             tx_frame_phase_acc: 0,
             tx_wire_enabled: true,
+            tx_capacity_cached: TX_FIFO_SIZE,
+            next_wire_due: u64::MAX,
             rt_due: None,
             ifls: 0x12,
             dmacr: 0,
@@ -194,6 +198,7 @@ impl Uart {
 
     pub fn with_tx_wire_enabled(mut self) -> Self {
         self.tx_wire_enabled = true;
+        self.refresh_wire_state();
         self
     }
 
@@ -224,7 +229,7 @@ impl Uart {
 
     /// Check if TX FIFO has space available (for DMA DREQ).
     pub fn tx_space_available(&self) -> bool {
-        self.tx_fifo.len() < self.tx_capacity()
+        self.tx_fifo.len() < self.tx_capacity_cached
     }
 
     pub fn tx_dma_enabled(&self) -> bool {
@@ -247,6 +252,36 @@ impl Uart {
         } else {
             1
         }
+    }
+
+    fn computed_wire_due(&self) -> u64 {
+        let rx = self.rx_pending.front().map_or(u64::MAX, |p| p.due);
+        let tx = if !self.tx_wire_enabled {
+            u64::MAX
+        } else if let Some((_, due)) = self.tx_shift {
+            due
+        } else if self.is_enabled()
+            && self.is_tx_enabled()
+            && !self.tx_fifo.is_empty()
+            && (self.ibrd != 0 || self.fbrd != 0)
+        {
+            // An idle transmitter with queued data starts at the next service tick.
+            0
+        } else {
+            u64::MAX
+        };
+        rx.min(tx).min(self.rt_due.unwrap_or(u64::MAX))
+    }
+
+    fn refresh_wire_state(&mut self) {
+        self.tx_capacity_cached = self.tx_capacity();
+        self.next_wire_due = self.computed_wire_due();
+    }
+
+    /// Earliest RX, TX, or receive-timeout transition, or `u64::MAX` when idle.
+    pub fn next_wire_due(&self) -> u64 {
+        debug_assert_eq!(self.next_wire_due, self.computed_wire_due());
+        self.next_wire_due
     }
 
     fn threshold(&self, select: u32) -> usize {
@@ -341,6 +376,7 @@ impl Uart {
             self.rt_due = None;
             self.ris &= !INT_RT;
         }
+        self.refresh_wire_state();
         byte | errors
     }
 
@@ -374,7 +410,7 @@ impl Uart {
     /// Write a UART register.
     /// Returns `Some(byte)` if a byte was written to UARTDR (for trace recording).
     pub fn write(&mut self, offset: u32, value: u32) -> Option<u8> {
-        match offset {
+        let result = match offset {
             0x000 => {
                 let byte = value as u8;
                 if self.tx_fifo.len() < self.tx_capacity() {
@@ -449,7 +485,9 @@ impl Uart {
                 None
             }
             _ => None,
-        }
+        };
+        self.refresh_wire_state();
+        result
     }
 
     /// Consume completed output only while the timed transmitter can run.
@@ -468,6 +506,7 @@ impl Uart {
             bytes.push(byte);
         }
         bytes.extend(self.tx_fifo.drain(..));
+        self.refresh_wire_state();
         bytes
     }
 
@@ -484,6 +523,7 @@ impl Uart {
         self.rt_due = None;
         self.ris &= !INT_RT;
         self.commit_rx_byte(byte);
+        self.refresh_wire_state();
     }
 
     /// Move one byte into the RX FIFO, applying overrun semantics.
@@ -645,6 +685,7 @@ impl Uart {
             self.tx_frame_phase_acc = scaled % denom;
             self.tx_shift = Some((byte, now.saturating_add((scaled / denom).max(1))));
         }
+        self.refresh_wire_state();
     }
 
     pub fn next_rt_due(&self, now: u64) -> Option<u64> {
@@ -658,6 +699,7 @@ impl Uart {
                 self.ris |= INT_RT;
             }
         }
+        self.refresh_wire_state();
     }
 
     /// One RX frame's wire time in system ticks, rounded down, ignoring the
@@ -711,6 +753,7 @@ impl Uart {
         let base = self.rx_pending.back().map_or(now, |p| p.due.max(now));
         let due = base.saturating_add(frame_ticks);
         self.rx_pending.push_back(PendingRx { byte, due });
+        self.refresh_wire_state();
         RxEnqueue::Accepted { due }
     }
 
@@ -759,6 +802,7 @@ impl Uart {
                 committed += 1;
             }
         }
+        self.refresh_wire_state();
         committed
     }
 
@@ -766,6 +810,7 @@ impl Uart {
     pub fn flush_rx_pending(&mut self) {
         self.rx_pending.clear();
         self.rx_frame_phase_acc = 0;
+        self.refresh_wire_state();
     }
 }
 
@@ -798,6 +843,29 @@ impl DreqSource for Uart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_wire_deadline_tracks_rx_tx_and_timeout() {
+        let mut uart = uart_115200();
+        assert_eq!(uart.next_wire_due(), u64::MAX);
+        uart.write(0x030, 0x301);
+        uart.write(0, b'T'.into());
+        assert_eq!(uart.next_wire_due(), 0);
+        uart.commit_due_tx(0);
+        assert_eq!(uart.next_wire_due(), FRAME_TICKS_115200);
+
+        let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(b'R', 0) else {
+            panic!()
+        };
+        assert_eq!(uart.next_wire_due(), due.min(FRAME_TICKS_115200));
+        uart.commit_due_rx(due);
+        let timeout = uart.next_rt_due(due).unwrap();
+        assert_eq!(uart.next_wire_due(), timeout.min(FRAME_TICKS_115200));
+        uart.commit_due_tx(FRAME_TICKS_115200);
+        assert_eq!(uart.next_wire_due(), timeout);
+        uart.read_dr();
+        assert_eq!(uart.next_wire_due(), u64::MAX);
+    }
 
     #[test]
     fn tx_wire_and_transition_irq() {

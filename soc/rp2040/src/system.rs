@@ -2183,8 +2183,12 @@ impl Rp2040System {
 
         // Wire transitions precede IRQ settle, so RX, TX, and RT changes
         // become visible to the NVIC on the same virtual tick.
-        crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
-        crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
+        if self.periph.uart0.next_wire_due() <= current_tick.0 {
+            crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
+        }
+        if self.periph.uart1.next_wire_due() <= current_tick.0 {
+            crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
+        }
 
         // ADC: due when a conversion completes at or before current_tick.
         if let Some(due) = self.periph.adc.next_due()
@@ -3153,13 +3157,10 @@ impl Rp2040System {
                 end = end.min(due.0);
             }
         }
+        end = end
+            .min(self.periph.uart0.next_wire_due())
+            .min(self.periph.uart1.next_wire_due());
         for due in [
-            self.periph.uart0.next_rx_due(now),
-            self.periph.uart1.next_rx_due(now),
-            self.periph.uart0.next_tx_due(now),
-            self.periph.uart1.next_tx_due(now),
-            self.periph.uart0.next_rt_due(now),
-            self.periph.uart1.next_rt_due(now),
             self.periph.adc.next_due().map(|t| t.0),
             self.periph.rtc.next_due().map(|t| t.0),
         ]
