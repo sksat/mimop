@@ -121,6 +121,7 @@ export type WorkerEvent =
     }
   | { type: "scenario_types"; epoch: number; dts: string }
   | { type: "scenario_error"; epoch: number; message: string }
+  | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number }
   /**
    * Successful load. `rtt` is true when the ELF contains an RTT control

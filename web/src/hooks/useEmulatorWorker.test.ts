@@ -74,6 +74,26 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loadError).toMatch(/bad ELF/);
   });
 
+  it("restarts the worker on scenario_fatal and reloads the last good firmware", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    const firmware = new Uint8Array([1]);
+    act(() => result.current.loadElf(firmware, "good.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    const oldWorker = mockWorker;
+    simulateEvent({ type: "scenario_fatal", message: "RangeError: Maximum call stack size exceeded" });
+    expect(oldWorker.terminate).toHaveBeenCalled();
+    expect(mockWorker).not.toBe(oldWorker);
+    expect(result.current.scenario).toMatchObject({ status: "error", error: "Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset." });
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: firmware });
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.scenario.error).toBe("Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset.");
+  });
+
   it("clears a finished scenario's result when firmware is loaded again", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "a.elf"));

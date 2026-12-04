@@ -207,6 +207,25 @@ export function useEmulatorWorker(board: Board) {
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
+  const forceStopScenario = useCallback((fatalEvent?: Extract<WorkerEvent, { type: "scenario_fatal" }>) => {
+    clearScenarioStopTimer();
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    recoveringRef.current = true;
+    dispatchScenario(fatalEvent
+      ? { type: "message", event: fatalEvent, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current }
+      : { type: "force_stop" });
+    setLoaded(false);
+    setLoading(true);
+    setRunning(false);
+    setTick(0);
+    uartEpochRef.current = 0;
+    setUartEpoch(0);
+    resetAllUartOutput();
+    setRttOutput("");
+    setWorkerGeneration((n) => n + 1);
+  }, [resetAllUartOutput]);
+
   useEffect(() => {
     clearScenarioStopTimer();
     lastGoodLoadRef.current = null;
@@ -323,6 +342,9 @@ export function useEmulatorWorker(board: Board) {
             setRttOutput("");
           }
           break;
+        case "scenario_fatal":
+          forceStopScenario(event);
+          break;
         case "warning":
           if (
             typeof event.epoch !== "number" ||
@@ -402,7 +424,7 @@ export function useEmulatorWorker(board: Board) {
       workerRef.current = null;
       worker.terminate();
     };
-  }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetAllUartOutput]);
+  }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetAllUartOutput, forceStopScenario]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;
@@ -594,23 +616,6 @@ export function useEmulatorWorker(board: Board) {
     },
     [],
   );
-
-  const forceStopScenario = useCallback(() => {
-    clearScenarioStopTimer();
-    workerRef.current?.terminate();
-    workerRef.current = null;
-    recoveringRef.current = true;
-    dispatchScenario({ type: "force_stop" });
-    setLoaded(false);
-    setLoading(true);
-    setRunning(false);
-    setTick(0);
-    uartEpochRef.current = 0;
-    setUartEpoch(0);
-    resetAllUartOutput();
-    setRttOutput("");
-    setWorkerGeneration((n) => n + 1);
-  }, [resetAllUartOutput]);
 
   const runScenario = useCallback(
     (source: string, options: { seed: string; limitTicks?: number }) => {

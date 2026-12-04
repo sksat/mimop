@@ -19,6 +19,12 @@ describe("scenario client", () => {
     expect(reduce(initial, { type: "force_stop" })).toMatchObject({ status: "error", error: "Scenario did not stop; emulator state was reset." });
     expect(reduce(reduce(initial, { type: "run" }), { type: "stop_loading" }).status).toBe("stopped");
   });
+  it("keeps the worker's fatal error through a recovery load", () => {
+    const running = reduce(reduce(initial, { type: "run" }), { type: "message", event: { type: "scenario_started", epoch: 2 }, epoch: 2, compileRequestId: 0 });
+    const failed = reduce(running, { type: "message", event: { type: "scenario_fatal", message: "Error: recursive use of an object" }, epoch: 2, compileRequestId: 0 });
+    expect(failed).toMatchObject({ status: "error", error: "Scenario aborted: Error: recursive use of an object; emulator state was reset." });
+    expect(reduce(failed, { type: "load" }).status).toBe("idle");
+  });
   it("clears compile-error status when a later compile has no diagnostics", () => {
     const failed = reduce(initial, { type: "message", event: { type: "scenario_compile_error", epoch: 0, diagnostics: ["bad"] }, epoch: 0, compileRequestId: 2 });
     const fixed = reduce(failed, { type: "message", event: { type: "scenario_compiled", epoch: 0, requestId: 2, diagnostics: [] }, epoch: 0, compileRequestId: 2 });

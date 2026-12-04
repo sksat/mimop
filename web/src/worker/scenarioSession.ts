@@ -45,7 +45,7 @@ export interface ScenarioSessionContext {
 export function createScenarioSession(ctx: ScenarioSessionContext) {
   let scenarioBridge: ScenarioBridgeLike | null = null;
   let scenarioModulePromise: Promise<ScenarioModule> | null = null;
-  let loadedModule: ScenarioModule | null = null;
+  let fatal = false;
   let scenarioRunning = false;
   let scenarioLoadingGeneration: number | null = null;
   let scenarioGeneration = 0;
@@ -58,38 +58,21 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       return Promise.reject(new Error("scenario module unavailable"));
     }
     if (!scenarioModulePromise) {
-      scenarioModulePromise = ctx.loadScenarioModule().then((module) => {
-        loadedModule = module;
-        return module;
-      }).catch((error) => {
+      scenarioModulePromise = ctx.loadScenarioModule().catch((error) => {
         scenarioModulePromise = null;
         throw error;
       });
     }
     return scenarioModulePromise;
   }
-  function recoverBridge(error: unknown) {
+  function abortScenario(error: unknown) {
+    if (fatal) return;
+    fatal = true;
+    ++scenarioGeneration;
+    scenarioLoadingGeneration = null;
     scenarioRunning = false;
     ctx.stopScheduling();
-    if (!loadedModule || !ctx.lastGoodElf) {
-      scenarioError(String(error));
-      return;
-    }
-    try {
-      const fresh = loadedModule.create(ctx.board);
-      fresh.load_elf(ctx.lastGoodElf);
-      ctx.emu = fresh;
-      scenarioBridge = fresh;
-      ctx.uartEpoch += 1;
-      ctx.clearPendingUartRx();
-      ctx.discardAllUartTx();
-      scenarioError(String(error));
-      ctx.postPausedState();
-    } catch (recoveryError) {
-      ctx.emu = null;
-      scenarioBridge = null;
-      scenarioError(String(recoveryError));
-    }
+    ctx.post({ type: "scenario_fatal", message: String(error) });
   }
   function finishScenario(result: Record<string, unknown>) {
     scenarioRunning = false;
@@ -164,12 +147,12 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ctx.timerId = setTimeout(scenarioIteration, next.sleepMs);
       }
     } catch (error) {
-      recoverBridge(error);
+      abortScenario(error);
     }
   }
 
   async function startScenario(source: string, seed: string, limitTicks?: number) {
-    if (scenarioRunning || scenarioLoadingGeneration !== null) {
+    if (fatal || scenarioRunning || scenarioLoadingGeneration !== null) {
       return;
     }
     if (!ctx.lastGoodElf || !ctx.emu) {
@@ -200,7 +183,13 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       let candidate = scenarioBridge;
       if (!candidate) {
         candidate = module.create(ctx.board);
-        candidate.load_elf(ctx.lastGoodElf);
+        try {
+          candidate.load_elf(ctx.lastGoodElf);
+        } catch (error) {
+          try { candidate.free(); } catch { /* The module may be poisoned. */ }
+          abortScenario(error);
+          return;
+        }
       }
       ctx.stopScheduling();
       ctx.clearPendingUartRx();
@@ -246,7 +235,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     } catch (error) {
       if (generation === scenarioGeneration) {
         if (scenarioBridge && ctx.emu === scenarioBridge) {
-          recoverBridge(error);
+          abortScenario(error);
         } else {
           scenarioError(String(error));
         }
@@ -262,6 +251,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
   }
 
   function gate(cmd: WorkerCommand): boolean {
+    if (fatal) return true;
     if (scenarioRunning && [
       "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "scenario_run",
     ].includes(cmd.type)) {
@@ -273,6 +263,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
   }
 
   function handle(cmd: ScenarioCommand): void {
+    if (fatal) return;
     switch (cmd.type) {
       case "scenario_run": {
         void startScenario(cmd.source, cmd.seed, cmd.limitTicks);
@@ -295,7 +286,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
             });
             ctx.postPausedState();
           } catch (error) {
-            recoverBridge(error);
+            abortScenario(error);
           }
         }
         break;

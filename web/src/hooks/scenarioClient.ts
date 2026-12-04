@@ -38,6 +38,7 @@ export function scenarioClientReducer(state: ScenarioClientState, action: Scenar
         case "scenario_compiled": return event.requestId === action.compileRequestId ? { ...state, diagnostics: event.diagnostics, status: state.status === "compile-error" && event.diagnostics.length === 0 ? "idle" : state.status } : state;
         case "scenario_types": return { ...state, types: event.dts };
         case "scenario_error": return event.epoch >= action.epoch ? { ...state, error: event.message, status: "error" } : state;
+        case "scenario_fatal": return { ...state, error: `Scenario aborted: ${event.message}; emulator state was reset.`, status: "error" };
         default: return state;
       }
     }

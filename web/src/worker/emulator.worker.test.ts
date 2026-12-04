@@ -137,7 +137,7 @@ describe("scenario worker", () => {
     expect(events.some((e) => e.type === "scenario_done")).toBe(false);
   });
 
-  it("releases the bridge's run when a slice throws", async () => {
+  it("stops using the emulator when a scenario slice throws", async () => {
     const events: WorkerEvent[] = [];
     const ordinary = createMockBridge();
     const scenario = {
@@ -154,10 +154,11 @@ describe("scenario worker", () => {
     handle({ type: "init", board: "pico" });
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "scenario_run", source: "", seed: "0" });
-    await vi.waitFor(() => expect(events.some((e) => e.type === "scenario_error")).toBe(true));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "scenario_fatal", message: "Error: trap" }));
     expect(scenario.scenario_stop).not.toHaveBeenCalled();
+    const eventCount = events.length;
     handle({ type: "step" });
-    expect(events.some((e) => e.type === "warning")).toBe(false);
+    expect(events).toHaveLength(eventCount);
   });
 
   it("accepts a new start after cancelling a pending module load", async () => {
