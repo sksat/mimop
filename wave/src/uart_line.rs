@@ -105,14 +105,11 @@ impl UartLineDecoder {
             return Vec::new();
         }
         let level_at = |t: u64| {
-            let mut level = idle_level_at_start;
-            for &(at, v) in edges {
-                if at > t {
-                    break;
-                }
-                level = v;
-            }
-            level
+            let count = edges.partition_point(|&(at, _)| at <= t);
+            edges
+                .get(count.wrapping_sub(1))
+                .filter(|_| count > 0)
+                .map_or(idle_level_at_start, |&(_, level)| level)
         };
         let mut out = Vec::new();
         let mut next = 0;
@@ -208,5 +205,27 @@ mod frame_tests {
         assert_eq!(frame.boundary(1).unwrap(), 22);
         assert_eq!(frame.boundary(2).unwrap(), 35);
         assert_eq!(frame.end_tick().unwrap(), 135);
+    }
+}
+#[cfg(test)]
+mod scaling_tests {
+    use super::*;
+    #[test]
+    fn decodes_large_uart_capture() {
+        let cfg = UartLineConfig {
+            bit_ticks_num: 10,
+            bit_ticks_den: 1,
+            data_bits: 8,
+            parity: UartParity::None,
+            stop_bits: 1,
+        };
+        let mut synth = UartLineSynth::default();
+        let mut edges = Vec::new();
+        for _ in 0..50_000 {
+            edges.extend(synth.push(0, 0x55, cfg).unwrap());
+        }
+        let decoded = UartLineDecoder::decode(&edges, true, cfg);
+        assert_eq!(decoded.len(), 50_000);
+        assert!(decoded.iter().all(|d| d.byte == 0x55 && !d.framing_error));
     }
 }

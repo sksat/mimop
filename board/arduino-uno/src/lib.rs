@@ -418,7 +418,7 @@ mod board_io_contract_tests {
     fn aliases_and_uart_capabilities_match_board() {
         let board = ArduinoUnoSystem::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
-        assert_eq!(board.pin_label(2), "gpio2");
+        assert_eq!(board.pin_label(2), "D10");
         assert_eq!(board.input_capabilities().paced_uart_ports, 1);
         assert_eq!(board.uart_tx_line_config(7), None);
     }
@@ -527,6 +527,14 @@ impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
         };
         let bit = digits.parse::<u8>().ok()?;
         (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)
+    }
+    fn pin_label(&self, pin: u8) -> String {
+        match pin {
+            0..=5 => format!("D{}", pin + 8),
+            8..=13 => format!("A{}", pin - 8),
+            15..=22 => format!("D{}", pin - 15),
+            _ => format!("gpio{pin}"),
+        }
     }
 }
 

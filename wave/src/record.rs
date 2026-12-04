@@ -109,6 +109,13 @@ impl Recorder {
                 .push(format!("UART {port} TX configuration unavailable"));
             return Ok(());
         };
+        if frame_ticks(cfg).is_err() {
+            let warning = format!("UART {port} TX framing unsupported; waveform skipped");
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+            return Ok(());
+        }
         let edges = self.tx.entry(port).or_default().push(tick, byte, cfg)?;
         if let Some(i) = self
             .selection
@@ -129,6 +136,13 @@ impl Recorder {
         due_tick: Option<u64>,
         cfg: UartLineConfig,
     ) -> Result<(), String> {
+        if frame_ticks(cfg).is_err() {
+            let warning = format!("UART {port} RX framing unsupported; waveform skipped");
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+            return Ok(());
+        }
         let duration = frame_ticks(cfg)?;
         let start = due_tick
             .and_then(|due| due.checked_sub(duration))
@@ -215,6 +229,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sink, vec![(2, 0, Value::V1), (2, 1, Value::V1)]);
+    }
+}
+#[cfg(test)]
+mod unsupported_framing_tests {
+    use super::*;
+    use essiun_core::board_io::UartParity;
+    #[test]
+    fn nine_bit_uart_does_not_abort_recording() {
+        let cfg = UartLineConfig {
+            bit_ticks_num: 10,
+            bit_ticks_den: 1,
+            data_bits: 9,
+            parity: UartParity::None,
+            stop_bits: 1,
+        };
+        let mut recorder = Recorder::new(vec![SignalKind::UartTx(0), SignalKind::UartRx(0)]);
+        recorder.uart_tx(0, 0, 0x55, Some(cfg)).unwrap();
+        recorder.uart_rx(0, 0x55, 0, None, cfg).unwrap();
+        assert_eq!(recorder.warnings.len(), 2);
+        let mut changes = Vec::new();
+        recorder.finish(100, &mut changes).unwrap();
+        assert!(changes.is_empty());
     }
 }
 #[cfg(test)]

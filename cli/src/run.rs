@@ -16,7 +16,7 @@ use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::system::Rp2040System;
 use essiun_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
-use essiun_wave::replay::InputSchedule;
+use essiun_wave::replay::{InputSchedule, apply};
 use essiun_wave::session::{Session, SessionOptions};
 use essiun_wave::vcd::reader::VcdCapture;
 use essiun_wave::{signal, stimulus};
@@ -552,8 +552,9 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
     let map = stimulus::StimulusMap::parse(&args.stimulus_map)?;
     for path in &args.stimulus {
         source_names.push(path.display().to_string());
-        let data = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let capture = VcdCapture::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
+        let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let capture =
+            VcdCapture::parse_bytes(&data).map_err(|e| format!("{}: {e}", path.display()))?;
         let converted =
             stimulus::convert(&capture, &map.entries, hz, &|name| board.pin_by_name(name))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -567,40 +568,27 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
     }
     let schedule = InputSchedule::new(sources, hz, &|name| board.pin_by_name(name))
         .map_err(|e| e.to_string())?;
-    let caps = board.input_capabilities();
-    for event in schedule.pending() {
-        let unsupported = match &event.action {
-            Action::Gpio {
-                pin: PinRef::Number(pin),
-                ..
-            } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
-            Action::Gpio { .. } => true,
-            Action::Button { name, .. } => !caps.buttons.contains(name),
-            Action::Adc { channel, .. } => {
-                *channel >= 32 || caps.adc_channels & (1u32 << channel) == 0
-            }
-            Action::Uart { port, .. } => *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0,
-            Action::Reset => !caps.reset,
-        };
-        if unsupported {
-            if event.source == 0 && args.gpio_in.is_some() {
-                return Err(format!(
-                    "--gpio-in is not supported on {}",
-                    board.board_name()
-                ));
-            }
-            return Err(format!(
-                "source {} event {} at tick {} ({}): unsupported action {:?} on {}",
-                event.source + 1,
-                event.index + 1,
-                event.tick,
-                source_names[event.source],
-                event.action,
-                board.board_name()
-            ));
+    schedule.validate(
+        &board.input_capabilities(),
+        &source_names,
+        board.board_name(),
+        args.gpio_in.is_some(),
+    )?;
+    Ok(schedule)
+}
+
+fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), String> {
+    let mut schedule = wave_schedule(args, board)?;
+    for event in schedule.pop_due(0) {
+        let outcome = apply(board, &event, 0).map_err(|e| e.to_string())?;
+        if let Some(continuation) = outcome.continuation {
+            schedule.push_continuation(continuation);
         }
     }
-    Ok(schedule)
+    if schedule.remaining() != 0 {
+        return Err("debugger startup inputs must all be due at tick 0".into());
+    }
+    Ok(())
 }
 
 /// Load firmware and execute, returning the result.
@@ -668,6 +656,18 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             .and_then(|g| g.devices.get(btn_idx))
             .map(|d| d.label.clone())
         {
+            if label.is_empty() {
+                eprintln!(
+                    "warning: --press-button {btn_idx} has an empty circuit label; replay may select another device"
+                );
+            } else if circuit_graph
+                .as_ref()
+                .is_some_and(|g| g.devices.iter().filter(|d| d.label == label).count() > 1)
+            {
+                eprintln!(
+                    "warning: --press-button {btn_idx} has duplicate circuit label {label:?}; replay selects the first device"
+                );
+            }
             pressed_labels.push(label);
         }
         if args.verbose {
@@ -700,6 +700,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         if args.bmp.is_some() {
             return Err("--gdb and --bmp cannot be used together".to_string());
         }
+        apply_startup_inputs(args, sys.as_mut())?;
         let loaded_soc = sys.take_rp2040_soc().unwrap();
         return run_gdb_server(loaded_soc, gdb_port);
     }
@@ -717,6 +718,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         if args.rtt {
             return Err("--bmp and --rtt cannot be used together (RTT polling is not supported in BMP server mode)".to_string());
         }
+        apply_startup_inputs(args, sys.as_mut())?;
         let loaded_soc = sys.take_rp2040_soc().unwrap();
         let final_soc = essiun_rp2040::bmp_server::run_bmp_server(loaded_soc, bmp_port)
             .map_err(|e| format!("BMP server error: {}", e))?;
@@ -800,7 +802,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         let ports = (8 - port_mask.leading_zeros()) as u8;
         let selected = signal::select(args.vcd_signals.as_deref(), gpio_count, ports)?;
         let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        session.start_recording(sys.as_mut(), file, selected)?;
+        session.start_recording(sys.as_mut(), std::io::BufWriter::new(file), selected)?;
     }
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
@@ -1295,5 +1297,30 @@ impl RttReader {
             let text = String::from_utf8_lossy(&data);
             eprint!("{}", text);
         }
+    }
+}
+
+#[cfg(test)]
+mod startup_input_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct TestArgs {
+        #[command(flatten)]
+        run: RunArgs,
+    }
+
+    #[test]
+    fn gpio_in_drives_pico_pads_before_debugger_takes_soc() {
+        let args = TestArgs::parse_from(["test", "firmware.bin", "--gpio-in", "0x5"]).run;
+        let mut board = create_board(args.board);
+
+        apply_startup_inputs(&args, board.as_mut()).unwrap();
+
+        let driven = board.external_gpio_drive();
+        assert_eq!(driven.drive & 0b111, 0b111);
+        assert_eq!(driven.level & 0b111, 0b101);
+        assert_eq!(board.gpio_pad_levels().unwrap() & 0b111, 0b101);
     }
 }

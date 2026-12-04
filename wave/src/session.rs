@@ -50,7 +50,6 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    /// Create a session with no scheduled inputs or waveform sink.
     pub fn new(opts: SessionOptions) -> Self {
         Self {
             opts,
@@ -64,7 +63,6 @@ impl<'a> Session<'a> {
             warnings: Vec::new(),
         }
     }
-    /// Install the resolved schedule before execution.
     pub fn set_schedule(&mut self, schedule: InputSchedule) {
         self.schedule = Some(schedule);
     }
@@ -113,9 +111,23 @@ impl<'a> Session<'a> {
             &name,
             board.sys_clk_hz(),
             &selection,
-            &[],
+            &selection
+                .iter()
+                .filter_map(|kind| {
+                    if let SignalKind::Pad(pin) = kind {
+                        let label = board.pin_label(*pin);
+                        (label != kind.canonical()).then_some((*pin, label))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>(),
         )
         .map_err(|e| e.to_string())?;
+        if !crate::vcd::writer::Timescale::for_clock(board.sys_clk_hz())?.exact {
+            self.warnings
+                .push("VCD timestamps quantised to 1 ps for this clock".into());
+        }
         sink.begin(
             &self
                 .recorder
@@ -257,7 +269,6 @@ impl<'a> Session<'a> {
         }
         Ok(())
     }
-    /// Take buffered bytes for a host that streams UART while running.
     pub fn take_uart_tx(&mut self, port: u8) -> Vec<u8> {
         self.uart_tx
             .get_mut(port as usize)
@@ -403,6 +414,42 @@ mod tests {
             halt,
             samples: Cell::new(0),
         }
+    }
+    #[test]
+    fn step_applies_tick_zero_before_first_instruction() {
+        let mut b = board(100);
+        let mut session = Session::new(SessionOptions { step_mode: true });
+        session.set_schedule(schedule());
+        assert_eq!(b.drive.drive, 0);
+        session.step(&mut b).unwrap();
+        assert_eq!(b.drive.drive, 1);
+        assert_eq!(session.applied.entries[0].applied_tick, 0);
+    }
+    #[test]
+    fn same_tick_events_from_distinct_sources_both_apply_in_order() {
+        let events = [Level::High, Level::Low].map(|level| {
+            vec![InputEvent {
+                at: At::Tick(0),
+                action: Action::Gpio {
+                    pin: PinRef::Number(0),
+                    level,
+                },
+            }]
+        });
+        let mut b = board(100);
+        let mut session = Session::new(SessionOptions { step_mode: true });
+        session.set_schedule(InputSchedule::new(events.to_vec(), 1_000_000, &|_| None).unwrap());
+        session.step(&mut b).unwrap();
+        assert_eq!(
+            session
+                .applied
+                .entries
+                .iter()
+                .map(|e| e.source)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(b.drive.level, 0);
     }
     fn schedule() -> InputSchedule {
         InputSchedule::new(

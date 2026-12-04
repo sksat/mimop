@@ -82,13 +82,17 @@ pub fn select(selection: Option<&str>, pins: u8, ports: u8) -> Result<Vec<Signal
             let start: usize = digits
                 .parse()
                 .map_err(|_| format!("invalid range {pattern}"))?;
-            let end: usize = b.parse().map_err(|_| format!("invalid range {pattern}"))?;
+            let end_digits = b.trim_end_matches(|c: char| !c.is_ascii_digit());
+            let suffix = &b[end_digits.len()..];
+            let end: usize = end_digits
+                .parse()
+                .map_err(|_| format!("invalid range {pattern}"))?;
             if end < start || end - start > 255 {
                 return Err(format!("invalid range {pattern}"));
             }
             let prefix = &a[..a.len() - digits.len()];
             (start..=end)
-                .map(|n| format!("{prefix}{n}"))
+                .map(|n| format!("{prefix}{n}{suffix}"))
                 .collect::<Vec<_>>()
         } else {
             vec![pattern.to_string()]
@@ -116,6 +120,10 @@ mod tests {
     use super::*;
     #[test]
     fn selection_order_and_dedup() {
+        assert_eq!(
+            select(Some("gpio0..2.in"), 3, 0).unwrap(),
+            vec![SignalKind::In(0), SignalKind::In(1), SignalKind::In(2)]
+        );
         assert_eq!(
             select(Some("gpio2,gpio0..2,gpio*.oe,uart0.*"), 3, 1).unwrap(),
             vec![

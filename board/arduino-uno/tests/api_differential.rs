@@ -1,4 +1,6 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
+use essiun_core::board::BoardSystem;
+use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,16 +14,27 @@ enum Ext {
 fn ext(b: &mut ArduinoUnoSystem, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Int0(high) => {
-            let port = &mut b.soc_mut().gpio.portd;
-            let pin = port.pin_input();
-            port.set_pin_input(if high {
-                pin | (1 << 2)
-            } else {
-                pin & !(1 << 2)
-            });
+            b.drive_gpio(17, Some(high)).unwrap();
         }
         Ext::Adc(raw) => b.soc_mut().adc.set_channel_raw(0, raw),
     }
+}
+#[test]
+fn int0_extension_drives_pd2_high_and_low() {
+    let mut board = ArduinoUnoSystem::new();
+    board.soc_mut().load_flash(0, &0xCFFFu16.to_le_bytes());
+    board.soc_mut().extint.prime_pins(0, 0, 0);
+    board.soc_mut().extint.io_write(0x69, 0b11);
+    board.soc_mut().extint.io_write(0x3D, 1);
+    let mut breaks = Vec::new();
+    ext(&mut board, &Ext::Int0(true), &mut breaks, false);
+    assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 17), 0);
+    board.step_one();
+    assert!(board.soc().extint.int0_pending());
+    board.soc_mut().extint.io_write(0x3C, 1);
+    ext(&mut board, &Ext::Int0(false), &mut breaks, false);
+    assert_eq!(board.gpio_pad_levels().unwrap() & (1 << 17), 0);
+    board.step_one();
 }
 
 fn ext_strategy() -> impl Strategy<Value = Ext> {

@@ -42,7 +42,7 @@ impl Timescale {
     fn timestamp(self, tick: u64, hz: u64) -> io::Result<u64> {
         let denom = u128::from(hz) * self.fs;
         let n = u128::from(tick) * 1_000_000_000_000_000u128;
-        u64::try_from((n + denom / 2) / denom)
+        u64::try_from(n / denom)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "VCD timestamp overflow"))
     }
 }
@@ -220,6 +220,26 @@ mod tests {
 mod more_tests {
     use super::*;
     use crate::vcd::reader::VcdCapture;
+    #[test]
+    fn timestamps_round_trip_through_stimulus_ticks() {
+        for hz in [
+            150_000_000,
+            16_000_000,
+            125_000_000,
+            123_456_789,
+            48_000_001,
+        ] {
+            let scale = Timescale::for_clock(hz).unwrap();
+            for tick in 0..10_000 {
+                let stamp = scale.timestamp(tick, hz).unwrap();
+                assert_eq!(
+                    crate::time::fs_to_tick_ceil(u128::from(stamp) * scale.fs, hz).unwrap(),
+                    tick,
+                    "hz={hz} tick={tick}"
+                );
+            }
+        }
+    }
     #[test]
     fn exact_and_fallback_timescales() {
         assert_eq!(Timescale::for_clock(16_000_000).unwrap().fs, 100_000);

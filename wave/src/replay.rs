@@ -1,7 +1,7 @@
 use crate::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use crate::time::fs_to_tick_ceil;
 use essiun_core::board::{BoardControl, UartRxAccept};
-use essiun_core::board_io::{BoardInput, BoardSignals, InputError};
+use essiun_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEvent {
     pub tick: u64,
@@ -24,6 +24,46 @@ pub struct InputSchedule {
     next_seq: u64,
 }
 impl InputSchedule {
+    pub fn validate(
+        &self,
+        caps: &InputCapabilities,
+        names: &[String],
+        board: &str,
+        gpio_in: bool,
+    ) -> Result<(), String> {
+        for event in self.pending() {
+            let unsupported = match &event.action {
+                Action::Gpio {
+                    pin: PinRef::Number(pin),
+                    ..
+                } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
+                Action::Gpio { .. } => true,
+                Action::Button { name, .. } => !caps.buttons.contains(name),
+                Action::Adc { channel, .. } => {
+                    *channel >= 32 || caps.adc_channels & (1u32 << channel) == 0
+                }
+                Action::Uart { port, .. } => {
+                    *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
+                }
+                Action::Reset => !caps.reset,
+            };
+            if unsupported {
+                if event.source == 0 && gpio_in {
+                    return Err(format!("--gpio-in is not supported on {board}"));
+                }
+                return Err(format!(
+                    "source {} event {} at tick {} ({}): unsupported action {:?} on {}",
+                    event.source + 1,
+                    event.index + 1,
+                    event.tick,
+                    names[event.source],
+                    event.action,
+                    board
+                ));
+            }
+        }
+        Ok(())
+    }
     pub fn new(
         sources: Vec<Vec<InputEvent>>,
         hz: u64,
@@ -203,7 +243,7 @@ impl AppliedLog {
         self.warnings.extend(out.warnings.iter().cloned());
         let action = match &ev.action {
             Action::Uart { port, baud, .. } => {
-                if out.delivered.is_empty() {
+                if out.delivered.is_empty() && (baud.is_none() || out.continuation.is_some()) {
                     return;
                 }
                 Action::Uart {
@@ -230,7 +270,6 @@ impl AppliedLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::board_io::*;
     struct Fake {
         calls: Vec<String>,
     }
@@ -465,5 +504,47 @@ mod applied_metadata_tests {
         assert_eq!(log.entries[0].applied_tick, 3);
         assert_eq!(log.entries[0].warnings, outcome.warnings);
         assert!(log.to_script().events.is_empty());
+    }
+
+    #[test]
+    fn rejected_uart_records_baud_override_without_bytes() {
+        let ev = ResolvedEvent {
+            tick: 3,
+            seq: 4,
+            source: 1,
+            index: 2,
+            action: Action::Uart {
+                port: 0,
+                bytes: vec![42],
+                baud: Some(9_600),
+            },
+        };
+        let outcome = ApplyOutcome {
+            delivered: vec![],
+            continuation: None,
+            warnings: vec!["tick 3: receiver disabled".into()],
+        };
+        let mut log = AppliedLog::default();
+        log.record(&ev, 3, &outcome);
+        let script = log.to_script();
+        assert_eq!(
+            script.events,
+            vec![InputEvent {
+                at: At::Tick(3),
+                action: Action::Uart {
+                    port: 0,
+                    bytes: vec![],
+                    baud: Some(9_600),
+                },
+            }]
+        );
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+        assert_eq!(
+            InputScript::from_json(&script.to_json().unwrap()).unwrap(),
+            script
+        );
     }
 }

@@ -42,138 +42,165 @@ pub struct VcdCapture {
     pub changes: Vec<VcdChange>,
 }
 impl VcdCapture {
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::parse(&String::from_utf8_lossy(bytes))
+    }
     pub fn parse(s: &str) -> Result<Self, String> {
-        let mut tokens = s.split_whitespace().peekable();
-        let mut vars = Vec::new();
-        let mut changes = Vec::new();
-        let mut scope = Vec::new();
-        let mut scale = None;
-        let mut in_values = false;
-        let mut time = 0u64;
-        let mut off = false;
-        while let Some(tok) = tokens.next() {
-            if tok.starts_with('$') {
-                match tok {
-                    "$timescale" => {
-                        let n = tokens.next().ok_or("missing timescale")?;
-                        let (num, unit) = if n.bytes().all(|b| b.is_ascii_digit()) {
-                            (n, tokens.next().ok_or("missing timescale unit")?)
-                        } else {
-                            let pos = n
-                                .find(|c: char| !c.is_ascii_digit())
-                                .ok_or("invalid timescale")?;
-                            n.split_at(pos)
-                        };
-                        let base = match unit {
-                            "s" => 1_000_000_000_000_000u128,
-                            "ms" => 1_000_000_000_000,
-                            "us" => 1_000_000_000,
-                            "ns" => 1_000_000,
-                            "ps" => 1_000,
-                            "fs" => 1,
-                            _ => return Err("invalid timescale unit".into()),
-                        };
-                        scale = Some(
-                            num.parse::<u128>()
-                                .map_err(|_| "invalid timescale")?
-                                .checked_mul(base)
-                                .ok_or("timescale overflow")?,
-                        );
-                        skip_end(&mut tokens)?
-                    }
-                    "$scope" => {
-                        tokens.next().ok_or("missing scope type")?;
-                        scope.push(tokens.next().ok_or("missing scope name")?.to_string());
-                        skip_end(&mut tokens)?
-                    }
-                    "$upscope" => {
-                        scope.pop().ok_or("unbalanced scope")?;
-                        skip_end(&mut tokens)?
-                    }
-                    "$var" => {
-                        tokens.next().ok_or("missing var type")?;
-                        let width = tokens
-                            .next()
-                            .ok_or("missing width")?
-                            .parse()
-                            .map_err(|_| "invalid width")?;
-                        let id = tokens.next().ok_or("missing id")?.to_string();
-                        let name = tokens.next().ok_or("missing name")?.to_string();
-                        skip_end(&mut tokens)?;
-                        vars.push(VcdVar {
-                            id,
-                            scope: scope.clone(),
-                            name,
-                            width,
-                        })
-                    }
-                    "$enddefinitions" => {
-                        skip_end(&mut tokens)?;
-                        in_values = true
-                    }
-                    "$dumpvars" | "$dumpall" | "$dumpon" => {}
-                    "$dumpoff" => {
-                        off = true;
-                        for i in 0..vars.len() {
-                            changes.push(VcdChange {
-                                time,
-                                var: i,
-                                value: Value::X,
+        let mut positions = Vec::new();
+        let mut offset = 0;
+        for token in s.split_whitespace() {
+            let at = offset + s[offset..].find(token).unwrap();
+            positions.push((1 + s[..at].bytes().filter(|b| *b == b'\n').count(), token));
+            offset = at + token.len();
+        }
+        let current = std::cell::Cell::new(0usize);
+        let mut tokens = positions
+            .iter()
+            .enumerate()
+            .map(|(i, (_, token))| {
+                current.set(i);
+                *token
+            })
+            .peekable();
+        let parsed = (|| {
+            let mut vars = Vec::new();
+            let mut changes = Vec::new();
+            let mut scope = Vec::new();
+            let mut scale = None;
+            let mut in_values = false;
+            let mut time = 0u64;
+            let mut off = false;
+            while let Some(tok) = tokens.next() {
+                if tok.starts_with('$') {
+                    match tok {
+                        "$timescale" => {
+                            let n = tokens.next().ok_or("missing timescale")?;
+                            let (num, unit) = if n.bytes().all(|b| b.is_ascii_digit()) {
+                                (n, tokens.next().ok_or("missing timescale unit")?)
+                            } else {
+                                let pos = n
+                                    .find(|c: char| !c.is_ascii_digit())
+                                    .ok_or("invalid timescale")?;
+                                n.split_at(pos)
+                            };
+                            let base = match unit {
+                                "s" => 1_000_000_000_000_000u128,
+                                "ms" => 1_000_000_000_000,
+                                "us" => 1_000_000_000,
+                                "ns" => 1_000_000,
+                                "ps" => 1_000,
+                                "fs" => 1,
+                                _ => return Err("invalid timescale unit".into()),
+                            };
+                            scale = Some(
+                                num.parse::<u128>()
+                                    .map_err(|_| "invalid timescale")?
+                                    .checked_mul(base)
+                                    .ok_or("timescale overflow")?,
+                            );
+                            skip_end(&mut tokens)?
+                        }
+                        "$scope" => {
+                            tokens.next().ok_or("missing scope type")?;
+                            scope.push(tokens.next().ok_or("missing scope name")?.to_string());
+                            skip_end(&mut tokens)?
+                        }
+                        "$upscope" => {
+                            scope.pop().ok_or("unbalanced scope")?;
+                            skip_end(&mut tokens)?
+                        }
+                        "$var" => {
+                            tokens.next().ok_or("missing var type")?;
+                            let width = tokens
+                                .next()
+                                .ok_or("missing width")?
+                                .parse()
+                                .map_err(|_| "invalid width")?;
+                            let id = tokens.next().ok_or("missing id")?.to_string();
+                            let name = tokens.next().ok_or("missing name")?.to_string();
+                            skip_end(&mut tokens)?;
+                            vars.push(VcdVar {
+                                id,
+                                scope: scope.clone(),
+                                name,
+                                width,
                             })
                         }
+                        "$enddefinitions" => {
+                            skip_end(&mut tokens)?;
+                            in_values = true
+                        }
+                        "$dumpvars" | "$dumpall" | "$dumpon" => {}
+                        "$dumpoff" => {
+                            off = true;
+                            for i in 0..vars.len() {
+                                changes.push(VcdChange {
+                                    time,
+                                    var: i,
+                                    value: Value::X,
+                                })
+                            }
+                        }
+                        "$end" => off = false,
+                        _ => skip_end(&mut tokens)?,
                     }
-                    "$end" => off = false,
-                    _ => skip_end(&mut tokens)?,
+                    continue;
                 }
-                continue;
-            }
-            if !in_values {
-                continue;
-            }
-            if let Some(n) = tok.strip_prefix('#') {
-                let next = n.parse::<u64>().map_err(|_| "invalid timestamp")?;
-                if next < time {
-                    return Err("VCD timestamps decrease".into());
+                if !in_values {
+                    continue;
                 }
-                time = next;
-                continue;
-            }
-            let (value, id) = if let Some(bits) = tok.strip_prefix(['b', 'B']) {
-                let id = tokens.next().ok_or("missing vector id")?;
-                (
-                    if bits.len() == 1 {
-                        parse_value(bits.chars().next().unwrap())?
-                    } else {
-                        Value::X
-                    },
-                    id,
-                )
-            } else if tok.starts_with(['r', 'R']) {
-                (Value::X, tokens.next().ok_or("missing real id")?)
-            } else {
-                let mut chars = tok.chars();
-                let v = parse_value(chars.next().ok_or("empty change")?)?;
-                (v, chars.as_str())
-            };
-            let mut found = false;
-            for (i, var) in vars.iter().enumerate() {
-                if var.id == id {
-                    changes.push(VcdChange {
-                        time,
-                        var: i,
-                        value: if off { Value::X } else { value },
-                    });
-                    found = true
+                if let Some(n) = tok.strip_prefix('#') {
+                    let next = n.parse::<u64>().map_err(|_| "invalid timestamp")?;
+                    if next < time {
+                        return Err("VCD timestamps decrease".into());
+                    }
+                    time = next;
+                    continue;
+                }
+                let (value, id) = if let Some(bits) = tok.strip_prefix(['b', 'B']) {
+                    let id = tokens.next().ok_or("missing vector id")?;
+                    (
+                        if bits.len() == 1 {
+                            parse_value(bits.chars().next().unwrap())?
+                        } else {
+                            Value::X
+                        },
+                        id,
+                    )
+                } else if tok.starts_with(['r', 'R']) {
+                    (Value::X, tokens.next().ok_or("missing real id")?)
+                } else {
+                    let mut chars = tok.chars();
+                    let v = parse_value(chars.next().ok_or("empty change")?)?;
+                    (v, chars.as_str())
+                };
+                let mut found = false;
+                for (i, var) in vars.iter().enumerate() {
+                    if var.id == id {
+                        changes.push(VcdChange {
+                            time,
+                            var: i,
+                            value: if off { Value::X } else { value },
+                        });
+                        found = true
+                    }
+                }
+                if !found {
+                    return Err(format!("unknown VCD id {id}"));
                 }
             }
-            if !found {
-                return Err(format!("unknown VCD id {id}"));
-            }
-        }
-        Ok(Self {
-            timescale_fs: scale.ok_or("missing timescale")?,
-            vars,
-            changes,
+            Ok(Self {
+                timescale_fs: scale.ok_or("missing timescale")?,
+                vars,
+                changes,
+            })
+        })();
+        parsed.map_err(|error: String| {
+            let (line, token) = positions
+                .get(current.get())
+                .copied()
+                .unwrap_or((1, "<eof>"));
+            format!("line {line} token {token:?}: {error}")
         })
     }
 }
@@ -182,14 +209,17 @@ fn skip_end<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Result<(), String
         if t == "$end" {
             return Ok(());
         }
+        if t.starts_with('$') {
+            return Err(format!("missing $end before {t}"));
+        }
     }
     Err("missing $end".into())
 }
 fn parse_value(c: char) -> Result<Value, String> {
     match c {
-        '0' => Ok(Value::V0),
-        '1' => Ok(Value::V1),
-        'x' | 'X' => Ok(Value::X),
+        '0' | 'L' | 'l' => Ok(Value::V0),
+        '1' | 'H' | 'h' => Ok(Value::V1),
+        'x' | 'X' | 'U' | 'u' | 'W' | 'w' | '-' => Ok(Value::X),
         'z' | 'Z' => Ok(Value::Z),
         _ => Err("invalid VCD scalar".into()),
     }
@@ -246,6 +276,41 @@ mod tests {
         assert_eq!(c.timescale_fs, 1_000_000_000);
         assert_eq!(c.vars.len(), 2);
         assert_eq!(c.changes.len(), 3);
+    }
+    #[test]
+    fn malformed_vcd_errors_name_line_and_token() {
+        let header = "$timescale 1 ns $end\n$scope module b $end\n$var wire 1 ! gpio0 $end\n$upscope $end $enddefinitions $end\n#5 0!\n";
+        for (input, needle) in [
+            (format!("{header}#4 1!"), "decrease"),
+            (format!("{header}#6 1?"), "unknown VCD id"),
+            (
+                header.replace("$timescale 1 ns $end", ""),
+                "missing timescale",
+            ),
+            (
+                header.replace("$var wire 1 ! gpio0 $end", "$var wire 1 ! gpio0"),
+                "missing $end",
+            ),
+        ] {
+            let error = VcdCapture::parse(&input).unwrap_err();
+            assert!(
+                error.contains("line ") && error.contains("token ") && error.contains(needle),
+                "{error}"
+            );
+        }
+    }
+    #[test]
+    fn lossy_metadata_and_vhdl_scalars() {
+        let vcd = b"$comment \xff $end $timescale 1 ns $end $scope module b $end $var wire 1 ! gpio0 $end $upscope $end $enddefinitions $end #0 $dumpvars H! $end #1 L! #2 U!";
+        let parsed = VcdCapture::parse_bytes(vcd).unwrap();
+        assert_eq!(
+            parsed
+                .changes
+                .iter()
+                .map(|change| change.value)
+                .collect::<Vec<_>>(),
+            vec![Value::V1, Value::V0, Value::X]
+        );
     }
 }
 #[cfg(test)]

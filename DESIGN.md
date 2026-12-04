@@ -648,6 +648,8 @@ FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフ
 
 ### 10.8 Arduino UNO ボード仕様
 
+入力として解放したピンは PORT pull-up を sample し、`INPUT_PULLUP` は 1 を読む。
+
 - SoC: ATmega328P @ 16MHz
 - Flash: 32KB (うち bootloader 領域 0.5KB、optiboot)
 - SRAM: 2KB
@@ -835,11 +837,11 @@ UART 出力は実行完了後に `drain_tx()` で一括取得する。トレー�
 
 ### 11.6 VCD 出力と stimulus
 
-`run` / `check` の VCD 記録は opt-in で、`step_one` ループの step 境界で sample する。`gpioN` は実効 pad level で `z` にならず、`gpioN.out` / `gpioN.oe` は出力と出力許可、`gpioN.in` は host drive で release 中は `z` になる。`uartK.tx` / `uartK.rx` は byte 列と設定された line config から合成した波形であり、観測した pin edge ではない。1 step 内で往復した変化は見えない。記録しない実行は `run_until` の高速経路を使う。記録中は `step_one` 経路の費用がかかる。§12.4 の RP2040 blink_toggle の計測値は `run_until` 67.46、`step_one` 254.50 Ir/tick である。timescale は tick を正確に表す最も粗い単位を選び、該当しなければ 1ps に丸める。PulseView でも読める flat な信号名を出す。
+`run` / `check` の VCD 記録は opt-in で、`step_one` ループの step 境界で sample する。`gpioN` は実効 pad level で `z` にならず、`gpioN.out` / `gpioN.oe` は出力と出力許可、`gpioN.in` は host drive で release 中は `z` になる。`uartK.tx` / `uartK.rx` は byte 列と設定された line config から合成した波形であり、観測した pin edge ではない。1 step 内で往復した変化は見えない。記録しない実行は `run_until` の高速経路を使う。`--vcd` は `step_one` 経路を強制するため、tick と出力が一致しても `--profile` の batched / fused tick 数は異なる。§12.4 の RP2040 blink_toggle の計測値は `run_until` 67.46、`step_one` 254.50 Ir/tick である。timescale は tick を正確に表す最も粗い単位を選び、該当しなければ 1ps に切り捨てる。RP2350 の 150 MHz では 1 ps への切り捨てと stimulus の切り上げが tick を正確に往復する。Uno 16 MHz は 100 ps、Pico 125 MHz は 1 ns。これらの細かい timescale は PulseView / sigrok の sample rate とメモリ使用量を大きくする。`sigrok-cli -I vcd:downsample=N` または `compress=N`、PulseView の import 時の downsample / compress 設定を使う。PulseView でも読める flat な信号名を出す。
 
 SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経路には GPIO resolve の変種が複数あり、別作業とも衝突するためである。必要なら将来、境界 sample を hook に置き換えられる。
 
-VCD stimulus は board の `pin_by_name` で信号名を自動対応する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。入力の着地規則は §13.5 を参照。
+VCD stimulus は board の `pin_by_name` で信号名を自動対応する。essiun 記録に `gpioN` と `gpioN.in` が共存するときは release (`z`) を保持する host drive 側を優先する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。sigrok には `z` がないため、export された `gpioN.in` の `z` は 0 と読まれる。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。連続する frame は 1 つの paced event に再構成し、PL011 の baud 位相を保持する。元の event 境界や受信器内部の位相が VCD から判別できない場合、離れた frame や queue-full 後の再生は完全一致を保証しない。PL011 の stick parity (`LCR_H.SPS`) は合成しない。同一 tick に複数の pulse が着地すると最後の値だけが残る。入力の着地規則は §13.5 を参照。RP2350 には IO_BANK0 edge IRQ model がないため、host GPIO edge は firmware に割り込みを発生させない。
 
 ## 12. 性能戦略と fidelity モード
 

@@ -685,7 +685,8 @@ mod board_io_contract_tests {
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
         let mut board = XiaoRp2350System::new();
-        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 48) - 1);
+        assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
+        assert_eq!(board.pin_by_name("GP30"), None);
         board.drive_gpio(2, Some(true)).unwrap();
         assert_eq!(
             board.external_gpio_drive(),
@@ -717,7 +718,7 @@ mod board_io_contract_tests {
 impl essiun_core::board_io::BoardInput for XiaoRp2350System {
     fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
         essiun_core::board_io::InputCapabilities {
-            gpio_drive_mask: (1u64 << 48) - 1,
+            gpio_drive_mask: (1u64 << 30) - 1,
             buttons: Vec::new(),
             adc_channels: 0,
             paced_uart_ports: 0b11,
@@ -783,7 +784,7 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2350System {
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
-            return (pin < 48).then_some(pin);
+            return (pin < 30).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
         let index = n

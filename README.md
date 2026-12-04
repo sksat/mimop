@@ -203,6 +203,12 @@ at step boundaries, so transitions within one step are not visible. Recording
 runs through `step_one`; reset input is not supported yet. See [DESIGN.md §11.6](DESIGN.md#116-vcd-出力と-stimulus)
 and [§13.5](DESIGN.md#135-決定性リプレイ).
 
+VCD timescales are 1 ns for Pico (125 MHz), 100 ps for Uno (16 MHz), and
+1 ps for Pico 2 (150 MHz). Pico 2 timestamps are floored to 1 ps and replay
+to the exact tick. PulseView / sigrok may infer very high sample rates; import
+with `sigrok-cli -I vcd:downsample=N` or `-I vcd:compress=N`, or use the
+corresponding PulseView import options.
+
 ## Web version
 
 The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)

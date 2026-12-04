@@ -34,6 +34,9 @@ fn tick(capture: &VcdCapture, time: u64) -> u64 {
     (u128::from(time) * capture.timescale_fs * 125_000_000 / 1_000_000_000_000_000) as u64
 }
 fn build_fixture(name: &str) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
     if Command::new("arm-none-eabi-as")
         .arg("--version")
         .output()
@@ -46,7 +49,10 @@ fn build_fixture(name: &str) -> Option<PathBuf> {
         eprintln!("skipping: ARM toolchain unavailable");
         return None;
     }
-    let dir = scratch(name);
+    let dir = scratch(&format!(
+        "{name}-{}",
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+    ));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("tests/fixtures").join(format!("{name}.s"));
     let obj = dir.join(format!("{name}.o"));
@@ -165,8 +171,20 @@ fn input_observing_firmware_edges_follow_events_and_replay() {
         .iter()
         .find(|c| c.var == gpio && tick(&capture, c.time) >= 200 && c.value == Value::V0)
         .unwrap();
-    assert!((100..=110).contains(&tick(&capture, high.time)), "{high:?}");
-    assert!((200..=210).contains(&tick(&capture, low.time)), "{low:?}");
+    let input = capture
+        .vars
+        .iter()
+        .position(|v| v.canonical_signal() == Some(SignalKind::In(0)))
+        .unwrap();
+    let input_edges = capture
+        .changes
+        .iter()
+        .filter(|c| c.var == input && c.time > 0)
+        .map(|c| tick(&capture, c.time))
+        .collect::<Vec<_>>();
+    assert_eq!(input_edges, vec![100, 200]);
+    assert_eq!(tick(&capture, high.time), 107);
+    assert_eq!(tick(&capture, low.time), 207);
     let mut args = vec!["run", fw.to_str().unwrap()];
     args.extend(base);
     args.extend([
@@ -634,4 +652,326 @@ fn mapped_uart_stimulus_matches_input_script() {
         std::fs::read(direct).unwrap(),
         std::fs::read(mapped).unwrap()
     );
+}
+
+#[test]
+fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
+    for (board, hz) in [("pico", 125_000_000), ("pico2", 150_000_000)] {
+        let dir = scratch(&format!("gpio_vcd_replay_{board}"));
+        let fw = if board == "pico2" {
+            let Some(elf) =
+                essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+            else {
+                eprintln!("skipping: M33 toolchain unavailable");
+                continue;
+            };
+            let path = dir.join("blink.elf");
+            std::fs::write(&path, elf).unwrap();
+            path
+        } else {
+            firmware(&dir, false)
+        };
+        let script = dir.join("events.toml");
+        let first = dir.join("first.vcd");
+        let second = dir.join("second.vcd");
+        std::fs::write(&script, "version = 1\n[[event]]\ntick = 0\ngpio = 0\nlevel = 'high'\n[[event]]\ntick = 100\ngpio = 0\nlevel = 'low'\n[[event]]\ntick = 2002\ngpio = 0\nlevel = 'release'\n").unwrap();
+        let common = [
+            "--board",
+            board,
+            "--timeout",
+            "2100",
+            "--vcd-signals",
+            "gpio0,gpio0.in",
+        ];
+        let mut args = vec!["run", fw.to_str().unwrap()];
+        args.extend(common);
+        args.extend([
+            "--input",
+            script.to_str().unwrap(),
+            "--vcd",
+            first.to_str().unwrap(),
+        ]);
+        if board == "pico" {
+            args.extend(["--load-addr", "0x20000000"]);
+        }
+        let original = run(&args);
+        assert!(
+            original.status.success(),
+            "{}",
+            String::from_utf8_lossy(&original.stderr)
+        );
+        let mut args = vec!["run", fw.to_str().unwrap()];
+        args.extend(common);
+        args.extend([
+            "--stimulus",
+            first.to_str().unwrap(),
+            "--vcd",
+            second.to_str().unwrap(),
+        ]);
+        if board == "pico" {
+            args.extend(["--load-addr", "0x20000000"]);
+        }
+        let replay = run(&args);
+        assert!(
+            replay.status.success(),
+            "{}",
+            String::from_utf8_lossy(&replay.stderr)
+        );
+        assert_eq!(original.stdout, replay.stdout, "{board}");
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            std::fs::read(&second).unwrap(),
+            "{board}"
+        );
+        if hz == 150_000_000 {
+            assert!(String::from_utf8_lossy(&original.stderr).contains("quantised"));
+        }
+    }
+}
+
+#[test]
+fn recorded_multibyte_uart_vcd_replays_exact_edges() {
+    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        eprintln!("skipping: ARM toolchain unavailable");
+        return;
+    };
+    let dir = scratch("uart_multibyte_roundtrip");
+    let fw = dir.join("echo.elf");
+    std::fs::write(&fw, elf).unwrap();
+    let script = dir.join("events.toml");
+    let first = dir.join("first.vcd");
+    let second = dir.join("second.vcd");
+    std::fs::write(&script, "version = 1\n[[event]]\ntick = 1000\nuart = 0\ntext = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'\nbaud = 115200\n").unwrap();
+    let common = ["--timeout", "700000", "--vcd-signals", "uart0.*"];
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(common);
+    args.extend([
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        first.to_str().unwrap(),
+    ]);
+    let original = run(&args);
+    assert!(
+        original.status.success(),
+        "{}",
+        String::from_utf8_lossy(&original.stderr)
+    );
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(common);
+    args.extend([
+        "--stimulus",
+        first.to_str().unwrap(),
+        "--stimulus-map",
+        "uart0_rx=uart0@115200",
+        "--vcd",
+        second.to_str().unwrap(),
+    ]);
+    let replay = run(&args);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(original.stdout, replay.stdout);
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        std::fs::read(&second).unwrap()
+    );
+}
+
+#[test]
+fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
+    let configs = [
+        ("pico", build_fixture("input_observer")),
+        (
+            "pico2",
+            essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio").map(
+                |bytes| {
+                    let path = scratch("fast_pico2").join("fw.elf");
+                    std::fs::write(&path, bytes).unwrap();
+                    path
+                },
+            ),
+        ),
+        (
+            "arduino-uno",
+            essiun_testkit::firmware::build_avr_asm(
+                env!("CARGO_MANIFEST_DIR"),
+                "int0_eeprom_counter",
+            )
+            .map(|bytes| {
+                let path = scratch("fast_uno").join("fw.elf");
+                std::fs::write(&path, bytes).unwrap();
+                path
+            }),
+        ),
+    ];
+    for (board, fw) in configs {
+        let Some(fw) = fw else {
+            eprintln!("skipping {board}: toolchain unavailable");
+            continue;
+        };
+        let dir = scratch(&format!("fast_schedule_{board}"));
+        let script = dir.join("events.toml");
+        let pin = if board == "arduino-uno" { 17 } else { 0 };
+        std::fs::write(&script, format!("version = 1\n[[event]]\ntick = 0\ngpio = {pin}\nlevel = 'high'\n[[event]]\ntick = 100\ngpio = {pin}\nlevel = 'low'\n[[event]]\ntick = 100\ngpio = {pin}\nlevel = 'high'\n[[event]]\ntick = 2002\ngpio = {pin}\nlevel = 'low'\n")).unwrap();
+        let mut logs = Vec::new();
+        let mut outputs = Vec::new();
+        for mode in ["fast", "step", "vcd"] {
+            let log = dir.join(format!("{mode}.toml"));
+            let vcd = dir.join(format!("{mode}.vcd"));
+            let mut args = vec![
+                "run",
+                fw.to_str().unwrap(),
+                "--board",
+                board,
+                "--input",
+                script.to_str().unwrap(),
+                "--record-input",
+                log.to_str().unwrap(),
+            ];
+            if mode == "step" {
+                args.extend(["--steps", "3000"]);
+            } else {
+                args.extend(["--timeout", "2200"]);
+            }
+            if mode == "vcd" {
+                args.extend([
+                    "--vcd",
+                    vcd.to_str().unwrap(),
+                    "--vcd-signals",
+                    if board == "arduino-uno" {
+                        "gpio17.in"
+                    } else {
+                        "gpio0.in"
+                    },
+                ]);
+            }
+            let output = run(&args);
+            assert!(
+                output.status.success(),
+                "{board}/{mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            logs.push(std::fs::read_to_string(log).unwrap());
+            outputs.push(output.stdout);
+        }
+        assert_eq!(logs[0], logs[1], "{board} fast vs step applied ticks");
+        assert_eq!(logs[0], logs[2], "{board} fast vs VCD applied ticks");
+        assert_eq!(outputs[0], outputs[1], "{board} output");
+        assert_eq!(outputs[0], outputs[2], "{board} output");
+    }
+}
+
+#[test]
+fn steps_without_vcd_applies_tick_zero_before_first_step() {
+    let Some(fw) = build_fixture("input_observer") else {
+        return;
+    };
+    let dir = scratch("steps_tick_zero");
+    let script = dir.join("event.toml");
+    let applied = dir.join("applied.toml");
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\ntick = 0\ngpio = 0\nlevel = 'high'\n",
+    )
+    .unwrap();
+    let result = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--steps",
+        "1",
+        "--input",
+        script.to_str().unwrap(),
+        "--record-input",
+        applied.to_str().unwrap(),
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let recorded =
+        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(applied).unwrap())
+            .unwrap();
+    assert_eq!(recorded.events[0].at, essiun_wave::input::At::Tick(0));
+}
+
+#[test]
+fn session_split_limits_match_step_mode_with_real_firmware() {
+    use essiun_core::board::{BoardControl, BoardSystem};
+    use essiun_core::board_io::{BoardInput, BoardSignals};
+    use essiun_wave::input::{Action, At, InputEvent, Level, PinRef};
+    use essiun_wave::replay::InputSchedule;
+    use essiun_wave::session::{Session, SessionOptions};
+
+    fn check<B: BoardSystem + BoardControl + BoardInput + BoardSignals>(
+        make: impl Fn() -> B,
+        elf: &[u8],
+        pin: u8,
+    ) {
+        let run = |step_mode, limits: &[u64]| {
+            let mut board = make();
+            board
+                .load_elf(elf)
+                .unwrap_or_else(|e| panic!("{}: {e}", board.board_name()));
+            let hz = board.sys_clk_hz();
+            let events = [
+                (0, Level::High),
+                (100, Level::Low),
+                (100, Level::High),
+                (201, Level::Low),
+                (333, Level::Release),
+            ]
+            .map(|(tick, level)| InputEvent {
+                at: At::Tick(tick),
+                action: Action::Gpio {
+                    pin: PinRef::Number(pin),
+                    level,
+                },
+            });
+            let mut session = Session::new(SessionOptions { step_mode });
+            session.set_schedule(InputSchedule::new(vec![events.to_vec()], hz, &|_| None).unwrap());
+            for limit in limits {
+                session.run_until(&mut board, *limit).unwrap();
+            }
+            let report = session.finish(&mut board).unwrap();
+            (
+                report
+                    .applied
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.applied_tick, entry.action.clone()))
+                    .collect::<Vec<_>>(),
+                board.gpio_output_state(),
+                board.gpio_pad_levels(),
+                report.uart_tx,
+            )
+        };
+        let fast = run(false, &[57, 125, 256, 500]);
+        let step = run(true, &[57, 125, 256, 500]);
+        assert_eq!(fast, step);
+        assert_eq!(fast.0.len(), 5);
+        assert_eq!(fast.0[1].0, fast.0[2].0);
+    }
+
+    if let Some(fw) = build_fixture("input_observer") {
+        check(
+            essiun_rp_pico::PicoSystem::new,
+            &std::fs::read(fw).unwrap(),
+            0,
+        );
+    }
+    if let Some(fw) =
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+    {
+        check(essiun_rp_pico2::Pico2System::new, &fw, 0);
+    }
+    if let Some(fw) =
+        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "int0_eeprom_counter")
+    {
+        check(essiun_arduino_uno::ArduinoUnoSystem::new, &fw, 17);
+    }
 }
