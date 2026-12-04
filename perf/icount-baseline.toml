@@ -14,7 +14,7 @@ firmware_toolchains = [
 
 [workloads."atmega328p/adc_compute/run_until"]
 ticks = 2000000
-ir = 190812427
+ir = 190812087
 firmware = "27e30562ebd8f58b"
 
 [workloads."atmega328p/blink/run_until"]
@@ -131,12 +131,12 @@ firmware = "123488421465e187"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 14407239
+ir = 14475199
 firmware = "dffd43055ef7e839"
 
 [workloads."rp2040/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 49811877
+ir = 49887687
 firmware = "db60a259b2a077f6"
 
 [workloads."rp2040/timer_busy_wait/run_until"]
