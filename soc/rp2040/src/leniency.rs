@@ -21,7 +21,7 @@ impl Leniency {
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
-            Self::PsmProc0ResetIgnored => "PSM FRCE_OFF.PROC0 reset is ignored",
+            Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
             Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
             Self::WatchdogResetIgnored => "WATCHDOG reset countdown and trigger are not modelled",
         }

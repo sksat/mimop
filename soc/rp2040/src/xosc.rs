@@ -36,14 +36,15 @@ impl Xosc {
         (0x4002_4000..0x4002_5000).contains(&addr)
     }
     pub fn stable(&self, now: u64) -> bool {
-        let Some(start) = self.enabled_at.filter(|_| !self.dormant_active) else {
-            return false;
-        };
+        self.stable_at().is_some_and(|tick| now >= tick)
+    }
+    pub fn stable_at(&self) -> Option<u64> {
+        let start = self.enabled_at.filter(|_| !self.dormant_active)?;
         let cycles = u64::from(self.startup & 0x3fff)
             * 256
             * if self.startup & (1 << 20) != 0 { 4 } else { 1 };
         let ticks = cycles.saturating_mul(SYS_CLK_HZ).div_ceil(XOSC_HZ);
-        now.saturating_sub(start) >= ticks
+        Some(start.saturating_add(ticks))
     }
     pub fn read(&self, offset: u32, now: u64) -> u32 {
         match offset {
@@ -103,9 +104,11 @@ mod tests {
         x.write(12, 1, WriteKind::Normal, 100);
         x.write(0, 0xfab_aa0, WriteKind::Normal, 100);
         let elapsed = (256 * SYS_CLK_HZ).div_ceil(XOSC_HZ);
+        assert_eq!(x.stable_at(), Some(100 + elapsed));
         assert_eq!(x.read(4, 100 + elapsed - 1) & (1 << 31), 0);
         assert_ne!(x.read(4, 100 + elapsed) & (1 << 31), 0);
         x.write(0, 0xd1e_aa0, WriteKind::Normal, 200 + elapsed);
+        assert_eq!(x.stable_at(), None);
         assert_eq!(x.read(4, 300 + elapsed) & (1 << 31), 0);
     }
 

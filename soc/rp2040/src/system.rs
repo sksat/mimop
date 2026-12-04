@@ -76,16 +76,30 @@ pub struct Peripherals {
     pub psm: Psm,
     pub resets: Resets,
     pub vreg: Vreg,
+    uart_clock_refresh_at: Option<u64>,
 }
 
 impl Peripherals {
     fn update_uart_clock(&mut self, now: u64) {
+        let ctrl = self.clocks.read(0x48);
+        self.uart_clock_refresh_at =
+            if ctrl & (1 << 11) != 0 && matches!((ctrl >> 5) & 7, 1 | 2 | 4) {
+                self.xosc.stable_at().filter(|&tick| tick > now)
+            } else {
+                None
+            };
         let hz = self
             .clocks
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
             .unwrap_or(UART_REF_CLK_HZ);
         self.uart0.set_ref_clk_hz(hz);
         self.uart1.set_ref_clk_hz(hz);
+    }
+
+    fn refresh_uart_clock_if_due(&mut self, now: u64) {
+        if self.uart_clock_refresh_at.is_some_and(|tick| now >= tick) {
+            self.update_uart_clock(now);
+        }
     }
 }
 
@@ -2042,6 +2056,7 @@ impl Rp2040System {
                 psm: Psm::new(),
                 resets: Resets::new(),
                 vreg: Vreg::new(),
+                uart_clock_refresh_at: None,
             },
             dma: DmaController::new(),
             current_tick: Tick::ZERO,
@@ -2144,7 +2159,7 @@ impl Rp2040System {
     /// Launch Core 1 with the given entry point, stack pointer, and VTOR.
     /// Core 1 will begin executing on the next step_one() call.
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
-        if self.periph.psm.read(4) & (1 << 16) != 0 {
+        if !self.periph.psm.done(16) {
             return;
         }
         // Reset CPU + NVIC to Cortex-M0+ reset defaults, then set entry/SP/VTOR
@@ -4035,6 +4050,7 @@ impl Rp2040System {
     /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
+        self.periph.refresh_uart_clock_if_due(now);
         let uart = match index {
             0 => &mut self.periph.uart0,
             1 => &mut self.periph.uart1,
@@ -4116,7 +4132,7 @@ impl Rp2040System {
 
     /// Handle a FIFO event: boot protocol (if Core 1 not running) or inter-core signaling.
     fn handle_fifo_event(&mut self, target_core: u32) {
-        if target_core == 1 && self.periph.psm.read(4) & (1 << 16) != 0 {
+        if target_core == 1 && !self.periph.psm.done(16) {
             return;
         }
         if target_core == 1 && !self.core1.is_running() {
@@ -4745,6 +4761,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
             MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
             MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4854,6 +4871,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 offset,
                 write_kind,
             } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4954,6 +4972,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
             MmioRegion::Uart {
                 index, offset: 0, ..
             } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -5116,6 +5135,7 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Uart {
                 index, offset: 0, ..
             } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -5226,6 +5246,7 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
             MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -5369,6 +5390,7 @@ impl<'a> SystemBus<'a> {
                 offset,
                 write_kind,
             } => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -6366,6 +6388,30 @@ mod tests {
         sys.step_one();
         assert!(!sys.core1.is_running());
         assert!(!sys.pending_exception_entry[1]);
+    }
+
+    #[test]
+    fn psm_sio_reset_blocks_core1_launch_and_fifo_handshake_until_chain_recovers() {
+        let mut sys = Rp2040System::new();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
+        assert_eq!(sys.periph.psm.read(12) & (0b111 << 14), 0);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        assert!(!sys.core1.is_running());
+        sys.write_sio_core(0, 0x054, 0);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(1), Some(0));
+
+        assert!(sys.make_dma_bus().write32(0x4001_0000, 1 << 16));
+        assert_eq!(sys.periph.psm.read(12) & (1 << 16), 1 << 16);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        assert!(sys.core1.is_running());
+    }
+
+    #[test]
+    fn psm_proc0_leniency_follows_done_chain() {
+        let mut sys = Rp2040System::new();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
+        assert!(sys.leniencies().contains(&Leniency::PsmProc0ResetIgnored));
     }
 
     #[test]
@@ -7585,6 +7631,33 @@ mod tests {
         let expected = 10 * crate::timer::SYS_CLK_HZ / 115_200;
         assert!(actual.abs_diff(expected) <= 1, "{actual} vs {expected}");
         assert_eq!(sys.periph.uart1.sys_clk_hz(), crate::timer::SYS_CLK_HZ);
+    }
+
+    #[test]
+    fn uart_clock_refreshes_on_access_after_xosc_startup() {
+        for (auxsrc, expected_hz) in [(4, 12_000_000), (1, 125_000_000)] {
+            let mut sys = Rp2040System::new();
+            let mut bus = sys.make_dma_bus();
+            assert!(bus.write32(0x4002_400c, 1));
+            assert!(bus.write32(0x4002_4000, 0xfab_aa0));
+            if auxsrc == 1 {
+                assert!(bus.write32(0x4002_8008, 125));
+                assert!(bus.write32(0x4002_800c, (6 << 16) | (2 << 12)));
+                assert!(bus.write32(0x4002_8004, 0));
+            }
+            assert!(bus.write32(0x4000_8048, (1 << 11) | (auxsrc << 5)));
+            assert!(bus.write32(0x4003_4024, 1));
+            assert!(bus.write32(0x4003_402c, 3 << 5));
+            assert_eq!(sys.periph.uart0.rx_frame_ticks(), Some(416));
+
+            sys.current_tick = Tick(3_000);
+            assert!(sys.make_dma_bus().read32(0x4003_4018).is_some());
+            assert_eq!(
+                sys.periph.uart0.rx_frame_ticks(),
+                Some(10 * 16 * crate::timer::SYS_CLK_HZ / expected_hz),
+                "AUXSRC={auxsrc}"
+            );
+        }
     }
 
     #[test]

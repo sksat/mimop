@@ -10,11 +10,25 @@ use crate::bus::WriteKind;
 
 const DOMAIN_MASK: u32 = 0x1_ffff;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Psm {
     frce_on: u32,
     frce_off: u32,
     wdsel: u32,
+    /// Cached DONE: it changes only on FRCE_ON/FRCE_OFF writes, and the
+    /// inter-core FIFO path reads DONE.PROC1 on every FIFO event.
+    done: u32,
+}
+
+impl Default for Psm {
+    fn default() -> Self {
+        Self {
+            frce_on: 0,
+            frce_off: 0,
+            wdsel: 0,
+            done: DOMAIN_MASK,
+        }
+    }
 }
 
 impl Psm {
@@ -31,29 +45,35 @@ impl Psm {
             0 => self.frce_on,
             4 => self.frce_off,
             8 => self.wdsel,
-            12 => {
-                // §2.13: each stage follows the previous one unless forced on.
-                let mut done = 0;
-                let mut previous_on = true;
-                for bit in 0..17 {
-                    let on = self.frce_off & (1 << bit) == 0
-                        && (previous_on || self.frce_on & (1 << bit) != 0);
-                    if on {
-                        done |= 1 << bit;
-                    }
-                    previous_on = on;
-                }
-                done
-            }
+            12 => self.done,
             _ => 0,
         }
+    }
+
+    pub fn done(&self, bit: u32) -> bool {
+        self.done & (1 << bit) != 0
+    }
+
+    /// §2.13: each stage follows the previous one unless forced on.
+    fn derive_done(&self) -> u32 {
+        let mut done = 0;
+        let mut previous_on = true;
+        for bit in 0..17 {
+            let on =
+                self.frce_off & (1 << bit) == 0 && (previous_on || self.frce_on & (1 << bit) != 0);
+            if on {
+                done |= 1 << bit;
+            }
+            previous_on = on;
+        }
+        done
     }
 
     /// Returns the domains whose DONE bit fell, i.e. that entered reset.
     /// Side effects follow DONE rather than FRCE_OFF because a stage also
     /// resets when an earlier stage does and its own FRCE_ON is clear.
     pub fn write(&mut self, offset: u32, value: u32, kind: WriteKind) -> u32 {
-        let old_done = self.read(12);
+        let old_done = self.done;
         let reg = match offset {
             0 => &mut self.frce_on,
             4 => &mut self.frce_off,
@@ -61,7 +81,8 @@ impl Psm {
             _ => return 0,
         };
         *reg = kind.apply(*reg, value) & DOMAIN_MASK;
-        old_done & !self.read(12)
+        self.done = self.derive_done();
+        old_done & !self.done
     }
 }
 

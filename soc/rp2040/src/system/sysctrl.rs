@@ -64,7 +64,7 @@ pub(super) fn write(
     }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
-        if periph.psm.read(4) & (1 << 15) != 0 {
+        if !periph.psm.done(15) {
             periph.leniency.record(Leniency::PsmProc0ResetIgnored);
         }
         return true;
