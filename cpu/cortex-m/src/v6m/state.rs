@@ -10,7 +10,7 @@ pub enum ExecMode {
 }
 
 /// APSR (Application Program Status Register) flags.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Eq, Default)]
 pub struct Apsr<P: V6mProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
@@ -19,6 +19,12 @@ pub struct Apsr<P: V6mProfile> {
     /// The only carrier of the profile type: `Registers<P>` and `CpuState<P>`
     /// reach it through `apsr`, so all three stay zero-cost and layout-identical.
     pub _profile: PhantomData<P>,
+}
+
+impl<P: V6mProfile> PartialEq for Apsr<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.n == other.n && self.z == other.z && self.c == other.c && self.v == other.v
+    }
 }
 
 impl<P: V6mProfile> std::fmt::Debug for Apsr<P> {
@@ -78,7 +84,7 @@ impl<P: V6mProfile> Apsr<P> {
 /// - SP is stored as MSP/PSP; `sp()` returns the active one based on CONTROL.SPSEL and mode
 /// - `lr`: Link Register (R14)
 /// - `pc`: Program Counter (R15) — stores current instruction address
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Eq)]
 pub struct Registers<P: V6mProfile> {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
@@ -89,6 +95,36 @@ pub struct Registers<P: V6mProfile> {
     pub primask: bool,
     pub control: u8, // bit 0: nPRIV, bit 1: SPSEL
     pub mode: ExecMode,
+}
+
+impl<P: V6mProfile> Clone for Registers<P> {
+    fn clone(&self) -> Self {
+        Self {
+            r: self.r,
+            sp_main: self.sp_main,
+            sp_process: self.sp_process,
+            lr: self.lr,
+            pc: self.pc,
+            apsr: self.apsr,
+            primask: self.primask,
+            control: self.control,
+            mode: self.mode,
+        }
+    }
+}
+
+impl<P: V6mProfile> PartialEq for Registers<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.r == other.r
+            && self.sp_main == other.sp_main
+            && self.sp_process == other.sp_process
+            && self.lr == other.lr
+            && self.pc == other.pc
+            && self.apsr == other.apsr
+            && self.primask == other.primask
+            && self.control == other.control
+            && self.mode == other.mode
+    }
 }
 
 impl<P: V6mProfile> Default for Registers<P> {
@@ -236,7 +272,7 @@ impl<P: V6mProfile> essiun_core::board::Registers for Registers<P> {
 /// Cortex-M0+ CPU state.
 ///
 /// Contains the register file (`reg`) plus execution control state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Eq)]
 pub struct CpuState<P: V6mProfile> {
     /// Register file.
     pub reg: Registers<P>,
@@ -244,6 +280,24 @@ pub struct CpuState<P: V6mProfile> {
     pub wfe_requested: bool,
     /// Set by SEV instruction, consumed by system-level handler.
     pub sev_requested: bool,
+}
+
+impl<P: V6mProfile> Clone for CpuState<P> {
+    fn clone(&self) -> Self {
+        Self {
+            reg: self.reg.clone(),
+            wfe_requested: self.wfe_requested,
+            sev_requested: self.sev_requested,
+        }
+    }
+}
+
+impl<P: V6mProfile> PartialEq for CpuState<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.reg == other.reg
+            && self.wfe_requested == other.wfe_requested
+            && self.sev_requested == other.sev_requested
+    }
 }
 
 // Convenience delegation: CpuState proxies all register access to self.reg.
