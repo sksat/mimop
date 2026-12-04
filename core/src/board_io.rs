@@ -20,7 +20,7 @@ pub struct InputCapabilities {
     pub adc_channels: u32,
     /// Bitmask of UART ports accepting paced RX.
     pub paced_uart_ports: u8,
-    /// Warm reset is deferred until each board has a state contract.
+    /// Host warm reset drives the board's RUN/RESET pin when its SoC has a reset contract.
     pub reset: bool,
 }
 
@@ -54,7 +54,7 @@ pub trait BoardInput {
     fn set_adc_voltage(&mut self, _channel: u8, _volts: f64) -> Result<(), InputError> {
         Err(InputError::Unsupported("ADC".into()))
     }
-    /// Deferred until warm-reset behavior is specified for each board's host state.
+    /// Drive the board's RUN/RESET pin at this boundary; unsupported without a SoC reset contract.
     fn reset(&mut self) -> Result<(), InputError> {
         Err(InputError::Unsupported("reset".into()))
     }

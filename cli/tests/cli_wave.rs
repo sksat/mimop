@@ -389,7 +389,6 @@ fn unsupported_and_unknown_actions_fail_before_run() {
     let script = dir.join("event.toml");
     for (event, needle) in [
         ("gpio = 'NO_SUCH_PIN'\nlevel = 'high'", "unknown pin"),
-        ("reset = true", "unsupported action"),
         ("uart = 2\ntext = 'X'", "unsupported action"),
     ] {
         std::fs::write(
@@ -410,6 +409,59 @@ fn unsupported_and_unknown_actions_fail_before_run() {
         assert!(
             stderr.contains("source 2 event 1") && stderr.contains(needle),
             "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn run_input_reset_restarts_rp2040_boards_and_rejects_others() {
+    let Some(fw) = build_fixture("reset_banner") else {
+        return;
+    };
+    let dir = scratch("reset-event");
+    let script = dir.join("reset.toml");
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\nt = '300us'\nreset = true\n",
+    )
+    .unwrap();
+    for board in ["pico", "xiao-rp2040"] {
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
+            "--board",
+            board,
+            "--input",
+            script.to_str().unwrap(),
+            "--timeout",
+            "200000",
+        ]);
+        assert!(
+            out.status.success(),
+            "{board}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"B\nB\n", "{board}");
+    }
+    for board in ["pico2", "xiao-rp2350", "arduino-uno"] {
+        let avr_fw = firmware(&dir, true);
+        let path = if board == "arduino-uno" {
+            avr_fw.as_path()
+        } else {
+            fw.as_path()
+        };
+        let out = run(&[
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            board,
+            "--input",
+            script.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{board}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unsupported action"),
+            "{board}"
         );
     }
 }

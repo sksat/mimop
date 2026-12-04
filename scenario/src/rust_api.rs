@@ -163,6 +163,14 @@ impl Scenario {
         })
     }
     #[track_caller]
+    pub fn reset(&self) -> Result<(), Failure> {
+        if !self.shared.borrow().caps.reset {
+            return Err(self.error("unsupported reset"));
+        }
+        self.shared.borrow_mut().engine.queue_input(Action::Reset);
+        Ok(())
+    }
+    #[track_caller]
     pub fn wait(&self, condition: Condition) -> WaitBuilder {
         let caller = std::panic::Location::caller();
         let invalid = self.validate_condition(&condition).err();

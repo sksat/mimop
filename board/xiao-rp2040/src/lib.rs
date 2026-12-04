@@ -185,7 +185,7 @@ impl XiaoRp2040System {
         self.bootsel_pressed
     }
 
-    /// Set BOOTSEL button state (stored only, see [`Self::bootsel_pressed`]).
+    /// Set BOOTSEL state; holding it during RUN reset does not select USB boot.
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.bootsel_pressed = pressed;
     }
@@ -457,8 +457,8 @@ mod board_io_contract_tests {
             board.drive_gpio(30, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
-        assert!(!board.input_capabilities().reset);
-        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+        assert!(board.input_capabilities().reset);
+        board.reset().unwrap();
     }
 
     #[test]
@@ -483,8 +483,12 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
                 .collect(),
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
-            reset: false,
+            reset: true,
         }
+    }
+    fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
+        self.system.run_pin_reset();
+        Ok(())
     }
     fn drive_gpio(
         &mut self,
@@ -654,6 +658,49 @@ mod board_io_detail_tests {
         assert_eq!(board.external_gpio_drive().drive, (1u64 << 30) - 1);
         assert_eq!(board.external_gpio_drive().level, 4);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+    }
+    #[test]
+    fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
+        use essiun_circuit::device::DeviceType;
+        use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+        let mut board = XiaoRp2040System::new();
+        board
+            .soc_mut()
+            .set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        board.soc_mut().core0.cpu.pc = 0x2000_0000;
+        board.drive_gpio(2, Some(true)).unwrap();
+        board.set_bootsel(true);
+        board
+            .load_circuit(&CircuitGraph {
+                devices: vec![DeviceInstance {
+                    device_type: DeviceType::PushButton,
+                    label: "key".into(),
+                }],
+                connections: vec![Connection {
+                    gpio: 10,
+                    device_index: 0,
+                    port: "out".into(),
+                }],
+            })
+            .unwrap();
+        board.set_button("key", true).unwrap();
+        board.step_one();
+        let tick = board.soc().current_tick;
+        board.soc_mut().core0.cpu.pc = 0x2000_0010;
+        board.reset().unwrap();
+        assert_eq!(board.soc().current_tick, tick);
+        assert_eq!(board.soc().core0.cpu.pc, 0x2000_0000);
+        assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
+        assert_ne!(board.gpio_pad_levels().unwrap() & (1 << 10), 0);
+        assert!(board.bootsel_pressed());
+        assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
+        board.step_one();
+        assert!(board.soc().current_tick > tick);
     }
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {

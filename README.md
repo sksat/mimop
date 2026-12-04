@@ -58,6 +58,9 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
   TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
   machines).
+- WATCHDOG: timeout and forced reset, persistent scratch registers, and the
+  RP2040-E1 double decrement. Host `reset` input on Pico and XIAO RP2040
+  drives the RUN pin and restarts firmware.
 - Debugging: GDB remote protocol server, SEGGER RTT and defmt log decoding,
   a Black Magic Probe–compatible remote server so `probe-rs run` / `attach`
   work against the emulator.

@@ -420,6 +420,7 @@ mod tests {
 
     struct Fake {
         tick: u64,
+        resets: Vec<u64>,
         drive: GpioDrive,
         calls: Vec<u64>,
         halt: u64,
@@ -431,12 +432,17 @@ mod tests {
             InputCapabilities {
                 gpio_drive_mask: 1,
                 paced_uart_ports: 1,
+                reset: true,
                 ..Default::default()
             }
         }
         fn drive_gpio(&mut self, _: u8, level: Option<bool>) -> Result<(), InputError> {
             self.drive.drive = u64::from(level.is_some());
             self.drive.level = u64::from(level == Some(true));
+            Ok(())
+        }
+        fn reset(&mut self) -> Result<(), InputError> {
+            self.resets.push(self.tick);
             Ok(())
         }
     }
@@ -508,6 +514,7 @@ mod tests {
     fn board(halt: u64) -> Fake {
         Fake {
             tick: 0,
+            resets: Vec::new(),
             drive: GpioDrive::default(),
             calls: Vec::new(),
             halt,
@@ -611,6 +618,42 @@ mod tests {
         assert_eq!(s.uart_tx(0), b"ok\n");
         assert_eq!(s.uart_tx(0), b"ok\n");
         assert_eq!(s.finish(&mut b).unwrap().uart_tx[0], b"ok\n");
+    }
+    #[test]
+    fn reset_applies_at_boundary_without_rewinding_uart_tee() {
+        let mut b = board(100);
+        let mut vcd = Vec::new();
+        let mut s = Session::new(SessionOptions { step_mode: true });
+        s.set_schedule(
+            InputSchedule::new(
+                vec![vec![InputEvent {
+                    at: At::Tick(2),
+                    action: Action::Reset,
+                }]],
+                1_000_000,
+                &|_| None,
+            )
+            .unwrap(),
+        );
+        s.start_recording(&mut b, &mut vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        b.tx = b"before".to_vec();
+        s.step_boundary(&mut b).unwrap();
+        assert_eq!(b.tick, 2);
+        assert!(b.resets.is_empty());
+        b.tx = b"after".to_vec();
+        s.step_boundary(&mut b).unwrap();
+        assert_eq!(b.resets, vec![2]);
+        assert_eq!(s.uart_tx(0), b"beforeafter");
+        assert_eq!(s.applied_log().entries[0].applied_tick, 2);
+        let report = s.finish(&mut b).unwrap();
+        assert_eq!(report.uart_tx[0], b"beforeafter");
+        assert_eq!(b.samples.get(), 5);
+        assert!(
+            std::str::from_utf8(&vcd)
+                .unwrap()
+                .contains("$enddefinitions")
+        );
     }
     #[test]
     fn step_boundary_leaves_new_tick_inputs_for_observer() {

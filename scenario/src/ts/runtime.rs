@@ -313,6 +313,12 @@ impl Host {
     fn input(&mut self, v: &Value) -> Result<(), String> {
         let caps = self.shared.borrow().caps.clone();
         let action = match str_field(v, "kind")? {
+            "reset" => {
+                if !caps.reset {
+                    return Err("unsupported reset".into());
+                }
+                Action::Reset
+            }
             "gpio" => {
                 let p = pin(self, field(v, "pin")?)?;
                 if p >= 64 || caps.gpio_drive_mask & (1u64 << p) == 0 {

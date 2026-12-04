@@ -49,6 +49,7 @@ function uart(port) {
 function monitor(kind, data) { const id = invoke('monitor', { kind, ...data, site: site() }); return { stop: () => invoke('stop', { id }) }; }
 const s = {
   gpio, uart,
+  reset: () => invoke('input', { kind: 'reset', site: site() }),
   button: name => ({ press: () => invoke('input', { kind: 'button', name, pressed: true, site: site() }), release: () => invoke('input', { kind: 'button', name, pressed: false, site: site() }) }),
   adc: channel => ({ setVolts: volts => invoke('input', { kind: 'adc', channel, volts, site: site() }), setMillivolts: mv => invoke('input', { kind: 'adc', channel, volts: mv / 1000, site: site() }) }),
   wait, sleep,

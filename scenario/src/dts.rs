@@ -207,6 +207,8 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
+    reset(): void;
     gpio(pin: PinOf<B> | number): Gpio;
     uart(port: UartOf<B>): Uart;
     adc(channel: AdcOf<B>): Adc;

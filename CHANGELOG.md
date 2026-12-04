@@ -13,6 +13,8 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- RP2040 WATCHDOG timeout and forced resets, scratch-vector boot, RP2040-E1 erratum, and RUN-pin reset input on Pico and XIAO RP2040.
+- Warm reset input for TypeScript and Rust scenarios.
 - Arm semihosting Cargo runner, `run`/`check --semihosting`, and on-target test examples.
 - TypeScript scenarios through CLI `--scenario`, backed by the unpublished
   `essiun-scenario` crate.
