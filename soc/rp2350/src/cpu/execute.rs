@@ -932,8 +932,12 @@ impl FusedOutcome {
 }
 
 /// Execute one fetched instruction and return compact flags or a fault marker.
+///
+/// `INLINE_HOT` is true in the fused loops, which inline the hot body; cold
+/// callers such as the polling-lap proof pass false to use the shared
+/// out-of-line copy. It must not change behaviour.
 #[inline(always)]
-pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
+pub(crate) fn execute_one_cached_classified<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -942,7 +946,7 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
     fused: &mut FusedState,
 ) -> FusedOutcome {
-    execute_one_fused(state, bus, ctx, ports, cache, fast_fetch, fused)
+    execute_one_fused::<INLINE_HOT, _, _>(state, bus, ctx, ports, cache, fast_fetch, fused)
 }
 
 /// The integer and execution state that an instruction restores on a fault.
@@ -1188,13 +1192,13 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         Ok(resolved) => resolved,
         Err(error) => return Err(CpuError::DecodeError(error)),
     };
-    execute_resolved::<false, _, _>(state, bus, ctx, ports, resolved)
+    execute_resolved(state, bus, ctx, ports, resolved)
 }
 
 /// Fused fetch/decode path. Errors stay in the caller-owned slot; only the
 /// small outcome joins the hot and cold execution paths.
 #[inline(always)]
-fn execute_one_fused<Ctx, B: BusAccessor<Ctx>>(
+fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -1248,7 +1252,11 @@ fn execute_one_fused<Ctx, B: BusAccessor<Ctx>>(
         let fp = (state.s, state.fpscr);
         #[cfg(debug_assertions)]
         let monitor = state.local_monitor;
-        let result = execute_hot_body(state, bus, ctx, ports, &resolved.insn);
+        let result = if INLINE_HOT {
+            execute_hot_body(state, bus, ctx, ports, &resolved.insn)
+        } else {
+            execute_insn(state, bus, ctx, ports, &resolved.insn)
+        };
         #[cfg(debug_assertions)]
         {
             debug_assert_eq!((state.s, state.fpscr), fp);
@@ -1328,7 +1336,7 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>>(
     let executes = !was_in_it
         || resolved.flags.has(InsnFlags::IT)
         || eval_condition((state.it_state >> 4) & 0xf, &state.apsr);
-    let result = execute_resolved::<true, _, _>(state, bus, ctx, ports, resolved);
+    let result = execute_resolved(state, bus, ctx, ports, resolved);
     if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
         fused.fp_ready = true;
     }
@@ -1359,7 +1367,7 @@ fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>>(
     let result = if resolved.flags.has(InsnFlags::FAST_VFP) {
         execute_fast_vfp(state, bus, ctx, ports, &resolved.insn, fused.fp_ready)
     } else {
-        execute_hot_body(state, bus, ctx, ports, &resolved.insn)
+        execute_insn(state, bus, ctx, ports, &resolved.insn)
     };
     #[cfg(debug_assertions)]
     {
@@ -1392,7 +1400,7 @@ fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(always)]
-fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
+fn execute_resolved<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -1496,11 +1504,7 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
                     fail!(CpuError::NoCoprocessor);
                 }
             }
-            let advanced = run!(if INLINE_EXEC {
-                execute_hot_body(state, bus, ctx, ports, insn)
-            } else {
-                execute_insn(state, bus, ctx, ports, insn)
-            });
+            let advanced = run!(execute_insn(state, bus, ctx, ports, insn));
             #[cfg(debug_assertions)]
             {
                 if !super::decode_cache::sp_checked_in_body(insn) {
@@ -1537,7 +1541,6 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
             Ok(())
         };
         let result = match fp_gate {
-            Ok(()) if INLINE_EXEC => execute_hot_body(state, bus, ctx, ports, insn),
             Ok(()) => execute_insn(state, bus, ctx, ports, insn),
             Err(e) => Err(e),
         };
@@ -3247,7 +3250,7 @@ fn execute_data_proc_imm(
 
 #[cfg(test)]
 mod tests {
-    fn execute_one_cached_classified_result<Ctx, B: BusAccessor<Ctx>>(
+    fn execute_one_cached_classified_result<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
         state: &mut CpuState,
         bus: &mut B,
         ctx: &Ctx,
@@ -3261,7 +3264,7 @@ mod tests {
         }
         let mut fused = FusedState::new();
         fused.fp_ready = *fp_ready;
-        let outcome = super::execute_one_cached_classified(
+        let outcome = super::execute_one_cached_classified::<INLINE_HOT, _, _>(
             state, bus, ctx, ports, cache, fast_fetch, &mut fused,
         );
         *fp_ready = fused.fp_ready;
@@ -3460,7 +3463,7 @@ mod tests {
                     &mut CoprocPorts::default(),
                     &mut DecodeCache::new(),
                 );
-                let actual = execute_one_cached_classified_result(
+                let actual = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
@@ -3534,7 +3537,7 @@ mod tests {
                         &mut CoprocPorts::default(),
                         &mut DecodeCache::new(),
                     );
-                    let actual = execute_one_cached_classified_result(
+                    let actual = execute_one_cached_classified_result::<true, _, _>(
                         &mut fused,
                         &mut fused_bus,
                         &(),
@@ -3619,7 +3622,7 @@ mod tests {
                 &mut CoprocPorts::default(),
                 &mut DecodeCache::new(),
             );
-            let actual = execute_one_cached_classified_result(
+            let actual = execute_one_cached_classified_result::<true, _, _>(
                 &mut fused,
                 &mut fused_bus,
                 &(),
@@ -4020,10 +4023,12 @@ mod tests {
             for ready_case in 0..3 {
                 let mut state = state.clone();
                 let mut fused = state.clone();
+                let mut unfused = state.clone();
                 let fpccr = if ready_case == 2 { 0 } else { fpccr::ASPEN };
                 if ready_case == 1 {
                     state.control |= CONTROL_FPCA;
                     fused.control |= CONTROL_FPCA;
+                    unfused.control |= CONTROL_FPCA;
                 }
                 let mut bus = FpSweepBus(
                     MockBus::new(BUS_BASE, BUS_SIZE),
@@ -4038,7 +4043,16 @@ mod tests {
                     std::cell::Cell::new(fpccr),
                 );
                 fused_bus.0.load(BUS_BASE, bus.0.peek(BUS_BASE, BUS_SIZE));
+                let mut unfused_bus = FpSweepBus(
+                    MockBus::new(BUS_BASE, BUS_SIZE),
+                    Default::default(),
+                    std::cell::Cell::new(fpccr),
+                );
+                unfused_bus.0.load(BUS_BASE, bus.0.peek(BUS_BASE, BUS_SIZE));
                 let mut fetch = TestFetch;
+                let mut unfused_cache = fused_cache.clone();
+                let mut fused_ready = ready_case != 0;
+                let mut unfused_ready = fused_ready;
                 if ready_case != 0 && decoded_flags.is_some_and(|flags| flags.fp_ready_commit()) {
                     ready_commit_covered[usize::from(in_it_block(&state))] += 1;
                 }
@@ -4054,15 +4068,25 @@ mod tests {
                     &mut CoprocPorts::default(),
                     &mut reference_cache,
                 );
-                let result = execute_one_cached_classified_result(
+                let result = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
                     &mut CoprocPorts::default(),
                     &mut fused_cache,
                     &mut fetch,
-                    &mut (ready_case != 0),
+                    &mut fused_ready,
                 );
+                let unfused_result = execute_one_cached_classified_result::<false, _, _>(
+                    &mut unfused,
+                    &mut unfused_bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut unfused_cache,
+                    &mut fetch,
+                    &mut unfused_ready,
+                );
+                let result_debug = format!("{result:?}");
                 assert_eq!(
                     result.map(|_| ()),
                     reference,
@@ -4076,6 +4100,25 @@ mod tests {
                 assert_eq!(
                     fused_bus.0.peek(BUS_BASE, BUS_SIZE),
                     bus.0.peek(BUS_BASE, BUS_SIZE),
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    format!("{unfused_result:?}"),
+                    result_debug,
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    format!("{unfused:?}"),
+                    format!("{fused:?}"),
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    unfused_bus.0.peek(BUS_BASE, BUS_SIZE),
+                    fused_bus.0.peek(BUS_BASE, BUS_SIZE),
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    unfused_ready, fused_ready,
                     "{hw1:04x} {hw2:04x} ready={ready_case}"
                 );
             }
@@ -4119,7 +4162,7 @@ mod tests {
             bus.0.load(BUS_BASE + 2, &encoding[1].to_le_bytes());
             let mut fetch = TestFetch;
             let mut fp_ready = false;
-            let _ = execute_one_cached_classified_result(
+            let _ = execute_one_cached_classified_result::<true, _, _>(
                 &mut state,
                 &mut bus,
                 &(),
@@ -4192,7 +4235,7 @@ mod tests {
                 if trial == 3 {
                     state.it_state = 0x08;
                 }
-                let result = execute_one_cached_classified_result(
+                let result = execute_one_cached_classified_result::<true, _, _>(
                     &mut state,
                     &mut bus,
                     &(),
@@ -4341,7 +4384,7 @@ mod tests {
             if let Some(hw2) = hw2 {
                 bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
             }
-            let result = execute_one_cached_classified_result(
+            let result = execute_one_cached_classified_result::<true, _, _>(
                 &mut state,
                 &mut bus,
                 &(),
@@ -4413,7 +4456,7 @@ mod tests {
                 &mut CoprocPorts::default(),
                 &mut DecodeCache::new(),
             );
-            let result = execute_one_cached_classified_result(
+            let result = execute_one_cached_classified_result::<true, _, _>(
                 state,
                 bus,
                 &(),
@@ -4450,7 +4493,7 @@ mod tests {
         state.it_state = 0x08; // final instruction of IT EQ
         state.apsr.z = true;
         state.s[1] = 0x3f80_0000;
-        execute_one_cached_classified_result(
+        execute_one_cached_classified_result::<true, _, _>(
             &mut state,
             &mut allowed,
             &(),

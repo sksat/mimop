@@ -79,7 +79,7 @@ fn quiet_step<const CORE: usize>(
     use crate::cpu::decode_cache::InsnFlags;
     debug_assert_eq!(state.mode, expected.mode);
     let (pc_before, it_before) = (state.pc, state.it_state);
-    let result = crate::cpu::execute::execute_one_cached_classified(
+    let result = crate::cpu::execute::execute_one_cached_classified::<true, _, _>(
         state,
         cpu_bus,
         &(),
@@ -1115,7 +1115,7 @@ fn prove_poll_lap(
         let before = sim.clone();
         code.push(sim.pc, bus);
         let had_read = probe.inner().read.is_some();
-        let outcome = execute_one_cached_classified(
+        let outcome = execute_one_cached_classified::<false, _, _>(
             &mut sim,
             &mut probe,
             &(),
