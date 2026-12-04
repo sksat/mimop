@@ -1129,14 +1129,17 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
 
 /// Reset from a UF2 or Intel HEX image. Since boot2 is not executed, a valid
 /// boot2 CRC selects the standard application table at XIP base + 256;
-/// otherwise the validated XIP, ROM, SRAM fallback tables are tried.
+/// otherwise validated tables at the XIP base, XIP + 256, ROM and SRAM are
+/// tried in that order.
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
     // UF2 and HEX load into a freshly constructed system, so the bytes at the
-    // XIP base, if any, came from this image.
+    // XIP base, if any, came from this image. A valid table at the XIP base
+    // wins over XIP + 256; the latter still serves application-only images
+    // linked behind a boot2 slot they do not carry.
     let table = essiun_rp2040::boot2::select_vector_table(
         &sys.bus,
         true,
-        &[0x1000_0000, 0x0000_0000, 0x2000_0000],
+        &[0x1000_0000, 0x1000_0100, 0x0000_0000, 0x2000_0000],
     )?;
     sys.core0.cpu.sp_main = table.initial_sp;
     sys.core0.cpu.pc = table.entry_point;
@@ -1416,5 +1419,17 @@ mod reset_tests {
         load_uf2(&mut sys, &uf2_block(0x1000_0000, &image), &args).unwrap();
         assert_eq!(sys.core0.cpu.pc, 0x1000_0020);
         assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0000));
+    }
+
+    #[test]
+    fn uf2_application_only_at_plus_256_still_boots() {
+        let mut table = [0; 8];
+        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
+        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
+        let mut sys = Rp2040System::new();
+        load_uf2(&mut sys, &uf2_block(0x1000_0100, &table), &args).unwrap();
+        assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
+        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
     }
 }
