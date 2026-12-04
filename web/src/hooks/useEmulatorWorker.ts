@@ -10,17 +10,27 @@ import type {
 import EmulatorWorker from "../worker/emulator.worker?worker";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 
-export type ScenarioStatus = "idle" | "loading-module" | "running" | "done" | "stopped" | "compile-error" | "error";
+export type ScenarioStatus =
+  | "idle"
+  | "loading-module"
+  | "running"
+  | "done"
+  | "stopped"
+  | "compile-error"
+  | "error";
 
 export function useEmulatorWorker(board: Board) {
   const [workerGeneration, setWorkerGeneration] = useState(0);
   const [scenarioStatus, setScenarioStatus] = useState<ScenarioStatus>("idle");
-  const [scenarioResult, setScenarioResult] = useState<Extract<WorkerEvent, { type: "scenario_done" }> | null>(null);
+  const [scenarioResult, setScenarioResult] = useState<
+    Extract<WorkerEvent, { type: "scenario_done" }> | null
+  >(null);
   const [scenarioDiagnostics, setScenarioDiagnostics] = useState<unknown[]>([]);
   const [scenarioTypes, setScenarioTypes] = useState<string | null>(null);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const scenarioStatusRef = useRef<ScenarioStatus>("idle");
   const scenarioStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const compileRequestRef = useRef(0);
   const lastGoodLoadRef = useRef<{ data: Uint8Array; name: string } | null>(null);
   const loadKindRef = useRef<"load" | "reset" | "recovery" | null>(null);
   const recoveringRef = useRef(false);
@@ -28,9 +38,13 @@ export function useEmulatorWorker(board: Board) {
     scenarioStatusRef.current = status;
     setScenarioStatus(status);
   };
-  const scenarioBusy = () => scenarioStatusRef.current === "running" || scenarioStatusRef.current === "loading-module";
+  const scenarioBusy = () =>
+    scenarioStatusRef.current === "running" ||
+    scenarioStatusRef.current === "loading-module";
   const clearScenarioStopTimer = () => {
-    if (scenarioStopTimerRef.current !== null) clearTimeout(scenarioStopTimerRef.current);
+    if (scenarioStopTimerRef.current !== null) {
+      clearTimeout(scenarioStopTimerRef.current);
+    }
     scenarioStopTimerRef.current = null;
   };
   const [wasmReady, setWasmReady] = useState(false);
@@ -272,6 +286,7 @@ export function useEmulatorWorker(board: Board) {
           setError(null);
           break;
         case "scenario_started":
+          if (scenarioStatusRef.current !== "loading-module") break;
           if (event.epoch < uartEpochRef.current) break;
           uartEpochRef.current = event.epoch;
           setUartEpoch(event.epoch);
@@ -294,6 +309,12 @@ export function useEmulatorWorker(board: Board) {
         case "scenario_stopped":
           if (event.epoch < uartEpochRef.current) break;
           clearScenarioStopTimer();
+          if (event.epoch > uartEpochRef.current) {
+            uartEpochRef.current = event.epoch;
+            setUartEpoch(event.epoch);
+            resetAllUartOutput();
+            setRttOutput("");
+          }
           setScenario("stopped");
           setTick(event.tick);
           break;
@@ -306,11 +327,10 @@ export function useEmulatorWorker(board: Board) {
           setScenario("compile-error");
           break;
         case "scenario_compiled":
-          if (event.epoch < uartEpochRef.current) break;
+          if (event.requestId !== compileRequestRef.current) break;
           setScenarioDiagnostics(event.diagnostics);
           break;
         case "scenario_types":
-          if (event.epoch < uartEpochRef.current) break;
           setScenarioTypes(event.dts);
           break;
         case "scenario_error":
@@ -609,26 +629,38 @@ export function useEmulatorWorker(board: Board) {
     setWorkerGeneration((n) => n + 1);
   }, [resetAllUartOutput]);
 
-  const runScenario = useCallback((source: string, options: { seed: string; limitTicks?: number }) => {
-    if (!loaded || loadInProgressRef.current || scenarioStatusRef.current === "running" || scenarioStatusRef.current === "loading-module") return;
-    setScenario("loading-module");
-    setScenarioError(null);
-    setScenarioResult(null);
-    setScenarioDiagnostics([]);
-    send({ type: "scenario_run", source, ...options });
-  }, [loaded]);
+  const runScenario = useCallback(
+    (source: string, options: { seed: string; limitTicks?: number }) => {
+      if (!loaded || loadInProgressRef.current || scenarioBusy()) return;
+      setScenario("loading-module");
+      setScenarioError(null);
+      setScenarioResult(null);
+      setScenarioDiagnostics([]);
+      send({ type: "scenario_run", source, ...options });
+    },
+    [loaded],
+  );
 
   const stopScenario = useCallback(() => {
-    if (scenarioStatusRef.current !== "running") return;
+    if (!scenarioBusy()) return;
+    const wasLoading = scenarioStatusRef.current === "loading-module";
     send({ type: "scenario_stop" });
     clearScenarioStopTimer();
+    if (wasLoading) {
+      setScenario("stopped");
+      return;
+    }
     scenarioStopTimerRef.current = setTimeout(() => {
       if (scenarioStatusRef.current === "running") forceStopScenario();
     }, 2000);
   }, [forceStopScenario]);
 
   const compileScenario = useCallback((source: string) => {
-    send({ type: "scenario_compile", source });
+    send({
+      type: "scenario_compile",
+      source,
+      requestId: ++compileRequestRef.current,
+    });
   }, []);
   const requestScenarioTypes = useCallback(() => send({ type: "scenario_types" }), []);
 
@@ -643,8 +675,13 @@ export function useEmulatorWorker(board: Board) {
   });
 
   return {
-    scenario: { status: scenarioStatus, result: scenarioResult, diagnostics: scenarioDiagnostics,
-      types: scenarioTypes, error: scenarioError },
+    scenario: {
+      status: scenarioStatus,
+      result: scenarioResult,
+      diagnostics: scenarioDiagnostics,
+      types: scenarioTypes,
+      error: scenarioError,
+    },
     runScenario,
     stopScenario,
     forceStopScenario,

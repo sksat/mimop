@@ -84,7 +84,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
 // Import the handler factory (to be implemented)
 // The worker exports a createHandler function for testability
 import { createHandler } from "./emulator.worker";
-import type { ScenarioBridgeLike } from "./emulator.worker";
+import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
 
 describe("scenario worker", () => {
   it("reports compile diagnostics without starting execution", async () => {
@@ -132,6 +132,39 @@ describe("scenario worker", () => {
     expect(scenario.scenario_stop).toHaveBeenCalledOnce();
     expect(events).toContainEqual({ type: "scenario_stopped", epoch: 2, tick: 0 });
     expect(events.some((e) => e.type === "scenario_done")).toBe(false);
+  });
+
+  it("accepts a new start after cancelling a pending module load", async () => {
+    const events: WorkerEvent[] = [];
+    let resolveModule!: (module: ScenarioModule) => void;
+    const modulePromise = new Promise<ScenarioModule>((resolve) => {
+      resolveModule = resolve;
+    });
+    const ordinary = createMockBridge();
+    const scenario = {
+      ...createMockBridge(),
+      scenario_start: vi.fn(() => JSON.stringify({ status: "done", passed: true, tick: 0, outcome: {}, text: "pass" })),
+      scenario_resume: vi.fn(() => ""),
+      scenario_stop: vi.fn(() => ""),
+    };
+    const handle = createHandler(
+      (event) => events.push(event),
+      (() => ordinary) as CreateEmulator,
+      () => modulePromise,
+    );
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "scenario_run", source: "first", seed: "0" });
+    handle({ type: "scenario_stop" });
+    handle({ type: "scenario_run", source: "second", seed: "0" });
+    resolveModule({
+      create: () => scenario as unknown as ScenarioBridgeLike,
+      compile: () => "{}",
+      types: () => "",
+    });
+    await vi.waitFor(() => expect(events.some((event) => event.type === "scenario_done")).toBe(true));
+    expect(scenario.scenario_start).toHaveBeenCalledTimes(1);
+    expect(scenario.scenario_start).toHaveBeenCalledWith("second", "0", undefined);
   });
   it("loads lazily, keeps the old bridge on failure, and rejects missing firmware", async () => {
     const events: WorkerEvent[] = [];
@@ -194,6 +227,35 @@ describe("scenario worker", () => {
     handle({ type: "reset" });
     expect(scenario.step_one).toHaveBeenCalledOnce();
     expect(scenario.load_elf).toHaveBeenCalledTimes(2);
+  });
+
+  it("compiles and serves board types while a scenario owns the emulator", async () => {
+    const events: WorkerEvent[] = [];
+    const ordinary = createMockBridge();
+    const scenario = {
+      ...createMockBridge(),
+      scenario_start: vi.fn(() => JSON.stringify({ status: "running", tick: 0 })),
+      scenario_resume: vi.fn(() => JSON.stringify({ status: "running", tick: 1 })),
+      scenario_stop: vi.fn(() => JSON.stringify({ status: "stopped", tick: 1 })),
+    };
+    const handle = createHandler(
+      (event) => events.push(event),
+      (() => ordinary) as CreateEmulator,
+      async () => ({
+        create: () => scenario as unknown as ScenarioBridgeLike,
+        compile: () => JSON.stringify({ diagnostics: [] }),
+        types: () => "board types",
+      }),
+    );
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "scenario_run", source: "", seed: "0" });
+    await vi.waitFor(() => expect(events.some((event) => event.type === "scenario_started")).toBe(true));
+    handle({ type: "scenario_compile", source: "", requestId: 7 });
+    handle({ type: "scenario_types" });
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "scenario_compiled", requestId: 7 })));
+    expect(events).toContainEqual(expect.objectContaining({ type: "scenario_types", dts: "board types" }));
+    handle({ type: "scenario_stop" });
   });
 });
 

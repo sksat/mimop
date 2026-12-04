@@ -102,10 +102,23 @@ export type WorkerEvent =
   | { type: "ready" }
   | { type: "scenario_started"; epoch: number }
   | { type: "scenario_progress"; epoch: number; tick: number }
-  | { type: "scenario_done"; epoch: number; passed: boolean; tick: number; outcome: unknown; text: string; log: unknown[] }
+  | {
+      type: "scenario_done";
+      epoch: number;
+      passed: boolean;
+      tick: number;
+      outcome: unknown;
+      text: string;
+      log: unknown[];
+    }
   | { type: "scenario_compile_error"; epoch: number; diagnostics: unknown[] }
   | { type: "scenario_stopped"; epoch: number; tick: number }
-  | { type: "scenario_compiled"; epoch: number; requestId?: number; diagnostics: unknown[] }
+  | {
+      type: "scenario_compiled";
+      epoch: number;
+      requestId?: number;
+      diagnostics: unknown[];
+    }
   | { type: "scenario_types"; epoch: number; dts: string }
   | { type: "scenario_error"; epoch: number; message: string }
   | { type: "init_done"; sysClkHz: number }

@@ -1055,6 +1055,22 @@ body {
 .workbench-controls { display: contents; }
 .workbench-sidebar { grid-column: 1; grid-row: 1 / span 4; }
 .workbench-controls > :not(.workbench-sidebar) { grid-column: 2; }
+.scenario-panel { min-width: 0; background: var(--bg-surface); border: 1px solid var(--border-medium); border-radius: var(--radius-sm); color: var(--text-primary); }
+.scenario-toggle { width: 100%; padding: 10px 12px; text-align: left; background: transparent; border: 0; color: var(--text-primary); font: 600 14px var(--font-ui); cursor: pointer; }
+.scenario-toggle span { float: right; }
+.scenario-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-top: 1px solid var(--border-subtle); font-size: 12px; }
+.scenario-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.scenario-row select, .scenario-row input { min-width: 0; max-width: 100%; padding: 6px; background: var(--bg-panel); color: var(--text-primary); border: 1px solid var(--border-medium); border-radius: var(--radius-sm); }
+.scenario-row input { width: 110px; }
+.scenario-guidance { margin: 0; color: var(--text-secondary); }
+.scenario-monaco, .scenario-textarea { width: 100%; height: 280px; border: 1px solid var(--border-medium); }
+.scenario-monaco[aria-hidden="true"] { display: none; }
+.scenario-textarea { resize: vertical; padding: 8px; background: var(--uart-output-bg); color: var(--text-primary); font: 12px/1.5 var(--font-mono); }
+.scenario-result { overflow-wrap: anywhere; }
+.scenario-result h3 { font-size: 12px; margin: 8px 0 3px; }
+.scenario-result p { margin: 4px 0; }
+.scenario-report, .scenario-result pre { overflow-x: auto; white-space: pre-wrap; color: var(--text-primary); font: 12px/1.5 var(--font-mono); }
+.scenario-site { background: transparent; border: 0; padding: 0; color: var(--focus-ring); font: inherit; text-decoration: underline; cursor: pointer; }
 @media (max-width: 720px) {
   .workbench-sidebar,
   .workbench-controls > :not(.workbench-sidebar) {

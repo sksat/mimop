@@ -136,6 +136,21 @@ prevent binaries drifting from sources. CI builds them before Pages and
 Playwright; without them, local development simply hides the sample picker,
 and `e2e/samples.spec.ts` is skipped (its manifest check fails when `CI` is set).
 
+## Scenarios
+
+Open **Scenarios** below the UART output to edit and run a TypeScript scenario.
+Choose a board-specific example and use **Load firmware sample** to load its
+paired ELF. A run starts from reset; when it finishes or is stopped, the board
+remains paused at its final tick, so Run, Step, and Reset work normally. The
+result shows the CLI report, logs, warnings, and failure details. Click a
+`scenario.ts:line:column` site to jump to its source in the editor; Monaco's
+usual keyboard shortcuts also work.
+
+Monaco and the scenario WASM package load only when needed. Monaco's TypeScript
+diagnostics guide editing; the shared CLI/browser executor strips types at run
+time and does not type-check the script. Drafts are saved per board when browser
+storage is available.
+
 ## Scenario WASM
 
 The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).

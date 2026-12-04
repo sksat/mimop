@@ -18,6 +18,7 @@ const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
 const avr = "soc/atmega328p/tests/firmware/";
+const scenario = "cli/tests/fixtures/scenario/";
 
 const catalog = [
   {
@@ -74,6 +75,29 @@ const catalog = [
     title: "UNO UART hello",
     description: "Writes Hello to USART0 once.",
     source: [avr + "uart_hello.S"],
+    recipe: "avr",
+  },
+  // Firmware paired with the scenario examples; listed last so the
+  // general-purpose samples stay first in the picker.
+  ...[
+    ["s1", "Ready and press", "Announces ready and reports a GPIO2 press."],
+    ["s2", "Debounced press", "Debounces a bouncing GPIO2 input."],
+    ["s3", "ADC and UART", "Reads ADC values on UART command."],
+    ["s6", "GPIO mirror", "Mirrors GPIO3 input to GPIO4."],
+  ].map(([name, title, description]) => ({
+    id: `scenario-${name}`,
+    boards: ["pico"],
+    title,
+    description,
+    source: [scenario + `${name}.c`, scenario + "_startup.s", rp0 + "minimal.ld"],
+    recipe: "rp2040-c",
+  })),
+  {
+    id: "scenario-uno",
+    boards: ["arduino-uno"],
+    title: "UNO button and LED",
+    description: "Announces ready and lights D13 when D2 is pressed.",
+    source: [scenario + "uno.S"],
     recipe: "avr",
   },
 ];

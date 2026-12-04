@@ -15,7 +15,7 @@ export default defineConfig({
   },
   server: {
     fs: {
-      allow: [wasmPkgPath, scenarioPkgPath, "."],
+      allow: [wasmPkgPath, scenarioPkgPath, path.resolve(__dirname, ".."), "."],
     },
   },
   test: {

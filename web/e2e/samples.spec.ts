@@ -110,6 +110,16 @@ for (const board of [
             await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
           }
         }
+      } else if (sample.id.startsWith("scenario-")) {
+        // These fixtures wait for scenario inputs; scenario.spec.ts runs
+        // their scenarios. Here they only have to boot.
+        if (["scenario-s1", "scenario-s3", "scenario-uno"].includes(sample.id)) {
+          await expect(
+            page.getByRole("textbox", { name: "UART0 Output (output)" }),
+          ).toHaveValue(/ready/, { timeout: 15000 });
+        } else {
+          await expect(status).toHaveText("Running");
+        }
       } else {
         const expected = sample.id === "rp2040-uart-echo"
           ? /port0 ready/

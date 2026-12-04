@@ -73,7 +73,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.tick).toBe(12);
   });
 
-  it("drops stale scenario diagnostics and type replies after a reset", () => {
+  it("keeps board types across UART epochs and accepts only the latest compile reply", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1])));
     simulateEvent({ type: "load_done", rtt: false });
@@ -82,10 +82,28 @@ describe("useEmulatorWorker", () => {
       result.current.requestScenarioTypes();
       result.current.reset();
     });
-    simulateEvent({ type: "scenario_compiled", epoch: 1, diagnostics: [{ message: "old" }] });
+    const first = mockWorker.postMessage.mock.calls.find((call) => call[0].type === "scenario_compile")?.[0];
+    act(() => result.current.compileScenario("new"));
+    simulateEvent({ type: "scenario_compiled", epoch: 1, requestId: first.requestId, diagnostics: [{ message: "old" }] });
     simulateEvent({ type: "scenario_types", epoch: 1, dts: "old" });
     expect(result.current.scenario.diagnostics).toEqual([]);
-    expect(result.current.scenario.types).toBeNull();
+    expect(result.current.scenario.types).toBe("old");
+    simulateEvent({ type: "scenario_compiled", epoch: 1, requestId: first.requestId + 1, diagnostics: [{ message: "new" }] });
+    expect(result.current.scenario.diagnostics).toEqual([{ message: "new" }]);
+  });
+  it("stops while the scenario module is loading without a worker reply", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("source", { seed: "0" }));
+    expect(result.current.scenario.status).toBe("loading-module");
+    act(() => result.current.stopScenario());
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "scenario_stop" });
+    expect(result.current.scenario.status).toBe("stopped");
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    expect(result.current.scenario.status).toBe("stopped");
+    act(() => vi.advanceTimersByTime(2100));
+    expect(mockWorker.terminate).not.toHaveBeenCalled();
   });
   it("drops untagged output and stale warnings", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));

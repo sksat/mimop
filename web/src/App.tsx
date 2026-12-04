@@ -10,6 +10,7 @@ import {
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
+import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { StatusBar } from "./components/StatusBar";
 import { DebugDrawer } from "./components/DebugDrawer";
 import { BoardSelector } from "./components/board/Selector";
@@ -393,6 +394,21 @@ function Workbench({
                 RTT: not used by this firmware (no _SEGGER_RTT symbol)
               </p>
             )}
+            {emu.scenario && <ScenarioPanel
+              board={board}
+              samples={sampleLoader.samples}
+              loadedSampleId={sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}
+              loadSample={sampleLoader.loadSelectedSample}
+              loaded={emu.loaded}
+              running={emu.running}
+              sysClkHz={emu.sysClkHz}
+              tick={emu.tick}
+              scenario={emu.scenario}
+              runScenario={emu.runScenario}
+              stopScenario={emu.stopScenario}
+              compileScenario={emu.compileScenario}
+              requestScenarioTypes={emu.requestScenarioTypes}
+            />}
             {emu.error && (
               <div className="notice notice-error" role="alert">
                 <span>{emu.error}</span>

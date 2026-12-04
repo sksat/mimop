@@ -117,16 +117,22 @@ export function createHandler(
   let scenarioBridge: ScenarioBridgeLike | null = null;
   let scenarioModulePromise: Promise<ScenarioModule> | null = null;
   let scenarioRunning = false;
-  let scenarioLoading = false;
+  let scenarioLoadingGeneration: number | null = null;
   let scenarioGeneration = 0;
   let scenarioBatchSize = 10_000;
-  const scenarioError = (message: string, epoch = uartEpoch) => post({ type: "scenario_error", epoch, message });
+  const scenarioError = (message: string, epoch = uartEpoch) => {
+    post({ type: "scenario_error", epoch, message });
+  };
   function moduleOnce(): Promise<ScenarioModule> {
-    if (!loadScenarioModule) return Promise.reject(new Error("scenario module unavailable"));
-    if (!scenarioModulePromise) scenarioModulePromise = loadScenarioModule().catch((error) => {
-      scenarioModulePromise = null;
-      throw error;
-    });
+    if (!loadScenarioModule) {
+      return Promise.reject(new Error("scenario module unavailable"));
+    }
+    if (!scenarioModulePromise) {
+      scenarioModulePromise = loadScenarioModule().catch((error) => {
+        scenarioModulePromise = null;
+        throw error;
+      });
+    }
     return scenarioModulePromise;
   }
   let running = false;
@@ -470,11 +476,21 @@ export function createHandler(
   }
 
   function postPausedState() {
-    if (!emu) return;
+    if (!emu) {
+      return;
+    }
     drainUart();
     drainRtt();
-    post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
-    if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+    post({
+      type: "state",
+      ...readState(),
+      running: false,
+      speed: undefined,
+      targetSpeed,
+    });
+    if (debugSnapshotSubscribed) {
+      emitDebugSnapshotNow();
+    }
   }
 
   function finishScenario(result: Record<string, unknown>) {
@@ -482,38 +498,73 @@ export function createHandler(
     stopScheduling();
     drainUart();
     drainRtt();
-    post({ type: "scenario_done", epoch: uartEpoch,
-      passed: result.passed === true, tick: Number(result.tick),
-      outcome: result.outcome, text: String(result.text ?? ""),
-      log: Array.isArray(result.log) ? result.log : [] });
-    post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
-    if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+    post({
+      type: "scenario_done",
+      epoch: uartEpoch,
+      passed: result.passed === true,
+      tick: Number(result.tick),
+      outcome: result.outcome,
+      text: String(result.text ?? ""),
+      log: Array.isArray(result.log) ? result.log : [],
+    });
+    post({
+      type: "state",
+      ...readState(),
+      running: false,
+      speed: undefined,
+      targetSpeed,
+    });
+    if (debugSnapshotSubscribed) {
+      emitDebugSnapshotNow();
+    }
   }
 
   function scenarioIteration() {
-    if (!scenarioRunning || !scenarioBridge || !emu) return;
+    if (!scenarioRunning || !scenarioBridge || !emu) {
+      return;
+    }
     const before = performance.now();
     const previousTick = emu.current_tick();
     try {
-      const result = JSON.parse(scenarioBridge.scenario_resume(scenarioBatchSize)) as Record<string, unknown>;
-      if (result.status === "done") { finishScenario(result); return; }
-      if (result.status !== "running") throw new Error(`unexpected scenario status ${String(result.status)}`);
+      const result = JSON.parse(
+        scenarioBridge.scenario_resume(scenarioBatchSize),
+      ) as Record<string, unknown>;
+      if (result.status === "done") {
+        finishScenario(result);
+        return;
+      }
+      if (result.status !== "running") {
+        throw new Error(`unexpected scenario status ${String(result.status)}`);
+      }
       const after = performance.now();
       const tick = Number(result.tick);
       if (after - lastStateWallTime >= STATE_INTERVAL_MS) {
         drainUart();
         drainRtt();
         post({ type: "scenario_progress", epoch: uartEpoch, tick });
-        post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
+        post({
+          type: "state",
+          ...readState(),
+          running: false,
+          speed: undefined,
+          targetSpeed,
+        });
         lastStateWallTime = after;
       }
       maybeEmitDebugSnapshot(after);
-      const next = computeNextBatch({ wallElapsedMs: after - before,
-        ticksExecuted: tick - previousTick, sysClkHz: cachedSysClkHz,
-        targetSpeed, currentBatchSize: scenarioBatchSize });
+      const next = computeNextBatch({
+        wallElapsedMs: after - before,
+        ticksExecuted: tick - previousTick,
+        sysClkHz: cachedSysClkHz,
+        targetSpeed,
+        currentBatchSize: scenarioBatchSize,
+      });
       scenarioBatchSize = next.batchSize;
-      if (next.sleepMs === 0 && targetSpeed === "unlimited") zeroDelayScheduler.schedule(scenarioIteration);
-      else timerId = setTimeout(scenarioIteration, next.sleepMs);
+      if (next.sleepMs === 0 && targetSpeed === "unlimited") {
+        zeroDelayScheduler.schedule(scenarioIteration);
+      } else {
+        timerId = setTimeout(scenarioIteration, next.sleepMs);
+      }
     } catch (error) {
       scenarioRunning = false;
       stopScheduling();
@@ -523,18 +574,29 @@ export function createHandler(
   }
 
   async function startScenario(source: string, seed: string, limitTicks?: number) {
-    if (scenarioRunning || scenarioLoading) return;
-    if (!lastGoodElf || !emu) { scenarioError("No firmware loaded for scenario"); return; }
-    scenarioLoading = true;
+    if (scenarioRunning || scenarioLoadingGeneration !== null) {
+      return;
+    }
+    if (!lastGoodElf || !emu) {
+      scenarioError("No firmware loaded for scenario");
+      return;
+    }
     const generation = ++scenarioGeneration;
+    scenarioLoadingGeneration = generation;
     try {
       const module = await moduleOnce();
-      if (generation !== scenarioGeneration || !emu) return;
+      if (generation !== scenarioGeneration || !emu) {
+        return;
+      }
       let candidate = scenarioBridge;
       if (!candidate) {
         candidate = module.create(board);
-        try { candidate.load_elf(lastGoodElf); }
-        catch (error) { candidate.free(); throw error; }
+        try {
+          candidate.load_elf(lastGoodElf);
+        } catch (error) {
+          candidate.free();
+          throw error;
+        }
       }
       stopScheduling();
       clearPendingUartRx();
@@ -547,10 +609,15 @@ export function createHandler(
       uartEpoch += 1;
       discardAllUartTx();
       emu.drain_rtt_string();
-      const result = JSON.parse(candidate.scenario_start(source, seed, limitTicks)) as Record<string, unknown>;
+      const result = JSON.parse(
+        candidate.scenario_start(source, seed, limitTicks),
+      ) as Record<string, unknown>;
       if (result.status === "compile_error") {
-        post({ type: "scenario_compile_error", epoch: uartEpoch,
-          diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [] });
+        post({
+          type: "scenario_compile_error",
+          epoch: uartEpoch,
+          diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [],
+        });
         postPausedState();
       } else if (result.status === "done") {
         post({ type: "scenario_started", epoch: uartEpoch });
@@ -560,15 +627,29 @@ export function createHandler(
         scenarioBatchSize = 10_000;
         lastStateWallTime = performance.now();
         post({ type: "scenario_started", epoch: uartEpoch });
-        post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
+        post({
+          type: "state",
+          ...readState(),
+          running: false,
+          speed: undefined,
+          targetSpeed,
+        });
         zeroDelayScheduler.schedule(scenarioIteration);
-      } else throw new Error(`unexpected scenario status ${String(result.status)}`);
+      } else {
+        throw new Error(`unexpected scenario status ${String(result.status)}`);
+      }
     } catch (error) {
       if (generation === scenarioGeneration) {
         scenarioError(String(error));
-        if (!running) postPausedState();
+        if (!running) {
+          postPausedState();
+        }
       }
-    } finally { scenarioLoading = false; }
+    } finally {
+      if (scenarioLoadingGeneration === generation) {
+        scenarioLoadingGeneration = null;
+      }
+    }
   }
 
   function runIteration() {
@@ -748,8 +829,14 @@ export function createHandler(
   }
 
   return function handle(cmd: WorkerCommand) {
-    if (scenarioRunning && ["run", "pause", "step", "reset", "load_elf", "push_uart_rx", "scenario_run", "scenario_compile", "scenario_types"].includes(cmd.type)) {
-      post({ type: "warning", epoch: uartEpoch, message: `${cmd.type}: scenario owns the emulator until Stop` });
+    if (scenarioRunning && [
+      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "scenario_run",
+    ].includes(cmd.type)) {
+      post({
+        type: "warning",
+        epoch: uartEpoch,
+        message: `${cmd.type}: scenario owns the emulator until Stop`,
+      });
       return;
     }
     switch (cmd.type) {
@@ -759,30 +846,48 @@ export function createHandler(
       }
       case "scenario_stop": {
         ++scenarioGeneration;
+        scenarioLoadingGeneration = null;
         if (scenarioRunning && scenarioBridge) {
           const result = JSON.parse(scenarioBridge.scenario_stop()) as { tick?: number };
           scenarioRunning = false;
           stopScheduling();
           drainUart();
           drainRtt();
-          post({ type: "scenario_stopped", epoch: uartEpoch, tick: result.tick ?? emu!.current_tick() });
+          post({
+            type: "scenario_stopped",
+            epoch: uartEpoch,
+            tick: result.tick ?? emu!.current_tick(),
+          });
           postPausedState();
         }
         break;
       }
       case "scenario_compile": {
         const requestEpoch = uartEpoch;
-        void moduleOnce().then((module) => {
-          const result = JSON.parse(module.compile(cmd.source)) as { diagnostics?: unknown[] };
-          post({ type: "scenario_compiled", epoch: requestEpoch, requestId: cmd.requestId,
-            diagnostics: result.diagnostics ?? [] });
-        }).catch((error) => scenarioError(String(error), requestEpoch));
+        void moduleOnce()
+          .then((module) => {
+            const result = JSON.parse(module.compile(cmd.source)) as {
+              diagnostics?: unknown[];
+            };
+            post({
+              type: "scenario_compiled",
+              epoch: requestEpoch,
+              requestId: cmd.requestId,
+              diagnostics: result.diagnostics ?? [],
+            });
+          })
+          .catch((error) => scenarioError(String(error), requestEpoch));
         break;
       }
       case "scenario_types": {
         const requestEpoch = uartEpoch;
-        void moduleOnce().then((module) => post({ type: "scenario_types", epoch: requestEpoch,
-          dts: module.types(board) })).catch((error) => scenarioError(String(error), requestEpoch));
+        void moduleOnce()
+          .then((module) => post({
+            type: "scenario_types",
+            epoch: requestEpoch,
+            dts: module.types(board),
+          }))
+          .catch((error) => scenarioError(String(error), requestEpoch));
         break;
       }
       case "init": {
@@ -1004,11 +1109,14 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
       (board) => new EmulatorBridge(board),
       async () => {
         const scenario = await import("essiun-wasm-scenario");
-        const scenarioUrl = (await import("essiun-wasm-scenario/essiun_wasm_scenario_bg.wasm?url")).default;
+        const scenarioUrl = (
+          await import("essiun-wasm-scenario/essiun_wasm_scenario_bg.wasm?url")
+        ).default;
         await scenario.default({ module_or_path: scenarioUrl });
         return {
           create: (board: string) => new scenario.EmulatorBridge(board),
-          compile: (source: string) => scenario.EmulatorBridge.scenario_compile(source),
+          compile: (source: string) =>
+            scenario.EmulatorBridge.scenario_compile(source),
           types: scenario.scenario_types,
         };
       },
