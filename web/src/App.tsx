@@ -202,7 +202,11 @@ function Workbench({
         </div>
         {(!emu.loaded || emu.halted || emu.running || loadBusy) && (
           <p
-            id={!emu.loaded || emu.halted ? "run-step-hint" : undefined}
+            id={
+              !emu.loaded || emu.halted || loadBusy
+                ? "run-step-hint"
+                : undefined
+            }
             className="toolbar-hint"
           >
             {toolbarHint(emu.running, loadBusy, emu.halted, emu.haltReason)}

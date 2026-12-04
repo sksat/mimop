@@ -77,6 +77,10 @@ export function Controls({
   const selectValue =
     targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
 
+  // A pending load (file read, sample fetch, worker load) would replace
+  // the firmware right after a Run/Step, so they wait for it too.
+  const runStepBlocked = !loaded || halted || loadInProgress;
+
   return (
     <div className="controls-strip">
       <div className="control-buttons">
@@ -88,8 +92,8 @@ export function Controls({
           <button
             className="btn btn-run"
             onClick={onRun}
-            disabled={!loaded || halted}
-            aria-describedby={!loaded || halted ? "run-step-hint" : undefined}
+            disabled={runStepBlocked}
+            aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
           >
             Run
           </button>
@@ -97,8 +101,8 @@ export function Controls({
         <button
           className="btn"
           onClick={onStep}
-          disabled={!loaded || running || halted}
-          aria-describedby={!loaded || halted ? "run-step-hint" : undefined}
+          disabled={runStepBlocked || running}
+          aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
         >
           Step
         </button>

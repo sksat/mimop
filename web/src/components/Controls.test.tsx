@@ -21,6 +21,18 @@ const defaultProps = {
 };
 
 describe("Controls", () => {
+  it("disables Run and Step while a replacement firmware is loading", () => {
+    // The old firmware is still loaded, but a run started now would be
+    // stopped by the pending load a moment later.
+    render(<Controls {...defaultProps} loadInProgress />);
+    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Step" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run" })).toHaveAttribute(
+      "aria-describedby",
+      "run-step-hint",
+    );
+  });
+
   it("enables Reset for loaded firmware, including running and halted", () => {
     const onReset = vi.fn();
     const { rerender } = render(<Controls {...defaultProps} loaded={false} onReset={onReset} />);
