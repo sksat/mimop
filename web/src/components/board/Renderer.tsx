@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
-
-type PinColor = "gpio" | "gnd" | "pwr" | "adc" | "sys" | "debug" | "spi" | "i2c" | "uart";
+import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
+import type { PinColor } from "./pinColors";
 
 interface PinDef {
   pin: number;
@@ -102,30 +102,6 @@ function readPinState(
   };
 }
 
-const PIN_COLORS: Record<PinColor, string> = {
-  gpio: "#80bc49",
-  gnd: "#363a44",
-  pwr: "#e73333",
-  adc: "#f5adae",
-  sys: "#f9ea32",
-  debug: "#cdcccc",
-  spi: "#6b8e4e",
-  i2c: "#888",
-  uart: "#4a9bd9",
-};
-
-const PIN_TEXT_COLORS: Record<PinColor, string> = {
-  gpio: "#fff",
-  gnd: "#fff",
-  pwr: "#fff",
-  adc: "#222",
-  sys: "#222",
-  debug: "#222",
-  spi: "#fff",
-  i2c: "#fff",
-  uart: "#fff",
-};
-
 export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
@@ -172,7 +148,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                     height={layout.labelHeight}
                     rx="4"
                     fill={PIN_COLORS[p.color]}
-                    opacity="0.9"
+                    opacity="1"
                   />
                   {active && (
                     <rect
@@ -206,10 +182,10 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                       y={y + 1}
                       textAnchor="end"
                       dominantBaseline="middle"
-                      fill={PIN_TEXT_COLORS[p.color]}
+                      fill="var(--text-primary)"
                       fontSize={pinNumFontSize}
                       fontFamily="monospace"
-                      opacity="0.7"
+                      opacity="1"
                     >
                       {p.pin}
                     </text>
@@ -232,7 +208,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                     height={layout.labelHeight}
                     rx="4"
                     fill={PIN_COLORS[p.color]}
-                    opacity="0.9"
+                    opacity="1"
                   />
                   {active && (
                     <rect
@@ -266,10 +242,10 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                       y={y + 1}
                       textAnchor="start"
                       dominantBaseline="middle"
-                      fill={PIN_TEXT_COLORS[p.color]}
+                      fill="var(--text-primary)"
                       fontSize={pinNumFontSize}
                       fontFamily="monospace"
-                      opacity="0.7"
+                      opacity="1"
                     >
                       {p.pin}
                     </text>
@@ -290,7 +266,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                     height={layout.labelHeight * 0.83}
                     rx="4"
                     fill={PIN_COLORS[p.color]}
-                    opacity="0.9"
+                    opacity="1"
                   />
                   <text
                     x={x}
@@ -316,7 +292,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
         {ledOn !== undefined && (
           <div
             className="led-status-text"
-            style={{ color: ledOn ? "#00ff44" : "#55556a" }}
+            style={{ color: ledOn ? "var(--led-green-on)" : "var(--text-muted)" }}
           >
             <span>{config.ledLabel}: </span>
             <span>{ledOn ? "ON" : "OFF"}</span>

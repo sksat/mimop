@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
+  compact?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
   boardName: string;
   samples?: Sample[];
   onLoadSample?: (sample: Sample) => Promise<void>;
@@ -17,6 +20,8 @@ interface ElfLoaderProps {
 }
 
 export function ElfLoader({
+  compact = false,
+  inputRef: sharedInputRef,
   boardName,
   samples = [],
   onLoadSample,
@@ -29,7 +34,8 @@ export function ElfLoader({
   onReadError,
   onRetry,
 }: ElfLoaderProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const localInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = sharedInputRef ?? localInputRef;
   const lastFileRef = useRef<File | null>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
@@ -121,8 +127,8 @@ export function ElfLoader({
   };
 
   return (
-    <div className="elf-loader">
-      {(state === "no-firmware" || state === "load-failed") && (
+    <div className={compact ? "elf-loader elf-loader-compact" : "elf-loader"}>
+      {!compact && (state === "no-firmware" || state === "load-failed") && (
         <div className="elf-empty">
           <h2>Load firmware to start</h2>
           <p>
@@ -137,6 +143,7 @@ export function ElfLoader({
           Loading {readingName ?? fileName}…
         </p>
       )}
+      {compact && state === "no-firmware" && <span className="elf-file-name">None</span>}
       {state !== "no-firmware" &&
         state !== "loading" &&
         state !== "load-failed" &&
@@ -153,7 +160,7 @@ export function ElfLoader({
           disabled={blocked}
           onClick={() => inputRef.current?.click()}
         >
-          {fileName ? "Load another…" : "Choose ELF file"}
+          {compact ? "Open ELF…" : "Choose ELF file"}
         </button>
         {state === "load-failed" && (
           <button
@@ -168,7 +175,7 @@ export function ElfLoader({
       </div>
       {samples.length > 0 &&
         onLoadSample &&
-        (state === "no-firmware" || state === "load-failed" ? (
+        (!compact && (state === "no-firmware" || state === "load-failed") ? (
           <div
             className="elf-samples"
             role="group"
@@ -176,22 +183,22 @@ export function ElfLoader({
           >
             <p id="sample-group-label">Try a sample</p>
             {samples.map((sample) => (
-              <div key={sample.id} className="elf-sample">
-                <button
+              <button
+                  key={sample.id}
                   type="button"
-                  className="btn"
+                  className="elf-sample-row"
+                  aria-label={`${sample.title}: ${sample.description}`}
                   disabled={blocked}
                   onClick={() => void onLoadSample(sample)}
                 >
-                  {sample.title}
-                </button>
-                <span>{sample.description}</span>
-              </div>
+                  <span className="elf-sample-title">{sample.title}</span>
+                  <span className="elf-sample-description">{sample.description}</span>
+              </button>
             ))}
           </div>
         ) : (
           <label>
-            Try a sample
+            <span className="visually-hidden">Try a sample</span>
             <select
               className="speed-select"
               disabled={blocked}
@@ -203,7 +210,7 @@ export function ElfLoader({
                 if (sample) void onLoadSample(sample);
               }}
             >
-              <option value="">Choose sample…</option>
+              <option value="">Try a sample</option>
               {samples.map((sample) => (
                 <option key={sample.id} value={sample.id}>
                   {sample.title}
@@ -212,7 +219,7 @@ export function ElfLoader({
             </select>
           </label>
         ))}
-      {blocked && <p className="elf-hint">{blockedReason}</p>}
+      {blocked && !compact && <p className="elf-hint">{blockedReason}</p>}
       {dropMessage && (
         <p className="elf-drop-message" role="status">
           {dropMessage}

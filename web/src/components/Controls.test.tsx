@@ -88,8 +88,8 @@ describe("Controls", () => {
   });
 
   it("shows speed when provided", () => {
-    render(<Controls {...defaultProps} tick={1000} speed={0.05} />);
-    expect(screen.getByText(/5\.0% realtime/)).toBeInTheDocument();
+    const { container } = render(<Controls {...defaultProps} tick={1000} speed={0.05} />);
+    expect(container.querySelector(".tick-speed")).toHaveTextContent("5.0% realtime");
   });
 
   it("hides speed when undefined", () => {
@@ -160,14 +160,14 @@ describe("Controls", () => {
   });
 
   describe("debug drawer toggle", () => {
-    it("shows 'Show Debug Snapshot' when drawer is closed", () => {
+    it("shows 'Debug' when drawer is closed", () => {
       render(<Controls {...defaultProps} debugDrawerOpen={false} />);
-      expect(screen.getByText(/show debug snapshot/i)).toBeInTheDocument();
+      expect(screen.getByText("Debug")).toBeInTheDocument();
     });
 
-    it("shows 'Hide Debug Snapshot' when drawer is open", () => {
+    it("shows 'Debug' when drawer is open", () => {
       render(<Controls {...defaultProps} debugDrawerOpen={true} />);
-      expect(screen.getByText(/hide debug snapshot/i)).toBeInTheDocument();
+      expect(screen.getByText("Debug")).toBeInTheDocument();
     });
 
     it("calls onToggleDebugDrawer when clicked", () => {
@@ -179,7 +179,7 @@ describe("Controls", () => {
           onToggleDebugDrawer={onToggleDebugDrawer}
         />,
       );
-      fireEvent.click(screen.getByText(/show debug snapshot/i));
+      fireEvent.click(screen.getByText("Debug"));
       expect(onToggleDebugDrawer).toHaveBeenCalledOnce();
     });
 
@@ -188,11 +188,11 @@ describe("Controls", () => {
         <Controls {...defaultProps} debugDrawerOpen={false} />,
       );
       expect(
-        screen.getByRole("button", { name: /show debug snapshot/i }),
+        screen.getByRole("button", { name: "Debug" }),
       ).toHaveAttribute("aria-expanded", "false");
       rerender(<Controls {...defaultProps} debugDrawerOpen={true} />);
       expect(
-        screen.getByRole("button", { name: /hide debug snapshot/i }),
+        screen.getByRole("button", { name: "Debug" }),
       ).toHaveAttribute("aria-expanded", "true");
     });
   });

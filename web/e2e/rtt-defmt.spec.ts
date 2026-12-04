@@ -34,7 +34,7 @@ test.describe("RTT/defmt browser integration", () => {
 
   test("shows warning banner for non-RTT firmware", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "bare_blink.elf"));
 
@@ -58,14 +58,14 @@ test.describe("RTT/defmt browser integration", () => {
 
     // First load non-RTT firmware to show warning
     let fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "bare_blink.elf"));
     await expect(page.locator(".warning-banner")).toBeVisible();
 
     // Now load defmt firmware — warning should disappear
     fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(DEFMT_FIRMWARE);
     await expect(page.locator(".warning-banner")).not.toBeVisible();
@@ -77,7 +77,7 @@ test.describe("RTT/defmt browser integration", () => {
     requireFirmware(DEFMT_FIRMWARE);
 
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(DEFMT_FIRMWARE);
 
@@ -96,7 +96,7 @@ test.describe("RTT/defmt browser integration", () => {
     requireFirmware(RTT_FIRMWARE);
 
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(RTT_FIRMWARE);
 
@@ -113,7 +113,7 @@ test.describe("RTT/defmt browser integration", () => {
 
     // Load and run defmt firmware
     let fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(DEFMT_FIRMWARE);
     await page.getByRole("button", { name: "Run" }).click();
@@ -121,11 +121,11 @@ test.describe("RTT/defmt browser integration", () => {
       timeout: 10000,
     });
     await page.getByRole("button", { name: "Pause" }).click();
-    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
 
     // Reload with non-RTT firmware
     fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "bare_blink.elf"));
 

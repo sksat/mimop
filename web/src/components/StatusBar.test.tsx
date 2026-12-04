@@ -4,9 +4,9 @@ import { StatusBar } from "./StatusBar";
 
 describe("StatusBar", () => {
   it.each(["no-firmware", "loading", "load-failed", "ready", "running", "paused", "halted"] as const)("announces %s", (state) => {
-    render(<StatusBar board="Raspberry Pi Pico" state={state} haltReason="breakpoint" />);
+    render(<StatusBar state={state} haltReason="breakpoint" />);
     const labels = { "no-firmware": "No firmware", loading: "Loading…", "load-failed": "Load failed", ready: "Ready", running: "Running", paused: "Paused", halted: "Halted: breakpoint" };
-    expect(screen.getByRole("status")).toHaveTextContent(labels[state]);
-    expect(screen.getByText("Board: Raspberry Pi Pico")).toBeVisible();
+    expect(screen.getByRole("status", { name: "Emulator state" })).toHaveTextContent(labels[state]);
+    expect(screen.queryByText(/Board:/)).not.toBeInTheDocument();
   });
 });

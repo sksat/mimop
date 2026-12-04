@@ -9,6 +9,7 @@ describe("BoardSelector", () => {
     );
     expect(screen.getByText("Raspberry Pi Pico")).toBeInTheDocument();
     expect(screen.getByText("Seeeduino XIAO RP2040")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Board" })).toBeInTheDocument();
   });
 
   it("selects the current board", () => {

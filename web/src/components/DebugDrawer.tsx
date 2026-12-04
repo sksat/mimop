@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DebugSnapshotEnvelope } from "../worker/protocol";
 import { parseDebugSnapshot } from "./debugSnapshot";
 
@@ -40,6 +40,59 @@ export function DebugDrawer({
   onClose,
 }: DebugDrawerProps) {
   const [activeTab, setActiveTab] = useState<DebugTab>("profile");
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const [modal, setModal] = useState(false);
+  // Read by the keydown listener, which is installed once per open.
+  const modalRef = useRef(false);
+  useEffect(() => {
+    modalRef.current = modal;
+  }, [modal]);
+
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const query = window.matchMedia("(max-width: 899px)");
+    const update = () => setModal(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        returnFocusRef.current?.focus();
+      }
+      // Trap Tab only while the drawer covers the page (modal); on wide
+      // screens it sits beside the workbench and Tab must leave it.
+      if (event.key !== "Tab" || !modalRef.current) return;
+      const items = drawerRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])');
+      if (!items?.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      returnFocusRef.current?.focus();
+    };
+  }, [open]);
 
   // Mount/unmount lifecycle. Guard the effect on `open` so a hidden
   // drawer never subscribes — that would defeat the whole point of the
@@ -64,9 +117,9 @@ export function DebugDrawer({
   if (!open) return null;
 
   return (
-    <aside className="debug-drawer" aria-label="Debug snapshot drawer">
+    <aside ref={drawerRef} className="debug-drawer" role={modal ? "dialog" : "complementary"} aria-modal={modal ? "true" : undefined} aria-labelledby="debug-drawer-title">
       <div className="debug-drawer-header">
-        <h2 className="debug-drawer-title">Debug Snapshot</h2>
+        <h2 className="debug-drawer-title" id="debug-drawer-title">Debug snapshot</h2>
         {envelope && (
           <div className="debug-drawer-meta">
             <span>board: {envelope.board}</span>
@@ -74,6 +127,7 @@ export function DebugDrawer({
           </div>
         )}
         <button
+          ref={closeRef}
           type="button"
           className="debug-drawer-close"
           onClick={onClose}

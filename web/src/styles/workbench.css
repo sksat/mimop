@@ -7,8 +7,15 @@
   --border-subtle: #2a2a32;
   --border-medium: #3a3a44;
   --text-primary: #e8e8ec;
-  --text-secondary: #8888a0;
-  --text-muted: #55556a;
+  --text-secondary: #aaaabc;
+  --text-muted: #a0a0b2;
+  --bg-button: #222228;
+  --bg-warning: #3b3020;
+  --text-warning: #ffcc88;
+  --bg-error: #3b2228;
+  --text-error: #ffc5c9;
+  --focus-ring: #8debc1;
+  --led-unlit: #a0a0b2;
 
   --pcb-green: #006644;
   --pcb-green-light: #008855;
@@ -736,4 +743,209 @@ body {
   .elf-loader .btn {
     transition: none;
   }
+}
+
+/* One instrument strip above the board and output area. */
+.workbench { max-width: 1200px; gap: 14px; }
+.workbench-title { font-size: 20px; }
+.workbench-toolbar {
+  position: relative;
+  margin-bottom: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+}
+.toolbar-field { order: 1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.toolbar-divider { width: 1px; height: 28px; background: var(--border-medium); }
+.toolbar-divider:first-of-type { order: 2; }
+.firmware-label { order: 3; }
+.elf-loader-compact { display: contents; }
+.elf-loader-compact .elf-file-name { order: 4; margin: 0; max-width: 180px; font-size: 12px; }
+.elf-loader-compact .elf-actions { order: 5; }
+.elf-loader-compact > label { order: 6; display: flex; align-items: center; gap: 8px; }
+.elf-loader-compact .elf-hint,
+.elf-loader-compact .elf-drop-message { position: absolute; top: calc(100% + 44px); left: 0; margin: 0; font-size: 12px; }
+.elf-loader-compact .elf-loading,
+.elf-loader-compact .elf-error { order: 4; margin: 0; }
+.toolbar-divider:nth-of-type(2) { order: 7; }
+.controls-strip { display: contents; }
+.control-buttons { order: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.control-buttons label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.emulator-state { order: 9; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+.state-led { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
+.status-no-firmware .state-led { color: var(--led-unlit); }
+.status-ready .state-led { color: var(--accent-green); }
+.status-running .state-led { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+.status-paused { color: var(--accent-orange); }
+.status-paused .state-led { background: var(--accent-orange); }
+.status-loading { color: var(--text-primary); }
+.status-loading .state-led { color: var(--accent-orange); animation: led-pulse 1s ease-in-out infinite; }
+.status-halted, .status-load-failed { color: var(--text-error); }
+.status-halted .state-led, .status-load-failed .state-led { background: var(--accent-red); color: var(--accent-red); }
+@keyframes led-pulse { 50% { opacity: .3; } }
+.tick-display { position: absolute; top: calc(100% + 8px); left: 0; font-size: 12px; }
+.debug-drawer-toggle { position: absolute; top: calc(100% + 4px); right: 0; }
+.control-hint { position: absolute; top: calc(100% + 44px); left: 0; margin: 0; color: var(--text-warning); }
+.workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 68px; }
+.workbench-main { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); }
+.workbench-controls { min-width: 0; }
+.firmware-empty { min-height: 220px; padding: 24px; background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.firmware-empty h2 { margin: 0 0 8px; font-size: 20px; }
+.firmware-empty p { margin: 0 0 16px; color: var(--text-secondary); line-height: 1.5; }
+.elf-samples { display: flex; flex-direction: column; gap: 8px; }
+.elf-sample { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.elf-sample span { color: var(--text-secondary); font-size: 12px; }
+.btn, .speed-select { background: var(--bg-button); font-size: 12px; min-height: 36px; }
+.btn:disabled { opacity: .55; }
+.pico-label-toggle { font-size: 12px; opacity: 1; }
+.board-badge, .led-status-text, .panel-label, .uart-label, .tick-display,
+.debug-drawer-meta, .debug-drawer-tab, .debug-drawer-table,
+.elf-loader, .speed-select { font-size: max(12px, 1em); }
+.panel-label, .uart-label, .led-status-text { text-transform: none; letter-spacing: normal; color: var(--text-secondary); }
+.elf-loader { color: var(--text-secondary); }
+.elf-hint, .elf-drop-message { color: var(--text-warning); }
+.elf-error { color: var(--text-error); background: var(--bg-error); }
+.warning-banner { color: var(--text-warning); background: var(--bg-warning); }
+.elf-drop-overlay { border-color: var(--accent-green); color: var(--text-primary); }
+:where(button, select, input, textarea, a, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.speed-select:focus, .uart-terminal:focus { outline: none; }
+.speed-select:focus-visible, .uart-terminal:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+.debug-drawer-close { min-width: 44px; min-height: 44px; }
+@media (max-width: 899px) {
+  .toolbar-divider { display: none; }
+  .debug-drawer { width: 100vw; }
+  .workbench-main[data-drawer-open="true"] { padding-right: 0; }
+}
+@media (max-width: 719px) {
+  .workbench { padding: 16px; }
+  .workbench-toolbar { margin-bottom: 0; }
+  .tick-display, .debug-drawer-toggle, .control-hint,
+  .elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { position: static; }
+  .tick-display { order: 10; flex: 1 1 auto; }
+  .debug-drawer-toggle { order: 11; margin-left: auto; }
+  .control-hint, .elf-loader-compact .elf-hint,
+  .elf-loader-compact .elf-drop-message { order: 12; flex-basis: 100%; }
+  .workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 0; }
+  .workbench-main { display: flex; flex-direction: column; gap: 16px; }
+  .workbench-controls { display: contents; }
+  .firmware-empty { order: -2; width: 100%; min-height: 0; }
+  .workbench-sidebar { order: -1; width: 100%; }
+  .uart-container { width: 100%; min-width: 0; }
+  .pico-board-container { max-width: min(100%, 240px); margin-inline: auto; }
+  .pico-board-svg svg { max-height: 45vh; }
+  .workbench-toolbar { gap: 8px; }
+  .workbench-toolbar .btn, .workbench-toolbar select { min-height: 44px; min-width: 44px; }
+  .pico-label-toggle, .uart-container button, .uart-container select, .uart-container input { min-height: 44px; }
+  .emulator-state { margin-left: 0; }
+  .debug-drawer-tab { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* The instrument strip has fixed setup and run rows at every width. */
+.workbench-toolbar {
+  display: grid;
+  grid-template-areas: "setup" "run" "hint";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-bottom: 0;
+  padding: 0 16px;
+}
+.toolbar-setup {
+  grid-area: setup;
+  display: grid;
+  grid-template-areas: "board firmware state";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  min-height: 64px;
+}
+.toolbar-field { grid-area: board; order: initial; }
+.firmware-field {
+  grid-area: firmware;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.firmware-label { order: initial; flex: none; }
+.elf-loader-compact { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.elf-loader-compact .elf-file-name { order: initial; margin: 0; max-width: 150px; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.elf-loader-compact .elf-actions { order: initial; flex: none; }
+.elf-loader-compact > label { order: initial; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { position: static; }
+.emulator-state { grid-area: state; order: initial; margin: 0; white-space: nowrap; font-family: var(--font-ui); font-size: 14px; font-weight: 600; }
+.toolbar-run {
+  grid-area: run;
+  display: grid;
+  grid-template-areas: "buttons speed readout debug";
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  min-height: 64px;
+  border-top: 1px solid var(--border-medium);
+}
+.controls-strip { display: contents; }
+.control-buttons { grid-area: buttons; order: initial; display: flex; flex-wrap: nowrap; gap: 8px; }
+.speed-field { grid-area: speed; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tick-display { grid-area: readout; position: static; font-family: var(--font-ui); font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.tick-value { color: var(--text-secondary); font-family: var(--font-mono); }
+.tick-speed { margin-left: 12px; }
+.debug-drawer-toggle { grid-area: debug; position: static; margin: 0; }
+.toolbar-hint { grid-area: hint; margin: 0; padding: 0 0 12px; color: var(--text-warning); font-family: var(--font-ui); font-size: 12px; }
+.workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 0; }
+.toolbar-divider { display: none; }
+
+.btn { font-family: var(--font-ui); font-size: 14px; font-weight: 600; letter-spacing: 0; min-height: 40px; }
+.btn:disabled, .btn-run:disabled { opacity: 1; color: #9999a9; border-color: var(--border-medium); background: var(--bg-panel); }
+.btn-run:not(:disabled) { color: #5af0a5; background: rgba(0, 204, 102, .1); border-color: #27b977; }
+.speed-select { font-family: var(--font-ui); font-size: 14px; min-height: 40px; }
+.elf-loader, .elf-hint, .elf-drop-message, .control-hint, .warning-banner,
+.panel-label, .uart-label, .led-status-text, .board-badge, .loading-screen,
+.debug-drawer-toggle, .workbench-links, .debug-drawer, .debug-drawer-tab { font-family: var(--font-ui); }
+.elf-file-name, .uart-terminal, .xiao-led-status, .debug-drawer-table td { font-family: var(--font-mono); }
+.firmware-empty { min-height: 0; padding: 24px; }
+.firmware-empty h2 { font-family: var(--font-ui); }
+.elf-choose-primary { margin: 0 0 24px; padding-inline: 20px; color: #13251c; background: #65e9a7; border-color: #65e9a7; }
+.elf-choose-primary:hover:not(:disabled) { background: #8af0bb; border-color: #8af0bb; }
+.elf-samples { width: 100%; }
+.elf-sample-row { width: 100%; min-height: 64px; padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: var(--bg-surface); border: 1px solid var(--border-medium); border-radius: var(--radius-sm); color: var(--text-primary); font-family: var(--font-ui); cursor: pointer; }
+.elf-sample-row:hover:not(:disabled) { background: #2a2a32; border-color: #636370; }
+.elf-sample-title { font-size: 14px; font-weight: 600; }
+.elf-sample-description { font-size: 13px; line-height: 1.4; color: var(--text-secondary); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+@media (max-width: 719px) {
+  .workbench-toolbar { grid-template-areas: "state state" "readout readout" "board board" "firmware firmware" "buttons buttons" "speed debug" "hint hint"; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px 12px; }
+  .toolbar-setup, .toolbar-run { display: contents; }
+  .emulator-state { grid-area: state; }
+  .tick-display { grid-area: readout; margin: 0 0 4px; white-space: normal; }
+  .toolbar-field { grid-area: board; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .toolbar-field select { width: 100%; min-width: 0; }
+  .firmware-field { grid-area: firmware; display: grid; grid-template-areas: "label label" "name name" "choose sample"; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; }
+  .firmware-label { grid-area: label; }
+  .elf-loader-compact { display: contents; }
+  .elf-loader-compact .elf-file-name, .elf-loader-compact .elf-loading, .elf-loader-compact .elf-error { grid-area: name; max-width: none; }
+  .elf-loader-compact .elf-actions { grid-area: choose; }
+  .elf-loader-compact .elf-actions .btn { width: 100%; }
+  .elf-loader-compact > label { grid-area: sample; display: block; }
+  .elf-loader-compact > label select { width: 100%; font-size: 14px; }
+  .control-buttons { grid-area: buttons; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .control-buttons .btn { width: 100%; }
+  .speed-field { grid-area: speed; min-width: 0; }
+  .speed-field select { min-width: 0; width: 100%; }
+  .debug-drawer-toggle { grid-area: debug; }
+  .toolbar-hint { padding: 2px 0 0; }
+  .workbench-toolbar .btn, .workbench-toolbar select, .elf-choose-primary, .elf-sample-row { min-height: 44px; }
+  .firmware-empty { width: 100%; }
 }

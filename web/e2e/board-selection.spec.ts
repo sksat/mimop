@@ -18,36 +18,36 @@ test.describe("Board Selection", () => {
   });
 
   test("defaults to Pico board", async ({ page }) => {
-    await expect(page.getByText("Board: Raspberry Pi Pico")).toBeVisible();
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("pico");
+    const selector = page.getByRole("combobox", { name: "Board" });
     await expect(selector).toHaveValue("pico");
   });
 
   test("switches to XIAO RP2040", async ({ page }) => {
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
     await selector.selectOption("xiao-rp2040");
 
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
     // XIAO pin labels should be visible
     await expect(page.getByText("D0/A0")).toBeVisible();
     await expect(page.getByText("D10/MOSI")).toBeVisible();
   });
 
   test("board selection persists across reload", async ({ page }) => {
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
     await selector.selectOption("xiao-rp2040");
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
 
     await page.reload();
 
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
     await expect(selector).toHaveValue("xiao-rp2040");
   });
 
   test("switching board resets emulator state", async ({ page }) => {
     // Load firmware on Pico
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
@@ -56,20 +56,20 @@ test.describe("Board Selection", () => {
     await page.getByRole("button", { name: "Run" }).click();
     await expect(page.getByText("Running")).toBeVisible();
     await page.getByRole("button", { name: "Pause" }).click();
-    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
 
     // Switch to XIAO — state should reset
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
     await selector.selectOption("xiao-rp2040");
 
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
   });
 
   test("selector remains enabled while running (key remount pattern)", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -77,19 +77,19 @@ test.describe("Board Selection", () => {
     await expect(page.getByText("Running")).toBeVisible();
 
     // Selector stays enabled — switching boards cleanly remounts the workbench
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
     await expect(selector).toBeEnabled();
   });
 
   test("XIAO board loads and runs UART firmware", async ({ page }) => {
     // Switch to XIAO
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
     await selector.selectOption("xiao-rp2040");
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
 
     // Load UART firmware (board-agnostic)
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
@@ -102,15 +102,15 @@ test.describe("Board Selection", () => {
   });
 
   test("switching back to Pico from XIAO works", async ({ page }) => {
-    const selector = page.getByRole("combobox", { name: "Select board" });
+    const selector = page.getByRole("combobox", { name: "Board" });
 
     // Go to XIAO
     await selector.selectOption("xiao-rp2040");
-    await expect(page.getByText("Board: Seeeduino XIAO RP2040")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
 
     // Back to Pico
     await selector.selectOption("pico");
-    await expect(page.getByText("Board: Raspberry Pi Pico")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("pico");
     // Pico pin labels
     await expect(page.locator(".pico-board-labels").getByText("GP0")).toBeVisible();
   });

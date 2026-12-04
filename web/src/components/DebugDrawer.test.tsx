@@ -56,6 +56,61 @@ describe("parseDebugSnapshot", () => {
 });
 
 describe("DebugDrawer", () => {
+  /** Narrow viewport: the drawer covers the page and acts as a modal. */
+  function mockViewport(narrow: boolean) {
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: narrow,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("does not trap Tab when it sits beside the workbench", () => {
+    mockViewport(false);
+    render(
+      <DebugDrawer
+        debugSnapshotRaw={null}
+        subscribeDebugSnapshot={vi.fn()}
+        unsubscribeDebugSnapshot={vi.fn()}
+        open={true}
+        onClose={vi.fn()}
+      />,
+    );
+    const close = screen.getByRole("button", { name: "Close debug drawer" });
+    expect(close).toHaveFocus();
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(close).toHaveFocus();
+  });
+
+  it("focuses the close button, wraps Tab, and restores focus after Escape", () => {
+    mockViewport(true);
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return <><button onClick={() => setOpen(true)}>Debug</button><DebugDrawer debugSnapshotRaw={null} subscribeDebugSnapshot={vi.fn()} unsubscribeDebugSnapshot={vi.fn()} open={open} onClose={() => setOpen(false)} /></>;
+    }
+    render(<Harness />);
+    const toggle = screen.getByRole("button", { name: "Debug" });
+    toggle.focus();
+    fireEvent.click(toggle);
+    const close = screen.getByRole("button", { name: "Close debug drawer" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("tab", { name: "CPU" })).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(toggle).toHaveFocus();
+  });
   it("does not render when closed", () => {
     const subscribe = vi.fn();
     const unsubscribe = vi.fn();

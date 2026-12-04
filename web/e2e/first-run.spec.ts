@@ -32,25 +32,55 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
+test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  const toolbar = page.getByRole("toolbar", { name: "Emulator controls" });
+  const board = page.locator("[data-board-art]");
+  const toolbarBox = await toolbar.boundingBox();
+  const boardBox = await board.boundingBox();
+  expect(toolbarBox).not.toBeNull();
+  expect(boardBox).not.toBeNull();
+  expect(toolbarBox!.y).toBeLessThan(boardBox!.y);
+  expect((await toolbar.getByRole("button", { name: "Open ELF…" }).boundingBox())!.y).toBeLessThan(boardBox!.y);
+  const state = await toolbar.getByRole("status", { name: "Emulator state" }).boundingBox();
+  const readout = await toolbar.locator(".tick-display").boundingBox();
+  const boardPicker = await toolbar.getByRole("combobox", { name: "Board" }).boundingBox();
+  expect(state!.y + state!.height).toBeLessThanOrEqual(readout!.y);
+  expect(readout!.y + readout!.height).toBeLessThanOrEqual(boardPicker!.y);
+  expect(boardBox!.height).toBeLessThanOrEqual(422);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByLabel("Firmware file").setInputFiles(firmware);
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+  const toggle = page.getByRole("button", { name: "Debug" });
+  await toggle.click();
+  await expect(page.getByRole("dialog", { name: "Debug snapshot" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close debug drawer" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+});
+
 test("first run and persistent invalid file error", async ({ page }) => {
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "No firmware",
   );
   await expect(page.getByText("Load firmware to start")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
+  await expect(page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" })).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Ready",
   );
   await expect(page.getByText("blink_simple.elf")).toBeVisible();
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Running",
   );
   await page.getByRole("button", { name: "Pause" }).click();
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Paused",
   );
   await page.getByLabel("Firmware file").setInputFiles({
@@ -58,7 +88,7 @@ test("first run and persistent invalid file error", async ({ page }) => {
     mimeType: "application/octet-stream",
     buffer: Buffer.from("garbage"),
   });
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Load failed",
   );
   await expect(page.getByRole("alert")).toContainText("bad.elf");
@@ -70,7 +100,7 @@ test("loads a file dropped on the page", async ({ page }) => {
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
   await dropFirmware(page, "blink_simple.elf");
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Ready",
   );
 });
@@ -80,15 +110,15 @@ test("rejects a drop while running", async ({ page }) => {
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Ready",
   );
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Running",
   );
   await dropFirmware(page, "replacement.elf");
-  await expect(page.locator(".status-bar").getByRole("status")).toHaveText(
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Running",
   );
   await expect(

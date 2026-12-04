@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useRef } from "react";
 import "./styles/workbench.css";
 import type { Board } from "./wasm";
 import {
@@ -79,9 +79,10 @@ function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
 const UART_HEIGHT_SINGLE = 200;
 const UART_HEIGHT_STACKED = 150;
 
-function Workbench({ board }: { board: Board }) {
+function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (board: Board) => void }) {
   const emu = useEmulatorWorker(board);
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
+  const firmwareInputRef = useRef<HTMLInputElement>(null);
   const sampleLoader = useSampleLoader(board, emu);
 
   const uartPorts = BOARD_UART_PORTS[board];
@@ -113,12 +114,6 @@ function Workbench({ board }: { board: Board }) {
 
   return (
     <>
-      <StatusBar
-        board={getBoardInfo(board).displayName}
-        state={emu.uiState}
-        haltReason={emu.haltReason}
-      />
-
       <DebugDrawer
         open={debugDrawerOpen}
         onClose={() => setDebugDrawerOpen(false)}
@@ -127,51 +122,79 @@ function Workbench({ board }: { board: Board }) {
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot}
       />
 
+      <div className="workbench-toolbar" role="toolbar" aria-label="Emulator controls">
+        <div className="toolbar-setup">
+          <BoardSelector board={board} onChange={onBoardChange} disabled={false} />
+          <div className="firmware-field">
+            <span className="firmware-label">Firmware</span>
+            <ElfLoader
+          compact
+          inputRef={firmwareInputRef}
+          boardName={getBoardInfo(board).displayName}
+          samples={sampleLoader.samples}
+          onLoadSample={sampleLoader.loadSelectedSample}
+          state={emu.uiState}
+          fileName={emu.fileName}
+          loadError={emu.loadError}
+          loadErrorKind={emu.loadErrorKind}
+          disabled={emu.running}
+          onLoad={sampleLoader.loadFile}
+          onReadError={emu.failFileRead}
+          onRetry={sampleLoader.retry}
+        />
+          </div>
+          <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
+        </div>
+        <div className="toolbar-run">
+        <Controls
+          showHint={false}
+          running={emu.running}
+          loaded={emu.loaded}
+          halted={emu.halted}
+          haltReason={emu.haltReason}
+          tick={emu.tick}
+          sysClkHz={emu.sysClkHz}
+          speed={emu.speed}
+          targetSpeed={emu.targetSpeed}
+          onRun={emu.run}
+          onPause={emu.pause}
+          onStep={emu.step}
+          onReset={emu.reset}
+          onSetTargetSpeed={emu.setTargetSpeed}
+          debugDrawerOpen={debugDrawerOpen}
+          onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
+        />
+        </div>
+        {(!emu.loaded || emu.halted || emu.running || emu.uiState === "loading") && (
+          <p className="toolbar-hint">
+            {emu.running ? "Pause the emulator to load other firmware" : emu.uiState === "loading" ? "Wait for firmware to finish loading" : emu.halted ? `Halted${emu.haltReason ? `: ${emu.haltReason}` : ""}. Reset or load another firmware to continue.` : "Load firmware to enable Run and Step"}
+          </p>
+        )}
+      </div>
+
       <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
         <div className="workbench-sidebar">
-          <BoardArt
-            board={board}
-            ledOn={emu.ledOn}
-            ledRgb={emu.ledRgb}
-            gpio={emu.gpio}
-          />
+          <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
         </div>
-
         <div className="workbench-controls">
-          <div className="panel">
-            <h2 className="elf-panel-title">Firmware</h2>
-            <ElfLoader
-              boardName={getBoardInfo(board).displayName}
-              samples={sampleLoader.samples}
-              onLoadSample={sampleLoader.loadSelectedSample}
-              state={emu.uiState}
-              fileName={emu.fileName}
-              loadError={emu.loadError}
-              loadErrorKind={emu.loadErrorKind}
-              disabled={emu.running}
-              onLoad={sampleLoader.loadFile}
-              onReadError={emu.failFileRead}
-              onRetry={sampleLoader.retry}
-            />
-          </div>
-          <Controls
-            running={emu.running}
-            loaded={emu.loaded}
-            halted={emu.halted}
-            haltReason={emu.haltReason}
-            tick={emu.tick}
-            sysClkHz={emu.sysClkHz}
-            speed={emu.speed}
-            targetSpeed={emu.targetSpeed}
-            onRun={emu.run}
-            onPause={emu.pause}
-            onStep={emu.step}
-            onReset={emu.reset}
-            onSetTargetSpeed={emu.setTargetSpeed}
-            debugDrawerOpen={debugDrawerOpen}
-            onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
-          />
-
+          {(emu.uiState === "no-firmware" || emu.uiState === "load-failed") && (
+            <section className="firmware-empty" aria-label="Load firmware to start">
+              <h2>Load firmware to start</h2>
+              <p>Choose an ELF file built for {getBoardInfo(board).displayName}, or drop it anywhere on this page.</p>
+              <button type="button" className="btn elf-choose-primary" onClick={() => firmwareInputRef.current?.click()}>Choose ELF file</button>
+              {sampleLoader.samples.length > 0 && (
+                <div className="elf-samples" role="group" aria-label="Try a sample">
+                  <p>Try a sample</p>
+                  {sampleLoader.samples.map((sample) => (
+                    <button key={sample.id} type="button" className="elf-sample-row" aria-label={`${sample.title}: ${sample.description}`} onClick={() => void sampleLoader.loadSelectedSample(sample)}>
+                      <span className="elf-sample-title">{sample.title}</span>
+                      <span className="elf-sample-description">{sample.description}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
           <div className="uart-container">
             {/*
               WF-D: one always-mounted pane per UART the board exposes,
@@ -269,15 +292,10 @@ export default function App() {
               </a>
             )}
           </nav>
-          <BoardSelector
-            board={board}
-            onChange={handleBoardChange}
-            disabled={false}
-          />
         </div>
       </div>
 
-      <Workbench key={board} board={board} />
+      <Workbench key={board} board={board} onBoardChange={handleBoardChange} />
     </div>
   );
 }

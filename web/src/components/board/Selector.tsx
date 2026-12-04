@@ -9,18 +9,19 @@ interface BoardSelectorProps {
 
 export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps) {
   return (
+    <label className="toolbar-field" htmlFor="board-select">Board
     <select
+      id="board-select"
       className="speed-select"
       value={board}
       onChange={(e) => onChange(e.target.value as Board)}
       disabled={disabled}
-      aria-label="Select board"
     >
       {BOARDS.map((b) => (
         <option key={b.id} value={b.id}>
           {b.displayName}
         </option>
       ))}
-    </select>
+    </select></label>
   );
 }

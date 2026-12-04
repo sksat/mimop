@@ -23,14 +23,6 @@ interface SampleEntry {
 const samples: SampleEntry[] = available
   ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[])
   : [];
-const boardNames: Record<string, string> = {
-  pico: "Raspberry Pi Pico",
-  "xiao-rp2040": "Seeeduino XIAO RP2040",
-  pico2: "Raspberry Pi Pico 2",
-  "xiao-rp2350": "Seeeduino XIAO RP2350",
-  "arduino-uno": "Arduino UNO",
-};
-
 for (const board of [
   "pico",
   "xiao-rp2040",
@@ -43,13 +35,11 @@ for (const board of [
   )) {
     test(`${board}: ${sample.id}`, async ({ page }) => {
       await page.goto("/");
-      await page.getByLabel("Select board").selectOption(board);
-      const status = page.locator(".status-bar").getByRole("status");
-      await expect(page.locator(".status-bar")).toContainText(
-        `Board: ${boardNames[board]}`,
-      );
+      await page.getByLabel("Board").selectOption(board);
+      const status = page.getByRole("status", { name: "Emulator state" });
+      await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
       await expect(status).toHaveText("No firmware");
-      await page.getByRole("button", { name: sample.title }).click();
+      await page.getByRole("button", { name: new RegExp(sample.title) }).click();
       await expect(status).toHaveText("Ready");
       await page.getByRole("button", { name: "Run" }).click();
 

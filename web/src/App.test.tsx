@@ -23,6 +23,10 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     wasmReady: true,
     loaded: false,
+    uiState: "no-firmware",
+    fileName: null,
+    loadError: null,
+    loadErrorKind: null,
     running: false,
     halted: false,
     haltReason: undefined,
@@ -40,6 +44,10 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     error: null,
     debugSnapshotRaw: undefined,
     loadElf: vi.fn(),
+    failFileRead: vi.fn(),
+    retryLoad: vi.fn(),
+    beginSampleLoad: vi.fn(),
+    failSampleLoad: vi.fn(),
     run: vi.fn(),
     pause: vi.fn(),
     step: vi.fn(),
@@ -110,7 +118,7 @@ describe("App board routing", () => {
 
   it("offers xiao-rp2350 in the picker and swaps to its art", () => {
     const { container } = render(<App />);
-    fireEvent.change(screen.getByLabelText("Select board"), {
+    fireEvent.change(screen.getByLabelText("Board"), {
       target: { value: "xiao-rp2350" },
     });
     expect(boardArt(container)).toBe("xiao-rp2350");
@@ -131,24 +139,21 @@ describe("App board routing", () => {
 
     // Two <select>s are on screen (board picker + speed picker), so
     // target the board one by its accessible name.
-    const picker = screen.getByLabelText("Select board");
+    const picker = screen.getByLabelText("Board");
     fireEvent.change(picker, { target: { value: "pico2" } });
     expect(boardArt(container)).toBe("rp-pico2");
 
-    fireEvent.change(screen.getByLabelText("Select board"), {
+    fireEvent.change(screen.getByLabelText("Board"), {
       target: { value: "arduino-uno" },
     });
     expect(boardArt(container)).toBeNull();
     expect(container.querySelector('[data-pin-label="D13"]')).not.toBeNull();
   });
 
-  it("names the selected board in the status bar", () => {
+  it("shows the selected board in the toolbar", () => {
     localStorage.setItem(STORAGE_KEY, "pico2");
     render(<App />);
-    // "Board: " and the name are separate text nodes, so match on the
-    // status bar's flattened text.
-    const statusBar = document.querySelector(".status-bar");
-    expect(statusBar?.textContent).toContain("Board: Raspberry Pi Pico 2");
+    expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("pico2");
   });
 
   it("renders every board in BOARDS without crashing", () => {
@@ -160,7 +165,7 @@ describe("App board routing", () => {
       const { container, unmount } = render(<App />);
       expect(container.querySelector(".workbench-sidebar")?.children.length)
         .toBeGreaterThan(0);
-      expect(container.querySelector(".workbench-controls")?.textContent)
+      expect(container.querySelector(".workbench-toolbar")?.textContent)
         .toContain("Firmware");
       unmount();
     }
@@ -207,6 +212,25 @@ describe("App board routing", () => {
       }
       unmount();
     }
+  });
+});
+
+describe("workbench setup", () => {
+  it("keeps a primary file action and full-row samples in the empty state", () => {
+    render(<App />);
+    const empty = screen.getByRole("region", { name: "Load firmware to start" });
+    expect(empty.querySelector(".elf-choose-primary")).toHaveTextContent("Choose ELF file");
+    expect(screen.getByRole("toolbar", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
+  });
+
+  it("places setup, run, state and hint inside the toolbar", () => {
+    render(<App />);
+    const toolbar = screen.getByRole("toolbar", { name: "Emulator controls" });
+    expect(toolbar.querySelector(".toolbar-setup")).toBeInTheDocument();
+    expect(toolbar.querySelector(".toolbar-run")).toBeInTheDocument();
+    expect(toolbar.querySelector(".toolbar-hint")).toHaveTextContent("Load firmware to enable Run and Step");
+    expect(toolbar.querySelector(".emulator-state")).toHaveTextContent("No firmware");
+    expect(toolbar.querySelector(".tick-display")).toHaveTextContent("0 ticks");
   });
 });
 

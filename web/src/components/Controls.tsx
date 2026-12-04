@@ -21,6 +21,7 @@ interface ControlsProps {
    */
   debugDrawerOpen: boolean;
   onToggleDebugDrawer: () => void;
+  showHint?: boolean;
 }
 
 const SPEED_OPTIONS: { label: string; value: string }[] = [
@@ -63,13 +64,13 @@ export function Controls({
   onSetTargetSpeed,
   debugDrawerOpen,
   onToggleDebugDrawer,
+  showHint = true,
 }: ControlsProps) {
   const selectValue = targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
 
   return (
-    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="panel-label">Emulator</div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+    <div className="controls-strip">
+      <div className="control-buttons">
         {running ? (
           <button className="btn btn-pause" onClick={onPause}>
             Pause
@@ -93,8 +94,9 @@ export function Controls({
           Step
         </button>
         <button className="btn" onClick={onReset} disabled={!loaded}>Reset</button>
-        <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <span className="panel-label" style={{ margin: 0 }}>Speed:</span>
+      </div>
+      <label className="speed-field">
+          <span>Speed</span>
           <select
             className="speed-select"
             value={selectValue}
@@ -109,18 +111,8 @@ export function Controls({
               </option>
             ))}
           </select>
-        </label>
-        <button
-          type="button"
-          className="btn debug-drawer-toggle"
-          onClick={onToggleDebugDrawer}
-          aria-expanded={debugDrawerOpen}
-          style={{ marginLeft: "auto" }}
-        >
-          {debugDrawerOpen ? "Hide" : "Show"} Debug Snapshot
-        </button>
-      </div>
-      {(!loaded || halted) && (
+      </label>
+      {showHint && (!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
           {halted
             ? `Halted${haltReason ? `: ${haltReason}` : ""}. Reset or load another firmware to continue.`
@@ -128,14 +120,16 @@ export function Controls({
         </p>
       )}
       <div className="tick-display">
-        <span className="tick-value">{tick.toLocaleString()}</span> ticks (
-        {formatTime(tick, sysClkHz)})
+        <span className="tick-value">{tick.toLocaleString()}</span> ticks (<span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
         {speed !== undefined && (
-          <span className="tick-speed" style={{ marginLeft: 8 }}>
-            {formatSpeed(speed)} realtime
+          <span className="tick-speed">
+            <span className="tick-value">{formatSpeed(speed)}</span> realtime
           </span>
         )}
       </div>
+      <button type="button" className="btn debug-drawer-toggle" onClick={onToggleDebugDrawer} aria-expanded={debugDrawerOpen}>
+        Debug
+      </button>
     </div>
   );
 }

@@ -48,9 +48,9 @@ const XIAO_CONFIG: BoardConfig = {
 };
 
 const LED_DEFS = [
-  { key: "R", onColor: "#ff4444", offColor: "#442222" },
-  { key: "G", onColor: "#00ff44", offColor: "#224422" },
-  { key: "B", onColor: "#4488ff", offColor: "#222244" },
+  { key: "R", onColor: "#ff4444", offColor: "var(--text-muted)" },
+  { key: "G", onColor: "#00ff44", offColor: "var(--text-muted)" },
+  { key: "B", onColor: "#4488ff", offColor: "var(--text-muted)" },
 ] as const;
 
 export function XiaoBoard({ ledOn, ledRgb, gpio }: XiaoBoardProps) {

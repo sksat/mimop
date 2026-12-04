@@ -1,12 +1,11 @@
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface StatusBarProps {
-  board: string;
   state: EmulatorUiState;
   haltReason: string | undefined;
 }
 
-export function StatusBar({ board, state, haltReason }: StatusBarProps) {
+export function StatusBar({ state, haltReason }: StatusBarProps) {
   const label: Record<EmulatorUiState, string> = {
     "no-firmware": "No firmware",
     loading: "Loading…",
@@ -17,11 +16,11 @@ export function StatusBar({ board, state, haltReason }: StatusBarProps) {
     halted: `Halted${haltReason ? `: ${haltReason}` : ""}`,
   };
   return (
-    <div className="status-bar">
-      <span>Board: {board}</span>
-      <span role="status" aria-live="polite" className={`status-${state}`}>
+    <span role="status" aria-live="polite" aria-label="Emulator state" className={`emulator-state status-${state}`}>
+      <span className="state-led" aria-hidden="true" />
+      <span>
         {label[state]}
       </span>
-    </div>
+    </span>
   );
 }

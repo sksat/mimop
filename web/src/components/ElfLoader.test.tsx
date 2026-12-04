@@ -22,8 +22,9 @@ describe("ElfLoader", () => {
     const onLoadSample = vi.fn(async () => onLoad(new Uint8Array([1, 2]), "blink.elf"));
     const { rerender } = render(<ElfLoader {...base} samples={[sample]} onLoadSample={onLoadSample} onLoad={onLoad} />);
     expect(screen.getByRole("group", { name: "Try a sample" })).toBeVisible();
-    expect(screen.getByText("Toggles LED")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Blink" }));
+    const row = screen.getByRole("button", { name: "Blink: Toggles LED" });
+    expect(row).toHaveClass("elf-sample-row");
+    fireEvent.click(row);
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([1, 2]), "blink.elf"));
     rerender(<ElfLoader {...base} samples={[]} onLoadSample={onLoadSample} />);
     expect(screen.queryByText("Try a sample")).not.toBeInTheDocument();
@@ -93,7 +94,7 @@ describe("ElfLoader", () => {
     const onLoad = vi.fn();
     render(<ElfLoader {...base} state="loading" fileName="busy.elf" onLoad={onLoad} />);
     expect(screen.getByText("Loading busy.elf…")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Load another…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeDisabled();
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
     expect(onLoad).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("Wait for firmware to finish loading");
@@ -126,7 +127,7 @@ describe("ElfLoader", () => {
     const onRetry = vi.fn();
     const { rerender } = render(<ElfLoader {...base} state="ready" fileName="blink.elf" onRetry={onRetry} />);
     expect(screen.getByText("blink.elf")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Load another…" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeEnabled();
     rerender(
       <ElfLoader
         {...base}

@@ -32,7 +32,7 @@ function rxInput(page: Page, port: number) {
 
 async function loadDualUartFirmware(page: Page) {
   const fileChooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+  await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(DUAL_UART_ELF);
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
@@ -147,14 +147,14 @@ test.describe("WF-D: per-port UART panes", () => {
       timeout: 5000,
     });
     await page.getByRole("button", { name: "Pause" }).click();
-    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
 
     // blink_simple prints nothing on either UART, so anything left in a
     // pane afterwards is the previous firmware's output leaking through
     // — the failure a UART0-only reset used to produce on port 1.
     requireFirmware(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
+    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -170,7 +170,7 @@ test.describe("WF-D: per-port UART panes", () => {
       localStorage.setItem("essiun:board", "arduino-uno"),
     );
     await page.reload();
-    await expect(page.getByText("Board: Arduino UNO")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
 
     await expect(outputPane(page, 0)).toBeVisible();
     await expect(outputPane(page, 1)).toHaveCount(0);
