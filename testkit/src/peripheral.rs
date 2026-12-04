@@ -608,7 +608,6 @@ mod tests {
             .build();
 
         let mut recorder = TraceRecorder::new(TraceFilter::all());
-        // Record a different event
         recorder.record(
             Tick::ZERO,
             EventKind::UartTx {

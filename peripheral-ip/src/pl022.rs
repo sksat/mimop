@@ -29,7 +29,6 @@ use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
 /// FIFO depth (TX and RX), per PL022 / RP2040 datasheet: 8 entries each.
 const FIFO_DEPTH: usize = 8;
 
-// --- SSPCR0 fields ---
 const CR0_DSS_MASK: u32 = 0x000F; // [3:0] data size select (n+1 bits)
 const CR0_FRF_MASK: u32 = 0x0030; // [5:4] frame format
 const CR0_SPO: u32 = 1 << 6; // clock polarity
@@ -38,24 +37,20 @@ const CR0_SCR_SHIFT: u32 = 8; // [15:8] serial clock rate
 const CR0_SCR_MASK: u32 = 0xFF00;
 const CR0_MASK: u32 = 0xFFFF;
 
-// --- SSPCR1 fields ---
 const CR1_LBM: u32 = 1 << 0; // loopback mode
 const CR1_SSE: u32 = 1 << 1; // synchronous serial port enable
 const CR1_MS: u32 = 1 << 2; // master/slave select (1 = slave)
 const CR1_SOD: u32 = 1 << 3; // slave-mode output disable
 const CR1_MASK: u32 = 0x000F;
 
-// --- SSPSR (status) fields ---
 const SR_TFE: u32 = 1 << 0; // TX FIFO empty
 const SR_TNF: u32 = 1 << 1; // TX FIFO not full
 const SR_RNE: u32 = 1 << 2; // RX FIFO not empty
 const SR_RFF: u32 = 1 << 3; // RX FIFO full
 const SR_BSY: u32 = 1 << 4; // busy (transferring / TX FIFO not empty)
 
-// --- SSPCPSR ---
 const CPSR_MASK: u32 = 0x00FF; // CPSDVSR[7:0]
 
-// --- Interrupt bits (SSPIMSC / SSPRIS / SSPMIS / SSPICR) ---
 /// Receive overrun.
 pub const INT_ROR: u32 = 1 << 0;
 /// Receive timeout.
@@ -69,12 +64,10 @@ const INT_MASK: u32 = 0x000F;
 /// RX/TX are dynamic and follow FIFO level).
 const ICR_MASK: u32 = INT_ROR | INT_RT;
 
-// --- SSPDMACR ---
 const DMACR_RXDMAE: u32 = 1 << 0;
 const DMACR_TXDMAE: u32 = 1 << 1;
 const DMACR_MASK: u32 = 0x0003;
 
-// --- Identification registers (PL022, as on RP2040) ---
 // PrimeCell PL022: PartNumber 0x022, Designer 0x41 (ARM), Revision 0.
 const PERIPH_ID: [u32; 4] = [0x22, 0x10, 0x34, 0x00];
 const PCELL_ID: [u32; 4] = [0x0D, 0xF0, 0x05, 0xB1];
@@ -84,19 +77,13 @@ const PCELL_ID: [u32; 4] = [0x0D, 0xF0, 0x05, 0xB1];
 pub struct Spi {
     /// TX FIFO (entries are masked to DSS frame width).
     tx_fifo: VecDeque<u16>,
-    /// RX FIFO.
     rx_fifo: VecDeque<u16>,
-    /// Control register 0.
     cr0: u32,
-    /// Control register 1.
     cr1: u32,
-    /// Clock prescale divisor.
     cpsr: u32,
-    /// Interrupt mask set/clear.
     imsc: u32,
     /// Latched raw interrupt status for RT/ROR (RX/TX are dynamic).
     ris_latched: u32,
-    /// DMA control.
     dmacr: u32,
 }
 
@@ -104,8 +91,6 @@ impl Spi {
     pub fn new() -> Self {
         Self::default()
     }
-
-    // --- Configuration accessors ---
 
     /// Whether the SSP is enabled (SSE).
     pub fn is_enabled(&self) -> bool {
@@ -186,8 +171,6 @@ impl Spi {
         }
     }
 
-    // --- FIFO state queries ---
-
     /// RX FIFO has data available (for DMA RX DREQ).
     pub fn rx_available(&self) -> bool {
         !self.rx_fifo.is_empty()
@@ -207,8 +190,6 @@ impl Spi {
     pub fn tx_dma_enabled(&self) -> bool {
         self.dmacr & DMACR_TXDMAE != 0
     }
-
-    // --- Interrupt status ---
 
     /// Dynamic interrupt level: RX (half full) / TX (half empty) follow the
     /// FIFO occupancy; RT/ROR are latched in `ris_latched`.
@@ -239,8 +220,6 @@ impl Spi {
     pub fn has_pending_interrupt(&self) -> bool {
         self.imsc != 0 && self.mis() != 0
     }
-
-    // --- Register access ---
 
     /// Read a register. Non-destructive (SSPDR peeks the RX FIFO front).
     /// Use [`Spi::read_dr`] for the destructive DR read.
@@ -358,8 +337,6 @@ impl Spi {
         }
     }
 
-    // --- Host / test I/O ---
-
     /// Drain all queued TX frames (e.g. to deliver to an external device).
     pub fn drain_tx(&mut self) -> Vec<u16> {
         self.tx_fifo.drain(..).collect()
@@ -384,8 +361,6 @@ impl Spi {
         }
     }
 }
-
-// --- Trait implementations ---
 
 impl MmioRegisterBlock for Spi {
     fn read_reg(&self, offset: u32) -> u32 {
@@ -503,7 +478,6 @@ mod tests {
         spi.write(0x00, 0x07);
         spi.write(0x04, CR1_SSE);
 
-        // Fill TX FIFO to capacity (8).
         for i in 0..FIFO_DEPTH as u32 {
             spi.write(0x08, i);
         }
@@ -521,7 +495,6 @@ mod tests {
     fn rx_full_flag_and_overrun() {
         let mut spi = Spi::new();
         spi.write(0x00, 0x07); // 8-bit
-        // Fill RX to capacity via inject.
         for i in 0..FIFO_DEPTH as u16 {
             spi.inject_rx(i);
         }
@@ -553,7 +526,6 @@ mod tests {
             "ROR visible in MIS when masked in"
         );
 
-        // Clear via SSPICR.
         spi.write(0x20, INT_ROR);
         assert_eq!(spi.ris() & INT_ROR, 0, "ROR cleared via ICR");
     }
@@ -679,8 +651,6 @@ mod tests {
         assert_eq!(spi.read(0xFF8), 0x05);
         assert_eq!(spi.read(0xFFC), 0xB1);
     }
-
-    // --- Trait-based tests ---
 
     #[test]
     fn mmio_trait_roundtrip() {

@@ -250,7 +250,6 @@ pub fn compare_cpu_state(expected: &CpuState, actual: &CpuState) -> Vec<StateMis
         }
     }
 
-    // Compare expected memory regions
     for exp_region in &expected.memory {
         let exp_bytes = match exp_region.decode_data() {
             Ok(b) => b,
@@ -264,7 +263,6 @@ pub fn compare_cpu_state(expected: &CpuState, actual: &CpuState) -> Vec<StateMis
             }
         };
 
-        // Find matching region in actual state
         let act_bytes = actual
             .memory
             .iter()

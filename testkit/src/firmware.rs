@@ -1,6 +1,6 @@
 //! Firmware build utilities for tests and benchmarks.
 //!
-//! Builds assembly and C firmware ELFs using arm-none-eabi toolchain.
+//! Builds assembly and C firmware ELFs using ARM and AVR toolchains.
 //!
 //! Contract of every assembly / C helper (ARM and AVR):
 //!
@@ -18,9 +18,7 @@ use std::process::Command;
 /// Default firmware source directory relative to the workspace root.
 /// Callers should pass `env!("CARGO_MANIFEST_DIR")` and resolve from there.
 fn firmware_dir(manifest_dir: &str) -> PathBuf {
-    // All firmware sources live in soc/rp2040/tests/firmware/
     let manifest = Path::new(manifest_dir);
-    // Walk up to workspace root and resolve from there
     let candidates = [
         manifest.join("tests/firmware"), // soc/rp2040 crate itself
         manifest.join("../../soc/rp2040/tests/firmware"), // board/* or web/bindings
@@ -31,7 +29,6 @@ fn firmware_dir(manifest_dir: &str) -> PathBuf {
             return c.to_path_buf();
         }
     }
-    // Fallback
     candidates[0].clone()
 }
 
@@ -365,8 +362,6 @@ pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     );
     Some(read_elf(&elf))
 }
-
-// === AVR firmware build (clang-based, no avr-gcc needed) ===
 
 fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);

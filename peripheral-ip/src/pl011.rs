@@ -20,7 +20,7 @@
 //! - UARTMIS (0x040): Masked interrupt status
 //! - UARTICR (0x044): Interrupt clear
 //!
-//! # Baud-rate paced receive (WF-E)
+//! # Baud-rate paced receive
 //!
 //! Besides the immediate [`Uart::inject_rx`] test/replay path, the model
 //! offers a *paced* receive path ([`Uart::enqueue_rx_paced`]) that places
@@ -38,8 +38,8 @@ use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
 /// RP2040 and RP2350 both leave `clk_peri` on the 48 MHz USB PLL branch
 /// after reset, and neither the clocks block nor RESUS is modelled yet.
 ///
-/// TODO(phase clocks): derive this from the CLOCKS block once `clk_peri`
-/// selection/dividers are emulated, instead of hard-coding the reset value.
+/// TODO: derive this from the CLOCKS block once `clk_peri` selection and
+/// dividers are emulated, instead of hard-coding the reset value.
 pub const UART_REF_CLK_HZ: u64 = 48_000_000;
 
 /// Default system clock used for wire-time → tick conversion.
@@ -58,21 +58,13 @@ pub const RX_PENDING_CAP: usize = 512;
 
 #[derive(Debug, Clone)]
 pub struct Uart {
-    /// TX FIFO
     tx_fifo: VecDeque<u8>,
-    /// RX FIFO
     rx_fifo: VecDeque<u8>,
-    /// Control register
     cr: u32,
-    /// Line control register
     lcr_h: u32,
-    /// Integer baud rate divisor
     ibrd: u32,
-    /// Fractional baud rate divisor
     fbrd: u32,
-    /// Interrupt mask set/clear
     imsc: u32,
-    /// Raw interrupt status
     ris: u32,
     /// Receive status register (sticky FE/PE/BE/OE). Only OE is modelled.
     rsr: u32,
@@ -283,7 +275,7 @@ impl Uart {
     /// so anything derived from `rsr` stays latched for the whole session.
     /// Mirroring `rsr` outright flagged every later byte; mirroring it
     /// *while the FIFO is full* still flags a clean byte every time a paced
-    /// burst refills the FIFO to capacity, which under WF-E pacing happens
+    /// burst refills the FIFO to capacity, which under paced receive happens
     /// continuously while firmware drains a paste. Hence a separate
     /// non-sticky latch, set only by an actual drop
     /// ([`Self::commit_rx_byte`]) and cleared by the space
@@ -297,12 +289,10 @@ impl Uart {
     pub fn write(&mut self, offset: u32, value: u32) -> Option<u8> {
         match offset {
             0x000 => {
-                // UARTDR: write to TX FIFO
                 let byte = value as u8;
                 if self.tx_fifo.len() < TX_FIFO_SIZE {
                     self.tx_fifo.push_back(byte);
                 }
-                // Set TX interrupt when data is written
                 self.ris |= INT_TX;
                 Some(byte)
             }
@@ -397,8 +387,6 @@ impl Uart {
     pub fn has_pending_interrupt(&self) -> bool {
         (self.ris & self.imsc) != 0
     }
-
-    // --- Baud-rate paced receive (WF-E) ---
 
     /// Pin the paced RX path to a fixed baud, ignoring UARTIBRD/UARTFBRD.
     ///
@@ -551,8 +539,6 @@ impl Uart {
     }
 }
 
-// --- Trait implementations ---
-
 impl MmioRegisterBlock for Uart {
     fn read_reg(&self, offset: u32) -> u32 {
         self.read(offset)
@@ -596,12 +582,10 @@ mod tests {
     #[test]
     fn enable_and_write() {
         let mut uart = Uart::new();
-        // Enable UART + TX
         uart.write(0x030, 1 | (1 << 8));
         assert!(uart.is_enabled());
         assert!(uart.is_tx_enabled());
 
-        // Write a byte
         let result = uart.write(0x000, b'A' as u32);
         assert_eq!(result, Some(b'A'));
 
@@ -645,7 +629,6 @@ mod tests {
         assert!(uart.has_pending_interrupt());
         assert_eq!(uart.read(0x040), INT_TX); // MIS
 
-        // Clear interrupt
         uart.write(0x044, INT_TX);
         assert!(!uart.has_pending_interrupt());
     }
@@ -668,8 +651,6 @@ mod tests {
         assert_eq!(uart.read(0x028), 52);
     }
 
-    // --- Trait-based tests ---
-
     #[test]
     fn mmio_trait_read_write() {
         let mut uart = Uart::new();
@@ -688,8 +669,6 @@ mod tests {
         uart.inject_rx(b'B'); // triggers RX
         assert_eq!(uart.pending_irq_bits(), INT_TX | INT_RX);
     }
-
-    // --- WF-E: baud-rate paced receive ---
 
     /// One 8N1 frame at ~115200 baud, in RP2040 ticks (125 MHz).
     const FRAME_TICKS_115200: u64 = 10852;
@@ -936,7 +915,7 @@ mod tests {
 
     #[test]
     fn dr_oe_clears_once_the_rx_fifo_has_space() {
-        // [WF-E follow-up] UARTDR[11] and UARTRSR.OE have different
+        // UARTDR[11] and UARTRSR.OE have different
         // lifetimes: the TRM clears DR[11] "once there is an empty space in
         // the FIFO", while RSR.OE survives until a UARTECR write. Mirroring
         // RSR into DR unconditionally meant that one oversized paste left
@@ -973,12 +952,12 @@ mod tests {
 
     #[test]
     fn dr_oe_does_not_return_when_the_fifo_merely_refills() {
-        // [WF-E follow-up, round 2] Deriving DR[11] from the sticky
+        // Deriving DR[11] from the sticky
         // UARTRSR.OE — even AND-ed with "FIFO currently full" — is still
         // wrong. The driver idiom this protects (`dr & (1<<11)` per byte)
         // never writes UARTECR, so RSR.OE stays latched for the whole
         // session and the flag comes back every time the FIFO happens to
-        // sit at capacity. Under WF-E pacing that is the normal state
+        // sit at capacity. Under paced receive that is the normal state
         // during a bulk paste: bytes land as fast as firmware drains them.
         // DR[11] must be a non-sticky latch set only by an actual drop.
         let mut uart = Uart::new();

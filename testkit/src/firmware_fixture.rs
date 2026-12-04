@@ -1,4 +1,4 @@
-//! Phase S-3 firmware fixture runner.
+//! Firmware fixture parsing, assertion evaluation, and board runner.
 //!
 //! Loads a TOML fixture file describing a firmware test case plus a
 //! list of Layer 2 assertion expressions, then runs them against a
@@ -9,7 +9,7 @@
 //!
 //! This module only handles parsing + evaluation. It deliberately does
 //! *not* own the board: callers (which know which concrete SoC to use)
-//! supply a pre-populated `Box<dyn BoardSystem>`. Wiring from fixture
+//! supply a mutable `dyn BoardSystem`. Wiring from fixture
 //! `board = "pico"` strings to `PicoSystem::new()` etc. happens in the
 //! test that consumes the fixture.
 
@@ -19,12 +19,8 @@ use essiun_core::time::Tick;
 
 use serde::Deserialize;
 
-// ---------------------------------------------------------------------------
-// Fixture schema (mirrors `cli/src/assert_cmd.rs::FixtureFile`)
-// ---------------------------------------------------------------------------
-
-/// TOML schema for a firmware fixture file. See DESIGN.md §13.7 "Phase
-/// S-3 D. Fixture ファイル形式".
+/// TOML schema for a firmware fixture file. See DESIGN.md §17
+/// "S-3 D. Fixture ファイル形式".
 ///
 /// `#[serde(deny_unknown_fields)]` is set so typos (`run_untill_tick`,
 /// `assertions` instead of `assertion`) fail loudly at parse time with
@@ -72,12 +68,12 @@ fn default_board() -> String {
 }
 
 impl FixtureFile {
-    /// Parse a fixture from a TOML string.
+    /// Parse TOML, reporting malformed input as a readable error.
     pub fn from_toml_str(src: &str) -> Result<Self, String> {
         toml::from_str(src).map_err(|e| format!("invalid fixture TOML: {}", e))
     }
 
-    /// Parse a fixture from a file path.
+    /// Read and parse a fixture file, reporting I/O and TOML errors.
     pub fn from_path(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let src = std::fs::read_to_string(path)
@@ -86,11 +82,7 @@ impl FixtureFile {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Assertion parsing + evaluation
-// ---------------------------------------------------------------------------
-
-/// A parsed assertion ready for evaluation.
+/// An assertion with its original source retained for failure reports.
 #[derive(Debug, Clone)]
 pub struct ParsedAssertion {
     pub name: Option<String>,
@@ -161,10 +153,6 @@ pub fn evaluate_all<'a>(
     failures
 }
 
-// ---------------------------------------------------------------------------
-// BoardAssertContext — default adapter over `dyn BoardSystem`
-// ---------------------------------------------------------------------------
-
 /// [`AssertContext`] adapter over any [`BoardSystem`]. Resolves
 /// registers via `cpu_registers().get(name)`, memory via `read_memory`,
 /// and surfaces `halted`, `tick`, `gpio_out`, `gpio_oe`.
@@ -214,10 +202,6 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Convenience: drive a board with the fixture's run-limit settings
-// ---------------------------------------------------------------------------
-
 /// Honor the fixture's `run_until_tick` / `run_steps` fields by stepping
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
@@ -247,10 +231,6 @@ pub fn run_board_per_fixture(
         (None, None) => Err("fixture must set either `run_until_tick` or `run_steps`".to_string()),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

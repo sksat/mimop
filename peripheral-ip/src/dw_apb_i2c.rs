@@ -43,7 +43,6 @@ use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
 /// TX and RX FIFO depth on RP2040: 16 entries each (DW_apb_i2c IC_*_BUFFER_DEPTH).
 const FIFO_DEPTH: usize = 16;
 
-// --- Register offsets ---
 const IC_CON: u32 = 0x00;
 const IC_TAR: u32 = 0x04;
 const IC_SAR: u32 = 0x08;
@@ -82,7 +81,6 @@ const IC_COMP_PARAM_1: u32 = 0xf4;
 const IC_COMP_VERSION: u32 = 0xf8;
 const IC_COMP_TYPE: u32 = 0xfc;
 
-// --- IC_CON fields ---
 const CON_MASTER_MODE: u32 = 1 << 0; // master enable
 const CON_SPEED_SHIFT: u32 = 1; // [2:1] speed (1=std, 2=fast)
 const CON_SPEED_MASK: u32 = 0x3 << CON_SPEED_SHIFT;
@@ -94,13 +92,11 @@ const CON_MASK: u32 = 0x7FF;
 const CON_RESET: u32 =
     CON_MASTER_MODE | (2 << CON_SPEED_SHIFT) | CON_IC_RESTART_EN | CON_IC_SLAVE_DISABLE;
 
-// --- IC_DATA_CMD fields ---
 const CMD_DAT_MASK: u32 = 0xFF; // [7:0] data
 const CMD_READ: u32 = 1 << 8; // 1 = read, 0 = write
 const CMD_STOP: u32 = 1 << 9; // issue STOP after this byte
 const CMD_RESTART: u32 = 1 << 10; // issue RESTART before this byte
 
-// --- IC_ENABLE ---
 const ENABLE_EN: u32 = 1 << 0;
 /// ABORT: software-issued bus abort request. On real hardware this stays set
 /// until the in-flight abort completes, then auto-clears. We model the abort
@@ -114,7 +110,6 @@ const ENABLE_ABORT: u32 = 1 << 1;
 const ENABLE_TX_CMD_BLOCK: u32 = 1 << 2;
 const ENABLE_MASK: u32 = ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK;
 
-// --- IC_STATUS fields (read-only) ---
 const STATUS_ACTIVITY: u32 = 1 << 0; // I2C activity
 const STATUS_TFNF: u32 = 1 << 1; // TX FIFO not full
 const STATUS_TFE: u32 = 1 << 2; // TX FIFO empty
@@ -122,7 +117,6 @@ const STATUS_RFNE: u32 = 1 << 3; // RX FIFO not empty
 const STATUS_RFF: u32 = 1 << 4; // RX FIFO full
 const STATUS_MST_ACTIVITY: u32 = 1 << 5; // master FSM activity
 
-// --- Interrupt bits (IC_RAW_INTR_STAT / IC_INTR_STAT / IC_INTR_MASK) ---
 /// RX FIFO below threshold underflow (read empty RX).
 pub const INT_RX_UNDER: u32 = 1 << 0;
 /// RX FIFO overflow.
@@ -149,7 +143,6 @@ pub const INT_START_DET: u32 = 1 << 10;
 pub const INT_GEN_CALL: u32 = 1 << 11;
 const INT_ALL_MASK: u32 = 0xFFF;
 
-// --- IC_TX_ABRT_SOURCE bits ---
 /// ABRT_USER_ABRT (bit 16): master aborted by software writing IC_ENABLE.ABORT.
 pub const ABRT_USER_ABRT: u32 = 1 << 16;
 
@@ -159,12 +152,10 @@ pub const ABRT_USER_ABRT: u32 = 1 << 16;
 /// model: 0x8FF maps to our 12-bit space.
 const INTR_MASK_RESET: u32 = 0x8FF;
 
-// --- IC_DMA_CR ---
 const DMA_RDMAE: u32 = 1 << 0; // receive DMA enable
 const DMA_TDMAE: u32 = 1 << 1; // transmit DMA enable
 const DMA_MASK: u32 = 0x3;
 
-// --- Identification (RP2040 values) ---
 // IC_COMP_PARAM_1: parameter register. The generic Synopsys DW_apb_i2c IP
 // resets this to 0x0000_0002, but the RP2040 SVD documents this register as
 // "unimplemented" and it reads as 0 on real silicon. Earlier revisions of this
@@ -217,7 +208,6 @@ pub struct I2c {
     /// register address -> repeated-start read) reach the device model and
     /// scheduler in the order the firmware issued them.
     tx_fifo: VecDeque<Cmd>,
-    /// RX data FIFO (resolved read responses).
     rx_fifo: VecDeque<u8>,
     con: u32,
     tar: u32,
@@ -274,8 +264,6 @@ impl I2c {
         Self::default()
     }
 
-    // --- Configuration accessors ---
-
     /// Whether the block is enabled (IC_ENABLE.ENABLE).
     pub fn is_enabled(&self) -> bool {
         self.enable & ENABLE_EN != 0
@@ -305,8 +293,6 @@ impl I2c {
     pub fn slave_address(&self) -> u32 {
         self.sar & 0x3FF
     }
-
-    // --- FIFO state ---
 
     /// Number of entries occupying the TX FIFO (write + read commands both
     /// consume a TX FIFO slot in real hardware).
@@ -338,8 +324,6 @@ impl I2c {
     pub fn rx_dma_enabled(&self) -> bool {
         self.dma_cr & DMA_RDMAE != 0
     }
-
-    // --- Interrupt status ---
 
     /// Dynamic raw interrupt status: FIFO-level sources (RX_FULL / TX_EMPTY)
     /// follow the FIFO occupancy; the rest are latched in `raw_latched`.
@@ -384,8 +368,6 @@ impl I2c {
     pub fn has_pending_interrupt(&self) -> bool {
         self.intr_mask != 0 && self.intr_stat() != 0
     }
-
-    // --- Register access ---
 
     /// Compute IC_STATUS.
     fn status(&self) -> u32 {
@@ -649,8 +631,6 @@ impl I2c {
         Some(per_byte * (self.tx_level() as u32))
     }
 
-    // --- Host / test I/O (transfer model) ---
-
     /// Peek the command at the head of the ordered TX FIFO without consuming it.
     pub fn peek_cmd(&self) -> Option<Cmd> {
         self.tx_fifo.front().copied()
@@ -722,8 +702,6 @@ impl I2c {
         self.raw_latched |= INT_STOP_DET;
     }
 }
-
-// --- Trait implementations ---
 
 impl MmioRegisterBlock for I2c {
     fn read_reg(&self, offset: u32) -> u32 {
@@ -973,7 +951,6 @@ mod tests {
     fn status_flags_track_fifo_occupancy() {
         let mut i2c = I2c::new();
         enable(&mut i2c);
-        // Fill TX to capacity.
         for i in 0..FIFO_DEPTH as u32 {
             i2c.write(IC_DATA_CMD, i & 0xFF);
         }

@@ -1,4 +1,4 @@
-//! Phase S-6: Markdown / plain-text generator for `InstructionSpec<S>`.
+//! Markdown generator for `InstructionSpec<S>`.
 //!
 //! Walks the spec tree (name + encoding + operands + properties) and
 //! produces a human-readable summary so the spec catalog can be exposed
@@ -10,8 +10,8 @@
 //! - [`format_spec_family_md`] formats a slice of specs under a heading,
 //!   producing the kind of output suitable for snapshotting per-family.
 //!
-//! The output is stable and ASCII-clean (no locale-dependent formatting),
-//! so consumers can snapshot it without per-host drift.
+//! Formatting is locale-independent, so consumers can snapshot it without
+//! per-host drift. Names and property text are passed through unchanged.
 //!
 //! # What lives where in the rendered output
 //!
@@ -179,13 +179,6 @@ mod tests {
     use essiun_core::bus::MockBus;
     use essiun_core::isa_spec::{Encoding, OperandDef, OperandField, Property, PropertyCheck};
 
-    // Tiny dummy spec exercising every renderable feature:
-    // - encoded operand with a single bit range
-    // - encoded operand with a split bit range
-    // - environment operand (Register)
-    // - environment operand (Immediate, large)
-    // - one property
-
     type S = u32;
 
     fn dummy_setup(_: &mut S, _: &mut MockBus, _: &[u64]) {}
@@ -257,12 +250,10 @@ mod tests {
     #[test]
     fn renders_all_renderable_features() {
         let md = format_spec_md(&TEST_SPEC);
-        // Heading
         assert!(md.contains("### ADC (test fixture)"));
         // Encoding line (width=2 byte ⇒ 4 hex digits in base)
         assert!(md.contains("base=`0x4140`"));
         assert!(md.contains("width=2 byte"));
-        // Encoded operand with single-range bits
         assert!(md.contains("`Rd` (bits [2:0]): Register r0..=r7"));
         // Encoded operand with split range, MSB-first join
         assert!(md.contains("`Rm` (bits [4],[11:9]):"));
@@ -271,7 +262,6 @@ mod tests {
         assert!(md.contains("`init_imm` (env): Immediate 0x0..=0xFFFF"));
         // Environment operand (Flag)
         assert!(md.contains("`carry_in` (env): Flag (0 or 1)"));
-        // Properties
         assert!(md.contains("- **Properties**:"));
         assert!(md.contains("Rd == pre.Rd + pre.Rm + carry_in"));
         assert!(md.contains("PC advances by 2"));

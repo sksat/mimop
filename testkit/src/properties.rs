@@ -1,4 +1,4 @@
-//! Property-based instruction spec test runner (Phase S, §13.7).
+//! Property-based instruction spec test runner (DESIGN.md §13.7).
 //!
 //! Drives proptest against [`essiun_core::isa_spec::InstructionSpec<S>`].
 //! ISA-neutral: SoC test crates import this and pass their own `S` type.
@@ -13,8 +13,8 @@
 //!    (domain-constrained: register indices bounded by
 //!    `OperandKind::Register { max }`, immediates bounded by
 //!    `OperandKind::Immediate { min, max }`).
-//! 3. Constructs a fresh [`MockBus`] window covering the RAM region used
-//!    by the spec (conventionally `0x2000_0000..0x2004_0000` for RP2040).
+//! 3. Constructs a fresh [`MockBus`] window covering
+//!    `0x2000_0000..0x2000_4000`.
 //!    Assembles the instruction word from `spec.encoding` + the leading
 //!    `operand_fields.len()` generated operands, and writes it to the
 //!    bus at `RAM_BASE`.
@@ -32,24 +32,13 @@
 //!
 //! The built-in `proptest!` macro expects a fixed-at-compile-time
 //! strategy, but each `InstructionSpec` has a different operand shape.
-//! We therefore build a `Vec<BoxedStrategy<Vec<u64>>>` at runtime and
+//! We therefore build a `Vec<BoxedStrategy<u64>>` at runtime and
 //! drive it with `TestRunner::run()` directly — the same approach
 //! `proptest::arbitrary` uses internally.
 //!
-//! # S-1 scope
-//!
-//! - Register and Immediate operand kinds only (Flag is a 1-bit
-//!   immediate for now).
-//! - ARM Thumb-16 encoding (single contiguous bit range per field).
-//!   Split fields (AVR ADD's `r`) are handled uniformly by the
-//!   word-assembly loop: bits are written MSB-first across the
-//!   field's `BitRange` slice.
-//! - Default `pc = RAM_BASE`, `sp_main = RAM_BASE + 0x4_0000` via
-//!   the SoC's `InitFn<S>` (a new parameter — or via the spec's
-//!   `setup` callback if the SoC prefers to handle PC/SP itself).
-//!   This PoC keeps things simple: the runner sets PC/SP through a
-//!   generic closure passed to `run`, so no breaking change to the
-//!   existing S-0 `setup` signature.
+//! Encoding fields may span multiple bit ranges; the first range holds
+//! the most significant bits of the logical operand. `run_with` lets the
+//! SoC initialize PC/SP in a fresh state before the spec's `setup` runs.
 
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{
@@ -60,9 +49,7 @@ use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Strategy};
 use proptest::test_runner::{Config, TestError, TestRunner};
 
-/// Base address of the MockBus RAM window the runner allocates for
-/// every iteration. Kept well inside RP2040's SRAM map so that `pc +
-/// instruction_word` lands in a valid CPU execute region.
+/// Base address of the runner's MockBus RAM window, inside RP2040 SRAM.
 pub const RUNNER_RAM_BASE: u32 = 0x2000_0000;
 
 /// RAM window size (bytes). 16 KiB is enough for a single instruction
@@ -89,7 +76,7 @@ pub struct RunFailure<S> {
 }
 
 /// Runner configuration. Mirrors the subset of [`proptest::test_runner::Config`]
-/// the Phase S-1 runner actually uses, keeping the public API small.
+/// this runner uses, keeping the public API small.
 #[derive(Debug, Clone)]
 pub struct RunConfig {
     /// Number of proptest iterations. Higher values explore more
@@ -126,8 +113,8 @@ where
     run_inner(spec, &[], config, init_state)
 }
 
-/// Run a spec with additional **bus-observing properties** (Phase S-2
-/// Step 15). After every state-property check passes, the runner also
+/// Run a spec with additional **bus-observing properties**. After every
+/// state-property check passes, the runner also
 /// evaluates each [`BusProperty`] against the post-execute
 /// [`MockBus`]. This lets store instructions verify that the correct
 /// value was written at the correct address.
@@ -187,8 +174,6 @@ where
         });
     }
 
-    // 2. Build the operand strategy. For each `OperandDef` we use its
-    //    domain constraints to produce a `u64` within the valid range.
     let strategies: Vec<BoxedStrategy<u64>> = spec
         .operands
         .iter()
@@ -218,7 +203,6 @@ where
     let mut runner = TestRunner::new(proptest_config);
 
     let outcome = runner.run(&joint, |operands| {
-        // Each iteration: fresh bus, fresh state, assemble word, setup, execute, check.
         let mut bus = MockBus::new(RUNNER_RAM_BASE, RUNNER_RAM_SIZE);
         let word = assemble_instruction_word(spec, &operands);
         write_instruction_word(&mut bus, RUNNER_RAM_BASE, word, spec.encoding.width);
@@ -230,7 +214,6 @@ where
         (spec.execute)(&mut state, &mut bus);
         let post_state = state;
 
-        // State properties (existing path).
         for property in spec.properties {
             if let Err(failure) = property.check.eval(&pre_state, &post_state, &operands) {
                 *captured.borrow_mut() = Some(CapturedFailure {
@@ -246,7 +229,6 @@ where
             }
         }
 
-        // Bus-observing properties (new in Step 15).
         for bp in bus_properties {
             if let Err(failure) = (bp.check)(&pre_state, &post_state, &bus, &operands) {
                 *captured.borrow_mut() = Some(CapturedFailure {
@@ -294,10 +276,6 @@ where
     }
 }
 
-// ---------------------------------------------------------------------------
-// Strategy construction
-// ---------------------------------------------------------------------------
-
 fn operand_strategy(kind: &OperandKind) -> BoxedStrategy<u64> {
     match *kind {
         OperandKind::Register { max } => (0u64..=(max as u64)).boxed(),
@@ -317,22 +295,11 @@ fn operand_strategy(kind: &OperandKind) -> BoxedStrategy<u64> {
     }
 }
 
-/// Combine a `Vec<BoxedStrategy<u64>>` into a single strategy producing
-/// a `Vec<u64>` of the same length. proptest's built-in `Vec` support
-/// only handles homogeneous strategies, so we fold manually — each step
-/// merges one more element into the accumulator via `prop_flat_map`.
-/// This preserves proptest's shrink behavior: each operand shrinks
-/// independently towards its own minimum.
+/// Box a heterogeneous vector of operand strategies. Each operand keeps
+/// its own domain and shrinks independently toward its minimum.
 fn join_strategies(strategies: Vec<BoxedStrategy<u64>>) -> BoxedStrategy<Vec<u64>> {
-    // `Vec<BoxedStrategy<u64>>` implements `Strategy<Value = Vec<u64>>`
-    // directly in proptest ≥ 1.0 via the `StrategyExt` collection impls,
-    // so we can hand it straight back. We box it for the public API.
     strategies.boxed()
 }
-
-// ---------------------------------------------------------------------------
-// Instruction word assembly
-// ---------------------------------------------------------------------------
 
 /// Assemble the encoded instruction word by OR-ing the base into the
 /// leading `operand_fields.len()` operands, placed at their declared
@@ -360,7 +327,8 @@ fn assemble_instruction_word<S>(spec: &InstructionSpec<S>, operands: &[u64]) -> 
     word
 }
 
-/// Write the assembled instruction word to `bus` at `pc` as little-endian.
+/// Write a 2- or 4-byte instruction word to `bus` at `pc` as little-endian;
+/// unsupported widths panic.
 fn write_instruction_word(bus: &mut MockBus, pc: u32, word: u32, width_bytes: u8) {
     match width_bytes {
         2 => {
@@ -372,10 +340,6 @@ fn write_instruction_word(bus: &mut MockBus, pc: u32, word: u32, width_bytes: u8
         other => panic!("unsupported instruction width: {} bytes", other),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
