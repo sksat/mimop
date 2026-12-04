@@ -23,6 +23,36 @@ pub struct InputSchedule {
     cursor: usize,
     next_seq: u64,
 }
+pub(crate) fn source_label(source: usize, index: usize) -> String {
+    if source == crate::session::SCENARIO_SOURCE {
+        format!("scenario request {}", index.saturating_add(1))
+    } else {
+        format!(
+            "source {} event {}",
+            source.saturating_add(1),
+            index.saturating_add(1)
+        )
+    }
+}
+#[cfg(test)]
+mod scenario_source_tests {
+    use super::*;
+    #[test]
+    fn validate_scenario_source_without_a_name() {
+        let mut schedule = InputSchedule::new(vec![], 1_000_000, &|_| None).unwrap();
+        schedule.push_continuation(ResolvedEvent {
+            tick: 4,
+            seq: 0,
+            source: crate::session::SCENARIO_SOURCE,
+            index: 2,
+            action: Action::Reset,
+        });
+        let error = schedule
+            .validate(&InputCapabilities::default(), &[], "fake", false)
+            .unwrap_err();
+        assert!(error.contains("scenario request 3"), "{error}");
+    }
+}
 impl InputSchedule {
     pub fn validate(
         &self,
@@ -52,11 +82,13 @@ impl InputSchedule {
                     return Err(format!("--gpio-in is not supported on {board}"));
                 }
                 return Err(format!(
-                    "source {} event {} at tick {} ({}): unsupported action {:?} on {}",
-                    event.source + 1,
-                    event.index + 1,
+                    "{} at tick {} ({}): unsupported action {:?} on {}",
+                    source_label(event.source, event.index),
                     event.tick,
-                    names[event.source],
+                    names
+                        .get(event.source)
+                        .map(String::as_str)
+                        .unwrap_or("scenario"),
                     event.action,
                     board
                 ));

@@ -4,6 +4,7 @@ members = [
     "core",
     "cpu/hazard3",
     "wave",
+    "scenario",
     "peripheral-ip",
     "circuit",
     "soc/rp-common",

@@ -1,0 +1,543 @@
+//! Thin futures interface over the boundary engine.
+#![allow(clippy::result_large_err)]
+use crate::engine::{Condition, Engine, Event, ReadyResult, State};
+use crate::report::{Failure, FailureKind, SourceSite};
+use crate::rng::Rng;
+use essiun_core::board_io::InputCapabilities;
+use essiun_wave::input::{Action, Level, PinRef};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll};
+
+pub(crate) type Task = Pin<Box<dyn Future<Output = Result<(), Failure>>>>;
+pub(crate) struct Shared {
+    pub engine: Engine,
+    pub caps: InputCapabilities,
+    pub pins: BTreeMap<String, u8>,
+    pub results: BTreeMap<u64, ReadyResult>,
+    pub spawned: Vec<Task>,
+}
+#[derive(Clone)]
+pub struct Scenario {
+    pub(crate) shared: Rc<RefCell<Shared>>,
+}
+#[derive(Clone, Copy)]
+pub enum DurationTicks {
+    Ticks(u64),
+    Femtoseconds(u128),
+}
+impl DurationTicks {
+    fn resolve(self, hz: u64) -> Result<u64, String> {
+        match self {
+            Self::Ticks(n) => Ok(n),
+            Self::Femtoseconds(fs) => crate::time::fs_to_tick_ceil(fs, hz),
+        }
+    }
+}
+pub fn ticks(n: u64) -> DurationTicks {
+    DurationTicks::Ticks(n)
+}
+pub fn ms(n: u64) -> DurationTicks {
+    DurationTicks::Femtoseconds(u128::from(n) * 1_000_000_000_000)
+}
+pub fn us(n: u64) -> DurationTicks {
+    DurationTicks::Femtoseconds(u128::from(n) * 1_000_000_000)
+}
+pub fn ns(n: u64) -> DurationTicks {
+    DurationTicks::Femtoseconds(u128::from(n) * 1_000_000)
+}
+pub fn gpio(pin: u8) -> GpioCondition {
+    GpioCondition(pin)
+}
+pub fn uart(port: u8) -> UartCondition {
+    UartCondition(port)
+}
+pub struct GpioCondition(pub u8);
+impl GpioCondition {
+    pub fn rise(self) -> Condition {
+        Condition::Rise(self.0)
+    }
+    pub fn fall(self) -> Condition {
+        Condition::Fall(self.0)
+    }
+    pub fn edge(self) -> Condition {
+        Condition::Edge(self.0)
+    }
+    pub fn level(self, high: bool) -> Condition {
+        Condition::Level(self.0, high)
+    }
+    pub fn is_high(self) -> State {
+        State::Level(self.0, true)
+    }
+    pub fn is_low(self) -> State {
+        State::Level(self.0, false)
+    }
+}
+pub struct UartCondition(pub u8);
+impl UartCondition {
+    pub fn line(self, text: impl Into<String>) -> Condition {
+        Condition::UartLine(self.0, text.into())
+    }
+    pub fn regex(self, pattern: &str) -> Result<Condition, regex::Error> {
+        Ok(Condition::UartRegex(self.0, regex::Regex::new(pattern)?))
+    }
+}
+impl Scenario {
+    pub fn now(&self) -> u64 {
+        self.shared.borrow().engine.now
+    }
+    pub fn log(&self, text: impl Into<String>) {
+        self.shared.borrow_mut().engine.log(text);
+    }
+    #[track_caller]
+    pub fn rng(&self, name: &str) -> Result<Rng, Failure> {
+        let result = self.shared.borrow_mut().engine.rng(name);
+        result.map_err(|s| self.error(s))
+    }
+    #[track_caller]
+    fn error(&self, msg: impl Into<String>) -> Failure {
+        let caller = std::panic::Location::caller();
+        let mut failure = Failure::new(FailureKind::ScriptError, self.now(), msg);
+        failure.site = Some(SourceSite {
+            file: caller.file().into(),
+            line: caller.line(),
+            column: caller.column(),
+        });
+        failure
+    }
+    #[track_caller]
+    pub fn gpio(&self, pin: u8) -> Result<GpioInput, Failure> {
+        let supported = pin < 64 && self.shared.borrow().caps.gpio_drive_mask & (1u64 << pin) != 0;
+        if !supported {
+            return Err(self.error(format!("unsupported GPIO pin {pin}")));
+        }
+        Ok(GpioInput {
+            scenario: self.clone(),
+            pin,
+        })
+    }
+    #[track_caller]
+    pub fn gpio_named(&self, name: &str) -> Result<GpioInput, Failure> {
+        let pin = self.shared.borrow().pins.get(name).copied();
+        match pin {
+            Some(pin) => self.gpio(pin),
+            None => Err(self.error(format!("unknown or unsupported pin {name}"))),
+        }
+    }
+    #[track_caller]
+    pub fn uart(&self, port: u8) -> Result<UartInput, Failure> {
+        let supported = port < 8 && self.shared.borrow().caps.paced_uart_ports & (1u8 << port) != 0;
+        if !supported {
+            return Err(self.error(format!("unsupported UART port {port}")));
+        }
+        Ok(UartInput {
+            scenario: self.clone(),
+            port,
+        })
+    }
+    #[track_caller]
+    pub fn button(&self, name: &str) -> Result<ButtonInput, Failure> {
+        let supported = self.shared.borrow().caps.buttons.iter().any(|s| s == name);
+        if !supported {
+            return Err(self.error(format!("unsupported button {name}")));
+        }
+        Ok(ButtonInput {
+            scenario: self.clone(),
+            name: name.into(),
+        })
+    }
+    #[track_caller]
+    pub fn adc(&self, channel: u8) -> Result<AdcInput, Failure> {
+        let supported =
+            channel < 32 && self.shared.borrow().caps.adc_channels & (1u32 << channel) != 0;
+        if !supported {
+            return Err(self.error(format!("unsupported ADC channel {channel}")));
+        }
+        Ok(AdcInput {
+            scenario: self.clone(),
+            channel,
+        })
+    }
+    #[track_caller]
+    pub fn wait(&self, condition: Condition) -> WaitBuilder {
+        let caller = std::panic::Location::caller();
+        WaitBuilder {
+            scenario: self.clone(),
+            condition,
+            within: None,
+            from: None,
+            site: Some(SourceSite {
+                file: caller.file().into(),
+                line: caller.line(),
+                column: caller.column(),
+            }),
+        }
+    }
+    #[track_caller]
+    pub fn sleep(&self, duration: DurationTicks) -> WaitFuture {
+        let caller = std::panic::Location::caller();
+        let site = Some(SourceSite {
+            file: caller.file().into(),
+            line: caller.line(),
+            column: caller.column(),
+        });
+        let duration = duration
+            .resolve(self.shared.borrow().engine.outcome.sys_clk_hz)
+            .unwrap_or(u64::MAX);
+        let id = self.shared.borrow_mut().engine.sleep(duration, site);
+        WaitFuture {
+            scenario: self.clone(),
+            id,
+        }
+    }
+    pub fn spawn<F>(&self, future: F)
+    where
+        F: Future<Output = Result<(), Failure>> + 'static,
+    {
+        self.shared.borrow_mut().spawned.push(Box::pin(future));
+    }
+    pub fn count(&self, condition: Condition) -> Counter {
+        let id = self.shared.borrow_mut().engine.count(condition);
+        Counter {
+            scenario: self.clone(),
+            id,
+        }
+    }
+    #[track_caller]
+    pub fn monitor(&self) -> MonitorBuilder {
+        let caller = std::panic::Location::caller();
+        MonitorBuilder {
+            scenario: self.clone(),
+            description: None,
+            site: SourceSite {
+                file: caller.file().into(),
+                line: caller.line(),
+                column: caller.column(),
+            },
+        }
+    }
+}
+pub struct WaitBuilder {
+    scenario: Scenario,
+    condition: Condition,
+    within: Option<u64>,
+    from: Option<u64>,
+    site: Option<SourceSite>,
+}
+impl WaitBuilder {
+    pub fn within(mut self, duration: DurationTicks) -> Self {
+        self.within = Some(
+            duration
+                .resolve(self.scenario.shared.borrow().engine.outcome.sys_clk_hz)
+                .unwrap_or(u64::MAX),
+        );
+        self
+    }
+    pub fn from(mut self, event: &Event) -> Self {
+        self.from = Some(event.tick);
+        self
+    }
+}
+impl IntoFuture for WaitBuilder {
+    type Output = Result<Event, Failure>;
+    type IntoFuture = WaitEventFuture;
+    fn into_future(self) -> Self::IntoFuture {
+        let id = self.scenario.shared.borrow_mut().engine.wait(
+            self.condition,
+            self.within,
+            self.from,
+            self.site,
+        );
+        WaitEventFuture {
+            inner: WaitFuture {
+                scenario: self.scenario,
+                id,
+            },
+        }
+    }
+}
+use std::future::IntoFuture;
+pub struct WaitFuture {
+    scenario: Scenario,
+    id: u64,
+}
+impl Future for WaitFuture {
+    type Output = Result<(), Failure>;
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        match self.scenario.shared.borrow_mut().results.remove(&self.id) {
+            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(f)),
+            Some(_) => Poll::Ready(Ok(())),
+            None => Poll::Pending,
+        }
+    }
+}
+pub struct WaitEventFuture {
+    inner: WaitFuture,
+}
+impl Future for WaitEventFuture {
+    type Output = Result<Event, Failure>;
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        let result = self
+            .inner
+            .scenario
+            .shared
+            .borrow_mut()
+            .results
+            .remove(&self.inner.id);
+        match result {
+            Some(ReadyResult::Event(e)) => Poll::Ready(Ok(e)),
+            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(f)),
+            Some(ReadyResult::Sleep) => Poll::Ready(Err(Failure::new(
+                FailureKind::ScriptError,
+                self.inner.scenario.now(),
+                "unexpected sleep result",
+            ))),
+            None => Poll::Pending,
+        }
+    }
+}
+pub struct GpioInput {
+    scenario: Scenario,
+    pin: u8,
+}
+impl GpioInput {
+    pub fn set(&self, high: bool) -> Result<(), Failure> {
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Gpio {
+                pin: PinRef::Number(self.pin),
+                level: if high { Level::High } else { Level::Low },
+            });
+        Ok(())
+    }
+    pub fn release(&self) -> Result<(), Failure> {
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Gpio {
+                pin: PinRef::Number(self.pin),
+                level: Level::Release,
+            });
+        Ok(())
+    }
+}
+pub struct UartInput {
+    scenario: Scenario,
+    port: u8,
+}
+impl UartInput {
+    #[track_caller]
+    pub fn send(&self, bytes: impl AsRef<[u8]>, baud: Option<u32>) -> Result<(), Failure> {
+        if baud == Some(0) {
+            return Err(self.scenario.error("baud must be nonzero"));
+        }
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Uart {
+                port: self.port,
+                bytes: bytes.as_ref().to_vec(),
+                baud,
+            });
+        Ok(())
+    }
+}
+pub struct ButtonInput {
+    scenario: Scenario,
+    name: String,
+}
+impl ButtonInput {
+    pub fn set(&self, pressed: bool) -> Result<(), Failure> {
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Button {
+                name: self.name.clone(),
+                pressed,
+            });
+        Ok(())
+    }
+    pub fn press(&self) -> Result<(), Failure> {
+        self.set(true)
+    }
+    pub fn release(&self) -> Result<(), Failure> {
+        self.set(false)
+    }
+}
+pub struct AdcInput {
+    scenario: Scenario,
+    channel: u8,
+}
+impl AdcInput {
+    #[track_caller]
+    pub fn set_volts(&self, volts: f64) -> Result<(), Failure> {
+        if !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+            return Err(self.scenario.error("ADC voltage out of range"));
+        }
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Adc {
+                channel: self.channel,
+                volts,
+            });
+        Ok(())
+    }
+    #[track_caller]
+    pub fn set_millivolts(&self, mv: f64) -> Result<(), Failure> {
+        self.set_volts(mv / 1000.0)
+    }
+}
+pub struct Counter {
+    scenario: Scenario,
+    id: usize,
+}
+impl Counter {
+    pub fn value(&self) -> u64 {
+        self.scenario
+            .shared
+            .borrow()
+            .engine
+            .count_value(self.id)
+            .unwrap_or(0)
+    }
+    #[track_caller]
+    pub fn expect(&self, n: u64) -> Result<(), Failure> {
+        let caller = std::panic::Location::caller();
+        let site = SourceSite {
+            file: caller.file().into(),
+            line: caller.line(),
+            column: caller.column(),
+        };
+        let mut state = self.scenario.shared.borrow_mut();
+        let mut result = state.engine.expect_count(self.id, n);
+        if let Err(failure) = result.as_mut() {
+            failure.site = Some(site.clone());
+            if let Some(recorded) = state.engine.outcome.failure.as_mut() {
+                recorded.site = Some(site);
+            }
+        }
+        result
+    }
+}
+pub struct MonitorBuilder {
+    scenario: Scenario,
+    description: Option<String>,
+    site: SourceSite,
+}
+impl MonitorBuilder {
+    pub fn described(mut self, text: impl Into<String>) -> Self {
+        self.description = Some(text.into());
+        self
+    }
+    pub fn always(self, state: State) -> MonitorHandle {
+        let id = self
+            .scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .always(state, self.description);
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .set_monitor_site(id, self.site);
+        MonitorHandle {
+            scenario: self.scenario,
+            id,
+        }
+    }
+    pub fn never(self, event: Condition) -> MonitorHandle {
+        let id = self
+            .scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .never(event, self.description);
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .set_monitor_site(id, self.site);
+        MonitorHandle {
+            scenario: self.scenario,
+            id,
+        }
+    }
+    pub fn implies(
+        self,
+        trigger: Condition,
+        response: Condition,
+        within: DurationTicks,
+    ) -> MonitorHandle {
+        let duration = within
+            .resolve(self.scenario.shared.borrow().engine.outcome.sys_clk_hz)
+            .unwrap_or(u64::MAX);
+        let id = self.scenario.shared.borrow_mut().engine.implies(
+            trigger,
+            response,
+            duration,
+            self.description,
+        );
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .set_monitor_site(id, self.site);
+        MonitorHandle {
+            scenario: self.scenario,
+            id,
+        }
+    }
+}
+pub struct MonitorHandle {
+    scenario: Scenario,
+    id: usize,
+}
+impl MonitorHandle {
+    pub fn stop(&self) {
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .stop_monitor(self.id);
+    }
+}
+pub(crate) fn shared(
+    engine: Engine,
+    caps: InputCapabilities,
+    pins: BTreeMap<String, u8>,
+) -> Rc<RefCell<Shared>> {
+    Rc::new(RefCell::new(Shared {
+        engine,
+        caps,
+        pins,
+        results: BTreeMap::new(),
+        spawned: vec![],
+    }))
+}
+pub fn run<B, F, Fut>(
+    board: &mut B,
+    config: crate::runner::RunConfig,
+    script: F,
+) -> crate::report::ScenarioOutcome
+where
+    B: essiun_core::board::BoardSystem
+        + essiun_core::board::BoardControl
+        + essiun_core::board_io::BoardInput
+        + essiun_core::board_io::BoardSignals
+        + ?Sized,
+    F: FnOnce(Scenario) -> Fut,
+    Fut: Future<Output = Result<(), Failure>> + 'static,
+{
+    crate::runner::Runner::new(board, config).run(script)
+}

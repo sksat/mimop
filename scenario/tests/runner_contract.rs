@@ -1,0 +1,459 @@
+use essiun_core::assert_dsl::MemWidth;
+use essiun_core::board::{
+    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
+};
+use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+use essiun_core::time::Tick;
+use essiun_scenario::report::FailureKind;
+use essiun_scenario::rust_api::{gpio, ticks, uart};
+use essiun_scenario::{RunConfig, run};
+
+#[derive(Default)]
+struct Fake {
+    tick: u64,
+    pads: u64,
+    drive: GpioDrive,
+    tx: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
+    halt_at: Option<u64>,
+    uart_mode: u8,
+    uart_attempts: usize,
+}
+impl BoardInput for Fake {
+    fn input_capabilities(&self) -> InputCapabilities {
+        InputCapabilities {
+            gpio_drive_mask: 1 << 2,
+            paced_uart_ports: if self.uart_mode == 3 && self.uart_attempts > 0 {
+                0
+            } else {
+                1
+            },
+            ..Default::default()
+        }
+    }
+    fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
+        if pin != 2 {
+            return Err(InputError::Unsupported("pin".into()));
+        }
+        self.drive.drive = if level.is_some() { 1 << 2 } else { 0 };
+        self.drive.level = if level == Some(true) { 1 << 2 } else { 0 };
+        Ok(())
+    }
+}
+impl BoardSignals for Fake {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(self.pads)
+    }
+}
+impl BoardControl for Fake {
+    fn push_uart_rx(&mut self, _: u8, _: u8) {}
+    fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
+        self.uart_attempts += 1;
+        match self.uart_mode {
+            1 => UartRxAccept::BaudUnconfigured,
+            2 | 3 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
+                retry_tick: self.tick + 2,
+            },
+            _ => UartRxAccept::Accepted {
+                due_tick: Some(self.tick + 3),
+            },
+        }
+    }
+}
+impl BoardSystem for Fake {
+    fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
+        unimplemented!()
+    }
+    fn step_one(&mut self) -> bool {
+        if self.is_halted() {
+            return false;
+        }
+        self.tick += 2;
+        self.pads = if self.drive.level != 0 {
+            (1 << 2) | (1 << 25)
+        } else {
+            0
+        };
+        if !self.chunks.is_empty() {
+            self.tx.extend(self.chunks.remove(0));
+        }
+        true
+    }
+    fn run_until(&mut self, _: Tick) {
+        unimplemented!()
+    }
+    fn is_halted(&self) -> bool {
+        self.halt_at.is_some_and(|t| self.tick >= t)
+    }
+    fn halt_reason(&self) -> Option<&str> {
+        self.is_halted().then_some("test halt")
+    }
+    fn current_tick(&self) -> Tick {
+        Tick(self.tick)
+    }
+    fn sys_clk_hz(&self) -> u64 {
+        1_000_000
+    }
+    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+        std::mem::take(&mut self.tx)
+    }
+    fn led_states(&self) -> LedStates {
+        unimplemented!()
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot {
+            output: 0,
+            output_enable: 0,
+            pin_count: 26,
+        }
+    }
+    fn debug_summary(&self) -> String {
+        String::new()
+    }
+    fn profile_json(&self) -> String {
+        String::new()
+    }
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        unimplemented!()
+    }
+    fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
+        None
+    }
+}
+#[test]
+fn input_is_seen_after_next_step_and_event_tick_is_observed() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.gpio(2)?.set(true)?;
+            let event = s.wait(gpio(25).rise()).within(ticks(2)).await?;
+            assert_eq!(event.tick, 2);
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.inputs[0].tick, 0);
+}
+#[test]
+fn line_contains_bytes_before_wait_registration() {
+    let mut board = Fake {
+        chunks: vec![b"pre".to_vec(), b"fix\r\n".to_vec()],
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.sleep(ticks(2)).await?;
+            let event = s.wait(uart(0).line("prefix")).within(ticks(4)).await?;
+            assert_eq!(event.tick, 4);
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+}
+#[test]
+fn uart_drop_is_input_rejected() {
+    let mut board = Fake {
+        uart_mode: 1,
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.uart(0)?.send("x", None)?;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome.failure.unwrap().kind, FailureKind::InputRejected);
+    assert_eq!(outcome.inputs[0].drops.len(), 1);
+}
+#[test]
+fn uart_queue_full_continuation_is_reported() {
+    let mut board = Fake {
+        uart_mode: 2,
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.uart(0)?.send("x", Some(9600))?;
+            s.sleep(ticks(4)).await?;
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.inputs[0].continuations, vec![2]);
+    assert_eq!(outcome.inputs[0].accepted, vec![(b'x', Some(5))]);
+}
+#[test]
+fn halt_with_pending_main_is_board_halted() {
+    let mut board = Fake {
+        halt_at: Some(2),
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.sleep(ticks(10)).await?;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome.failure.unwrap().kind, FailureKind::BoardHalted);
+}
+#[test]
+fn pending_implication_at_completion_is_inconclusive() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.monitor()
+                .implies(gpio(25).rise(), gpio(3).rise(), ticks(10));
+            s.gpio(2)?.set(true)?;
+            s.wait(gpio(25).rise()).await?;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome.failure.unwrap().kind, FailureKind::Inconclusive);
+}
+#[test]
+fn monitor_violation_has_rust_registration_site() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.monitor().always(gpio(2).is_high());
+            Ok(())
+        },
+    );
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::MonitorViolation);
+    assert!(failure.site.unwrap().file.ends_with("runner_contract.rs"));
+}
+#[test]
+fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
+    use essiun_scenario::Runner;
+    use essiun_wave::signal::SignalKind;
+    let mut board = Fake::default();
+    let mut runner = Runner::new(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+    );
+    let outcome = runner.run_with_initial_hook(
+        |s| async move {
+            s.gpio(2)?.set(true)?;
+            s.wait(gpio(25).rise()).await?;
+            Ok(())
+        },
+        |session, board| {
+            assert_eq!(board.drive.level, 1 << 2);
+            session.start_recording(board, Vec::<u8>::new(), vec![SignalKind::Pad(2)])
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    let report = runner.finish().unwrap();
+    assert_eq!(report.applied.entries.len(), 1);
+    assert_eq!(report.applied.entries[0].applied_tick, 0);
+}
+#[test]
+fn timeout_is_delivered_to_rust_task_and_can_be_caught() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            let failure = s.wait(gpio(25).rise()).within(ticks(1)).await.unwrap_err();
+            assert_eq!(failure.kind, FailureKind::WaitTimeout);
+            assert_eq!(s.now(), 2);
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+}
+#[test]
+fn from_event_with_elapsed_deadline_times_out_immediately() {
+    let mut board = Fake {
+        chunks: vec![b"ready\n".to_vec()],
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            let ready = s.wait(uart(0).line("ready")).await?;
+            s.sleep(ticks(4)).await?;
+            let failure = s
+                .wait(gpio(25).rise())
+                .within(ticks(2))
+                .from(&ready)
+                .await
+                .unwrap_err();
+            assert_eq!(failure.kind, FailureKind::WaitTimeout);
+            assert_eq!(failure.tick, 6);
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+}
+#[test]
+fn failing_scenario_continuation_returns_labelled_error() {
+    let mut board = Fake {
+        uart_mode: 3,
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            s.uart(0)?.send("x", None)?;
+            s.sleep(ticks(6)).await?;
+            Ok(())
+        },
+    );
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::InputRejected);
+    assert!(
+        failure.message.contains("scenario request 1"),
+        "{}",
+        failure.message
+    );
+}
+#[test]
+fn run_limit_lists_pending_wait() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 42,
+            limit_ticks: 4,
+        },
+        |s| async move {
+            s.wait(gpio(25).rise()).within(ticks(100)).await?;
+            Ok(())
+        },
+    );
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::RunLimit);
+    assert_eq!(failure.pending[0].description, "rise(gpio25)");
+    assert!(
+        format!(
+            "{}",
+            essiun_scenario::report::ScenarioOutcome {
+                failure: Some(failure),
+                ..outcome
+            }
+        )
+        .contains("seed: 42")
+    );
+}
+#[test]
+fn simultaneous_waiters_resume_and_apply_inputs_in_order() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            let a = s.clone();
+            s.spawn(async move {
+                a.wait(gpio(25).rise()).await?;
+                a.gpio(2)?.release()?;
+                Ok(())
+            });
+            let b = s.clone();
+            s.spawn(async move {
+                b.wait(gpio(25).rise()).await?;
+                b.gpio(2)?.set(true)?;
+                Ok(())
+            });
+            s.gpio(2)?.set(true)?;
+            s.wait(gpio(25).rise()).await?;
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.inputs.len(), 3);
+    assert!(outcome.inputs[1].action.contains("Release"));
+    assert!(outcome.inputs[2].action.contains("High"));
+    assert_eq!(board.drive.level, 1 << 2);
+}
+#[test]
+fn level_wait_returns_level_event() {
+    use essiun_scenario::engine::EventKind;
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            let event = s.wait(gpio(2).level(false)).await?;
+            assert_eq!(event.kind, EventKind::Level(2, false));
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+}
+#[test]
+fn zero_time_resumption_guard_fails_at_runner_boundary() {
+    let mut board = Fake::default();
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: 20,
+        },
+        |s| async move {
+            loop {
+                s.sleep(ticks(0)).await?;
+            }
+        },
+    );
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::ScriptError);
+    assert!(failure.message.contains("no progress at tick 0"));
+    assert_eq!(board.tick, 0);
+}

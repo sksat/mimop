@@ -1,0 +1,31 @@
+[package]
+name = "essiun-scenario"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+description = "Deterministic scenario executor (waits, inputs, monitors) for essiun boards, with an optional TypeScript front end"
+publish = false
+
+[features]
+default = []
+# TypeScript front end: oxc strips types, rquickjs runs the result.
+ts = ["dep:oxc", "dep:rquickjs"]
+
+[dependencies]
+essiun-core = { path = "../core" }
+essiun-wave = { path = "../wave" }
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 0.110 is the newest oxc whose MSRV fits the pinned 1.90 toolchain.
+oxc = { version = "=0.110.0", optional = true, features = ["transformer", "codegen", "semantic"] }
+rquickjs = { version = "0.15.0", optional = true }
+
+[dev-dependencies]
+essiun-rp-pico = { path = "../board/rp-pico" }
+essiun-arduino-uno = { path = "../board/arduino-uno" }

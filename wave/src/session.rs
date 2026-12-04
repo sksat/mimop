@@ -21,6 +21,8 @@ use std::io::Write;
 
 /// Port count is fixed by the board API's eight-bit UART port mask.
 pub const UART_PORTS: usize = 8;
+/// Reserved source identifier for requests issued by a scenario.
+pub const SCENARIO_SOURCE: usize = usize::MAX;
 
 /// Execution mode requested by a host; recording always uses single steps.
 #[derive(Default)]
@@ -46,7 +48,9 @@ pub struct Session<'a> {
     initial_sample_pending: bool,
     boundary_input_pending: bool,
     uart_tx: [Vec<u8>; UART_PORTS],
+    uart_tx_total: usize,
     warnings: Vec<String>,
+    scenario_index: usize,
 }
 
 impl<'a> Session<'a> {
@@ -60,7 +64,9 @@ impl<'a> Session<'a> {
             initial_sample_pending: false,
             boundary_input_pending: false,
             uart_tx: std::array::from_fn(|_| Vec::new()),
+            uart_tx_total: 0,
             warnings: Vec::new(),
+            scenario_index: 0,
         }
     }
     pub fn set_schedule(&mut self, schedule: InputSchedule) {
@@ -85,6 +91,72 @@ impl<'a> Session<'a> {
     /// Next event tick, for a host that also has its own stop points.
     pub fn next_stop(&self) -> Option<u64> {
         self.schedule.as_ref().and_then(InputSchedule::next_due)
+    }
+    /// Apply inputs already due at the current boundary.
+    pub fn apply_due_now<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<(), String> {
+        self.boundary_input_pending |= self.apply_due(board)?;
+        Ok(())
+    }
+
+    /// Apply one scenario request after scheduled inputs at this boundary.
+    pub fn push_scenario_input<
+        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+    >(
+        &mut self,
+        board: &mut B,
+        action: Action,
+    ) -> Result<usize, String> {
+        self.apply_due_now(board)?;
+        let index = self.scenario_index;
+        self.scenario_index += 1;
+        let now = board.current_tick().0;
+        let event = crate::replay::ResolvedEvent {
+            tick: now,
+            seq: 0,
+            source: SCENARIO_SOURCE,
+            index,
+            action,
+        };
+        let result = apply(board, &event, now).map_err(|e| e.to_string())?;
+        if let Action::Uart { port, .. } = event.action
+            && let Some(recorder) = self.recorder.as_mut()
+        {
+            for &(byte, due) in &result.delivered {
+                if let Some(cfg) = board.uart_rx_line_config(port) {
+                    recorder.uart_rx(port, byte, now, due, cfg)?;
+                }
+            }
+        }
+        self.applied.record(&event, now, &result);
+        if let Some(next) = result.continuation {
+            if let Some(schedule) = self.schedule.as_mut() {
+                schedule.push_continuation(next);
+            } else {
+                let mut schedule = InputSchedule::new(vec![], board.sys_clk_hz(), &|_| None)
+                    .map_err(|e| e.to_string())?;
+                schedule.push_continuation(next);
+                self.schedule = Some(schedule);
+            }
+        }
+        self.boundary_input_pending = true;
+        Ok(index)
+    }
+
+    /// Applied entries remain available until `finish`, including continuation attempts.
+    pub fn applied_log(&self) -> &AppliedLog {
+        &self.applied
+    }
+
+    /// Non-destructive UART output tee; an out-of-range port returns an empty slice.
+    pub fn uart_tx(&self, port: u8) -> &[u8] {
+        self.uart_tx.get(port as usize).map_or(&[], Vec::as_slice)
+    }
+    /// Total bytes retained by the UART tee.
+    pub fn uart_tx_total(&self) -> usize {
+        self.uart_tx_total
     }
     /// Apply tick-zero inputs before writing the VCD initial values.
     pub fn start_recording<
@@ -164,9 +236,8 @@ impl<'a> Session<'a> {
         for event in due {
             let result = apply(board, &event, now).map_err(|e| {
                 format!(
-                    "source {} event {} at tick {}: {e}",
-                    event.source + 1,
-                    event.index + 1,
+                    "{} at tick {}: {e}",
+                    crate::replay::source_label(event.source, event.index),
                     event.tick
                 )
             })?;
@@ -197,6 +268,7 @@ impl<'a> Session<'a> {
         for port in 0..UART_PORTS as u8 {
             for byte in board.drain_uart_tx(port) {
                 self.uart_tx[port as usize].push(byte);
+                self.uart_tx_total += 1;
                 if let Some(recorder) = self.recorder.as_mut() {
                     recorder.uart_tx(now, port, byte, board.uart_tx_line_config(port))?;
                 }
@@ -218,6 +290,21 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
+        self.step_inner(board, true)
+    }
+    /// Step without applying inputs at the new boundary, so an observer can
+    /// sample that boundary before applying scheduled and scenario inputs.
+    pub fn step_boundary<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<bool, String> {
+        self.step_inner(board, false)
+    }
+    fn step_inner<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        apply_final: bool,
+    ) -> Result<bool, String> {
         let applied = if !board.is_halted() {
             self.apply_due(board)?
         } else {
@@ -237,7 +324,7 @@ impl<'a> Session<'a> {
         }
         self.drain_uart(board)?;
         self.record_sample(board)?;
-        if !board.is_halted() {
+        if apply_final && !board.is_halted() {
             self.boundary_input_pending = self.apply_due(board)?;
         }
         Ok(true)
@@ -327,11 +414,13 @@ mod tests {
         calls: Vec<u64>,
         halt: u64,
         samples: Cell<usize>,
+        tx: Vec<u8>,
     }
     impl BoardInput for Fake {
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: 1,
+                paced_uart_ports: 1,
                 ..Default::default()
             }
         }
@@ -381,7 +470,7 @@ mod tests {
             1_000_000
         }
         fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-            Vec::new()
+            std::mem::take(&mut self.tx)
         }
         fn led_states(&self) -> LedStates {
             unimplemented!()
@@ -413,6 +502,7 @@ mod tests {
             calls: Vec::new(),
             halt,
             samples: Cell::new(0),
+            tx: Vec::new(),
         }
     }
     #[test]
@@ -473,6 +563,90 @@ mod tests {
             &|_| None,
         )
         .unwrap()
+    }
+    #[test]
+    fn apply_due_now_precedes_baseline_and_scenario_source() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        s.set_schedule(schedule());
+        s.apply_due_now(&mut b).unwrap();
+        assert_eq!(b.drive.level, 1);
+        let index = s
+            .push_scenario_input(
+                &mut b,
+                Action::Gpio {
+                    pin: PinRef::Number(0),
+                    level: Level::Low,
+                },
+            )
+            .unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(b.drive.level, 0);
+        assert_eq!(
+            s.applied_log()
+                .entries
+                .iter()
+                .map(|e| e.source)
+                .collect::<Vec<_>>(),
+            vec![0, SCENARIO_SOURCE]
+        );
+        assert_eq!(s.applied_log().entries[1].index, 0);
+    }
+    #[test]
+    fn uart_tee_is_non_destructive() {
+        let mut b = board(100);
+        b.tx = b"ok\n".to_vec();
+        let mut s = Session::new(SessionOptions::default());
+        s.step_boundary(&mut b).unwrap();
+        assert_eq!(s.uart_tx(0), b"ok\n");
+        assert_eq!(s.uart_tx(0), b"ok\n");
+        assert_eq!(s.finish(&mut b).unwrap().uart_tx[0], b"ok\n");
+    }
+    #[test]
+    fn step_boundary_leaves_new_tick_inputs_for_observer() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        s.set_schedule(
+            InputSchedule::new(
+                vec![vec![InputEvent {
+                    at: At::Tick(2),
+                    action: Action::Gpio {
+                        pin: PinRef::Number(0),
+                        level: Level::High,
+                    },
+                }]],
+                1_000_000,
+                &|_| None,
+            )
+            .unwrap(),
+        );
+        s.step_boundary(&mut b).unwrap();
+        assert_eq!(b.tick, 2);
+        assert_eq!(b.drive.level, 0);
+        s.apply_due_now(&mut b).unwrap();
+        assert_eq!(b.drive.level, 1);
+    }
+    #[test]
+    fn scenario_uart_attempt_exposes_delivery() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        let index = s
+            .push_scenario_input(
+                &mut b,
+                Action::Uart {
+                    port: 0,
+                    bytes: b"a".to_vec(),
+                    baud: None,
+                },
+            )
+            .unwrap();
+        let entry = s
+            .applied_log()
+            .entries
+            .iter()
+            .find(|e| e.source == SCENARIO_SOURCE && e.index == index)
+            .unwrap();
+        assert_eq!(entry.delivered, vec![(b'a', None)]);
     }
     #[test]
     fn fast_boundaries_and_halt_remainder() {
