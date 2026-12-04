@@ -2,6 +2,8 @@ mod assert_cmd;
 mod check;
 mod output;
 mod run;
+#[cfg(feature = "scenario")]
+mod scenario_cmd;
 
 use std::process;
 
@@ -24,6 +26,9 @@ enum Commands {
     Run(run::RunArgs),
     /// Run firmware and check expected values
     Check(check::CheckArgs),
+    #[cfg(feature = "scenario")]
+    /// Print TypeScript declarations for supported boards
+    ScenarioTypes,
 }
 
 fn main() {
@@ -32,6 +37,11 @@ fn main() {
     let exit_code = match cli.command {
         Commands::Run(args) => run::cmd_run(&args),
         Commands::Check(args) => check::cmd_check(&args),
+        #[cfg(feature = "scenario")]
+        Commands::ScenarioTypes => {
+            print!("{}", scenario_cmd::types());
+            0
+        }
     };
 
     process::exit(exit_code);

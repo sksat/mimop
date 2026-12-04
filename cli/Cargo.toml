@@ -33,7 +33,8 @@ doc = false
 # `profile` is opt-in: the hotpath counters cost ~4-5% of runtime and
 # distort perf profiles. Enable with `--features profile` when you need
 # the `--profile` flag to report real counts.
-default = []
+default = ["scenario"]
+scenario = ["essiun-scenario/ts"]
 profile = [
     "essiun-core/profile",
     "essiun-rp-pico/profile",
@@ -45,6 +46,7 @@ profile = [
 [dependencies]
 essiun-core = { path = "../core", version = "0.1.0" }
 essiun-wave = { path = "../wave" }
+essiun-scenario = { path = "../scenario" }
 essiun-rp2040 = { path = "../soc/rp2040", version = "0.1.0" }
 essiun-rp2350 = { path = "../soc/rp2350", version = "0.1.0" }
 essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }

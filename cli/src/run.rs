@@ -76,9 +76,22 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Stop at this virtual tick count (default: 100000)
-    #[arg(long, default_value_t = 100_000)]
-    pub timeout: u64,
+    /// Stop at this virtual tick (default: 100000; with --scenario: 10 s)
+    #[arg(long)]
+    pub timeout: Option<u64>,
+
+    /// Run a TypeScript scenario
+    #[cfg(feature = "scenario")]
+    #[arg(long)]
+    pub scenario: Option<PathBuf>,
+    /// Deterministic scenario seed
+    #[cfg(feature = "scenario")]
+    #[arg(long, default_value_t = 0)]
+    pub seed: u64,
+    /// Write the scenario outcome as JSON
+    #[cfg(feature = "scenario")]
+    #[arg(long)]
+    pub scenario_report: Option<PathBuf>,
 
     /// Print PC after each step
     #[arg(long)]
@@ -495,7 +508,7 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
-fn create_board(board: Board) -> Box<dyn CliBoard> {
+pub(crate) fn create_board(board: Board) -> Box<dyn CliBoard> {
     match board {
         Board::Pico => Box::new(PicoSystem::new()),
         Board::Pico2 => Box::new(Pico2System::new()),
@@ -598,7 +611,17 @@ fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), 
 /// (notably `cmd_check` and its assertion DSL) can evaluate
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
-pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String> {
+pub type Execution = (
+    Box<dyn CliBoard>,
+    RunResult,
+    Option<essiun_scenario::report::ScenarioOutcome>,
+);
+
+pub fn execute(args: &RunArgs) -> Result<Execution, String> {
+    #[cfg(feature = "scenario")]
+    crate::scenario_cmd::validate(args)?;
+    #[cfg(feature = "scenario")]
+    let scenario_source = crate::scenario_cmd::source(args)?;
     if (args.gdb.is_some() || args.bmp.is_some())
         && (args.vcd.is_some()
             || !args.input.is_empty()
@@ -702,7 +725,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         }
         apply_startup_inputs(args, sys.as_mut())?;
         let loaded_soc = sys.take_rp2040_soc().unwrap();
-        return run_gdb_server(loaded_soc, gdb_port);
+        return run_gdb_server(loaded_soc, gdb_port).map(|(board, result)| (board, result, None));
     }
 
     if let Some(bmp_port) = args.bmp {
@@ -739,11 +762,19 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         // drop the cli board here and construct a fresh Pico wrapper
         // with the returned SoC for downstream assertion evaluation.
         let replaced = PicoSystem::from_soc(final_soc);
-        return Ok((Box::new(replaced), result));
+        return Ok((Box::new(replaced), result, None));
     }
 
     let trace = args.trace || args.trace_regs;
-    let limit = Tick(args.timeout);
+    #[cfg(feature = "scenario")]
+    let default_limit = if args.scenario.is_some() {
+        sys.sys_clk_hz().saturating_mul(10)
+    } else {
+        100_000
+    };
+    #[cfg(not(feature = "scenario"))]
+    let default_limit = 100_000;
+    let limit = Tick(args.timeout.unwrap_or(default_limit));
 
     // RTT reader — initialized if --rtt is set (already validated for RP2040 only)
     let mut rtt_reader = if args.rtt {
@@ -795,6 +826,18 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             },
             0,
         );
+    }
+    #[cfg(feature = "scenario")]
+    if let Some(compiled) = scenario_source {
+        let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled, limit.0)?;
+        let (report, outcome) = outcome;
+        for warning in &report.warnings {
+            eprintln!("input: {warning}");
+        }
+        write_recorded_input(args, &report.applied)?;
+        let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
+        let result = sys.collect_result(circuit_devices, report.uart_tx);
+        return Ok((sys, result, Some(outcome)));
     }
     if let Some(path) = &args.vcd {
         let gpio_count = sys.gpio_output_state().pin_count;
@@ -875,8 +918,18 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
     for warning in &report.warnings {
         eprintln!("input: {warning}");
     }
+    write_recorded_input(args, &report.applied)?;
+    let result = sys.collect_result(circuit_devices, report.uart_tx);
+
+    Ok((sys, result, None))
+}
+
+fn write_recorded_input(
+    args: &RunArgs,
+    applied: &essiun_wave::replay::AppliedLog,
+) -> Result<(), String> {
     if let Some(path) = &args.record_input {
-        let script = report.applied.to_script();
+        let script = applied.to_script();
         let data = if path.extension().is_some_and(|x| x == "json") {
             script.to_json()?
         } else {
@@ -884,9 +937,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         };
         std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    let result = sys.collect_result(circuit_devices, report.uart_tx);
-
-    Ok((sys, result))
+    Ok(())
 }
 
 fn collect_circuit_devices(
@@ -1111,7 +1162,7 @@ fn read_word(sys: &Rp2040System, addr: u32) -> Option<u32> {
 /// Run subcommand: execute firmware and print UART output.
 pub fn cmd_run(args: &RunArgs) -> i32 {
     match execute(args) {
-        Ok((_board, result)) => {
+        Ok((_board, result, scenario)) => {
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
                 print!("{}", text);
@@ -1132,7 +1183,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 eprintln!("{}", result.profile);
             }
 
-            if result.halted {
+            if scenario.as_ref().is_some_and(|o| !o.passed) || result.halted {
                 if let Some(reason) = &result.halt_reason {
                     eprintln!("HALTED: {}", reason);
                 }

@@ -677,7 +677,7 @@ pub fn run_ts<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized
     file_name: &str,
 ) -> Result<ScenarioOutcome, CompileError> {
     let compiled = compile(source, file_name)?;
-    Ok(run_compiled(
+    Ok(run_compiled_with_runner(
         &mut Runner::new(board, config),
         compiled,
         |_, _| Ok(()),
@@ -694,9 +694,9 @@ where
     H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
 {
     let compiled = compile(source, file_name)?;
-    Ok(run_compiled(runner, compiled, hook))
+    Ok(run_compiled_with_runner(runner, compiled, hook))
 }
-fn run_compiled<'a, B, H>(
+pub fn run_compiled_with_runner<'a, B, H>(
     runner: &mut Runner<'a, B>,
     compiled: CompiledScript,
     hook: H,

@@ -18,6 +18,20 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
     .unwrap()
 }
 #[test]
+fn duration_helpers_format_and_reject_invalid_numbers() {
+    let outcome = run(r#"export default async function(s) {
+      s.log(s.ms(2), s.us(0.5), s.ns(3), s.sec(1.25));
+      for (const value of [-1, NaN, Infinity, -Infinity]) {
+        for (const helper of [s.ms, s.us, s.ns, s.sec]) {
+          try { helper(value); throw new Error('accepted invalid duration'); }
+          catch (error) { if (!(error instanceof RangeError)) throw error; }
+        }
+      }
+    }"#);
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.log[0].1, "2ms 0.5us 3ns 1.25s");
+}
+#[test]
 fn runaway_budget_is_per_quiescence() {
     let runaway = run("export default async function(s) { while (true) {} }");
     let failure = runaway.failure.as_ref().unwrap();

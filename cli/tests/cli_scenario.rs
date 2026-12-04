@@ -1,0 +1,324 @@
+#![cfg(feature = "scenario")]
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Instant;
+
+use essiun_wave::signal::{SignalKind, Value};
+use essiun_wave::vcd::reader::VcdCapture;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+fn fixture(name: &str) -> PathBuf {
+    root().join("tests/fixtures/scenario").join(name)
+}
+fn example(name: &str) -> PathBuf {
+    root().join("../examples/scenarios").join(name)
+}
+fn scratch(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("essiun-scenario-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+fn tool(name: &str) -> bool {
+    Command::new(name).arg("--version").output().is_ok()
+}
+fn checked(command: &mut Command) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+fn build(name: &str) -> Option<PathBuf> {
+    let dir = scratch(name);
+    let elf = dir.join(format!("{name}.elf"));
+    if name == "uno" {
+        if !tool("clang") || !tool("avr-ld") {
+            eprintln!("skipping: AVR toolchain unavailable");
+            return None;
+        }
+        let probe = Command::new("clang")
+            .args([
+                "--target=avr",
+                "-mmcu=atmega328p",
+                "-x",
+                "assembler",
+                "-c",
+                "-",
+                "-o",
+                "/dev/null",
+            ])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        if !probe.status.success() {
+            eprintln!("skipping: clang AVR target unavailable");
+            return None;
+        }
+        checked(
+            Command::new("clang")
+                .args([
+                    "--target=avr",
+                    "-mmcu=atmega328p",
+                    "-nostdlib",
+                    "-Wl,-e,__start",
+                ])
+                .arg(fixture("uno.S"))
+                .arg("-o")
+                .arg(&elf),
+        );
+    } else {
+        if ["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]
+            .iter()
+            .any(|t| !tool(t))
+        {
+            eprintln!("skipping: ARM toolchain unavailable");
+            return None;
+        }
+        let c_obj = dir.join(format!("{name}.o"));
+        let startup_obj = dir.join("startup.o");
+        checked(
+            Command::new("arm-none-eabi-gcc")
+                .args([
+                    "-mcpu=cortex-m0plus",
+                    "-mthumb",
+                    "-nostdlib",
+                    "-ffreestanding",
+                    "-Os",
+                    "-c",
+                ])
+                .arg(fixture(&format!("{name}.c")))
+                .arg("-o")
+                .arg(&c_obj),
+        );
+        checked(
+            Command::new("arm-none-eabi-as")
+                .args(["-mcpu=cortex-m0plus", "-mthumb"])
+                .arg(fixture("_startup.s"))
+                .arg("-o")
+                .arg(&startup_obj),
+        );
+        checked(
+            Command::new("arm-none-eabi-ld")
+                .arg("-T")
+                .arg(root().join("../soc/rp2040/tests/firmware/minimal.ld"))
+                .arg(&startup_obj)
+                .arg(&c_obj)
+                .arg("-o")
+                .arg(&elf),
+        );
+    }
+    Some(elf)
+}
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn run_example(fw: &Path, script: &Path, extras: &[&str]) -> Output {
+    let mut args = vec![
+        "run",
+        fw.to_str().unwrap(),
+        "--scenario",
+        script.to_str().unwrap(),
+    ];
+    if fw.file_stem().unwrap() == "uno" {
+        args.extend(["--board", "arduino-uno"]);
+    }
+    args.extend(extras);
+    let start = Instant::now();
+    let output = run(&args);
+    eprintln!(
+        "{} wall time: {:.3}s",
+        script.display(),
+        start.elapsed().as_secs_f64()
+    );
+    output
+}
+fn passed(output: &Output) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("scenario passed"));
+}
+fn json(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn scenario_types_matches_golden() {
+    let output = run(&["scenario-types"]);
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        std::fs::read(root().join("../scenario/essiun-scenario.d.ts")).unwrap(),
+        "regenerate with: cargo run -p essiun -- scenario-types > scenario/essiun-scenario.d.ts"
+    );
+}
+#[test]
+fn examples_pass() {
+    for (name, script) in [
+        ("s1", "s1_ready_press.ts"),
+        ("s2", "s2_debounce.ts"),
+        ("s3", "s3_adc_uart.ts"),
+        ("s6", "s6_mirror_monitor.ts"),
+        ("uno", "uno_button_led.ts"),
+    ] {
+        let Some(fw) = build(name) else {
+            continue;
+        };
+        let output = run_example(&fw, &example(script), &[]);
+        passed(&output);
+    }
+}
+#[test]
+fn failure_and_input_errors() {
+    let Some(fw) = build("s6") else {
+        return;
+    };
+    let script = fixture("s6_too_tight.ts");
+    let report = scratch("negative").join("report.json");
+    let output = run_example(
+        &fw,
+        &script,
+        &["--scenario-report", report.to_str().unwrap()],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("MonitorViolation") && stderr.contains("s6_too_tight.ts:4:"),
+        "{stderr}"
+    );
+    let data = json(&report);
+    assert_eq!(data["passed"], false);
+    assert_eq!(data["seed"], 0);
+    assert_eq!(data["failure"]["kind"], "MonitorViolation");
+    assert_eq!(data["failure"]["site"]["line"], 4);
+    let bad = run_example(&fw, &script, &["--steps", "10"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--steps"));
+    let compile = scratch("bad-ts").join("bad.ts");
+    std::fs::write(&compile, "export default async function(s) { const = ; }\n").unwrap();
+    let output = run_example(&fw, &compile, &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("bad.ts:1:"));
+}
+#[test]
+fn determinism_vcd_and_replay() {
+    let Some(s2) = build("s2") else {
+        return;
+    };
+    let dir = scratch("determinism");
+    let first = dir.join("first.json");
+    let second = dir.join("second.json");
+    let third = dir.join("third.json");
+    for (seed, path) in [("42", &first), ("42", &second), ("43", &third)] {
+        passed(&run_example(
+            &s2,
+            &example("s2_debounce.ts"),
+            &["--seed", seed, "--scenario-report", path.to_str().unwrap()],
+        ));
+    }
+    assert_eq!(
+        std::fs::read(first).unwrap(),
+        std::fs::read(second).unwrap()
+    );
+    assert_eq!(json(&third)["passed"], true);
+    let Some(s1) = build("s1") else {
+        return;
+    };
+    let vcd = dir.join("s1.vcd");
+    let report = dir.join("s1.json");
+    let replay = dir.join("s1.toml");
+    let output = run_example(
+        &s1,
+        &example("s1_ready_press.ts"),
+        &[
+            "--vcd",
+            vcd.to_str().unwrap(),
+            "--scenario-report",
+            report.to_str().unwrap(),
+            "--record-input",
+            replay.to_str().unwrap(),
+        ],
+    );
+    passed(&output);
+    assert_eq!(json(&report)["passed"], true);
+    let capture = VcdCapture::parse(&std::fs::read_to_string(vcd).unwrap()).unwrap();
+    let gpio = capture
+        .vars
+        .iter()
+        .position(|v| v.canonical_signal() == Some(SignalKind::Pad(25)))
+        .unwrap();
+    let edge = capture
+        .changes
+        .iter()
+        .find(|c| c.var == gpio && c.value == Value::V1)
+        .unwrap();
+    let tick =
+        (u128::from(edge.time) * capture.timescale_fs * 125_000_000 / 1_000_000_000_000_000) as u64;
+    let data = json(&report);
+    let event_tick = data["log"][0][0].as_u64().unwrap();
+    assert_eq!(tick, event_tick);
+    let end = data["end_tick"].as_u64().unwrap();
+    let output_again = run(&[
+        "run",
+        s1.to_str().unwrap(),
+        "--input",
+        replay.to_str().unwrap(),
+        "--timeout",
+        &end.saturating_add(100_000).to_string(),
+    ]);
+    assert_eq!(
+        output_again.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output_again.stderr)
+    );
+    assert_eq!(output.stdout, output_again.stdout);
+}
+#[test]
+fn check_scenario_and_assert() {
+    let Some(fw) = build("s1") else {
+        return;
+    };
+    let output = run(&[
+        "check",
+        fw.to_str().unwrap(),
+        "--scenario",
+        example("s1_ready_press.ts").to_str().unwrap(),
+        "--assert",
+        "!halted",
+    ]);
+    passed(&output);
+    let fail = run(&[
+        "check",
+        fw.to_str().unwrap(),
+        "--scenario",
+        example("s1_ready_press.ts").to_str().unwrap(),
+        "--assert",
+        "halted",
+    ]);
+    assert_eq!(fail.status.code(), Some(1));
+}
+#[test]
+fn typecheck_examples_if_available() {
+    // CI skips this check when tsc is not installed.
+    let tsc = std::env::var("ESSIUN_TSC").unwrap_or_else(|_| "tsc".into());
+    if !tool(&tsc) {
+        eprintln!("skipping: tsc unavailable");
+        return;
+    }
+    checked(Command::new(tsc).arg("-p").arg(example("tsconfig.json")));
+}

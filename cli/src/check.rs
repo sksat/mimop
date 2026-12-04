@@ -81,7 +81,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     }
     parsed_assertions.extend(fixture_assertions);
 
-    let (board, result) = match run::execute(&args.run_args) {
+    let (board, result, scenario) = match run::execute(&args.run_args) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {}", e);
@@ -156,7 +156,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     }
 
-    if failures.is_empty() {
+    if failures.is_empty() && scenario.as_ref().is_none_or(|o| o.passed) {
         if args.run_args.verbose {
             output::print_summary(&result);
         }

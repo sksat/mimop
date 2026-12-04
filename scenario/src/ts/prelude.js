@@ -27,6 +27,10 @@ function sleep(duration) {
   const id = invoke('sleep', { duration, site: site() });
   return new Promise((resolve, reject) => __host.store(id, resolve, detail => reject(new ScenarioError(JSON.parse(detail)))));
 }
+function duration(n, unit) {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw new RangeError('duration must be a finite non-negative number');
+  return `${n}${unit}`;
+}
 function gpio(pin) {
   return {
     rise: () => condition('rise', pin), fall: () => condition('fall', pin), edge: () => condition('edge', pin),
@@ -48,6 +52,7 @@ const s = {
   button: name => ({ press: () => invoke('input', { kind: 'button', name, pressed: true, site: site() }), release: () => invoke('input', { kind: 'button', name, pressed: false, site: site() }) }),
   adc: channel => ({ setVolts: volts => invoke('input', { kind: 'adc', channel, volts, site: site() }), setMillivolts: mv => invoke('input', { kind: 'adc', channel, volts: mv / 1000, site: site() }) }),
   wait, sleep,
+  ms: n => duration(n, 'ms'), us: n => duration(n, 'us'), ns: n => duration(n, 'ns'), sec: n => duration(n, 's'),
   count: cond => { const id = invoke('count', { cond, site: site() }); return { get value() { return invoke('count_value', { id }); }, expect: n => invoke('expect', { id, n, site: site() }) }; },
   monitor: { always: (state, description) => monitor('always', { state, description }), never: (event, description) => monitor('never', { event, description }), implies: (trigger, response, within, description) => monitor('implies', { trigger, response, within, description }) },
   all: (...states) => ({ kind: 'all', states }), any: (...states) => ({ kind: 'any', states }), not: state => ({ kind: 'not', state }),

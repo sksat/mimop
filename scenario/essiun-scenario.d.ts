@@ -113,6 +113,10 @@ declare module "essiun-scenario" {
     wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
     /** Resumes at the first boundary at or after the duration. */
     sleep(duration: Duration): Promise<void>;
+    ms(n: number): Duration;
+    us(n: number): Duration;
+    ns(n: number): Duration;
+    sec(n: number): Duration;
     count(condition: Cond): Counter;
     monitor: {
       /** Checks now and at every later boundary. */

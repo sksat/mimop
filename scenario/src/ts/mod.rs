@@ -1,6 +1,6 @@
 //! TypeScript source compilation and QuickJS scenario driver.
 mod runtime;
-pub use runtime::{run_ts, run_ts_with_runner};
+pub use runtime::{run_compiled_with_runner, run_ts, run_ts_with_runner};
 
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
