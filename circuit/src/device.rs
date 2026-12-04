@@ -26,7 +26,6 @@ pub struct PortDef {
 }
 
 impl DeviceType {
-    /// Return the static port definitions for this device type.
     pub fn ports(self) -> &'static [PortDef] {
         match self {
             DeviceType::Led => &[PortDef {

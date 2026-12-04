@@ -24,7 +24,7 @@ pub enum RuntimeError {
 
 /// External circuit runtime: manages compiled connection table and device states.
 ///
-/// Typical usage in the emulation loop (E4 PicoSystem integration):
+/// Typical usage in the emulation loop:
 /// 1. `set_button(idx, pressed)` — user presses/releases a button
 /// 2. `sys.set_circuit_gpio_input(circuit.compute_gpio_input())` — update SoC input
 /// 3. `sys.step_one()` — execute one emulation step
@@ -182,8 +182,6 @@ mod tests {
         ExternalCircuit::new(&g).unwrap()
     }
 
-    // --- Initial state ---
-
     #[test]
     fn initial_led_off() {
         let c = make_led_button_circuit();
@@ -205,8 +203,6 @@ mod tests {
         assert_eq!(c.compute_gpio_input(), 0);
     }
 
-    // --- Button press/release ---
-
     #[test]
     fn button_press_sets_gpio_bit() {
         let mut c = make_led_button_circuit();
@@ -222,8 +218,6 @@ mod tests {
         assert_eq!(c.compute_gpio_input(), 0);
     }
 
-    // --- LED propagation ---
-
     #[test]
     fn propagate_output_turns_led_on() {
         let mut c = make_led_button_circuit();
@@ -234,8 +228,8 @@ mod tests {
     #[test]
     fn propagate_output_turns_led_off() {
         let mut c = make_led_button_circuit();
-        c.propagate_output(1u64 << 25); // on
-        c.propagate_output(0); // off
+        c.propagate_output(1u64 << 25);
+        c.propagate_output(0);
         assert_eq!(c.led_on(0), Ok(false));
     }
 
@@ -245,8 +239,6 @@ mod tests {
         c.propagate_output(1u64 << 10); // GPIO10, not connected
         assert_eq!(c.led_on(0), Ok(false));
     }
-
-    // --- Multiple devices ---
 
     #[test]
     fn multiple_buttons_independent() {
@@ -274,8 +266,6 @@ mod tests {
         assert_eq!(c.led_on(0), Ok(true));
         assert_eq!(c.led_on(1), Ok(true));
     }
-
-    // --- Error cases ---
 
     #[test]
     fn set_button_out_of_range() {
@@ -320,8 +310,6 @@ mod tests {
             })
         );
     }
-
-    // --- Unconnected devices ---
 
     #[test]
     fn unconnected_button_no_effect() {

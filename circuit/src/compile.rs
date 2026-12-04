@@ -25,7 +25,6 @@ pub struct DriverEntry {
 /// would be separate tables compiled alongside this one.
 #[derive(Debug)]
 pub struct GpioConnectionTable {
-    /// Number of GPIO pins this table was compiled for.
     gpio_count: usize,
     /// Per-GPIO list of observer devices (sorted by (device_index, port_index)).
     observers: Vec<Vec<ObserverEntry>>,
@@ -116,7 +115,7 @@ impl GpioConnectionTable {
     }
 
     /// Get the observer entries for a GPIO pin.
-    /// Returns an empty slice if `gpio >= GPIO_COUNT`.
+    /// Returns an empty slice if `gpio` is outside the compiled GPIO range.
     pub fn observers(&self, gpio: u8) -> &[ObserverEntry] {
         self.observers
             .get(gpio as usize)
@@ -125,7 +124,7 @@ impl GpioConnectionTable {
     }
 
     /// Get the driver entry for a GPIO pin, if any.
-    /// Returns `None` if `gpio >= GPIO_COUNT`.
+    /// Returns `None` if `gpio` is outside the compiled GPIO range.
     pub fn driver(&self, gpio: u8) -> Option<&DriverEntry> {
         self.drivers.get(gpio as usize).and_then(|d| d.as_ref())
     }
@@ -226,7 +225,6 @@ mod tests {
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
         assert_eq!(table.observers(25).len(), 2);
-        // Sorted by device_index
         assert_eq!(table.observers(25)[0].device_index, 0);
         assert_eq!(table.observers(25)[1].device_index, 1);
     }
@@ -287,9 +285,7 @@ mod tests {
         let t1 = GpioConnectionTable::compile(&g1).unwrap();
         let t2 = GpioConnectionTable::compile(&g2).unwrap();
 
-        // Same observers (sorted)
         assert_eq!(t1.observers(25), t2.observers(25));
-        // Same driver
         assert_eq!(t1.driver(15), t2.driver(15));
     }
 

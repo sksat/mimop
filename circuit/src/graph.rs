@@ -77,7 +77,6 @@ impl CircuitGraph {
         use std::collections::HashSet;
         let mut errors = Vec::new();
 
-        // Exact duplicate detection: same (gpio, device_index, port)
         let mut seen_connections: HashSet<(u8, usize, &str)> = HashSet::new();
         for conn in &self.connections {
             let key = (conn.gpio, conn.device_index, conn.port.as_str());
@@ -94,7 +93,6 @@ impl CircuitGraph {
             }
         }
 
-        // Per-connection structural checks (deduplicated)
         let mut gpio_oor_reported: HashSet<u8> = HashSet::new();
         let mut dev_oor_reported: HashSet<usize> = HashSet::new();
         let mut port_nf_reported: HashSet<(usize, String)> = HashSet::new();
@@ -123,7 +121,6 @@ impl CircuitGraph {
             }
         }
 
-        // Driver conflict: at most one Output port per GPIO (deduplicated per GPIO)
         let mut conflict_reported: HashSet<u8> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];
@@ -166,8 +163,6 @@ impl CircuitGraph {
             }
         }
 
-        // Duplicate port connection: same (device_index, port) on different GPIOs
-        // Deduplicated per (device_index, port) pair.
         // Only checks valid ports (skip nonexistent ports — already caught by PortNotFound).
         let mut dup_port_reported: HashSet<(usize, &str)> = HashSet::new();
         for i in 0..self.connections.len() {
@@ -175,7 +170,6 @@ impl CircuitGraph {
             if ci.device_index >= self.devices.len() {
                 continue;
             }
-            // Skip if port doesn't exist on this device type
             if self.devices[ci.device_index]
                 .device_type
                 .find_port(&ci.port)
@@ -234,8 +228,6 @@ mod tests {
         }
     }
 
-    // --- Valid graphs ---
-
     #[test]
     fn empty_graph_is_valid() {
         let g = CircuitGraph::default();
@@ -288,8 +280,6 @@ mod tests {
         assert!(g.validate().is_ok());
     }
 
-    // --- GPIO out of range ---
-
     #[test]
     fn gpio_30_out_of_range() {
         let g = CircuitGraph {
@@ -310,8 +300,6 @@ mod tests {
         assert!(errs.contains(&ValidationError::GpioOutOfRange { gpio: 255 }));
     }
 
-    // --- Device index out of range ---
-
     #[test]
     fn device_index_out_of_range() {
         let g = CircuitGraph {
@@ -321,8 +309,6 @@ mod tests {
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::DeviceIndexOutOfRange { device_index: 5 }));
     }
-
-    // --- Port not found ---
 
     #[test]
     fn port_not_found_wrong_name() {
@@ -351,8 +337,6 @@ mod tests {
         }));
     }
 
-    // --- Driver conflict ---
-
     #[test]
     fn driver_conflict_two_buttons_same_gpio() {
         let g = CircuitGraph {
@@ -373,8 +357,6 @@ mod tests {
         assert!(g.validate().is_ok());
     }
 
-    // --- Duplicate port connection ---
-
     #[test]
     fn duplicate_port_connection() {
         // Same device port connected to two different GPIOs.
@@ -388,8 +370,6 @@ mod tests {
             port: "anode".to_string(),
         }));
     }
-
-    // --- Exact duplicate connection ---
 
     #[test]
     fn exact_duplicate_connection() {
@@ -428,8 +408,6 @@ mod tests {
         assert_eq!(dup_count, 1);
     }
 
-    // --- Driver conflict deduplication ---
-
     #[test]
     fn three_way_driver_conflict_reported_once() {
         let g = CircuitGraph {
@@ -443,8 +421,6 @@ mod tests {
             .count();
         assert_eq!(conflict_count, 1);
     }
-
-    // --- Invalid port not reported as duplicate ---
 
     #[test]
     fn invalid_port_not_reported_as_duplicate() {
@@ -462,8 +438,6 @@ mod tests {
             .iter()
             .any(|e| matches!(e, ValidationError::DuplicatePortConnection { .. })));
     }
-
-    // --- Structural errors deduplicated ---
 
     #[test]
     fn duplicate_bad_connections_report_once() {
@@ -485,8 +459,6 @@ mod tests {
         assert_eq!(dev_oor, 1);
     }
 
-    // --- Multiple errors ---
-
     #[test]
     fn multiple_errors_reported() {
         let g = CircuitGraph {
@@ -500,8 +472,6 @@ mod tests {
         let errs = g.validate().unwrap_err();
         assert_eq!(errs.len(), 3);
     }
-
-    // --- Serde round-trip ---
 
     #[test]
     fn serde_json_roundtrip() {
@@ -602,7 +572,7 @@ mod proptests {
             let result2 = reversed.validate();
 
             match (&result1, &result2) {
-                (Ok(()), Ok(())) => {} // both accept
+                (Ok(()), Ok(())) => {}
                 (Err(e1), Err(e2)) => {
                     // Same set of errors (order may differ)
                     let set1: HashSet<_> = e1.iter().collect();
