@@ -1,0 +1,171 @@
+//! Instruction-boundary semihosting hook for the ARM cores.
+use crate::cpu::Apsr;
+use crate::system::{CpuCore, Rp2350System};
+
+// ARMv8-M ITSTATE[7:4] gates instruction execution; a skipped BKPT is not a host call.
+fn condition_matches(cond: u8, a: &Apsr) -> bool {
+    match cond {
+        0 => a.z,
+        1 => !a.z,
+        2 => a.c,
+        3 => !a.c,
+        4 => a.n,
+        5 => !a.n,
+        6 => a.v,
+        7 => !a.v,
+        8 => a.c && !a.z,
+        9 => !a.c || a.z,
+        10 => a.n == a.v,
+        11 => a.n != a.v,
+        12 => !a.z && a.n == a.v,
+        13 => a.z || a.n != a.v,
+        14 => true,
+        _ => false,
+    }
+}
+
+use essiun_core::{debug::CoreId, rtt_poller::RttMemory, semihosting::SemihostTarget};
+
+impl SemihostTarget for Rp2350System {
+    fn semihost_pending(&self) -> Option<CoreId> {
+        if self.is_halted() {
+            return None;
+        }
+        for core in 0..2u8 {
+            if core == 1 && !self.core1_is_running() {
+                continue;
+            }
+            if self.is_wfe_sleeping(core as usize) || self.is_wfi_sleeping(core as usize) {
+                continue;
+            }
+            let CpuCore::Arm(cpu) = (if core == 0 { &self.core0 } else { &self.core1 }) else {
+                continue;
+            };
+            let pc = cpu.reg.pc;
+            if pc & 1 != 0
+                || !cpu.reg.epsr_t
+                || (cpu.reg.it_state & 0x0f != 0
+                    && !condition_matches(cpu.reg.it_state >> 4, &cpu.reg.apsr))
+            {
+                continue;
+            }
+            let mut bytes = [0; 2];
+            if RttMemory::read_memory(self, pc, &mut bytes) == 2 && bytes == [0xab, 0xbe] {
+                return Some(core);
+            }
+        }
+        None
+    }
+    fn semihost_args(&self, core: CoreId) -> (u32, u32) {
+        let cpu = if core == 0 { &self.core0 } else { &self.core1 };
+        let CpuCore::Arm(cpu) = cpu else {
+            unreachable!("pending is ARM-only")
+        };
+        (cpu.reg.r[0], cpu.reg.r[1])
+    }
+    fn semihost_complete(&mut self, core: CoreId, r0: u32) {
+        let cpu = if core == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let CpuCore::Arm(cpu) = cpu else {
+            unreachable!("pending is ARM-only")
+        };
+        cpu.reg.r[0] = r0;
+        cpu.reg.pc = cpu.reg.pc.wrapping_add(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use essiun_core::{
+        rtt_poller::RttMemory,
+        semihosting::{Action, Semihost},
+        time::Tick,
+    };
+    const PC: u32 = 0x2000_0100;
+    fn system(insn: u16) -> Rp2350System {
+        let mut s = Rp2350System::new();
+        RttMemory::write_memory(&mut s, PC, &insn.to_le_bytes());
+        if let CpuCore::Arm(c) = &mut s.core0 {
+            c.reg.pc = PC;
+            c.reg.sp_main = 0x2008_0000;
+        }
+        s
+    }
+    #[test]
+    fn write0_and_exit_at_boundary() {
+        let mut s = system(0xbeab);
+        RttMemory::write_memory(&mut s, PC + 2, &0xbeab_u16.to_le_bytes());
+        RttMemory::write_memory(&mut s, PC + 16, b"hi\n\0");
+        if let CpuCore::Arm(c) = &mut s.core0 {
+            c.reg.r[0] = 4;
+            c.reg.r[1] = PC + 16;
+        }
+        let mut host = Semihost::new("", 150_000_000, 0);
+        assert_eq!(s.semihost_pending(), Some(0));
+        let (op, param) = s.semihost_args(0);
+        let Action::Return(value) = host.service(op, param, &mut s, Tick(0)) else {
+            panic!("expected return")
+        };
+        s.semihost_complete(0, value);
+        assert_eq!(host.take_stdout(), b"hi\n");
+        if let CpuCore::Arm(c) = &mut s.core0 {
+            assert_eq!(c.reg.pc, PC + 2);
+            c.reg.r[0] = 0x18;
+            c.reg.r[1] = 0x20026;
+        }
+        let (op, param) = s.semihost_args(0);
+        assert!(
+            matches!(host.service(op, param, &mut s, Tick(0)), Action::Exit(e) if e.status().0 == 0)
+        );
+    }
+    #[test]
+    fn other_breakpoint_and_legacy_run_halt() {
+        let mut s = system(0xbeaa);
+        assert_eq!(s.semihost_pending(), None);
+        assert!(!s.step_one());
+        assert!(s.is_halted());
+        let mut legacy = system(0xbeab);
+        legacy.run_until(Tick(1));
+        assert!(legacy.is_halted());
+    }
+    #[test]
+    fn it_condition_controls_pending_call() {
+        let mut s = system(0xbeab);
+        let CpuCore::Arm(cpu) = &mut s.core0 else {
+            panic!("ARM expected")
+        };
+        cpu.reg.it_state = 0x08;
+        cpu.reg.apsr.z = false;
+        assert_eq!(s.semihost_pending(), None);
+        let CpuCore::Arm(cpu) = &mut s.core0 else {
+            panic!("ARM expected")
+        };
+        cpu.reg.apsr.z = true;
+        assert_eq!(s.semihost_pending(), Some(0));
+    }
+    #[test]
+    fn sleeping_and_core1_selection() {
+        let mut s = system(0xbf20);
+        RttMemory::write_memory(&mut s, PC + 2, &0xbeab_u16.to_le_bytes());
+        assert!(s.step_one());
+        assert!(s.is_wfe_sleeping(0));
+        assert_eq!(s.semihost_pending(), None);
+        s.launch_core1(PC + 2, 0x2008_0000, 0);
+        if let CpuCore::Arm(c) = &mut s.core1 {
+            c.reg.r[0] = 7;
+            c.reg.r[1] = 99;
+        }
+        assert_eq!(s.semihost_pending(), Some(1));
+        assert_eq!(s.semihost_args(1), (7, 99));
+        s.semihost_complete(1, 3);
+        if let CpuCore::Arm(c) = &s.core1 {
+            assert_eq!(c.reg.r[0], 3);
+        }
+        s.signal_event(0);
+        assert_eq!(s.semihost_pending(), Some(0));
+    }
+}

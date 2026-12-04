@@ -31,3 +31,5 @@ pub mod uart;
 pub mod vreg;
 pub mod watchdog;
 pub mod xosc;
+
+pub mod semihosting;

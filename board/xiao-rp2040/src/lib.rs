@@ -672,3 +672,50 @@ mod board_io_detail_tests {
         ));
     }
 }
+
+impl essiun_core::rtt_poller::RttMemory for XiaoRp2040System {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        essiun_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
+    }
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        essiun_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
+    }
+}
+impl essiun_core::semihosting::SemihostTarget for XiaoRp2040System {
+    fn semihost_pending(&self) -> Option<essiun_core::debug::CoreId> {
+        essiun_core::semihosting::SemihostTarget::semihost_pending(self.soc())
+    }
+    fn semihost_args(&self, core: essiun_core::debug::CoreId) -> (u32, u32) {
+        essiun_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
+    }
+    fn semihost_complete(&mut self, core: essiun_core::debug::CoreId, r0: u32) {
+        essiun_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
+    }
+}
+
+#[cfg(test)]
+mod semihosting_tests {
+    use super::*;
+    use essiun_core::{
+        board::BoardSystem,
+        semihosting::{Semihost, SemihostStop, run_semihosting_until},
+    };
+    #[test]
+    fn board_driver_steps_then_intercepts() {
+        let mut board = XiaoRp2040System::new();
+        let pc = 0x2000_0100;
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(pc, &[0x00, 0xbf, 0xab, 0xbe]);
+        board.soc_mut().core0.cpu.pc = pc;
+        board.soc_mut().core0.cpu.r[0] = 0x10;
+        let mut host = Semihost::new("", 125_000_000, 0);
+        assert_eq!(
+            run_semihosting_until(&mut board, &mut host, Tick(5)),
+            SemihostStop::Call(0)
+        );
+        assert_eq!(board.current_tick(), Tick(1));
+    }
+}

@@ -14,3 +14,5 @@ pub mod rtt_poller;
 pub mod scheduler;
 pub mod time;
 pub mod trace;
+
+pub mod semihosting;

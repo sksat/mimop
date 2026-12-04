@@ -1986,7 +1986,7 @@ pub struct Rp2040System {
     /// exception-entry sequence on the original tick and must not run thread
     /// code) until `check_pending_irqs` retries — and either succeeds (clears
     /// the flag) or defers again (keeps the flag set). Phase F-3 P2 fix.
-    pending_exception_entry: [bool; 2],
+    pub(crate) pending_exception_entry: [bool; 2],
     /// Software breakpoint address → ID mapping.
     breakpoints: HashMap<u32, BreakpointId>,
     /// Next breakpoint ID to assign.
