@@ -313,4 +313,16 @@ describe("UartTerminal", () => {
       "draft",
     );
   });
+
+  it("keeps an unsent draft and line ending across collapse", () => {
+    render(<UartTerminal output={"ready\n"} onSend={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Send to UART0" });
+    fireEvent.change(input, { target: { value: "half a comm" } });
+    const toggle = screen.getByRole("button", { name: /^UART0/ });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveValue(
+      "half a comm",
+    );
+  });
 });

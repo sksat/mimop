@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
+import { PIN_TEXT_COLORS } from "./pinColors";
 
 /**
  * UI-8 nit (7): direct BoardRenderer tests for the bit-boundary edge
@@ -102,5 +103,23 @@ describe("BoardRenderer readPinState bit-boundary handling", () => {
     );
     const gp32 = container.querySelector('[data-pin-label="GP32"]');
     expect(gp32?.getAttribute("data-gpio-active")).toBeNull();
+  });
+
+  it("draws pin numbers in the label's contrasting text colour", () => {
+    // Pin numbers sit inside the label box, so on light boxes (sys, adc,
+    // debug) they need the same dark text as the label, not the page's
+    // near-white text colour.
+    const base = makeConfig();
+    const config = makeConfig({
+      leftPins: [{ pin: 7, label: "RUN", color: "sys" }],
+      pinLayout: { ...base.pinLayout, showPinNumbers: true },
+    });
+    const { container } = render(
+      <BoardRenderer ledOn={false} config={config} gpio={undefined} />,
+    );
+    const number = [...container.querySelectorAll("text")].find(
+      (el) => el.textContent === "7",
+    );
+    expect(number?.getAttribute("fill")).toBe(PIN_TEXT_COLORS.sys);
   });
 });

@@ -182,7 +182,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                       y={y + 1}
                       textAnchor="end"
                       dominantBaseline="middle"
-                      fill="var(--text-primary)"
+                      fill={PIN_TEXT_COLORS[p.color]}
                       fontSize={pinNumFontSize}
                       fontFamily="monospace"
                       opacity="1"

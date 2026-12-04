@@ -130,8 +130,12 @@ function UartTerminalImpl({
         {!output && <span className="uart-empty">No output yet</span>}
         {hasUnread && <span className="uart-unread">New output{unreadLines > 0 ? `: ${unreadLines} ${unreadLines === 1 ? "line" : "lines"}` : ""}</span>}
       </button>
+      {/*
+        Kept mounted while collapsed (only `hidden`): unmounting would
+        drop an unsent RX draft and the chosen line ending.
+      */}
       <div id={paneId} hidden={!expanded}>
-      {expanded && <textarea
+      <textarea
         ref={textareaRef}
         readOnly
         value={displayed}
@@ -158,8 +162,8 @@ function UartTerminalImpl({
           display: "block",
           marginTop: 4,
         }}
-      />}
-      {expanded && onSend && (
+      />
+      {onSend && (
         <UartRxInput
           label={portName}
           defaultLineEnding={defaultLineEnding}
