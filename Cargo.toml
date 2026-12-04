@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "core",
     "cpu/hazard3",
+    "cpu/cortex-m",
     "wave",
     "scenario",
     "peripheral-ip",

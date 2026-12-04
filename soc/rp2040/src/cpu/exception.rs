@@ -3,16 +3,9 @@ use essiun_core::bus::BusAccessor;
 use super::state::{CpuState, ExecMode};
 use crate::nvic::Nvic;
 
-/// EXC_RETURN magic values (Cortex-M0+).
-/// Only Thread/Handler with MSP/PSP are relevant.
-pub const EXC_RETURN_HANDLER_MSP: u32 = 0xFFFFFFF1;
-pub const EXC_RETURN_THREAD_MSP: u32 = 0xFFFFFFF9;
-pub const EXC_RETURN_THREAD_PSP: u32 = 0xFFFFFFFD;
-
-/// Check if a value is an EXC_RETURN pattern.
-pub fn is_exc_return(value: u32) -> bool {
-    value & 0xFFFFFFF0 == 0xFFFFFFF0
-}
+pub use essiun_cortex_m::v6m::exc_return::{
+    EXC_RETURN_HANDLER_MSP, EXC_RETURN_THREAD_MSP, EXC_RETURN_THREAD_PSP, is_exc_return,
+};
 
 /// Exception number for external IRQs: IRQ0 = exception 16, IRQ1 = 17, etc.
 pub fn irq_to_exception_number(irq: u8) -> u8 {
@@ -253,15 +246,6 @@ mod tests {
         assert_eq!(state.mode, ExecMode::Thread);
         // SP restored
         assert_eq!(state.sp(), 0x20040000);
-    }
-
-    #[test]
-    fn is_exc_return_detection() {
-        assert!(is_exc_return(EXC_RETURN_HANDLER_MSP));
-        assert!(is_exc_return(EXC_RETURN_THREAD_MSP));
-        assert!(is_exc_return(EXC_RETURN_THREAD_PSP));
-        assert!(!is_exc_return(0x20001000));
-        assert!(!is_exc_return(0));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! (e.g., SRAM writes, DMA transfers to code regions).
 
 use super::decode::DecodedInsn;
-use super::exception::is_exc_return;
+use super::exc_return::is_exc_return;
 
 /// Number of cache entries (must be power of 2).
 const CACHE_SIZE: usize = 4096;
@@ -20,7 +20,7 @@ pub struct DecodeCache {
 }
 
 #[derive(Clone)]
-pub(crate) struct DecodeCacheEntry {
+pub struct DecodeCacheEntry {
     tag: u32,
     insn: DecodedInsn,
     width: u8,
@@ -137,17 +137,17 @@ impl Default for DecodeCacheEntry {
 
 impl DecodeCacheEntry {
     #[inline]
-    pub(crate) fn matches(&self, pc: u32) -> bool {
+    pub fn matches(&self, pc: u32) -> bool {
         self.tag == pc
     }
 
     #[inline]
-    pub(crate) fn decoded(&self) -> (&DecodedInsn, u32, bool) {
+    pub fn decoded(&self) -> (&DecodedInsn, u32, bool) {
         (&self.insn, self.width.into(), self.needs_full_check)
     }
 
     #[inline]
-    pub(crate) fn fill(&mut self, pc: u32, insn: DecodedInsn, width: u32) {
+    pub fn fill(&mut self, pc: u32, insn: DecodedInsn, width: u32) {
         self.tag = pc;
         self.insn = insn;
         self.width = width as u8;
@@ -183,7 +183,7 @@ impl DecodeCache {
 
     /// Return the direct-mapped slot for `pc`, whether it is a hit or a miss.
     #[inline]
-    pub(crate) fn entry_mut(&mut self, pc: u32) -> &mut DecodeCacheEntry {
+    pub fn entry_mut(&mut self, pc: u32) -> &mut DecodeCacheEntry {
         let idx = Self::index(pc);
         unsafe { self.entries.get_unchecked_mut(idx) }
     }

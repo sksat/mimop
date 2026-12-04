@@ -1,0 +1,21 @@
+[package]
+name = "essiun-cortex-m"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/essiun-cortex-m"
+description = "Cortex-M CPU cores (ARMv6-M, ARMv8-M Mainline) for the essiun emulator"
+keywords = ["cortex-m", "arm", "rp2040", "emulator", "embedded"]
+categories = ["emulators", "embedded"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[lib]
+name = "essiun_cortex_m"
+
+[dependencies]
+essiun-core = { path = "../../core", version = "0.1.0" }

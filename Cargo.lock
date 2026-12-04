@@ -999,6 +999,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-cortex-m"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+]
+
+[[package]]
 name = "essiun-hazard3"
 version = "0.1.0"
 dependencies = [
@@ -1069,6 +1076,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "essiun-core",
+ "essiun-cortex-m",
  "essiun-peripheral-ip",
  "essiun-rp-common",
  "essiun-testkit",

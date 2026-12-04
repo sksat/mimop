@@ -1,7 +1,7 @@
 use essiun_core::bus::BusAccessor;
 
 use super::decode::{self, DecodedInsn};
-use super::exception;
+use super::exc_return;
 use super::state::CpuState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -701,7 +701,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
-            if exception::is_exc_return(addr) {
+            if exc_return::is_exc_return(addr) {
                 // EXC_RETURN: mark for exception return processing by caller.
                 // Store the EXC_RETURN value in PC as a sentinel; the system
                 // loop in Rp2040System::step_cpu() handles the actual unstacking.
@@ -771,7 +771,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::state::Registers;
+    use crate::v6m::state::Registers;
     use essiun_core::bus::MockBus;
 
     fn setup(pc: u32, instructions: &[u16]) -> (CpuState, MockBus) {
