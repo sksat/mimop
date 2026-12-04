@@ -117,6 +117,9 @@ pub struct Semihost {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     warnings: Vec<u32>,
+    // Survives take_warnings(): hosts drain after every call, and a
+    // firmware polling an unsupported op must not flood stderr.
+    reported: Vec<u32>,
 }
 impl Semihost {
     /// Create ABI state with a command line, tick rate, and Unix epoch for "SYS_TIME".
@@ -131,6 +134,7 @@ impl Semihost {
             stdout: Vec::new(),
             stderr: Vec::new(),
             warnings: Vec::new(),
+            reported: Vec::new(),
         }
     }
     /// Drain ABI `:tt` stdout and "SYS_WRITEC"/"SYS_WRITE0" bytes.
@@ -397,7 +401,8 @@ impl Semihost {
             }
             SYS_TICKFREQ => Action::Return(self.sys_clk_hz as u32),
             _ => {
-                if !self.warnings.contains(&op) {
+                if !self.reported.contains(&op) {
+                    self.reported.push(op);
                     self.warnings.push(op);
                 }
                 self.fail(NOSYS)

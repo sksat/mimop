@@ -157,6 +157,9 @@ fn tty_modes_stdin_stderr_and_heapinfo() {
     assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
     assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
     assert_eq!(s.take_warnings(), vec![0xffff]);
+    // Hosts drain after every call; an op already reported stays silent.
+    assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
+    assert!(s.take_warnings().is_empty());
 }
 
 #[test]
