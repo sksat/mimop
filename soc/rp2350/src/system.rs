@@ -79,7 +79,7 @@ fn quiet_step<const CORE: usize>(
     use crate::cpu::decode_cache::InsnFlags;
     debug_assert_eq!(state.mode, expected.mode);
     let (pc_before, it_before) = (state.pc, state.it_state);
-    let result = crate::cpu::execute::execute_one_cached_classified::<true, _, _>(
+    let result = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
         state,
         cpu_bus,
         &(),
@@ -1140,7 +1140,7 @@ fn prove_poll_lap(
         let before = sim.clone();
         code.push(sim.pc, bus);
         let had_read = probe.inner().read.is_some();
-        let outcome = execute_one_cached_classified::<false, _, _>(
+        let outcome = execute_one_cached_classified::<false, _, _, _>(
             &mut sim,
             &mut probe,
             &(),
@@ -2010,7 +2010,7 @@ impl Rp2350System {
         // events either way.
         self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
         if self.fault_policy == FaultPolicy::Deliver
-            && let crate::cpu::execute::CpuError::RcpFault { kind } = e
+            && let crate::cpu::execute::CpuError::CoprocessorFault { kind } = e
         {
             return self.deliver_rcp_fault(core_id, pc_before, kind);
         }

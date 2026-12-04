@@ -37,7 +37,7 @@
 //! ([`CoprocFault::Undefined`]) surfaces [`CpuError::UndefinedInstruction`]
 //! carrying the first halfword, delivered as an UNDEFINSTR UsageFault by
 //! the system layer. An RCP fault ([`CoprocFault::Rcp`]) surfaces
-//! [`CpuError::RcpFault`] (NMI on both cores under `FaultPolicy::Deliver`,
+//! [`CpuError::CoprocessorFault`] (NMI on both cores under `FaultPolicy::Deliver`,
 //! see `cpu::rcp`; halt otherwise). A listed instruction the
 //! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
 //! ddiv) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
@@ -56,39 +56,11 @@ use super::decode::DecodedInsn;
 use super::execute::CpuError;
 use super::gpioc;
 use super::rcp::{self, RcpFaultKind, RcpPort};
-use super::state::{CpuState, ExecMode};
+use super::state::CpuState;
 
-/// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
-/// stays decoupled from the SCS object — the SystemBus routes this offset to
-/// `Scs`. A bus that does not map the SCS (e.g. a bare `MockBus`) returns an
-/// error, which is treated as "every coprocessor disabled".
-pub const CPACR_ADDR: u32 = 0xE000_ED88;
-
-/// CONTROL.nPRIV (bit 0): Thread mode is unprivileged.
-pub const CONTROL_NPRIV: u8 = 0x01;
-
-/// Current CPACR value, or 0 (all access denied) when the bus has no SCS.
-pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
-    bus.read_sysreg32(ctx, CPACR_ADDR).unwrap_or(0)
-}
-
-/// ARMv8-M privilege: Handler mode is always privileged; Thread mode is
-/// privileged unless `CONTROL.nPRIV` (bit 0) is set.
-pub fn is_privileged(state: &CpuState) -> bool {
-    state.mode == ExecMode::Handler || state.control & CONTROL_NPRIV == 0
-}
-
-/// Whether CPACR grants access to coprocessor `coproc` (0..=15) at the
-/// given privilege level. `CPn` occupies CPACR bits `[2n+1:2n]` (so CP10 =
-/// `[21:20]`, CP11 = `[23:22]`).
-pub fn cp_enabled(cpacr: u32, coproc: u8, privileged: bool) -> bool {
-    match (cpacr >> (2 * (coproc as u32 & 0xF))) & 0b11 {
-        0b01 => privileged,
-        0b11 => true,
-        // 0b00 = access denied, 0b10 = reserved (UNPREDICTABLE; deny).
-        _ => false,
-    }
-}
+pub use super::mainline::coproc_access::{
+    CONTROL_NPRIV, CPACR_ADDR, cp_enabled, is_privileged, read_cpacr,
+};
 
 /// Operation presented to a coprocessor handler, with the core-register
 /// operands already read. `two` distinguishes the `MCR2`/`MRC2`/... forms.
@@ -189,8 +161,8 @@ impl From<gpioc::GpiocFault> for CoprocFault {
 ///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the Step 0 silent
 ///   stub, since there is no RCP state to act on.
 /// * CP4 / CP5 — DCP ([`super::dcp`]) on the executing core's
-///   `state.dcp[0]` (CP4: the instance of the current security state, always
-///   Secure here) / `state.dcp[1]` (CP5: the Non-secure instance).
+///   `state.coproc.dcp[0]` (CP4: the instance of the current security state, always
+///   Secure here) / `state.coproc.dcp[1]` (CP5: the Non-secure instance).
 /// * everything else — silent stub.
 pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
     coproc: u8,
@@ -202,10 +174,14 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<CoprocResponse, CoprocFault> {
     match coproc {
         0 => Ok(gpioc::execute(bus, ctx, &request)?),
-        4 | 5 => dcp::execute(&mut state.dcp[coproc as usize - 4], &request).map_err(|f| match f {
-            dcp::DcpFault::Undefined => CoprocFault::Undefined,
-            dcp::DcpFault::Unimplemented => CoprocFault::Unimplemented,
-        }),
+        4 | 5 => {
+            dcp::execute(&mut state.coproc.dcp[coproc as usize - 4], &request).map_err(
+                |f| match f {
+                    dcp::DcpFault::Undefined => CoprocFault::Undefined,
+                    dcp::DcpFault::Unimplemented => CoprocFault::Unimplemented,
+                },
+            )
+        }
         7 => match ports.rcp.as_mut() {
             Some(port) => rcp::execute(port, &request).map_err(CoprocFault::Rcp),
             None => Ok(CoprocResponse::Stub),
@@ -249,7 +225,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
             });
         }
         Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
-        Err(CoprocFault::Rcp(kind)) => return Err(CpuError::RcpFault { kind }),
+        Err(CoprocFault::Rcp(kind)) => return Err(CpuError::CoprocessorFault { kind }),
         Err(CoprocFault::Unimplemented) => return Err(CpuError::Unimplemented(*insn)),
     };
     write_back(state, insn, response);
@@ -410,6 +386,7 @@ fn write_back(state: &mut CpuState, insn: &DecodedInsn, response: CoprocResponse
 
 #[cfg(test)]
 mod tests {
+    use super::super::ExecMode;
     use super::*;
     use crate::cpu::execute::execute_one;
     use crate::cpu::state::Registers;
@@ -868,12 +845,12 @@ mod tests {
         step(&mut state, &mut bus, WXUP_P4_R1_R2).unwrap();
         state.r[2] = 0x7FF0_0000;
         step(&mut state, &mut bus, WXUP_P5_R1_R2).unwrap();
-        assert_eq!(state.dcp[0].xf, crate::cpu::dcp::FLAG_SIGN);
-        assert_eq!(state.dcp[0].xe, 0x400);
-        assert_eq!(state.dcp[1].xf, crate::cpu::dcp::FLAG_INF);
-        assert_eq!(state.dcp[1].xe, 0x7FF);
+        assert_eq!(state.coproc.dcp[0].xf, crate::cpu::dcp::FLAG_SIGN);
+        assert_eq!(state.coproc.dcp[0].xe, 0x400);
+        assert_eq!(state.coproc.dcp[1].xf, crate::cpu::dcp::FLAG_INF);
+        assert_eq!(state.coproc.dcp[1].xe, 0x7FF);
         step(&mut state, &mut bus, REFD_P4_R3_R4).unwrap();
-        assert_eq!((state.r[3], state.r[4]), state.dcp[0].refd());
+        assert_eq!((state.r[3], state.r[4]), state.coproc.dcp[0].refd());
         assert_eq!(state.r[3] >> 28, 0b1000, "CP4 flags: negative");
         step(&mut state, &mut bus, REFD_P5_R3_R4).unwrap();
         assert_eq!(state.r[3] >> 28, 0b0010, "CP5 flags: infinity");
@@ -881,12 +858,12 @@ mod tests {
         step(&mut state, &mut bus, RXVD_P5_APSR).unwrap();
         let a = state.apsr;
         assert_eq!((a.n, a.z, a.c, a.v), (false, false, true, false));
-        assert!(!state.dcp[1].engaged());
-        assert!(state.dcp[0].engaged());
+        assert!(!state.coproc.dcp[1].engaged());
+        assert!(state.coproc.dcp[0].engaged());
         // PCMP APSR_nzcv on CP4: N = engaged, and the peek keeps it set.
         step(&mut state, &mut bus, PCMP_P4_APSR).unwrap();
         assert!(state.apsr.n);
-        assert!(state.dcp[0].engaged());
+        assert!(state.coproc.dcp[0].engaged());
         assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
     }
 
@@ -901,7 +878,7 @@ mod tests {
             );
             assert_eq!(state.pc, BUS_BASE);
             assert_eq!(state.r[3], 0x55);
-            assert_eq!(state.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
+            assert_eq!(state.coproc.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
         }
     }
 
@@ -934,7 +911,7 @@ mod tests {
                 execute_one(&mut state, &mut bus, &()).unwrap_err(),
                 CpuError::NoCoprocessor
             );
-            assert_eq!(state.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
+            assert_eq!(state.coproc.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
         }
         // CP5 has its own field.
         let (mut state, mut bus) = setup(WXUP_P5_R1_R2.0, WXUP_P5_R1_R2.1, 0b11 << 8);
@@ -989,7 +966,7 @@ mod tests {
         let mut rcp = Rcp::default();
         assert_eq!(
             run_with_rcp(&mut state, &mut bus, &mut rcp, 0).unwrap_err(),
-            CpuError::RcpFault {
+            CpuError::CoprocessorFault {
                 kind: RcpFaultKind::InvalidInstruction
             }
         );

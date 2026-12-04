@@ -1,18 +1,25 @@
 pub mod coproc;
 pub mod dcp;
-pub mod decode;
-pub mod decode_cache;
-mod decode_int;
-pub mod dsp;
 pub mod exception;
-pub mod execute;
-mod execute_int;
 pub(crate) mod fetch_window;
-pub mod fp;
 pub mod gpioc;
+pub mod mainline;
 pub mod rcp;
-pub mod softfp;
-pub mod state;
-pub mod unmodelled;
+pub mod rp2350_profile;
 
-pub use state::{Apsr, CpuState, ExecMode, Registers};
+pub use mainline::state::ExecMode;
+pub use mainline::{decode, decode_cache, dsp, fp, softfp, unmodelled};
+pub use rp2350_profile::Rp2350M33;
+pub type Apsr = mainline::state::Apsr<Rp2350M33>;
+pub type Registers = mainline::state::Registers<Rp2350M33>;
+pub type CpuState = mainline::state::CpuState<Rp2350M33>;
+
+pub mod state {
+    pub use super::mainline::state::ExclusiveTag;
+    pub use super::{Apsr, CpuState, ExecMode, Registers};
+}
+pub mod execute {
+    pub use super::mainline::execute::*;
+    pub type CpuError = super::mainline::execute::CpuError<super::Rp2350M33>;
+    pub(crate) type FusedState = super::mainline::execute::FusedState<super::Rp2350M33>;
+}

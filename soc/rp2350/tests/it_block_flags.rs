@@ -28,6 +28,7 @@ const INIT_FLAGS: Apsr = Apsr {
     v: false,
     q: false,
     ge: 0,
+    _profile: std::marker::PhantomData,
 };
 
 fn machine(code: &[u16], regs: [u32; 8]) -> (CpuState, MockBus) {

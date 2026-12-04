@@ -67,7 +67,7 @@
 //! # Faults
 //!
 //! Silicon asserts NMI on both cores and stalls further RCP instructions.
-//! The executor surfaces `CpuError::RcpFault { kind }`; the faulting
+//! The executor surfaces `CpuError::CoprocessorFault { kind }`; the faulting
 //! instruction does not retire (PC not advanced, no register writeback, no
 //! RCP state change). Under `FaultPolicy::Deliver` (fault step F3) the
 //! system latches [`Rcp::fault`] and pends NMI on both cores; the NMI

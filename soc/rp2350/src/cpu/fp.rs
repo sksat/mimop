@@ -55,6 +55,7 @@
 //! (UsageFault UNALIGNED otherwise) and every word is preflighted before
 //! the first transfer (fault step F2).
 
+use super::profile::MainlineProfile;
 use essiun_core::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
@@ -81,7 +82,7 @@ pub enum FpRounding {
 }
 
 /// The concrete rounding for `rmode`, reading FPSCR.RMode for `Fpscr`.
-fn resolve(rmode: FpRounding, state: &CpuState) -> Rounding {
+fn resolve<P: MainlineProfile>(rmode: FpRounding, state: &CpuState<P>) -> Rounding {
     match rmode {
         FpRounding::TiesEven => Rounding::TiesEven,
         FpRounding::TiesAway => Rounding::TiesAway,
@@ -409,12 +410,12 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Execute one of the instructions this module decodes. The caller has
 /// already applied the CPACR.CP10 gate and the new-FP-context step of
 /// `ExecuteFPCheck` (CONTROL.FPCA / FPDSCR when FPCCR.ASPEN = 1).
-pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     match *insn {
         // VLDR / VSTR / VLDM / VSTM are MemA (word alignment required,
         // UNALIGNED otherwise, whatever CCR.UNALIGN_TRP says) and every
@@ -590,7 +591,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
     Ok(true)
 }
 
-fn base(state: &CpuState, rn: u8) -> u32 {
+fn base<P: MainlineProfile>(state: &CpuState<P>, rn: u8) -> u32 {
     if rn == 15 {
         state.literal_base_pc()
     } else {

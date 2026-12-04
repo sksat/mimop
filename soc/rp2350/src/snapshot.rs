@@ -178,7 +178,7 @@ impl CoreSnapshot {
                 cpu: CpuSnapshot::from(cpu),
                 wfe_requested: cpu.wfe_requested,
                 sev_requested: cpu.sev_requested,
-                dcp: cpu.dcp,
+                dcp: cpu.coproc.dcp,
                 local_monitor: cpu.local_monitor,
             },
             CpuCore::RiscV => CoreSnapshot::RiscV,
@@ -730,6 +730,7 @@ mod tests {
             v: false,
             q: true,
             ge: 0b1010,
+            ..Default::default()
         };
         reg.primask = true;
         reg.basepri = 0x20;
@@ -822,6 +823,7 @@ mod tests {
                 v: true,
                 q: true,
                 ge: 0b0101,
+                ..Default::default()
             },
             it_state: 0b1011_0111,
             ..Default::default()
@@ -923,8 +925,8 @@ mod tests {
         let mut sys = Rp2350System::new();
         {
             let cpu = arm_cpu(&mut sys);
-            cpu.dcp[0].xm = 0x1234;
-            cpu.dcp[1].status = crate::cpu::dcp::STATUS_ENGAGED;
+            cpu.coproc.dcp[0].xm = 0x1234;
+            cpu.coproc.dcp[1].status = crate::cpu::dcp::STATUS_ENGAGED;
         }
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "dcp");

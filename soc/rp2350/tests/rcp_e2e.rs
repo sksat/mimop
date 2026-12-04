@@ -69,7 +69,7 @@ fn boot(hws: &[u16]) -> Rp2350System {
 }
 
 /// [`boot`] with `FaultPolicy::HaltBeforeDelivery`: an RCP fault halts with
-/// the raw `RcpFault { kind }` instead of pending NMI (pre-F3 behaviour).
+/// the raw `CoprocessorFault { kind }` instead of pending NMI (pre-F3 behaviour).
 fn boot_halting(hws: &[u16]) -> Rp2350System {
     let mut sys = boot(hws);
     sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
@@ -199,7 +199,7 @@ fn expect_fault_after_init(tail: &[u16], kind: &str) {
     assert!(sys.is_halted(), "expected an RCP fault ({kind})");
     let reason = sys.halt_reason().unwrap();
     assert!(
-        reason.contains(&format!("RcpFault {{ kind: {kind} }}")),
+        reason.contains(&format!("CoprocessorFault {{ kind: {kind} }}")),
         "{reason}"
     );
     assert!(reason.starts_with("core0"), "{reason}");

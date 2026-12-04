@@ -12,9 +12,10 @@
 //! store-exclusive whose local check passes goes out as an exclusive write
 //! ([`BusAccessor::write_exclusive`]) and succeeds only if the bus fabric
 //! reports success too. On `Rp2350System` that is the RP2350 Global
-//! Exclusive Monitor (`crate::exclusive`), which snoops every other
+//! Exclusive Monitor (`the SoC exclusive monitor`), which snoops every other
 //! master's writes; a local-check failure never reaches the bus.
 
+use super::profile::MainlineProfile;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
@@ -25,12 +26,12 @@ use super::execute::{
 use super::state::{CpuState, ExclusiveTag};
 
 #[inline(always)]
-pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     match *insn {
         DecodedInsn::MulW { op, rd, rn, rm, ra } => {
             let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
@@ -89,12 +90,12 @@ pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>>(
 /// Execute one of the R-4 integer instructions. Returns `true` when the PC
 /// should advance by the instruction width (same contract as
 /// `execute_insn`).
-pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     match *insn {
         DecodedInsn::ShiftRegW {
             shift_type,
@@ -419,7 +420,12 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
 }
 
 /// `Shift(R[n], type, amount, APSR.C)` (carry discarded).
-fn shifted(state: &CpuState, rn: u8, shift_type: ShiftType, amount: u8) -> u32 {
+fn shifted<P: MainlineProfile>(
+    state: &CpuState<P>,
+    rn: u8,
+    shift_type: ShiftType,
+    amount: u8,
+) -> u32 {
     apply_shift_c(shift_type, state.read_reg(rn), amount as u32, state.apsr.c).0
 }
 
@@ -440,10 +446,15 @@ fn shifted(state: &CpuState, rn: u8, shift_type: ShiftType, amount: u8) -> u32 {
 /// (and Secure-only with it). The RP2350 M33 implements TrustZone but the
 /// emulator models neither SAU nor security states, so A is accepted and
 /// only affects the privilege gate above (never halts).
-fn tt_response(state: &CpuState, address: u32, alt: bool, unpriv: bool) -> u32 {
+fn tt_response<P: MainlineProfile>(
+    state: &CpuState<P>,
+    address: u32,
+    alt: bool,
+    unpriv: bool,
+) -> u32 {
     const R: u32 = 1 << 18;
     const RW: u32 = 1 << 19;
-    let privileged = super::coproc::is_privileged(state);
+    let privileged = super::coproc_access::is_privileged(state);
     if !alt && !privileged {
         return 0;
     }
@@ -457,7 +468,10 @@ fn tt_response(state: &CpuState, address: u32, alt: bool, unpriv: bool) -> u32 {
 /// Checked by the executor rather than left to the bus, because
 /// `SystemBus` routes an unaligned access to an MMIO window without an
 /// alignment error.
-fn check_mema_alignment(size: AccessSize, addr: u32) -> Result<(), CpuError> {
+fn check_mema_alignment<P: MainlineProfile>(
+    size: AccessSize,
+    addr: u32,
+) -> Result<(), CpuError<P>> {
     if addr.is_multiple_of(size.bytes()) {
         return Ok(());
     }
@@ -476,12 +490,12 @@ fn access_width(size: AccessSize) -> AccessWidth {
 }
 
 /// MemA load (LDREX* / LDA*): alignment-checked before any bus access.
-fn load_sized<Ctx, B: BusAccessor<Ctx>>(
+fn load_sized<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
     size: AccessSize,
     addr: u32,
-) -> Result<u32, CpuError> {
+) -> Result<u32, CpuError<P>> {
     check_mema_alignment(size, addr)?;
     Ok(match size {
         AccessSize::Byte => bus.read8(ctx, addr)? as u32,
@@ -491,13 +505,13 @@ fn load_sized<Ctx, B: BusAccessor<Ctx>>(
 }
 
 /// MemA store (STREX* / STL*): alignment-checked before any bus access.
-fn store_sized<Ctx, B: BusAccessor<Ctx>>(
+fn store_sized<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
     size: AccessSize,
     addr: u32,
     value: u32,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     check_mema_alignment(size, addr)?;
     match size {
         AccessSize::Byte => bus.write8(ctx, addr, value as u8)?,

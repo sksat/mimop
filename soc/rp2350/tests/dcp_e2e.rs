@@ -144,12 +144,12 @@ fn each_core_owns_its_dcp_instances() {
     c0.reg.sp_main = 0x2008_0000;
     c0.reg.r[3] = 0x3FF0_0000; // 1.0 = 0x3FF00000_3FF00000 → normal
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
-    let d = core(&mut sys, 0).dcp;
+    let d = core(&mut sys, 0).coproc.dcp;
     assert_eq!(d[0].xe, 0x3FF);
     assert!(d[0].engaged());
     assert_eq!(d[1], DcpState::default(), "CP5 instance untouched");
     assert_eq!(
-        core(&mut sys, 1).dcp,
+        core(&mut sys, 1).coproc.dcp,
         [DcpState::default(); 2],
         "core 1 has its own DCPs"
     );
@@ -351,7 +351,7 @@ fn run_chunk(elf: &[u8], pairs: &[(u64, u64)], out: &mut Vec<u8>) -> u64 {
     for i in 0..(4 * RECORD_WORDS * pairs.len()) as u32 {
         out.push(sys.bus.sram_mut().read8(OUT_BASE + i).unwrap());
     }
-    assert!(!core(&mut sys, 0).dcp[0].engaged());
+    assert!(!core(&mut sys, 0).coproc.dcp[0].engaged());
     steps
 }
 
@@ -439,7 +439,7 @@ fn run_chunk_b(elf: &[u8], recs: &[RecB], out: &mut Vec<u32>) -> u64 {
             *out.last_mut().unwrap() |= byte << (8 * (i % 4));
         }
     }
-    assert!(!core(&mut sys, 0).dcp[0].engaged());
+    assert!(!core(&mut sys, 0).coproc.dcp[0].engaged());
     steps
 }
 

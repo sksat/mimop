@@ -1,3 +1,6 @@
+use super::profile::MainlineProfile;
+use std::marker::PhantomData;
+
 /// CPU execution mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecMode {
@@ -8,17 +11,49 @@ pub enum ExecMode {
 /// APSR (Application Program Status Register) flags for Cortex-M33.
 ///
 /// Extends M0+ with Q (saturation) and GE[3:0] (SIMD/DSP).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Apsr {
+// Match the concrete core's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
+#[derive(Copy, Eq, Default)]
+pub struct Apsr<P: MainlineProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
     pub c: bool, // Carry
     pub v: bool, // Overflow
     pub q: bool, // Saturation (DSP)
     pub ge: u8,  // GE[3:0] (SIMD/DSP, lower 4 bits used)
+    pub _profile: PhantomData<P>,
 }
 
-impl Apsr {
+impl<P: MainlineProfile> Clone for Apsr<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: MainlineProfile> PartialEq for Apsr<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.n == other.n
+            && self.z == other.z
+            && self.c == other.c
+            && self.v == other.v
+            && self.q == other.q
+            && self.ge == other.ge
+    }
+}
+
+impl<P: MainlineProfile> std::fmt::Debug for Apsr<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Apsr")
+            .field("n", &self.n)
+            .field("z", &self.z)
+            .field("c", &self.c)
+            .field("v", &self.v)
+            .field("q", &self.q)
+            .field("ge", &self.ge)
+            .finish()
+    }
+}
+
+impl<P: MainlineProfile> Apsr<P> {
     /// Pack APSR flags into xPSR bits.
     ///
     /// Layout: N[31] Z[30] C[29] V[28] Q[27] — GE[19:16]
@@ -52,6 +87,7 @@ impl Apsr {
             v: bits & (1 << 28) != 0,
             q: bits & (1 << 27) != 0,
             ge: ((bits >> 16) & 0xF) as u8,
+            _profile: PhantomData,
         }
     }
 
@@ -71,15 +107,15 @@ impl Apsr {
 /// - CONTROL has 4 bits (nPRIV, SPSEL, FPCA, SFPA)
 /// - Apsr includes Q flag and GE[3:0]
 /// - ITSTATE tracks If-Then block progress
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Eq)]
 #[repr(C)]
-pub struct Registers {
+pub struct Registers<P: MainlineProfile> {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
     pub sp_process: u32,
     pub lr: u32,
     pub pc: u32,
-    pub apsr: Apsr,
+    pub apsr: Apsr<P>,
     pub primask: bool,
     pub basepri: u8,     // 8-bit priority mask (upper 4 bits used on RP2350)
     pub faultmask: bool, // masks all exceptions except NMI
@@ -125,7 +161,55 @@ pub struct Registers {
     pub fpscr: u32,
 }
 
-impl Default for Registers {
+impl<P: MainlineProfile> Clone for Registers<P> {
+    fn clone(&self) -> Self {
+        Self {
+            r: self.r,
+            sp_main: self.sp_main,
+            sp_process: self.sp_process,
+            lr: self.lr,
+            pc: self.pc,
+            apsr: self.apsr,
+            primask: self.primask,
+            basepri: self.basepri,
+            faultmask: self.faultmask,
+            control: self.control,
+            mode: self.mode,
+            it_state: self.it_state,
+            exception_number: self.exception_number,
+            epsr_t: self.epsr_t,
+            msplim: self.msplim,
+            psplim: self.psplim,
+            s: self.s,
+            fpscr: self.fpscr,
+        }
+    }
+}
+
+impl<P: MainlineProfile> PartialEq for Registers<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.r == other.r
+            && self.sp_main == other.sp_main
+            && self.sp_process == other.sp_process
+            && self.lr == other.lr
+            && self.pc == other.pc
+            && self.apsr == other.apsr
+            && self.primask == other.primask
+            && self.basepri == other.basepri
+            && self.faultmask == other.faultmask
+            && self.control == other.control
+            && self.mode == other.mode
+            && self.it_state == other.it_state
+            && self.exception_number == other.exception_number
+            && self.epsr_t == other.epsr_t
+            && self.msplim == other.msplim
+            && self.psplim == other.psplim
+            && self.s == other.s
+            && self.fpscr == other.fpscr
+    }
+}
+
+impl<P: MainlineProfile> Default for Registers<P> {
     fn default() -> Self {
         Self {
             r: [0; 13],
@@ -150,7 +234,7 @@ impl Default for Registers {
     }
 }
 
-impl Registers {
+impl<P: MainlineProfile> Registers<P> {
     /// Get the active stack pointer value.
     pub fn sp(&self) -> u32 {
         if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
@@ -274,7 +358,7 @@ fn invalid_register(reg: u8) -> ! {
     panic!("invalid register number: {}", reg)
 }
 
-impl essiun_core::board::Registers for Registers {
+impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
     fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
         use essiun_core::board::RegValue;
         let name = name.to_ascii_lowercase();
@@ -383,10 +467,10 @@ impl essiun_core::board::Registers for Registers {
 /// Cortex-M33 CPU state.
 ///
 /// Contains the register file plus execution control state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CpuState {
+#[derive(Debug, Default, Eq)]
+pub struct CpuState<P: MainlineProfile> {
     /// Register file.
-    pub reg: Registers,
+    pub reg: Registers<P>,
     /// Set by WFE instruction, consumed by system-level handler.
     pub wfe_requested: bool,
     /// Set by WFI instruction, consumed by the system layer, which puts the
@@ -394,11 +478,7 @@ pub struct CpuState {
     pub wfi_requested: bool,
     /// Set by SEV instruction, consumed by system-level handler.
     pub sev_requested: bool,
-    /// Double-precision coprocessor instances of this core (DCP is per
-    /// core, not shared): `[0]` = Secure instance, reached through CP4 (the
-    /// emulator runs everything as Secure, so CP4 always selects it);
-    /// `[1]` = Non-secure instance, reached through CP5. See `cpu::dcp`.
-    pub dcp: [super::dcp::DcpState; 2],
+    pub coproc: P::CoprocState,
     /// Local exclusive monitor (ARMv8-M B7.2 / "Synchronization and
     /// semaphores"). `None` = Open Access; `Some(tag)` = Exclusive Access
     /// for the tagged address/size, set by LDREX{B,H}/LDAEX{B,H}.
@@ -408,6 +488,30 @@ pub struct CpuState {
     pub local_monitor: Option<ExclusiveTag>,
 }
 
+impl<P: MainlineProfile> Clone for CpuState<P> {
+    fn clone(&self) -> Self {
+        Self {
+            reg: self.reg.clone(),
+            wfe_requested: self.wfe_requested,
+            wfi_requested: self.wfi_requested,
+            sev_requested: self.sev_requested,
+            coproc: self.coproc.clone(),
+            local_monitor: self.local_monitor,
+        }
+    }
+}
+
+impl<P: MainlineProfile> PartialEq for CpuState<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.reg == other.reg
+            && self.wfe_requested == other.wfe_requested
+            && self.wfi_requested == other.wfi_requested
+            && self.sev_requested == other.sev_requested
+            && self.coproc == other.coproc
+            && self.local_monitor == other.local_monitor
+    }
+}
+
 /// Address + size tagged by a load-exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExclusiveTag {
@@ -415,15 +519,15 @@ pub struct ExclusiveTag {
     pub size: u8,
 }
 
-impl std::ops::Deref for CpuState {
-    type Target = Registers;
-    fn deref(&self) -> &Registers {
+impl<P: MainlineProfile> std::ops::Deref for CpuState<P> {
+    type Target = Registers<P>;
+    fn deref(&self) -> &Registers<P> {
         &self.reg
     }
 }
 
-impl std::ops::DerefMut for CpuState {
-    fn deref_mut(&mut self) -> &mut Registers {
+impl<P: MainlineProfile> std::ops::DerefMut for CpuState<P> {
+    fn deref_mut(&mut self) -> &mut Registers<P> {
         &mut self.reg
     }
 }
@@ -432,7 +536,7 @@ impl std::ops::DerefMut for CpuState {
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 // ---------------------------------------------------------------------------
 
-impl essiun_core::isa_spec::CpuSnapshot for CpuState {
+impl<P: MainlineProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
         self.reg.pc as u64
     }
@@ -461,6 +565,9 @@ impl essiun_core::isa_spec::CpuSnapshot for CpuState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::rp2350_profile::Rp2350M33;
+    type Apsr = super::Apsr<Rp2350M33>;
+    type CpuState = super::CpuState<Rp2350M33>;
 
     #[test]
     fn default_state() {
@@ -533,6 +640,7 @@ mod tests {
             v: false,
             q: true,
             ge: 0b1010,
+            ..Default::default()
         };
         let xpsr = s.xpsr();
         assert_ne!(xpsr & (1 << 31), 0); // N

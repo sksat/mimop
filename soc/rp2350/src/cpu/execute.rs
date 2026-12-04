@@ -1,20 +1,22 @@
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
-use super::coproc::{self, CoprocPorts};
+use super::coproc_access;
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
 };
 use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, NoCache};
-use super::fetch_window::{DirectFetch, FetchPolicy};
+use super::exc_return;
+use super::fetch_policy::{DirectFetch, FetchPolicy};
+use super::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
+use super::profile::MainlineProfile;
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
-use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CpuError {
+pub enum CpuError<P: MainlineProfile> {
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
-    /// (`crate::sysexc::classify`), anything else an emulator stop. The
+    /// (`the SoC exception handler::classify`), anything else an emulator stop. The
     /// instruction does not retire. A failed preflight performs no real data
     /// access; a later real access may still fail after an earlier one
     /// succeeded, since the default probe makes no guarantee.
@@ -27,7 +29,7 @@ pub enum CpuError {
     },
     /// An architecturally *defined* Thumb-32 encoding the emulator does not
     /// model yet (DSP extension, LDRH/LDRSH-to-PC memory hints — see
-    /// [`crate::cpu::unmodelled`]). An emulator stop (halt), never delivered
+    /// [`super::unmodelled`]). An emulator stop (halt), never delivered
     /// as UNDEFINSTR: real silicon would execute it. The instruction does
     /// not retire.
     UnmodelledInstruction {
@@ -37,7 +39,7 @@ pub enum CpuError {
     /// SVC instruction. Unlike every other variant this is returned *after*
     /// the SVC retired: PC already points at the next instruction and
     /// ITSTATE has advanced, so the system layer stacks the correct return
-    /// address when it takes the SVCall exception (`crate::sysexc`).
+    /// address when it takes the SVCall exception (`the SoC exception handler`).
     SvcCall {
         imm8: u8,
     },
@@ -49,7 +51,7 @@ pub enum CpuError {
     /// grant the current privilege level access to the targeted
     /// coprocessor (CP10 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
     /// see `cpu::coproc`). The system layer delivers it as a `NOCP`
-    /// UsageFault (`crate::sysexc`); the instruction does not retire.
+    /// UsageFault (`the SoC exception handler`); the instruction does not retire.
     NoCoprocessor,
     /// The redundancy coprocessor (CP7) raised an RCP fault (see
     /// `cpu::rcp`). Silicon asserts NMI on both cores and stalls the
@@ -58,8 +60,8 @@ pub enum CpuError {
     /// (`HaltBeforeDelivery`). `RcpFaultKind::PortStalled` (an RCP
     /// instruction after the fault) always halts. The faulting
     /// instruction does not retire.
-    RcpFault {
-        kind: crate::cpu::rcp::RcpFaultKind,
+    CoprocessorFault {
+        kind: P::CoprocFaultKind,
     },
     /// INVSTATE: an interworking branch (BX / BLX / POP {PC} / LDR PC /
     /// LDM with PC) targeted an address with bit 0 clear, or an
@@ -80,7 +82,7 @@ pub enum CpuError {
     /// architecturally unmapped, and as MemManage IACCVIOL (no MMFAR) for
     /// `BusError::AccessViolation` — the MPU, or with the MPU off the
     /// default memory map's execute-never regions ([`is_execute_never`]),
-    /// refused it before any bus access (`crate::mpu::MpuCheckedBus`).
+    /// refused it before any bus access (`the SoC MPU::MpuCheckedBus`).
     /// Data-access failures are [`CpuError::BusError`] (precise BusFault
     /// PRECISERR with BFAR, UsageFault UNALIGNED for `BusError::Alignment`,
     /// MemManage DACCVIOL with MMFAR for `BusError::AccessViolation`).
@@ -101,7 +103,7 @@ pub enum CpuError {
     /// instruction while FPCCR.LSPACT = 1) failed. The FP instruction does
     /// not retire and nothing was written. The system layer delivers it
     /// with the FPCCR-captured escalation rules
-    /// (`crate::sysexc::deliver_lazy_fp_fault`).
+    /// (`the SoC exception handler::deliver_lazy_fp_fault`).
     LazyFpSave(LazyFpFault),
 }
 
@@ -116,7 +118,7 @@ pub enum LazyFpFault {
     Bus(BusError),
 }
 
-impl From<BusError> for CpuError {
+impl<P: MainlineProfile> From<BusError> for CpuError<P> {
     fn from(e: BusError) -> Self {
         CpuError::BusError(e)
     }
@@ -124,7 +126,7 @@ impl From<BusError> for CpuError {
 
 /// True when `address` lies in an Execute-Never region of the ARMv8-M
 /// default memory map (ARMv8-M ARM B8.1; applied with the MPU off or as
-/// the PRIVDEFENA background map, `crate::mpu`): Peripheral
+/// the PRIVDEFENA background map, `the SoC MPU`): Peripheral
 /// `0x4000_0000..=0x5FFF_FFFF`, the Device regions
 /// `0xA000_0000..=0xDFFF_FFFF`, and the PPB / vendor System space
 /// `0xE000_0000..=0xFFFF_FFFF`. Code, SRAM and the RAM regions
@@ -137,10 +139,14 @@ pub fn is_execute_never(address: u32) -> bool {
 /// Instruction fetch of the halfword at `address`. A bus without an
 /// access policy (bare `MockBus`, test harnesses) gets the default memory
 /// map's execute-never check here; an access-policy decorator (the RP2350
-/// MPU, `crate::mpu`) makes that decision itself in `fetch16`, since an
+/// MPU, `the SoC MPU`) makes that decision itself in `fetch16`, since an
 /// MPU region may differ from the default map.
 #[inline]
-fn fetch<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx, address: u32) -> Result<u16, CpuError> {
+fn fetch<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    bus: &mut B,
+    ctx: &Ctx,
+    address: u32,
+) -> Result<u16, CpuError<P>> {
     if !bus.has_access_policy() && is_execute_never(address) {
         return Err(CpuError::FetchError(BusError::AccessViolation { address }));
     }
@@ -148,7 +154,7 @@ fn fetch<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx, address: u32) -> Resu
 }
 
 /// CCR (SCB) address: the executor reads UNALIGN_TRP / DIV_0_TRP /
-/// STKOFHFNMIGN over the bus, like CPACR (`coproc::read_cpacr`). A bus
+/// STKOFHFNMIGN over the bus, like CPACR (`coproc_access::read_cpacr`). A bus
 /// without the SCS (bare `MockBus`) reads as 0 (no traps).
 const CCR_ADDR: u32 = 0xE000_ED14;
 const CCR_UNALIGN_TRP: u32 = 1 << 3;
@@ -169,7 +175,7 @@ fn read_ccr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
 /// untouched. A successful probe does not guarantee that real accesses
 /// succeed, so callers must still commit registers only after all reads or
 /// writes have completed.
-pub(crate) fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
+pub fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
     bus: &B,
     ctx: &Ctx,
     addr: u32,
@@ -214,13 +220,13 @@ fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
 /// and the execution priority is negative (HardFault / NMI handler, or
 /// FAULTMASK set). MSR MSP / PSP and exception return are not checked
 /// (ARMv8-M); exception stacking checks its frame in `cpu::exception`.
-pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>>(
-    state: &CpuState,
+pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     main: bool,
     value: u32,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     let limit = state.sp_limit(main);
     if value >= limit {
         return Ok(());
@@ -237,13 +243,13 @@ pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>>(
 /// `rn`: only an SP (`rn == 13`) writeback is limit-checked. Store
 /// instructions call this *before* their memory accesses so a violating
 /// push stores nothing.
-fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>>(
-    state: &CpuState,
+fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     rn: u8,
     new_base: u32,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     if rn == 13 {
         check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)
     } else {
@@ -258,9 +264,13 @@ fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>>(
 /// `0b01` is privileged-only (Handler mode or `CONTROL.nPRIV == 0`),
 /// anything else denies. A bus without the SCS (bare `MockBus`) reads as
 /// "FPU disabled".
-fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(state: &CpuState, bus: &mut B, ctx: &Ctx) -> bool {
-    let cpacr = coproc::read_cpacr(bus, ctx);
-    coproc::cp_enabled(cpacr, 10, coproc::is_privileged(state))
+fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+) -> bool {
+    let cpacr = coproc_access::read_cpacr(bus, ctx);
+    coproc_access::cp_enabled(cpacr, 10, coproc_access::is_privileged(state))
 }
 
 /// CONTROL.FPCA (bit 2): an FP context is active.
@@ -292,11 +302,11 @@ const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 /// `ExecuteFPCheck` precedes the memory access and FPCA stays set. A
 /// completed lazy save is *not* undone (memory and FPCCR.LSPACT live
 /// outside the register file), which matches silicon.
-fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
     if fpccr & fpccr::LSPACT != 0 {
         preserve_fp_state(state, bus, ctx, fpccr)?;
@@ -320,18 +330,18 @@ fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
 /// stored but LSPACT still clears. The area is preflighted so a bus error
 /// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
 /// system layer decides between retrying and abandoning the save
-/// (`crate::sysexc::deliver_lazy_fp_fault`). The registers keep their
+/// (`the SoC exception handler::deliver_lazy_fp_fault`). The registers keep their
 /// values afterwards (architecturally UNKNOWN). The recorded privilege and
 /// priority (FPCCR.USER / HFRDY) also select the MPU check of the stores
 /// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
-fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
-    state: &CpuState,
+fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     fpccr_value: u32,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     let privileged = fpccr_value & fpccr::USER == 0;
-    if !coproc::cp_enabled(coproc::read_cpacr(bus, ctx), 10, privileged) {
+    if !coproc_access::cp_enabled(coproc_access::read_cpacr(bus, ctx), 10, privileged) {
         return Err(CpuError::LazyFpSave(LazyFpFault::NoCp));
     }
     if fpccr_value & fpccr::SPLIMVIOL == 0 {
@@ -355,8 +365,8 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
 
 /// The stores of [`preserve_fp_state`]: S0-S15 and FPSCR at `fpcar`,
 /// preflighted so a failure stores nothing.
-fn store_fp_area<Ctx, B: BusAccessor<Ctx>>(
-    state: &CpuState,
+fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     fpcar: u32,
@@ -438,7 +448,13 @@ fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
 /// non-flag-setting `ADD<c> r0, #1` inside one. Only the 16-bit executors
 /// use this helper; 32-bit forms carry an explicit S bit.
 #[inline(always)]
-fn add_flags_writeback(state: &mut CpuState, rd: u8, x: u32, y: u32, carry_in: bool) {
+fn add_flags_writeback<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    rd: u8,
+    x: u32,
+    y: u32,
+    carry_in: bool,
+) {
     let (result, carry, overflow) = add_with_carry(x, y, carry_in);
     state.write_reg(rd, result);
     if !in_it_block(state) {
@@ -449,7 +465,7 @@ fn add_flags_writeback(state: &mut CpuState, rd: u8, x: u32, y: u32, carry_in: b
 }
 
 /// Update NZCV flags from a compare operation (no writeback).
-fn compare_flags(state: &mut CpuState, x: u32, y: u32, carry_in: bool) {
+fn compare_flags<P: MainlineProfile>(state: &mut CpuState<P>, x: u32, y: u32, carry_in: bool) {
     let (result, carry, overflow) = add_with_carry(x, y, carry_in);
     state.apsr.update_nz(result);
     state.apsr.c = carry;
@@ -458,7 +474,7 @@ fn compare_flags(state: &mut CpuState, x: u32, y: u32, carry_in: bool) {
 
 /// Read a register; for R15 returns the architectural PC value (pc + 4).
 #[inline(always)]
-fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
+fn read_reg_or_pc<P: MainlineProfile>(state: &CpuState<P>, reg: u8) -> u32 {
     if reg == 15 {
         state.architectural_pc()
     } else {
@@ -468,7 +484,7 @@ fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
 
 /// Evaluate an ARM condition code (4 bits) against the APSR flags.
 #[inline(always)]
-pub(super) fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
+pub(super) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ
         0b0001 => !apsr.z,                       // NE
@@ -495,7 +511,7 @@ pub(super) fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
 /// plus the ARMv8-M Mainline boost registers: BASEPRI (sysm=17/18) and
 /// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
 /// value (lower nibble RES0 on RP2350).
-fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
+fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
     // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
     // EPSR: T (bit 24), ITSTATE (bits 26..25, 15..10). Never contains NZCV.
@@ -535,7 +551,7 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
 /// only takes effect if it makes BASEPRI *more* restrictive (i.e. the new
 /// value is non-zero and numerically lower than the current value, or the
 /// current value is zero). The lower 4 bits of BASEPRI are RES0 on RP2350.
-fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
+fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
     match sysm {
         0..=3 => {
             // APSR forms (IPSR/EPSR bits are not writable). mask<1>
@@ -605,7 +621,7 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
 /// update NZ (C and V untouched) — only outside an IT block
 /// (`setflags = !InITBlock()`, see [`add_flags_writeback`]).
 #[inline(always)]
-fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
+fn logic_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: u32) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
         state.apsr.update_nz(result);
@@ -616,7 +632,7 @@ fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
 /// update NZ plus C = the shifter carry-out — only outside an IT block
 /// (`setflags = !InITBlock()`).
 #[inline(always)]
-fn shift_writeback(state: &mut CpuState, rd: u8, result: u32, carry: bool) {
+fn shift_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: u32, carry: bool) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
         state.apsr.update_nz(result);
@@ -703,7 +719,10 @@ pub(super) fn apply_shift_c(
 /// In Thread mode an EXC_RETURN-shaped value is *not* an exception return
 /// (ARMv8-M B3.3): it is an ordinary branch to `0xFxxxxxxx`, which then
 /// fails on instruction fetch.
-pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuError> {
+pub(super) fn bx_write_pc<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    value: u32,
+) -> Result<(), CpuError<P>> {
     // BX and LoadWritePC preserve the fused loop's Thumb invariant here.
     check_interworking_target(state, value)?;
     state.pc = if is_exc_return_branch(state, value) {
@@ -717,8 +736,8 @@ pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuErr
 /// `true` if writing `value` to PC starts an exception return: only in
 /// Handler mode (the system layer checks the same condition on the
 /// resulting PC).
-fn is_exc_return_branch(state: &CpuState, value: u32) -> bool {
-    state.mode == ExecMode::Handler && crate::cpu::exception::is_exc_return(value)
+fn is_exc_return_branch<P: MainlineProfile>(state: &CpuState<P>, value: u32) -> bool {
+    state.mode == ExecMode::Handler && exc_return::is_exc_return(value)
 }
 
 /// Validate an interworking branch target *before* the instruction commits
@@ -732,7 +751,10 @@ fn is_exc_return_branch(state: &CpuState, value: u32) -> bool {
 /// Architectural BXWritePC clears T and faults on the next instruction.
 /// Adopting that timing requires restoring the per-instruction T check in
 /// the fused loops as well as retaining the entry check.
-pub(super) fn check_interworking_target(state: &CpuState, value: u32) -> Result<(), CpuError> {
+pub(super) fn check_interworking_target<P: MainlineProfile>(
+    state: &CpuState<P>,
+    value: u32,
+) -> Result<(), CpuError<P>> {
     if !is_exc_return_branch(state, value) && value & 1 == 0 {
         return Err(CpuError::InvalidState { target: value });
     }
@@ -743,12 +765,12 @@ pub(super) fn check_interworking_target(state: &CpuState, value: u32) -> Result<
 /// (ARMv8-M CPS / MSR pseudocode): setting FAULTMASK is ignored while the
 /// HardFault (3) or NMI (2) handler runs. When FAULTMASK is already set the
 /// write is a no-op either way, so only the active exception matters.
-fn faultmask_settable(state: &CpuState) -> bool {
+fn faultmask_settable<P: MainlineProfile>(state: &CpuState<P>) -> bool {
     !(state.mode == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
 }
 
 /// Shared semantics of the 16- and 32-bit hint instructions.
-pub(super) fn eval_hint(state: &mut CpuState, op: HintOp) {
+pub(super) fn eval_hint<P: MainlineProfile>(state: &mut CpuState<P>, op: HintOp) {
     match op {
         HintOp::Nop | HintOp::Yield => {}
         // Sleep / wake are handled at system level.
@@ -794,7 +816,7 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
 /// ITSTATE to 0. Otherwise shift ITSTATE[4:0] left by 1 (bit 0 becomes 0).
 #[inline(always)]
-fn it_advance(state: &mut CpuState) {
+fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
     if state.it_state & 0b111 == 0 {
         state.it_state = 0;
     } else {
@@ -805,29 +827,29 @@ fn it_advance(state: &mut CpuState) {
 
 /// True if ITSTATE indicates the current instruction is inside an IT block.
 #[inline(always)]
-fn in_it_block(state: &CpuState) -> bool {
+fn in_it_block<P: MainlineProfile>(state: &CpuState<P>) -> bool {
     state.it_state & 0x0F != 0
 }
 
 /// Execute one instruction. Fetches from bus at current PC, decodes, executes,
 /// and advances PC. Handles IT-block conditional execution and ITAdvance.
-pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn execute_one<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-) -> Result<(), CpuError> {
-    execute_one_with_coproc(state, bus, ctx, &mut CoprocPorts::default())
+) -> Result<(), CpuError<P>> {
+    execute_one_with_coproc(state, bus, ctx, &mut P::Ports::default())
 }
 
 /// [`execute_one`] with the coprocessor side-band context attached (the
 /// RCP, which is system-owned state — see `cpu::rcp`). `Rp2350System`
 /// uses this; bare CPU harnesses use [`execute_one`] (no RCP attached).
-pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
-) -> Result<(), CpuError> {
+    ports: &mut P::Ports<'_>,
+) -> Result<(), CpuError<P>> {
     execute_one_decoded_by(
         state,
         bus,
@@ -844,24 +866,30 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
 /// encoding). The fetch, and with it every fetch-permission check and
 /// fetch fault, is performed exactly as in the uncached executor; only
 /// the pure decode step is memoised, so the two are equivalent.
-pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     cache: &mut DecodeCache,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     execute_one_decoded_by(state, bus, ctx, ports, cache, &mut DirectFetch).map(|_| ())
 }
 
 /// Per-core facts and the fault slot for the fused executor. The fetch window
 /// stays separate so this small state does not extend its live range.
-pub(crate) struct FusedState {
+pub(crate) struct FusedState<P: MainlineProfile> {
     pub(crate) fp_ready: bool,
-    error: Option<CpuError>,
+    error: Option<CpuError<P>>,
 }
 
-impl FusedState {
+impl<P: MainlineProfile> Default for FusedState<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P: MainlineProfile> FusedState<P> {
     pub(crate) fn new() -> Self {
         Self {
             fp_ready: false,
@@ -870,13 +898,13 @@ impl FusedState {
     }
 
     #[inline(always)]
-    fn fault(&mut self, error: CpuError) -> FusedOutcome {
+    fn fault(&mut self, error: CpuError<P>) -> FusedOutcome {
         self.error = Some(error);
         FusedOutcome::FAULT
     }
 
     #[inline]
-    fn record_result(&mut self, result: Result<InsnFlags, CpuError>) -> FusedOutcome {
+    fn record_result(&mut self, result: Result<InsnFlags, CpuError<P>>) -> FusedOutcome {
         match result {
             Ok(flags) => FusedOutcome::success(flags),
             Err(error) => self.fault(error),
@@ -884,7 +912,7 @@ impl FusedState {
     }
 
     /// Called only after the fused loop has chosen its exit path.
-    pub(crate) fn finish(&mut self, outcome: FusedOutcome) -> Result<(), CpuError> {
+    pub(crate) fn finish(&mut self, outcome: FusedOutcome) -> Result<(), CpuError<P>> {
         if outcome.is_fault() {
             Err(self.error.take().expect("fault outcome without error"))
         } else {
@@ -937,30 +965,36 @@ impl FusedOutcome {
 /// callers such as the polling-lap proof pass false to use the shared
 /// out-of-line copy. It must not change behaviour.
 #[inline(always)]
-pub(crate) fn execute_one_cached_classified<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub(crate) fn execute_one_cached_classified<
+    const INLINE_HOT: bool,
+    Ctx,
+    B: BusAccessor<Ctx>,
+    P: MainlineProfile,
+>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     cache: &mut DecodeCache,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
-    fused: &mut FusedState,
+    fused: &mut FusedState<P>,
 ) -> FusedOutcome {
-    execute_one_fused::<INLINE_HOT, _, _>(state, bus, ctx, ports, cache, fast_fetch, fused)
+    execute_one_fused::<INLINE_HOT, _, _, P>(state, bus, ctx, ports, cache, fast_fetch, fused)
 }
 
 /// The integer and execution state that an instruction restores on a fault.
-/// Mirrors the `repr(C)` prefix of `Registers` that precedes the FP state
+/// Mirrors the `repr(C)` prefix of `Registers<P>` that precedes the FP state
 /// (`s`, `fpscr`); see the compile-time guards below.
-#[derive(Clone, Copy, PartialEq, Eq)]
+// Match the concrete snapshot's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
+#[derive(Copy, Eq)]
 #[repr(C)]
-struct IntRegisters {
+struct IntRegisters<P: MainlineProfile> {
     r: [u32; 13],
     sp_main: u32,
     sp_process: u32,
     lr: u32,
     pc: u32,
-    apsr: Apsr,
+    apsr: Apsr<P>,
     primask: bool,
     basepri: u8,
     faultmask: bool,
@@ -973,41 +1007,104 @@ struct IntRegisters {
     psplim: u32,
 }
 
+impl<P: MainlineProfile> Clone for IntRegisters<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: MainlineProfile> PartialEq for IntRegisters<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.r == other.r
+            && self.sp_main == other.sp_main
+            && self.sp_process == other.sp_process
+            && self.lr == other.lr
+            && self.pc == other.pc
+            && self.apsr == other.apsr
+            && self.primask == other.primask
+            && self.basepri == other.basepri
+            && self.faultmask == other.faultmask
+            && self.control == other.control
+            && self.mode == other.mode
+            && self.it_state == other.it_state
+            && self.exception_number == other.exception_number
+            && self.epsr_t == other.epsr_t
+            && self.msplim == other.msplim
+            && self.psplim == other.psplim
+    }
+}
+
 // The prefix cast in `IntRegisters::save` / `restore` relies on every
 // field sitting at the same offset in both types and on the prefix ending
 // where the FP state begins.
-macro_rules! assert_same_offsets {
-    ($($f:ident),* $(,)?) => {
-        $(const _: () = assert!(
-            std::mem::offset_of!(Registers, $f) == std::mem::offset_of!(IntRegisters, $f)
-        );)*
+impl<P: MainlineProfile> IntRegisters<P> {
+    const LAYOUT: () = {
+        assert!(std::mem::offset_of!(Registers<P>, r) == std::mem::offset_of!(IntRegisters<P>, r));
+        assert!(
+            std::mem::offset_of!(Registers<P>, sp_main)
+                == std::mem::offset_of!(IntRegisters<P>, sp_main)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, sp_process)
+                == std::mem::offset_of!(IntRegisters<P>, sp_process)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, lr) == std::mem::offset_of!(IntRegisters<P>, lr)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, pc) == std::mem::offset_of!(IntRegisters<P>, pc)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, apsr) == std::mem::offset_of!(IntRegisters<P>, apsr)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, primask)
+                == std::mem::offset_of!(IntRegisters<P>, primask)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, basepri)
+                == std::mem::offset_of!(IntRegisters<P>, basepri)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, faultmask)
+                == std::mem::offset_of!(IntRegisters<P>, faultmask)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, control)
+                == std::mem::offset_of!(IntRegisters<P>, control)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, mode) == std::mem::offset_of!(IntRegisters<P>, mode)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, it_state)
+                == std::mem::offset_of!(IntRegisters<P>, it_state)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, exception_number)
+                == std::mem::offset_of!(IntRegisters<P>, exception_number)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, epsr_t)
+                == std::mem::offset_of!(IntRegisters<P>, epsr_t)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, msplim)
+                == std::mem::offset_of!(IntRegisters<P>, msplim)
+        );
+        assert!(
+            std::mem::offset_of!(Registers<P>, psplim)
+                == std::mem::offset_of!(IntRegisters<P>, psplim)
+        );
+        assert!(std::mem::offset_of!(Registers<P>, s) == std::mem::size_of::<IntRegisters<P>>());
     };
 }
-assert_same_offsets!(
-    r,
-    sp_main,
-    sp_process,
-    lr,
-    pc,
-    apsr,
-    primask,
-    basepri,
-    faultmask,
-    control,
-    mode,
-    it_state,
-    exception_number,
-    epsr_t,
-    msplim,
-    psplim,
-);
-const _: () = assert!(std::mem::offset_of!(Registers, s) == std::mem::size_of::<IntRegisters>());
 
-/// Compile-time guard: a field added to `Registers` fails to compile here
+/// Compile-time guard: a field added to `Registers<P>` fails to compile here
 /// until it is classified (snapshot prefix or FP state), and a prefix
-/// field whose type differs from its `IntRegisters` twin fails too.
+/// field whose type differs from its `IntRegisters<P>` twin fails too.
 #[allow(dead_code)]
-fn registers_fields_are_classified(reg: Registers) {
+fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
     let Registers {
         r,
         sp_main,
@@ -1049,20 +1146,22 @@ fn registers_fields_are_classified(reg: Registers) {
     };
 }
 
-impl IntRegisters {
+impl<P: MainlineProfile> IntRegisters<P> {
     #[inline(always)]
-    fn save(reg: &Registers) -> Self {
+    #[allow(clippy::let_unit_value)]
+    fn save(reg: &Registers<P>) -> Self {
+        let _ = Self::LAYOUT;
         // SAFETY: Both types use repr(C) with identical prefix fields in
         // identical order. The assertion above proves the prefix ends at s.
-        // All fields are Copy, and the source is a live Registers value.
-        unsafe { (reg as *const Registers).cast::<Self>().read() }
+        // All fields are Copy, and the source is a live Registers<P> value.
+        unsafe { (reg as *const Registers<P>).cast::<Self>().read() }
     }
 
     #[inline(always)]
-    fn restore(self, reg: &mut Registers) {
+    fn restore(self, reg: &mut Registers<P>) {
         // SAFETY: The same asserted repr(C) prefix is valid for both types.
         // Writing it restores only the integer fields and their padding.
-        unsafe { (reg as *mut Registers).cast::<Self>().write(self) }
+        unsafe { (reg as *mut Registers<P>).cast::<Self>().write(self) }
     }
 }
 
@@ -1070,15 +1169,15 @@ impl IntRegisters {
 /// retirement out of the successful instruction's code footprint.
 #[cold]
 #[inline(never)]
-fn finish_failed_instruction(
-    state: &mut CpuState,
+fn finish_failed_instruction<P: MainlineProfile>(
+    state: &mut CpuState<P>,
     width: u8,
     was_in_it: bool,
-    saved_reg: IntRegisters,
+    saved_reg: IntRegisters<P>,
     saved_fp: Option<([u32; 32], u32)>,
     saved_monitor: Option<ExclusiveTag>,
-    error: CpuError,
-) -> CpuError {
+    error: CpuError<P>,
+) -> CpuError<P> {
     if let CpuError::SvcCall { imm8 } = error {
         // SVC retires before the SVCall exception is taken: the stacked
         // return address is the next instruction and an SVC inside an IT
@@ -1101,15 +1200,15 @@ fn finish_failed_instruction(
 /// A fetch outside side-effect-free memory may itself read a peripheral. Keep
 /// this case out of the fused hot path, and include its effects at retirement.
 #[inline(never)]
-fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
-    state: &mut CpuState,
+fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     decoder: &mut D,
     slot: D::Slot,
     first: Option<u16>,
-    fused: &mut FusedState,
+    fused: &mut FusedState<P>,
 ) -> FusedOutcome {
     let hw1 = match first {
         Some(hw) => hw,
@@ -1151,14 +1250,14 @@ fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
 
 /// Reference executor: fetch live halfwords and preserve its Result path.
 #[inline(always)]
-fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
-    state: &mut CpuState,
+fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     decoder: &mut D,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
-) -> Result<InsnFlags, CpuError> {
+) -> Result<InsnFlags, CpuError<P>> {
     // EPSR.T = 0 (exception entry to an even vector, or an exception return
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
@@ -1198,14 +1297,14 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
 /// Fused fetch/decode path. Errors stay in the caller-owned slot; only the
 /// small outcome joins the hot and cold execution paths.
 #[inline(always)]
-fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     decoder: &mut DecodeCache,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
-    fused: &mut FusedState,
+    fused: &mut FusedState<P>,
 ) -> FusedOutcome {
     debug_assert!(state.epsr_t);
     let decoded = if let Some(word) = fast_fetch.word(bus, ctx, state.pc) {
@@ -1281,14 +1380,14 @@ fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(always)]
-fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     insn: &DecodedInsn,
     fp_ready: bool,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     if fp_ready {
         #[cfg(debug_assertions)]
         {
@@ -1307,13 +1406,13 @@ fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(never)]
-fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     resolved: &Entry,
-    fused: &mut FusedState,
+    fused: &mut FusedState<P>,
 ) -> FusedOutcome {
     let was_in_it = in_it_block(state);
     let fast_vfp = resolved.flags.has(InsnFlags::FAST_VFP)
@@ -1344,13 +1443,13 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(never)]
-fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     resolved: &Entry,
-    fused: &mut FusedState,
+    fused: &mut FusedState<P>,
 ) -> FusedOutcome {
     let is_it = resolved.flags.has(InsnFlags::IT);
     if !is_it && !eval_condition((state.it_state >> 4) & 0xf, &state.apsr) {
@@ -1400,13 +1499,13 @@ fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(always)]
-fn execute_resolved<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     resolved: &Entry,
-) -> Result<InsnFlags, CpuError> {
+) -> Result<InsnFlags, CpuError<P>> {
     let insn = &resolved.insn;
     let flags = resolved.flags;
     // IT block: determine whether this instruction should be executed.
@@ -1430,14 +1529,12 @@ fn execute_resolved<Ctx, B: BusAccessor<Ctx>>(
 
     if should_execute {
         // A defined encoding the emulator does not model: stop instead of
-        // delivering UNDEFINSTR (`crate::cpu::unmodelled`).
+        // delivering UNDEFINSTR (`super::unmodelled`).
         if let DecodedInsn::Undefined { .. } = insn {
             let (hw1, hw2) = resolved.halfwords();
             // Undefined encodings report a narrow decoded width even when
             // their fetched encoding was Thumb-32.
-            if decode::is_32bit_prefix(hw1)
-                && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
-            {
+            if decode::is_32bit_prefix(hw1) && super::unmodelled::is_unmodelled_defined(hw1, hw2) {
                 return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
             }
         }
@@ -1610,25 +1707,25 @@ fn execute_resolved<Ctx, B: BusAccessor<Ctx>>(
 /// Returns `true` if PC should advance by instruction width (fallthrough),
 /// `false` if the instruction set PC directly (branch).
 #[inline(never)]
-fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     execute_hot_body(state, bus, ctx, ports, insn)
 }
 
 // Only the common instruction bodies are inlined into the fused loop.
 #[inline(always)]
-fn execute_hot_body<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     match *insn {
         DecodedInsn::It { firstcond, mask } => {
             // Set ITSTATE: top nibble = firstcond, low nibble = mask.
@@ -2215,13 +2312,13 @@ fn execute_hot_body<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(never)]
-fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    ports: &mut CoprocPorts<'_>,
+    ports: &mut P::Ports<'_>,
     insn: &DecodedInsn,
-) -> Result<bool, CpuError> {
+) -> Result<bool, CpuError<P>> {
     match *insn {
         // --- Sign/zero extend ---
         DecodedInsn::Sxth { rd, rm } => {
@@ -2421,7 +2518,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Bkpt { imm8 } => {
-            // BKPT halts for the debugger. Reported via CpuError for now;
+            // BKPT halts for the debugger. Reported via CpuError<P> for now;
             // the test harness can treat this as an expected stop condition.
             Err(CpuError::Breakpoint { imm8 })
         }
@@ -2886,7 +2983,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
         | DecodedInsn::Mrrc { .. }
-        | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, ports, insn),
+        | DecodedInsn::Cdp { .. } => P::coproc_execute(state, bus, ctx, ports, insn),
 
         // FPv5-SP-D16 completeness instructions (CPACR already checked
         // above via is_vfp_insn).
@@ -2927,8 +3024,8 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
 /// pre/post-index writeback.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     op: LoadStoreOp,
@@ -2937,7 +3034,7 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
     imm: i32,
     index: bool,
     wback: bool,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     let base = state.read_reg(rn);
     let offset_addr = base.wrapping_add(imm as u32);
     let access_addr = if index { offset_addr } else { base };
@@ -3071,14 +3168,14 @@ fn write32_unaligned<Ctx, B: BusAccessor<Ctx>>(
 
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.
 #[inline(always)]
-fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     op: LoadStoreOp,
     rt: u8,
     addr: u32,
-) -> Result<(), CpuError> {
+) -> Result<(), CpuError<P>> {
     match op {
         LoadStoreOp::Ldr => {
             let value = read32_any(bus, ctx, addr)?;
@@ -3118,8 +3215,8 @@ fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
 /// Logical ops (AND/BIC/ORR/ORN/EOR/MOV/MVN/TST/TEQ) use the carry_out from
 /// ThumbExpandImm when S=1. Arithmetic ops (ADD/ADC/SBC/SUB/RSB/CMP/CMN)
 /// compute their own carry and overflow via AddWithCarry.
-fn execute_data_proc_imm(
-    state: &mut CpuState,
+fn execute_data_proc_imm<P: MainlineProfile>(
+    state: &mut CpuState<P>,
     op: DataProcOp,
     rd: u8,
     rn: u8,
@@ -3254,7 +3351,7 @@ mod tests {
         state: &mut CpuState,
         bus: &mut B,
         ctx: &Ctx,
-        ports: &mut CoprocPorts<'_>,
+        ports: &mut crate::cpu::coproc::CoprocPorts<'_>,
         cache: &mut DecodeCache,
         fast_fetch: &mut impl FetchPolicy<Ctx, B>,
         fp_ready: &mut bool,
@@ -3264,13 +3361,15 @@ mod tests {
         }
         let mut fused = FusedState::new();
         fused.fp_ready = *fp_ready;
-        let outcome = super::execute_one_cached_classified::<INLINE_HOT, _, _>(
+        let outcome = super::execute_one_cached_classified::<INLINE_HOT, _, _, _>(
             state, bus, ctx, ports, cache, fast_fetch, &mut fused,
         );
         *fp_ready = fused.fp_ready;
         fused.finish(outcome).map(|()| outcome.flags())
     }
     use super::*;
+    use crate::cpu::execute::CpuError;
+    use crate::cpu::{CpuState, Registers};
     use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
@@ -3460,14 +3559,14 @@ mod tests {
                     &mut state,
                     &mut reference_bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut DecodeCache::new(),
                 );
                 let actual = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut DecodeCache::new(),
                     &mut DirectFetch,
                     &mut true,
@@ -3534,14 +3633,14 @@ mod tests {
                         &mut reference,
                         &mut reference_bus,
                         &(),
-                        &mut CoprocPorts::default(),
+                        &mut crate::cpu::coproc::CoprocPorts::default(),
                         &mut DecodeCache::new(),
                     );
                     let actual = execute_one_cached_classified_result::<true, _, _>(
                         &mut fused,
                         &mut fused_bus,
                         &(),
-                        &mut CoprocPorts::default(),
+                        &mut crate::cpu::coproc::CoprocPorts::default(),
                         &mut DecodeCache::new(),
                         &mut DirectFetch,
                         &mut false,
@@ -3619,14 +3718,14 @@ mod tests {
                 &mut reference,
                 &mut reference_bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut DecodeCache::new(),
             );
             let actual = execute_one_cached_classified_result::<true, _, _>(
                 &mut fused,
                 &mut fused_bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut DecodeCache::new(),
                 &mut DirectFetch,
                 &mut false,
@@ -4065,14 +4164,14 @@ mod tests {
                     &mut state,
                     &mut bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut reference_cache,
                 );
                 let result = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut fused_cache,
                     &mut fetch,
                     &mut fused_ready,
@@ -4081,7 +4180,7 @@ mod tests {
                     &mut unfused,
                     &mut unfused_bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut unfused_cache,
                     &mut fetch,
                     &mut unfused_ready,
@@ -4166,7 +4265,7 @@ mod tests {
                 &mut state,
                 &mut bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut DecodeCache::new(),
                 &mut fetch,
                 &mut fp_ready,
@@ -4239,7 +4338,7 @@ mod tests {
                     &mut state,
                     &mut bus,
                     &(),
-                    &mut CoprocPorts::default(),
+                    &mut crate::cpu::coproc::CoprocPorts::default(),
                     &mut cache,
                     &mut TestFetch,
                     &mut false,
@@ -4388,7 +4487,7 @@ mod tests {
                 &mut state,
                 &mut bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut cache,
                 &mut DirectFetch,
                 &mut class_flags.fp_ready_commit(),
@@ -4453,14 +4552,14 @@ mod tests {
                 &mut reference,
                 bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut DecodeCache::new(),
             );
             let result = execute_one_cached_classified_result::<true, _, _>(
                 state,
                 bus,
                 &(),
-                &mut CoprocPorts::default(),
+                &mut crate::cpu::coproc::CoprocPorts::default(),
                 &mut DecodeCache::new(),
                 &mut DirectFetch,
                 &mut false,
@@ -4497,7 +4596,7 @@ mod tests {
             &mut state,
             &mut allowed,
             &(),
-            &mut CoprocPorts::default(),
+            &mut crate::cpu::coproc::CoprocPorts::default(),
             &mut DecodeCache::new(),
             &mut DirectFetch,
             &mut false,
