@@ -59,7 +59,8 @@ function UartTerminalImpl({
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(output.length > 0);
-  const [unread, setUnread] = useState(0);
+  const [unreadLines, setUnreadLines] = useState(0);
+  const [hasUnread, setHasUnread] = useState(false);
   const userCollapsed = useRef(false);
   const atBottom = useRef(true);
   const previousOutput = useRef(output);
@@ -79,7 +80,8 @@ function UartTerminalImpl({
         atBottom.current = true;
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setExpanded(false);
-        setUnread(0);
+        setUnreadLines(0);
+        setHasUnread(false);
       }
       return;
     }
@@ -91,7 +93,8 @@ function UartTerminalImpl({
     if (!previous && !userCollapsed.current) setExpanded(true);
     if ((userCollapsed.current && !expanded) || (expanded && !atBottom.current)) {
       const added = output.startsWith(previous) ? output.slice(previous.length) : output;
-      setUnread((count) => count + Math.max(1, (added.match(/\n/g) ?? []).length));
+      setUnreadLines((count) => count + (added.match(/\n/g) ?? []).length);
+      setHasUnread(true);
     }
     const el = textareaRef.current;
     if (el && expanded && atBottom.current) {
@@ -117,12 +120,15 @@ function UartTerminalImpl({
           userCollapsed.current = expanded;
           setExpanded(!expanded);
           atBottom.current = true;
-          if (!expanded) setUnread(0);
+          if (!expanded) {
+            setUnreadLines(0);
+            setHasUnread(false);
+          }
         }}
       >
         <span className="uart-label">{portName}</span>
         {!output && <span className="uart-empty">No output yet</span>}
-        {unread > 0 && <span className="uart-unread">New output: {unread} {unread === 1 ? "line" : "lines"}</span>}
+        {hasUnread && <span className="uart-unread">New output{unreadLines > 0 ? `: ${unreadLines} ${unreadLines === 1 ? "line" : "lines"}` : ""}</span>}
       </button>
       <div id={paneId} hidden={!expanded}>
       {expanded && <textarea
@@ -133,7 +139,10 @@ function UartTerminalImpl({
         onScroll={(event) => {
           const el = event.currentTarget;
           atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
-          if (atBottom.current) setUnread(0);
+          if (atBottom.current) {
+            setUnreadLines(0);
+            setHasUnread(false);
+          }
         }}
         style={{
           width: "100%",

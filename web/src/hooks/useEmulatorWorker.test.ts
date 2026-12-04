@@ -205,6 +205,37 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loadError).toBe("Could not read unreadable.elf: disk error.");
   });
 
+  it("restores paused firmware after a sample fetch fails before loading", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "current.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    simulateEvent({ type: "step_done", tick: 42, ledOn: false, halted: false, haltReason: undefined });
+    const commandCount = mockWorker.postMessage.mock.calls.length;
+
+    act(() => result.current.beginSampleLoad("blink.elf"));
+    act(() => result.current.failSampleLoad("blink.elf", "Blink", "network error"));
+
+    expect(mockWorker.postMessage).toHaveBeenCalledTimes(commandCount);
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.fileName).toBe("current.elf");
+    expect(result.current.uiState).toBe("paused");
+    expect(result.current.sampleError).toBe("Could not load sample Blink: network error. current.elf is still loaded.");
+    expect(result.current.loadError).toBeNull();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(result.current.sampleError).not.toBeNull();
+  });
+
+  it("shows load-failed when a sample fetch fails without firmware", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.beginSampleLoad("blink.elf"));
+    act(() => result.current.failSampleLoad("blink.elf", "Blink", "checksum mismatch"));
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.fileName).toBe("blink.elf");
+    expect(result.current.uiState).toBe("load-failed");
+    expect(result.current.loadError).toBe("checksum mismatch.");
+    expect(result.current.sampleError).toBeNull();
+  });
+
   it("sends run command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

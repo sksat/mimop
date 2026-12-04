@@ -44,7 +44,8 @@ describe("useSampleLoader", () => {
     await act(async () => result.current.loadSelectedSample(sample));
     expect(callbacks.failSampleLoad).toHaveBeenCalledWith(
       "blink.elf",
-      expect.stringContaining("network error"),
+      "Blink",
+      "network error",
     );
     await act(async () => result.current.retry());
     expect(callbacks.loadElf).toHaveBeenCalledWith(

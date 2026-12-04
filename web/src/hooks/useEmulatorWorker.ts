@@ -16,7 +16,9 @@ export function useEmulatorWorker(board: Board) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadErrorKind, setLoadErrorKind] = useState<"read" | "load" | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const samplePreviousRef = useRef<{ loaded: boolean; fileName: string | null } | null>(null);
   const lastLoadRef = useRef<{ data: Uint8Array; name: string } | null>(null);
   const loadingRef = useRef(false);
   const [running, setRunning] = useState(false);
@@ -284,6 +286,8 @@ export function useEmulatorWorker(board: Board) {
   }, [board, setWarning, appendUartOutput]);
 
   const loadElf = useCallback((data: Uint8Array, name = "firmware") => {
+    samplePreviousRef.current = null;
+    setSampleError(null);
     loadingRef.current = true;
     lastLoadRef.current = { data, name };
     setFileName(name);
@@ -349,21 +353,35 @@ export function useEmulatorWorker(board: Board) {
   const dismissError = useCallback(() => setError(null), []);
 
   const beginSampleLoad = useCallback((name: string) => {
+    samplePreviousRef.current = { loaded, fileName };
+    setSampleError(null);
     setFileName(name);
     setLoading(true);
     setLoadError(null);
     setLoadErrorKind(null);
     setLoaded(false);
-  }, []);
+  }, [loaded, fileName]);
 
-  const failSampleLoad = useCallback((name: string, message: string) => {
+  const failSampleLoad = useCallback((name: string, title: string, message: string) => {
+    const previous = samplePreviousRef.current;
+    samplePreviousRef.current = null;
+    const reason = message.replace(/\.+$/, "");
+    if (previous?.loaded) {
+      setFileName(previous.fileName);
+      setLoaded(true);
+      setLoading(false);
+      setSampleError(`Could not load sample ${title}: ${reason}. ${previous.fileName} is still loaded.`);
+      return;
+    }
     lastLoadRef.current = null;
     setFileName(name);
     setLoaded(false);
     setLoading(false);
     setLoadErrorKind("load");
-    setLoadError(`${message.replace(/\.+$/, "")}.`);
+    setLoadError(`${reason}.`);
   }, []);
+
+  const dismissSampleError = useCallback(() => setSampleError(null), []);
 
   const failFileRead = useCallback((name: string, message: string) => {
     lastLoadRef.current = null;
@@ -437,6 +455,8 @@ export function useEmulatorWorker(board: Board) {
     fileName,
     loadError,
     loadErrorKind,
+    sampleError,
+    dismissSampleError,
     retryLoad,
     reset,
     failFileRead,

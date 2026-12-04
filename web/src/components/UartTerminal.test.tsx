@@ -26,6 +26,24 @@ describe("output disclosure", () => {
     expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("first\nsecond\nthird\n");
   });
 
+  it("counts one line split across three worker updates", () => {
+    const { rerender } = render(<UartTerminal output={"start\n"} />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    rerender(<UartTerminal output={"start\nab"} />);
+    expect(screen.getByRole("button", { name: /UART0/ })).toHaveTextContent("New output");
+    rerender(<UartTerminal output={"start\nabcd"} />);
+    rerender(<UartTerminal output={"start\nabcdef\n"} />);
+    expect(screen.getByRole("button", { name: /UART0/ })).toHaveTextContent("New output: 1 line");
+  });
+
+  it("marks a partial line as new output without a line count", () => {
+    const { rerender } = render(<UartTerminal output={"start\n"} />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    rerender(<UartTerminal output={"start\npartial"} />);
+    expect(screen.getByRole("button", { name: /UART0/ })).toHaveTextContent("New output");
+    expect(screen.getByRole("button", { name: /UART0/ })).not.toHaveTextContent(/New output:/);
+  });
+
   it("preserves a scrolled-up position and marks new output unread", () => {
     const { rerender } = render(<UartTerminal output={"first\n"} />);
     const box = screen.getByRole("textbox", { name: "UART0 Output (output)" });

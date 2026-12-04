@@ -166,7 +166,7 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
         />
         </div>
         {(!emu.loaded || emu.halted || emu.running || emu.uiState === "loading") && (
-          <p className="toolbar-hint">
+          <p id={!emu.loaded || emu.halted ? "run-step-hint" : undefined} className="toolbar-hint">
             {emu.running ? "Pause the emulator to load other firmware" : emu.uiState === "loading" ? "Wait for firmware to finish loading" : emu.halted ? `Halted${emu.haltReason ? `: ${emu.haltReason}` : ""}. Reset or load another firmware to continue.` : "Load firmware to enable Run and Step"}
           </p>
         )}
@@ -177,6 +177,13 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
           <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
         </div>
         <div className="workbench-controls">
+          {emu.sampleError && (
+            <div className="notice notice-error" role="alert">
+              <span>{emu.sampleError}</span>
+              <button type="button" onClick={sampleLoader.retry}>Try again</button>
+              <button type="button" aria-label="Dismiss sample error" onClick={emu.dismissSampleError}>Dismiss</button>
+            </div>
+          )}
           {(emu.uiState === "no-firmware" || emu.uiState === "load-failed") && (
             <section className="firmware-empty" aria-label="Load firmware to start">
               <h2>Load firmware to start</h2>

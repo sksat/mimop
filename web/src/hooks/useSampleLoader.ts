@@ -5,7 +5,7 @@ import type { Sample } from "../samples";
 
 interface LoaderCallbacks {
   beginSampleLoad: (name: string) => void;
-  failSampleLoad: (name: string, message: string) => void;
+  failSampleLoad: (name: string, title: string, message: string) => void;
   loadElf: (bytes: Uint8Array, name: string) => void;
   retryLoad: () => void;
 }
@@ -33,7 +33,7 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
       loadElf(bytes, sample.file);
     } catch (error) {
       failedSample.current = sample;
-      failSampleLoad(sample.file, String(error));
+      failSampleLoad(sample.file, sample.title, error instanceof Error ? error.message : String(error));
     }
   }, [beginSampleLoad, failSampleLoad, loadElf]);
 

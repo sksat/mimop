@@ -11,10 +11,12 @@ import type { Board } from "./wasm";
  * resets it so a test's overrides never leak into the next one.
  */
 const hookState = {
+  loaded: false,
   uartOutputs: ["", ""] as readonly string[],
   rttOutput: "",
   error: null as string | null,
   warning: null as string | null,
+  sampleError: null as string | null,
   pushUartRx: vi.fn(),
 };
 
@@ -24,9 +26,9 @@ const hookState = {
 vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     wasmReady: true,
-    loaded: false,
-    uiState: "no-firmware",
-    fileName: null,
+    loaded: hookState.loaded,
+    uiState: hookState.loaded ? "ready" : "no-firmware",
+    fileName: hookState.loaded ? "current.elf" : null,
     loadError: null,
     loadErrorKind: null,
     running: false,
@@ -43,6 +45,8 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     ledRgb: undefined,
     gpio: undefined,
     warning: hookState.warning,
+    sampleError: hookState.sampleError,
+    dismissSampleError: vi.fn(),
     error: hookState.error,
     dismissError: vi.fn(),
     debugSnapshotRaw: undefined,
@@ -72,10 +76,12 @@ function boardArt(container: HTMLElement): string | null {
 }
 
 beforeEach(() => {
+  hookState.loaded = false;
   hookState.uartOutputs = ["", ""];
   hookState.rttOutput = "";
   hookState.error = null;
   hookState.warning = null;
+  hookState.sampleError = null;
   hookState.pushUartRx = vi.fn();
 });
 
@@ -237,6 +243,14 @@ describe("workbench setup", () => {
     expect(toolbar.querySelector(".emulator-state")).toHaveTextContent("No firmware");
     expect(toolbar.querySelector(".tick-display")).toHaveTextContent("0 ticks");
   });
+
+  it("describes the disabled Run button with the toolbar hint", () => {
+    render(<App />);
+    const run = screen.getByRole("button", { name: "Run" });
+    expect(run).toBeDisabled();
+    expect(run).toHaveAccessibleDescription("Load firmware to enable Run and Step");
+    expect(document.querySelectorAll("#run-step-hint")).toHaveLength(1);
+  });
 });
 
 describe("WF-D: stacked UART panes", () => {
@@ -386,6 +400,14 @@ describe("WF-D: stacked UART panes", () => {
 });
 
 describe("workbench notices", () => {
+  it("keeps a failed sample notice with a retry action alongside loaded firmware", () => {
+    hookState.loaded = true;
+    hookState.sampleError = "Could not load sample Blink: network error. current.elf is still loaded.";
+    render(<App />);
+    expect(screen.getByRole("alert")).toHaveTextContent(hookState.sampleError);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
   it("uses alert for persistent worker errors and status for transient info", () => {
     hookState.error = "Worker stopped";
     hookState.warning = "File rejected";
