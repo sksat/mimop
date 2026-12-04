@@ -38,11 +38,13 @@ use crate::hstx::{
     DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
 };
 use crate::image_def;
+use crate::leniency::Leniency;
 use crate::mpu::{Mpu, MpuCheckedBus};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
 use crate::sio::{SIO_IRQ_FIFO, Sio, SioWriteEffect};
+use crate::sysctrl::{self, SysCtrl};
 use crate::sysexc::Lockup;
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
@@ -540,6 +542,7 @@ pub enum CpuCore {
 /// [`Rp2350System`]: they are selected by core id or borrowed by other
 /// views (MPU decorator, coprocessor ports).
 pub struct Peripherals {
+    pub sysctrl: SysCtrl,
     pub sio: Sio,
     pub io_bank0: IoBank0,
     pub uart0: Uart,
@@ -563,6 +566,13 @@ pub struct Peripherals {
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
     /// (clk_hstx == clk_sys) — see `crate::hstx`.
     pub hstx: Hstx,
+}
+
+impl Peripherals {
+    fn refresh_uart_clock_if_due(&mut self, now: u64) {
+        self.sysctrl
+            .refresh_uart_clock_if_due(&mut self.uart0, &mut self.uart1, now);
+    }
 }
 
 /// RP2350 SoC system.
@@ -1267,6 +1277,7 @@ impl Rp2350System {
             core1,
             bus,
             periph: Peripherals {
+                sysctrl: SysCtrl::default(),
                 sio: Sio::new(),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
@@ -1340,6 +1351,7 @@ impl Rp2350System {
     /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
+        self.periph.refresh_uart_clock_if_due(now);
         let uart = match index {
             0 => &mut self.periph.uart0,
             1 => &mut self.periph.uart1,
@@ -1422,6 +1434,10 @@ impl Rp2350System {
         let image_target = image_def::boot_target(self.bus.xip().as_slice());
         let mut msplim = None;
         if let Some(target) = image_target {
+            self.periph
+                .sysctrl
+                .leniency
+                .record(Leniency::RomLookupIgnoresSecurity);
             result.entry_point = target.pc;
             result.initial_sp = target.sp;
             result.vtor = target.vtor;
@@ -1439,6 +1455,38 @@ impl Rp2350System {
             CpuCore::RiscV => {}
         }
         Ok(result)
+    }
+
+    pub fn leniencies(&self) -> Vec<Leniency> {
+        let mut bits = self.periph.sysctrl.leniency;
+        if self
+            .periph
+            .sysctrl
+            .clk_peri_hz(self.current_tick.0)
+            .is_none()
+            && (self.periph.uart0.is_enabled() || self.periph.uart1.is_enabled())
+        {
+            bits.record(Leniency::UartFallbackClock);
+        }
+        if self.current_tick.0 != 0
+            && (!self.periph.sysctrl.ticks.running(2) || !self.periph.sysctrl.ticks.running(3))
+        {
+            bits.record(Leniency::TimerWithoutTick);
+        }
+        if self
+            .periph
+            .sysctrl
+            .pll_sys
+            .locked(self.periph.sysctrl.xosc.stable(self.current_tick.0))
+            || self
+                .periph
+                .sysctrl
+                .pll_usb
+                .locked(self.periph.sysctrl.xosc.stable(self.current_tick.0))
+        {
+            bits.record(Leniency::PllInstantLock);
+        }
+        bits.list()
     }
 
     /// Launch core1 with the given entry/SP/VTOR (multicore boot protocol
@@ -4126,6 +4174,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         self.mark_escape(address, false);
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } => {
+                self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4181,6 +4230,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
                 offset,
                 write_kind,
             } => {
+                self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4385,10 +4435,13 @@ impl<'a> SystemBus<'a> {
     /// Side-effect-free twin of the MMIO routing: `true` when
     /// `route_read32` / `route_write32` (and the sub-word native / RMW
     /// paths built on them) would accept the word at `word_addr`. Every
-    /// decoded region answers except an `Other` address outside IO_BANK0.
+    /// decoded region answers except an `Other` address outside IO_BANK0
+    /// and the system-control blocks; probe and access must agree.
     fn mmio_routable(&self, word_addr: u32) -> bool {
         match decode_mmio(word_addr) {
-            MmioRegion::Other { addr, .. } => self.periph.io_bank0.contains(addr),
+            MmioRegion::Other { addr, .. } => {
+                self.periph.io_bank0.contains(addr) || sysctrl::contains(addr)
+            }
             _ => true,
         }
     }
@@ -4444,6 +4497,7 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Eppb { offset } => Some(self.scs.eppb_read(offset & !3)),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
+                self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4480,7 +4534,7 @@ impl<'a> SystemBus<'a> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                None
+                sysctrl::read(self.periph, addr, self.tick.0)
             }
         }
     }
@@ -4522,6 +4576,7 @@ impl<'a> SystemBus<'a> {
                 offset,
                 write_kind,
             } => {
+                self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
                     &mut self.periph.uart0
                 } else {
@@ -4602,7 +4657,7 @@ impl<'a> SystemBus<'a> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                false
+                sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
             }
         }
     }
@@ -7503,7 +7558,8 @@ mod tests {
             0x2008_1FFE,
             0x2008_2000,
             0x3000_0000,
-            0x4001_0000, // unmodelled APB peripheral
+            0x4001_0000, // CLOCKS
+            0x400a_0000, // unmodelled APB peripheral
             IO_BANK0_BASE,
             UART0_BASE + 0x18, // UARTFR (no read side effect)
             TIMER0_BASE + 0x0C,

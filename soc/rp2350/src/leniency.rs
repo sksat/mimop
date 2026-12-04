@@ -1,0 +1,70 @@
+//! Explicitly reported RP2350 model deviations.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Leniency {
+    RomLookupIgnoresSecurity,
+    UartFallbackClock,
+    ResetsAccessUngated,
+    PllInstantLock,
+    TimerWithoutTick,
+    FixedSysClock,
+    XoscDormantIgnored,
+}
+
+impl Leniency {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::RomLookupIgnoresSecurity => {
+                "ROM NONSEC lookups use Arm-S entries without TrustZone"
+            }
+            Self::UartFallbackClock => "UART uses 48 MHz fallback while clk_peri is unavailable",
+            Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
+            Self::PllInstantLock => "PLL locks immediately after valid programming and power-up",
+            Self::TimerWithoutTick => {
+                "TIMER and SysTick advance without configured TICKS generators"
+            }
+            Self::FixedSysClock => "CPU and timers use fixed 150 MHz clk_sys",
+            Self::XoscDormantIgnored => "XOSC dormant entry is ignored",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeniencyBits(u32);
+
+impl LeniencyBits {
+    pub fn record(&mut self, item: Leniency) {
+        self.0 |= 1 << item as u8;
+    }
+    pub fn has(self, item: Leniency) -> bool {
+        self.0 & (1 << item as u8) != 0
+    }
+    pub fn list(self) -> Vec<Leniency> {
+        [
+            Leniency::RomLookupIgnoresSecurity,
+            Leniency::UartFallbackClock,
+            Leniency::ResetsAccessUngated,
+            Leniency::PllInstantLock,
+            Leniency::TimerWithoutTick,
+            Leniency::FixedSysClock,
+            Leniency::XoscDormantIgnored,
+        ]
+        .into_iter()
+        .filter(|item| self.has(*item))
+        .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn records_once_and_lists_stably() {
+        let mut bits = LeniencyBits::default();
+        bits.record(Leniency::PllInstantLock);
+        bits.record(Leniency::PllInstantLock);
+        assert_eq!(bits.list(), vec![Leniency::PllInstantLock]);
+        assert!(bits.has(Leniency::PllInstantLock));
+    }
+}

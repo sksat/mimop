@@ -382,6 +382,8 @@ impl SysTickSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    /// Complete APB system-control state, including oscillator timing and leniency bits.
+    pub sysctrl: crate::sysctrl::SysCtrl,
     pub core0: CoreSnapshot,
     pub core1: CoreSnapshot,
     pub gpio: GpioState,
@@ -555,6 +557,7 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick(),
+            sysctrl: sys.periph.sysctrl.clone(),
             core0: CoreSnapshot::capture(&sys.core0),
             core1: CoreSnapshot::capture(&sys.core1),
             gpio: sys.resolved_gpio.clone(),
