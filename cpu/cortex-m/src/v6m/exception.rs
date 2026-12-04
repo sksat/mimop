@@ -63,7 +63,7 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
 ) -> Result<(), ExceptionError> {
     let old_sp = state.sp();
     let align = old_sp & 4 != 0;
-    let frame_sp = old_sp.wrapping_sub(32 + u32::from(align) * 4);
+    let frame_sp = exception_frame_sp(old_sp);
     let exc_return = if state.mode == ExecMode::Handler {
         EXC_RETURN_HANDLER_MSP
     } else if state.control & 2 != 0 {
@@ -113,6 +113,11 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
         return Err(ExceptionError::Lockup);
     }
     Ok(())
+}
+
+/// Address of the eight-word basic frame, including the alignment word.
+pub fn exception_frame_sp(sp: u32) -> u32 {
+    sp.wrapping_sub(32 + (sp & 4))
 }
 
 /// A bad EXC_RETURN or frame is routed to HardFault by the embedding SoC.

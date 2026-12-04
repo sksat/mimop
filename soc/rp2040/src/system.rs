@@ -4020,7 +4020,7 @@ impl Rp2040System {
         // cleanly. Only relevant when we actually intend to stack: if
         // `pending_irq` is None we have nothing to stack and skip the check.
         if pending_irq.is_some() {
-            let frame_new_sp = cpu.sp().wrapping_sub(32);
+            let frame_new_sp = crate::cpu::exception::exception_frame_sp(cpu.sp());
             if !self.bus.exception_stack_available(frame_new_sp, &master_id) {
                 // Roll back the WFE un-rewind so PC stays at the WFE
                 // instruction; the deferred IRQ will re-trigger the wake
@@ -6409,6 +6409,22 @@ mod tests {
         sys.core0.scs.write(0xE000_E010, 3, 0);
         sys.refresh_system_deadline();
         assert_eq!(sys.next_system_deadline, 375);
+        for _ in 0..375 {
+            sys.step_one();
+            assert!(
+                !sys.core0
+                    .scs
+                    .scb
+                    .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+            );
+        }
+        sys.step_one();
+        assert!(
+            sys.core0
+                .scs
+                .scb
+                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+        );
     }
 
     fn hardfault_system(code: &[u16], handler: &[u16]) -> Rp2040System {
@@ -6424,6 +6440,63 @@ mod tests {
         sys.core0.cpu.sp_main = 0x2004_0000;
         sys.write_ppb(0, 0xE000_ED08, 0x2000_0000);
         sys
+    }
+
+    #[test]
+    fn exception_precheck_uses_aligned_frame_start() {
+        let mut sys = hardfault_system(&[0xDF00], &[0xE7FE]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_002c, &0x2000_0201u32.to_le_bytes());
+        sys.core0.cpu.sp_main = 0x2004_0004;
+        let expected = crate::cpu::exception::exception_frame_sp(sys.core0.cpu.sp());
+        assert_eq!(expected, 0x2003_ffe0);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 11);
+        assert_eq!(sys.core0.cpu.sp_main, expected);
+        assert_eq!(sys.bus.sram().read32(expected + 24), Some(0x2000_0102));
+        assert_ne!(sys.bus.sram().read32(expected + 28).unwrap() & (1 << 9), 0);
+    }
+
+    #[test]
+    fn exception_precheck_does_not_probe_bank_after_aligned_frame() {
+        let mut sys = hardfault_system(&[0xBF00], &[0xE7FE]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_002c, &0x2000_0201u32.to_le_bytes());
+        sys.core0.cpu.sp_main = 0x2004_0004;
+        sys.core0
+            .scs
+            .scb
+            .set_pending(essiun_cortex_m::v6m::scs::Exception::SvCall);
+        sys.bus
+            .restore_bank_state([None, None, None, None, Some(MasterId::Cpu1), None]);
+        sys.enter_pending_exception(0);
+        assert_eq!(sys.core0.cpu.ipsr, 11);
+        assert_eq!(sys.core0.cpu.sp_main, 0x2003_ffe0);
+        assert!(!sys.is_exception_entry_pending(0));
+    }
+
+    #[test]
+    fn svc_stacks_next_pc_and_returns_to_thread() {
+        let mut sys = hardfault_system(&[0xDF64, 0x202A, 0xE7FE], &[0xE7FE]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_002c, &0x2000_0301u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0300, &0x4770u16.to_le_bytes());
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 11);
+        assert_eq!(
+            sys.bus.sram().read32(sys.core0.cpu.sp_main + 24),
+            Some(0x2000_0102)
+        );
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0102);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[0], 42);
     }
 
     #[test]
@@ -6590,7 +6663,7 @@ mod tests {
 
     #[test]
     fn pendsv_from_systick_runs_without_thread_instruction() {
-        let mut sys = hardfault_system(&[0xE7FE], &[0x4802, 0x4903, 0x6001, 0x4770]);
+        let mut sys = hardfault_system(&[0x3501, 0xE7FD], &[0x4802, 0x4903, 0x6001, 0x4770]);
         sys.bus
             .sram_mut()
             .load(0x2000_003c, &0x2000_0201u32.to_le_bytes());
@@ -6615,10 +6688,12 @@ mod tests {
         assert_eq!(sys.core0.cpu.ipsr, 0);
         sys.step_one();
         assert_eq!(sys.core0.cpu.ipsr, 15);
+        let thread_count = sys.core0.cpu.r[5];
         for _ in 0..4 {
             sys.step_one();
         }
         assert_eq!(sys.core0.cpu.ipsr, 14);
+        assert_eq!(sys.core0.cpu.r[5], thread_count);
     }
 
     #[test]
