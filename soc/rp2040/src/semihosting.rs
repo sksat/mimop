@@ -103,6 +103,52 @@ mod tests {
         );
     }
     #[test]
+    fn firmware_opens_writes_and_closes_tty() {
+        let mut s = system(0x2001); // MOVS r0, #SYS_OPEN
+        let program: [u16; 15] = [
+            0x2001, 0x490f, 0xbeab, // OPEN with pointer from literal pool
+            0x4604, 0x490e, 0x600c, // save handle in r4 and write block
+            0x2005, 0x490d, 0xbeab, // WRITE
+            0x490d, 0x600c, 0x2002, // put handle in close block; CLOSE
+            0x490b, 0xbeab, 0xbf00,
+        ];
+        for (i, insn) in program.iter().enumerate() {
+            RttMemory::write_memory(&mut s, PC + (i as u32) * 2, &insn.to_le_bytes());
+        }
+        for (i, address) in [PC + 0x80, PC + 0x90, PC + 0xa0].iter().enumerate() {
+            RttMemory::write_memory(&mut s, PC + 0x40 + (i as u32) * 4, &address.to_le_bytes());
+        }
+        RttMemory::write_memory(&mut s, PC + 0xb0, b":tt");
+        RttMemory::write_memory(&mut s, PC + 0xc0, b"hello");
+        for (address, words) in [
+            (PC + 0x80, [PC + 0xb0, 4, 3]),
+            (PC + 0x90, [0, PC + 0xc0, 5]),
+            (PC + 0xa0, [0, 0, 0]),
+        ] {
+            for (i, word) in words.iter().enumerate() {
+                RttMemory::write_memory(&mut s, address + (i as u32) * 4, &word.to_le_bytes());
+            }
+        }
+        let mut host = Semihost::new("", 125_000_000, 0);
+        for _ in 0..3 {
+            for _ in 0..32 {
+                if s.semihost_pending().is_some() {
+                    break;
+                }
+                assert!(s.step_one().is_some());
+            }
+            assert_eq!(s.semihost_pending(), Some(0));
+            let (op, param) = s.semihost_args(0);
+            let Action::Return(value) = host.service(op, param, &mut s, Tick(0)) else {
+                panic!("expected return")
+            };
+            s.semihost_complete(0, value);
+        }
+        assert_eq!(host.take_stdout(), b"hello");
+        assert_eq!(s.core0.cpu.r[0], 0);
+        assert_eq!(s.core0.cpu.pc, PC + 0x1c);
+    }
+    #[test]
     fn other_breakpoint_and_legacy_run_are_nops() {
         let mut s = system(0xbeaa);
         assert_eq!(s.semihost_pending(), None);

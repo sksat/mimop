@@ -43,7 +43,8 @@ fn streams_and_features_have_independent_offsets() {
     m.0[100..103].copy_from_slice(b":tt");
     put(&mut m, 0, &[100, 4, 3]);
     let stdout = ret(&mut s, SYS_OPEN, 0, &mut m);
-    assert_eq!(ret(&mut s, SYS_ISTTY, stdout, &mut m), 1);
+    put(&mut m, 20, &[stdout]);
+    assert_eq!(ret(&mut s, SYS_ISTTY, 20, &mut m), 1);
     m.0[110..131].copy_from_slice(b":semihosting-features");
     put(&mut m, 0, &[110, 0, 21]);
     let a = ret(&mut s, SYS_OPEN, 0, &mut m);
@@ -54,12 +55,13 @@ fn streams_and_features_have_independent_offsets() {
     put(&mut m, 0, &[b, 210, 5]);
     assert_eq!(ret(&mut s, SYS_READ, 0, &mut m), 0);
     assert_eq!(&m.0[210..215], b"SHFB\x03");
-    assert_eq!(ret(&mut s, SYS_FLEN, b, &mut m), 5);
-    assert_eq!(ret(&mut s, SYS_ISTTY, b, &mut m), 0);
+    put(&mut m, 20, &[b]);
+    assert_eq!(ret(&mut s, SYS_FLEN, 20, &mut m), 5);
+    assert_eq!(ret(&mut s, SYS_ISTTY, 20, &mut m), 0);
     put(&mut m, 0, &[a, 0]);
     assert_eq!(ret(&mut s, SYS_SEEK, 0, &mut m), 0);
-    assert_eq!(ret(&mut s, SYS_CLOSE, b, &mut m), 0);
-    assert_eq!(ret(&mut s, SYS_CLOSE, b, &mut m), u32::MAX);
+    assert_eq!(ret(&mut s, SYS_CLOSE, 20, &mut m), 0);
+    assert_eq!(ret(&mut s, SYS_CLOSE, 20, &mut m), u32::MAX);
     assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), 9);
     m.0[300..303].copy_from_slice(b"hi\n");
     put(&mut m, 0, &[stdout, 300, 3]);
@@ -94,8 +96,12 @@ fn output_errors_and_exits() {
     put(&mut m, 0, &[handle, 69999, 8]);
     assert_eq!(ret(&mut s, SYS_WRITE, 0, &mut m), 8);
     assert_eq!(ret(&mut s, SYS_READC, 0, &mut m), u32::MAX);
-    assert_eq!(ret(&mut s, SYS_ISERROR, u32::MAX, &mut m), 1);
-    assert_eq!(ret(&mut s, SYS_ISERROR, (-2i32) as u32, &mut m), 1);
+    put(&mut m, 20, &[u32::MAX]);
+    assert_eq!(ret(&mut s, SYS_ISERROR, 20, &mut m), 1);
+    put(&mut m, 20, &[(-2i32) as u32]);
+    assert_eq!(ret(&mut s, SYS_ISERROR, 20, &mut m), 1);
+    put(&mut m, 20, &[0]);
+    assert_eq!(ret(&mut s, SYS_ISERROR, 20, &mut m), 0);
     for op in [SYS_ENSURE, SYS_TMPNAM, SYS_REMOVE, SYS_RENAME, SYS_SYSTEM] {
         assert_eq!(ret(&mut s, op, 0, &mut m), u32::MAX);
     }
@@ -211,7 +217,8 @@ fn invalid_paths_tty_position_and_old_exit() {
     m.0[100..103].copy_from_slice(b":tt");
     put(&mut m, 0, &[100, 4, 3]);
     let h = ret(&mut s, SYS_OPEN, 0, &mut m);
-    assert_eq!(ret(&mut s, SYS_FLEN, h, &mut m), u32::MAX);
+    put(&mut m, 20, &[h]);
+    assert_eq!(ret(&mut s, SYS_FLEN, 20, &mut m), u32::MAX);
     put(&mut m, 0, &[h, 0]);
     assert_eq!(ret(&mut s, SYS_SEEK, 0, &mut m), u32::MAX);
     assert_eq!(
@@ -221,6 +228,15 @@ fn invalid_paths_tty_position_and_old_exit() {
             subcode: None
         })
     );
+}
+
+#[test]
+fn one_word_argument_blocks_reject_unreadable_memory() {
+    let (mut s, mut m) = setup();
+    for op in [SYS_CLOSE, SYS_ISERROR, SYS_ISTTY, SYS_FLEN] {
+        assert_eq!(ret(&mut s, op, 70000, &mut m), u32::MAX);
+        assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    }
 }
 
 #[test]
@@ -332,7 +348,7 @@ proptest! {
     fn arbitrary_service_sequences_do_not_panic_and_transfers_are_bounded(
         memory in proptest::collection::vec(any::<u8>(), 0..128),
         calls in proptest::collection::vec((
-            prop_oneof![any::<u32>(), Just(SYS_OPEN), Just(SYS_SEEK), Just(SYS_READ), Just(SYS_WRITE)],
+            prop_oneof![any::<u32>(), Just(SYS_OPEN), Just(SYS_SEEK), Just(SYS_READ), Just(SYS_WRITE), Just(SYS_CLOSE), Just(SYS_ISERROR), Just(SYS_ISTTY), Just(SYS_FLEN)],
             any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>()
         ), 0..24),
     ) {
@@ -341,8 +357,17 @@ proptest! {
         for (op, param, handle, buffer, requested) in calls {
             if mem.0.len() >= 12 {
                 put(&mut mem, 0, &[handle, buffer, requested]);
+            } else if mem.0.len() >= 4 {
+                put(&mut mem, 0, &[handle]);
             }
-            let result = service.service(op, param, &mut mem, Tick(u64::from(requested)));
+            let abi_param = if matches!(op, SYS_CLOSE | SYS_ISERROR | SYS_ISTTY | SYS_FLEN)
+                && mem.0.len() >= 4
+            {
+                0 // r1 points at the one-word block containing `handle`.
+            } else {
+                param
+            };
+            let result = service.service(op, abi_param, &mut mem, Tick(u64::from(requested)));
             if matches!(op, SYS_WRITE | SYS_READ)
                 && let Action::Return(unread) = result
                 && unread != u32::MAX

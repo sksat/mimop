@@ -74,6 +74,16 @@ impl SemihostTarget for Rp2350System {
         };
         cpu.reg.r[0] = r0;
         cpu.reg.pc = cpu.reg.pc.wrapping_add(2);
+        if cpu.reg.it_state & 0x0f != 0 {
+            // ARMv8-M ARM ITAdvance(): end the block if ITSTATE[2:0] is zero;
+            // otherwise shift ITSTATE[4:0] left one bit.
+            let it = cpu.reg.it_state;
+            cpu.reg.it_state = if it & 0b111 == 0 {
+                0
+            } else {
+                (it & 0xe0) | ((it << 1) & 0x1f)
+            };
+        }
     }
 }
 
@@ -146,6 +156,32 @@ mod tests {
         };
         cpu.reg.apsr.z = true;
         assert_eq!(s.semihost_pending(), Some(0));
+    }
+    #[test]
+    fn intercepted_bkpt_advances_itstate_and_next_instruction_runs() {
+        for (it, expected_after_bkpt) in [(0xbf04_u16, 0x08_u8), (0xbf08, 0)] {
+            let mut s = system(it); // ITT EQ and IT EQ, respectively.
+            RttMemory::write_memory(&mut s, PC + 2, &0xbeab_u16.to_le_bytes());
+            RttMemory::write_memory(&mut s, PC + 4, &0x2207_u16.to_le_bytes()); // MOVS r2, #7
+            if let CpuCore::Arm(cpu) = &mut s.core0 {
+                cpu.reg.apsr.z = true;
+                cpu.reg.r[0] = 0x10; // SYS_CLOCK
+            }
+            assert!(s.step_one());
+            assert_eq!(s.semihost_pending(), Some(0));
+            s.semihost_complete(0, 0);
+            let CpuCore::Arm(cpu) = &s.core0 else {
+                panic!("ARM expected")
+            };
+            assert_eq!(cpu.reg.it_state, expected_after_bkpt);
+            assert_eq!(cpu.reg.pc, PC + 4);
+            assert!(s.step_one());
+            let CpuCore::Arm(cpu) = &s.core0 else {
+                panic!("ARM expected")
+            };
+            assert_eq!(cpu.reg.r[2], 7);
+            assert_eq!(cpu.reg.it_state, 0);
+        }
     }
     #[test]
     fn sleeping_and_core1_selection() {

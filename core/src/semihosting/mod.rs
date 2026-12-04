@@ -271,7 +271,10 @@ impl Semihost {
         match op {
             SYS_OPEN => self.open(mem, param),
             SYS_CLOSE => {
-                let Some(i) = self.handles.iter().position(|h| h.id == param) else {
+                let Some(handle) = Self::words(mem, param, 1).map(|p| p[0]) else {
+                    return self.fail(INVAL);
+                };
+                let Some(i) = self.handles.iter().position(|h| h.id == handle) else {
                     return self.fail(BADF);
                 };
                 self.handles.remove(i);
@@ -303,18 +306,33 @@ impl Semihost {
             }
             SYS_WRITE | SYS_READ => self.transfer(mem, op, param),
             SYS_READC => Action::Return(u32::MAX),
-            SYS_ISERROR => Action::Return(u32::from((param as i32) < 0)),
-            SYS_ISTTY => match self.handle(param) {
-                Some(HandleKind::Features { .. }) => Action::Return(0),
-                Some(_) => Action::Return(1),
-                None => self.fail(BADF),
-            },
+            SYS_ISERROR => {
+                let Some(value) = Self::words(mem, param, 1).map(|p| p[0]) else {
+                    return self.fail(INVAL);
+                };
+                Action::Return(u32::from((value as i32) < 0))
+            }
+            SYS_ISTTY => {
+                let Some(handle) = Self::words(mem, param, 1).map(|p| p[0]) else {
+                    return self.fail(INVAL);
+                };
+                match self.handle(handle) {
+                    Some(HandleKind::Features { .. }) => Action::Return(0),
+                    Some(_) => Action::Return(1),
+                    None => self.fail(BADF),
+                }
+            }
             SYS_SEEK => self.seek(mem, param),
-            SYS_FLEN => match self.handle(param) {
-                Some(HandleKind::Features { .. }) => Action::Return(FEATURES.len() as u32),
-                Some(_) => self.fail(INVAL),
-                None => self.fail(BADF),
-            },
+            SYS_FLEN => {
+                let Some(handle) = Self::words(mem, param, 1).map(|p| p[0]) else {
+                    return self.fail(INVAL);
+                };
+                match self.handle(handle) {
+                    Some(HandleKind::Features { .. }) => Action::Return(FEATURES.len() as u32),
+                    Some(_) => self.fail(INVAL),
+                    None => self.fail(BADF),
+                }
+            }
             SYS_ENSURE | SYS_TMPNAM | SYS_REMOVE | SYS_RENAME | SYS_SYSTEM => self.fail(NOSYS),
             SYS_CLOCK => Action::Return(if self.sys_clk_hz == 0 {
                 0
@@ -391,7 +409,7 @@ pub trait SemihostTarget: RttMemory {
     fn semihost_pending(&self) -> Option<CoreId>;
     /// Read r0 operation and r1 parameter before BKPT (ABI "Semihosting calls").
     fn semihost_args(&self, core: CoreId) -> (u32, u32);
-    /// Set r0 and retire BKPT by PC += 2, with no other state change (ABI "Semihosting calls").
+    /// Set r0 and retire BKPT by PC += 2, advancing ITSTATE when inside an IT block.
     fn semihost_complete(&mut self, core: CoreId, r0: u32);
 }
 /// Object-safe board and semihosting boundary (Arm Semihosting ABI, "Semihosting calls").
