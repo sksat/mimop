@@ -105,6 +105,20 @@ mod tests {
     }
 
     #[test]
+    fn boot2_accepts_non_striped_sram_stack_pointer() {
+        let mut table = app_table();
+        table[..4].copy_from_slice(&0x2100_0000u32.to_le_bytes());
+        let elf = make_two_segment_elf(
+            0x1000_0000,
+            &boot2_with_fallback_table(),
+            0x1000_0100,
+            &table,
+        );
+        let result = load_elf(&mut ArbitratedBus::new(), &elf).unwrap();
+        assert_eq!(result.initial_sp, 0x2100_0000);
+    }
+
+    #[test]
     fn boot2_left_in_xip_by_an_earlier_load_is_ignored() {
         let mut bus = ArbitratedBus::new();
         let xip = make_two_segment_elf(
@@ -150,7 +164,7 @@ mod tests {
 
     #[test]
     fn invalid_vector_table_is_an_error() {
-        for (sp, reset) in [(0x2004_2004u32, 0x1000_0021u32), (0x2004_2000, 0x1000_0020)] {
+        for (sp, reset) in [(0x2004_2004u32, 0x3000_0021u32), (0x2004_2000, 0x1000_0020)] {
             let mut image = [0; 8];
             image[..4].copy_from_slice(&sp.to_le_bytes());
             image[4..].copy_from_slice(&reset.to_le_bytes());

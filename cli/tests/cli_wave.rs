@@ -537,7 +537,7 @@ fn pico_uart_echo_has_decodable_rx_and_tx() {
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "100000",
+        "300000",
         "--input",
         script.to_str().unwrap(),
         "--vcd",

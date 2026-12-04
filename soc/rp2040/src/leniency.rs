@@ -1,0 +1,53 @@
+//! Explicitly reported RP2040 model deviations.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Leniency {
+    UartFallbackClock,
+    TimerWithoutWatchdogTick,
+    HostDrainBypassedWire,
+    PsmProc0ResetIgnored,
+    ResetsAccessUngated,
+    WatchdogResetIgnored,
+}
+
+impl Leniency {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
+            Self::TimerWithoutWatchdogTick => {
+                "TIMER counts at 1 MHz without a configured watchdog tick"
+            }
+            Self::HostDrainBypassedWire => {
+                "host drain returned pending UART bytes without wire timing"
+            }
+            Self::PsmProc0ResetIgnored => "PSM FRCE_OFF.PROC0 reset is ignored",
+            Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
+            Self::WatchdogResetIgnored => "WATCHDOG reset countdown and trigger are not modelled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LeniencyBits(u32);
+impl LeniencyBits {
+    pub fn record(&mut self, item: Leniency) {
+        self.0 |= 1 << item as u8;
+    }
+    pub fn has(self, item: Leniency) -> bool {
+        self.0 & (1 << item as u8) != 0
+    }
+    pub fn list(self) -> Vec<Leniency> {
+        [
+            Leniency::UartFallbackClock,
+            Leniency::TimerWithoutWatchdogTick,
+            Leniency::HostDrainBypassedWire,
+            Leniency::PsmProc0ResetIgnored,
+            Leniency::ResetsAccessUngated,
+            Leniency::WatchdogResetIgnored,
+        ]
+        .into_iter()
+        .filter(|item| self.has(*item))
+        .collect()
+    }
+}

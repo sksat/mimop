@@ -16,7 +16,7 @@ impl Default for Vreg {
             // is in regulation long before firmware can read it.
             vreg: 0xb1 | (1 << 12),
             bod: 0x91,
-            chip_reset: 0,
+            chip_reset: 1 << 8,
         }
     }
 }
@@ -62,13 +62,13 @@ mod tests {
     #[test]
     fn reset_and_read_only_status() {
         let mut v = Vreg::new();
-        assert_eq!((v.read(0), v.read(4), v.read(8)), (0x10b1, 0x91, 0));
+        assert_eq!((v.read(0), v.read(4), v.read(8)), (0x10b1, 0x91, 1 << 8));
         v.write(0, 0x1fff, WriteKind::Normal);
         assert_eq!(v.read(0), 0xf3);
         v.write(0, 2, WriteKind::Normal);
         assert_eq!(v.read(0), 2);
         v.write(8, u32::MAX, WriteKind::Normal);
-        assert_eq!(v.read(8), 0);
+        assert_eq!(v.read(8), 1 << 8);
     }
 
     #[test]

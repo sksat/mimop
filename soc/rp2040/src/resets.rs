@@ -15,7 +15,8 @@ pub struct Resets {
 impl Default for Resets {
     fn default() -> Self {
         Self {
-            reset: RESET_MASK,
+            // Flash boot ROM releases QSPI IO and pads before entering boot2.
+            reset: RESET_MASK & !((1 << 6) | (1 << 9)),
             wdsel: 0,
         }
     }
@@ -57,11 +58,11 @@ mod tests {
     #[test]
     fn reset_values_and_done() {
         let mut resets = Resets::new();
-        assert_eq!(resets.read(0), 0x01ff_ffff);
+        assert_eq!(resets.read(0), 0x01ff_fdbf);
         assert_eq!(resets.read(4), 0);
-        assert_eq!(resets.read(8), 0);
+        assert_eq!(resets.read(8), (1 << 6) | (1 << 9));
         resets.write(0, 1 << 5, WriteKind::Clr);
-        assert_eq!(resets.read(8), 1 << 5);
+        assert_eq!(resets.read(8), (1 << 5) | (1 << 6) | (1 << 9));
         resets.write(0, 0, WriteKind::Normal);
         assert_eq!(resets.read(8), 0x01ff_ffff);
         resets.write(8, 0, WriteKind::Normal);

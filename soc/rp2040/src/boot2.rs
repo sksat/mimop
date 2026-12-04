@@ -48,8 +48,7 @@ fn valid_table(bus: &ArbitratedBus, vtor: u32) -> Option<VectorTable> {
     let sp = read_word(bus, vtor)?;
     let reset = read_word(bus, vtor.checked_add(4)?)?;
     let entry = reset & !1;
-    if !(0x2000_0000..=0x2004_2000).contains(&sp)
-        || reset & 1 == 0
+    if reset & 1 == 0
         || !(bus.rom().contains(entry) || bus.xip().contains(entry) || bus.sram().contains(entry))
     {
         return None;

@@ -37,11 +37,7 @@ use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
 
 /// PL011 baud reference clock (`clk_peri`) in Hz.
 ///
-/// RP2040 and RP2350 both leave `clk_peri` on the 48 MHz USB PLL branch
-/// after reset, and neither the clocks block nor RESUS is modelled yet.
-///
-/// TODO: derive this from the CLOCKS block once `clk_peri` selection and
-/// dividers are emulated, instead of hard-coding the reset value.
+/// Legacy default for users that do not supply a peripheral clock.
 pub const UART_REF_CLK_HZ: u64 = 48_000_000;
 
 /// Default system clock used for wire-time → tick conversion.
@@ -86,6 +82,8 @@ pub struct Uart {
     /// System clock in Hz — the unit of the `Tick` values handed to
     /// [`Uart::enqueue_rx_paced`] / [`Uart::commit_due_rx`].
     sys_clk_hz: u64,
+    ref_clk_hz: u64,
+    host_drain_bypassed_wire: bool,
     /// Bytes on the virtual RX wire, ordered by absolute commit tick.
     rx_pending: VecDeque<PendingRx>,
     /// Sub-tick remainder carried between consecutive paced enqueues so a
@@ -146,6 +144,8 @@ impl Default for Uart {
             rsr: 0,
             dr_oe: false,
             sys_clk_hz: DEFAULT_SYS_CLK_HZ,
+            ref_clk_hz: UART_REF_CLK_HZ,
+            host_drain_bypassed_wire: false,
             rx_pending: VecDeque::new(),
             rx_frame_phase_acc: 0,
             rx_baud_override: None,
@@ -205,6 +205,15 @@ impl Uart {
     /// System clock in Hz assumed by the paced RX path.
     pub fn sys_clk_hz(&self) -> u64 {
         self.sys_clk_hz
+    }
+
+    pub fn set_ref_clk_hz(&mut self, hz: u64) {
+        self.ref_clk_hz = hz;
+        self.refresh_wire_state();
+    }
+
+    pub fn host_drain_bypassed_wire(&self) -> bool {
+        self.host_drain_bypassed_wire
     }
 
     /// Check if UART is enabled.
@@ -413,12 +422,15 @@ impl Uart {
         let result = match offset {
             0x000 => {
                 let byte = value as u8;
-                if self.tx_fifo.len() < self.tx_capacity() {
+                let accepted = self.tx_fifo.len() < self.tx_capacity();
+                if accepted {
                     self.tx_fifo.push_back(byte);
                 }
                 if !self.tx_wire_enabled {
                     self.ris |= INT_TX;
-                } else if self.tx_fifo.len() > self.tx_threshold() {
+                } else if (self.lcr_h & LCR_H_FEN == 0 && accepted)
+                    || self.tx_fifo.len() > self.tx_threshold()
+                {
                     self.ris &= !INT_TX;
                 }
                 Some(byte)
@@ -502,8 +514,12 @@ impl Uart {
         {
             return bytes;
         }
+        let bypassed = self.tx_shift.is_some() || !self.tx_fifo.is_empty();
         if let Some((byte, _)) = self.tx_shift.take() {
             bytes.push(byte);
+        }
+        if self.tx_wire_enabled && bypassed {
+            self.host_drain_bypassed_wire = true;
         }
         bytes.extend(self.tx_fifo.drain(..));
         self.refresh_wire_state();
@@ -634,7 +650,7 @@ impl Uart {
         }
         Some((
             (64 * u64::from(self.ibrd) + u64::from(self.fbrd)) * self.sys_clk_hz,
-            4 * UART_REF_CLK_HZ,
+            4 * self.ref_clk_hz,
         ))
     }
 
@@ -1493,5 +1509,47 @@ mod tests {
 
         uart.inject_rx(b'X');
         assert!(uart.rx_dreq()); // now has data
+    }
+
+    #[test]
+    fn reference_clock_changes_programmed_bit_time() {
+        let mut uart = Uart::new();
+        uart.write(0x024, 67);
+        uart.write(0x028, 52);
+        let old = uart.programmed_bit_ticks().unwrap();
+        uart.set_ref_clk_hz(125_000_000);
+        let new = uart.programmed_bit_ticks().unwrap();
+        assert_eq!(old.0, new.0);
+        assert_eq!(new.1, 500_000_000);
+    }
+
+    #[test]
+    fn host_drain_reports_wire_bypass() {
+        let mut uart = Uart::new();
+        uart.write(0, b'Q' as u32);
+        assert_eq!(uart.drain_tx(), b"Q");
+        assert!(uart.host_drain_bypassed_wire());
+    }
+
+    #[test]
+    fn fifo_disabled_tx_interrupt_clears_on_holding_register_write() {
+        let mut uart = Uart::new();
+        uart.write(0x038, 1);
+        uart.ris |= INT_TX;
+        uart.write(0, b'A' as u32);
+        assert_eq!(uart.ris & INT_TX, 0);
+    }
+
+    #[test]
+    fn fifo_enabled_tx_interrupt_follows_threshold() {
+        let mut uart = Uart::new();
+        uart.write(0x02c, LCR_H_FEN);
+        uart.ris |= INT_TX;
+        uart.write(0, b'A' as u32);
+        assert_ne!(uart.ris & INT_TX, 0);
+        for _ in 0..16 {
+            uart.write(0, b'B' as u32);
+        }
+        assert_eq!(uart.ris & INT_TX, 0);
     }
 }

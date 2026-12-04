@@ -1151,7 +1151,7 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
 /// Run subcommand: execute firmware and print UART output.
 pub fn cmd_run(args: &RunArgs) -> i32 {
     match execute(args) {
-        Ok((_board, result, scenario)) => {
+        Ok((board, result, scenario)) => {
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
                 print!("{}", text);
@@ -1159,6 +1159,11 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
 
             if args.verbose {
                 output::print_summary(&result);
+                if let Some(soc) = board.as_rp2040() {
+                    for item in soc.leniencies() {
+                        eprintln!("model leniency: {}", item.description());
+                    }
+                }
             }
 
             if args.profile {

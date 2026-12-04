@@ -4,8 +4,7 @@
 //! inter-core FIFOs and dividers. It does not reset external pad levels or
 //! unrelated peripherals. PROC1 entering reset returns core 1 to its ROM
 //! handshake. Not modelled: PROC0 entering reset (core 0 resetting itself),
-//! the other domains' side effects, and holding core 1 while it stays
-//! forced off (it is only reset on entry).
+//! the other domains' side effects.
 
 use crate::bus::WriteKind;
 

@@ -1152,7 +1152,7 @@ fn elf_hal_uart_hello() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(1_000_000));
+    sys.run_until(Tick(18_000_000));
 
     assert_not_halted(&sys, "hal_uart_hello");
     assert_uart_tx(&mut sys, b"Hello HAL\r\n", "hal_uart_hello");
@@ -1200,7 +1200,7 @@ fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8
     let mut sys = Rp2040System::new();
     sys.load_elf(elf_data).unwrap();
     sys.set_gpio_input(gpio_in);
-    sys.run_until(Tick(1_000_000));
+    sys.run_until(Tick(18_000_000));
     assert_not_halted(
         &sys,
         &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in),
@@ -1305,7 +1305,7 @@ fn elf_hal_timer_read() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(1_000_000));
+    sys.run_until(Tick(18_000_000));
 
     assert_not_halted(&sys, "hal_timer_read");
     // Firmware reads timer counter and writes "T:<us>\r\n" via UART.
