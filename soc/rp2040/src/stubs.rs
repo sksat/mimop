@@ -75,14 +75,6 @@ impl StubPeripheral {
     }
 }
 
-/// Create the RESETS stub (0x4000C000).
-/// RESET_DONE (offset 0x08) must read all-ones.
-pub fn resets_stub() -> StubPeripheral {
-    let mut stub = StubPeripheral::new(0x4000C000, 0x1000);
-    stub.set_hardcoded(0x08, 0xFFFFFFFF); // RESET_DONE = all peripherals out of reset
-    stub
-}
-
 /// IO_BANK0 peripheral (0x40014000).
 ///
 /// Upgraded from a generic stub to track FUNCSEL per pin for GPIO merge.
@@ -218,7 +210,6 @@ pub fn usb_ctrl_regs_stub() -> StubPeripheral {
 /// Create all SDK-critical stubs (excluding CLOCKS and IO_BANK0, which have dedicated types).
 pub fn create_all_stubs() -> Vec<StubPeripheral> {
     vec![
-        resets_stub(),
         pads_bank0_stub(),
         pll_sys_stub(),
         pll_usb_stub(),
@@ -234,12 +225,6 @@ pub fn create_all_stubs() -> Vec<StubPeripheral> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn resets_reset_done_all_ones() {
-        let stub = resets_stub();
-        assert_eq!(stub.read(0x4000C008), 0xFFFFFFFF);
-    }
 
     #[test]
     fn pll_sys_lock_bit() {
@@ -275,24 +260,24 @@ mod tests {
 
     #[test]
     fn hardcoded_values_survive_writes() {
-        let mut stub = resets_stub();
-        stub.write(0x4000C008, 0); // try to clear RESET_DONE
-        assert_eq!(stub.read(0x4000C008), 0xFFFFFFFF); // still all-ones
+        let mut stub = pll_sys_stub();
+        stub.write(0x40028000, 0);
+        assert_eq!(stub.read(0x40028000), 1 << 31);
     }
 
     #[test]
     fn contains_check() {
-        let stub = resets_stub();
-        assert!(stub.contains(0x4000C000));
-        assert!(stub.contains(0x4000CFFF));
-        assert!(!stub.contains(0x4000D000));
+        let stub = pads_bank0_stub();
+        assert!(stub.contains(0x4001C000));
+        assert!(stub.contains(0x4001CFFF));
+        assert!(!stub.contains(0x4001D000));
         assert!(!stub.contains(0x40000000));
     }
 
     #[test]
     fn create_all_stubs_has_expected_count() {
         let stubs = create_all_stubs();
-        assert_eq!(stubs.len(), 10); // CLOCKS and IO_BANK0 are separate types
+        assert_eq!(stubs.len(), 9); // RESETS, CLOCKS and IO_BANK0 are separate types
     }
 
     #[test]

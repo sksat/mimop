@@ -1,0 +1,117 @@
+//! RP2040 power-on state machine (datasheet §2.13).
+//!
+//! FRCE_OFF.SIO resets the modelled GPIO output/enable state, spinlocks,
+//! inter-core FIFOs and dividers. It does not reset external pad levels or
+//! unrelated peripherals. PROC1 entering reset returns core 1 to its ROM
+//! handshake. Not modelled: PROC0 entering reset (core 0 resetting itself),
+//! the other domains' side effects, and holding core 1 while it stays
+//! forced off (it is only reset on entry).
+
+use crate::bus::WriteKind;
+
+const DOMAIN_MASK: u32 = 0x1_ffff;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Psm {
+    frce_on: u32,
+    frce_off: u32,
+    wdsel: u32,
+}
+
+impl Psm {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn contains(address: u32) -> bool {
+        (0x4001_0000..0x4001_1000).contains(&address)
+    }
+
+    pub fn read(&self, offset: u32) -> u32 {
+        match offset {
+            0 => self.frce_on,
+            4 => self.frce_off,
+            8 => self.wdsel,
+            12 => {
+                // §2.13: each stage follows the previous one unless forced on.
+                let mut done = 0;
+                let mut previous_on = true;
+                for bit in 0..17 {
+                    let on = self.frce_off & (1 << bit) == 0
+                        && (previous_on || self.frce_on & (1 << bit) != 0);
+                    if on {
+                        done |= 1 << bit;
+                    }
+                    previous_on = on;
+                }
+                done
+            }
+            _ => 0,
+        }
+    }
+
+    /// Returns the domains whose DONE bit fell, i.e. that entered reset.
+    /// Side effects follow DONE rather than FRCE_OFF because a stage also
+    /// resets when an earlier stage does and its own FRCE_ON is clear.
+    pub fn write(&mut self, offset: u32, value: u32, kind: WriteKind) -> u32 {
+        let old_done = self.read(12);
+        let reg = match offset {
+            0 => &mut self.frce_on,
+            4 => &mut self.frce_off,
+            8 => &mut self.wdsel,
+            _ => return 0,
+        };
+        *reg = kind.apply(*reg, value) & DOMAIN_MASK;
+        old_done & !self.read(12)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::WriteKind;
+
+    #[test]
+    fn reset_and_chain() {
+        let mut psm = Psm::new();
+        assert_eq!(psm.read(0), 0);
+        assert_eq!(psm.read(4), 0);
+        assert_eq!(psm.read(8), 0);
+        assert_eq!(psm.read(12), 0x1ffff);
+        psm.write(4, 1 << 14, WriteKind::Normal);
+        assert_eq!(psm.read(12) & (0b111 << 14), 0);
+        psm.write(0, 1 << 15, WriteKind::Normal);
+        assert_eq!(psm.read(12) & (1 << 15), 1 << 15);
+        assert_eq!(psm.read(12) & (1 << 16), 1 << 16);
+        psm.write(4, 0, WriteKind::Normal);
+        assert_eq!(psm.read(12), 0x1ffff);
+    }
+
+    #[test]
+    fn write_reports_domains_entering_reset_through_the_chain() {
+        let mut psm = Psm::new();
+        // SIO forced off without FRCE_ON.PROC0 takes PROC0 and PROC1 down too.
+        assert_eq!(psm.write(4, 1 << 14, WriteKind::Normal), 0b111 << 14);
+        assert_eq!(psm.write(4, 0, WriteKind::Normal), 0);
+        // embassy-rp pre_init: hold PROC0 on, then reset SIO and PROC1.
+        assert_eq!(psm.write(0, 1 << 15, WriteKind::Normal), 0);
+        assert_eq!(
+            psm.write(4, (1 << 14) | (1 << 16), WriteKind::Normal),
+            (1 << 14) | (1 << 16)
+        );
+    }
+
+    #[test]
+    fn aliases_masks_and_read_only_done() {
+        let mut psm = Psm::new();
+        psm.write(0, 1 << 14, WriteKind::Set);
+        psm.write(0, 1 << 15, WriteKind::Xor);
+        assert_eq!(psm.read(0), 0xc000);
+        psm.write(0, 1 << 14, WriteKind::Clr);
+        assert_eq!(psm.read(0), 0x8000);
+        psm.write(8, u32::MAX, WriteKind::Normal);
+        assert_eq!(psm.read(8), 0x1ffff);
+        psm.write(12, 0, WriteKind::Normal);
+        assert_eq!(psm.read(12), 0x1ffff);
+    }
+}

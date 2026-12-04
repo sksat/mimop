@@ -26,6 +26,7 @@ use crate::spi::{SPI_SIZE, SPI0_BASE, SPI1_BASE, Spi};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
 use crate::timer::Timer;
 use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
+use crate::{psm::Psm, resets::Resets, vreg::Vreg};
 
 /// Boot parameters saved from `load_elf()` for debugger reset.
 #[derive(Debug, Clone)]
@@ -60,6 +61,9 @@ pub struct Peripherals {
     pub io_bank0: IoBank0,
     pub stubs: Vec<StubPeripheral>,
     pub clocks: ClocksStub,
+    pub psm: Psm,
+    pub resets: Resets,
+    pub vreg: Vreg,
 }
 
 /// SIO FIFO write event targeting core 0 (boot protocol / inter-core
@@ -67,6 +71,7 @@ pub struct Peripherals {
 const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
 /// SIO FIFO write event targeting core 1.
 const CPU_EFFECT_FIFO_CORE1: u32 = 1 << 2;
+const CPU_EFFECT_PSM_PROC1_RESET: u32 = 1 << 3;
 
 /// Side effects of one subsystem step, propagated from the bus views back
 /// to the step loop. Grouped behind a single `&mut` for the same
@@ -1990,6 +1995,9 @@ impl Rp2040System {
                 io_bank0: IoBank0::new(0x40014000, 30),
                 stubs: crate::stubs::create_all_stubs(),
                 clocks: ClocksStub::new(),
+                psm: Psm::new(),
+                resets: Resets::new(),
+                vreg: Vreg::new(),
             },
             dma: DmaController::new(),
             current_tick: Tick::ZERO,
@@ -3415,6 +3423,10 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn handle_cpu_step_effects(&mut self, flags: u32) {
+        if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
+            self.core1 = Core::new(false);
+            self.boot_protocol = Core1BootProtocol::new();
+        }
         // FIFO WR triggers SEV-like event on the receiving core
         if flags & CPU_EFFECT_FIFO_CORE0 != 0 {
             self.handle_fifo_event(0);
@@ -4181,6 +4193,15 @@ impl Rp2040System {
                 Some(i2c.read(offset))
             }
             MmioRegion::Other { addr, .. } => {
+                if Psm::contains(addr) {
+                    return Some(self.periph.psm.read(addr & 0xfff));
+                }
+                if Resets::contains(addr) {
+                    return Some(self.periph.resets.read(addr & 0xfff));
+                }
+                if Vreg::contains(addr) {
+                    return Some(self.periph.vreg.read(addr & 0xfff));
+                }
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
@@ -4827,6 +4848,22 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
+                if Psm::contains(addr) {
+                    let off = self.periph.psm.write(addr & 0xfff, value, write_kind);
+                    if off & (1 << 14) != 0 {
+                        self.periph.sio = Sio::new();
+                        self.effects.gpio_dirty = true;
+                    }
+                    return true;
+                }
+                if Resets::contains(addr) {
+                    self.periph.resets.write(addr & 0xfff, value, write_kind);
+                    return true;
+                }
+                if Vreg::contains(addr) {
+                    self.periph.vreg.write(addr & 0xfff, value, write_kind);
+                    return true;
+                }
                 // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
                 if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
@@ -5197,6 +5234,15 @@ impl<'a> SystemBus<'a> {
                 }
             }
             MmioRegion::Other { addr, .. } => {
+                if Psm::contains(addr) {
+                    return Some(self.periph.psm.read(addr & 0xfff));
+                }
+                if Resets::contains(addr) {
+                    return Some(self.periph.resets.read(addr & 0xfff));
+                }
+                if Vreg::contains(addr) {
+                    return Some(self.periph.vreg.read(addr & 0xfff));
+                }
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
@@ -5363,6 +5409,25 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
+                if Psm::contains(addr) {
+                    let off = self.periph.psm.write(addr & 0xfff, value, write_kind);
+                    if off & (1 << 14) != 0 {
+                        self.periph.sio = Sio::new();
+                        self.effects.gpio_dirty = true;
+                    }
+                    if off & (1 << 16) != 0 {
+                        self.effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
+                    }
+                    return true;
+                }
+                if Resets::contains(addr) {
+                    self.periph.resets.write(addr & 0xfff, value, write_kind);
+                    return true;
+                }
+                if Vreg::contains(addr) {
+                    self.periph.vreg.write(addr & 0xfff, value, write_kind);
+                    return true;
+                }
                 if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
                         self.periph.io_bank0.write(addr, value);
@@ -6277,14 +6342,42 @@ mod tests {
     }
 
     #[test]
-    fn resets_stub_accessible() {
+    fn resets_register_accessible() {
         let mut sys = Rp2040System::new();
         // LDR R0, [R1, #0] -- read RESETS RESET_DONE
         load_instructions(&mut sys, 0x20000000, &[0x6808, 0xE7FE]);
         sys.core0.cpu.r[1] = 0x4000C008; // RESET_DONE register
 
         sys.step_one();
-        assert_eq!(sys.core0.cpu.r[0], 0xFFFFFFFF);
+        assert_eq!(sys.core0.cpu.r[0], 0);
+    }
+
+    #[test]
+    fn psm_force_off_resets_sio_and_returns_core1_to_rom_wait() {
+        let mut sys = Rp2040System::new();
+        assert_eq!(sys.periph.sio.read(0, 0x17c), 1 << 31);
+        sys.periph.sio.fifo.push_rx(0, 0x1234);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        assert!(sys.core1.is_running());
+        load_instructions(&mut sys, 0x2000_0000, &[0x6008]); // STR r0, [r1]
+        sys.core0.cpu.r[0] = (1 << 14) | (1 << 16);
+        sys.core0.cpu.r[1] = 0x4001_0004;
+        sys.step_one();
+        assert_eq!(sys.periph.sio.debug_read(0, 0x05c), 0);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        assert!(!sys.core1.is_running());
+        assert_eq!(sys.periph.psm.read(4), (1 << 14) | (1 << 16));
+    }
+
+    #[test]
+    fn resets_clr_alias_releases_domain_through_cpu_bus() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0x6008]); // STR r0, [r1]
+        sys.core0.cpu.r[0] = 1 << 5;
+        sys.core0.cpu.r[1] = 0x4000_f000; // RESETS RESET CLR alias
+        sys.step_one();
+        assert_eq!(sys.periph.resets.read(0) & (1 << 5), 0);
+        assert_eq!(sys.periph.resets.read(8) & (1 << 5), 1 << 5);
     }
 
     #[test]

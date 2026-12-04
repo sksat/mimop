@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define RESETS_BASE       0x4000C000
+#define RESETS_RESET      (*(volatile uint32_t *)(RESETS_BASE + 0x00))
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(RESETS_BASE + 0x08))
 
 #define TIMER_BASE        0x40054000
@@ -66,7 +67,8 @@ static void core1_main(void) {
 extern const uint32_t vectors[];
 
 void reset_handler(void) {
-    while (~RESETS_RESET_DONE)
+    RESETS_RESET = 0;
+    while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
 
     const uint32_t boot[] = {0, 0, 1, (uint32_t)vectors, 0x20041000u,

@@ -29,11 +29,15 @@
 .thumb_func
 .global reset_handler
 reset_handler:
-    @ Step 1: Poll RESET_DONE until all peripherals are out of reset
+    @ Step 1: Release all 25 peripherals, then poll RESET_DONE
+    ldr  r1, =0x4000C000    @ RESET
+    movs r0, #0
+    str  r0, [r1, #0]
     ldr  r1, =0x4000C008    @ RESET_DONE
+    ldr  r2, =0x01FFFFFF
 poll_resets:
     ldr  r0, [r1, #0]
-    mvns r0, r0
+    cmp  r0, r2
     bne  poll_resets
 
     @ Step 2: Set GPIO25 function to SIO (function 5)

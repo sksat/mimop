@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #define RESETS_BASE       0x4000C000
+#define RESETS_RESET      (*(volatile uint32_t *)(RESETS_BASE + 0x00))
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(RESETS_BASE + 0x08))
 
 #define IO_BANK0_BASE     0x40014000
@@ -60,7 +61,8 @@ static void uart_put_hex8(uint32_t val) {
 }
 
 void reset_handler(void) {
-    while (~RESETS_RESET_DONE)
+    RESETS_RESET = 0;
+    while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
 
     // Enable UART0 TX

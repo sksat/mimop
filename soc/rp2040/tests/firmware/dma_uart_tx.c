@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define RESETS_BASE       0x4000C000
+#define RESETS_RESET      (*(volatile uint32_t *)(RESETS_BASE + 0x00))
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(RESETS_BASE + 0x08))
 
 #define UART0_BASE        0x40034000
@@ -23,7 +24,8 @@ static const char message[] = "hello\r\n";
 
 void reset_handler(void) {
     // Wait for peripherals to come out of reset
-    while (~RESETS_RESET_DONE)
+    RESETS_RESET = 0;
+    while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
 
     // Enable UART0 TX

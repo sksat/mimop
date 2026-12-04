@@ -2,6 +2,7 @@
 // The CPU does register-only work between BUSY polls and restarts the channel.
 #include <stdint.h>
 
+#define RESETS_RESET      (*(volatile uint32_t *)(0x4000C000 + 0x00))
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(0x4000C000 + 0x08))
 #define UART0_BASE 0x40034000
 #define UART0_DR_ADDR (UART0_BASE + 0x00)
@@ -33,7 +34,8 @@ static uint32_t work(uint32_t s) {
 }
 
 void reset_handler(void) {
-    while (~RESETS_RESET_DONE)
+    RESETS_RESET = 0;
+    while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
     for (uint32_t i = 0; i < BYTES; i++) message[i] = (uint8_t)i;
     // 48 MHz clk_peri, 115200 baud, 8N1, UARTEN | TXE.

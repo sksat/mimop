@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #define RESETS_BASE       0x4000C000
+#define RESETS_RESET      (*(volatile uint32_t *)(RESETS_BASE + 0x00))
 #define RESETS_RESET_DONE (*(volatile uint32_t *)(RESETS_BASE + 0x08))
 
 #define DMA_BASE            0x50000000
@@ -36,7 +37,8 @@ static uint32_t work(uint32_t s) {
 }
 
 void reset_handler(void) {
-    while (~RESETS_RESET_DONE)
+    RESETS_RESET = 0;
+    while ((RESETS_RESET_DONE & 0x01ffffffu) != 0x01ffffffu)
         ;
 
     for (uint32_t i = 0; i < WORDS; i++) {

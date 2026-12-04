@@ -363,27 +363,29 @@ fn if_else_pattern() {
     assert_eq!(sys2.core0.cpu.r[1], 2, "R0!=0 should take else-branch");
 }
 
-// === RESETS / clock stubs don't hang ===
+// === RESETS / clock initialization ===
 
 #[test]
 fn poll_resets_done_loop() {
-    // Simulate SDK pattern: poll RESET_DONE until all bits set
+    // Poll the 25 implemented RESET_DONE bits after releasing reset.
     // LDR R0, [R1, #0]     ; read RESET_DONE
-    // MVNS R0, R0           ; invert (if all-ones, becomes 0)
-    // BNE loop              ; loop if not zero
+    // CMP R0, R2           ; compare with implemented mask
+    // BNE loop             ; loop until released
     let mut sys = Rp2040System::new();
+    sys.periph.resets.write(0, 0, WriteKind::Normal);
 
     #[rustfmt::skip]
     let code: &[u16] = &[
         0x6808, // LDR R0, [R1, #0]
-        0x43C0, // MVNS R0, R0
+        0x4290, // CMP R0, R2
         0xD1FC, // BNE -4 (back to LDR)
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
     sys.core0.cpu.r[1] = 0x4000C008; // RESET_DONE
+    sys.core0.cpu.r[2] = 0x01ff_ffff;
 
-    // Should exit loop immediately (RESET_DONE = 0xFFFFFFFF)
+    // Should exit loop immediately after all 25 reset releases.
     step_n(&mut sys, 4);
 
     // If we got past the loop, PC should be at B . (0x20000006)
