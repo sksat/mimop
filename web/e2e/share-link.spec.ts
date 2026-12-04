@@ -59,6 +59,41 @@ test("invalid shared board leaves empty state usable", async ({ page }) => {
   await expect(page.getByText("Load firmware to start")).toBeVisible();
 });
 
+test("shares a scenario without starting it on open", async ({ page, context, browser }) => {
+  test.skip(!available, "Build samples to run this spec");
+  const source = 'export default async function (s) { await s.sleep("1ms"); }';
+  await page.goto("/");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await expect(page.locator(".monaco-editor")).toBeVisible();
+  await page.getByLabel("Example").selectOption("s1_ready_press");
+  await page.getByRole("button", { name: "Load firmware sample" }).click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText(source);
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText(source);
+  await expect(page.getByRole("checkbox", { name: "Include scenario" })).toBeChecked();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  const openedContext = await browser.newContext();
+  try {
+    const opened = await openedContext.newPage();
+    await opened.goto(url);
+    await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
+    await expect(opened.locator(".monaco-editor")).toBeVisible();
+    await expect(opened.locator(".monaco-editor .view-lines")).toContainText(source);
+    await expect(opened.locator(".scenario-result strong")).toHaveText("Idle");
+    await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");
+    await opened.waitForTimeout(500);
+    await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");
+    await opened.getByRole("button", { name: "Run scenario" }).click();
+    await expect(opened.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await openedContext.close();
+  }
+});
+
 test("share notice fits a narrow viewport and returns focus on dismissal", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {

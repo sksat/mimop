@@ -3,11 +3,14 @@ import type { Board } from "../../wasm";
 import type { Sample } from "../../samples";
 import type { WorkerEvent } from "../../worker/protocol";
 import { examplesForBoard, type ScenarioExample } from "../../scenario/examples";
-import { parseLimit, parseSeed, readDraft, writeDraft } from "../../scenario/options";
+import { parseLimit, parseSeed } from "../../scenario/options";
 import type { ScenarioEditor, EditorMarker } from "./editor";
 
 interface Props {
   board: Board;
+  source: string;
+  onSourceChange: (source: string) => void;
+  openShared: boolean;
   samples: Sample[];
   loadedSampleId?: string;
   loadSample: (sample: Sample) => Promise<boolean>;
@@ -58,8 +61,8 @@ function diagnosticsOf(values: unknown[]): EditorMarker[] {
 
 export function ScenarioPanel(props: Props) {
   const [open, setOpen] = useState(false);
-  const [source, setSource] = useState(() => readDraft(props.board));
-  const [edited, setEdited] = useState(() => readDraft(props.board) !== "");
+  const { source, onSourceChange: setSource } = props;
+  const [edited, setEdited] = useState(() => source !== "");
   const [selected, setSelected] = useState<ScenarioExample | null>(null);
   const [seed, setSeed] = useState("0");
   const [limit, setLimit] = useState("");
@@ -93,9 +96,15 @@ export function ScenarioPanel(props: Props) {
 
   useEffect(() => {
     sourceRef.current = source;
-    writeDraft(props.board, source);
     editorRef.current?.setValue(source);
-  }, [props.board, source]);
+  }, [source]);
+
+  useEffect(() => {
+    if (props.openShared) {
+      setOpen(true);
+      setEdited(true);
+    }
+  }, [props.openShared]);
 
   useEffect(() => {
     if (!open) return;

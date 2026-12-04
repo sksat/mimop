@@ -28,12 +28,15 @@ Press **Share** in the toolbar to copy a link with the selected board, loaded
 bundled sample or small ELF, and speed setting. Opening it loads the firmware
 without running it; press Run when ready. If the ELF is too large, the button
 offers a link without firmware.
+When the scenario editor has source, **Include scenario** is checked by default.
+Opening the link fills and opens the editor without running the scenario.
 
 The state is stored in URL fragment parameters, for example:
 
 ```text
 #v=1&board=pico&sample=rp2040-blink&speed=0.5
 #v=1&board=pico&elf=<base64url(deflate-raw ELF bytes)>&name=blink.elf&speed=unlimited
+#v=1&board=pico&sample=rp2040-blink&scn=<base64url(deflate-raw UTF-8 TypeScript)>&speed=unlimited
 ```
 
 | Parameter | Meaning |
@@ -44,9 +47,13 @@ The state is stored in URL fragment parameters, for example:
 | `elf` | Base64url encoded raw-deflate ELF bytes, exclusive with `sample` |
 | `name` | Optional displayed ELF filename |
 | `speed` | Speed: `0.1`, `0.5`, `1`, `2`, or `unlimited`; new links always include it |
+| `scn` | Optional base64url encoded raw-deflate UTF-8 scenario source |
 
 Embedded ELF data is limited to 32 KiB of encoded text and 1 MiB after
-decompression, and must start with ELF magic bytes. Unknown parameters are
+decompression, and must start with ELF magic bytes. Scenario source is limited to 64 KiB of
+UTF-8 bytes and 16 KiB of encoded text. The entire fragment is limited to
+48 KiB of characters; sharing reports which limit was exceeded. Opening a
+link never runs firmware or a scenario. Unknown parameters are
 ignored and reported to the user. The displayed name is sanitised to
 `[A-Za-z0-9._-]`. Opening a link does not save its board as your default;
 the fragment is removed, so reloading returns to your saved board without

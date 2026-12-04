@@ -1,11 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { ScenarioPanel } from "./ScenarioPanel";
 
 it("validates options and jumps to a failure site in the textarea fallback", () => {
   const runScenario = vi.fn();
-  render(<ScenarioPanel
+  function Harness() {
+    const [source, setSource] = useState("");
+    return <ScenarioPanel
     board="pico"
+    source={source}
+    onSourceChange={setSource}
+    openShared={false}
     samples={[]}
     loadSample={vi.fn()}
     loaded
@@ -25,7 +31,9 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
     stopScenario={vi.fn()}
     compileScenario={vi.fn()}
     requestScenarioTypes={vi.fn()}
-  />);
+    />;
+  }
+  render(<Harness />);
   fireEvent.click(screen.getByRole("button", { name: /Scenarios/ }));
   const textarea = screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement;
   fireEvent.change(textarea, { target: { value: "first\n  second" } });

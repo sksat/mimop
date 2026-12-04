@@ -19,7 +19,7 @@ export type FirmwareSource =
 export type ShareStatus =
   | { kind: "idle" }
   | { kind: "copied"; url: string; description: string }
-  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded" }
+  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded"; field: "firmware" | "scenario" | "fragment" }
   | { kind: "copy-failed"; url: string }
   | { kind: "error"; message: string };
 
@@ -29,10 +29,12 @@ interface Options {
   loaded: boolean;
   fileName: string | null;
   targetSpeed: SpeedTarget;
+  scenarioSource: string;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed }: Options) {
+export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
+  const [includeScenario, setIncludeScenario] = useState(true);
   const previous = useRef({ board, source, loaded, fileName });
   useEffect(() => {
     const last = previous.current;
@@ -41,9 +43,10 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed }: O
       previous.current = { board, source, loaded, fileName };
     }
   }, [board, source, loaded, fileName]);
-  const create = useCallback(async (includeFirmware: boolean) => {
+  const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario) => {
     flushSync(() => setStatus({ kind: "idle" }));
     const state: SharedState = { v: 1, board, speed: targetSpeed };
+    if (withScenario && scenarioSource) state.scn = scenarioSource;
     let firmware = "no firmware";
     if (includeFirmware && loaded && source) {
       if (source.kind === "sample" && source.sample.file === fileName) {
@@ -60,13 +63,13 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed }: O
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${state.scn ? ", scenario" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }
     } catch (error) {
-      if (error instanceof ShareTooLargeError && source?.kind === "file") {
-        setStatus({ kind: "too-large", sizeBytes: error.sizeBytes, limit: error.limit });
+      if (error instanceof ShareTooLargeError) {
+        setStatus({ kind: "too-large", sizeBytes: error.sizeBytes, limit: error.limit, field: error.field });
       } else {
         setStatus({
           kind: "error",
@@ -74,12 +77,16 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed }: O
         });
       }
     }
-  }, [board, source, loaded, fileName, targetSpeed]);
+  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario]);
 
   return {
     status,
     share: () => create(true),
     shareWithoutFirmware: () => create(false),
+    shareWithoutScenario: () => create(true, false),
+    hasScenario: scenarioSource.length > 0,
+    includeScenario,
+    setIncludeScenario,
     dismiss: () => setStatus({ kind: "idle" }),
   };
 }

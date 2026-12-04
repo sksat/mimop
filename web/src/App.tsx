@@ -11,6 +11,7 @@ import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
+import { readDraft, writeDraft } from "./scenario/options";
 import { StatusBar } from "./components/StatusBar";
 import { DebugDrawer } from "./components/DebugDrawer";
 import { BoardSelector } from "./components/board/Selector";
@@ -116,6 +117,8 @@ function Workbench({
 }) {
   const emu = useEmulatorWorker(board);
   const [readingFile, setReadingFile] = useState(false);
+  const [scenarioSource, setScenarioSource] = useState(() => readDraft(board));
+  useEffect(() => { writeDraft(board, scenarioSource); }, [board, scenarioSource]);
   const loadBusy = emu.loadInProgress || readingFile;
   const scenarioBusy = emu.scenario?.status === "running" || emu.scenario?.status === "loading-module";
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
@@ -132,8 +135,9 @@ function Workbench({
     loaded: emu.loaded,
     fileName: emu.fileName,
     targetSpeed: emu.targetSpeed,
+    scenarioSource,
   });
-  const shared = useApplySharedState(incomingShare, emu, sampleLoader);
+  const shared = useApplySharedState(incomingShare, emu, sampleLoader, setScenarioSource);
   useEffect(() => {
     if (!focusAfterEmptyLoad.current) return;
     if (emu.uiState === "ready") {
@@ -396,6 +400,9 @@ function Workbench({
             )}
             {emu.scenario && <ScenarioPanel
               board={board}
+              source={scenarioSource}
+              onSourceChange={setScenarioSource}
+              openShared={incomingShare?.scn !== undefined}
               samples={sampleLoader.samples}
               loadedSampleId={sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}
               loadSample={sampleLoader.loadSelectedSample}

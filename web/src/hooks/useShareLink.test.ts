@@ -12,9 +12,9 @@ const sample: Sample = {
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 function setup(source: FirmwareSource = null, loaded = true,
-  fileName: string | null = null, targetSpeed: 0.5 | "unlimited" = "unlimited") {
+  fileName: string | null = null, targetSpeed: 0.5 | "unlimited" = "unlimited", scenarioSource = "") {
   return renderHook(() => useShareLink({
-    board: "pico", source, loaded, fileName, targetSpeed,
+    board: "pico", source, loaded, fileName, targetSpeed, scenarioSource,
   }));
 }
 
@@ -31,6 +31,24 @@ beforeEach(() => {
 });
 
 describe("useShareLink", () => {
+  it("includes scenario by default and allows omitting it", async () => {
+    const hook = setup(null, true, null, "unlimited", "// shared 🌸");
+    expect(hook.result.current.hasScenario).toBe(true);
+    expect(hook.result.current.includeScenario).toBe(true);
+    await act(async () => hook.result.current.share());
+    expect((await copiedState()).scn).toBe("// shared 🌸");
+    act(() => hook.result.current.setIncludeScenario(false));
+    await act(async () => hook.result.current.share());
+    expect((await copiedState()).scn).toBeUndefined();
+  });
+
+  it("reports oversized scenario and can copy without it", async () => {
+    const hook = setup(null, true, null, "unlimited", "a".repeat(64 * 1024 + 1));
+    await act(async () => hook.result.current.share());
+    expect(hook.result.current.status).toMatchObject({ kind: "too-large", field: "scenario", limit: "raw" });
+    await act(async () => hook.result.current.shareWithoutScenario());
+    expect((await copiedState()).scn).toBeUndefined();
+  });
   it("includes unlimited speed and a selected speed", async () => {
     const first = setup();
     await act(async () => first.result.current.share());
@@ -102,7 +120,7 @@ describe("useShareLink", () => {
 
   it("describes the copied content and clears stale status when firmware changes", async () => {
     const source: FirmwareSource = { kind: "sample", sample };
-    const initial = { board: "pico" as const, source, loaded: true, fileName: "blink.elf", targetSpeed: 0.5 };
+    const initial = { board: "pico" as const, source, loaded: true, fileName: "blink.elf", targetSpeed: 0.5, scenarioSource: "" };
     const hook = renderHook(({ fileName }) => useShareLink({ ...initial, fileName }),
       { initialProps: { fileName: "blink.elf" } });
     await act(async () => hook.result.current.share());

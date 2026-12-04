@@ -5,25 +5,37 @@ import type { ShareStatus } from "../hooks/useShareLink";
 
 function setup(status: ShareStatus) {
   const props = {
-    share: vi.fn(), shareWithoutFirmware: vi.fn(), dismiss: vi.fn(), status,
+    share: vi.fn(), shareWithoutFirmware: vi.fn(), shareWithoutScenario: vi.fn(),
+    hasScenario: false, includeScenario: true, setIncludeScenario: vi.fn(), dismiss: vi.fn(), status,
   };
   const view = render(<ShareButton {...props} />);
   return { ...props, ...view };
 }
 
 describe("ShareButton", () => {
+  it("offers a checked scenario option and a scenario-free size fallback", () => {
+    const props = setup({ kind: "too-large", sizeBytes: 65537, limit: "raw", field: "scenario" });
+    props.rerender(<ShareButton {...props} hasScenario includeScenario />);
+    expect(screen.getByRole("checkbox", { name: "Include scenario" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include scenario" }));
+    expect(props.setIncludeScenario).toHaveBeenCalledWith(false);
+    expect(screen.getByRole("status")).toHaveTextContent("limit is 64 KiB");
+    fireEvent.click(screen.getByRole("button", { name: "Copy link without scenario" }));
+    expect(props.shareWithoutScenario).toHaveBeenCalledOnce();
+  });
   it("keeps an empty live region mounted before sharing", () => {
     const { rerender } = setup({ kind: "idle" });
     const region = screen.getByRole("status");
     expect(region).toBeEmptyDOMElement();
     rerender(<ShareButton share={vi.fn()} shareWithoutFirmware={vi.fn()}
+      shareWithoutScenario={vi.fn()} hasScenario={false} includeScenario={true} setIncludeScenario={vi.fn()}
       dismiss={vi.fn()} status={{ kind: "copied", url: "https://example.com", description: "Pico, no firmware, speed unlimited" }} />);
     expect(screen.getByRole("status")).toBe(region);
     expect(region).toHaveTextContent("Link copied: Pico, no firmware, speed unlimited.");
   });
 
   it("offers a plain link when firmware is too large", () => {
-    const props = setup({ kind: "too-large", sizeBytes: 2049, limit: "encoded" });
+    const props = setup({ kind: "too-large", sizeBytes: 2049, limit: "encoded", field: "firmware" });
     expect(screen.getByRole("status")).toHaveTextContent("3 KiB, the limit is 32 KiB");
     const button = screen.getByRole("button", { name: "Copy link without firmware" });
     expect(button).toHaveClass("btn");

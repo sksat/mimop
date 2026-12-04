@@ -933,7 +933,11 @@ body {
 .share-control {
   grid-area: share;
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
+.share-control label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .share-control .notice {
   position: absolute;
   z-index: 10;
@@ -943,7 +947,7 @@ body {
   max-width: min(420px, 90vw);
   box-shadow: 0 4px 12px var(--border-medium);
 }
-.share-control input {
+.share-control input[aria-label="Share link"] {
   width: 100%;
   color: inherit;
   background: transparent;

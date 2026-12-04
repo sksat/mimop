@@ -14,9 +14,11 @@ function setup(initialReady = true, shared: SharedState = state) {
   const setTargetSpeed = vi.fn();
   const loadFile = vi.fn();
   const loadSampleById = vi.fn().mockResolvedValue(sample);
+  const run = vi.fn();
+  const runScenario = vi.fn();
   const emu = { wasmReady: initialReady, loaded: false, fileName: null as string | null,
     loadError: null as string | null, sampleError: null as string | null,
-    uiState: "no-firmware", setTargetSpeed };
+    uiState: "no-firmware", setTargetSpeed, run, runScenario };
   const loader = { loadFile, loadSampleById };
   const hook = renderHook(({ ready }) => useApplySharedState(
     shared, { ...emu, wasmReady: ready }, loader,
@@ -25,6 +27,16 @@ function setup(initialReady = true, shared: SharedState = state) {
 }
 
 describe("useApplySharedState", () => {
+  it("applies scenario source without starting either runner", async () => {
+    const setScenarioSource = vi.fn();
+    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null,
+      sampleError: null, uiState: "no-firmware", setTargetSpeed: vi.fn(), run: vi.fn(), runScenario: vi.fn() };
+    const loader = { loadFile: vi.fn(), loadSampleById: vi.fn() };
+    renderHook(() => useApplySharedState({ v: 1, board: "pico", scn: "// shared" }, emu, loader, setScenarioSource));
+    expect(setScenarioSource).toHaveBeenCalledExactlyOnceWith("// shared");
+    expect(emu.run).not.toHaveBeenCalled();
+    expect(emu.runScenario).not.toHaveBeenCalled();
+  });
   it("waits for wasm, then applies speed only once across rerenders", async () => {
     const hook = setup(false);
     expect(hook.setTargetSpeed).not.toHaveBeenCalled();

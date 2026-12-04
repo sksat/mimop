@@ -7,6 +7,9 @@ import { deflateRaw, inflateRaw } from "./compression";
 
 export const MAX_ELF_PARAM_CHARS = 32 * 1024;
 export const MAX_ELF_BYTES = 1024 * 1024;
+export const MAX_SCENARIO_PARAM_CHARS = 16 * 1024;
+export const MAX_SCENARIO_BYTES = 64 * 1024;
+export const MAX_SHARE_FRAGMENT_CHARS = 48 * 1024;
 
 export interface SharedState {
   v: 1;
@@ -14,6 +17,7 @@ export interface SharedState {
   sample?: string;
   elf?: { name: string; bytes: Uint8Array };
   speed?: SpeedTarget;
+  scn?: string;
   ignored?: string[];
 }
 
@@ -25,10 +29,12 @@ export class ShareTooLargeError extends ShareLinkError {
   name = "ShareTooLargeError";
   readonly sizeBytes: number;
   readonly limit: "raw" | "encoded";
-  constructor(sizeBytes: number, limit: "raw" | "encoded") {
-    super("Firmware is too large to embed in a link.");
+  readonly field: "firmware" | "scenario" | "fragment";
+  constructor(sizeBytes: number, limit: "raw" | "encoded", field: "firmware" | "scenario" | "fragment" = "firmware") {
+    super(`${field === "fragment" ? "Share fragment" : field === "scenario" ? "Scenario" : "Firmware"} is too large to embed in a link.`);
     this.sizeBytes = sizeBytes;
     this.limit = limit;
+    this.field = field;
   }
 }
 
@@ -53,8 +59,17 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     params.set("elf", encoded);
     params.set("name", state.elf.name);
   }
+  if (state.scn) {
+    const bytes = new TextEncoder().encode(state.scn);
+    if (bytes.length > MAX_SCENARIO_BYTES) throw new ShareTooLargeError(bytes.length, "raw", "scenario");
+    const encoded = toBase64Url(await deflateRaw(bytes));
+    if (encoded.length > MAX_SCENARIO_PARAM_CHARS) throw new ShareTooLargeError(encoded.length, "encoded", "scenario");
+    params.set("scn", encoded);
+  }
   params.set("speed", String(speed));
-  return `#${params}`;
+  const fragment = `#${params}`;
+  if (fragment.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareTooLargeError(fragment.length, "encoded", "fragment");
+  return fragment;
 }
 
 export function isShareFragment(hash: string): boolean {
@@ -63,7 +78,12 @@ export function isShareFragment(hash: string): boolean {
 }
 
 export async function decodeShareFragment(hash: string): Promise<SharedState> {
+  if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn"]);
+  for (const key of known) {
+    if (params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
+  }
   const version = params.get("v");
   if (version !== "1") {
     if (version && /^\d+$/.test(version) && Number(version) > 1) {
@@ -88,8 +108,17 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
 
   // Unknown fields are reported rather than rejected so that later fields
   // (such as a scenario) keep v1 links openable on older builds.
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed"]);
   const state: SharedState = { v: 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key)))] };
+  const scenarioText = params.get("scn");
+  if (scenarioText !== null) {
+    if (scenarioText.length > MAX_SCENARIO_PARAM_CHARS) throw new ShareLinkError("Embedded scenario is too large.");
+    try {
+      const bytes = await inflateRaw(fromBase64Url(scenarioText), MAX_SCENARIO_BYTES, "scenario");
+      state.scn = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error) {
+      throw new ShareLinkError(error instanceof Error ? error.message : "Invalid embedded scenario.");
+    }
+  }
   if (sample !== null) state.sample = sample;
   if (elfText !== null) {
     if (elfText.length > MAX_ELF_PARAM_CHARS) {

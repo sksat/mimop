@@ -28,6 +28,7 @@ export function useApplySharedState(
   state: SharedState | undefined,
   emu: Emulator,
   loader: Loader,
+  setScenarioSource: (source: string) => void = () => {},
 ) {
   const applied = useRef(false);
   const mounted = useRef(true);
@@ -49,6 +50,7 @@ export function useApplySharedState(
     queueMicrotask(() => { if (mounted.current) setAppliedReady(true); });
     try {
       if (state.speed !== undefined) setTargetSpeed(state.speed);
+      if (state.scn !== undefined) setScenarioSource(state.scn);
       if (state.elf) {
         loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
@@ -65,7 +67,7 @@ export function useApplySharedState(
       const message = error instanceof Error ? error.message : String(error);
       queueMicrotask(() => { if (mounted.current) setAsyncError(message); });
     }
-  }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile]);
+  }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource]);
 
   let notice: Notice | null = null;
   if (state && wasmReady && appliedReady && !dismissed) {
@@ -75,6 +77,7 @@ export function useApplySharedState(
     const ignored = state.ignored?.length
       ? ` This link also contains data this version cannot use (${state.ignored.join(", ")}); it was ignored.`
       : "";
+    const scenario = state.scn !== undefined ? " Scenario source opened in the editor; press Run scenario to start it." : "";
     if (error) {
       notice = { kind: "error", message: error };
     } else if (state.elf || state.sample) {
@@ -83,10 +86,10 @@ export function useApplySharedState(
         const content = state.elf
           ? `firmware ${state.elf.name} (embedded in the link, ${(state.elf.bytes.length / 1024).toFixed(1)} KB)`
           : `sample "${sample?.title}"`;
-        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${ignored}` };
+        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${scenario}${ignored}` };
       }
     } else {
-      notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. Load firmware to start.${ignored}` };
+      notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. Load firmware to start.${scenario}${ignored}` };
     }
   }
 

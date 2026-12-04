@@ -6,6 +6,9 @@ import {
   buildShareUrl,
   MAX_ELF_PARAM_CHARS,
   MAX_ELF_BYTES,
+  MAX_SCENARIO_BYTES,
+  MAX_SCENARIO_PARAM_CHARS,
+  MAX_SHARE_FRAGMENT_CHARS,
   ShareLinkError,
   ShareTooLargeError,
 } from "./link";
@@ -15,6 +18,48 @@ import { toBase64Url } from "./base64url";
 const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
 
 describe("share fragment", () => {
+  it("round trips ASCII and multibyte scenarios and omits empty source", async () => {
+    for (const scn of ["export default async function () {}", "// 日本語 🌸\nexport default async function () {}"] ) {
+      const hash = await encodeShareFragment({ v: 1, board: "pico", scn });
+      expect(hash).toContain("&scn=");
+      expect((await decodeShareFragment(hash)).scn).toBe(scn);
+      expect((await decodeShareFragment(`${hash}&future=yes&future=no`)).ignored).toEqual(["future"]);
+      const oldKnown = new Set(["v", "board", "sample", "elf", "name", "speed"]);
+      expect([...new URLSearchParams(hash.slice(1)).keys()].filter((key) => !oldKnown.has(key)))
+        .toEqual(["scn"]);
+    }
+    expect(await encodeShareFragment({ v: 1, board: "pico", scn: "" }))
+      .toBe("#v=1&board=pico&speed=unlimited");
+  });
+
+  it("enforces scenario and combined fragment limits", async () => {
+    const raw = "a".repeat(MAX_SCENARIO_BYTES);
+    expect((await decodeShareFragment(await encodeShareFragment({ v: 1, board: "pico", scn: raw }))).scn).toBe(raw);
+    await expect(encodeShareFragment({ v: 1, board: "pico", scn: `${raw}a` })).rejects.toMatchObject({ field: "scenario", limit: "raw" });
+    const bomb = toBase64Url(await deflateRaw(new TextEncoder().encode(`${raw}a`)));
+    await expect(decodeShareFragment(`#v=1&board=pico&scn=${bomb}`)).rejects.toThrow(/too large/i);
+    await expect(decodeShareFragment(`#v=1&board=pico&scn=${"A".repeat(MAX_SCENARIO_PARAM_CHARS + 1)}`)).rejects.toThrow(/too large/i);
+    await expect(decodeShareFragment(`#v=1&board=pico&scn=x&future=${"a".repeat(MAX_SHARE_FRAGMENT_CHARS)}`)).rejects.toThrow(/fragment.*too large/i);
+    let seed = 1;
+    const noisy = Array.from({ length: 30000 }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      return String.fromCharCode(32 + ((seed >>> 24) % 95));
+    }).join("");
+    await expect(encodeShareFragment({ v: 1, board: "pico", scn: noisy }))
+      .rejects.toMatchObject({ field: "scenario", limit: "encoded" });
+    await expect(encodeShareFragment({
+      v: 1, board: "pico", elf: { name: "n".repeat(MAX_SHARE_FRAGMENT_CHARS), bytes: elf },
+    })).rejects.toMatchObject({ field: "fragment", limit: "encoded" });
+  });
+
+  it("rejects duplicate known keys and corrupt scenario data", async () => {
+    for (const key of ["v", "board", "sample", "elf", "name", "speed", "scn"]) {
+      await expect(decodeShareFragment(`#v=1&board=pico&${key}=x&${key}=x`)).rejects.toThrow(/duplicate/i);
+    }
+    for (const scn of ["!", "AA", toBase64Url(await deflateRaw(new Uint8Array([0xff])))]) {
+      await expect(decodeShareFragment(`#v=1&board=pico&scn=${scn}`)).rejects.toBeInstanceOf(ShareLinkError);
+    }
+  });
   it("round trips sample and speed, and ignores future fields", async () => {
     const hash = await encodeShareFragment({
       v: 1, board: "pico", sample: "rp2040-blink", speed: 0.5,

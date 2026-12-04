@@ -29,6 +29,7 @@ export async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
 export async function inflateRaw(
   bytes: Uint8Array,
   maxOutputBytes: number,
+  label = "firmware",
 ): Promise<Uint8Array> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
@@ -47,7 +48,7 @@ export async function inflateRaw(
       length += value.length;
       if (length > maxOutputBytes) {
         void reader.cancel();
-        throw new Error("Decompressed firmware is too large.");
+        throw new Error(`Decompressed ${label} is too large.`);
       }
       chunks.push(value);
     }
@@ -60,7 +61,7 @@ export async function inflateRaw(
     return output;
   } catch (error) {
     if (error instanceof Error && /too large/i.test(error.message)) throw error;
-    throw new Error("Corrupt compressed firmware.", { cause: error });
+    throw new Error(`Corrupt compressed ${label}.`, { cause: error });
   } finally {
     reader?.releaseLock();
   }

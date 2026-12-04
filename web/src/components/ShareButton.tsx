@@ -4,15 +4,25 @@ import type { ShareStatus } from "../hooks/useShareLink";
 interface Props {
   share: () => void | Promise<void>;
   shareWithoutFirmware: () => void | Promise<void>;
+  shareWithoutScenario: () => void | Promise<void>;
+  hasScenario: boolean;
+  includeScenario: boolean;
+  setIncludeScenario: (value: boolean) => void;
   status: ShareStatus;
   dismiss: () => void;
   buttonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function ShareButton({ share, shareWithoutFirmware, status, dismiss, buttonRef }: Props) {
+export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, hasScenario, includeScenario, setIncludeScenario, status, dismiss, buttonRef }: Props) {
   const urlInput = useRef<HTMLInputElement>(null);
   const localButtonRef = useRef<HTMLButtonElement>(null);
   const shareButton = buttonRef ?? localButtonRef;
+  const sizeLimit = status.kind === "too-large"
+    ? status.field === "scenario"
+      ? status.limit === "raw" ? "64 KiB" : "16 KiB"
+      : status.field === "fragment" ? "48 KiB"
+        : status.limit === "raw" ? "1 MiB" : "32 KiB"
+    : "";
 
   useEffect(() => {
     if (status.kind === "copy-failed") urlInput.current?.focus();
@@ -20,6 +30,7 @@ export function ShareButton({ share, shareWithoutFirmware, status, dismiss, butt
 
   return (
     <div className="share-control">
+      {hasScenario && <label><input type="checkbox" checked={includeScenario} onChange={(event) => setIncludeScenario(event.target.checked)} /> Include scenario</label>}
       <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
         Share
       </button>
@@ -34,15 +45,13 @@ export function ShareButton({ share, shareWithoutFirmware, status, dismiss, butt
         {status.kind === "copied" && <span>Link copied: {status.description}.</span>}
         {status.kind === "too-large" && (
           <span>
-            {status.limit === "raw"
-              ? `This firmware does not fit in a link: raw it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is 1 MiB. `
-              : `This firmware does not fit in a link: compressed it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is 32 KiB. `}
+            {`This ${status.field} does not fit in a link: ${status.limit === "raw" ? "raw" : "encoded"} it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is ${sizeLimit}. `}
             <button
               type="button"
               className="btn"
-              onClick={() => { void shareWithoutFirmware(); shareButton.current?.focus(); }}
+              onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : shareWithoutFirmware()); shareButton.current?.focus(); }}
             >
-              Copy link without firmware
+              Copy link without {status.field === "scenario" ? "scenario" : "firmware"}
             </button>
           </span>
         )}

@@ -267,7 +267,12 @@ half the speed of a plain `step_one` loop and much slower than `run_until`.
 `--trace`, `--gdb`, `--bmp`, or `--rtt`; `--gpio-in`, `--press-button`,
 `--circuit`, `--vcd`, and `--record-input` work. BOOTSEL currently has no
 SoC-visible effect. RegExp line patterns use Rust regex syntax, without
-lookaround or backreferences. The browser UI does not support scenarios yet.
+lookaround or backreferences.
+
+In the Web UI, open **Scenarios** below the UART output to edit and run a
+TypeScript scenario. It uses the same executor as the CLI. Share links can
+include the current scenario source; opening a link fills the editor but never
+starts the scenario or firmware automatically.
 See [DESIGN.md §11.7](DESIGN.md#117-シナリオ-typescript) and
 [the scenarios](examples/scenarios/).
 
