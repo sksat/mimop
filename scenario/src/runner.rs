@@ -372,7 +372,10 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             if shared.borrow().engine.outcome.failure.is_some() {
                 break;
             }
-            if driver.settled() {
+            let settled = driver.settled();
+            let scenario_inputs_pending =
+                (settled || !pending) && self.session.pending_scenario_inputs() != 0;
+            if settled && !scenario_inputs_pending {
                 let obligations = shared.borrow().engine.pending_obligations();
                 if obligations > 0 {
                     shared.borrow_mut().engine.fail(Failure::new(
@@ -410,7 +413,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
                 ));
                 break;
             }
-            if !pending {
+            if !pending && !scenario_inputs_pending {
                 shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::Stalled,
                     self.board.current_tick().0,

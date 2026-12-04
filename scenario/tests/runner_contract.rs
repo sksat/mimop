@@ -51,9 +51,10 @@ impl BoardControl for Fake {
         self.uart_attempts += 1;
         match self.uart_mode {
             1 => UartRxAccept::BaudUnconfigured,
-            2 | 3 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
+            2..=4 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
                 retry_tick: self.tick + 2,
             },
+            4 => UartRxAccept::BaudUnconfigured,
             _ => UartRxAccept::Accepted {
                 due_tick: Some(self.tick + 3),
             },
@@ -201,6 +202,85 @@ fn uart_queue_full_continuation_is_reported() {
     assert!(outcome.passed, "{outcome}");
     assert_eq!(outcome.inputs[0].continuations, vec![2]);
     assert_eq!(outcome.inputs[0].accepted, vec![(b'x', Some(5))]);
+}
+#[test]
+fn completed_main_waits_for_uart_continuation() {
+    let mut board = Fake {
+        uart_mode: 2,
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(20),
+        },
+        |s| async move {
+            s.uart(0)?.send("xyz", Some(9600))?;
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.end_tick, 2);
+    assert_eq!(outcome.inputs[0].continuations, vec![2]);
+    assert_eq!(
+        outcome.inputs[0].accepted,
+        vec![(b'x', Some(5)), (b'y', Some(5)), (b'z', Some(5))]
+    );
+}
+#[test]
+fn completed_main_reports_dropped_uart_retry() {
+    let mut board = Fake {
+        uart_mode: 4,
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(20),
+        },
+        |s| async move {
+            s.uart(0)?.send("xyz", None)?;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome.end_tick, 2);
+    assert_eq!(outcome.inputs[0].drops.len(), 1);
+    assert_eq!(outcome.failure.unwrap().kind, FailureKind::InputRejected);
+}
+#[test]
+fn future_file_input_does_not_delay_completed_main() {
+    use essiun_scenario::Runner;
+    use essiun_wave::input::{Action, At, InputEvent, Level, PinRef};
+    use essiun_wave::replay::InputSchedule;
+
+    let mut board = Fake::default();
+    let mut runner = Runner::new(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(20),
+        },
+    );
+    runner.session_mut().set_schedule(
+        InputSchedule::new(
+            vec![vec![InputEvent {
+                at: At::Tick(10),
+                action: Action::Gpio {
+                    pin: PinRef::Number(2),
+                    level: Level::High,
+                },
+            }]],
+            1_000_000,
+            &|_| None,
+        )
+        .unwrap(),
+    );
+    let outcome = runner.run(|_s| async { Ok(()) });
+    assert!(outcome.passed, "{outcome}");
+    assert_eq!(outcome.end_tick, 0);
+    assert_eq!(runner.finish().unwrap().remaining, 1);
 }
 #[test]
 fn halt_with_pending_main_is_board_halted() {

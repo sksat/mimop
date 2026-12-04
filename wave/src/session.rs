@@ -92,6 +92,16 @@ impl<'a> Session<'a> {
     pub fn next_stop(&self) -> Option<u64> {
         self.schedule.as_ref().and_then(InputSchedule::next_due)
     }
+    /// Scenario requests with continuations that have not reached an input boundary.
+    pub fn pending_scenario_inputs(&self) -> usize {
+        self.schedule.as_ref().map_or(0, |schedule| {
+            schedule
+                .pending()
+                .iter()
+                .filter(|event| event.source == SCENARIO_SOURCE)
+                .count()
+        })
+    }
     /// Apply inputs already due at the current boundary.
     pub fn apply_due_now<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
