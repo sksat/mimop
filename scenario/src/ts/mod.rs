@@ -1,6 +1,6 @@
 //! TypeScript source compilation and QuickJS scenario driver.
 mod runtime;
-pub use runtime::{run_compiled_with_runner, run_ts, run_ts_with_runner};
+pub use runtime::{TsRun, run_compiled_with_runner, run_ts, run_ts_with_runner};
 
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
@@ -15,13 +15,13 @@ use oxc::span::{GetSpan, SourceType, Span};
 use oxc::transformer::{TransformOptions, Transformer};
 use std::path::Path;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct CompileDiagnostic {
     pub message: String,
     pub line: u32,
     pub column: u32,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct CompileError {
     pub diagnostics: Vec<CompileDiagnostic>,
 }

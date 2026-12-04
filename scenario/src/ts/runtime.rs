@@ -2,7 +2,7 @@ use super::{CompileError, CompiledScript, compile};
 use crate::engine::{Condition, EventKind, ReadyResult, State};
 use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use crate::rng::Rng;
-use crate::runner::{BoundaryDriver, RunConfig, Runner};
+use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use crate::rust_api::Shared;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
@@ -669,6 +669,48 @@ impl Drop for JsDriver {
         self.rejections.borrow_mut().clear();
         self.context.take();
         self.runtime.take();
+    }
+}
+
+pub struct TsRun<'a>(ScenarioRun<'a>);
+impl<'a> TsRun<'a> {
+    pub fn start<B, H>(
+        board: &mut B,
+        session: Session<'a>,
+        config: RunConfig,
+        compiled: CompiledScript,
+        hook: H,
+    ) -> Self
+    where
+        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
+    {
+        Self(ScenarioRun::start_driver(
+            board,
+            session,
+            config,
+            |shared| JsDriver::new(shared, compiled),
+            hook,
+        ))
+    }
+    pub fn resume<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        max_ticks: u64,
+    ) -> Progress {
+        self.0.resume(board, max_ticks)
+    }
+    pub fn session(&self) -> &Session<'a> {
+        self.0.session()
+    }
+    pub fn config(&self) -> RunConfig {
+        self.0.config()
+    }
+    pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        self,
+        board: &mut B,
+    ) -> Result<essiun_wave::session::SessionReport, String> {
+        self.0.finish(board)
     }
 }
 
