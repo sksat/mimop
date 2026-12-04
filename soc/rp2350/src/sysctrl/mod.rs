@@ -171,9 +171,13 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             true
         }
         ticks::BASE => {
-            s.bringup.set_watchdog_tick_running(s.ticks.running(4), now);
+            let watchdog_running = s.ticks.running(4);
             s.ticks.write(offset, value, kind);
-            s.bringup.set_watchdog_tick_running(s.ticks.running(4), now);
+            let next_watchdog_running = s.ticks.running(4);
+            if watchdog_running != next_watchdog_running {
+                s.bringup
+                    .set_watchdog_tick_running(next_watchdog_running, now);
+            }
             if !s.ticks.running(2) || !s.ticks.running(3) {
                 s.leniency.record(Leniency::TimerWithoutTick);
             }
@@ -316,9 +320,12 @@ mod tests {
         let p = &mut sys.periph;
         let base = 0x400d_8000;
         assert_eq!(read(p, base, 0), Some(0x0700_0000));
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
         write(p, ticks::BASE + 0x30, 1, WriteKind::Set, 0);
         write(p, base + 4, 10, WriteKind::Normal, 0);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
         write(p, base, 1 << 30, WriteKind::Set, 0);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1500);
         assert_eq!(read(p, base, 750).unwrap() & 0x00ff_ffff, 5);
         write(p, base + 0xc, 0x55, WriteKind::Normal, 0);
         write(p, base + 0xc, 0xf0, WriteKind::Xor, 0);
@@ -329,6 +336,13 @@ mod tests {
         assert_eq!(read(p, base + 8, 0), Some(0));
         write(p, ticks::BASE + 0x30, 1, WriteKind::Clr, 750);
         assert_eq!(read(p, base, 1500).unwrap() & 0x00ff_ffff, 5);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
+        write(p, ticks::BASE + 0x30, 1, WriteKind::Set, 1500);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 2250);
+        write(p, base + 4, 2, WriteKind::Normal, 1500);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1800);
+        write(p, base, 1 << 31, WriteKind::Set, 1500);
+        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1500);
     }
 
     #[test]

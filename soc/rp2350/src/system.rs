@@ -1647,9 +1647,6 @@ impl Rp2350System {
         if self.halted {
             return false;
         }
-        if self.watchdog_halt_if_due() {
-            return false;
-        }
         // Profile: count every `step_one` entry that proceeds past the
         // halt early-out (matches the RP2040 placement). Note that a
         // mid-step `step_core` halt still ticks this counter once — the
@@ -1662,7 +1659,16 @@ impl Rp2350System {
             return false;
         }
 
-        if self.watchdog_halt_if_due() {
+        self.finish_tick()
+    }
+
+    #[inline(always)]
+    fn finish_tick(&mut self) -> bool {
+        // RP2350 settles peripherals at the incremented tick. Check here so
+        // TRIGGER ends the writing tick without advancing virtual time.
+        if self.current_tick.0 >= self.periph.sysctrl.bringup.watchdog_deadline() {
+            self.halted = true;
+            self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
             return false;
         }
 
@@ -1671,28 +1677,27 @@ impl Rp2350System {
         !self.halted
     }
 
-    fn watchdog_halt_if_due(&mut self) -> bool {
-        if self
-            .periph
-            .sysctrl
-            .bringup
-            .watchdog_due()
-            .is_some_and(|due| due <= self.current_tick.0)
-        {
+    /// [`Self::finish_tick`] for the batch loops, which have already advanced
+    /// `current_tick` past the tick whose instruction broke the window. The
+    /// watchdog test is kept on this out-of-line exit instead of before the
+    /// loops' increment: testing first reshaped the fused loops and cost
+    /// dma_memcpy_loop ~5.6 Ir/tick in the icount gate.
+    #[cold]
+    #[inline(never)]
+    fn finish_break_tick(&mut self) -> bool {
+        if self.current_tick.0 - 1 >= self.periph.sysctrl.bringup.watchdog_deadline() {
+            self.current_tick = Tick(self.current_tick.0 - 1);
             self.halted = true;
             self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
-            true
-        } else {
-            false
+            return false;
         }
+        self.settle_tick();
+        true
     }
 
     /// Post-CPU work for one virtual tick. The batch path calls this at the
     /// first event boundary or immediately after an MMIO/fault instruction.
     fn settle_tick(&mut self) {
-        if self.watchdog_halt_if_due() {
-            return;
-        }
         // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
@@ -2714,9 +2719,6 @@ impl Rp2350System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            if self.watchdog_halt_if_due() {
-                break;
-            }
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     self.batch_windows += 1;
@@ -2891,8 +2893,7 @@ impl Rp2350System {
             self.current_tick = Tick(self.current_tick.0 + 1);
             if brk {
                 self.batch_exits += 1;
-                self.settle_tick();
-                return true;
+                return self.finish_break_tick();
             }
             if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
                 self.batch_break = true;
@@ -3479,8 +3480,7 @@ impl Rp2350System {
         self.current_tick = Tick(self.current_tick.0 + 1);
         if brk {
             self.batch_break = true;
-            self.settle_tick();
-            return true;
+            return self.finish_break_tick();
         }
         if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
             self.batch_break = true;
@@ -3621,9 +3621,7 @@ impl Rp2350System {
         }
         let now = self.current_tick.0;
         let mut due = limit.0;
-        if let Some(watchdog_due) = self.periph.sysctrl.bringup.watchdog_due() {
-            due = due.min(watchdog_due);
-        }
+        due = due.min(self.periph.sysctrl.bringup.watchdog_deadline());
         for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
                 return None;

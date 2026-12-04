@@ -4752,6 +4752,48 @@ fn compare_far_targets(make: impl Fn() -> Rp2350System, d: u64) {
     }
 }
 
+#[test]
+fn watchdog_expiry_bounds_quiet_windows() {
+    const DEADLINE: u64 = 10 * 150;
+    let arm = |sys: &mut Rp2350System| {
+        use essiun_rp2350::sysctrl;
+        sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+        sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
+        sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
+    };
+    for make in [
+        Box::new(|| single(&COUNTER, arm)) as Box<dyn Fn() -> Rp2350System>,
+        Box::new(|| dual(&COUNTER, &COUNTER, arm)),
+        Box::new(|| single(&[0xbf30, 0xe7fd], arm)),
+    ] {
+        compare_far_targets(&make, DEADLINE);
+        let mut sys = make();
+        sys.run_until(Tick(DEADLINE + 1));
+        assert!(sys.is_halted());
+        assert_eq!(sys.current_tick(), Tick(DEADLINE));
+        assert_eq!(
+            sys.halt_reason(),
+            Some("watchdog reset is not modelled on RP2350")
+        );
+    }
+}
+
+#[test]
+fn watchdog_trigger_write_matches_step_one() {
+    let make = || {
+        single(&[0x6008, 0xe7fe], |sys| {
+            cpu(sys, 0).reg.r[0] = 1 << 31;
+            cpu(sys, 0).reg.r[1] = 0x400d_8000;
+        })
+    };
+    let mut reference = make();
+    assert!(!reference.step_one());
+    assert_eq!(reference.current_tick(), Tick(0));
+    let mut candidate = make();
+    candidate.run_until(Tick(1));
+    assert_same(&reference, &candidate, "watchdog TRIGGER write");
+}
+
 /// WFI with TIMER0 alarm 0's IRQ enabled; the handler clears INTR and counts
 /// at 0x2001_0000. `wrap` moves the counter low half to 0xFFFF_FF00 first so
 /// the alarm target crosses the 32-bit microsecond wrap.

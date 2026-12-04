@@ -42,6 +42,7 @@ pub struct Bringup {
     watchdog_tick_running: bool,
     watchdog_scratch: [u32; 8],
     watchdog_triggered: bool,
+    watchdog_deadline: u64,
     pub usb_enabled: bool,
     pub psm_forced_off: bool,
     pub input_read_lo: bool,
@@ -80,6 +81,7 @@ impl Default for Bringup {
             watchdog_tick_running: false,
             watchdog_scratch: [0; 8],
             watchdog_triggered: false,
+            watchdog_deadline: u64::MAX,
             usb_enabled: false,
             psm_forced_off: false,
             input_read_lo: false,
@@ -123,23 +125,27 @@ impl Bringup {
         }
     }
 
-    pub fn watchdog_due(&self) -> Option<u64> {
-        if self.watchdog_triggered {
-            Some(self.watchdog_set_at)
+    fn refresh_watchdog_deadline(&mut self) {
+        self.watchdog_deadline = if self.watchdog_triggered {
+            self.watchdog_set_at
         } else if self.watchdog_ctrl & (1 << 30) != 0 && self.watchdog_tick_running {
-            Some(
-                self.watchdog_set_at
-                    .saturating_add(u64::from(self.watchdog_remaining) * TICKS_PER_US),
-            )
+            self.watchdog_set_at
+                .saturating_add(u64::from(self.watchdog_remaining) * TICKS_PER_US)
         } else {
-            None
-        }
+            u64::MAX
+        };
+    }
+
+    #[inline]
+    pub fn watchdog_deadline(&self) -> u64 {
+        self.watchdog_deadline
     }
 
     pub fn set_watchdog_tick_running(&mut self, running: bool, now: u64) {
         self.watchdog_remaining = self.watchdog_time(now);
         self.watchdog_set_at = now;
         self.watchdog_tick_running = running;
+        self.refresh_watchdog_deadline();
     }
 
     pub fn read(&self, addr: u32, now: u64) -> u32 {
@@ -248,10 +254,12 @@ impl Bringup {
                     self.watchdog_remaining = time;
                     self.watchdog_set_at = now;
                     self.watchdog_triggered |= next & (1 << 31) != 0;
+                    self.refresh_watchdog_deadline();
                 }
                 4 => {
                     self.watchdog_remaining = val & WATCHDOG_MASK;
                     self.watchdog_set_at = now;
+                    self.refresh_watchdog_deadline();
                 }
                 0xc..=0x28 => {
                     let r = &mut self.watchdog_scratch[((off - 0xc) / 4) as usize];
