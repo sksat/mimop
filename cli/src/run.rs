@@ -240,6 +240,10 @@ pub struct RunResult {
 /// Exposed as `pub(crate)` so `check.rs` can receive a `Box<dyn CliBoard>`
 /// from [`execute`] and evaluate assertions against the live
 /// board after firmware execution.
+fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'static str> {
+    items.into_iter().collect()
+}
+
 pub(crate) trait CliBoard:
     BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals
 {
@@ -261,6 +265,10 @@ pub(crate) trait CliBoard:
     /// Optional: downcast to RP2040 SoC (immutable).
     fn as_rp2040(&self) -> Option<&Rp2040System> {
         None
+    }
+
+    fn leniencies(&self) -> Vec<&'static str> {
+        Vec::new()
     }
 
     /// Optional: take ownership of the RP2040 SoC (replacing it with a fresh one).
@@ -309,6 +317,14 @@ pub(crate) trait CliBoard:
 }
 
 impl CliBoard for PicoSystem {
+    fn leniencies(&self) -> Vec<&'static str> {
+        describe_leniencies(
+            self.soc()
+                .leniencies()
+                .into_iter()
+                .map(|item| item.description()),
+        )
+    }
     fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
         PicoSystem::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
     }
@@ -382,6 +398,14 @@ impl CliBoard for PicoSystem {
 }
 
 impl CliBoard for XiaoRp2040System {
+    fn leniencies(&self) -> Vec<&'static str> {
+        describe_leniencies(
+            self.soc()
+                .leniencies()
+                .into_iter()
+                .map(|item| item.description()),
+        )
+    }
     fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
         XiaoRp2040System::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
     }
@@ -455,6 +479,18 @@ impl CliBoard for XiaoRp2040System {
 }
 
 impl CliBoard for Pico2System {
+    fn leniencies(&self) -> Vec<&'static str> {
+        describe_leniencies(
+            self.soc()
+                .leniencies()
+                .into_iter()
+                .map(|item| item.description()),
+        )
+    }
+
+    fn print_trace_line(&self, regs: bool) {
+        output::print_rp2350_trace_line(self.soc(), regs);
+    }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         BoardSystemTrait::load_elf(self, data)
             .map_err(|e| format!("failed to load firmware: {}", e))?;
@@ -470,6 +506,18 @@ impl CliBoard for Pico2System {
 }
 
 impl CliBoard for XiaoRp2350System {
+    fn leniencies(&self) -> Vec<&'static str> {
+        describe_leniencies(
+            self.soc()
+                .leniencies()
+                .into_iter()
+                .map(|item| item.description()),
+        )
+    }
+
+    fn print_trace_line(&self, regs: bool) {
+        output::print_rp2350_trace_line(self.soc(), regs);
+    }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         BoardSystemTrait::load_elf(self, data)
             .map_err(|e| format!("failed to load firmware: {}", e))?;
@@ -1167,10 +1215,8 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
 
             if args.verbose {
                 output::print_summary(&result);
-                if let Some(soc) = board.as_rp2040() {
-                    for item in soc.leniencies() {
-                        eprintln!("model leniency: {}", item.description());
-                    }
+                for item in board.leniencies() {
+                    eprintln!("model leniency: {item}");
                 }
             }
 

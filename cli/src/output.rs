@@ -1,4 +1,5 @@
 use essiun_atmega328p::system::Atmega328pSystem;
+use essiun_rp_pico2::rp2350::system::{CpuCore, Rp2350System};
 use essiun_rp2040::system::Rp2040System;
 
 use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
@@ -19,6 +20,22 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
         );
     } else {
         eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.core0.cpu.pc);
+    }
+}
+
+/// Print the active RP2350 Arm core's PC and optional registers.
+pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
+    let CpuCore::Arm(core) = &sys.core0 else {
+        return;
+    };
+    if regs {
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, core.pc);
+        for i in 0..13 {
+            eprint!("r{}={:08X} ", i, core.reg.r[i]);
+        }
+        eprintln!("SP={:08X} LR={:08X}", core.reg.sp_main, core.reg.lr);
+    } else {
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, core.pc);
     }
 }
 
