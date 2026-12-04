@@ -1,6 +1,7 @@
+//! Cargo runner contract and semihosting process status mapping.
 use std::{
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use crate::{
@@ -25,7 +26,7 @@ pub struct TestRunnerArgs {
     /// Board to emulate (default: pico)
     #[arg(long, value_enum, default_value_t = Board::Pico)]
     board: Board,
-    /// Virtual tick limit (default: 10 seconds at board sys_clk)
+    /// Virtual tick limit (default: 10 s of virtual time at board sys_clk)
     #[arg(long)]
     timeout: Option<u64>,
     /// RTT output mode (default: auto, when _SEGGER_RTT exists)
@@ -34,11 +35,13 @@ pub struct TestRunnerArgs {
     /// Print load and stop details
     #[arg(long)]
     verbose: bool,
-    /// ELF firmware to run
-    elf: PathBuf,
-    /// Arguments passed through to SYS_GET_CMDLINE
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    args: Vec<String>,
+    /// Fault handling on RP2350 boards (default: halt, like probe-rs's
+    /// HardFault vector catch; `deliver` runs the firmware's fault handlers)
+    #[arg(long, value_enum)]
+    fault_policy: Option<FaultPolicyArg>,
+    /// ELF firmware followed by raw arguments passed to SYS_GET_CMDLINE
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+    firmware_and_args: Vec<String>,
 }
 
 pub(crate) struct Outcome {
@@ -82,9 +85,16 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     rtt: RttMode,
     verbose: bool,
     fault_policy: Option<FaultPolicyArg>,
+    board_name: Board,
 ) -> Result<Outcome, String> {
     let loaded = board.load_elf(data)?;
-    if let Some(policy) = fault_policy {
+    // probe-rs stops a test on HardFault (vector catch); halting before
+    // delivery gives the same fast status-101 failure for panic-probe's UDF
+    // instead of spinning in cortex-m-rt's HardFault loop until the timeout.
+    let policy = fault_policy.or_else(|| {
+        matches!(board_name, Board::Pico2 | Board::XiaoRp2350).then_some(FaultPolicyArg::Halt)
+    });
+    if let Some(policy) = policy {
         board
             .set_fault_policy(policy.into())
             .map_err(|e| format!("--fault-policy: {e}"))?;
@@ -123,8 +133,8 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         io::stderr()
             .write_all(&host.take_stderr())
             .map_err(|e| e.to_string())?;
-        for op in host.take_warnings() {
-            eprintln!("warning: unsupported semihosting operation 0x{op:x}");
+        for message in host.take_warnings() {
+            eprintln!("warning: semihosting: {message}");
         }
         if let Some(reader) = &mut reader
             && let Some(cap) = board.rtt_capability()
@@ -142,14 +152,26 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
                 break (code, true, false);
             }
             SemihostStop::Halted => {
-                eprintln!("HALTED: {}", board.halt_reason().unwrap_or("no progress"));
+                let reason = board.halt_reason().unwrap_or("no progress");
+                eprintln!("HALTED: {reason}");
+                if matches!(board_name, Board::Pico | Board::XiaoRp2040)
+                    && reason.contains("UndefinedInstruction")
+                {
+                    eprintln!(
+                        "hint: if this ELF targets thumbv8m (RP2350), pass --board pico2 or xiao-rp2350"
+                    );
+                }
                 if let Some(lockup) = board.lockup_report() {
                     eprintln!("{lockup}");
                 }
                 break (101, false, true);
             }
             SemihostStop::Limit => {
-                eprintln!("TIMEOUT: virtual tick limit {} reached", limit.0);
+                eprintln!(
+                    "TIMEOUT: virtual time limit reached after {} s ({} ticks); raise it with --timeout <ticks>",
+                    limit.0 as f64 / hz as f64,
+                    limit.0
+                );
                 break (124, false, false);
             }
         }
@@ -185,6 +207,7 @@ fn execute(
         return Err("semihosting requires an ELF firmware file".into());
     }
     let line = cmdline(path, args);
+    let board_name = board;
     macro_rules! board {
         ($ty:ty) => {{
             let mut board = <$ty>::new();
@@ -194,7 +217,16 @@ fn execute(
                     .map_err(|e| format!("invalid circuit JSON: {e}"))?;
                 CliBoard::load_circuit(&mut board, &graph)?;
             }
-            drive(board, &data, &line, timeout, rtt, verbose, fault_policy)
+            drive(
+                board,
+                &data,
+                &line,
+                timeout,
+                rtt,
+                verbose,
+                fault_policy,
+                board_name,
+            )
         }};
     }
     match board {
@@ -209,13 +241,13 @@ fn execute(
 pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
     match execute(
         args.board,
-        &args.elf,
-        &args.args,
+        Path::new(&args.firmware_and_args[0]),
+        &args.firmware_and_args[1..],
         args.timeout,
         args.rtt,
         args.verbose,
         None,
-        None,
+        args.fault_policy,
     ) {
         Ok(out) => out.status,
         Err(e) => {
@@ -367,5 +399,42 @@ mod tests {
             .0,
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: Command,
+    }
+    #[derive(clap::Subcommand)]
+    enum Command {
+        TestRunner(TestRunnerArgs),
+    }
+    #[test]
+    fn arguments_after_elf_are_raw() {
+        let parsed = Cli::try_parse_from([
+            "essiun",
+            "test-runner",
+            "x.elf",
+            "--help",
+            "--timeout",
+            "1",
+            "--verbose",
+        ])
+        .unwrap();
+        let Command::TestRunner(args) = parsed.command;
+        assert_eq!(
+            args.firmware_and_args,
+            ["x.elf", "--help", "--timeout", "1", "--verbose"]
+        );
+        let parsed =
+            Cli::try_parse_from(["essiun", "test-runner", "--timeout", "0", "x.elf"]).unwrap();
+        let Command::TestRunner(args) = parsed.command;
+        assert_eq!(args.timeout, Some(0));
     }
 }

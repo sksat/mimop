@@ -1,29 +1,6 @@
 //! Instruction-boundary semihosting hook for the ARM cores.
-use crate::cpu::Apsr;
 use crate::mpu::Access;
 use crate::system::{CpuCore, Rp2350System};
-
-// ARMv8-M ITSTATE[7:4] gates instruction execution; a skipped BKPT is not a host call.
-fn condition_matches(cond: u8, a: &Apsr) -> bool {
-    match cond {
-        0 => a.z,
-        1 => !a.z,
-        2 => a.c,
-        3 => !a.c,
-        4 => a.n,
-        5 => !a.n,
-        6 => a.v,
-        7 => !a.v,
-        8 => a.c && !a.z,
-        9 => !a.c || a.z,
-        10 => a.n == a.v,
-        11 => a.n != a.v,
-        12 => !a.z && a.n == a.v,
-        13 => a.z || a.n != a.v,
-        14 => true,
-        _ => false,
-    }
-}
 
 use essiun_core::{debug::CoreId, rtt_poller::RttMemory, semihosting::SemihostTarget};
 
@@ -43,11 +20,7 @@ impl SemihostTarget for Rp2350System {
                 continue;
             };
             let pc = cpu.reg.pc;
-            if pc & 1 != 0
-                || !cpu.reg.epsr_t
-                || (cpu.reg.it_state & 0x0f != 0
-                    && !condition_matches(cpu.reg.it_state >> 4, &cpu.reg.apsr))
-            {
+            if pc & 1 != 0 || !cpu.reg.epsr_t {
                 continue;
             }
             let (mpu, scs) = if core == 0 {
@@ -117,6 +90,42 @@ mod tests {
             c.reg.sp_main = 0x2008_0000;
         }
         s
+    }
+    #[test]
+    fn load_elf_sets_core0_vtor() {
+        let base = 0x2000_0000u32;
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x2004_2000u32.to_le_bytes());
+        data.extend_from_slice(&(base + 9).to_le_bytes());
+        data.extend_from_slice(&0xbf00u16.to_le_bytes());
+        let mut elf = Vec::new();
+        elf.extend_from_slice(b"\x7fELF\x01\x01\x01\x00");
+        elf.extend_from_slice(&[0; 8]);
+        elf.extend_from_slice(&2u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&52u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&52u16.to_le_bytes());
+        elf.extend_from_slice(&32u16.to_le_bytes());
+        elf.extend_from_slice(&1u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&84u32.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&5u32.to_le_bytes());
+        elf.extend_from_slice(&4u32.to_le_bytes());
+        elf.extend_from_slice(&data);
+        let mut s = Rp2350System::new();
+        let result = s.load_elf(&elf).unwrap();
+        assert_eq!(s.scs0.read(0xD08), result.vtor);
     }
     #[test]
     fn mpu_execute_never_bkpt_takes_memmanage_instead_of_semihosting() {
@@ -189,12 +198,12 @@ mod tests {
         };
         cpu.reg.it_state = 0x08;
         cpu.reg.apsr.z = false;
-        assert_eq!(s.semihost_pending(), None);
-        let CpuCore::Arm(cpu) = &mut s.core0 else {
+        assert_eq!(s.semihost_pending(), Some(0));
+        s.semihost_complete(0, 0);
+        let CpuCore::Arm(cpu) = &s.core0 else {
             panic!("ARM expected")
         };
-        cpu.reg.apsr.z = true;
-        assert_eq!(s.semihost_pending(), Some(0));
+        assert_eq!(cpu.reg.it_state, 0);
     }
     #[test]
     fn intercepted_bkpt_advances_itstate_and_next_instruction_runs() {

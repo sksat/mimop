@@ -34,3 +34,15 @@ name = "hello"
 path = "src/bin/hello.rs"
 test = false
 bench = false
+
+[[test]]
+name = "exit42"
+harness = false
+
+[[test]]
+name = "halt"
+harness = false
+
+[[test]]
+name = "exception"
+harness = false

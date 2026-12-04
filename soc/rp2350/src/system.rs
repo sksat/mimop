@@ -1409,6 +1409,7 @@ impl Rp2350System {
     /// Load an ELF and perform the Cortex-M reset sequence on core0.
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        self.scs0.write(0xD08, result.vtor);
         match &mut self.core0 {
             CpuCore::Arm(state) => {
                 state.reg.pc = result.entry_point;

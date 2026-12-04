@@ -290,7 +290,17 @@ runner = "essiun test-runner --board pico"
 rustflags = ["-C", "link-arg=-Tlink.x"]
 ```
 
-Run `cargo test`. CLI users can also use `essiun run --semihosting` and `essiun check --semihosting`. Use `--board pico2`, `xiao-rp2040`, or `xiao-rp2350` for those Arm boards. `cortex-m-semihosting` output and exit, the `semihosting` crate's exit, and `defmt-test` over `defmt-rtt` work. Add `-C link-arg=-Tdefmt.x` and `DEFMT_LOG=info` for defmt. The command line returned by `SYS_GET_CMDLINE` is the ELF file name followed by runner arguments separated by spaces; arguments with whitespace or quotes are double quoted, with backslashes and quotes escaped.
+For RP2350 Arm firmware, use the M33 target and runner:
+
+```toml
+[build]
+target = "thumbv8m.main-none-eabihf"
+[target.thumbv8m.main-none-eabihf]
+runner = "essiun test-runner --board pico2"
+rustflags = ["-C", "link-arg=-Tlink.x"]
+```
+
+Run `cargo test`. CLI users can also use `essiun run --semihosting` and `essiun check --semihosting`. Use `--board pico2`, `xiao-rp2040`, or `xiao-rp2350` for those Arm boards. `cortex-m-semihosting` output and exit, SYS_EXIT_EXTENDED status subcodes (including the raw [exit42 example](examples/semihosting-hello/tests/exit42.rs)), and `defmt-test` over `defmt-rtt` work. Add `-C link-arg=-Tdefmt.x` and `DEFMT_LOG=info` for defmt. The command line returned by `SYS_GET_CMDLINE` is the ELF file name followed by runner arguments separated by spaces; arguments with whitespace or quotes are double quoted, with backslashes and quotes escaped.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -300,13 +310,17 @@ Run `cargo test`. CLI users can also use `essiun run --semihosting` and `essiun 
 | 124 | Virtual time limit |
 | 2 | CLI, usage, or load error |
 
+Firmware statuses 2, 101, and 124 collide with CLI error, halt, and timeout codes. The `error:`, `HALTED:`, or `TIMEOUT:` line on stderr identifies the emulator condition.
+
 Working projects: [`examples/semihosting-hello`](examples/semihosting-hello/)
-and [`examples/defmt-test-hello`](examples/defmt-test-hello/). Make the panic
-handler report failure through semihosting (as those examples do, e.g.
-`cortex_m_semihosting::debug::exit(EXIT_FAILURE)`): `panic-probe` relies on
-probe-rs catching the resulting HardFault, which essiun does not do, so a
-panicking test would only stop at the virtual time limit (default 10 s of
-virtual time, `--timeout <TICKS>`).
+and [`examples/defmt-test-hello`](examples/defmt-test-hello/). `panic-probe`
+emits a UDF that halts immediately with status 101 on all four Arm boards
+(on the RP2350 boards the runner defaults to `--fault-policy halt`, like
+probe-rs's HardFault vector catch; pass `--fault-policy deliver` to run the
+firmware's fault handlers instead).
+Use a semihosting exit in the panic handler when tests need a specific status
+or panic message. The default timeout is 10 s of virtual time; `--timeout <TICKS>`
+overrides it.
 
 Host file access is unavailable and stdin returns EOF. UART0 bytes are printed at the end, so their order relative to semihosting and RTT output is lost. `embedded-test`'s probe-rs list/run protocol is not supported yet. Semihosting supports RP2040/RP2350 Arm cores, not AVR or RISC-V.
 

@@ -411,12 +411,13 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 
 **検出方式と理由。** RP2040 は BKPT を NOP として実行する。RP2350 の Breakpoint halt は tick の途中で止まるため resume できない。そのため semihost 専用 driver が各 `step_one` の前に「次に実行する命令が BKPT #0xAB か」を確認する。通常経路と fast path は変更せず、通常実行の icount は不変。
 
-**意味論。** ホスト処理の仮想時間は 0。割り込みより先に BKPT が retire したのと等価に、戻り値を r0 に置いて PC を進める。対応操作は `SYS_OPEN/CLOSE/WRITEC/WRITE0/WRITE/READ/READC/ISERROR/ISTTY/SEEK/FLEN/CLOCK/TIME/ERRNO/GET_CMDLINE/HEAPINFO/EXIT/EXIT_EXTENDED/ELAPSED/TICKFREQ`。`:tt` と `:semihosting-features` を提供する。
+**意味論。** ホスト処理の仮想時間は 0。割り込みより先に BKPT が retire したのと等価に、戻り値を r0 に置いて PC を進める。対応操作は `SYS_OPEN/CLOSE/WRITEC/WRITE0/WRITE/READ/READC/ISERROR/ISTTY/SEEK/FLEN/CLOCK/TIME/ERRNO/GET_CMDLINE/HEAPINFO/EXIT/EXIT_EXTENDED/ELAPSED/TICKFREQ`。`:tt` と `:semihosting-features` を提供する。`SYS_EXIT_EXTENDED` の引数ブロックが読めない場合は警告して RunTimeErrorUnknown で終了する。RP2350 の IT ブロック内の BKPT は ARM ARM に従い条件に関係なく実行し、retire 時に ITSTATE を進める。
 
 **制限。**
 
 - core0 が同 tick 中に core1 の次命令へ BKPT を書くと事前検出から漏れる。RP2040 では NOP になり、RP2350 では従来どおり Breakpoint halt になる。
 - ROM/XIP/SRAM 以外の PC は検出対象外。ホストファイルアクセスは不可、stdin は EOF。
+- `SYS_READ`、`SYS_GET_CMDLINE`、`SYS_HEAPINFO`、`SYS_ELAPSED` の guest への書き込みは debug memory interface を通るため read-only 判定を迂回する。ROM/XIP flash を指す pointer は実機なら fault する場所でも emulated image を上書きする。
 - `SYS_HEAPINFO` は全 0 (「不明」、newlib crt0 は linker script の heap/stack を使う) を返す。ホストは firmware の memory map を知らないため値を作らない。
 - `SYS_TIME` は固定 epoch 0 に仮想秒を加える。`embedded-test` の probe-rs list/run protocol は未対応。AVR と RISC-V には非対応。
 
@@ -426,6 +427,8 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 | 101 | halt / lockup |
 | 124 | 仮想時間 timeout |
 | 2 | CLI・読み込みエラー |
+
+firmware の status 2、101、124 は CLI エラー・halt・timeout と重なる。stderr の `error:`、`HALTED:`、`TIMEOUT:` 行で区別する。`SYS_EXIT_EXTENDED` の subcode は process status に写し、raw call の `examples/semihosting-hello/tests/exit42.rs` で E2E 検証する。`panic-probe` の UDF は 4 board で即座に halt し status 101 になる。RP2350 board の semihost 実行は既定で `--fault-policy halt` とする。probe-rs が HardFault の vector catch でテストを止めるのと同じ扱いで、cortex-m-rt の HardFault ループで timeout まで回るのを避ける。fault handler を動かすテストは `--fault-policy deliver` を指定する。RP2350 の `load_elf` は RP2040 と同様に VTOR を vector table に設定する (bootrom が image 起動時に行う処理に相当)。panic handler から semihosting exit する必要があるのは特定の status または message を返したい場合である。thumbv8m.main-none-eabihf は `essiun test-runner --board pico2` で実行する。
 
 RTT は各 semihosting call と約 1 ms の仮想時間ごとに poll する。この間隔は標準の 1 KiB ring buffer が通常のログ速度で溢れないようにするための目安であり、極端な出力速度では損失しうる。
 

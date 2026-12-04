@@ -5,7 +5,10 @@
 //! EXIT_EXTENDED, ELAPSED, and TICKFREQ. Host files are unsupported; `:tt`
 //! stdin is EOF and SYS_READC returns -1. Unsupported file operations return
 //! newlib-style ENOSYS (88); bad handles use EBADF (9), missing files ENOENT
-//! (2), and invalid arguments EINVAL (22). SYS_TIME is the configured Unix
+//! (2), and invalid arguments EINVAL (22). Unreadable or unwritable guest pointers
+//! return -1 with EINVAL, except SYS_WRITE returns the full length unwritten
+//! with EINVAL. An unreadable SYS_EXIT_EXTENDED block exits with failure and
+//! a warning. SYS_TIME is the configured Unix
 //! epoch plus whole virtual seconds. A service call advances zero virtual time.
 
 use crate::{board::BoardSystem, debug::CoreId, rtt_poller::RttMemory, time::Tick};
@@ -116,7 +119,9 @@ pub struct Semihost {
     handles: Vec<Handle>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    warnings: Vec<u32>,
+    warnings: Vec<String>,
+    refused_paths: Vec<Vec<u8>>,
+    refused_paths_suppressed: bool,
     // Survives take_warnings(): hosts drain after every call, and a
     // firmware polling an unsupported op must not flood stderr.
     reported: Vec<u32>,
@@ -135,6 +140,8 @@ impl Semihost {
             stderr: Vec::new(),
             warnings: Vec::new(),
             reported: Vec::new(),
+            refused_paths: Vec::new(),
+            refused_paths_suppressed: false,
         }
     }
     /// Drain ABI `:tt` stdout and "SYS_WRITEC"/"SYS_WRITE0" bytes.
@@ -145,9 +152,43 @@ impl Semihost {
     pub fn take_stderr(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.stderr)
     }
-    /// Drain distinct raw unknown ABI operation numbers, reported once each.
-    pub fn take_warnings(&mut self) -> Vec<u32> {
+    /// Drain human-readable warnings for refused operations and paths.
+    pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
+    }
+    fn warn_op(&mut self, op: u32) {
+        if self.reported.contains(&op) {
+            return;
+        }
+        self.reported.push(op);
+        let name = match op {
+            SYS_SYSTEM => "SYS_SYSTEM",
+            SYS_REMOVE => "SYS_REMOVE",
+            SYS_RENAME => "SYS_RENAME",
+            SYS_TMPNAM => "SYS_TMPNAM",
+            SYS_ENSURE => "SYS_ENSURE",
+            _ => "unknown operation",
+        };
+        self.warnings
+            .push(format!("{name} (0x{op:x}) is not supported"));
+    }
+    fn warn_path(&mut self, path: &[u8]) {
+        if self.refused_paths.iter().any(|p| p == path) {
+            return;
+        }
+        if self.refused_paths.len() == 16 {
+            if !self.refused_paths_suppressed {
+                self.warnings
+                    .push("further refused opens suppressed".into());
+                self.refused_paths_suppressed = true;
+            }
+            return;
+        }
+        self.refused_paths.push(path.to_vec());
+        self.warnings.push(format!(
+            "SYS_OPEN {:?} refused: host file access is disabled",
+            String::from_utf8_lossy(path)
+        ));
     }
     fn fail(&mut self, errno: u32) -> Action {
         self.errno = errno;
@@ -197,9 +238,12 @@ impl Semihost {
             (b":tt", 0..=3) => HandleKind::Stdin,
             (b":tt", 4..=7) => HandleKind::Stdout,
             (b":tt", 8..=11) => HandleKind::Stderr,
-            (b":semihosting-features", 0..=3) => HandleKind::Features { offset: 0 },
-            (b":semihosting-features", _) => return self.fail(INVAL),
-            _ => return self.fail(NOENT),
+            (b":semihosting-features", 0..=1) => HandleKind::Features { offset: 0 },
+            (b":semihosting-features", _) | (b":tt", _) => return self.fail(INVAL),
+            _ => {
+                self.warn_path(&name);
+                return self.fail(NOENT);
+            }
         };
         let id = self.next_handle;
         self.next_handle = self.next_handle.wrapping_add(1).max(1);
@@ -214,19 +258,18 @@ impl Semihost {
             return self.fail(BADF);
         };
         let len = p[2] as usize;
-        if len > MAX_TRANSFER {
-            return self.fail(INVAL);
-        }
+        let chunk = len.min(MAX_TRANSFER);
         if op == SYS_WRITE {
             if !matches!(kind, HandleKind::Stdout | HandleKind::Stderr) {
                 return self.fail(BADF);
             }
-            let mut bytes = vec![0; len];
-            if mem.read_memory(p[1], &mut bytes) != len {
+            let mut bytes = vec![0; chunk];
+            if mem.read_memory(p[1], &mut bytes) != chunk {
                 self.errno = INVAL;
                 return Action::Return(p[2]);
             }
-            self.output(kind, &bytes)
+            self.output(kind, &bytes);
+            Action::Return((len - chunk) as u32)
         } else {
             match kind {
                 HandleKind::Stdin => Action::Return(p[2]),
@@ -234,7 +277,7 @@ impl Semihost {
                     if offset >= FEATURES.len() {
                         return Action::Return(p[2]);
                     }
-                    let n = len.min(FEATURES.len().saturating_sub(offset));
+                    let n = chunk.min(FEATURES.len().saturating_sub(offset));
                     if mem.write_memory(p[1], &FEATURES[offset..offset + n]) != n {
                         return self.fail(INVAL);
                     }
@@ -337,7 +380,10 @@ impl Semihost {
                     None => self.fail(BADF),
                 }
             }
-            SYS_ENSURE | SYS_TMPNAM | SYS_REMOVE | SYS_RENAME | SYS_SYSTEM => self.fail(NOSYS),
+            SYS_ENSURE | SYS_TMPNAM | SYS_REMOVE | SYS_RENAME | SYS_SYSTEM => {
+                self.warn_op(op);
+                self.fail(NOSYS)
+            }
             SYS_CLOCK => Action::Return(if self.sys_clk_hz == 0 {
                 0
             } else {
@@ -385,7 +431,13 @@ impl Semihost {
             }),
             SYS_EXIT_EXTENDED => {
                 let Some(p) = Self::words(mem, param, 2) else {
-                    return self.fail(INVAL);
+                    self.warnings.push(format!(
+                        "SYS_EXIT_EXTENDED argument block at 0x{param:x} is unreadable"
+                    ));
+                    return Action::Exit(ExitRequest {
+                        reason: ADP_STOPPED_RUN_TIME_ERROR_UNKNOWN,
+                        subcode: None,
+                    });
                 };
                 Action::Exit(ExitRequest {
                     reason: p[0],
@@ -401,10 +453,7 @@ impl Semihost {
             }
             SYS_TICKFREQ => Action::Return(self.sys_clk_hz as u32),
             _ => {
-                if !self.reported.contains(&op) {
-                    self.reported.push(op);
-                    self.warnings.push(op);
-                }
+                self.warn_op(op);
                 self.fail(NOSYS)
             }
         }

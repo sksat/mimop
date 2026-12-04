@@ -3,3 +3,7 @@ target = "thumbv6m-none-eabi"
 [target.thumbv6m-none-eabi]
 runner = "essiun test-runner --board pico"
 rustflags = ["-C", "link-arg=-Tlink.x"]
+
+[target.thumbv8m.main-none-eabihf]
+runner = "essiun test-runner --board pico2"
+rustflags = ["-C", "link-arg=-Tlink.x"]

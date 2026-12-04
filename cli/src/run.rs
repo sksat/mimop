@@ -77,7 +77,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Stop at this virtual tick (default: 100000; with --scenario: 10 s)
+    /// Stop at this virtual tick (default: 100000; with --semihosting: 10 s of virtual time)
     #[arg(long)]
     pub timeout: Option<u64>,
 
@@ -1188,6 +1188,15 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
             if !scenario_passed(&scenario) || result.halted {
                 if let Some(reason) = &result.halt_reason {
                     eprintln!("HALTED: {}", reason);
+                    if reason.contains("Breakpoint")
+                        && (reason.contains("171")
+                            || reason.contains("0xab")
+                            || reason.contains("0xAB"))
+                    {
+                        eprintln!(
+                            "hint: BKPT 0xAB is a semihosting call; rerun with --semihosting (or use essiun test-runner)"
+                        );
+                    }
                 }
                 output::print_lockup(&result);
                 1

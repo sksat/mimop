@@ -1,14 +1,19 @@
 use std::{path::PathBuf, process::Command};
 
-fn target_installed() -> bool {
+fn target_installed_for(target: &str) -> bool {
     let output = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()
         .unwrap();
     assert!(output.status.success());
     PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
-        .join("lib/rustlib/thumbv6m-none-eabi")
+        .join("lib/rustlib")
+        .join(target)
         .exists()
+}
+
+fn target_installed() -> bool {
+    target_installed_for("thumbv6m-none-eabi")
 }
 
 fn example_target(name: &str) -> PathBuf {
@@ -30,7 +35,12 @@ fn example(name: &str, board: &str, args: &[&str]) -> std::process::Output {
     Command::new("cargo")
         .current_dir(dir)
         .arg("test")
+        .arg("--locked")
         .args(args)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        .env_remove("CARGO_BUILD_TARGET")
         .env("CARGO_TARGET_DIR", example_target(name))
         .env(
             "CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER",
@@ -76,6 +86,34 @@ fn semihosting_hello_cargo_runner() {
         "{}",
         output(&out)
     );
+    let out = example(
+        "semihosting-hello",
+        "pico",
+        &[
+            "--test",
+            "hello",
+            "--",
+            "--help",
+            "--timeout",
+            "1",
+            "--verbose",
+        ],
+    );
+    assert!(out.status.success(), "{}", output(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|line| line.starts_with("cmdline: hello-")
+                && line.ends_with(" --help --timeout 1 --verbose")),
+        "{}",
+        output(&out)
+    );
+    let out = example(
+        "semihosting-hello",
+        "pico",
+        &["--test", "fail", "--", "--help"],
+    );
+    assert!(!out.status.success(), "{}", output(&out));
     let out = example("semihosting-hello", "pico", &["--test", "fail"]);
     assert!(!out.status.success(), "{}", output(&out));
     assert!(
@@ -84,6 +122,8 @@ fn semihosting_hello_cargo_runner() {
         output(&out)
     );
 
+    let built = example("semihosting-hello", "pico", &["--no-run"]);
+    assert!(built.status.success(), "{}", output(&built));
     let deps = example_target("semihosting-hello").join("thumbv6m-none-eabi/debug/deps");
     let find_elf = |prefix: &str| {
         std::fs::read_dir(&deps)
@@ -102,6 +142,66 @@ fn semihosting_hello_cargo_runner() {
     let elf = find_elf("hello-");
     let fail_elf = find_elf("fail-");
     let bin = env!("CARGO_BIN_EXE_essiun");
+    let exit42_elf = find_elf("exit42-");
+    let halt_elf = find_elf("halt-");
+    let exception_elf = find_elf("exception-");
+    for board in ["pico", "pico2"] {
+        for (elf, code, marker) in [
+            (&fail_elf, 1, "intentional failure"),
+            (&exit42_elf, 42, ""),
+            (&halt_elf, 101, "HALTED:"),
+            (&exception_elf, 0, "exception handler ran"),
+        ] {
+            let out = Command::new(bin)
+                .args(["test-runner", "--board", board])
+                .arg(elf)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{board}: {}", output(&out));
+            assert!(output(&out).contains(marker), "{board}: {}", output(&out));
+        }
+        let out = Command::new(bin)
+            .args(["test-runner", "--board", board, "--timeout", "0"])
+            .arg(&elf)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(124), "{board}: {}", output(&out));
+        assert!(output(&out).contains("TIMEOUT:"), "{}", output(&out));
+    }
+    // Opting into architectural delivery runs cortex-m-rt's HardFault
+    // handler (an endless loop), so the run ends at the tick limit.
+    let deliver = Command::new(bin)
+        .args([
+            "test-runner",
+            "--board",
+            "pico2",
+            "--fault-policy",
+            "deliver",
+            "--timeout",
+            "1000000",
+        ])
+        .arg(&halt_elf)
+        .output()
+        .unwrap();
+    assert_eq!(deliver.status.code(), Some(124), "{}", output(&deliver));
+    for board in ["xiao-rp2040", "xiao-rp2350"] {
+        let out = Command::new(bin)
+            .args(["test-runner", "--board", board])
+            .arg(&elf)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{board}: {}", output(&out));
+    }
+    let plain_run = Command::new(bin)
+        .args(["run", "--board", "pico2"])
+        .arg(&elf)
+        .output()
+        .unwrap();
+    assert!(
+        output(&plain_run).contains("hint: BKPT 0xAB is a semihosting call"),
+        "{}",
+        output(&plain_run)
+    );
     let timeout = Command::new(bin)
         .args(["test-runner", "--timeout", "0"])
         .arg(&elf)
@@ -234,4 +334,57 @@ fn direct_cli_errors() {
         "{}",
         output(&ignored)
     );
+}
+
+#[test]
+fn thumbv8m_cargo_runner() {
+    if !target_installed_for("thumbv8m.main-none-eabihf") {
+        eprintln!("skipped: thumbv8m.main-none-eabihf target unavailable");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/semihosting-hello");
+    let target = "thumbv8m.main-none-eabihf";
+    let target_dir = example_target("semihosting-hello-v8m");
+    let build = Command::new("cargo")
+        .current_dir(&dir)
+        .args(["test", "--locked", "--no-run", "--target", target])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env(
+            "CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER",
+            format!("{} test-runner --board pico2", env!("CARGO_BIN_EXE_essiun")),
+        )
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        .env_remove("CARGO_BUILD_TARGET")
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", output(&build));
+    let deps = target_dir.join(target).join("debug/deps");
+    for board in ["pico2", "xiao-rp2350"] {
+        for (prefix, code) in [("hello-", 0), ("fail-", 1), ("exception-", 0)] {
+            let elf = std::fs::read_dir(&deps)
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .find(|p| {
+                    p.file_name().unwrap().to_string_lossy().starts_with(prefix)
+                        && p.extension().is_none()
+                })
+                .unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+                .args(["test-runner", "--board", board])
+                .arg(elf)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{board}: {}", output(&out));
+            if prefix == "exception-" {
+                assert!(
+                    output(&out).contains("exception handler ran"),
+                    "{}",
+                    output(&out)
+                );
+            }
+        }
+    }
 }

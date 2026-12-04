@@ -156,7 +156,10 @@ fn tty_modes_stdin_stderr_and_heapinfo() {
     assert_eq!(&m.0[400..416], &[0; 16]);
     assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
     assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
-    assert_eq!(s.take_warnings(), vec![0xffff]);
+    assert_eq!(
+        s.take_warnings(),
+        vec!["unknown operation (0xffff) is not supported"]
+    );
     // Hosts drain after every call; an op already reported stays silent.
     assert_eq!(ret(&mut s, 0xffff, 0, &mut m), u32::MAX);
     assert!(s.take_warnings().is_empty());
@@ -357,12 +360,133 @@ fn run_accepts_dyn_semihost_board() {
     assert_eq!(board.result, None);
 }
 
+#[test]
+fn pointer_failures_and_transfer_limits() {
+    let (mut s, mut m) = setup();
+    for (op, ptr) in [
+        (SYS_WRITEC, 70000),
+        (SYS_WRITE0, 70000),
+        (SYS_GET_CMDLINE, 70000),
+        (SYS_HEAPINFO, 70000),
+        (SYS_ELAPSED, 70000),
+        (SYS_SEEK, 70000),
+        (SYS_CLOSE, 70000),
+        (SYS_ISERROR, 70000),
+        (SYS_ISTTY, 70000),
+        (SYS_FLEN, 70000),
+    ] {
+        assert_eq!(ret(&mut s, op, ptr, &mut m), u32::MAX);
+        assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    }
+    for op in [SYS_OPEN, SYS_READ, SYS_WRITE] {
+        assert_eq!(ret(&mut s, op, 70000, &mut m), u32::MAX);
+        assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    }
+    put(&mut m, 0, &[69999, 4]);
+    assert_eq!(ret(&mut s, SYS_GET_CMDLINE, 0, &mut m), u32::MAX);
+    put(&mut m, 0, &[100, 3]);
+    assert_eq!(ret(&mut s, SYS_GET_CMDLINE, 0, &mut m), u32::MAX);
+    put(&mut m, 0, &[69999]);
+    assert_eq!(ret(&mut s, SYS_HEAPINFO, 0, &mut m), u32::MAX);
+    put(&mut m, 0, &[100, 0, 257]);
+    assert_eq!(ret(&mut s, SYS_OPEN, 0, &mut m), u32::MAX);
+    put(&mut m, 0, &[70000, 0, 3]);
+    assert_eq!(ret(&mut s, SYS_OPEN, 0, &mut m), u32::MAX);
+    m.0[100..121].copy_from_slice(b":semihosting-features");
+    for mode in [2, 3, 11] {
+        put(&mut m, 0, &[100, mode, 21]);
+        assert_eq!(ret(&mut s, SYS_OPEN, 0, &mut m), u32::MAX);
+        assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    }
+    put(&mut m, 0, &[100, 0, 21]);
+    let features = ret(&mut s, SYS_OPEN, 0, &mut m);
+    put(&mut m, 0, &[features, 70000, 1]);
+    assert_eq!(ret(&mut s, SYS_READ, 0, &mut m), u32::MAX);
+    assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    put(&mut m, 0, &[features, 200, 65537]);
+    assert_eq!(ret(&mut s, SYS_READ, 0, &mut m), 65532);
+    m.0[100..103].copy_from_slice(b":tt");
+    put(&mut m, 0, &[100, 12, 3]);
+    assert_eq!(ret(&mut s, SYS_OPEN, 0, &mut m), u32::MAX);
+    assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    put(&mut m, 0, &[100, 4, 3]);
+    let out = ret(&mut s, SYS_OPEN, 0, &mut m);
+    put(&mut m, 0, &[out, 300, 65537]);
+    assert_eq!(ret(&mut s, SYS_WRITE, 0, &mut m), 1);
+    assert_eq!(s.take_stdout().len(), 65536);
+    put(&mut m, 0, &[out, 69999, 8]);
+    assert_eq!(ret(&mut s, SYS_WRITE, 0, &mut m), 8);
+    assert_eq!(ret(&mut s, SYS_ERRNO, 0, &mut m), INVAL);
+    assert_eq!(
+        s.service(SYS_EXIT_EXTENDED, 70000, &mut m, Tick(0)),
+        Action::Exit(ExitRequest {
+            reason: ADP_STOPPED_RUN_TIME_ERROR_UNKNOWN,
+            subcode: None
+        })
+    );
+    assert!(
+        s.take_warnings()
+            .iter()
+            .any(|w| w.contains("SYS_EXIT_EXTENDED argument block at 0x11170 is unreadable"))
+    );
+}
+
+#[test]
+fn refused_paths_and_ops_warn_once() {
+    let (mut s, mut m) = setup();
+    for op in [
+        SYS_SYSTEM, SYS_REMOVE, SYS_RENAME, SYS_TMPNAM, SYS_ENSURE, 0xff,
+    ] {
+        ret(&mut s, op, 0, &mut m);
+        ret(&mut s, op, 0, &mut m);
+    }
+    for path in [b"foo.txt".as_slice(), b"bar.txt"] {
+        m.0[100..100 + path.len()].copy_from_slice(path);
+        put(&mut m, 0, &[100, 0, path.len() as u32]);
+        ret(&mut s, SYS_OPEN, 0, &mut m);
+        ret(&mut s, SYS_OPEN, 0, &mut m);
+    }
+    let warnings = s.take_warnings();
+    assert_eq!(warnings.len(), 8);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("SYS_SYSTEM (0x12) is not supported"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("SYS_OPEN \"foo.txt\" refused"))
+    );
+    assert!(s.take_warnings().is_empty());
+    for i in 0..20u8 {
+        m.0[100] = i;
+        put(&mut m, 0, &[100, 0, 1]);
+        ret(&mut s, SYS_OPEN, 0, &mut m);
+    }
+    let warnings = s.take_warnings();
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.starts_with("SYS_OPEN"))
+            .count(),
+        14
+    );
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w == &&"further refused opens suppressed".to_string())
+            .count(),
+        1
+    );
+}
+
 proptest! {
     #[test]
     fn arbitrary_service_sequences_do_not_panic_and_transfers_are_bounded(
         memory in proptest::collection::vec(any::<u8>(), 0..128),
         calls in proptest::collection::vec((
-            prop_oneof![any::<u32>(), Just(SYS_OPEN), Just(SYS_SEEK), Just(SYS_READ), Just(SYS_WRITE), Just(SYS_CLOSE), Just(SYS_ISERROR), Just(SYS_ISTTY), Just(SYS_FLEN)],
+            prop_oneof![any::<u32>(), Just(SYS_OPEN), Just(SYS_SEEK), Just(SYS_READ), Just(SYS_WRITE), Just(SYS_CLOSE), Just(SYS_ISERROR), Just(SYS_ISTTY), Just(SYS_FLEN), Just(SYS_GET_CMDLINE), Just(SYS_HEAPINFO), Just(SYS_ELAPSED), Just(SYS_WRITEC), Just(SYS_WRITE0), Just(SYS_EXIT_EXTENDED), Just(SYS_EXIT), Just(SYS_CLOCK), Just(SYS_TIME), Just(SYS_TICKFREQ), Just(SYS_READC), Just(SYS_ERRNO)],
             any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>()
         ), 0..24),
     ) {
