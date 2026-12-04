@@ -1,3 +1,6 @@
 [submodule "cpu/hazard3/tests/riscv-tests"]
 	path = cpu/hazard3/tests/riscv-tests
 	url = https://github.com/riscv-software-src/riscv-tests.git
+[submodule "third_party/freertos-kernel"]
+	path = third_party/freertos-kernel
+	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git

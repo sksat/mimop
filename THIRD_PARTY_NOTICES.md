@@ -21,6 +21,38 @@ full license texts), and the web version serves the same file for the crates
 in its wasm module and its npm packages (linked as "Licenses" in its header).
 `scripts/third_party_licenses.py` generates both with cargo-about.
 
+## FreeRTOS-Kernel (MIT)
+
+`third_party/freertos-kernel/` contains upstream FreeRTOS-Kernel V11.3.3
+(commit `89592801dd8b73329a7583719b7e3567b50910e5`). It is built only
+into the RP2040 end-to-end test firmware to exercise scheduling, exceptions,
+and deterministic virtual time. The sources in
+`soc/rp2040/tests/firmware-freertos/` are written for essiun under MPL-2.0;
+FreeRTOS headers and kernel sources they include retain the upstream MIT
+license. The MIT text below is verbatim from `third_party/freertos-kernel/LICENSE.md`:
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
 Upstream: <https://github.com/raspberrypi/pico-sdk> (version 2.3.0).
