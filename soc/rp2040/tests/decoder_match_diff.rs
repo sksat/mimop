@@ -384,13 +384,13 @@ fn match_word_agrees_with_decoder_on_thumb16() {
             8,
             CoverageGapReason::EmptyRegisterListExcluded,
         ),
-        (InsnKind::Svc, 256, CoverageGapReason::ExecuteUnimplemented),
+        (InsnKind::Svc, 256, CoverageGapReason::SystemLevelSemantics),
         (
             InsnKind::Breakpoint,
             256,
             CoverageGapReason::ExecuteUnimplemented,
         ),
-        (InsnKind::Wfi, 1, CoverageGapReason::ExecuteUnimplemented),
+        (InsnKind::Wfi, 1, CoverageGapReason::SystemLevelSemantics),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> =

@@ -291,24 +291,44 @@ impl<P: V6mProfile> essiun_core::board::Registers for Registers<P> {
 pub struct CpuState<P: V6mProfile> {
     /// Register file.
     pub reg: Registers<P>,
-    /// Set by WFE instruction, consumed by system-level handler.
-    pub wfe_requested: bool,
-    pub wfi_requested: bool,
-    pub svc_requested: bool,
+    /// Instruction requests consumed after execution by the SoC.
+    pub requests: u8,
     pub exc_return_pc: u32,
-    /// Set by SEV instruction, consumed by system-level handler.
-    pub sev_requested: bool,
+}
+
+impl<P: V6mProfile> CpuState<P> {
+    pub const WFE_REQUEST: u8 = 1 << 0;
+    pub const SEV_REQUEST: u8 = 1 << 1;
+    pub const WFI_REQUEST: u8 = 1 << 2;
+    pub const SVC_REQUEST: u8 = 1 << 3;
+
+    pub fn has_request(&self, request: u8) -> bool {
+        self.requests & request != 0
+    }
+
+    pub fn set_request(&mut self, request: u8) {
+        self.requests |= request;
+    }
+
+    pub fn update_request(&mut self, request: u8, enabled: bool) {
+        if enabled {
+            self.set_request(request);
+        } else {
+            self.requests &= !request;
+        }
+    }
+
+    pub fn take_requests(&mut self) -> u8 {
+        std::mem::take(&mut self.requests)
+    }
 }
 
 impl<P: V6mProfile> Clone for CpuState<P> {
     fn clone(&self) -> Self {
         Self {
             reg: self.reg.clone(),
-            wfe_requested: self.wfe_requested,
-            wfi_requested: self.wfi_requested,
-            svc_requested: self.svc_requested,
+            requests: self.requests,
             exc_return_pc: self.exc_return_pc,
-            sev_requested: self.sev_requested,
         }
     }
 }
@@ -316,11 +336,8 @@ impl<P: V6mProfile> Clone for CpuState<P> {
 impl<P: V6mProfile> PartialEq for CpuState<P> {
     fn eq(&self, other: &Self) -> bool {
         self.reg == other.reg
-            && self.wfe_requested == other.wfe_requested
-            && self.wfi_requested == other.wfi_requested
-            && self.svc_requested == other.svc_requested
+            && self.requests == other.requests
             && self.exc_return_pc == other.exc_return_pc
-            && self.sev_requested == other.sev_requested
     }
 }
 

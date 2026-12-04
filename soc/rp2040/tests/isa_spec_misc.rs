@@ -406,8 +406,8 @@ fn barriers_preserve_all_flags_and_regs() {
         state.reg.apsr.z = true;
         state.reg.apsr.c = true;
         state.reg.apsr.v = true;
-        state.wfe_requested = true;
-        state.sev_requested = true;
+        state.set_request(CpuState::WFE_REQUEST);
+        state.set_request(CpuState::SEV_REQUEST);
         state.primask = true;
         let pre_r = state.reg.r;
         execute_one(&mut state, &mut bus, &()).unwrap();
@@ -417,8 +417,14 @@ fn barriers_preserve_all_flags_and_regs() {
         assert!(state.reg.apsr.z, "{name} must preserve Z=true");
         assert!(state.reg.apsr.c, "{name} must preserve C=true");
         assert!(state.reg.apsr.v, "{name} must preserve V=true");
-        assert!(state.wfe_requested, "{name} must preserve wfe_requested");
-        assert!(state.sev_requested, "{name} must preserve sev_requested");
+        assert!(
+            state.has_request(CpuState::WFE_REQUEST),
+            "{name} must preserve wfe_requested"
+        );
+        assert!(
+            state.has_request(CpuState::SEV_REQUEST),
+            "{name} must preserve sev_requested"
+        );
         assert!(state.primask, "{name} must preserve PRIMASK");
         assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 4, "{name} PC += 4");
     }

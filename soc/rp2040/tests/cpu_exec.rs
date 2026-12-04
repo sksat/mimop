@@ -1,5 +1,5 @@
 use essiun_core::bus::MockBus;
-use essiun_rp2040::cpu::execute::{CpuError, execute_one};
+use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::{CpuState, Registers};
 use essiun_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;
@@ -144,9 +144,6 @@ fn run_test_case(tc: &CpuTestCase) -> Result<(), String> {
 
     match execute_one(&mut state, &mut bus, &()) {
         Ok(()) => {}
-        Err(CpuError::Unimplemented(insn)) => {
-            return Err(format!("unimplemented: {:?}", insn));
-        }
         Err(e) => {
             return Err(format!("execution error: {:?}", e));
         }

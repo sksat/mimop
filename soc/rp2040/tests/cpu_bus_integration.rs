@@ -166,7 +166,6 @@ fn rom_instructions_execute() {
 
 #[test]
 fn run_all_toml_fixtures_on_simplebus() {
-    use essiun_rp2040::cpu::execute::CpuError;
     use essiun_testkit::cpu_fixture::{self, ApsrFlags, load_cpu_tests};
     use std::fs;
     use std::path::Path;
@@ -257,10 +256,6 @@ fn run_all_toml_fixtures_on_simplebus() {
             // Execute
             match execute_one(&mut state, &mut bus, &MasterId::Cpu0) {
                 Ok(()) => {}
-                Err(CpuError::Unimplemented(_)) => {
-                    // Skip unimplemented instructions
-                    continue;
-                }
                 Err(e) => {
                     all_errors.push(format!(
                         "[{}] {}: {:?}",

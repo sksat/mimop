@@ -9,11 +9,7 @@ use super::state::CpuState;
 pub enum CpuError {
     BusError(essiun_core::bus::BusError),
     DecodeError(decode::DecodeError),
-    /// Instruction not yet implemented in this phase.
-    Unimplemented(DecodedInsn),
-    UndefinedInstruction {
-        halfword: u16,
-    },
+    UndefinedInstruction { halfword: u16 },
     InvalidState,
 }
 
@@ -762,7 +758,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
 
         // === Misc ===
         DecodedInsn::Svc { .. } => {
-            state.svc_requested = true;
+            state.set_request(CpuState::<P>::SVC_REQUEST);
         }
         DecodedInsn::Cpsie => {
             state.primask = false;
@@ -784,12 +780,12 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
 
         // === Hints (NOP-like) ===
         DecodedInsn::Nop | DecodedInsn::Yield => {}
-        DecodedInsn::Wfi => state.wfi_requested = true,
+        DecodedInsn::Wfi => state.set_request(CpuState::<P>::WFI_REQUEST),
         DecodedInsn::Wfe => {
-            state.wfe_requested = true;
+            state.set_request(CpuState::<P>::WFE_REQUEST);
         }
         DecodedInsn::Sev => {
-            state.sev_requested = true;
+            state.set_request(CpuState::<P>::SEV_REQUEST);
         }
 
         // === Barriers (NOP on single core) ===
@@ -817,10 +813,10 @@ mod tests {
     fn svc_and_wfi_are_retired_requests() {
         let (mut state, mut bus) = setup(0x2000_0000, &[0xDF64, 0xBF30]);
         execute_one(&mut state, &mut bus, &()).unwrap();
-        assert!(state.svc_requested);
+        assert!(state.has_request(CpuState::SVC_REQUEST));
         assert_eq!(state.pc, 0x2000_0002);
         execute_one(&mut state, &mut bus, &()).unwrap();
-        assert!(state.wfi_requested);
+        assert!(state.has_request(CpuState::WFI_REQUEST));
     }
 
     #[test]

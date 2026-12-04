@@ -251,6 +251,96 @@ fn settled(mut sys: Rp2040System) -> Rp2040System {
     sys
 }
 
+#[test]
+fn svc_enters_on_the_execution_tick_in_quiet_windows() {
+    for dual_core in [false, true] {
+        let make = || {
+            let mut sys = if dual_core {
+                dual(
+                    &[0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xDF00, 0xE7FE],
+                    &[0xE7FE],
+                    |_| {},
+                )
+            } else {
+                let mut sys = parked_loop();
+                load(
+                    &[0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xDF00, 0xE7FE],
+                    0x2000_0000,
+                    &mut sys,
+                );
+                sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+                sys
+            };
+            load(&[0x3001, 0x4770], 0x2000_0200, &mut sys);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_102c, &0x2000_0201u32.to_le_bytes());
+            settled(sys)
+        };
+        let mut reference = make();
+        let mut candidate = make();
+        for _ in 1..6 {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(6));
+        assert_eq!(reference.core0.cpu.pc, 0x2000_0200);
+        assert_eq!(
+            candidate.core0.cpu.pc, reference.core0.cpu.pc,
+            "SVC entry tick, dual_core={dual_core}"
+        );
+        reference.step_one();
+        candidate.run_until(Tick(7));
+        assert_eq!(reference.core0.cpu.r[0], 1);
+        assert_eq!(
+            candidate.core0.cpu.r[0], reference.core0.cpu.r[0],
+            "handler instruction tick, dual_core={dual_core}"
+        );
+        for _ in 7..10 {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(10));
+        assert_same(&reference, &candidate, "SVC final state");
+        assert!(candidate.batched_ticks() > 0);
+    }
+}
+
+#[test]
+fn core1_svc_enters_on_the_execution_tick_in_dual_quiet_window() {
+    let make = || {
+        let mut sys = dual(
+            &[0xE7FE],
+            &[0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xDF00, 0xE7FE],
+            |_| {},
+        );
+        load(&[0x3001, 0x4770], 0x2000_0200, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_102c, &0x2000_0201u32.to_le_bytes());
+        settled(sys)
+    };
+    let mut reference = make();
+    let mut candidate = make();
+    for _ in 1..6 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(6));
+    assert_eq!(reference.core1.cpu.pc, 0x2000_0200);
+    assert_eq!(candidate.core1.cpu.pc, reference.core1.cpu.pc);
+    reference.step_one();
+    candidate.run_until(Tick(7));
+    assert_eq!(reference.core1.cpu.r[0], 1);
+    assert_eq!(
+        candidate.core1.cpu.r[0], reference.core1.cpu.r[0],
+        "core1 handler instruction tick"
+    );
+    for _ in 7..10 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(10));
+    assert_same(&reference, &candidate, "core1 SVC final state");
+    assert!(candidate.fused_dual_ticks() > 0);
+}
+
 fn dma_channel(
     sys: &mut Rp2040System,
     channel: u32,
@@ -5441,6 +5531,29 @@ fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
         );
         assert_eq!(log.read32(0x2000_1004), Some(count as u32));
     }
+}
+
+#[test]
+fn watchdog_reset_preserves_same_tick_exception_frame() {
+    let mut sys = parked_loop();
+    sys.core0.cpu.r[0] = 0x1234_5678;
+    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.nvic.write_reg(0xE000_E100, 1);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+    load(&[0x4770], 0x2000_0200, &mut sys);
+    sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+    sys.set_boot_params(0x2000_0000, 0x2004_0000, 0);
+    sys.periph.watchdog.write(4, 1, WriteKind::Normal, 0);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.refresh_system_deadline();
+    let deadline = sys.periph.watchdog.deadline();
+    sys.run_until(Tick(deadline));
+    sys.core0.nvic.set_pending(0);
+    sys.step_one();
+    assert_eq!(sys.periph.watchdog.read(8, deadline), 1);
+    assert_eq!(sys.bus.sram().read32(0x2003_ffe0), Some(0x1234_5678));
 }
 
 fn watchdog_spin(load_value: u32, start: u64) -> Rp2040System {

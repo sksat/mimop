@@ -10,8 +10,8 @@ use super::*;
 // |----------|----------|---------------------------------------|
 // | NOP      | 0xBF00   | no state change                       |
 // | YIELD    | 0xBF10   | no state change                       |
-// | WFE      | 0xBF20   | state.wfe_requested = true            |
-// | SEV      | 0xBF40   | state.sev_requested = true            |
+// | WFE      | 0xBF20   | state.update_request(CpuState::WFE_REQUEST, true            |
+// | SEV      | 0xBF40   | state.update_request(CpuState::SEV_REQUEST, true            |
 // | CPSIE    | 0xB662   | state.primask = false                 |
 // | CPSID    | 0xB672   | state.primask = true                  |
 //
@@ -36,14 +36,14 @@ use super::*;
 //   Phase B" comment). Re-add alongside debug-exception support so
 //   we don't bake the placeholder semantics into the conformance
 //   suite.
-// - **SVC**: `execute_one` returns `Unimplemented` for SVC, which
-//   would crash the runner's panicking execute wrapper. Re-add
-//   alongside exception entry.
+// - **SVC**: The executor retires it as a request; exception entry is
+//   performed by the RP2040 scheduler. A CPU-only spec cannot check that
+//   system-level timing. Add a scheduler-aware spec when available.
 
 // === Shared property helpers ===
 
 /// Every architectural register (r0..r12, both stack pointers, LR) is
-/// unchanged. System and hint instructions touch no registers; this
+/// unchanged. System and hint instructions touch no registers)); this
 /// property catches any regression that would clobber the integer
 /// file or stack/link register.
 fn prop_all_regs_unchanged(
@@ -77,12 +77,12 @@ fn prop_no_system_state_change(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.wfe_requested != post.wfe_requested {
+    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
         return Err(PropFailure::new(
             "no-effect spec must not change wfe_requested",
         ));
     }
-    if pre.sev_requested != post.sev_requested {
+    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
         return Err(PropFailure::new(
             "no-effect spec must not change sev_requested",
         ));
@@ -105,7 +105,7 @@ fn prop_wfe_sets_wfe_requested(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if post.wfe_requested {
+    if post.has_request(CpuState::WFE_REQUEST) {
         Ok(())
     } else {
         Err(PropFailure::new("WFE must set wfe_requested = true"))
@@ -117,7 +117,7 @@ fn prop_wfe_preserves_others(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.sev_requested != post.sev_requested {
+    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
         return Err(PropFailure::new("WFE must not change sev_requested"));
     }
     if pre.primask != post.primask {
@@ -131,7 +131,7 @@ fn prop_sev_sets_sev_requested(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if post.sev_requested {
+    if post.has_request(CpuState::SEV_REQUEST) {
         Ok(())
     } else {
         Err(PropFailure::new("SEV must set sev_requested = true"))
@@ -143,7 +143,7 @@ fn prop_sev_preserves_others(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.wfe_requested != post.wfe_requested {
+    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
         return Err(PropFailure::new("SEV must not change wfe_requested"));
     }
     if pre.primask != post.primask {
@@ -181,12 +181,12 @@ fn prop_cpsi_preserves_event_state(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.wfe_requested != post.wfe_requested {
+    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
         return Err(PropFailure::new(
             "CPSIE/CPSID must not change wfe_requested",
         ));
     }
-    if pre.sev_requested != post.sev_requested {
+    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
         return Err(PropFailure::new(
             "CPSIE/CPSID must not change sev_requested",
         ));
@@ -229,8 +229,8 @@ const SYS_OP_INIT_PRIMASK: usize = 2;
 /// Seed the three system flags from env operands. Used by all six
 /// no-operand system specs.
 fn seed_system_state(state: &mut CpuState, ops: &[u64]) {
-    state.wfe_requested = ops[SYS_OP_INIT_WFE] != 0;
-    state.sev_requested = ops[SYS_OP_INIT_SEV] != 0;
+    state.update_request(CpuState::WFE_REQUEST, ops[SYS_OP_INIT_WFE] != 0);
+    state.update_request(CpuState::SEV_REQUEST, ops[SYS_OP_INIT_SEV] != 0);
     state.primask = ops[SYS_OP_INIT_PRIMASK] != 0;
 }
 
@@ -436,8 +436,8 @@ const CPS_OPERANDS: &[OperandDef] = &[
 /// declared next to `CPS_OPERANDS`.
 fn setup_cps(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let _aif_mask = ops[CPS_OP_AIF_MASK]; // unused: PRIMASK toggle ignores AIF on M0+
-    state.wfe_requested = ops[CPS_OP_INIT_WFE] != 0;
-    state.sev_requested = ops[CPS_OP_INIT_SEV] != 0;
+    state.update_request(CpuState::WFE_REQUEST, ops[CPS_OP_INIT_WFE] != 0);
+    state.update_request(CpuState::SEV_REQUEST, ops[CPS_OP_INIT_SEV] != 0);
     state.primask = ops[CPS_OP_INIT_PRIMASK] != 0;
 }
 
@@ -518,8 +518,8 @@ const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
 /// any pre-state (it's just an encoding bit pattern); env operands at
 /// indices 1..4 seed the system flags via `NOP_RESERVED_OP_*`.
 fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.wfe_requested = ops[NOP_RESERVED_OP_INIT_WFE] != 0;
-    state.sev_requested = ops[NOP_RESERVED_OP_INIT_SEV] != 0;
+    state.update_request(CpuState::WFE_REQUEST, ops[NOP_RESERVED_OP_INIT_WFE] != 0);
+    state.update_request(CpuState::SEV_REQUEST, ops[NOP_RESERVED_OP_INIT_SEV] != 0);
     state.primask = ops[NOP_RESERVED_OP_INIT_PRIMASK] != 0;
 }
 

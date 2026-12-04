@@ -1081,9 +1081,7 @@ fn simulate_timer_lap(
         let result = execute::execute_decoded(&mut sim, &mut lapbus, &MasterId::Cpu0, insn, width);
         if result.is_err()
             || lapbus.violation
-            || sim.sev_requested
-            || sim.wfe_requested
-            || sim.wfi_requested
+            || sim.requests != 0
             || crate::cpu::exception::is_exc_return(sim.pc)
         {
             return None;
@@ -1183,9 +1181,7 @@ fn prove_poll_lap(
         let result = execute::execute_decoded(&mut sim, &mut probe, &MasterId::Cpu0, insn, width);
         if result.is_err()
             || probe.violation
-            || sim.sev_requested
-            || sim.wfe_requested
-            || sim.wfi_requested
+            || sim.requests != 0
             || crate::cpu::exception::is_exc_return(sim.pc)
         {
             return None;
@@ -1238,11 +1234,7 @@ fn materialize_lap_state(
         execute::execute_decoded(&mut cpu, &mut probe, &MasterId::Cpu0, insn, width)
             .expect("fast-forward lap instruction must replay");
         assert!(
-            !probe.violation
-                && !cpu.sev_requested
-                && !cpu.wfe_requested
-                && !cpu.wfi_requested
-                && !crate::cpu::exception::is_exc_return(cpu.pc),
+            !probe.violation && cpu.requests == 0 && !crate::cpu::exception::is_exc_return(cpu.pc),
             "fast-forward lap must replay without side effects"
         );
     }
@@ -2211,11 +2203,9 @@ impl Rp2040System {
     }
 
     #[cold]
-    fn dispatch_system_deadline(&mut self) {
+    fn dispatch_system_deadline(&mut self) -> bool {
         let now = self.current_tick.0;
-        if now >= self.periph.watchdog.deadline() {
-            self.watchdog_reset();
-        }
+        let watchdog_due = now >= self.periph.watchdog.deadline();
         if now >= self.core0.scs.systick.next_fire() {
             self.core0.scs.advance(now);
         }
@@ -2226,6 +2216,7 @@ impl Rp2040System {
             self.core1.scs.advance(now);
         }
         self.refresh_system_deadline();
+        watchdog_due
     }
 
     fn refresh_watchdog_debug_pause(&mut self) {
@@ -2493,10 +2484,12 @@ impl Rp2040System {
         self.settle_rtc_irqs();
         #[cfg(debug_assertions)]
         self.assert_system_deadline();
-        if self.current_tick.0 >= self.next_system_deadline {
-            self.dispatch_system_deadline();
-        }
+        let watchdog_due =
+            self.current_tick.0 >= self.next_system_deadline && self.dispatch_system_deadline();
         self.check_pending_irqs();
+        if watchdog_due {
+            self.watchdog_reset();
+        }
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
@@ -2849,32 +2842,34 @@ impl Rp2040System {
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
-                let (result, full) =
-                    match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
-                        Ok((insn, width, full)) => (
-                            execute::execute_decoded(
-                                cpu,
-                                &mut sys_bus,
-                                &MasterId::Cpu0,
-                                insn,
-                                width,
-                            ),
-                            full,
-                        ),
-                        Err(e) => (Err(e), false),
-                    };
                 self.fused_ticks += 1;
-                if result.is_err()
-                    || (full
-                        && (sys_bus.effects.batch_break
-                            || sys_bus.effects.cpu_flags != 0
-                            || sys_bus.bus.is_code_dirty()
-                            || cpu.sev_requested
-                            || cpu.wfe_requested
-                            || cpu.wfi_requested
-                            || crate::cpu::exception::is_exc_return(cpu.pc)))
+                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                    Ok((insn, width, full)) => {
+                        if let Err(e) = execute::execute_decoded(
+                            cpu,
+                            &mut sys_bus,
+                            &MasterId::Cpu0,
+                            insn,
+                            width,
+                        ) {
+                            slow_result = Some(Err(e));
+                            break;
+                        }
+                        full
+                    }
+                    Err(e) => {
+                        slow_result = Some(Err(e));
+                        break;
+                    }
+                };
+                if full
+                    && (sys_bus.effects.batch_break
+                        || sys_bus.effects.cpu_flags != 0
+                        || sys_bus.bus.is_code_dirty()
+                        || cpu.requests != 0
+                        || crate::cpu::exception::is_exc_return(cpu.pc))
                 {
-                    slow_result = Some(result);
+                    slow_result = Some(Ok(()));
                     break;
                 }
                 let poll_hint = POLL_FF && full && sys_bus.effects.poll_hint;
@@ -3159,9 +3154,29 @@ impl Rp2040System {
                                     None
                                 };
                             )?
-                            let result = execute::execute_decoded(
+                            if let Err(e) = execute::execute_decoded(
                                 $cpu, &mut sys_bus, &master, insn, width,
-                            );
+                            ) {
+                                $(
+                                    if let Some((saved, depth)) = snapshot
+                                        && sys_bus.bus.was_stalled(&master)
+                                    {
+                                        std::mem::swap($cpu, saved);
+                                        $stack.truncate(depth);
+                                        sys_bus.profile.inc_cpu_stalls();
+                                        sys_bus.effects.cpu_flags = 0;
+                                        if sys_bus.effects.batch_break
+                                            || sys_bus.bus.is_code_dirty()
+                                        {
+                                            slow = Some(($core, None));
+                                            break 'ticks;
+                                        }
+                                        break 'core;
+                                    }
+                                )?
+                                slow = Some(($core, Some(Err(e))));
+                                break 'ticks;
+                            }
                             $(
                                 debug_assert!(
                                     full || !sys_bus.bus.was_stalled(&master),
@@ -3183,17 +3198,14 @@ impl Rp2040System {
                                     break 'core;
                                 }
                             )?
-                            if result.is_err()
-                                || (full
-                                    && (sys_bus.effects.batch_break
+                            if full
+                                && (sys_bus.effects.batch_break
                                         || sys_bus.effects.cpu_flags != 0
                                         || sys_bus.bus.is_code_dirty()
-                                        || $cpu.sev_requested
-                                        || $cpu.wfe_requested
-                                        || $cpu.wfi_requested
-                                        || crate::cpu::exception::is_exc_return($cpu.pc)))
+                                        || $cpu.requests != 0
+                                        || crate::cpu::exception::is_exc_return($cpu.pc))
                             {
-                                slow = Some(($core, Some(result)));
+                                slow = Some(($core, Some(Ok(()))));
                                 break 'ticks;
                             }
                             // Also uses this label in the CPU0 expansion.
@@ -3564,152 +3576,37 @@ impl Rp2040System {
         self.finish_cpu_step(core_id, result);
     }
 
-    #[inline(always)]
-    fn finish_cpu_step(&mut self, core_id: usize, result: Result<(), execute::CpuError>) {
-        let master_id = if core_id == 0 {
-            MasterId::Cpu0
-        } else {
-            MasterId::Cpu1
-        };
-        // Re-borrow the correct per-core state
+    fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
         let (cpu, scs) = if core_id == 0 {
             (&mut self.core0.cpu, &mut self.core0.scs)
         } else {
             (&mut self.core1.cpu, &mut self.core1.scs)
         };
-
-        match result {
-            Ok(()) => {}
-            Err(e) => {
-                if self.fault_policy == FaultPolicy::Deliver
-                    && execute::classify(&e) == execute::FaultClass::HardFault
-                    && scs.execution_priority(false) <= -1
-                {
-                    self.halt_reason = Some(
-                        crate::cpu::exception::Lockup::new(core_id, cpu.pc, format!("{e:?}"))
-                            .to_string(),
-                    );
-                    self.lockup_report =
-                        Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
-                    self.halted = true;
-                } else if self.fault_policy == FaultPolicy::Deliver
-                    && execute::classify(&e) == execute::FaultClass::HardFault
-                {
-                    scs.scb
-                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
-                } else {
-                    self.halt_reason = Some(format!(
-                        "{:?} at core {} PC={:#010x}, tick={}",
-                        e, core_id, cpu.pc, self.current_tick.0
-                    ));
-                    self.halted = true;
-                }
-                self.effects.batch_break = true;
-            }
-        }
-
-        // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
-        let mut active_before_return = 0;
-        let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
-            && crate::cpu::exception::is_exc_return(cpu.pc)
+        if self.fault_policy == FaultPolicy::Deliver
+            && execute::classify(&e) == execute::FaultClass::HardFault
+            && scs.execution_priority(false) <= -1
         {
-            // Exception return changes the execution priority (and may
-            // fault): settle this tick through the full step_one tail.
-            self.effects.batch_break = true;
-            let exc_return = cpu.pc;
-            active_before_return = cpu.ipsr;
-            match crate::cpu::exception::return_exception(
-                cpu,
-                &mut self.bus,
-                &master_id,
-                scs,
-                exc_return,
-            ) {
-                Ok(returned) => returned,
-                Err(e) => {
-                    if matches!(
-                        e,
-                        crate::cpu::exception::ExceptionError::InvalidReturn
-                            | crate::cpu::exception::ExceptionError::InvalidState
-                    ) {
-                        cpu.pc = cpu.exc_return_pc;
-                        if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
-                            self.halt_reason = Some(format!(
-                                "exception return error: {e:?} at core {core_id} PC={:#010x}, tick={}",
-                                cpu.pc, self.current_tick.0
-                            ));
-                            self.halted = true;
-                        } else if scs.execution_priority(false) <= -1 {
-                            self.halt_reason = Some(
-                                crate::cpu::exception::Lockup::new(
-                                    core_id,
-                                    cpu.pc,
-                                    format!("{e:?}"),
-                                )
-                                .to_string(),
-                            );
-                            self.lockup_report =
-                                Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
-                            self.halted = true;
-                        } else {
-                            scs.scb
-                                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
-                        }
-                    } else {
-                        self.halt_reason = Some(format!(
-                            "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
-                            e, core_id, cpu.pc, self.current_tick.0
-                        ));
-                        self.halted = true;
-                    }
-                    false
-                }
-            }
+            self.halt_reason = Some(
+                crate::cpu::exception::Lockup::new(core_id, cpu.pc, format!("{e:?}")).to_string(),
+            );
+            self.lockup_report = Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
+            self.halted = true;
+        } else if self.fault_policy == FaultPolicy::Deliver
+            && execute::classify(&e) == execute::FaultClass::HardFault
+        {
+            scs.scb
+                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
         } else {
-            false
-        };
-
-        // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
-        if did_exception_return {
-            if !cpu.epsr_t {
-                if matches!(active_before_return, 2 | 3) {
-                    self.halt_reason = Some(
-                        crate::cpu::exception::Lockup::new(
-                            core_id,
-                            cpu.pc,
-                            "INVSTATE on exception return",
-                        )
-                        .to_string(),
-                    );
-                    let mut report = Self::make_lockup_report(
-                        core_id,
-                        cpu,
-                        "INVSTATE on exception return".into(),
-                    );
-                    report.active_exception = active_before_return as u16;
-                    report.active_name = if active_before_return == 2 {
-                        "NMI"
-                    } else {
-                        "HardFault"
-                    }
-                    .into();
-                    self.lockup_report = Some(report);
-                    self.halted = true;
-                } else {
-                    scs.scb
-                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
-                }
-            }
-            let core = if core_id == 0 {
-                &mut self.core0
-            } else {
-                &mut self.core1
-            };
-            // Pop the returning exception and clear its active bit
-            core.pop_active_exception();
-            core.signal_event();
+            self.halt_reason = Some(format!(
+                "{:?} at core {} PC={:#010x}, tick={}",
+                e, core_id, cpu.pc, self.current_tick.0
+            ));
+            self.halted = true;
         }
+        self.effects.batch_break = true;
+    }
 
+    fn handle_cpu_requests(&mut self, core_id: usize) {
         // Handle WFE/SEV requests from CPU execution.
         // Read and clear flags first to avoid borrow conflicts with core0/core1.
         let core = if core_id == 0 {
@@ -3717,14 +3614,11 @@ impl Rp2040System {
         } else {
             &mut self.core1
         };
-        let sev_requested = core.cpu.sev_requested;
-        let wfe_requested = core.cpu.wfe_requested;
-        let wfi_requested = core.cpu.wfi_requested;
-        let svc_requested = core.cpu.svc_requested;
-        core.cpu.sev_requested = false;
-        core.cpu.wfe_requested = false;
-        core.cpu.wfi_requested = false;
-        core.cpu.svc_requested = false;
+        let requests = core.cpu.take_requests();
+        let sev_requested = requests & CpuState::SEV_REQUEST != 0;
+        let wfe_requested = requests & CpuState::WFE_REQUEST != 0;
+        let wfi_requested = requests & CpuState::WFI_REQUEST != 0;
+        let svc_requested = requests & CpuState::SVC_REQUEST != 0;
         if svc_requested {
             let svc = essiun_cortex_m::v6m::scs::Exception::SvCall;
             if core.scs.execution_priority(false) <= -1 {
@@ -3801,6 +3695,130 @@ impl Rp2040System {
                 core.set_wfe_sleeping(true);
                 core.cpu.pc = core.cpu.pc.wrapping_sub(2); // WFE is 2-byte Thumb instruction
             }
+        }
+    }
+
+    #[inline(always)]
+    fn finish_cpu_step(&mut self, core_id: usize, result: Result<(), execute::CpuError>) {
+        let master_id = if core_id == 0 {
+            MasterId::Cpu0
+        } else {
+            MasterId::Cpu1
+        };
+        if let Err(e) = result {
+            self.handle_cpu_error(core_id, e);
+        }
+        let (cpu, scs) = if core_id == 0 {
+            (&mut self.core0.cpu, &mut self.core0.scs)
+        } else {
+            (&mut self.core1.cpu, &mut self.core1.scs)
+        };
+
+        // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
+        let mut active_before_return = 0;
+        let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
+            && crate::cpu::exception::is_exc_return(cpu.pc)
+        {
+            // Exception return changes the execution priority (and may
+            // fault): settle this tick through the full step_one tail.
+            self.effects.batch_break = true;
+            let exc_return = cpu.pc;
+            active_before_return = cpu.ipsr;
+            match crate::cpu::exception::return_exception(
+                cpu,
+                &mut self.bus,
+                &master_id,
+                scs,
+                exc_return,
+            ) {
+                Ok(returned) => returned,
+                Err(e) => {
+                    if matches!(
+                        e,
+                        crate::cpu::exception::ExceptionError::InvalidReturn
+                            | crate::cpu::exception::ExceptionError::InvalidState
+                    ) {
+                        cpu.pc = cpu.exc_return_pc;
+                        if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                            self.halt_reason = Some(format!(
+                                "exception return error: {e:?} at core {core_id} PC={:#010x}, tick={}",
+                                cpu.pc, self.current_tick.0
+                            ));
+                            self.halted = true;
+                        } else if scs.execution_priority(false) <= -1 {
+                            self.halt_reason = Some(
+                                crate::cpu::exception::Lockup::new(
+                                    core_id,
+                                    cpu.pc,
+                                    format!("{e:?}"),
+                                )
+                                .to_string(),
+                            );
+                            self.lockup_report =
+                                Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
+                            self.halted = true;
+                        } else {
+                            scs.scb
+                                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                        }
+                    } else {
+                        self.halt_reason = Some(format!(
+                            "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
+                            e, core_id, cpu.pc, self.current_tick.0
+                        ));
+                        self.halted = true;
+                    }
+                    false
+                }
+            }
+        } else {
+            false
+        };
+
+        let has_requests = cpu.requests != 0;
+        // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
+        if did_exception_return {
+            if !cpu.epsr_t {
+                if matches!(active_before_return, 2 | 3) {
+                    self.halt_reason = Some(
+                        crate::cpu::exception::Lockup::new(
+                            core_id,
+                            cpu.pc,
+                            "INVSTATE on exception return",
+                        )
+                        .to_string(),
+                    );
+                    let mut report = Self::make_lockup_report(
+                        core_id,
+                        cpu,
+                        "INVSTATE on exception return".into(),
+                    );
+                    report.active_exception = active_before_return as u16;
+                    report.active_name = if active_before_return == 2 {
+                        "NMI"
+                    } else {
+                        "HardFault"
+                    }
+                    .into();
+                    self.lockup_report = Some(report);
+                    self.halted = true;
+                } else {
+                    scs.scb
+                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                }
+            }
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            // Pop the returning exception and clear its active bit
+            core.pop_active_exception();
+            core.signal_event();
+        }
+
+        if has_requests {
+            self.handle_cpu_requests(core_id);
         }
 
         // Consume per-step effect bits — one load + branch on the hot path.

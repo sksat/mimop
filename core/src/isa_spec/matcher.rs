@@ -64,6 +64,9 @@ pub enum CoverageGapReason {
     /// be — supervisor / debug ops). The matcher does not include a
     /// spec for this `InsnKind`.
     ExecuteUnimplemented,
+    /// The executor retires the instruction, but its observable effect is
+    /// handled by a system scheduler outside the CPU-only ISA spec runner.
+    SystemLevelSemantics,
     /// The spec's `OperandKind::Register { max }` for `operand` is
     /// strictly less than the value the encoding field could hold
     /// (e.g. ARM high registers 13/14/15 excluded; AVR R30/R31 = Z
@@ -1061,6 +1064,7 @@ fn verify_one_annotation<S: 'static>(
             }
         }
         CoverageGapReason::ExecuteUnimplemented
+        | CoverageGapReason::SystemLevelSemantics
         | CoverageGapReason::EmptyRegisterListExcluded
         | CoverageGapReason::SpecPortingPending => Ok(()),
     }
