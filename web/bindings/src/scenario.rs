@@ -69,6 +69,9 @@ impl ScenarioState {
             }
         };
         self.cursor = [0; UART_PORTS];
+        // The board was just reset; bytes a previous run left undrained
+        // belong to the old firmware instance.
+        self.pending = std::array::from_fn(|_| Vec::new());
         self.run = Some(ts::TsRun::start(
             system.scenario_board(),
             Session::new(SessionOptions { step_mode: true }),
@@ -226,6 +229,21 @@ mod tests {
         assert_eq!(progress["status"], "done");
         assert_eq!(progress["outcome"], serde_json::to_value(expected).unwrap());
         assert_eq!(streamed, String::from_utf8_lossy(&expected_uart));
+        assert_eq!(state.drain_uart(&mut system, 0), "");
+    }
+
+    #[test]
+    fn new_run_discards_undrained_output_of_the_previous_run() {
+        let Some(elf) = uart_firmware() else { return };
+        let mut system = WebSystem::new("pico").unwrap();
+        system.load_elf(&elf).unwrap();
+        let mut state = ScenarioState::default();
+        let source = "export default async function(s) { await s.sleep('1s'); }";
+        state.start(&mut system, source, 0, None);
+        state.resume(&mut system, 50_000);
+        state.stop(&system);
+        system.load_elf(&elf).unwrap();
+        state.start(&mut system, source, 0, None);
         assert_eq!(state.drain_uart(&mut system, 0), "");
     }
 

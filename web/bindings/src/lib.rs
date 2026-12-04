@@ -61,12 +61,11 @@ impl EmulatorBridge {
             .transpose()?;
         let firmware = self
             .firmware
-            .as_ref()
+            .clone()
             .ok_or_else(|| JsValue::from_str("no firmware loaded"))?;
-        self.system
-            .load_elf(firmware)
-            .map_err(|e| JsValue::from_str(&e))?;
-        self.rtt_state = None;
+        // The same reset as `load_elf`, so RTT/defmt output works again once
+        // the run has ended (it is not polled while the run is active).
+        self.load_elf(&firmware)?;
         Ok(self
             .scenario
             .start(&mut self.system, source, seed, limit_ticks))
@@ -362,6 +361,12 @@ impl EmulatorBridge {
     /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
     /// RTT data written during the step (run_slice polls automatically).
     pub fn poll_rtt(&mut self) {
+        // Polling writes the RTT read offset back into target RAM. The CLI
+        // rejects --rtt with --scenario, so a run must not see host writes.
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return;
+        }
         if let Some(ref mut rtt) = self.rtt_state
             && let Some(mem) = self.system.rtt_memory()
         {
@@ -518,6 +523,37 @@ mod tests {
         assert_eq!(bridge.current_tick(), tick);
         bridge.scenario_stop();
         assert!(bridge.step_one());
+    }
+
+    #[cfg(feature = "scenario")]
+    #[test]
+    fn scenario_start_keeps_rtt_and_does_not_poll_during_the_run() {
+        let Some(elf) =
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
+        else {
+            return;
+        };
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        bridge.load_elf(&elf).unwrap();
+        assert!(bridge.has_rtt());
+        bridge
+            .scenario_start(
+                "export default async function(s) { await s.sleep('1ms'); }",
+                "0",
+                None,
+            )
+            .unwrap();
+        assert!(
+            bridge.has_rtt(),
+            "the scenario reset must re-create RTT state"
+        );
+        bridge.scenario_resume(50_000.0);
+        bridge.poll_rtt();
+        assert_eq!(bridge.drain_rtt_string(), "");
+        bridge.scenario_stop();
+        bridge.run_slice(200_000.0);
+        bridge.poll_rtt();
+        assert!(!bridge.drain_rtt_string().is_empty());
     }
 
     #[test]
