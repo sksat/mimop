@@ -25,7 +25,8 @@ serde_json = { workspace = true }
 # 0.110 is the newest oxc whose MSRV fits the pinned 1.90 toolchain.
 oxc = { version = "=0.110.0", optional = true, features = ["transformer", "codegen", "semantic", "ast_visit"] }
 oxc_sourcemap = { version = "=6.1.1", optional = true }
-rquickjs = { version = "0.15.0", optional = true, features = ["loader"] }
+# 0.15.0 is the latest release (checked 2026-12); the determinism contract depends on its interrupt guard and removed intrinsics.
+rquickjs = { version = "=0.15.0", optional = true, features = ["loader"] }
 
 [dev-dependencies]
 essiun-rp-pico = { path = "../board/rp-pico" }

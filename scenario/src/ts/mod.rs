@@ -39,6 +39,7 @@ impl std::error::Error for CompileError {}
 pub struct CompiledScript {
     pub js: String,
     pub sourcemap: oxc_sourcemap::SourceMap,
+    pub(crate) lookup: Vec<Vec<oxc_sourcemap::Token>>,
     pub file_name: String,
     pub(crate) rewrite_line: u32,
     pub(crate) rewrite_column: u32,
@@ -219,9 +220,16 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
     let rewrite_delta = "globalThis.__scenario_main = ".len() as u32 - marker.len() as u32;
     let mut js = printed.code;
     js.replace_range(pos..pos + marker.len(), "globalThis.__scenario_main = ");
+    let sourcemap = printed.map.expect("source map enabled");
+    let lookup = sourcemap
+        .generate_lookup_table()
+        .into_iter()
+        .map(<[_]>::to_vec)
+        .collect();
     Ok(CompiledScript {
         js,
-        sourcemap: printed.map.expect("source map enabled"),
+        sourcemap,
+        lookup,
         file_name: file_name.into(),
         rewrite_line,
         rewrite_column,

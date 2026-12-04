@@ -63,12 +63,12 @@ const s = {
     bool(p = 0.5) { if (!Number.isFinite(p) || p < 0 || p > 1) throw new RangeError('invalid probability'); return this.float() < p; },
     pick(items) { if (!items.length) throw new RangeError('empty array'); return items[this.int(0, items.length - 1)]; }
   }; },
-  spawn(fn) { __state.tasks++; Promise.resolve().then(fn).then(() => { __state.tasks--; }, e => { __state.tasks--; __state.failure = failure(e); }); },
+  spawn(fn) { __state.tasks++; Promise.resolve().then(fn).then(() => { __state.tasks--; }, e => { __state.tasks--; if (__state.failure === null) __state.failure = failure(e); }); },
   log: (...args) => invoke('log', { text: args.map(String).join(' ') }),
   now: () => { const v = invoke('now', {}); return { tick: BigInt(v.tick), at: v.at }; }
 };
 function failure(error) { return { kind: error?.kind || 'ScriptError', message: error?.message || String(error), detail: error?.detail || null, stack: error?.stack || '' }; }
 globalThis.__scenario_start = () => {
-  try { Promise.resolve(__scenario_main(s)).then(() => { __state.main = true; }, e => { __state.main = true; __state.failure = failure(e); }); }
-  catch (e) { __state.main = true; __state.failure = failure(e); }
+  try { Promise.resolve(__scenario_main(s)).then(() => { __state.main = true; }, e => { __state.main = true; if (__state.failure === null) __state.failure = failure(e); }); }
+  catch (e) { __state.main = true; if (__state.failure === null) __state.failure = failure(e); }
 };

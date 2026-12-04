@@ -156,7 +156,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     }
 
-    if failures.is_empty() && scenario.as_ref().is_none_or(|o| o.passed) {
+    if failures.is_empty() && run::scenario_passed(&scenario) {
         if args.run_args.verbose {
             output::print_summary(&result);
         }

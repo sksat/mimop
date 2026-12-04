@@ -3,6 +3,7 @@ mod common;
 use common::{pico, uno};
 use essiun_scenario::RunConfig;
 use essiun_scenario::report::FailureKind;
+use essiun_scenario::rust_api::{gpio, ticks};
 use essiun_scenario::ts::run_ts;
 
 fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
@@ -108,10 +109,13 @@ fn deadline_rejection_is_catchable_and_uncaught_keeps_kind() {
 #[test]
 fn deterministic_environment_and_rng() {
     let o = run(
-        "export default async function(s) { s.log(typeof Date,typeof setTimeout); try { Math.random(); } catch(e) { s.log(e.message); } s.log(s.rng('bounce').nextU64()); }",
+        "export default async function(s) { s.log(typeof Date,typeof setTimeout,typeof performance,typeof WeakRef,typeof FinalizationRegistry); try { Math.random(); } catch(e) { s.log(e.message); } s.log(s.rng('bounce').nextU64()); }",
     );
     assert!(o.passed, "{o}");
-    assert_eq!(o.log[0].1, "undefined undefined");
+    assert_eq!(
+        o.log[0].1,
+        "undefined undefined undefined undefined undefined"
+    );
     assert!(o.log[1].1.contains("disabled"));
     assert_eq!(o.log[2].1, "17943526707046344753");
 }
@@ -122,6 +126,55 @@ fn promise_all_and_spawned_task() {
     assert!(o.passed, "{o}");
     assert!(o.log.iter().any(|(_, text)| text == "spawn"));
     assert!(o.log.iter().any(|(_, text)| text == "main"));
+}
+#[test]
+fn first_spawn_rejection_wins() {
+    let outcome = run(
+        "export default async function(s) { s.spawn(async () => { throw new Error('first'); }); s.spawn(async () => { throw new Error('second'); }); }",
+    );
+    assert!(
+        outcome.failure.as_ref().unwrap().message.contains("first"),
+        "{outcome}"
+    );
+}
+#[test]
+fn monitor_violation_stops_both_drivers_before_resumption() {
+    let source = "export default async function(s) { s.monitor.never(s.gpio(25).rise()); s.spawn(async () => { await s.wait(s.gpio(25).rise()); s.gpio(2).set(false); s.log('resumed after violation'); }); s.gpio(2).set(true); await s.sleep('10us'); }";
+    let js = run(source);
+    let rust = essiun_scenario::run(
+        &mut pico(),
+        RunConfig {
+            seed: 42,
+            limit_ticks: Some(1000),
+        },
+        |s| async move {
+            s.monitor().never(gpio(25).rise());
+            let child = s.clone();
+            s.spawn(async move {
+                child.wait(gpio(25).rise()).await?;
+                child.gpio(2)?.set(false)?;
+                child.log("resumed after violation");
+                Ok(())
+            });
+            s.gpio(2)?.set(true)?;
+            s.sleep(ticks(1250)).await?;
+            Ok(())
+        },
+    );
+    let jf = js.failure.as_ref().unwrap();
+    let rf = rust.failure.as_ref().unwrap();
+    assert_eq!(jf.kind, FailureKind::MonitorViolation);
+    assert_eq!(jf.kind, rf.kind);
+    assert_eq!(jf.tick, rf.tick);
+    assert_eq!(js.log, rust.log);
+    assert_eq!(js.inputs, rust.inputs);
+    assert_eq!(js.inputs.len(), 1);
+    assert!(
+        !js.log
+            .iter()
+            .any(|(_, text)| text.contains("resumed after violation"))
+    );
+    assert!(!jf.recent_gpio.is_empty());
 }
 #[test]
 fn monitor_violation_has_site() {
@@ -180,6 +233,23 @@ fn uno_named_pins_drive_mirror() {
     let mut board = uno();
     let o=run_ts(&mut board,RunConfig { seed:0,limit_ticks:Some(1000) },"export default async function(s) { s.gpio('D2').set(true); await s.wait(s.gpio('D13').rise(),{within:'1ms'}); }","uno.ts").unwrap();
     assert!(o.passed, "{o}");
+}
+#[test]
+fn uno_rejects_rp_aliases_at_runtime() {
+    let mut board = uno();
+    let outcome = run_ts(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(100),
+        },
+        "export default async function(s) { s.gpio('GP13').set(true); }",
+        "uno.ts",
+    )
+    .unwrap();
+    let failure = outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.kind, FailureKind::ScriptError);
+    assert!(failure.message.contains("unknown pin GP13"), "{outcome}");
 }
 #[test]
 fn count_mismatch_uses_registration_site() {

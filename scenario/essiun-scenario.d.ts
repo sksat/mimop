@@ -2,18 +2,12 @@ declare module "essiun-scenario" {
   export type Duration = `${number}${"s"|"ms"|"us"|"ns"}`;
   export type BoardName = "arduino-uno" | "pico" | "pico2" | "xiao-rp2040" | "xiao-rp2350";
   export interface PinMap {
-    "arduino-uno": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
-      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
-      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "gpio0" |
-      "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" |
-      "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" |
-      "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "D0" | "D1" |
-      "D2" | "D3" | "D4" | "D5" | "D6" | "D7" | "D8" | "D9" |
-      "D10" | "D11" | "D12" | "D13" | "A0" | "A1" | "A2" | "A3" |
-      "A4" | "A5" | "PB0" | "PB1" | "PB2" | "PB3" | "PB4" | "PB5" |
-      "PB6" | "PB7" | "PC0" | "PC1" | "PC2" | "PC3" | "PC4" | "PC5" |
-      "PC6" | "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" |
-      "PD7";
+    "arduino-uno": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
+      "D8" | "D9" | "D10" | "D11" | "D12" | "D13" | "A0" | "A1" |
+      "A2" | "A3" | "A4" | "A5" | "PB0" | "PB1" | "PB2" | "PB3" |
+      "PB4" | "PB5" | "PB6" | "PB7" | "PC0" | "PC1" | "PC2" | "PC3" |
+      "PC4" | "PC5" | "PC6" | "PD0" | "PD1" | "PD2" | "PD3" | "PD4" |
+      "PD5" | "PD6" | "PD7";
     "pico": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
       "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
       "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
@@ -108,7 +102,6 @@ declare module "essiun-scenario" {
     uart(port: UartOf<B>): Uart;
     adc(channel: AdcOf<B>): Adc;
     button(name: ButtonOf<B>): Button;
-    button(name: string): Button;
     /** Deadline is inclusive; from anchors it to an event tick, otherwise now. */
     wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
     /** Resumes at the first boundary at or after the duration. */

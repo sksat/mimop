@@ -1,6 +1,7 @@
 #![cfg(feature = "scenario")]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use essiun_wave::signal::{SignalKind, Value};
@@ -15,8 +16,15 @@ fn fixture(name: &str) -> PathBuf {
 fn example(name: &str) -> PathBuf {
     root().join("../examples/scenarios").join(name)
 }
+/// Unique per call: tests run in parallel and several build the same
+/// firmware, so a shared directory lets one test read a half-written ELF.
 fn scratch(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("essiun-scenario-{}-{name}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "essiun-scenario-{}-{}-{name}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&path).unwrap();
     path
 }
@@ -234,6 +242,26 @@ fn explicit_zero_timeout_stops_scenario_at_initial_boundary() {
     assert!(stderr.contains("tick 0"), "{stderr}");
 }
 #[test]
+fn unbounded_wait_reports_source_and_no_deadline() {
+    let Some(fw) = build("s6") else {
+        return;
+    };
+    let dir = scratch("unbounded_wait");
+    let source = dir.join("pending.ts");
+    std::fs::write(
+        &source,
+        "export default async function (s) {\n  await s.wait(s.gpio(9).rise());\n}\n",
+    )
+    .unwrap();
+    let output = run_example(&fw, &source, &["--timeout", "20"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(report.contains("RunLimit"), "{report}");
+    assert!(report.contains("pending: rise(gpio9)"), "{report}");
+    assert!(report.contains(".ts:2:"), "{report}");
+    assert!(report.contains("deadline: none"), "{report}");
+}
+#[test]
 fn determinism_vcd_and_replay() {
     let Some(s2) = build("s2") else {
         return;
@@ -250,10 +278,11 @@ fn determinism_vcd_and_replay() {
         ));
     }
     assert_eq!(
-        std::fs::read(first).unwrap(),
-        std::fs::read(second).unwrap()
+        std::fs::read(&first).unwrap(),
+        std::fs::read(&second).unwrap()
     );
     assert_eq!(json(&third)["passed"], true);
+    assert_ne!(json(&first)["inputs"], json(&third)["inputs"]);
     let Some(s1) = build("s1") else {
         return;
     };

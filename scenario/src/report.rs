@@ -23,7 +23,13 @@ pub struct SourceSite {
 pub struct PendingWait {
     pub description: String,
     pub site: Option<SourceSite>,
-    pub deadline: u64,
+    pub deadline: Option<u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentGpioEdge {
+    pub tick: u64,
+    pub pin: u8,
+    pub level: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
@@ -37,6 +43,7 @@ pub struct Failure {
     pub trigger_tick: Option<u64>,
     pub monitor: Option<String>,
     pub pending: Vec<PendingWait>,
+    pub recent_gpio: Vec<RecentGpioEdge>,
     pub uart_tail: Vec<Vec<String>>,
     pub pads: Option<u64>,
 }
@@ -53,6 +60,7 @@ impl Failure {
             trigger_tick: None,
             monitor: None,
             pending: vec![],
+            recent_gpio: vec![],
             uart_tail: vec![],
             pads: None,
         }
@@ -137,12 +145,29 @@ impl fmt::Display for ScenarioOutcome {
                 write!(f, "\n  pads: 0x{pads:016x}")?;
             }
             for pending in &failure.pending {
+                write!(f, "\n  pending: {} (deadline: ", pending.description)?;
+                if let Some(deadline) = pending.deadline {
+                    write!(
+                        f,
+                        "{} (tick {deadline})",
+                        crate::time::format_tick(deadline, self.sys_clk_hz)
+                    )?;
+                } else {
+                    write!(f, "none")?;
+                }
+                write!(f, ")")?;
+                if let Some(site) = &pending.site {
+                    write!(f, " at {}:{}:{}", site.file, site.line, site.column)?;
+                }
+            }
+            for edge in &failure.recent_gpio {
+                let kind = if edge.level { "rise" } else { "fall" };
                 write!(
                     f,
-                    "\n  pending: {} (deadline: {} (tick {}))",
-                    pending.description,
-                    crate::time::format_tick(pending.deadline, self.sys_clk_hz),
-                    pending.deadline
+                    "\n  recent gpio: gpio{} {kind} at {} (tick {})",
+                    edge.pin,
+                    crate::time::format_tick(edge.tick, self.sys_clk_hz),
+                    edge.tick
                 )?;
             }
             for (port, lines) in failure.uart_tail.iter().enumerate() {
@@ -181,5 +206,35 @@ mod tests {
         assert!(display.contains("seed: 42"));
         assert!(display.contains("uart0 tail:"));
         assert!(display.contains("\"part\""));
+    }
+    #[test]
+    fn pending_site_unbounded_deadline_and_recent_gpio_are_reported() {
+        let mut outcome = ScenarioOutcome::new(0, 0, 125_000_000);
+        let mut failure = Failure::new(FailureKind::RunLimit, 125, "run limit reached");
+        failure.pending.push(PendingWait {
+            description: "rise(gpio9)".into(),
+            site: Some(SourceSite {
+                file: "wait.ts".into(),
+                line: 2,
+                column: 8,
+            }),
+            deadline: None,
+        });
+        failure.recent_gpio.push(RecentGpioEdge {
+            tick: 125,
+            pin: 25,
+            level: true,
+        });
+        outcome.failure = Some(failure);
+        let display = outcome.to_string();
+        assert!(display.contains("pending: rise(gpio9)"));
+        assert!(display.contains("deadline: none"));
+        assert!(display.contains("at wait.ts:2:8"));
+        assert!(display.contains("recent gpio: gpio25 rise at 1us (tick 125)"));
+        assert!(
+            serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("\"deadline\":null")
+        );
     }
 }

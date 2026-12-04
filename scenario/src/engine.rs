@@ -93,7 +93,7 @@ impl State {
 pub enum ReadyResult {
     Event(Event),
     Sleep,
-    Timeout(Failure),
+    Timeout(Box<Failure>),
 }
 #[derive(Clone, Debug)]
 pub struct Ready {
@@ -105,6 +105,7 @@ struct Waiter {
     id: u64,
     condition: Option<Condition>,
     deadline: u64,
+    unbounded: bool,
     from: Option<u64>,
     registered: u64,
     site: Option<SourceSite>,
@@ -199,7 +200,7 @@ impl Engine {
             failure.site = site;
             self.enqueue(Ready {
                 id,
-                result: ReadyResult::Timeout(failure),
+                result: ReadyResult::Timeout(Box::new(failure)),
             });
         } else if let Condition::Level(pin, level) = condition {
             if pin < 64 && (self.pads & (1u64 << pin) != 0) == level {
@@ -215,6 +216,7 @@ impl Engine {
                     id,
                     condition: Some(Condition::Level(pin, level)),
                     deadline,
+                    unbounded: within.is_none(),
                     from,
                     registered: self.now,
                     site,
@@ -227,6 +229,7 @@ impl Engine {
                 id,
                 condition: Some(condition),
                 deadline,
+                unbounded: within.is_none(),
                 from,
                 registered: self.now,
                 site,
@@ -250,6 +253,7 @@ impl Engine {
                 id,
                 condition: None,
                 deadline: target,
+                unbounded: false,
                 from: None,
                 registered: self.now,
                 site,
@@ -289,7 +293,7 @@ impl Engine {
                     .as_ref()
                     .map_or("sleep".into(), Condition::describe),
                 site: w.site.clone(),
-                deadline: w.deadline,
+                deadline: (!w.unbounded).then_some(w.deadline),
             })
             .collect()
     }
@@ -554,7 +558,7 @@ impl Engine {
                     f.deadline = Some(waiter.deadline);
                     f.from = waiter.from;
                     f.site = waiter.site.clone();
-                    Some(ReadyResult::Timeout(f))
+                    Some(ReadyResult::Timeout(Box::new(f)))
                 } else {
                     None
                 }
@@ -602,6 +606,15 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_distinguishes_unbounded_from_max_deadline() {
+        let mut engine = Engine::new(0, 0, 125_000_000);
+        engine.wait(Condition::Rise(9), None, None, None);
+        engine.wait(Condition::Rise(8), Some(u64::MAX), None, None);
+        let pending = engine.pending();
+        assert_eq!(pending[0].deadline, None);
+        assert_eq!(pending[1].deadline, Some(u64::MAX));
+    }
     fn engine() -> Engine {
         Engine::new(0, 0, 1_000_000)
     }

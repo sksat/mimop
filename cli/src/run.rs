@@ -611,11 +611,23 @@ fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), 
 /// (notably `cmd_check` and its assertion DSL) can evaluate
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
-pub type Execution = (
-    Box<dyn CliBoard>,
-    RunResult,
-    Option<essiun_scenario::report::ScenarioOutcome>,
-);
+#[cfg(feature = "scenario")]
+pub type ScenarioResult = Option<essiun_scenario::report::ScenarioOutcome>;
+#[cfg(not(feature = "scenario"))]
+pub type ScenarioResult = Option<()>;
+
+pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
+    #[cfg(feature = "scenario")]
+    {
+        scenario.as_ref().is_none_or(|outcome| outcome.passed)
+    }
+    #[cfg(not(feature = "scenario"))]
+    {
+        let _ = scenario;
+        true
+    }
+}
+pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     #[cfg(feature = "scenario")]
@@ -1176,7 +1188,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 eprintln!("{}", result.profile);
             }
 
-            if scenario.as_ref().is_some_and(|o| !o.passed) || result.halted {
+            if !scenario_passed(&scenario) || result.halted {
                 if let Some(reason) = &result.halt_reason {
                     eprintln!("HALTED: {}", reason);
                 }

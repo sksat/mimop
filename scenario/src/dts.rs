@@ -20,7 +20,14 @@ impl BoardTypeInfo {
         let caps = board.input_capabilities();
         let gpio_count = board.gpio_output_state().pin_count;
         let mut pins = Vec::new();
-        for prefix in ["GP", "gpio", "D", "A", "PB", "PC", "PD"] {
+        // The UNO resolves RP-style `GPn`/`gpion` through its flat pin index;
+        // declaring them would let an RP scenario type-check against UNO pins.
+        let prefixes: &[&str] = if name == "arduino-uno" {
+            &["D", "A", "PB", "PC", "PD"]
+        } else {
+            &["GP", "gpio", "D", "A", "PB", "PC", "PD"]
+        };
+        for prefix in prefixes {
             for n in 0..64 {
                 let alias = format!("{prefix}{n}");
                 if let Some(pin) = board.pin_by_name(&alias)
@@ -204,7 +211,6 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     uart(port: UartOf<B>): Uart;
     adc(channel: AdcOf<B>): Adc;
     button(name: ButtonOf<B>): Button;
-    button(name: string): Button;
     /** Deadline is inclusive; from anchors it to an event tick, otherwise now. */
     wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
     /** Resumes at the first boundary at or after the duration. */

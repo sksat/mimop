@@ -7,6 +7,20 @@ fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
     let generated = generate(&[pico2]);
     assert!(generated.find("\"GP2\"").unwrap() < generated.find("\"GP10\"").unwrap());
 }
+#[test]
+fn uno_declares_only_its_board_aliases_and_buttons_are_closed() {
+    let uno =
+        BoardTypeInfo::from_board("arduino-uno", &essiun_arduino_uno::ArduinoUnoSystem::new());
+    assert!(uno.pins.iter().any(|(name, _)| name == "D13"));
+    assert!(
+        !uno.pins
+            .iter()
+            .any(|(name, _)| name == "GP13" || name == "gpio13")
+    );
+    let declaration = generate(&[uno]);
+    assert!(!declaration.contains("button(name: string)"));
+    assert!(declaration.contains("button(name: ButtonOf<B>)"));
+}
 
 #[test]
 fn declarations_are_stable_and_include_board_maps() {

@@ -80,12 +80,9 @@ fn source_site(source: &CompiledScript, stack: &str) -> Option<SourceSite> {
         if line == source.rewrite_line && col > source.rewrite_column + source.rewrite_delta {
             col -= source.rewrite_delta;
         }
-        let lookup = source.sourcemap.generate_lookup_table();
-        let token = source.sourcemap.lookup_token(
-            &lookup,
-            line.saturating_sub(1),
-            col.saturating_sub(1),
-        )?;
+        let tokens = source.lookup.get(line.saturating_sub(1) as usize)?;
+        let pos = tokens.partition_point(|token| token.get_dst_col() <= col.saturating_sub(1));
+        let token = tokens.get(pos.checked_sub(1)?)?;
         return Some(SourceSite {
             file: source.file_name.clone(),
             line: token.get_src_line() + 1,
@@ -517,7 +514,7 @@ impl JsDriver {
             ),
         )?;
         globals.set("__host", object)?;
-        ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval;")?;
+        ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval; delete globalThis.performance; delete globalThis.WeakRef; delete globalThis.FinalizationRegistry;")?;
         ctx.eval::<(), _>(include_str!("prelude.js"))?;
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = Some("scenario.js".into());
@@ -584,8 +581,13 @@ impl JsDriver {
         ctx: Ctx<'js>,
         shared: &Rc<RefCell<Shared>>,
     ) -> rquickjs::Result<()> {
-        Self::drain_jobs(&ctx)?;
+        if shared.borrow().engine.outcome.failure.is_none() {
+            Self::drain_jobs(&ctx)?;
+        }
         loop {
+            if shared.borrow().engine.outcome.failure.is_some() {
+                break;
+            }
             let ready = { shared.borrow_mut().engine.pop_ready() };
             let Some(ready) = ready else { break };
             let callback = self.host.borrow_mut().callbacks.remove(&ready.id);

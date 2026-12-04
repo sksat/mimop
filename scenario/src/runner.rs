@@ -1,7 +1,7 @@
 //! Single-step boundary driver.
 use crate::dts::BoardTypeInfo;
 use crate::engine::{Engine, Event, EventKind};
-use crate::report::{Failure, FailureKind, InputRecord, ScenarioOutcome};
+use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
@@ -32,6 +32,9 @@ pub struct Runner<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals 
     events: Vec<Event>,
     completed: Vec<Event>,
     input_sites: Vec<Option<crate::report::SourceSite>>,
+    recent_gpio: Vec<RecentGpioEdge>,
+    #[cfg(test)]
+    force_observe: bool,
 }
 struct Noop;
 pub(crate) trait BoundaryDriver {
@@ -105,6 +108,9 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             events: Vec::new(),
             completed: Vec::new(),
             input_sites: Vec::new(),
+            recent_gpio: Vec::new(),
+            #[cfg(test)]
+            force_observe: false,
         }
     }
     pub fn session_mut(&mut self) -> &mut Session<'a> {
@@ -122,12 +128,28 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             gpio.output & gpio.output_enable
         })
     }
+    #[cfg(test)]
+    fn force_observe(&self) -> bool {
+        self.force_observe
+    }
+    #[cfg(not(test))]
+    fn force_observe(&self) -> bool {
+        false
+    }
     fn observe(&mut self, tick: u64, pads: u64, total: usize) {
         let changed = pads ^ self.pads;
         self.events.clear();
         self.observed_tx_total = total;
         for pin in 0..64 {
             if changed & (1u64 << pin) != 0 {
+                if self.recent_gpio.len() == 16 {
+                    self.recent_gpio.remove(0);
+                }
+                self.recent_gpio.push(RecentGpioEdge {
+                    tick,
+                    pin,
+                    level: pads & (1u64 << pin) != 0,
+                });
                 self.events.push(Event {
                     tick,
                     kind: if pads & (1u64 << pin) != 0 {
@@ -196,6 +218,9 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
         first_drop
     }
     fn apply_inputs(&mut self, shared: &Rc<RefCell<rust_api::Shared>>) {
+        if shared.borrow().engine.outcome.failure.is_some() {
+            return;
+        }
         let now = self.board.current_tick().0;
         if !shared.borrow().engine.has_inputs()
             && self.session.next_stop().is_none_or(|due| due > now)
@@ -335,7 +360,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
         let tick = self.board.current_tick().0;
         let hz = self.board.sys_clk_hz();
         let caps = self.board.input_capabilities();
-        let info = BoardTypeInfo::from_board("", self.board);
+        let info = BoardTypeInfo::from_board(self.board.board_name(), self.board);
         let pins = info.pins.into_iter().collect::<BTreeMap<_, _>>();
         let shared = rust_api::shared(
             Engine::new(self.config.seed, tick, hz),
@@ -444,7 +469,12 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             let pads = self.sample();
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
-            if pads == self.pads && total == self.observed_tx_total && tick <= earliest && !due {
+            if pads == self.pads
+                && total == self.observed_tx_total
+                && tick <= earliest
+                && !due
+                && !self.force_observe()
+            {
                 continue;
             }
             let observed = pads != self.pads || total != self.observed_tx_total;
@@ -454,7 +484,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
                 // A time-only boundary has no events of its own.
                 self.events.clear();
             }
-            if observed || tick > earliest {
+            if observed || tick > earliest || self.force_observe() {
                 let (ready, inputs) = {
                     let mut state = shared.borrow_mut();
                     state.engine.observe(tick, self.pads, &self.events);
@@ -482,6 +512,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             .warnings
             .extend(self.session.applied_log().warnings.iter().cloned());
         if let Some(f) = outcome.failure.as_mut() {
+            f.recent_gpio = self.recent_gpio.clone();
             f.uart_tail = self
                 .uart_lines
                 .iter()
@@ -501,6 +532,65 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rust_api::{gpio, ticks};
+    fn pico() -> essiun_rp_pico::PicoSystem {
+        let mut board = essiun_rp_pico::PicoSystem::new();
+        let pc = 0x2000_0000u32;
+        let code = [
+            0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,
+        ];
+        for (i, word) in code.iter().enumerate() {
+            board
+                .soc_mut()
+                .bus
+                .sram_mut()
+                .load(pc + (i as u32) * 2, &word.to_le_bytes());
+        }
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(pc + 20, &0xd000_0000u32.to_le_bytes());
+        board
+            .soc_mut()
+            .bus
+            .sram_mut()
+            .load(pc + 24, &(1u32 << 25).to_le_bytes());
+        board.soc_mut().core0.cpu.pc = pc;
+        board
+    }
+    #[test]
+    fn quiet_skip_matches_forced_observation() {
+        let execute = |force_observe| {
+            let mut board = pico();
+            let mut runner = Runner::new(
+                &mut board,
+                RunConfig {
+                    seed: 1,
+                    limit_ticks: Some(1000),
+                },
+            );
+            runner.force_observe = force_observe;
+            runner.run(|s| async move {
+                let rises = s.count(gpio(25).rise());
+                s.monitor()
+                    .implies(gpio(25).rise(), gpio(25).fall(), ticks(20));
+                s.gpio(2)?.set(true)?;
+                s.wait(gpio(25).rise()).within(ticks(100)).await?;
+                s.wait(gpio(25).level(true)).await?;
+                s.sleep(ticks(10)).await?;
+                rises.expect(1)?;
+                Ok(())
+            })
+        };
+        let skipped = execute(false);
+        let forced = execute(true);
+        assert_eq!(skipped.passed, forced.passed);
+        assert_eq!(skipped.failure, forced.failure);
+        assert_eq!(skipped.end_tick, forced.end_tick);
+        assert_eq!(skipped.log, forced.log);
+        assert_eq!(skipped.inputs, forced.inputs);
+    }
     #[test]
     fn lines_include_pre_registration_partial_and_strip_one_cr() {
         let mut lines = std::array::from_fn(|_| vec![]);

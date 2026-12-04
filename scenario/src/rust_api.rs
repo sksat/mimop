@@ -323,7 +323,7 @@ impl Future for WaitFuture {
     type Output = Result<(), Failure>;
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
         match self.scenario.shared.borrow_mut().results.remove(&self.id) {
-            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(f)),
+            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(*f)),
             Some(_) => Poll::Ready(Ok(())),
             None => Poll::Pending,
         }
@@ -346,7 +346,7 @@ impl Future for WaitEventFuture {
         let result = inner.scenario.shared.borrow_mut().results.remove(&inner.id);
         match result {
             Some(ReadyResult::Event(e)) => Poll::Ready(Ok(e)),
-            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(f)),
+            Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(*f)),
             Some(ReadyResult::Sleep) => Poll::Ready(Err(Failure::new(
                 FailureKind::ScriptError,
                 inner.scenario.now(),
