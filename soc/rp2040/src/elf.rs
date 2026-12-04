@@ -5,6 +5,10 @@
 //! application table at XIP base + 256. Other images retain the lowest
 //! segment convention; every selected table is validated before boot.
 
+use object::LittleEndian;
+use object::elf::{FileHeader32, PT_LOAD};
+use object::read::elf::{FileHeader, ProgramHeader};
+
 use crate::bus::ArbitratedBus;
 
 pub use essiun_rp_common::elf::{ElfError, ElfLoadResult};
@@ -13,11 +17,29 @@ pub use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
     let mut result = essiun_rp_common::elf::load_elf(bus.memory_mut(), elf_data)?;
     let table =
-        crate::boot2::select_vector_table(bus, &[result.vtor]).map_err(ElfError::ParseError)?;
+        crate::boot2::select_vector_table(bus, supplies_boot2_region(elf_data), &[result.vtor])
+            .map_err(ElfError::ParseError)?;
     result.vtor = table.vtor;
     result.entry_point = table.entry_point;
     result.initial_sp = table.initial_sp;
     Ok(result)
+}
+
+/// Whether one loaded segment of the ELF covers the whole 256-byte boot2 slot
+/// at the XIP base. The loader has already validated the headers.
+fn supplies_boot2_region(elf_data: &[u8]) -> bool {
+    const SLOT: std::ops::Range<u32> = 0x1000_0000..0x1000_0100;
+    let Ok(header) = FileHeader32::<LittleEndian>::parse(elf_data) else {
+        return false;
+    };
+    let Ok(segments) = header.program_headers(LittleEndian, elf_data) else {
+        return false;
+    };
+    segments.iter().any(|phdr| {
+        let start = phdr.p_paddr(LittleEndian);
+        let end = start.saturating_add(phdr.p_filesz(LittleEndian));
+        phdr.p_type(LittleEndian) == PT_LOAD && start <= SLOT.start && end >= SLOT.end
+    })
 }
 
 #[cfg(test)]
@@ -79,6 +101,27 @@ mod tests {
         assert_eq!(
             (result.vtor, result.entry_point, result.initial_sp),
             (0x1000_0100, 0x1000_01c0, 0x2004_0000)
+        );
+    }
+
+    #[test]
+    fn boot2_left_in_xip_by_an_earlier_load_is_ignored() {
+        let mut bus = ArbitratedBus::new();
+        let xip = make_two_segment_elf(
+            0x1000_0000,
+            &boot2_with_fallback_table(),
+            0x1000_0100,
+            &app_table(),
+        );
+        assert_eq!(load_elf(&mut bus, &xip).unwrap().vtor, 0x1000_0100);
+        let mut sram_table = [0; 8];
+        sram_table[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        sram_table[4..].copy_from_slice(&0x2000_0041u32.to_le_bytes());
+        let sram = make_minimal_elf(0x2000_0000, 0x2000_0000, &sram_table);
+        let result = load_elf(&mut bus, &sram).unwrap();
+        assert_eq!(
+            (result.vtor, result.entry_point),
+            (0x2000_0000, 0x2000_0040)
         );
     }
 

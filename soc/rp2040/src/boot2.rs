@@ -64,19 +64,25 @@ fn valid_table(bus: &ArbitratedBus, vtor: u32) -> Option<VectorTable> {
 /// Select an RP2040 reset table after the image has been loaded into memory.
 /// A valid boot2 CRC identifies the standard image convention where boot2 sets
 /// VTOR to XIP base + 256; the CRC alone does not prove that boot2 does so.
+/// `image_has_boot2_region` says whether the image just loaded supplied the
+/// 256 bytes at the XIP base, so bytes left by an earlier load are never
+/// taken for this image's boot2.
 pub fn select_vector_table(
     bus: &ArbitratedBus,
+    image_has_boot2_region: bool,
     fallback_candidates: &[u32],
 ) -> Result<VectorTable, String> {
     let mut boot2 = [0u8; 256];
-    let boot2_present = boot2.iter_mut().enumerate().all(|(i, byte)| {
-        if let Some(value) = bus.xip().read8(XIP_BASE + i as u32) {
-            *byte = value;
-            true
-        } else {
-            false
-        }
-    }) && has_valid_boot2(&boot2);
+    let boot2_present = image_has_boot2_region
+        && boot2.iter_mut().enumerate().all(|(i, byte)| {
+            if let Some(value) = bus.xip().read8(XIP_BASE + i as u32) {
+                *byte = value;
+                true
+            } else {
+                false
+            }
+        })
+        && has_valid_boot2(&boot2);
 
     if boot2_present {
         return valid_table(bus, XIP_BASE + 256)

@@ -3439,6 +3439,9 @@ impl Rp2040System {
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
+            // A deferred entry would outlive the reset and stall the
+            // relaunched core: its fresh NVIC never retries the entry.
+            self.pending_exception_entry[1] = false;
         }
         // FIFO WR triggers SEV-like event on the receiving core
         if flags & CPU_EFFECT_FIFO_CORE0 != 0 {
@@ -6381,6 +6384,19 @@ mod tests {
         assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
         assert!(!sys.core1.is_running());
         assert_eq!(sys.periph.psm.read(4), (1 << 14) | (1 << 16));
+    }
+
+    #[test]
+    fn psm_core1_reset_drops_a_deferred_exception_entry() {
+        let mut sys = Rp2040System::new();
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.pending_exception_entry[1] = true;
+        load_instructions(&mut sys, 0x2000_0000, &[0x6008]); // STR r0, [r1]
+        sys.core0.cpu.r[0] = 1 << 16;
+        sys.core0.cpu.r[1] = 0x4001_0004; // PSM FRCE_OFF
+        sys.step_one();
+        assert!(!sys.core1.is_running());
+        assert!(!sys.pending_exception_entry[1]);
     }
 
     #[test]

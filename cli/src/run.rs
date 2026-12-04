@@ -1131,8 +1131,11 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
 /// boot2 CRC selects the standard application table at XIP base + 256;
 /// otherwise the validated XIP, ROM, SRAM fallback tables are tried.
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
+    // UF2 and HEX load into a freshly constructed system, so the bytes at the
+    // XIP base, if any, came from this image.
     let table = essiun_rp2040::boot2::select_vector_table(
         &sys.bus,
+        true,
         &[0x1000_0000, 0x0000_0000, 0x2000_0000],
     )?;
     sys.core0.cpu.sp_main = table.initial_sp;
