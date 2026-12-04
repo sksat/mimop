@@ -1,7 +1,7 @@
 embassy up
-tick 1 t=10ms ticker=1
-tick 2 t=20ms ticker=2
-tick 3 t=30ms ticker=4
-tick 4 t=40ms ticker=5
-tick 5 t=50ms ticker=7
+tick 1 t=138ms ticker=1
+tick 2 t=148ms ticker=2
+tick 3 t=158ms ticker=4
+tick 4 t=168ms ticker=5
+tick 5 t=178ms ticker=7
 done

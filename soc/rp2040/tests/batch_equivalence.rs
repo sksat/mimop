@@ -5382,3 +5382,43 @@ fn timer_dual_core_latency_reads_match_step_one() {
     compare(make(), make(), &LADDER);
     compare_every_tick(make, 300);
 }
+
+#[test]
+fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "uart_fifo_irq")
+    else {
+        eprintln!("skipping uart_fifo_irq: toolchain unavailable");
+        return;
+    };
+    for count in [6usize, 18] {
+        let make = || {
+            let mut sys = elf_system(&elf);
+            sys.run_until(Tick(2_000));
+            for byte in 0..count {
+                assert!(sys.push_uart_rx_paced(0, b'a' + byte as u8).is_accepted());
+            }
+            sys
+        };
+        check(make, 200);
+        compare(
+            make(),
+            make(),
+            &[40_000, 80_000, 100_000, 120_000, 150_000, 220_000, 280_000],
+        );
+        let mut probe = make();
+        probe.run_until(Tick(280_000));
+        let log = probe.bus.sram();
+        assert!(
+            log.read32(0x2000_1000).unwrap() >= 1,
+            "no UART IRQ for {count} bytes"
+        );
+        let source = log.read32(0x2000_100c).unwrap();
+        assert_ne!(
+            source & if count == 6 { 0x40 } else { 0x10 },
+            0,
+            "wrong IRQ source for {count} bytes: {source:#x}"
+        );
+        assert_eq!(log.read32(0x2000_1004), Some(count as u32));
+    }
+}

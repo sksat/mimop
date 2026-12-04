@@ -473,6 +473,77 @@ pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
     Some(std::fs::read(&hex_path).expect("failed to read PlatformIO firmware.hex"))
 }
 
+/// ELFs built from the standalone RP2040 Embassy workspace.
+pub struct EmbassyElfs {
+    pub hello: Vec<u8>,
+    pub uart_irq: Vec<u8>,
+}
+
+/// Build the pinned Embassy firmware, skipping only when thumbv6m rust-std is absent.
+pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
+    let libdir = Command::new("rustc")
+        .args(["--print", "target-libdir", "--target", "thumbv6m-none-eabi"])
+        .output()
+        .expect("failed to query rustc target libdir");
+    assert!(
+        libdir.status.success(),
+        "rustc target query failed: {libdir:?}"
+    );
+    let path = PathBuf::from(
+        String::from_utf8(libdir.stdout)
+            .expect("non-UTF-8 libdir")
+            .trim(),
+    );
+    // rustc prints a target libdir even when rust-std is absent.
+    let installed = path
+        .read_dir()
+        .ok()
+        .map(|entries| {
+            entries.filter_map(Result::ok).any(|entry| {
+                entry.file_name().to_string_lossy().starts_with("libcore-")
+                    && entry.path().extension().is_some_and(|ext| ext == "rlib")
+            })
+        })
+        .unwrap_or(false);
+    if !installed {
+        eprintln!("skipping embassy E2E: thumbv6m-none-eabi rust-std is not installed");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-embassy"),
+        manifest.join("../../soc/rp2040/tests/firmware-embassy"),
+        manifest.join("../soc/rp2040/tests/firmware-embassy"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|path| path.join("Cargo.toml").exists())
+        .unwrap_or(&candidates[0]);
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "--bins",
+                "--locked",
+                "-j",
+                "4",
+                "--target-dir",
+            ])
+            .arg(dir.join("target"))
+            .current_dir(dir)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_NET_OFFLINE")
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+            .env("RUSTC_WRAPPER", ""),
+    );
+    let elf_dir = dir.join("target/thumbv6m-none-eabi/release");
+    Some(EmbassyElfs {
+        hello: read_elf(&elf_dir.join("embassy_hello")),
+        uart_irq: read_elf(&elf_dir.join("embassy_uart_irq")),
+    })
+}
+
 /// Resolve the firmware-rs project directory.
 fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
