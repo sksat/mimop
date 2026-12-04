@@ -100,7 +100,8 @@ jobs:
   # job runs the fast-path-vs-reference suites in the release profile (thin
   # LTO, codegen-units = 1) with profile counters on, in ONE cargo invocation
   # so feature unification builds every crate once. See DESIGN.md §13.3.
-  # Local reference (16-thread Ryzen, warm deps): build ~75 s, tests ~35 s
+  # Local reference (16-thread Ryzen, deps already built): build 75-110 s,
+  # tests ~60 s (the RP2350 batch_equivalence binary alone ~27 s)
   # at PROPTEST_CASES=256.
   release-equivalence:
     name: Release fast-path equivalence

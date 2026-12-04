@@ -73,8 +73,11 @@ pub fn board_step<B: BoardSystem>(b: &mut B) -> bool {
     b.step_one()
 }
 
-fn advance<B: BoardSystem>(b: &mut B, n: u64, fast: bool, step: fn(&mut B) -> bool) {
-    let limit = Tick(b.current_tick().0.saturating_add(n));
+/// Advance to an absolute deadline. Absolute deadlines matter for split
+/// runs: an instruction that overshoots one cut (multi-cycle AVR
+/// instructions) must not push the later cuts back, exactly like the web
+/// bridge, which computes every sub-slice end from the slice start.
+fn advance_to<B: BoardSystem>(b: &mut B, limit: Tick, fast: bool, step: fn(&mut B) -> bool) {
     if fast {
         b.run_until(limit);
     } else {
@@ -84,6 +87,22 @@ fn advance<B: BoardSystem>(b: &mut B, n: u64, fast: bool, step: fn(&mut B) -> bo
             }
         }
     }
+}
+
+fn advance<B: BoardSystem>(b: &mut B, n: u64, fast: bool, step: fn(&mut B) -> bool) {
+    let limit = Tick(b.current_tick().0.saturating_add(n));
+    advance_to(b, limit, fast, step);
+}
+
+/// Absolute sub-slice deadlines of `RunSplit(n, cuts)` started at `start`.
+fn split_deadlines(start: u64, n: u64, cuts: &[u64]) -> Vec<Tick> {
+    let mut rel: Vec<u64> = cuts.iter().copied().filter(|&c| c > 0 && c < n).collect();
+    rel.push(n);
+    rel.sort_unstable();
+    rel.dedup();
+    rel.into_iter()
+        .map(|c| Tick(start.saturating_add(c)))
+        .collect()
 }
 
 fn observe<B: BoardSystem>(
@@ -153,25 +172,37 @@ pub fn replay<B: BoardSystem + BoardControl, E: Debug>(
     let mut ref_tx = fast_tx.clone();
     let mut fast_breaks = Vec::new();
     let mut ref_breaks = Vec::new();
+    let mut compare = |fast: &mut B, reference: &mut B, what: &str| {
+        let a = observe(fast, cfg.ports, &cfg.probes, cfg.extra, &mut fast_tx);
+        let b = observe(reference, cfg.ports, &cfg.probes, cfg.extra, &mut ref_tx);
+        assert_eq!(
+            a, b,
+            "{what}, start firmware {start_fw}, operations: {ops:#?}"
+        );
+    };
     for (index, op) in ops.iter().enumerate() {
+        if let Op::RunSplit(n, cuts) = op {
+            // Both sides start at the same tick (checked after the previous
+            // op); compare after every sub-slice, not only at the end.
+            let start = fast.current_tick().0;
+            for (cut, limit) in split_deadlines(start, *n, cuts).into_iter().enumerate() {
+                advance_to(&mut fast, limit, true, cfg.reference_step);
+                advance_to(&mut reference, limit, false, cfg.reference_step);
+                compare(
+                    &mut fast,
+                    &mut reference,
+                    &format!("op index {index}, sub-slice {cut}"),
+                );
+            }
+            continue;
+        }
         for (b, is_fast, breaks) in [
             (&mut fast, true, &mut fast_breaks),
             (&mut reference, false, &mut ref_breaks),
         ] {
             match op {
                 Op::Run(n) => advance(b, *n, is_fast, cfg.reference_step),
-                Op::RunSplit(n, cuts) => {
-                    let mut prev = 0;
-                    let mut sorted = cuts.clone();
-                    sorted.sort_unstable();
-                    for cut in sorted.into_iter().filter(|&c| c < *n) {
-                        if cut > prev {
-                            advance(b, cut - prev, is_fast, cfg.reference_step);
-                            prev = cut;
-                        }
-                    }
-                    advance(b, n - prev, is_fast, cfg.reference_step);
-                }
+                Op::RunSplit(..) => unreachable!("handled above"),
                 Op::PushUartRx { port, byte } => b.push_uart_rx(*port, *byte),
                 Op::PushUartRxPaced { port, bytes } => {
                     for &byte in bytes {
@@ -187,15 +218,7 @@ pub fn replay<B: BoardSystem + BoardControl, E: Debug>(
                 Op::Ext(ext) => (cfg.extension)(b, ext, breaks, is_fast),
             }
         }
-        let a = observe(&mut fast, cfg.ports, &cfg.probes, cfg.extra, &mut fast_tx);
-        let b = observe(
-            &mut reference,
-            cfg.ports,
-            &cfg.probes,
-            cfg.extra,
-            &mut ref_tx,
-        );
-        assert_eq!(a, b, "op index {index}, operations: {ops:#?}");
+        compare(&mut fast, &mut reference, &format!("op index {index}"));
     }
     for &(start, end) in &cfg.final_ranges {
         for addr in (start..end).step_by(4) {
