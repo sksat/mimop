@@ -1,34 +1,9 @@
 use essiun_core::board::BoardSystem;
-use essiun_rp_pico::PicoSystem;
+mod common;
+use common::pico;
 use essiun_scenario::rust_api::{gpio, ms};
 use essiun_scenario::{RunConfig, run};
 use std::time::Instant;
-fn pico() -> PicoSystem {
-    let mut board = PicoSystem::new();
-    let pc = 0x2000_0000u32;
-    let code = [
-        0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,
-    ];
-    for (i, w) in code.iter().enumerate() {
-        board
-            .soc_mut()
-            .bus
-            .sram_mut()
-            .load(pc + (i as u32) * 2, &w.to_le_bytes());
-    }
-    board
-        .soc_mut()
-        .bus
-        .sram_mut()
-        .load(pc + 20, &0xd000_0000u32.to_le_bytes());
-    board
-        .soc_mut()
-        .bus
-        .sram_mut()
-        .load(pc + 24, &(1u32 << 25).to_le_bytes());
-    board.soc_mut().core0.cpu.pc = pc;
-    board
-}
 /// Wall-clock comparison of a quiet scenario boundary against a raw
 /// `step_one` loop and a bare `Session::step` loop (100 ms of virtual time).
 /// Run in release: `cargo test --release -p essiun-scenario --test
@@ -73,5 +48,26 @@ fn bench_step_overhead() {
         n as f64 / raw.as_secs_f64() / 1e6,
         sc,
         sc.as_secs_f64() / raw.as_secs_f64()
+    );
+}
+
+#[cfg(feature = "ts")]
+#[test]
+#[ignore]
+fn bench_ts_step_overhead() {
+    let n = 12_500_000u64;
+    let mut b = pico();
+    let t = Instant::now();
+    let o = essiun_scenario::ts::run_ts(
+        &mut b,
+        RunConfig { seed: 0, limit_ticks: n * 2 },
+        "export default async function(s) { const c = s.count(s.gpio(25).rise()); await s.sleep('100ms'); }",
+        "bench.ts",
+    ).unwrap();
+    assert!(o.passed, "{o}");
+    eprintln!(
+        "TS scenario: {:?} ({:.1} Mstep/s)",
+        t.elapsed(),
+        n as f64 / t.elapsed().as_secs_f64() / 1e6
     );
 }

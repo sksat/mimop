@@ -1,4 +1,5 @@
 //! Single-step boundary driver.
+use crate::dts::BoardTypeInfo;
 use crate::engine::{Engine, Event, EventKind};
 use crate::report::{Failure, FailureKind, InputRecord, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
@@ -30,8 +31,28 @@ pub struct Runner<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals 
     observed_tx_total: usize,
     events: Vec<Event>,
     completed: Vec<Event>,
+    input_sites: Vec<Option<crate::report::SourceSite>>,
 }
 struct Noop;
+pub(crate) trait BoundaryDriver {
+    fn quiesce(&mut self, shared: &Rc<RefCell<rust_api::Shared>>);
+    fn settled(&self) -> bool;
+}
+struct RustDriver<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> {
+    main: Option<Task>,
+    spawned: Vec<Task>,
+    board: std::marker::PhantomData<fn(&B)>,
+}
+impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> BoundaryDriver
+    for RustDriver<B>
+{
+    fn quiesce(&mut self, shared: &Rc<RefCell<rust_api::Shared>>) {
+        Runner::<B>::quiesce(shared, &mut self.main, &mut self.spawned);
+    }
+    fn settled(&self) -> bool {
+        self.main.is_none() && self.spawned.is_empty()
+    }
+}
 impl Wake for Noop {
     fn wake(self: Arc<Self>) {}
 }
@@ -81,6 +102,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             observed_tx_total: 0,
             events: Vec::new(),
             completed: Vec::new(),
+            input_sites: Vec::new(),
         }
     }
     pub fn session_mut(&mut self) -> &mut Session<'a> {
@@ -137,7 +159,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
         }
         self.events.append(&mut self.completed);
     }
-    fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<String> {
+    fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<(String, usize)> {
         let mut first_drop = None;
         for entry in &self.session.applied_log().entries[self.recorded_entries..] {
             if entry.source != SCENARIO_SOURCE {
@@ -165,7 +187,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             }
             record.drops.extend(entry.warnings.iter().cloned());
             if first_drop.is_none() {
-                first_drop = entry.warnings.first().cloned();
+                first_drop = entry.warnings.first().cloned().map(|s| (s, entry.index));
             }
         }
         self.recorded_entries = self.session.applied_log().entries.len();
@@ -187,7 +209,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             return;
         }
         let actions = shared.borrow_mut().engine.take_inputs();
-        for action in actions {
+        for (action, site) in actions {
             if let Action::Button { name, .. } = &action
                 && name.eq_ignore_ascii_case("bootsel")
             {
@@ -200,20 +222,19 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             }
             if let Err(msg) = self.session.push_scenario_input(self.board, action) {
                 let tick = self.board.current_tick().0;
-                shared.borrow_mut().engine.fail(Failure::new(
-                    FailureKind::InputRejected,
-                    tick,
-                    msg,
-                ));
+                let mut failure = Failure::new(FailureKind::InputRejected, tick, msg);
+                failure.site = site;
+                shared.borrow_mut().engine.fail(failure);
                 break;
             }
+            self.input_sites.push(site);
         }
         let mut borrow = shared.borrow_mut();
-        if let Some(msg) = self.collect_inputs(&mut borrow.engine.outcome) {
+        if let Some((msg, index)) = self.collect_inputs(&mut borrow.engine.outcome) {
             let tick = self.board.current_tick().0;
-            borrow
-                .engine
-                .fail(Failure::new(FailureKind::InputRejected, tick, msg));
+            let mut failure = Failure::new(FailureKind::InputRejected, tick, msg);
+            failure.site = self.input_sites.get(index).cloned().flatten();
+            borrow.engine.fail(failure);
         }
     }
     fn poll_tasks(
@@ -290,22 +311,36 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
         Fut: Future<Output = Result<(), Failure>> + 'static,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
     {
+        self.run_driver_with_initial_hook(
+            |shared| RustDriver::<B> {
+                main: Some(Box::pin(script(Scenario { shared }))),
+                spawned: vec![],
+                board: std::marker::PhantomData,
+            },
+            hook,
+        )
+    }
+    pub(crate) fn run_driver_with_initial_hook<D, F, H>(
+        &mut self,
+        driver: F,
+        hook: H,
+    ) -> ScenarioOutcome
+    where
+        D: BoundaryDriver,
+        F: FnOnce(Rc<RefCell<rust_api::Shared>>) -> D,
+        H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
+    {
         let tick = self.board.current_tick().0;
         let hz = self.board.sys_clk_hz();
         let caps = self.board.input_capabilities();
-        let mut pins = BTreeMap::new();
-        for prefix in ["GP", "gpio", "D", "A", "PB", "PC", "PD"] {
-            for n in 0..64 {
-                let name = format!("{prefix}{n}");
-                if let Some(pin) = self.board.pin_by_name(&name)
-                    && pin < 64
-                    && caps.gpio_drive_mask & (1u64 << pin) != 0
-                {
-                    pins.insert(name, pin);
-                }
-            }
-        }
-        let shared = rust_api::shared(Engine::new(self.config.seed, tick, hz), caps, pins);
+        let info = BoardTypeInfo::from_board("", self.board);
+        let pins = info.pins.into_iter().collect::<BTreeMap<_, _>>();
+        let shared = rust_api::shared(
+            Engine::new(self.config.seed, tick, hz),
+            caps,
+            info.gpio_count,
+            pins,
+        );
         if let Err(msg) = self.session.apply_due_now(self.board) {
             shared
                 .borrow_mut()
@@ -318,11 +353,8 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             self.cursors[port] = self.session.uart_tx(port as u8).len();
         }
         self.observed_tx_total = self.session.uart_tx_total();
-        let mut main: Option<Task> = Some(Box::pin(script(Scenario {
-            shared: shared.clone(),
-        })));
-        let mut spawned = vec![];
-        Self::quiesce(&shared, &mut main, &mut spawned);
+        let mut driver = driver(shared.clone());
+        driver.quiesce(&shared);
         self.apply_inputs(&shared);
         if shared.borrow().engine.outcome.failure.is_none()
             && let Err(msg) = hook(&mut self.session, self.board)
@@ -338,7 +370,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             if shared.borrow().engine.outcome.failure.is_some() {
                 break;
             }
-            if main.is_none() && spawned.is_empty() {
+            if driver.settled() {
                 let obligations = shared.borrow().engine.pending_obligations();
                 if obligations > 0 {
                     shared.borrow_mut().engine.fail(Failure::new(
@@ -427,7 +459,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
                     )
                 };
                 if ready {
-                    Self::quiesce(&shared, &mut main, &mut spawned);
+                    driver.quiesce(&shared);
                 }
                 if inputs || ready || due {
                     self.apply_inputs(&shared);

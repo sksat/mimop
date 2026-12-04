@@ -16,6 +16,7 @@ pub(crate) type Task = Pin<Box<dyn Future<Output = Result<(), Failure>>>>;
 pub(crate) struct Shared {
     pub engine: Engine,
     pub caps: InputCapabilities,
+    pub pin_count: u8,
     pub pins: BTreeMap<String, u8>,
     pub results: BTreeMap<u64, ReadyResult>,
     pub spawned: Vec<Task>,
@@ -164,9 +165,11 @@ impl Scenario {
     #[track_caller]
     pub fn wait(&self, condition: Condition) -> WaitBuilder {
         let caller = std::panic::Location::caller();
+        let invalid = self.validate_condition(&condition).err();
         WaitBuilder {
             scenario: self.clone(),
             condition,
+            invalid,
             within: None,
             from: None,
             site: Some(SourceSite {
@@ -174,6 +177,36 @@ impl Scenario {
                 line: caller.line(),
                 column: caller.column(),
             }),
+        }
+    }
+    #[track_caller]
+    fn validate_condition(&self, condition: &Condition) -> Result<(), Failure> {
+        let pin = match condition {
+            Condition::Rise(pin)
+            | Condition::Fall(pin)
+            | Condition::Edge(pin)
+            | Condition::Level(pin, _) => Some(*pin),
+            _ => None,
+        };
+        if let Some(pin) = pin
+            && pin >= self.shared.borrow().pin_count
+        {
+            return Err(self.error(format!("unsupported GPIO pin {pin}")));
+        }
+        Ok(())
+    }
+    #[track_caller]
+    fn validate_state(&self, state: &State) -> Result<(), Failure> {
+        match state {
+            State::Level(pin, _) if *pin >= self.shared.borrow().pin_count => {
+                Err(self.error(format!("unsupported GPIO pin {pin}")))
+            }
+            State::And(a, b) | State::Or(a, b) => {
+                self.validate_state(a)?;
+                self.validate_state(b)
+            }
+            State::Not(state) => self.validate_state(state),
+            _ => Ok(()),
         }
     }
     #[track_caller]
@@ -199,8 +232,22 @@ impl Scenario {
     {
         self.shared.borrow_mut().spawned.push(Box::pin(future));
     }
+    #[track_caller]
     pub fn count(&self, condition: Condition) -> Counter {
-        let id = self.shared.borrow_mut().engine.count(condition);
+        if let Err(failure) = self.validate_condition(&condition) {
+            self.shared.borrow_mut().engine.fail(failure);
+        }
+        let caller = std::panic::Location::caller();
+        let site = SourceSite {
+            file: caller.file().into(),
+            line: caller.line(),
+            column: caller.column(),
+        };
+        let id = self
+            .shared
+            .borrow_mut()
+            .engine
+            .count_at(condition, Some(site));
         Counter {
             scenario: self.clone(),
             id,
@@ -223,6 +270,7 @@ impl Scenario {
 pub struct WaitBuilder {
     scenario: Scenario,
     condition: Condition,
+    invalid: Option<Failure>,
     within: Option<u64>,
     from: Option<u64>,
     site: Option<SourceSite>,
@@ -245,6 +293,12 @@ impl IntoFuture for WaitBuilder {
     type Output = Result<Event, Failure>;
     type IntoFuture = WaitEventFuture;
     fn into_future(self) -> Self::IntoFuture {
+        if let Some(failure) = self.invalid {
+            return WaitEventFuture {
+                inner: None,
+                failure: Some(failure),
+            };
+        }
         let id = self.scenario.shared.borrow_mut().engine.wait(
             self.condition,
             self.within,
@@ -252,10 +306,11 @@ impl IntoFuture for WaitBuilder {
             self.site,
         );
         WaitEventFuture {
-            inner: WaitFuture {
+            inner: Some(WaitFuture {
                 scenario: self.scenario,
                 id,
-            },
+            }),
+            failure: None,
         }
     }
 }
@@ -275,24 +330,26 @@ impl Future for WaitFuture {
     }
 }
 pub struct WaitEventFuture {
-    inner: WaitFuture,
+    inner: Option<WaitFuture>,
+    failure: Option<Failure>,
 }
 impl Future for WaitEventFuture {
     type Output = Result<Event, Failure>;
-    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
-        let result = self
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        if let Some(failure) = self.failure.take() {
+            return Poll::Ready(Err(failure));
+        }
+        let inner = self
             .inner
-            .scenario
-            .shared
-            .borrow_mut()
-            .results
-            .remove(&self.inner.id);
+            .as_ref()
+            .expect("wait future polled after completion");
+        let result = inner.scenario.shared.borrow_mut().results.remove(&inner.id);
         match result {
             Some(ReadyResult::Event(e)) => Poll::Ready(Ok(e)),
             Some(ReadyResult::Timeout(f)) => Poll::Ready(Err(f)),
             Some(ReadyResult::Sleep) => Poll::Ready(Err(Failure::new(
                 FailureKind::ScriptError,
-                self.inner.scenario.now(),
+                inner.scenario.now(),
                 "unexpected sleep result",
             ))),
             None => Poll::Pending,
@@ -421,8 +478,12 @@ impl Counter {
         let mut state = self.scenario.shared.borrow_mut();
         let mut result = state.engine.expect_count(self.id, n);
         if let Err(failure) = result.as_mut() {
-            failure.site = Some(site.clone());
-            if let Some(recorded) = state.engine.outcome.failure.as_mut() {
+            if failure.site.is_none() {
+                failure.site = Some(site.clone());
+            }
+            if let Some(recorded) = state.engine.outcome.failure.as_mut()
+                && recorded.site.is_none()
+            {
                 recorded.site = Some(site);
             }
         }
@@ -440,6 +501,10 @@ impl MonitorBuilder {
         self
     }
     pub fn always(self, state: State) -> MonitorHandle {
+        if let Err(mut failure) = self.scenario.validate_state(&state) {
+            failure.site = Some(self.site.clone());
+            self.scenario.shared.borrow_mut().engine.fail(failure);
+        }
         let id = self
             .scenario
             .shared
@@ -457,6 +522,10 @@ impl MonitorBuilder {
         }
     }
     pub fn never(self, event: Condition) -> MonitorHandle {
+        if let Err(mut failure) = self.scenario.validate_condition(&event) {
+            failure.site = Some(self.site.clone());
+            self.scenario.shared.borrow_mut().engine.fail(failure);
+        }
         let id = self
             .scenario
             .shared
@@ -479,6 +548,12 @@ impl MonitorBuilder {
         response: Condition,
         within: DurationTicks,
     ) -> MonitorHandle {
+        for condition in [&trigger, &response] {
+            if let Err(mut failure) = self.scenario.validate_condition(condition) {
+                failure.site = Some(self.site.clone());
+                self.scenario.shared.borrow_mut().engine.fail(failure);
+            }
+        }
         let duration = within
             .resolve(self.scenario.shared.borrow().engine.outcome.sys_clk_hz)
             .unwrap_or(u64::MAX);
@@ -515,11 +590,13 @@ impl MonitorHandle {
 pub(crate) fn shared(
     engine: Engine,
     caps: InputCapabilities,
+    pin_count: u8,
     pins: BTreeMap<String, u8>,
 ) -> Rc<RefCell<Shared>> {
     Rc::new(RefCell::new(Shared {
         engine,
         caps,
+        pin_count,
         pins,
         results: BTreeMap::new(),
         spawned: vec![],

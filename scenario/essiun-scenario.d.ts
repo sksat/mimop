@@ -1,0 +1,135 @@
+declare module "essiun-scenario" {
+  export type Duration = `${number}${"s"|"ms"|"us"|"ns"}`;
+  export type BoardName = "arduino-uno" | "pico" | "pico2" | "xiao-rp2040" | "xiao-rp2350";
+  export interface PinMap {
+    "arduino-uno": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "gpio0" |
+      "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" |
+      "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" |
+      "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "D0" | "D1" |
+      "D2" | "D3" | "D4" | "D5" | "D6" | "D7" | "D8" | "D9" |
+      "D10" | "D11" | "D12" | "D13" | "A0" | "A1" | "A2" | "A3" |
+      "A4" | "A5" | "PB0" | "PB1" | "PB2" | "PB3" | "PB4" | "PB5" |
+      "PB6" | "PB7" | "PC0" | "PC1" | "PC2" | "PC3" | "PC4" | "PC5" |
+      "PC6" | "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" |
+      "PD7";
+    "pico": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
+      "GP24" | "GP25" | "GP26" | "GP27" | "GP28" | "GP29" | "gpio0" | "gpio1" |
+      "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" | "gpio9" |
+      "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" | "gpio17" |
+      "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" | "gpio24" | "gpio25" |
+      "gpio26" | "gpio27" | "gpio28" | "gpio29";
+    "pico2": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
+      "GP24" | "GP25" | "GP26" | "GP27" | "GP28" | "GP29" | "gpio0" | "gpio1" |
+      "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" | "gpio9" |
+      "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" | "gpio17" |
+      "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" | "gpio24" | "gpio25" |
+      "gpio26" | "gpio27" | "gpio28" | "gpio29";
+    "xiao-rp2040": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
+      "GP24" | "GP25" | "GP26" | "GP27" | "GP28" | "GP29" | "gpio0" | "gpio1" |
+      "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" | "gpio9" |
+      "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" | "gpio17" |
+      "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" | "gpio24" | "gpio25" |
+      "gpio26" | "gpio27" | "gpio28" | "gpio29" | "D0" | "D1" | "D2" | "D3" |
+      "D4" | "D5" | "D6" | "D7" | "D8" | "D9" | "D10" | "A0" |
+      "A1" | "A2" | "A3";
+    "xiao-rp2350": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
+      "GP24" | "GP25" | "GP26" | "GP27" | "GP28" | "GP29" | "gpio0" | "gpio1" |
+      "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" | "gpio8" | "gpio9" |
+      "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" | "gpio16" | "gpio17" |
+      "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" | "gpio24" | "gpio25" |
+      "gpio26" | "gpio27" | "gpio28" | "gpio29" | "D0" | "D1" | "D2" | "D3" |
+      "D4" | "D5" | "D6" | "D7" | "D8" | "D9" | "D10" | "A0" |
+      "A1" | "A2" | "A3";
+  }
+  export interface AdcMap {
+    "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
+    "pico": 0 | 1 | 2 | 3;
+    "pico2": never;
+    "xiao-rp2040": 0 | 1 | 2 | 3;
+    "xiao-rp2350": never;
+  }
+  export interface UartMap {
+    "arduino-uno": 0;
+    "pico": 0 | 1;
+    "pico2": 0 | 1;
+    "xiao-rp2040": 0 | 1;
+    "xiao-rp2350": 0 | 1;
+  }
+  export interface ButtonMap {
+    "arduino-uno": never;
+    "pico": never;
+    "pico2": never;
+    "xiao-rp2040": never;
+    "xiao-rp2350": never;
+  }
+  export type PinOf<B extends BoardName> = PinMap[B];
+  export type AdcOf<B extends BoardName> = AdcMap[B];
+  export type UartOf<B extends BoardName> = UartMap[B];
+  export type ButtonOf<B extends BoardName> = ButtonMap[B];
+  export interface ScenarioEvent { readonly tick: bigint; readonly at: string; readonly kind: string; readonly pin?: number; readonly level?: boolean; readonly port?: number; readonly line?: string }
+  export interface Cond { readonly __condition: "condition" }
+  export interface State { readonly __state: "state" }
+  /** Counts later matching events; expect throws CountMismatch if the value differs. */
+  export interface Counter { readonly value: number; expect(n: number): void }
+  export interface MonitorHandle { stop(): void }
+  export interface Rng { nextU64(): bigint; int(lo: number, hi: number): number; float(): number; bool(p?: number): boolean; pick<T>(items: readonly T[]): T }
+  export interface ScenarioError extends Error { readonly kind: string; readonly detail: unknown }
+  export interface Gpio {
+    /** Matches only edges observed after registration. */
+    rise(): Cond; fall(): Cond; edge(): Cond;
+    /** True immediately if the current boundary sample already matches. */
+    level(high: boolean): Cond; high(): Cond; low(): Cond;
+    isHigh(): State; isLow(): State;
+    /** Input is applied before the next instruction. */
+    set(high: boolean): void; release(): void;
+  }
+  export interface Uart {
+    /** Exact string match, or a Rust-regex RegExp (no lookaround/backrefs; flags i, m, s, u). */
+    line(pattern: string | RegExp): Cond;
+    /** Applied before the next instruction. Success means accepted for pacing; baud persists per port. */
+    send(data: string | Uint8Array | number[], options?: { baud?: number }): void;
+  }
+  /** Input is applied before the next instruction. */
+  export interface Button { press(): void; release(): void }
+  /** Input is applied before the next instruction. */
+  export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
+  export interface Scenario<B extends BoardName> {
+    gpio(pin: PinOf<B> | number): Gpio;
+    uart(port: UartOf<B>): Uart;
+    adc(channel: AdcOf<B>): Adc;
+    button(name: ButtonOf<B>): Button;
+    button(name: string): Button;
+    /** Deadline is inclusive; from anchors it to an event tick, otherwise now. */
+    wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
+    /** Resumes at the first boundary at or after the duration. */
+    sleep(duration: Duration): Promise<void>;
+    count(condition: Cond): Counter;
+    monitor: {
+      /** Checks now and at every later boundary. */
+      always(state: State, description?: string): MonitorHandle;
+      /** Rejects matching events observed after registration. */
+      never(event: Cond, description?: string): MonitorHandle;
+      /** Each trigger creates a deadline-bound obligation; pending obligations are inconclusive at run end. */
+      implies(trigger: Cond, response: Cond, within: Duration, description?: string): MonitorHandle;
+    };
+    all(...states: State[]): State;
+    any(...states: State[]): State;
+    not(state: State): State;
+    /** Independent named stream; each name may be requested once. */
+    rng(name: string): Rng;
+    /** The run waits for every spawned task. */
+    spawn(task: () => Promise<unknown>): void;
+    log(...args: unknown[]): void;
+    now(): { tick: bigint; at: string };
+  }
+}

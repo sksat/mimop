@@ -16,11 +16,14 @@
 //! retries, and drops by request index; drops fail the run. The Rust async
 //! facade uses deterministic polling driven solely by boundary progress.
 
+pub mod dts;
 pub mod engine;
 pub mod report;
 pub mod rng;
 pub mod runner;
 pub mod rust_api;
 pub mod time;
+#[cfg(feature = "ts")]
+pub mod ts;
 pub use runner::{RunConfig, Runner};
 pub use rust_api::{Scenario, run};

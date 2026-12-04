@@ -1,0 +1,230 @@
+//! TypeScript source compilation and QuickJS scenario driver.
+mod runtime;
+pub use runtime::{run_ts, run_ts_with_runner};
+
+use oxc::allocator::Allocator;
+use oxc::ast::ast::{
+    Declaration, Decorator, ImportExpression, ImportOrExportKind, JSXElement, JSXFragment,
+    Statement, TSEnumDeclaration, TSModuleDeclaration, TSModuleDeclarationBody,
+};
+use oxc::ast_visit::Visit;
+use oxc::codegen::{Codegen, CodegenOptions};
+use oxc::parser::Parser;
+use oxc::semantic::SemanticBuilder;
+use oxc::span::{GetSpan, SourceType, Span};
+use oxc::transformer::{TransformOptions, Transformer};
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct CompileDiagnostic {
+    pub message: String,
+    pub line: u32,
+    pub column: u32,
+}
+#[derive(Debug, Clone)]
+pub struct CompileError {
+    pub diagnostics: Vec<CompileDiagnostic>,
+}
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for d in &self.diagnostics {
+            writeln!(f, "{}:{}: {}", d.line, d.column, d.message)?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for CompileError {}
+
+#[derive(Debug)]
+pub struct CompiledScript {
+    pub js: String,
+    pub sourcemap: oxc_sourcemap::SourceMap,
+    pub file_name: String,
+    pub(crate) rewrite_line: u32,
+    pub(crate) rewrite_column: u32,
+    pub(crate) rewrite_delta: u32,
+}
+
+fn location(source: &str, offset: usize) -> (u32, u32) {
+    let prefix = source.get(..offset.min(source.len())).unwrap_or("");
+    (
+        prefix.bytes().filter(|b| *b == b'\n').count() as u32 + 1,
+        prefix.rsplit('\n').next().unwrap_or("").chars().count() as u32 + 1,
+    )
+}
+fn diagnostic(source: &str, message: impl Into<String>, span: Span) -> CompileDiagnostic {
+    let (line, column) = location(source, span.start as usize);
+    CompileDiagnostic {
+        message: message.into(),
+        line,
+        column,
+    }
+}
+fn oxc_diagnostics(
+    source: &str,
+    errors: Vec<oxc::diagnostics::OxcDiagnostic>,
+) -> Vec<CompileDiagnostic> {
+    errors
+        .into_iter()
+        .map(|d| {
+            let offset = d
+                .labels
+                .as_ref()
+                .and_then(|ls| ls.first())
+                .map_or(0, |l| l.offset());
+            let (line, column) = location(source, offset);
+            CompileDiagnostic {
+                message: d.message.to_string(),
+                line,
+                column,
+            }
+        })
+        .collect()
+}
+#[derive(Default)]
+struct Forbidden(Vec<(&'static str, Span)>);
+fn type_only_namespace(it: &TSModuleDeclaration<'_>) -> bool {
+    if it.declare {
+        return true;
+    }
+    match &it.body {
+        Some(TSModuleDeclarationBody::TSModuleDeclaration(nested)) => type_only_namespace(nested),
+        Some(TSModuleDeclarationBody::TSModuleBlock(block)) => {
+            block.body.iter().all(|stmt| match stmt {
+                Statement::TSInterfaceDeclaration(_) | Statement::TSTypeAliasDeclaration(_) => true,
+                Statement::ExportNamedDeclaration(export) => {
+                    export.export_kind == ImportOrExportKind::Type
+                        || matches!(
+                            export.declaration,
+                            Some(
+                                Declaration::TSInterfaceDeclaration(_)
+                                    | Declaration::TSTypeAliasDeclaration(_)
+                            )
+                        )
+                }
+                Statement::TSModuleDeclaration(nested) => type_only_namespace(nested),
+                _ => false,
+            })
+        }
+        None => true,
+    }
+}
+impl<'a> Visit<'a> for Forbidden {
+    fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
+        self.0.push(("enum is unsupported", it.span()));
+    }
+    fn visit_ts_module_declaration(&mut self, it: &TSModuleDeclaration<'a>) {
+        if !type_only_namespace(it) {
+            self.0.push(("value namespace is unsupported", it.span()));
+        }
+    }
+    fn visit_decorator(&mut self, it: &Decorator<'a>) {
+        self.0.push(("decorators are unsupported", it.span()));
+    }
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        self.0.push(("JSX is unsupported", it.span()));
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        self.0.push(("JSX is unsupported", it.span()));
+    }
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        self.0.push(("dynamic imports are unsupported", it.span()));
+    }
+}
+
+pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, CompileError> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, ts_source, SourceType::ts()).parse();
+    if !parsed.errors.is_empty() {
+        return Err(CompileError {
+            diagnostics: oxc_diagnostics(ts_source, parsed.errors),
+        });
+    }
+    let mut program = parsed.program;
+    let mut forbidden = Forbidden::default();
+    forbidden.visit_program(&program);
+    if !forbidden.0.is_empty() {
+        return Err(CompileError {
+            diagnostics: forbidden
+                .0
+                .into_iter()
+                .map(|(m, s)| diagnostic(ts_source, m, s))
+                .collect(),
+        });
+    }
+    let semantic = SemanticBuilder::new().build(&program);
+    if !semantic.errors.is_empty() {
+        return Err(CompileError {
+            diagnostics: oxc_diagnostics(ts_source, semantic.errors),
+        });
+    }
+    let options = TransformOptions::default();
+    let transformed = Transformer::new(&allocator, Path::new(file_name), &options)
+        .build_with_scoping(semantic.semantic.into_scoping(), &mut program);
+    if !transformed.errors.is_empty() {
+        return Err(CompileError {
+            diagnostics: oxc_diagnostics(ts_source, transformed.errors),
+        });
+    }
+    use oxc::ast::ast::Statement;
+    let mut defaults = 0;
+    let mut diagnostics = vec![];
+    for stmt in &program.body {
+        match stmt {
+            Statement::ExportDefaultDeclaration(_) => defaults += 1,
+            Statement::ImportDeclaration(_)
+            | Statement::ExportNamedDeclaration(_)
+            | Statement::ExportAllDeclaration(_)
+            | Statement::TSExportAssignment(_)
+            | Statement::TSNamespaceExportDeclaration(_) => diagnostics.push(diagnostic(
+                ts_source,
+                "runtime import/export is unsupported",
+                stmt.span(),
+            )),
+            _ => {}
+        }
+    }
+    if defaults != 1 {
+        diagnostics.push(CompileDiagnostic {
+            message: "expected exactly one default export".into(),
+            line: 1,
+            column: 1,
+        });
+    }
+    if !diagnostics.is_empty() {
+        return Err(CompileError { diagnostics });
+    }
+    let printed = Codegen::new()
+        .with_options(CodegenOptions {
+            source_map_path: Some(file_name.into()),
+            ..Default::default()
+        })
+        .build(&program);
+    let marker = "export default ";
+    let emitted = Parser::new(&allocator, &printed.code, SourceType::mjs()).parse();
+    let pos = emitted
+        .program
+        .body
+        .iter()
+        .find_map(|statement| {
+            if let Statement::ExportDefaultDeclaration(declaration) = statement {
+                Some(declaration.span.start as usize)
+            } else {
+                None
+            }
+        })
+        .expect("validated default export is emitted");
+    assert!(printed.code[pos..].starts_with(marker));
+    let (rewrite_line, rewrite_column) = location(&printed.code, pos);
+    let rewrite_delta = "globalThis.__scenario_main = ".len() as u32 - marker.len() as u32;
+    let mut js = printed.code;
+    js.replace_range(pos..pos + marker.len(), "globalThis.__scenario_main = ");
+    Ok(CompiledScript {
+        js,
+        sourcemap: printed.map.expect("source map enabled"),
+        file_name: file_name.into(),
+        rewrite_line,
+        rewrite_column,
+        rewrite_delta,
+    })
+}

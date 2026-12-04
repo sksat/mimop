@@ -1,0 +1,69 @@
+class ScenarioError extends Error {
+  constructor(detail) {
+    super(detail.message);
+    this.name = 'ScenarioError';
+    this.kind = detail.kind;
+    this.detail = detail;
+  }
+}
+globalThis.ScenarioError = ScenarioError;
+const __state = { main: false, tasks: 0, failure: null };
+globalThis.__scenario_status = () => JSON.stringify(__state);
+const __events = new WeakSet();
+globalThis.__scenario_parse_event = text => { const e = JSON.parse(text); e.tick = BigInt(e.tick); __events.add(e); return e; };
+function invoke(op, data) {
+  const value = JSON.parse(__host.call(op, JSON.stringify(data)));
+  if (value && value.__error) throw new ScenarioError(value.__error);
+  return value;
+}
+function site() { return new Error().stack; }
+function condition(kind, pin, extra) { return { kind, pin, ...extra }; }
+function wait(cond, options = {}) {
+  if (options.from !== undefined && !__events.has(options.from)) throw new TypeError('from must be an event from this run');
+  const id = invoke('wait', { cond, within: options.within, from: options.from?.tick?.toString(), site: site() });
+  return new Promise((resolve, reject) => __host.store(id, resolve, detail => reject(new ScenarioError(JSON.parse(detail)))));
+}
+function sleep(duration) {
+  const id = invoke('sleep', { duration, site: site() });
+  return new Promise((resolve, reject) => __host.store(id, resolve, detail => reject(new ScenarioError(JSON.parse(detail)))));
+}
+function gpio(pin) {
+  return {
+    rise: () => condition('rise', pin), fall: () => condition('fall', pin), edge: () => condition('edge', pin),
+    level: high => condition('level', pin, { high: !!high }), high: () => condition('level', pin, { high: true }), low: () => condition('level', pin, { high: false }),
+    isHigh: () => ({ kind: 'level', pin, high: true }), isLow: () => ({ kind: 'level', pin, high: false }),
+    set: high => invoke('input', { kind: 'gpio', pin, high: !!high, site: site() }),
+    release: () => invoke('input', { kind: 'gpio', pin, release: true, site: site() })
+  };
+}
+function uart(port) {
+  return {
+    line: pattern => ({ kind: 'line', port, pattern: pattern instanceof RegExp ? { source: pattern.source, flags: pattern.flags } : pattern }),
+    send: (data, options = {}) => invoke('input', { kind: 'uart', port, text: typeof data === 'string' ? data : undefined, bytes: typeof data === 'string' ? undefined : Array.from(data), baud: options.baud, site: site() })
+  };
+}
+function monitor(kind, data) { const id = invoke('monitor', { kind, ...data, site: site() }); return { stop: () => invoke('stop', { id }) }; }
+const s = {
+  gpio, uart,
+  button: name => ({ press: () => invoke('input', { kind: 'button', name, pressed: true, site: site() }), release: () => invoke('input', { kind: 'button', name, pressed: false, site: site() }) }),
+  adc: channel => ({ setVolts: volts => invoke('input', { kind: 'adc', channel, volts, site: site() }), setMillivolts: mv => invoke('input', { kind: 'adc', channel, volts: mv / 1000, site: site() }) }),
+  wait, sleep,
+  count: cond => { const id = invoke('count', { cond, site: site() }); return { get value() { return invoke('count_value', { id }); }, expect: n => invoke('expect', { id, n, site: site() }) }; },
+  monitor: { always: (state, description) => monitor('always', { state, description }), never: (event, description) => monitor('never', { event, description }), implies: (trigger, response, within, description) => monitor('implies', { trigger, response, within, description }) },
+  all: (...states) => ({ kind: 'all', states }), any: (...states) => ({ kind: 'any', states }), not: state => ({ kind: 'not', state }),
+  rng: name => { const id = invoke('rng', { name, site: site() }); return {
+    nextU64: () => BigInt(invoke('rng_next', { id })),
+    int(lo, hi) { if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo > hi) throw new RangeError('invalid RNG range'); const width = BigInt(hi) - BigInt(lo) + 1n; const threshold = (1n << 64n) % width; let x; do { x = this.nextU64(); } while (x < threshold); return Number(BigInt(lo) + x % width); },
+    float() { return Number(this.nextU64() >> 11n) * (1 / 9007199254740992); },
+    bool(p = 0.5) { if (!Number.isFinite(p) || p < 0 || p > 1) throw new RangeError('invalid probability'); return this.float() < p; },
+    pick(items) { if (!items.length) throw new RangeError('empty array'); return items[this.int(0, items.length - 1)]; }
+  }; },
+  spawn(fn) { __state.tasks++; Promise.resolve().then(fn).then(() => { __state.tasks--; }, e => { __state.tasks--; __state.failure = failure(e); }); },
+  log: (...args) => invoke('log', { text: args.map(String).join(' ') }),
+  now: () => { const v = invoke('now', {}); return { tick: BigInt(v.tick), at: v.at }; }
+};
+function failure(error) { return { kind: error?.kind || 'ScriptError', message: error?.message || String(error), detail: error?.detail || null, stack: error?.stack || '' }; }
+globalThis.__scenario_start = () => {
+  try { Promise.resolve(__scenario_main(s)).then(() => { __state.main = true; }, e => { __state.main = true; __state.failure = failure(e); }); }
+  catch (e) { __state.main = true; __state.failure = failure(e); }
+};

@@ -1,0 +1,709 @@
+use super::{CompileError, CompiledScript, compile};
+use crate::engine::{Condition, EventKind, ReadyResult, State};
+use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
+use crate::rng::Rng;
+use crate::runner::{BoundaryDriver, RunConfig, Runner};
+use crate::rust_api::Shared;
+use essiun_core::board::{BoardControl, BoardSystem};
+use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_wave::input::{Action, Level, PinRef};
+use essiun_wave::session::Session;
+use rquickjs::function::Func;
+use rquickjs::loader::{ImportAttributes, Loader, Resolver};
+use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+struct RejectModules;
+impl Resolver for RejectModules {
+    fn resolve<'js>(
+        &mut self,
+        _: &Ctx<'js>,
+        base: &str,
+        name: &str,
+        _: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<String> {
+        Err(rquickjs::Error::new_resolving_message(
+            base,
+            name,
+            "module loading disabled",
+        ))
+    }
+}
+impl Loader for RejectModules {
+    fn load<'js>(
+        &mut self,
+        _: &Ctx<'js>,
+        name: &str,
+        _: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<rquickjs::Module<'js, rquickjs::module::Declared>> {
+        Err(rquickjs::Error::new_loading_message(
+            name,
+            "module loading disabled",
+        ))
+    }
+}
+
+type Callback = (Persistent<Function<'static>>, Persistent<Function<'static>>);
+struct Host {
+    shared: Rc<RefCell<Shared>>,
+    callbacks: BTreeMap<u64, Callback>,
+    rng: Vec<Rng>,
+    source: CompiledScript,
+}
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    v.get(key).ok_or_else(|| format!("missing {key}"))
+}
+fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    field(v, key)?
+        .as_str()
+        .ok_or_else(|| format!("invalid {key}"))
+}
+fn number(v: &Value, key: &str) -> Result<u64, String> {
+    field(v, key)?
+        .as_u64()
+        .ok_or_else(|| format!("invalid {key}"))
+}
+fn small(v: &Value, key: &str) -> Result<u8, String> {
+    u8::try_from(number(v, key)?).map_err(|_| format!("invalid {key}"))
+}
+fn source_site(source: &CompiledScript, stack: &str) -> Option<SourceSite> {
+    for frame in stack.lines() {
+        let Some((_, rest)) = frame.split_once("scenario.js:") else {
+            continue;
+        };
+        let mut pieces = rest.split(':');
+        let line = pieces.next()?.parse::<u32>().ok()?;
+        let mut col = pieces.next()?.trim_end_matches(')').parse::<u32>().ok()?;
+        if line == source.rewrite_line && col > source.rewrite_column + source.rewrite_delta {
+            col -= source.rewrite_delta;
+        }
+        let lookup = source.sourcemap.generate_lookup_table();
+        let token = source.sourcemap.lookup_token(
+            &lookup,
+            line.saturating_sub(1),
+            col.saturating_sub(1),
+        )?;
+        return Some(SourceSite {
+            file: source.file_name.clone(),
+            line: token.get_src_line() + 1,
+            column: token.get_src_col() + 1,
+        });
+    }
+    None
+}
+fn site(host: &Host, v: &Value) -> Option<SourceSite> {
+    v.get("site")
+        .and_then(Value::as_str)
+        .and_then(|s| source_site(&host.source, s))
+}
+fn pin(host: &Host, v: &Value) -> Result<u8, String> {
+    if let Some(n) = v.as_u64() {
+        return u8::try_from(n).map_err(|_| "invalid GPIO pin".into());
+    }
+    let alias = v.as_str().ok_or("invalid GPIO pin")?;
+    host.shared
+        .borrow()
+        .pins
+        .get(alias)
+        .copied()
+        .ok_or_else(|| format!("unknown pin {alias}"))
+}
+fn watched_pin(host: &Host, v: &Value) -> Result<u8, String> {
+    let pin = pin(host, v)?;
+    if pin >= host.shared.borrow().pin_count {
+        return Err(format!("unsupported GPIO pin {pin}"));
+    }
+    Ok(pin)
+}
+fn cond(host: &Host, v: &Value) -> Result<Condition, String> {
+    match str_field(v, "kind")? {
+        "rise" => Ok(Condition::Rise(watched_pin(host, field(v, "pin")?)?)),
+        "fall" => Ok(Condition::Fall(watched_pin(host, field(v, "pin")?)?)),
+        "edge" => Ok(Condition::Edge(watched_pin(host, field(v, "pin")?)?)),
+        "level" => Ok(Condition::Level(
+            watched_pin(host, field(v, "pin")?)?,
+            field(v, "high")?.as_bool().ok_or("invalid level")?,
+        )),
+        "line" => {
+            let port = small(v, "port")?;
+            if port >= 8 || host.shared.borrow().caps.paced_uart_ports & (1u8 << port) == 0 {
+                return Err(format!("unsupported UART port {port}"));
+            }
+            let pattern = field(v, "pattern")?;
+            if let Some(text) = pattern.as_str() {
+                return Ok(Condition::UartLine(port, text.into()));
+            }
+            let flags = str_field(pattern, "flags")?;
+            if !flags.chars().all(|c| "imsu".contains(c)) {
+                return Err("unsupported regex flag".into());
+            }
+            let enabled: String = flags.chars().filter(|&c| c != 'u').collect();
+            let source = str_field(pattern, "source")?;
+            let pattern = if enabled.is_empty() {
+                source.into()
+            } else {
+                format!("(?{enabled}){source}")
+            };
+            Ok(Condition::UartRegex(
+                port,
+                regex::Regex::new(&pattern).map_err(|e| e.to_string())?,
+            ))
+        }
+        other => Err(format!("unsupported condition {other}")),
+    }
+}
+fn state(host: &Host, v: &Value) -> Result<State, String> {
+    match str_field(v, "kind")? {
+        "level" => Ok(State::Level(
+            watched_pin(host, field(v, "pin")?)?,
+            field(v, "high")?.as_bool().ok_or("invalid level")?,
+        )),
+        "not" => Ok(State::Not(Box::new(state(host, field(v, "state")?)?))),
+        "all" | "any" => {
+            let all = str_field(v, "kind")? == "all";
+            let values = field(v, "states")?.as_array().ok_or("invalid states")?;
+            let mut states = values.iter().map(|v| state(host, v));
+            let first = states.next().ok_or("empty states")??;
+            states.try_fold(first, |a, b| {
+                Ok(if all {
+                    State::And(Box::new(a), Box::new(b?))
+                } else {
+                    State::Or(Box::new(a), Box::new(b?))
+                })
+            })
+        }
+        _ => Err("invalid state".into()),
+    }
+}
+impl Host {
+    fn call(&mut self, op: &str, v: &Value) -> Result<Value, String> {
+        match op {
+            "now" => {
+                let e = &self.shared.borrow().engine;
+                Ok(
+                    json!({"tick":e.now.to_string(),"at":crate::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
+                )
+            }
+            "log" => {
+                self.shared.borrow_mut().engine.log(str_field(v, "text")?);
+                Ok(Value::Null)
+            }
+            "wait" => {
+                let c = cond(self, field(v, "cond")?)?;
+                let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                let within = v
+                    .get("within")
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .ok_or("invalid within".to_string())
+                            .and_then(|s| crate::time::duration_ticks(s, hz))
+                    })
+                    .transpose()?;
+                let from = v
+                    .get("from")
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .ok_or("invalid from".to_string())
+                            .and_then(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+                    })
+                    .transpose()?;
+                let location = site(self, v);
+                Ok(json!(
+                    self.shared
+                        .borrow_mut()
+                        .engine
+                        .wait(c, within, from, location)
+                ))
+            }
+            "sleep" => {
+                let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                let ticks = crate::time::duration_ticks(str_field(v, "duration")?, hz)?;
+                let location = site(self, v);
+                Ok(json!(
+                    self.shared.borrow_mut().engine.sleep(ticks, location)
+                ))
+            }
+            "count" => {
+                let c = cond(self, field(v, "cond")?)?;
+                let location = site(self, v);
+                Ok(json!(self.shared.borrow_mut().engine.count_at(c, location)))
+            }
+            "count_value" => Ok(json!(
+                self.shared
+                    .borrow()
+                    .engine
+                    .count_value(number(v, "id")? as usize)
+                    .ok_or("invalid counter")?
+            )),
+            "expect" => {
+                let id = number(v, "id")? as usize;
+                let expected = number(v, "n")?;
+                let result = { self.shared.borrow_mut().engine.expect_count(id, expected) };
+                if let Err(mut f) = result {
+                    if f.site.is_none() {
+                        f.site = site(self, v);
+                    }
+                    return Ok(json!({"__error":f}));
+                }
+                Ok(Value::Null)
+            }
+            "monitor" => {
+                let description = v
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let id = match str_field(v, "kind")? {
+                    "always" => {
+                        let s = state(self, field(v, "state")?)?;
+                        self.shared.borrow_mut().engine.always(s, description)
+                    }
+                    "never" => {
+                        let c = cond(self, field(v, "event")?)?;
+                        self.shared.borrow_mut().engine.never(c, description)
+                    }
+                    "implies" => {
+                        let t = cond(self, field(v, "trigger")?)?;
+                        let r = cond(self, field(v, "response")?)?;
+                        let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                        let ticks = crate::time::duration_ticks(str_field(v, "within")?, hz)?;
+                        self.shared
+                            .borrow_mut()
+                            .engine
+                            .implies(t, r, ticks, description)
+                    }
+                    _ => return Err("invalid monitor".into()),
+                };
+                if let Some(s) = site(self, v) {
+                    self.shared.borrow_mut().engine.set_monitor_site(id, s);
+                }
+                Ok(json!(id))
+            }
+            "stop" => {
+                self.shared
+                    .borrow_mut()
+                    .engine
+                    .stop_monitor(number(v, "id")? as usize);
+                Ok(Value::Null)
+            }
+            "rng" => {
+                let rng = self.shared.borrow_mut().engine.rng(str_field(v, "name")?)?;
+                let id = self.rng.len();
+                self.rng.push(rng);
+                Ok(json!(id))
+            }
+            "rng_next" => Ok(json!(
+                self.rng
+                    .get_mut(number(v, "id")? as usize)
+                    .ok_or("invalid RNG")?
+                    .next_u64()
+                    .to_string()
+            )),
+            "input" => {
+                self.input(v)?;
+                Ok(Value::Null)
+            }
+            _ => Err(format!("unknown operation {op}")),
+        }
+    }
+    fn input(&mut self, v: &Value) -> Result<(), String> {
+        let caps = self.shared.borrow().caps.clone();
+        let action = match str_field(v, "kind")? {
+            "gpio" => {
+                let p = pin(self, field(v, "pin")?)?;
+                if p >= 64 || caps.gpio_drive_mask & (1u64 << p) == 0 {
+                    return Err(format!("unsupported GPIO pin {p}"));
+                }
+                Action::Gpio {
+                    pin: PinRef::Number(p),
+                    level: if v.get("release").and_then(Value::as_bool) == Some(true) {
+                        Level::Release
+                    } else if v.get("high").and_then(Value::as_bool) == Some(true) {
+                        Level::High
+                    } else {
+                        Level::Low
+                    },
+                }
+            }
+            "button" => {
+                let name = str_field(v, "name")?;
+                if !caps.buttons.iter().any(|s| s == name) {
+                    return Err(format!("unsupported button {name}"));
+                }
+                Action::Button {
+                    name: name.into(),
+                    pressed: field(v, "pressed")?.as_bool().ok_or("invalid pressed")?,
+                }
+            }
+            "adc" => {
+                let channel = small(v, "channel")?;
+                let volts = field(v, "volts")?.as_f64().ok_or("invalid voltage")?;
+                if channel >= 32
+                    || caps.adc_channels & (1u32 << channel) == 0
+                    || !volts.is_finite()
+                    || volts < 0.0
+                    || volts > u32::MAX as f64 / 1000.0
+                {
+                    return Err("invalid ADC input".into());
+                }
+                Action::Adc { channel, volts }
+            }
+            "uart" => {
+                let port = small(v, "port")?;
+                if port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0 {
+                    return Err(format!("unsupported UART port {port}"));
+                }
+                let bytes = if let Some(text) = v.get("text").and_then(Value::as_str) {
+                    text.as_bytes().to_vec()
+                } else {
+                    field(v, "bytes")?
+                        .as_array()
+                        .ok_or("invalid bytes")?
+                        .iter()
+                        .map(|x| {
+                            x.as_u64()
+                                .and_then(|n| u8::try_from(n).ok())
+                                .ok_or("invalid byte")
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                };
+                let baud = v
+                    .get("baud")
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or("invalid baud")
+                    })
+                    .transpose()?;
+                if baud == Some(0) {
+                    return Err("invalid baud".into());
+                }
+                Action::Uart { port, bytes, baud }
+            }
+            _ => return Err("invalid input".into()),
+        };
+        let location = site(self, v);
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input_at(action, location);
+        Ok(())
+    }
+}
+type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, String, String)>>>;
+struct JsDriver {
+    runtime: Option<Runtime>,
+    context: Option<Context>,
+    host: Rc<RefCell<Host>>,
+    rejections: Rejections,
+    settled: bool,
+    interrupt_count: Rc<RefCell<usize>>,
+}
+impl JsDriver {
+    fn new(shared: Rc<RefCell<Shared>>, source: CompiledScript) -> Self {
+        let host = Rc::new(RefCell::new(Host {
+            shared: shared.clone(),
+            callbacks: BTreeMap::new(),
+            rng: vec![],
+            source,
+        }));
+        let mut driver = Self {
+            runtime: None,
+            context: None,
+            host,
+            rejections: Rc::new(RefCell::new(vec![])),
+            settled: false,
+            interrupt_count: Rc::new(RefCell::new(0)),
+        };
+        if let Err(message) = driver.init() {
+            let tick = shared.borrow().engine.now;
+            let mut failure = Failure::new(FailureKind::ScriptError, tick, &message);
+            failure.site = source_site(&driver.host.borrow().source, &message);
+            shared.borrow_mut().engine.fail(failure);
+            driver.settled = true;
+        }
+        driver
+    }
+    fn init(&mut self) -> Result<(), String> {
+        let runtime = Runtime::new().map_err(|e| e.to_string())?;
+        runtime.set_memory_limit(256 * 1024 * 1024);
+        runtime.set_max_stack_size(1024 * 1024);
+        runtime.set_loader(RejectModules, RejectModules);
+        let rejections = self.rejections.clone();
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(
+            move |ctx, promise, reason, handled| {
+                let mut entries = rejections.borrow_mut();
+                if handled {
+                    entries.retain(|(saved, _, _)| {
+                        saved.clone().restore(&ctx).is_ok_and(|v| v != promise)
+                    });
+                } else {
+                    let message = reason
+                        .as_object()
+                        .and_then(|o| o.get::<_, String>("message").ok())
+                        .unwrap_or_else(|| format!("{reason:?}"));
+                    let stack = reason
+                        .as_object()
+                        .and_then(|o| o.get::<_, String>("stack").ok())
+                        .unwrap_or_default();
+                    entries.push((Persistent::save(&ctx, promise), message, stack));
+                }
+            },
+        )));
+        let callbacks = self.interrupt_count.clone();
+        // The guard bounds one zero-time burst of JavaScript.
+        runtime.set_interrupt_handler(Some(Box::new(move || {
+            let mut n = callbacks.borrow_mut();
+            *n += 1;
+            *n > 100_000
+        })));
+        let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+        let host = self.host.clone();
+        let result = context.with(|ctx| Self::start_script(ctx, &host));
+        let message = result.map_err(|e| {
+            if *self.interrupt_count.borrow() > 100_000 {
+                let tick = self.host.borrow().shared.borrow().engine.now;
+                return format!("script did not yield within the runaway budget at tick {tick}");
+            }
+            context.with(|ctx| {
+                let value = ctx.catch();
+                let detail = value
+                    .as_object()
+                    .and_then(|o| {
+                        o.get::<_, String>("stack")
+                            .ok()
+                            .or_else(|| o.get::<_, String>("message").ok())
+                    })
+                    .unwrap_or_else(|| format!("{value:?}"));
+                format!("{e}: {detail}")
+            })
+        });
+        self.runtime = Some(runtime);
+        self.context = Some(context);
+        message
+    }
+    fn start_script<'js>(ctx: Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<()> {
+        let globals = ctx.globals();
+        let object = Object::new(ctx.clone())?;
+        let caller = host.clone();
+        object.set(
+            "call",
+            Func::new(
+                move |ctx: Ctx<'_>, op: String, text: String| -> rquickjs::Result<String> {
+                    let value: Value = serde_json::from_str(&text)
+                        .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
+                    let result = caller
+                        .borrow_mut()
+                        .call(&op, &value)
+                        .map_err(|e| Exception::throw_message(&ctx, &e))?;
+                    Ok(result.to_string())
+                },
+            ),
+        )?;
+        let store = host.clone();
+        object.set(
+            "store",
+            Func::new(
+                move |id: u64,
+                      resolve: Persistent<Function<'static>>,
+                      reject: Persistent<Function<'static>>| {
+                    store.borrow_mut().callbacks.insert(id, (resolve, reject));
+                },
+            ),
+        )?;
+        globals.set("__host", object)?;
+        ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval;")?;
+        ctx.eval::<(), _>(include_str!("prelude.js"))?;
+        let mut options = rquickjs::context::EvalOptions::default();
+        options.filename = Some("scenario.js".into());
+        ctx.eval_with_options::<(), _>(host.borrow().source.js.clone(), options)?;
+        ctx.eval::<(), _>("__scenario_start()")?;
+        Ok(())
+    }
+    fn drive(&mut self, shared: &Rc<RefCell<Shared>>) {
+        let Some(context) = self.context.clone() else {
+            return;
+        };
+        *self.interrupt_count.borrow_mut() = 0;
+        let result = context.with(|ctx| self.drive_context(ctx, shared));
+        if let Err(e) = result {
+            let tick = shared.borrow().engine.now;
+            let runaway = *self.interrupt_count.borrow() > 100_000;
+            let (message, stack) = context.with(|ctx| {
+                let value = ctx.catch();
+                let object = value.as_object();
+                let message = object
+                    .and_then(|o| o.get::<_, String>("message").ok())
+                    .unwrap_or_else(|| e.to_string());
+                let stack = object
+                    .and_then(|o| o.get::<_, String>("stack").ok())
+                    .unwrap_or_default();
+                (message, stack)
+            });
+            let message = if runaway {
+                format!("script did not yield within the runaway budget at tick {tick}")
+            } else {
+                message
+            };
+            let mut failure = Failure::new(FailureKind::ScriptError, tick, message);
+            failure.site = source_site(&self.host.borrow().source, &stack);
+            shared.borrow_mut().engine.fail(failure);
+        }
+    }
+    fn drain_jobs(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+        ctx.drain_jobs().map_err(|error| {
+            let value = error.into_value(ctx).unwrap_or_else(|_| ctx.catch());
+            ctx.throw(value)
+        })
+    }
+    fn event_json(event: crate::engine::Event, hz: u64) -> Value {
+        let (kind, pin, level, port, line) = match event.kind {
+            EventKind::Rise(pin) => ("rise", Some(pin), Some(true), None, None),
+            EventKind::Fall(pin) => ("fall", Some(pin), Some(false), None, None),
+            EventKind::Level(pin, high) => ("level", Some(pin), Some(high), None, None),
+            EventKind::UartLine(port, line) => ("line", None, None, Some(port), Some(line)),
+            EventKind::UartByte(port, _) => ("byte", None, None, Some(port), None),
+        };
+        json!({
+            "tick": event.tick.to_string(),
+            "at": crate::time::format_tick(event.tick, hz),
+            "kind": kind,
+            "pin": pin,
+            "level": level,
+            "port": port,
+            "line": line,
+        })
+    }
+    fn drive_context<'js>(
+        &mut self,
+        ctx: Ctx<'js>,
+        shared: &Rc<RefCell<Shared>>,
+    ) -> rquickjs::Result<()> {
+        Self::drain_jobs(&ctx)?;
+        loop {
+            let ready = { shared.borrow_mut().engine.pop_ready() };
+            let Some(ready) = ready else { break };
+            let callback = self.host.borrow_mut().callbacks.remove(&ready.id);
+            if let Some((resolve, reject)) = callback {
+                match ready.result {
+                    ReadyResult::Event(event) => {
+                        let hz = shared.borrow().engine.outcome.sys_clk_hz;
+                        let value = Self::event_json(event, hz);
+                        let parse: Function = ctx.globals().get("__scenario_parse_event")?;
+                        let object: JsValue = parse.call((value.to_string(),))?;
+                        resolve.restore(&ctx)?.call::<_, ()>((object,))?;
+                    }
+                    ReadyResult::Sleep => {
+                        resolve.restore(&ctx)?.call::<_, ()>(())?;
+                    }
+                    ReadyResult::Timeout(failure) => {
+                        reject.restore(&ctx)?.call::<_, ()>((
+                            serde_json::to_string(&failure).unwrap_or_default(),
+                        ))?;
+                    }
+                }
+            }
+            Self::drain_jobs(&ctx)?;
+            if shared.borrow().engine.outcome.failure.is_some() {
+                break;
+            }
+        }
+        self.read_status(&ctx, shared)
+    }
+    fn read_status(&mut self, ctx: &Ctx<'_>, shared: &Rc<RefCell<Shared>>) -> rquickjs::Result<()> {
+        let text: String = ctx.eval("__scenario_status()")?;
+        let status: Value = serde_json::from_str(&text).unwrap_or_default();
+        self.settled = status.get("main").and_then(Value::as_bool) == Some(true)
+            && status.get("tasks").and_then(Value::as_u64) == Some(0);
+        if let Some(failure) = status.get("failure").filter(|value| !value.is_null()) {
+            let original = failure
+                .get("detail")
+                .and_then(|value| serde_json::from_value::<Failure>(value.clone()).ok());
+            let failure = original.unwrap_or_else(|| {
+                let mut result = Failure::new(
+                    FailureKind::ScriptError,
+                    shared.borrow().engine.now,
+                    failure
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("script error"),
+                );
+                result.site = failure
+                    .get("stack")
+                    .and_then(Value::as_str)
+                    .and_then(|stack| source_site(&self.host.borrow().source, stack));
+                result
+            });
+            shared.borrow_mut().engine.fail(failure);
+        }
+        if let Some((_, message, stack)) = self.rejections.borrow().first() {
+            let mut failure = Failure::new(
+                FailureKind::ScriptError,
+                shared.borrow().engine.now,
+                format!("unhandled rejection: {message}"),
+            );
+            failure.site = source_site(&self.host.borrow().source, stack);
+            shared.borrow_mut().engine.fail(failure);
+        }
+        Ok(())
+    }
+}
+impl BoundaryDriver for JsDriver {
+    fn quiesce(&mut self, shared: &Rc<RefCell<Shared>>) {
+        self.drive(shared);
+    }
+    fn settled(&self) -> bool {
+        self.settled
+    }
+}
+impl Drop for JsDriver {
+    fn drop(&mut self) {
+        self.host.borrow_mut().callbacks.clear();
+        self.rejections.borrow_mut().clear();
+        self.context.take();
+        self.runtime.take();
+    }
+}
+
+pub fn run_ts<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    board: &mut B,
+    config: RunConfig,
+    source: &str,
+    file_name: &str,
+) -> Result<ScenarioOutcome, CompileError> {
+    let compiled = compile(source, file_name)?;
+    Ok(run_compiled(
+        &mut Runner::new(board, config),
+        compiled,
+        |_, _| Ok(()),
+    ))
+}
+pub fn run_ts_with_runner<'a, B, H>(
+    runner: &mut Runner<'a, B>,
+    source: &str,
+    file_name: &str,
+    hook: H,
+) -> Result<ScenarioOutcome, CompileError>
+where
+    B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+    H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
+{
+    let compiled = compile(source, file_name)?;
+    Ok(run_compiled(runner, compiled, hook))
+}
+fn run_compiled<'a, B, H>(
+    runner: &mut Runner<'a, B>,
+    compiled: CompiledScript,
+    hook: H,
+) -> ScenarioOutcome
+where
+    B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+    H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
+{
+    runner.run_driver_with_initial_hook(|shared| JsDriver::new(shared, compiled), hook)
+}

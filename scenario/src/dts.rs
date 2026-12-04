@@ -1,0 +1,234 @@
+//! Stable TypeScript declarations for board-specific scenario APIs.
+use essiun_core::board::BoardSystem;
+use essiun_core::board_io::{BoardInput, BoardSignals};
+
+#[derive(Clone, Debug)]
+pub struct BoardTypeInfo {
+    pub name: String,
+    pub pins: Vec<(String, u8)>,
+    pub gpio_count: u8,
+    pub adc_channels: Vec<u8>,
+    pub uart_ports: Vec<u8>,
+    pub buttons: Vec<String>,
+}
+
+impl BoardTypeInfo {
+    pub fn from_board<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+        name: &str,
+        board: &B,
+    ) -> Self {
+        let caps = board.input_capabilities();
+        let gpio_count = board.gpio_output_state().pin_count;
+        let mut pins = Vec::new();
+        for prefix in ["GP", "gpio", "D", "A", "PB", "PC", "PD"] {
+            for n in 0..64 {
+                let alias = format!("{prefix}{n}");
+                if let Some(pin) = board.pin_by_name(&alias)
+                    && pin < gpio_count
+                {
+                    pins.push((alias, pin));
+                }
+            }
+        }
+        Self {
+            name: name.into(),
+            pins,
+            gpio_count,
+            adc_channels: (0..32)
+                .filter(|n| caps.adc_channels & (1 << n) != 0)
+                .map(|n| n as u8)
+                .collect(),
+            uart_ports: (0..8)
+                .filter(|n| caps.paced_uart_ports & (1 << n) != 0)
+                .map(|n| n as u8)
+                .collect(),
+            buttons: caps
+                .buttons
+                .into_iter()
+                .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
+                .collect(),
+        }
+    }
+}
+
+fn union(items: impl IntoIterator<Item = String>) -> String {
+    let mut items: Vec<_> = items.into_iter().collect();
+    items.sort();
+    items.dedup();
+    if items.is_empty() {
+        "never".into()
+    } else {
+        items
+            .chunks(8)
+            .map(|chunk| chunk.join(" | "))
+            .collect::<Vec<_>>()
+            .join(" |\n      ")
+    }
+}
+
+fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
+    let mut aliases: Vec<_> = pins
+        .iter()
+        .filter(|(_, pin)| *pin < gpio_count)
+        .map(|(alias, _)| alias.as_str())
+        .collect();
+    let families = ["GP", "gpio", "D", "A", "PB", "PC", "PD"];
+    aliases.sort_by_key(|alias| {
+        let family = families
+            .iter()
+            .position(|prefix| alias.starts_with(prefix))
+            .unwrap_or(families.len());
+        let suffix = families
+            .get(family)
+            .and_then(|prefix| alias.strip_prefix(prefix))
+            .unwrap_or("");
+        (family, suffix.parse::<u8>().unwrap_or(u8::MAX))
+    });
+    aliases.dedup();
+    let result = aliases
+        .chunks(8)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|alias| format!("{alias:?}"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .collect::<Vec<_>>()
+        .join(" |\n      ");
+    if result.is_empty() {
+        "never".into()
+    } else {
+        result
+    }
+}
+
+pub fn generate(boards: &[BoardTypeInfo]) -> String {
+    let mut boards = boards.to_vec();
+    boards.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out = String::from("declare module \"essiun-scenario\" {\n");
+    out.push_str("  export type Duration = `${number}${\"s\"|\"ms\"|\"us\"|\"ns\"}`;\n");
+    out.push_str(&format!(
+        "  export type BoardName = {};\n",
+        union(boards.iter().map(|b| format!("{:?}", b.name)))
+    ));
+    for (map, values) in [
+        (
+            "PinMap",
+            boards
+                .iter()
+                .map(|b| (b.name.as_str(), pin_union(&b.pins, b.gpio_count)))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "AdcMap",
+            boards
+                .iter()
+                .map(|b| {
+                    (
+                        b.name.as_str(),
+                        union(b.adc_channels.iter().map(u8::to_string)),
+                    )
+                })
+                .collect(),
+        ),
+        (
+            "UartMap",
+            boards
+                .iter()
+                .map(|b| {
+                    (
+                        b.name.as_str(),
+                        union(b.uart_ports.iter().map(u8::to_string)),
+                    )
+                })
+                .collect(),
+        ),
+        (
+            "ButtonMap",
+            boards
+                .iter()
+                .map(|b| {
+                    (
+                        b.name.as_str(),
+                        union(
+                            b.buttons
+                                .iter()
+                                .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
+                                .map(|s| format!("{s:?}")),
+                        ),
+                    )
+                })
+                .collect(),
+        ),
+    ] {
+        out.push_str(&format!("  export interface {map} {{\n"));
+        for (name, value) in values {
+            out.push_str(&format!("    {name:?}: {value};\n"));
+        }
+        out.push_str("  }\n");
+    }
+    out.push_str(r#"  export type PinOf<B extends BoardName> = PinMap[B];
+  export type AdcOf<B extends BoardName> = AdcMap[B];
+  export type UartOf<B extends BoardName> = UartMap[B];
+  export type ButtonOf<B extends BoardName> = ButtonMap[B];
+  export interface ScenarioEvent { readonly tick: bigint; readonly at: string; readonly kind: string; readonly pin?: number; readonly level?: boolean; readonly port?: number; readonly line?: string }
+  export interface Cond { readonly __condition: "condition" }
+  export interface State { readonly __state: "state" }
+  /** Counts later matching events; expect throws CountMismatch if the value differs. */
+  export interface Counter { readonly value: number; expect(n: number): void }
+  export interface MonitorHandle { stop(): void }
+  export interface Rng { nextU64(): bigint; int(lo: number, hi: number): number; float(): number; bool(p?: number): boolean; pick<T>(items: readonly T[]): T }
+  export interface ScenarioError extends Error { readonly kind: string; readonly detail: unknown }
+  export interface Gpio {
+    /** Matches only edges observed after registration. */
+    rise(): Cond; fall(): Cond; edge(): Cond;
+    /** True immediately if the current boundary sample already matches. */
+    level(high: boolean): Cond; high(): Cond; low(): Cond;
+    isHigh(): State; isLow(): State;
+    /** Input is applied before the next instruction. */
+    set(high: boolean): void; release(): void;
+  }
+  export interface Uart {
+    /** Exact string match, or a Rust-regex RegExp (no lookaround/backrefs; flags i, m, s, u). */
+    line(pattern: string | RegExp): Cond;
+    /** Applied before the next instruction. Success means accepted for pacing; baud persists per port. */
+    send(data: string | Uint8Array | number[], options?: { baud?: number }): void;
+  }
+  /** Input is applied before the next instruction. */
+  export interface Button { press(): void; release(): void }
+  /** Input is applied before the next instruction. */
+  export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
+  export interface Scenario<B extends BoardName> {
+    gpio(pin: PinOf<B> | number): Gpio;
+    uart(port: UartOf<B>): Uart;
+    adc(channel: AdcOf<B>): Adc;
+    button(name: ButtonOf<B>): Button;
+    button(name: string): Button;
+    /** Deadline is inclusive; from anchors it to an event tick, otherwise now. */
+    wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
+    /** Resumes at the first boundary at or after the duration. */
+    sleep(duration: Duration): Promise<void>;
+    count(condition: Cond): Counter;
+    monitor: {
+      /** Checks now and at every later boundary. */
+      always(state: State, description?: string): MonitorHandle;
+      /** Rejects matching events observed after registration. */
+      never(event: Cond, description?: string): MonitorHandle;
+      /** Each trigger creates a deadline-bound obligation; pending obligations are inconclusive at run end. */
+      implies(trigger: Cond, response: Cond, within: Duration, description?: string): MonitorHandle;
+    };
+    all(...states: State[]): State;
+    any(...states: State[]): State;
+    not(state: State): State;
+    /** Independent named stream; each name may be requested once. */
+    rng(name: string): Rng;
+    /** The run waits for every spawned task. */
+    spawn(task: () => Promise<unknown>): void;
+    log(...args: unknown[]): void;
+    now(): { tick: bigint; at: string };
+  }
+}
+"#);
+    out
+}

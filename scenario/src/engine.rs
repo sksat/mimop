@@ -114,6 +114,7 @@ struct Counter {
     condition: Condition,
     registered: u64,
     value: u64,
+    site: Option<SourceSite>,
 }
 enum MonitorKind {
     Always(State),
@@ -141,7 +142,7 @@ pub struct Engine {
     next_id: u64,
     counters: Vec<Counter>,
     monitors: Vec<Monitor>,
-    inputs: Vec<Action>,
+    inputs: Vec<(Action, Option<SourceSite>)>,
     pub streams: Streams,
     zero_resumptions: usize,
     earliest: u64,
@@ -293,9 +294,12 @@ impl Engine {
             .collect()
     }
     pub fn queue_input(&mut self, action: Action) {
-        self.inputs.push(action);
+        self.queue_input_at(action, None);
     }
-    pub fn take_inputs(&mut self) -> Vec<Action> {
+    pub fn queue_input_at(&mut self, action: Action, site: Option<SourceSite>) {
+        self.inputs.push((action, site));
+    }
+    pub fn take_inputs(&mut self) -> Vec<(Action, Option<SourceSite>)> {
         std::mem::take(&mut self.inputs)
     }
     pub fn has_inputs(&self) -> bool {
@@ -308,11 +312,15 @@ impl Engine {
         self.outcome.log.push((self.now, text.into()));
     }
     pub fn count(&mut self, condition: Condition) -> usize {
+        self.count_at(condition, None)
+    }
+    pub fn count_at(&mut self, condition: Condition, site: Option<SourceSite>) -> usize {
         let id = self.counters.len();
         self.counters.push(Counter {
             condition,
             registered: self.now,
             value: 0,
+            site,
         });
         id
     }
@@ -326,12 +334,12 @@ impl Engine {
         if actual == expected {
             Ok(())
         } else {
-            let f = Failure::new(
+            let mut f = Failure::new(
                 FailureKind::CountMismatch,
                 self.now,
                 format!("expected {expected} events, observed {actual}"),
             );
-            self.fail(f.clone());
+            f.site = self.counters[id].site.clone();
             Err(f)
         }
     }
@@ -706,7 +714,7 @@ mod tests {
             pressed: true,
         });
         assert!(
-            matches!(&e.take_inputs()[..],[Action::Button {name:a,..},Action::Button {name:b,..}] if a=="a" && b=="b")
+            matches!(&e.take_inputs()[..],[(Action::Button {name:a,..},_), (Action::Button {name:b,..},_)] if a=="a" && b=="b")
         );
     }
     #[test]

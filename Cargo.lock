@@ -1098,8 +1098,10 @@ dependencies = [
  "essiun-arduino-uno",
  "essiun-core",
  "essiun-rp-pico",
+ "essiun-rp-pico2",
  "essiun-wave",
  "oxc",
+ "oxc_sourcemap",
  "regex",
  "rquickjs",
  "serde",
@@ -2043,6 +2045,7 @@ checksum = "771fb7ab16506c9d7979a21cf0c8750bfb34b7ee3f787310ba06aaa8eea3602f"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_codegen",
  "oxc_diagnostics",
  "oxc_parser",
