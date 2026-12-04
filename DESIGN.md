@@ -824,6 +824,14 @@ RTL/RP2350 との差異と接続時の契約: `misa` は実装済み拡張だけ
 
 R-1.5 の後半では Zba/Zbb/Zbs/Zbkb、Zcb/Zcmp、Xh3 命令と CSR、U-mode + PMP、Xh3irq を実装し、riscv-arch-test と RTL 照合を追加する。Xh3irq では外部 IRQ 入力から `mip`/Xh3 CSR への導出、sleep、reset の契約も確定する。R-3 で RP2350 bus、IRQ、mixed-core SoC に接続し、ISA 非依存の SoC contract test と firmware E2E を追加する。
 
+### 10.13 Cortex-M コアの共有 crate (`essiun-cortex-m`)
+
+STM32 (M0/M0+、M3、M4F、M7、M33) の追加と、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を RP2040 / RP2350 / STM32 で一度だけ実装するために、Cortex-M の CPU コアを `cpu/cortex-m` の `essiun-cortex-m` crate に移していく。ARMv6-M (`v6m`) と ARMv8-M Mainline (`mainline`) は統合せず、別実装のまま置く。RP2040 の decode cache は PC をタグにしてフェッチも省く。RP2350 の decode cache は毎回フェッチしてエンコーディングを照合する。両者は無効化、fault、fused loop の前提が異なるためである。tick、バス、poll 早送り、fused loop は SoC crate に残す。RP2350 の DCP / RCP / GPIOC とその状態も SoC 側に残し、静的な (generic な) hook で渡す。ISA の差は静的な型と const generic で表し、hot path に `dyn` を入れない。
+
+第 1 段階では RP2040 の `state`、`decode`、`decode_cache`、`execute` と `is_exc_return` を `essiun_cortex_m::v6m` に移した。`soc/rp2040/src/cpu/mod.rs` は re-export だけの facade で、既存のパス (`essiun_rp2040::cpu::...`) はそのまま使える。例外エントリ / 復帰と NVIC は RP2040 側に残っている。中身は 1 行も変えていない。変えたのは import と、SoC の fused loop が使う `DecodeCacheEntry` まわりの可視性 (`pub(crate)` → `pub`) だけである。
+
+この移動だけで、生成コードが変わった。icount gate (同一環境で移動の前後を比較) では、RP2040 の fused loop の workload が -2.2% (`blink_simple`、`timer_irq`) から +7.1% (`dma_ws2812`)、+6.9% (`dma_uart_tx_loop`)、+3.1% (`dma_memcpy_loop`) まで動いた。step_one と RP2350、AVR は ±0.000% である。WASM (release、wasm-opt なし) は 2,433,377 → 2,142,126 B (-12.0%) と小さくなった。原因は crate 境界をまたぐ inline 展開である。`Registers::read_reg` / `write_reg` / `sp` / `set_sp`、`Apsr::update_nz`、`add_with_carry`、`eval_condition`、`is_exc_return` などは generic でも `#[inline]` 付きでもない。同じ crate にあった間は、SoC crate の最適化 (codegen-units = 1) の中で inline 展開されていた。別 crate に移ると、thin LTO のリンク時 import でしか展開されなくなる。実験として、移動した非 generic な helper 20 個に `#[inline]` を付けると、RP2040 の差分は `dma_uart_tx_loop` +0.57%、`dma_ws2812` +0.56% を除いて ±0.15% 以内に戻った。WASM も 2,433,303 B と移動前にほぼ戻った。workspace の `lto = "fat"` は代替策にならない。移動前の thin LTO と比べて RP2350 が最大 +6.5%、AVR の IRQ workload が +4.9% 悪化し、fat LTO の中でも v6m の移動で ±7% の揺れが残った。`#[inline]` を付けるか、移動する helper を generic にするかは、局所最適を避ける方針 (§12.1) に照らして未決定である。そのため、この段階の Ir 差分は未解決として扱う。M33 (`mainline`) の移動は、この方針が決まるまで保留している。M33 は `CpuState` が DCP の状態を持ち、`CpuError` が RCP fault を持つ。そのため、移動には coprocessor hook による generic 化が要る。それでも softfp や `Registers` のような非 generic な helper は、同じ問題を抱えたまま crate 境界の外に出る。
+
 ## 11. CLI ツール
 
 ### 11.1 目的
