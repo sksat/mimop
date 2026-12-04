@@ -18,11 +18,23 @@ const cases = [
   ['s3', 's3_adc_uart.ts', 'pico', '9', undefined],
   ['s6', 's6_mirror_monitor.ts', 'pico', '11', undefined],
   ['uno', 'uno_button_led.ts', 'arduino-uno', '5', undefined],
+  ['generic', { name: 'pico2 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'pico2', '42', undefined],
+  ['generic', { name: 'xiao-rp2040 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'xiao-rp2040', '42', undefined],
+  ['generic', { name: 'xiao-rp2350 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'xiao-rp2350', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
   ['s1', { name: 'timeout', source: 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("ready"), { within: "1s" });\n  await s.wait(s.gpio(25).rise(), { within: "10us" });\n}\n' }, 'pico', '3', undefined],
   ['s1', { name: 'rejection', source: 'export default async function (s) {\n  s.spawn(async () => { await s.sleep("2ms"); throw new Error("boom"); });\n  await s.sleep("5ms");\n}\n' }, 'pico', '0', undefined],
   ['s6', { name: 'monitor', source: 'export default async function (s) {\n  s.monitor.never(s.gpio(4).rise(), "no echo");\n  s.gpio(3).set(true);\n  await s.sleep("5ms");\n}\n' }, 'pico', '0', undefined],
+  ['s1', { name: 'recursion', source: 'export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }' }, 'pico', '0', undefined],
+  ['s1', { name: 'spawned recursion', source: 'export default async function(s) { s.spawn(async () => { function f(n){ return f(n+1)+1; } f(0); }); await s.sleep("1ms"); }' }, 'pico', '0', undefined],
+  ['s1', { name: 'Math software intrinsics', source: `export default async function(s) {
+    const unary = ['sin','cos','tan','asin','acos','atan','sinh','cosh','tanh','asinh','acosh','atanh','exp','expm1','log','log1p','log10','log2','cbrt'];
+    for (let i = 0; i < 400; i++) {
+      const x = (i - 200) / 37;
+      s.log(unary.map(name => name + ':' + Math[name](x)).join(','), Math.atan2(x, x + 0.25), Math.hypot(x, x + 0.25, x - 0.5), Math.pow(x, 1.5));
+    }
+  }` }, 'pico', '0', undefined],
 ];
 
 function command(bin, args, cwd = root) {
@@ -49,7 +61,9 @@ function firmware(name) {
     if (['arm-none-eabi-gcc', 'arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;
     const obj = join(temp, `${name}.o`);
     const startup = join(temp, 'startup.o');
-    checked('arm-none-eabi-gcc', ['-mcpu=cortex-m0plus', '-mthumb', '-nostdlib', '-ffreestanding', '-Os', '-c', join(fixture, `${name}.c`), '-o', obj]);
+    const source = name === 'generic' ? join(temp, 'generic.c') : join(fixture, `${name}.c`);
+    if (name === 'generic') writeFileSync(source, 'void reset_handler(void) { for (;;) { __asm__ volatile ("nop"); } }\n');
+    checked('arm-none-eabi-gcc', ['-mcpu=cortex-m0plus', '-mthumb', '-nostdlib', '-ffreestanding', '-Os', '-c', source, '-o', obj]);
     checked('arm-none-eabi-as', ['-mcpu=cortex-m0plus', '-mthumb', join(fixture, '_startup.s'), '-o', startup]);
     checked('arm-none-eabi-ld', ['-T', join(root, 'soc/rp2040/tests/firmware/minimal.ld'), startup, obj, '-o', elf]);
   }
@@ -67,7 +81,7 @@ function report(elf, board, seed, limit, source) {
   if (limit !== undefined) args.push('--timeout', String(limit));
   const result = cli(args);
   if (![0, 1].includes(result.status)) throw new Error(`CLI failed: ${result.error ?? result.stderr}`);
-  return JSON.parse(readFileSync(output, 'utf8'));
+  return { outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout };
 }
 function compare(label, expected, actual) {
   try { assert.deepStrictEqual(actual, expected); }
@@ -75,6 +89,19 @@ function compare(label, expected, actual) {
 }
 let ran = 0;
 const built = new Map();
+function webRun(elf, board, source, seed, limit, budgets) {
+  const bridge = new wasm.EmulatorBridge(board);
+  bridge.load_elf(readFileSync(elf));
+  let result = JSON.parse(bridge.scenario_start(source, seed, limit));
+  let uart = bridge.drain_uart_tx_string(0);
+  let step = 0;
+  while (result.status === 'running') {
+    result = JSON.parse(bridge.scenario_resume(budgets(step++)));
+    uart += bridge.drain_uart_tx_string(0);
+  }
+  uart += bridge.drain_uart_tx_string(0);
+  return { result, uart };
+}
 for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   if (!built.has(firmwareName)) built.set(firmwareName, firmware(firmwareName));
   const elf = built.get(firmwareName);
@@ -82,16 +109,17 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   const source = typeof scenarioName === 'string' ? readFileSync(join(examples, scenarioName), 'utf8') : scenarioName.source;
   const label = typeof scenarioName === 'string' ? scenarioName : scenarioName.name;
   const expected = report(elf, board, seed, limit, source);
-  const bridge = new wasm.EmulatorBridge(board);
-  bridge.load_elf(readFileSync(elf));
-  let result = JSON.parse(bridge.scenario_start(source, seed, limit));
-  for (const budget of [1, 997, 1e12]) {
-    if (result.status === 'running') result = JSON.parse(bridge.scenario_resume(budget));
+  let random = 0x9e3779b9;
+  for (const [schedule, budgets] of [
+    ['fixed', (step) => [1, 997, 1e12][Math.min(step, 2)]],
+    ['seeded', () => { random ^= random << 13; random ^= random >>> 17; random ^= random << 5; return 1 + (random >>> 0) % 1_000_000; }],
+  ]) {
+    const actual = webRun(elf, board, source, seed, limit, budgets);
+    assert.equal(actual.result.status, 'done', `${label} ${schedule}`);
+    compare(`${label} ${schedule} outcome`, expected.outcome, actual.result.outcome);
+    compare(`${label} ${schedule} UART0`, expected.uart, actual.uart);
   }
-  while (result.status === 'running') result = JSON.parse(bridge.scenario_resume(1e12));
-  assert.equal(result.status, 'done', label);
-  compare(label, expected, result.outcome);
-  console.log(`PASS ${label} (${expected.passed ? 'passed' : `${expected.failure?.kind} at ${JSON.stringify(expected.failure?.site ?? null)}`})`);
+  console.log(`PASS ${label} (${expected.outcome.passed ? 'passed' : `${expected.outcome.failure?.kind} at ${JSON.stringify(expected.outcome.failure?.site ?? null)}`})`);
   ran++;
 }
 if (ran === 0) throw new Error('No firmware toolchain available; equivalence did not run');
