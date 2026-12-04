@@ -427,6 +427,7 @@ export function createHandler(
         type: "rtt",
         data: rtt,
         format: emu!.has_defmt() ? "defmt" : "raw",
+        epoch: uartEpoch,
       });
     }
   }

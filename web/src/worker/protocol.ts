@@ -153,7 +153,8 @@ export type WorkerEvent =
    * worker-identity check in `onmessage`.
    */
   | { type: "uart"; port: number; data: string; epoch: number }
-  | { type: "rtt"; data: string; format: "defmt" | "raw" }
+  /** Same `epoch` as `uart`: RTT drained before a load/reset is stale. */
+  | { type: "rtt"; data: string; format: "defmt" | "raw"; epoch: number }
   | {
       type: "step_done";
       tick: number;

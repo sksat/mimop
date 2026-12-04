@@ -256,6 +256,9 @@ export function useEmulatorWorker(board: Board) {
           appendUartOutput(event.port, event.data);
           break;
         case "rtt":
+          // Same WF-G guard as `uart`: a load or reset clears the RTT
+          // pane, so output drained before it must not reappear.
+          if (event.epoch < uartEpochRef.current) break;
           setRttOutput((prev) => prev + event.data);
           if (event.format === "defmt") setHasDefmt(true);
           break;

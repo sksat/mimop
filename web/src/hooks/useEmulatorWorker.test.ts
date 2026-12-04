@@ -69,7 +69,7 @@ describe("useEmulatorWorker", () => {
     act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
     simulateEvent({ type: "load_done", rtt: false });
     simulateEvent({ type: "uart", port: 0, data: "old", epoch: 1 });
-    simulateEvent({ type: "rtt", data: "old RTT", format: "raw" });
+    simulateEvent({ type: "rtt", data: "old RTT", format: "raw", epoch: 1 });
     simulateEvent({ type: "step_done", tick: 42, ledOn: false, halted: false, haltReason: undefined });
     expect(result.current.tick).toBe(42);
     act(() => result.current.reset());
@@ -82,6 +82,9 @@ describe("useEmulatorWorker", () => {
     expect(result.current.uiState).toBe("loading");
     simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
     expect(result.current.uartOutputs[0]).toBe("");
+    // RTT drained before the reset is just as stale as UART bytes.
+    simulateEvent({ type: "rtt", data: "stale RTT", format: "raw", epoch: 1 });
+    expect(result.current.rttOutput).toBe("");
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
     expect(result.current.tick).toBe(0);
@@ -499,7 +502,7 @@ describe("useEmulatorWorker", () => {
       });
     late({ type: "uart", port: 0, data: "old pico tail", epoch: 0 });
     late({ type: "uart", port: 1, data: "old pico uart1", epoch: 0 });
-    late({ type: "rtt", data: "old rtt", format: "defmt" });
+    late({ type: "rtt", data: "old rtt", format: "defmt", epoch: 0 });
     late({ type: "error", message: "old worker error" });
     late({ type: "ready" });
 
@@ -514,7 +517,7 @@ describe("useEmulatorWorker", () => {
 
     // The live worker is unaffected by the guard.
     simulateEvent({ type: "uart", port: 0, data: "uno", epoch: 0 });
-    simulateEvent({ type: "rtt", data: "uno rtt", format: "raw" });
+    simulateEvent({ type: "rtt", data: "uno rtt", format: "raw", epoch: 0 });
     expect(result.current.uartOutputs[0]).toBe("uno");
     expect(result.current.rttOutput).toBe("uno rtt");
   });
