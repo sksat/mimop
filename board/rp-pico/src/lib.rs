@@ -18,14 +18,10 @@ use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};
 use essiun_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use essiun_rp2040::system::Rp2040System;
 
-// --- Pico constants ---
-
 const LED_GPIO: u8 = 25;
 const VBUS_SENSE_GPIO: u8 = 24;
 
-// --- PicoMeta: static board metadata ---
-
-/// Static metadata for the Raspberry Pi Pico board.
+/// Board identity, flash size, and 40-pin header map for the Raspberry Pi Pico.
 pub struct PicoMeta;
 
 impl BoardMeta for PicoMeta {
@@ -198,8 +194,6 @@ impl BoardMeta for PicoMeta {
     ];
 }
 
-// --- PicoSystem error types ---
-
 /// Error from circuit-related operations on PicoSystem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PicoCircuitError {
@@ -222,8 +216,6 @@ impl From<RuntimeError> for PicoCircuitError {
         PicoCircuitError::Runtime(e)
     }
 }
-
-// --- PicoSystem: board-level runtime wrapper ---
 
 /// Raspberry Pi Pico board system.
 ///
@@ -263,8 +255,6 @@ impl PicoSystem {
         }
     }
 
-    // --- Pico-specific queries ---
-
     /// Query LED state. On Pico, the LED is directly connected to GPIO25.
     /// Returns post-step observation (may be stale between steps).
     pub fn led_on(&self) -> bool {
@@ -272,21 +262,17 @@ impl PicoSystem {
     }
 
     /// Query BOOTSEL button state.
-    /// Phase D: stored boolean only, no SoC-visible effect.
-    /// QSPI_SS impact and USB boot mode deferred to Phase I.
+    /// Stored only: the QSPI_SS effect and USB boot mode are not modelled.
     pub fn bootsel_pressed(&self) -> bool {
         self.bootsel_pressed
     }
 
-    /// Query USB attach state.
+    /// Whether VBUS sense (GPIO24) is currently asserted.
     pub fn usb_attached(&self) -> bool {
         self.usb_attached
     }
 
-    // --- Pico-specific setters ---
-
-    /// Set BOOTSEL button state.
-    /// Phase D: stored boolean only, no SoC-visible effect.
+    /// Set BOOTSEL button state (stored only, see [`Self::bootsel_pressed`]).
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.bootsel_pressed = pressed;
     }
@@ -299,8 +285,6 @@ impl PicoSystem {
         let value = if attached { mask } else { 0 };
         self.system.update_board_gpio_input(mask, value);
     }
-
-    // --- Circuit management ---
 
     /// Load an external circuit from a graph definition.
     ///
@@ -359,8 +343,6 @@ impl PicoSystem {
         self.circuit.as_ref()
     }
 
-    // --- SoC access ---
-
     /// Read-only access to the underlying SoC system.
     pub fn soc(&self) -> &Rp2040System {
         &self.system
@@ -371,8 +353,6 @@ impl PicoSystem {
     pub fn soc_mut(&mut self) -> &mut Rp2040System {
         &mut self.system
     }
-
-    // --- Delegated SoC methods ---
 
     pub fn load_elf(
         &mut self,
@@ -500,7 +480,7 @@ impl essiun_core::board::BoardSystem for PicoSystem {
     }
 
     fn board_name(&self) -> &'static str {
-        // UI-5: canonical selector string matching WebSystem::create.
+        // Must match the selector string in WebSystem::create.
         "pico"
     }
 
@@ -513,7 +493,7 @@ impl essiun_core::board::BoardSystem for PicoSystem {
     }
 
     fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
-        // UI-4.5 (c): scan window + accessor advertised together.
+        // Scan window + accessor advertised together.
         // RP2040 SRAM: 264 KB at 0x2000_0000 (datasheet §2.1);
         // `Rp2040System` implements RttMemory via the DebugTarget blanket impl.
         Some(essiun_core::rtt_poller::RttCapability {

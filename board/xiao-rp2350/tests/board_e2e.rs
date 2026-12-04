@@ -3,10 +3,9 @@
 //! led_states / read_memory / drain_uart_tx) — the exact contract the CLI and
 //! the web bridge consume.
 //!
-//! UI-10: before this phase the XIAO RP2350 profile was skeletal (load_elf
-//! returned `Err`, `step_one` was `false`, `run_until` was empty), so none of
-//! these paths executed a single instruction. Firmware sources are shared with
-//! the SoC-level E2E in `soc/rp2350/tests/firmware/`.
+//! Guards against the board regressing to a stub that never executes an
+//! instruction. Firmware sources are shared with the SoC-level E2E in
+//! `soc/rp2350/tests/firmware/`.
 
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{BoardSystem, LedStates};

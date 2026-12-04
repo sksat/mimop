@@ -122,7 +122,7 @@ fn run_gpioc_firmware(name: &str) -> Option<(essiun_core::board::GpioSnapshot, b
 
 #[test]
 fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
-    // Phase R-4 coproc Step 1: the GPIO coprocessor (CP0) drives the same
+    // The GPIO coprocessor (CP0) drives the same
     // pins as the equivalent SIO MMIO firmware, observed through the
     // BoardSystem snapshot the CLI / web bridge consume.
     let (Some((via_gpioc, led_gpioc)), Some((via_sio, led_sio))) = (

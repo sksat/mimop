@@ -19,8 +19,6 @@ use essiun_core::board::{
 };
 use essiun_rp2350::system::{ArchSel, Rp2350System};
 
-// --- XIAO RP2350 constants ---
-
 /// User LED (yellow) — GP25, **active-low** (LOW = lit), same convention as
 /// the rest of the XIAO family.
 const LED_USER_GPIO: u8 = 25;
@@ -29,9 +27,7 @@ const NEOPIXEL_DATA_GPIO: u8 = 22;
 /// Onboard WS2812 power switch (active-high).
 const NEOPIXEL_POWER_GPIO: u8 = 23;
 
-// --- XiaoRp2350Meta: static board metadata ---
-
-/// Static metadata for the Seeeduino XIAO RP2350 board.
+/// Board identity, flash size, and 14-pin header map for the Seeeduino XIAO RP2350.
 pub struct XiaoRp2350Meta;
 
 impl BoardMeta for XiaoRp2350Meta {
@@ -162,11 +158,10 @@ impl Default for XiaoRp2350System {
 
 impl BoardSystem for XiaoRp2350System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        // UI-10: delegate to the SoC (was a hard-coded `Err`, which left the
-        // whole board un-runnable). Full reset (tick, peripherals, halt state)
-        // before loading per the BoardSystem contract, preserving the
-        // configured ArchSel — same wiring as `Pico2System`.
-        // The fault policy is host configuration, not SoC state: keep it.
+        // Full reset (tick, peripherals, halt state) before loading per the
+        // BoardSystem contract, preserving the configured ArchSel — same
+        // wiring as `Pico2System`. The fault policy is host configuration,
+        // not SoC state: keep it.
         let fault_policy = self.system.fault_policy();
         self.system = Rp2350System::with_arch(self.system.arch_sel());
         self.system.set_fault_policy(fault_policy);
@@ -224,22 +219,18 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn led_states(&self) -> LedStates {
-        // UI-10: the previous `Rgb` placeholder mis-described the hardware —
-        // the XIAO RP2350's only directly-observable LED is the yellow user
-        // LED on GP25 (active-low). The onboard WS2812 is a serial pixel on
-        // GP22 and cannot be reduced to three on/off channels; it is exposed
-        // separately via `neopixel_power_on` / `neopixel_data_high`.
+        // Only the yellow user LED on GP25 (active-low) is directly observable.
+        // The onboard WS2812 is a serial pixel on GP22, not three on/off
+        // channels; it is exposed via `neopixel_power_on` / `neopixel_data_high`.
         LedStates::Single {
             on: self.led_user_on(),
         }
     }
 
     fn gpio_output_state(&self) -> GpioSnapshot {
-        // UI-6: previously hard-coded to 0, so the XIAO RP2350 board never
-        // surfaced any GPIO activity in the Web UI. Route through the SoC's
-        // resolved lo/hi GPIO banks — same wiring as Pico 2 (both wrap
-        // `Rp2350System`). Hi bank bit `i` is placed at u64 bit `32 + i`
-        // so consumers can slice `output & (1 << gpio)` uniformly.
+        // Route through the SoC's resolved lo/hi GPIO banks — same wiring as
+        // Pico 2 (both wrap `Rp2350System`). Hi bank bit `i` is placed at u64
+        // bit `32 + i` so consumers can slice `output & (1 << gpio)` uniformly.
         let lo_out = u64::from(self.system.resolved_gpio.out());
         let lo_oe = u64::from(self.system.resolved_gpio.oe());
         let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
@@ -252,16 +243,12 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn debug_summary(&self) -> String {
-        // UI-10: the CPU actually runs on this board now, so surface the SoC's
-        // live register dump instead of the old "(stub)" tick/halt line.
         self.system.debug_summary()
     }
 
     fn profile_json(&self) -> String {
-        // Phase UI-4: route through the SoC's ProfileCounters so the JSON
-        // schema (total_steps/cpu_steps/…) is always populated. Without the
-        // `essiun-rp2350/profile` feature all fields are zero; with the
-        // feature they reflect live activity on the step_one hot path.
+        // Without the `essiun-rp2350/profile` feature all fields are zero;
+        // with it they reflect live activity on the step_one hot path.
         self.system.profile.to_json()
     }
 
@@ -274,36 +261,27 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn board_name(&self) -> &'static str {
-        // UI-5: canonical selector string matching WebSystem::create.
+        // Must match the selector string in WebSystem::create.
         "xiao-rp2350"
     }
 
     fn snapshot_capabilities_json(&self) -> String {
-        // UI-5: same RP2350 peripheral shape as Pico 2 (both wrap
-        // `Rp2350System`); DebugDrawer sizes its DMA + PIO Tabs from
-        // these counts without hard-coding board names.
+        // Same RP2350 peripheral shape as Pico 2; the Web UI sizes its DMA
+        // and PIO tabs from these counts without hard-coding board names.
         r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        // Phase UI-1: delegate to the SoC's real Cortex-M33 register
-        // snapshot. Shares `Rp2350System` with rp-pico2 so the same
-        // r0-r12 / sp / lr / pc / xpsr / mask-regs / s0-s31 / fpscr
-        // schema is exposed here.
         self.system.cpu_registers()
     }
 
     fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
-        // UI-10: route to the SoC's ROM/XIP/SRAM reads (was `None`, which made
-        // every `memory_u32[…]` assertion unusable on this board).
         self.system.read_memory_u64(addr, width)
     }
 
     fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
-        // UI-4.5 (c): same wiring as the Pico 2 — both RP2350 boards share
-        // the SoC-level `impl RttMemory for Rp2350System` (Phase UI-4) and
-        // the canonical 520 KB @ 0x2000_0000 window, advertised together
-        // so neither half can go missing on its own.
+        // Same wiring as the Pico 2: window and accessor are advertised
+        // together so neither half can go missing on its own.
         Some(essiun_core::rtt_poller::RttCapability {
             scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
             memory: &mut self.system,
@@ -350,8 +328,8 @@ mod tests {
 
     #[test]
     fn gpio_snapshot_reflects_resolved_lo_and_hi_banks() {
-        // UI-6 regression: `gpio_output_state()` used to hard-code 0. Prove
-        // it now mirrors the SoC's resolved GPIO state on both banks.
+        // Regression: `gpio_output_state()` once hard-coded 0; it must mirror
+        // the SoC's resolved GPIO state on both banks.
         let mut sys = XiaoRp2350System::new();
         sys.system.resolved_gpio.set_out(1 << 25);
         sys.system.resolved_gpio.set_oe(1 << 25);
@@ -385,10 +363,9 @@ mod tests {
 
     #[test]
     fn rtt_capability_is_wired_for_xiao_rp2350() {
-        // UI-4: both RP2350 boards must surface RttMemory via the shared
-        // SoC impl; round-trip a tag through SRAM to prove the path.
-        // UI-4.5 (c): the SRAM window rides along in the same value, so
-        // the two halves can no longer drift apart.
+        // Both RP2350 boards must surface RttMemory via the shared SoC impl;
+        // round-trip a tag through SRAM to prove the path. The SRAM window
+        // rides along in the same value, so the two halves cannot drift apart.
         use essiun_core::board::BoardSystem;
         use essiun_core::rtt_poller::RttScanRange;
         let mut sys = XiaoRp2350System::new();
@@ -416,8 +393,6 @@ mod tests {
         assert!(json.contains("total_steps"));
     }
 
-    // ---- UI-5: integrated debug snapshot envelope ----
-
     #[test]
     fn snapshot_all_json_reports_xiao_rp2350_board() {
         use essiun_core::board::BoardSystem;
@@ -433,8 +408,6 @@ mod tests {
         assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
         assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
     }
-
-    // ---- UI-10: user LED (GP25, active-low) + PIN_MAP + delegation ----
 
     /// GPIO count of the RP2350A (QFN-60) — the package the XIAO RP2350
     /// carries, and the real upper bound on its header pins.
@@ -622,8 +595,7 @@ mod tests {
 
     #[test]
     fn push_uart_rx_routes_to_the_selected_port() {
-        // UI-7 generalised the UART wiring, but with a dead CPU it was
-        // unreachable. Pin the index routing now that firmware can run.
+        // Pin the port-index routing of UART RX.
         let mut sys = XiaoRp2350System::new();
         sys.push_uart_rx(0, b'A');
         assert!(sys.system.periph.uart0.rx_available());
@@ -644,7 +616,7 @@ mod tests {
             .load_elf(b"not an elf")
             .expect_err("must reject garbage");
         assert!(!err.is_empty());
-        // UI-10 regression: the old skeleton always returned this string.
+        // Must delegate to Rp2350System, not return the skeleton's stub error.
         assert!(
             !err.contains("not yet implemented"),
             "load_elf must delegate to Rp2350System, got: {err}"

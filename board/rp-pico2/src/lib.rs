@@ -16,10 +16,8 @@ use essiun_rp2350::system::{ArchSel, Rp2350System};
 /// GPIO25 — onboard LED (same pin as Pico 1).
 const LED_GPIO: u8 = 25;
 
-/// Raspberry Pi Pico 2 board system.
-///
-/// Phase R-2: delegates to the working single-core `Rp2350System`
-/// (LED-blink vertical slice: bus + SIO GPIO + IO_BANK0 + UART).
+/// Raspberry Pi Pico 2 board: a thin wrapper that delegates to
+/// [`Rp2350System`] and adds the GPIO25 LED.
 pub struct Pico2System {
     pub system: Rp2350System,
 }
@@ -144,10 +142,9 @@ impl BoardSystem for Pico2System {
     }
 
     fn profile_json(&self) -> String {
-        // Phase UI-4: stop returning the empty `"{}"` placeholder and surface
-        // the full ProfileCounters schema. Without the `essiun-rp2350/profile`
-        // feature the increments compile to no-ops, so the JSON is the canonical
-        // all-zero baseline; with the feature on it carries live counts.
+        // Without the `essiun-rp2350/profile` feature the increments compile
+        // to no-ops, so the JSON is the all-zero baseline; with the feature on
+        // it carries live counts.
         self.system.profile.to_json()
     }
 
@@ -160,22 +157,18 @@ impl BoardSystem for Pico2System {
     }
 
     fn board_name(&self) -> &'static str {
-        // UI-5: canonical selector string matching WebSystem::create.
+        // Must match the selector string in WebSystem::create.
         "pico2"
     }
 
     fn snapshot_capabilities_json(&self) -> String {
-        // UI-5: advertise RP2350 peripheral shapes so the Web UI can size
-        // its Tabs (16 DMA channels, 3 PIO blocks × 4 SMs each) without
-        // hard-coding board names. Keys alphabetical to match the envelope.
+        // Lets the Web UI size its tabs without hard-coding board names.
+        // Keys alphabetical to match the envelope.
         r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        // Phase UI-1: delegate to the SoC's real Cortex-M33 register
-        // snapshot (r0-r12 / sp / lr / pc / xpsr / primask / basepri /
-        // faultmask / control / s0-s31 / fpscr). RISC-V core 0 still
-        // returns an empty stub at the SoC layer; see
+        // A RISC-V core 0 yields an empty stub at the SoC layer; see
         // [`Rp2350System::cpu_registers`].
         self.system.cpu_registers()
     }
@@ -185,16 +178,11 @@ impl BoardSystem for Pico2System {
     }
 
     fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
-        // UI-4.5 (c): scan window + accessor advertised together, so the
-        // bridge can never report "RTT available" while one half is
-        // missing.
-        //
-        // RP2350 SRAM: 520 KB at 0x2000_0000 (datasheet §2.2) via the
-        // canonical `RttScanRange::rp2350()` so all RP2350 boards stay in
-        // lockstep with the poller — UI-4.5 fixed the earlier silent drop
-        // of control blocks beyond the RP2040-shaped 264 KB window.
-        // Phase UI-4: `Rp2350System` implements `RttMemory` directly (not
-        // via the `DebugTarget` blanket, see soc/rp2350/src/system.rs).
+        // Scan window and accessor are advertised together, so the bridge
+        // can never report "RTT available" while one half is missing.
+        // `RttScanRange::rp2350()` (520 KB SRAM at 0x2000_0000, datasheet
+        // §2.2) is shared so all RP2350 boards stay in lockstep with the
+        // poller; an RP2040-sized 264 KB window would miss control blocks.
         Some(essiun_core::rtt_poller::RttCapability {
             scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
             memory: &mut self.system,
@@ -241,7 +229,7 @@ mod tests {
 
     #[test]
     fn pico2_gpio_snapshot_separates_lo_and_hi_banks() {
-        // UI-6: the u64 snapshot must slice lo (GPIO0-31) and hi
+        // The u64 snapshot must slice lo (GPIO0-31) and hi
         // (GPIO32-47) into their canonical bit positions so the frontend
         // can `(output & (1 << gpio))` uniformly across banks.
         let mut sys = Pico2System::new();
@@ -289,8 +277,7 @@ mod tests {
         }
 
         let regs = sys.cpu_registers();
-        // UI-1 requirement: arch_name is the real ARMv8-M file, not a stub,
-        // and is distinct from the RP2040 Cortex-M0+ "ARM".
+        // arch_name must be distinct from the RP2040 Cortex-M0+ "ARM".
         assert_eq!(regs.arch_name(), "ARMv8-M");
         assert_eq!(regs.get("r0"), Some(RegValue::U32(0x1234_5678)));
         assert_eq!(regs.get("R0"), Some(RegValue::U32(0x1234_5678)));
@@ -306,7 +293,6 @@ mod tests {
         assert_eq!(regs.get("fpscr"), Some(RegValue::U32(0xDEAD_BEEF)));
         assert_eq!(regs.get("not-a-reg"), None);
 
-        // Schema includes FPU regs.
         let names: Vec<&'static str> = regs.iter_entries().iter().map(|e| e.name).collect();
         assert!(names.contains(&"s0"));
         assert!(names.contains(&"s31"));
@@ -325,14 +311,11 @@ mod tests {
             core1: Arch::Arm,
         });
         let regs = sys.cpu_registers();
-        // RISC-V core 0 still falls back to the stub (UI-1 keeps RISC-V
-        // unimplemented; only ARM is wired through).
+        // RISC-V cores are not emulated; core 0 falls back to the stub.
         assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
         assert!(regs.get("r0").is_none());
         assert!(regs.iter_entries().is_empty());
     }
-
-    // ---- UI-3: DMA + PIO snapshot JSON exporters ----
 
     #[test]
     fn dma_snapshot_json_parses_with_expected_shape() {
@@ -341,7 +324,6 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         let channels = parsed["channels"].as_array().expect("channels is array");
         assert_eq!(channels.len(), 16, "RP2350 has 16 DMA channels");
-        // Every channel slot present with all required fields.
         for (idx, ch) in channels.iter().enumerate() {
             assert!(ch["read_addr"].is_number(), "ch{idx}.read_addr");
             assert!(ch["write_addr"].is_number(), "ch{idx}.write_addr");
@@ -454,8 +436,6 @@ mod tests {
         assert_eq!(pio["blocks"].as_array().unwrap().len(), 3);
     }
 
-    // ---- UI-4: RTT wiring + ProfileCounters routing ----
-
     #[test]
     fn rtt_capability_is_wired_and_round_trips_sram() {
         use essiun_core::board::BoardSystem;
@@ -465,7 +445,7 @@ mod tests {
             .rtt_capability()
             .expect("UI-4: Pico2 must surface an RTT capability");
 
-        // UI-4.5 (c): the window travels with the accessor, so a board
+        // The window travels with the accessor, so a board
         // cannot advertise memory access without the matching geometry.
         assert_eq!(cap.scan_range, RttScanRange::rp2350());
 
@@ -479,7 +459,7 @@ mod tests {
 
     #[test]
     fn rtt_capability_covers_the_full_rp2350_sram() {
-        // Regression for the UI-4.5 silent-drop bug: the advertised window
+        // Regression: the advertised window
         // must reach the upper SRAM half (0x2004_0000+), not stop at the
         // RP2040-shaped 264 KB boundary.
         use essiun_core::board::BoardSystem;
@@ -525,8 +505,6 @@ mod tests {
         assert!(board.rtt_capability().is_some());
     }
 
-    // ---- UI-5: integrated debug snapshot envelope ----
-
     #[test]
     fn snapshot_all_json_envelope_shape_for_pico2() {
         use essiun_core::board::BoardSystem;
@@ -554,19 +532,16 @@ mod tests {
         assert_eq!(v["board"].as_str(), Some("pico2"));
         assert_eq!(v["tick"].as_u64(), Some(0));
 
-        // Capabilities advertise RP2350 shape.
         assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
         assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
         assert_eq!(v["capabilities"]["pio_sms_per_block"].as_u64(), Some(4));
 
-        // DMA/PIO sub-envelopes.
         assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
         assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
         for blk in v["pio"]["blocks"].as_array().unwrap() {
             assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
         }
 
-        // CPU section: ARMv8-M schema pinned in UI-1 (55 entries).
         assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
         assert!(v["cpu"]["pc_byte_addr"].is_number());
         let regs = v["cpu"]["registers"].as_array().unwrap();
@@ -584,7 +559,7 @@ mod tests {
 
     #[test]
     fn snapshot_all_json_envelope_byte_prefix_pinned() {
-        // UI-5: byte-prefix golden so a preserve_order flip surfaces here
+        // Byte-prefix golden so a preserve_order flip surfaces here
         // instead of silently drifting the wire schema. Pico2 at reset:
         // tick=0, all DMA/PIO/CPU sections identity-shaped.
         use essiun_core::board::BoardSystem;

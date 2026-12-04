@@ -10,8 +10,6 @@ use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
 
-// --- Helpers ---
-
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {
         device_type: DeviceType::Led,
@@ -34,8 +32,6 @@ fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
     }
 }
 
-// --- Firmware build helpers ---
-
 fn build_firmware_asm(name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
@@ -44,12 +40,10 @@ fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
 }
 
-// --- Cached firmware builds (avoid parallel build races) ---
+// Cached to avoid parallel build races.
 
 static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| build_firmware_asm("blink_simple"));
-
-// === Tests ===
 
 /// blink_simple firmware drives GPIO25 high → external LED on GPIO25 should turn on.
 #[test]
@@ -64,7 +58,6 @@ fn blink_firmware_lights_external_led_on_gpio25() {
 
     let mut sys = PicoSystem::new();
 
-    // Attach external LED on GPIO25
     let graph = CircuitGraph {
         devices: vec![led("ExtLED25")],
         connections: vec![conn(25, 0, "anode")],
@@ -74,7 +67,6 @@ fn blink_firmware_lights_external_led_on_gpio25() {
     // LED should be off before firmware runs
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
 
-    // Load and run firmware
     sys.soc_mut().load_elf(elf_data).unwrap();
     sys.run_until(Tick(500));
 
@@ -107,7 +99,6 @@ fn multi_gpio_firmware_with_multiple_leds() {
 
     let mut sys = PicoSystem::new();
 
-    // Attach LEDs on GPIO0, GPIO2, GPIO25
     let graph = CircuitGraph {
         devices: vec![led("LED_GP0"), led("LED_GP2"), led("LED_GP25")],
         connections: vec![
@@ -158,14 +149,12 @@ fn button_press_visible_to_firmware_via_uart() {
 
     let mut sys = PicoSystem::new();
 
-    // Attach button on GPIO0
     let graph = CircuitGraph {
         devices: vec![button("BTN_GP0")],
         connections: vec![conn(0, 0, "out")],
     };
     sys.load_circuit(&graph).unwrap();
 
-    // Press button before running firmware
     sys.press_button(0).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
@@ -242,14 +231,12 @@ fn button_and_led_circuit_with_firmware() {
 
     let mut sys = PicoSystem::new();
 
-    // Attach both button (GPIO0) and external LED (GPIO25)
     let graph = CircuitGraph {
         devices: vec![button("BTN"), led("ExtLED")],
         connections: vec![conn(0, 0, "out"), conn(25, 1, "anode")],
     };
     sys.load_circuit(&graph).unwrap();
 
-    // Press button
     sys.press_button(0).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();

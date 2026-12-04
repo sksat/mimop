@@ -5,8 +5,6 @@
 
 use essiun_xiao_rp2040::XiaoRp2040System;
 
-// --- Helper: configure GPIO as SIO output via MMIO ---
-
 /// Configure a GPIO pin as SIO function, enable output, and set output value.
 fn setup_gpio_output(sys: &mut XiaoRp2040System, gpio: u8, high: bool) {
     // GPIOx_CTRL = 0x40014000 + gpio*8 + 4, FUNCSEL = SIO (5)
@@ -29,19 +27,14 @@ fn setup_gpio_output(sys: &mut XiaoRp2040System, gpio: u8, high: bool) {
 fn setup_gpio_no_oe(sys: &mut XiaoRp2040System, gpio: u8) {
     let ctrl_addr = 0x40014000 + (gpio as u32) * 8 + 4;
     sys.soc_mut().write_io_bank0(ctrl_addr, 5);
-    // Don't set OE — leave it disabled
-    // Set OUT bit (but OE=0 means it shouldn't be visible as output)
+    // OUT is set but OE stays 0, so the pin is not an output.
     sys.soc_mut().write_sio(0x14, 1 << gpio);
 }
-
-// --- System creation ---
 
 #[test]
 fn xiao_system_new_works() {
     let _sys = XiaoRp2040System::new();
 }
-
-// --- Red LED (GPIO17, active-low) ---
 
 #[test]
 fn xiao_led_red_off_initially() {
@@ -82,8 +75,6 @@ fn xiao_led_red_off_when_oe_disabled() {
     );
 }
 
-// --- Green LED (GPIO16, active-low) ---
-
 #[test]
 fn xiao_led_green_off_initially() {
     let sys = XiaoRp2040System::new();
@@ -122,8 +113,6 @@ fn xiao_led_green_off_when_oe_disabled() {
         "Green LED should be off when GP16 OE is disabled"
     );
 }
-
-// --- Blue LED (GPIO25, active-low) ---
 
 #[test]
 fn xiao_led_blue_off_initially() {
@@ -164,8 +153,6 @@ fn xiao_led_blue_off_when_oe_disabled() {
     );
 }
 
-// --- NeoPixel power (GPIO11, active-high) ---
-
 #[test]
 fn xiao_neopixel_power_off_initially() {
     let sys = XiaoRp2040System::new();
@@ -194,8 +181,6 @@ fn xiao_neopixel_power_off_when_gpio11_low() {
     );
 }
 
-// --- NeoPixel data (GPIO12, active-high) ---
-
 #[test]
 fn xiao_neopixel_data_low_initially() {
     let sys = XiaoRp2040System::new();
@@ -213,8 +198,6 @@ fn xiao_neopixel_data_high_when_gpio12_high() {
     );
 }
 
-// --- BOOTSEL ---
-
 #[test]
 fn xiao_bootsel_not_pressed_initially() {
     let sys = XiaoRp2040System::new();
@@ -230,14 +213,11 @@ fn xiao_bootsel_press_and_release() {
     assert!(!sys.bootsel_pressed());
 }
 
-// --- External GPIO input ---
-
 #[test]
 fn xiao_external_gpio_input() {
     let mut sys = XiaoRp2040System::new();
     sys.set_gpio_input(1 << 0);
 
-    // Configure GPIO0 as SIO input
     sys.soc_mut().write_io_bank0(0x40014004, 5); // GPIO0_CTRL = SIO
     sys.step_one();
 
@@ -247,8 +227,6 @@ fn xiao_external_gpio_input() {
         "external GPIO bit 0 should be visible"
     );
 }
-
-// ---- UI-5: integrated debug snapshot envelope ----
 
 #[test]
 fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
@@ -267,8 +245,6 @@ fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
     let regs = v["cpu"]["registers"].as_array().unwrap();
     assert!(!regs.is_empty(), "cpu register list must not be empty");
 }
-
-// ---- UI-4.5 (c): unified RTT capability advertisement ----
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {

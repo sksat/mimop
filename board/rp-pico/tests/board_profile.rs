@@ -3,8 +3,6 @@ use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::board::{BoardMeta, PinFunction};
 use std::collections::HashSet;
 
-// --- Pin mapping contract tests ---
-
 #[test]
 fn pico_has_40_pins() {
     assert_eq!(PicoMeta::PIN_MAP.len(), 40);
@@ -126,8 +124,6 @@ fn pico_has_adc_pins() {
     assert!(adc_channels.contains(&2));
 }
 
-// --- PicoSystem tests ---
-
 #[test]
 fn pico_system_new_works() {
     let _sys = PicoSystem::new();
@@ -168,8 +164,6 @@ fn pico_led_off_when_gpio25_not_output() {
     sys.step_one();
     assert!(!sys.led_on(), "LED should be off when GP25 OE=0");
 }
-
-// --- USB attach tests ---
 
 #[test]
 fn pico_usb_detached_initially() {
@@ -227,8 +221,6 @@ fn pico_external_gpio_does_not_clobber_usb_attach() {
     );
     assert!(input & (1 << 5) != 0, "external GPIO bit 5 should be set");
 }
-
-// --- BOOTSEL tests ---
 
 #[test]
 fn pico_bootsel_not_pressed_initially() {

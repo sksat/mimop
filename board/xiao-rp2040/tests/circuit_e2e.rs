@@ -34,8 +34,6 @@ fn led_button_graph() -> CircuitGraph {
     }
 }
 
-// --- load_circuit / unload_circuit ---
-
 #[test]
 fn load_circuit_succeeds() {
     let mut sys = XiaoRp2040System::new();
@@ -96,8 +94,6 @@ fn unload_circuit_resets_gpio_input() {
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
 
-// --- Button press/release ---
-
 #[test]
 fn press_button_propagates_to_soc() {
     let mut sys = XiaoRp2040System::new();
@@ -114,8 +110,6 @@ fn release_button_clears_soc_input() {
     sys.release_button(1).unwrap();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
-
-// --- Mid-run press/release ---
 
 #[test]
 fn button_press_mid_run_affects_gpio_input() {
@@ -138,8 +132,6 @@ fn button_press_mid_run_affects_gpio_input() {
     sys.release_button(0).unwrap();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
-
-// --- step_one propagation ---
 
 #[test]
 fn step_one_propagates_output_to_circuit_leds() {
@@ -177,8 +169,6 @@ fn step_one_led_turns_off_when_gpio_goes_low() {
     sys.step_one();
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
 }
-
-// --- Error cases ---
 
 #[test]
 fn press_button_no_circuit_returns_error() {
@@ -221,8 +211,6 @@ fn load_circuit_invalid_graph_returns_error() {
     ));
 }
 
-// --- Replace / preserve on failure ---
-
 #[test]
 fn load_circuit_replaces_on_success() {
     let mut sys = XiaoRp2040System::new();
@@ -258,8 +246,6 @@ fn load_circuit_preserves_on_failure() {
     assert_eq!(sys.circuit().unwrap().device_count(), 1);
 }
 
-// --- No circuit: basic operations still work ---
-
 #[test]
 fn no_circuit_step_one_works() {
     let mut sys = XiaoRp2040System::new();
@@ -271,8 +257,6 @@ fn no_circuit_run_until_works() {
     let mut sys = XiaoRp2040System::new();
     sys.run_until(essiun_core::time::Tick(10));
 }
-
-// --- run_until_with observer ---
 
 #[test]
 fn run_until_with_observer_sees_system() {
@@ -291,8 +275,6 @@ fn run_until_with_observer_sees_system() {
     assert!(observed);
 }
 
-// --- Unload preserves external GPIO layer ---
-
 #[test]
 fn unload_circuit_preserves_external_gpio() {
     let mut sys = XiaoRp2040System::new();
@@ -308,8 +290,6 @@ fn unload_circuit_preserves_external_gpio() {
     assert_ne!(levels & (1 << 0), 0, "external layer preserved");
     assert_eq!(levels & (1 << 10), 0, "circuit layer cleared");
 }
-
-// --- Circuit device state queries ---
 
 #[test]
 fn circuit_device_state_accessible() {

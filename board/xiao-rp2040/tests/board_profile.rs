@@ -2,8 +2,6 @@ use essiun_rp2040::board::{BoardMeta, PinFunction};
 use essiun_xiao_rp2040::XiaoRp2040Meta;
 use std::collections::HashSet;
 
-// --- Pin mapping contract tests ---
-
 #[test]
 fn xiao_has_14_pins() {
     assert_eq!(XiaoRp2040Meta::PIN_MAP.len(), 14);
@@ -104,8 +102,6 @@ fn xiao_has_ground_pin() {
         .count();
     assert_eq!(ground_count, 1, "XIAO should have 1 GND pin on header");
 }
-
-// --- Internal GPIOs should NOT be on header ---
 
 #[test]
 fn xiao_gp25_not_on_header() {

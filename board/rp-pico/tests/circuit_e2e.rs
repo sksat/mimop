@@ -34,8 +34,6 @@ fn led_button_graph() -> CircuitGraph {
     }
 }
 
-// --- load_circuit / unload_circuit ---
-
 #[test]
 fn load_circuit_succeeds() {
     let mut sys = PicoSystem::new();
@@ -64,7 +62,6 @@ fn load_circuit_syncs_led_to_current_gpio_output() {
     sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one(); // resolve GPIO so pin_levels() reflects output
 
-    // Now load circuit with LED on GPIO15
     let graph = CircuitGraph {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
@@ -93,16 +90,12 @@ fn unload_circuit_resets_gpio_input() {
     let graph = led_button_graph();
     sys.load_circuit(&graph).unwrap();
     sys.press_button(1).unwrap();
-    // Verify circuit input is set
     assert_ne!(sys.soc().pin_levels() & (1 << 10), 0);
     sys.unload_circuit();
-    // After unload, circuit GPIO input should be 0
     // Step to refresh GPIO input
     sys.step_one();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
-
-// --- Button press/release ---
 
 #[test]
 fn press_button_propagates_to_soc() {
@@ -122,8 +115,6 @@ fn release_button_clears_soc_input() {
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
 
-// --- Mid-run press/release ---
-
 #[test]
 fn button_press_mid_run_affects_gpio_input() {
     let mut sys = PicoSystem::new();
@@ -141,7 +132,6 @@ fn button_press_mid_run_affects_gpio_input() {
         "GPIO10 low before press"
     );
 
-    // Press button mid-run
     sys.press_button(0).unwrap();
     assert_ne!(
         sys.soc().pin_levels() & (1 << 10),
@@ -157,7 +147,6 @@ fn button_press_mid_run_affects_gpio_input() {
         "GPIO10 still high after more steps"
     );
 
-    // Release button mid-run
     sys.release_button(0).unwrap();
     assert_eq!(
         sys.soc().pin_levels() & (1 << 10),
@@ -174,19 +163,15 @@ fn button_press_mid_run_affects_gpio_input() {
     );
 }
 
-// --- step_one propagation ---
-
 #[test]
 fn step_one_propagates_output_to_circuit_leds() {
     let mut sys = PicoSystem::new();
-    // LED on GPIO15
     let graph = CircuitGraph {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
     };
     sys.load_circuit(&graph).unwrap();
 
-    // Configure GPIO15 as SIO output and drive high
     // GPIO15_CTRL FUNCSEL = SIO (5)
     sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x020, 1 << 15);
@@ -195,7 +180,6 @@ fn step_one_propagates_output_to_circuit_leds() {
     // Step to resolve GPIO
     sys.step_one();
 
-    // LED should now be on
     let circuit = sys.circuit().unwrap();
     assert_eq!(circuit.led_on(0), Ok(true));
 }
@@ -209,20 +193,16 @@ fn step_one_led_turns_off_when_gpio_goes_low() {
     };
     sys.load_circuit(&graph).unwrap();
 
-    // Drive GPIO15 high
     sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x020, 1 << 15);
     sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(true));
 
-    // Drive GPIO15 low
     sys.soc_mut().write_sio(0x010, 0);
     sys.step_one();
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
 }
-
-// --- Error cases ---
 
 #[test]
 fn press_button_no_circuit_returns_error() {
@@ -263,8 +243,6 @@ fn load_circuit_invalid_graph_returns_error() {
     ));
 }
 
-// --- Replace / preserve on failure ---
-
 #[test]
 fn load_circuit_replaces_on_success() {
     let mut sys = PicoSystem::new();
@@ -292,7 +270,6 @@ fn load_circuit_preserves_on_failure() {
     };
     sys.load_circuit(&graph1).unwrap();
 
-    // Invalid graph should fail
     let bad_graph = CircuitGraph {
         devices: vec![led("LED1")],
         connections: vec![conn(30, 0, "anode")],
@@ -302,8 +279,6 @@ fn load_circuit_preserves_on_failure() {
     // Old circuit should still be there
     assert_eq!(sys.circuit().unwrap().device_count(), 1);
 }
-
-// --- No circuit: existing tests still work ---
 
 #[test]
 fn no_circuit_step_one_works() {
@@ -317,8 +292,6 @@ fn no_circuit_run_until_works() {
     let mut sys = PicoSystem::new();
     sys.run_until(essiun_core::time::Tick(10));
 }
-
-// --- run_until_with observer ---
 
 #[test]
 fn run_until_with_observer_sees_pico_system() {
@@ -338,8 +311,6 @@ fn run_until_with_observer_sees_pico_system() {
     assert!(observed);
 }
 
-// --- Unload preserves other GPIO layers ---
-
 #[test]
 fn unload_circuit_preserves_board_and_external_gpio() {
     let mut sys = PicoSystem::new();
@@ -358,8 +329,6 @@ fn unload_circuit_preserves_board_and_external_gpio() {
     assert_ne!(levels & (1 << 0), 0, "external layer preserved");
     assert_eq!(levels & (1 << 10), 0, "circuit layer cleared");
 }
-
-// --- Circuit device state queries ---
 
 #[test]
 fn circuit_device_state_accessible() {

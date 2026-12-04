@@ -29,16 +29,13 @@ static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
 fn blinky_led_on_via_mmio() {
     let mut sys = PicoSystem::new();
 
-    // Configure GPIO25 FUNCSEL = SIO (5) via direct register write
-    // GPIO25_CTRL = 0x40014000 + 25*8 + 4 = 0x400140CC
+    // GPIO25_CTRL = 0x40014000 + 25*8 + 4 = 0x400140CC; FUNCSEL = SIO (5)
     sys.soc_mut().write_io_bank0(0x400140CC, 5);
 
-    // Enable GPIO25 output via SIO GPIO_OE_SET (0xD0000024)
-    // SIO offset 0x24 = GPIO_OE_SET
+    // SIO GPIO_OE_SET = offset 0x24 (0xD0000024)
     sys.soc_mut().write_sio(0x24, 1 << 25);
 
-    // Drive GPIO25 high via SIO GPIO_OUT_SET (0xD0000014)
-    // SIO offset 0x14 = GPIO_OUT_SET
+    // SIO GPIO_OUT_SET = offset 0x14 (0xD0000014)
     sys.soc_mut().write_sio(0x14, 1 << 25);
 
     // Step to trigger resolve_gpio
@@ -52,7 +49,6 @@ fn blinky_led_on_via_mmio() {
 fn blinky_led_toggle() {
     let mut sys = PicoSystem::new();
 
-    // Setup: FUNCSEL = SIO, OE = on, OUT = high
     sys.soc_mut().write_io_bank0(0x400140CC, 5);
     sys.soc_mut().write_sio(0x24, 1 << 25); // OE set
     sys.soc_mut().write_sio(0x14, 1 << 25); // OUT set
@@ -64,7 +60,6 @@ fn blinky_led_toggle() {
     sys.step_one();
     assert!(!sys.led_on(), "LED should be off after toggle");
 
-    // Toggle back on
     sys.soc_mut().write_sio(0x14, 1 << 25);
     sys.step_one();
     assert!(sys.led_on(), "LED should be on again after second toggle");
@@ -75,8 +70,7 @@ fn blinky_led_toggle() {
 fn vbus_sense_reflects_usb_attached() {
     let mut sys = PicoSystem::new();
 
-    // Configure GPIO24 FUNCSEL = SIO (5) for input reading
-    // GPIO24_CTRL = 0x40014000 + 24*8 + 4 = 0x400140C4
+    // GPIO24_CTRL = 0x40014000 + 24*8 + 4 = 0x400140C4; FUNCSEL = SIO (5)
     sys.soc_mut().write_io_bank0(0x400140C4, 5);
     sys.step_one();
 
@@ -87,11 +81,9 @@ fn vbus_sense_reflects_usb_attached() {
         "GPIO24 should be low when USB detached"
     );
 
-    // Attach USB
     sys.set_usb_attached(true);
     sys.step_one();
 
-    // GPIO24 input should now be high
     let input_after = sys.soc().periph.sio.gpio.input();
     assert!(
         input_after & (1 << 24) != 0,
@@ -107,10 +99,8 @@ fn usb_attach_and_external_gpio_coexist() {
     // Inject external GPIO input on bit 0 (simulating an external button)
     sys.set_gpio_input(1 << 0);
 
-    // Attach USB (sets board GPIO bit 24)
     sys.set_usb_attached(true);
 
-    // Configure both GPIO0 and GPIO24 as SIO inputs
     sys.soc_mut().write_io_bank0(0x40014004, 5); // GPIO0_CTRL = SIO
     sys.soc_mut().write_io_bank0(0x400140C4, 5); // GPIO24_CTRL = SIO
     sys.step_one();
@@ -220,8 +210,6 @@ fn run_until_no_circuit_matches_manual_stepping() {
     assert_eq!(fast.led_on(), manual.led_on(), "LED state must match");
 }
 
-// ---- UI-5: integrated debug snapshot envelope ----
-
 /// Pico (RP2040) uses the trait's default `snapshot_all_json`. Because
 /// there's no DMA/PIO exporter on RP2040 today, both sections must stay
 /// at the default `{}` while `board`/`cpu`/`profile` are populated.
@@ -249,11 +237,8 @@ fn snapshot_all_json_reports_pico_board_with_default_dma_pio() {
         !regs.is_empty(),
         "Pico CPU register schema must not be empty"
     );
-    // Profile schema must include total_steps (UI-4 wiring).
     assert!(v["profile"]["total_steps"].is_number());
 }
-
-// ---- UI-4.5 (c): unified RTT capability advertisement ----
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
@@ -265,7 +250,7 @@ fn rtt_capability_advertises_rp2040_window_and_working_memory() {
         .expect("Pico must advertise an RTT capability");
 
     // The window travels with the accessor: a board cannot hand out one
-    // without the other (UI-4.5 (c)).
+    // without the other.
     assert_eq!(cap.scan_range, RttScanRange::rp2040());
     assert_eq!(cap.scan_range.sram_base, 0x2000_0000);
     assert_eq!(cap.scan_range.sram_size, 264 * 1024);

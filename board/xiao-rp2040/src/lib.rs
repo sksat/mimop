@@ -18,8 +18,6 @@ use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};
 use essiun_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use essiun_rp2040::system::Rp2040System;
 
-// --- XIAO RP2040 constants ---
-
 /// Red LED GPIO (active-low).
 const LED_RED_GPIO: u8 = 17;
 /// Green LED GPIO (active-low).
@@ -31,9 +29,7 @@ const NEOPIXEL_POWER_GPIO: u8 = 11;
 /// NeoPixel data GPIO.
 const NEOPIXEL_DATA_GPIO: u8 = 12;
 
-// --- XiaoRp2040Meta: static board metadata ---
-
-/// Static metadata for the Seeeduino XIAO RP2040 board.
+/// Board identity, flash size, and 14-pin header map for the Seeeduino XIAO RP2040.
 pub struct XiaoRp2040Meta;
 
 impl BoardMeta for XiaoRp2040Meta {
@@ -102,8 +98,6 @@ impl BoardMeta for XiaoRp2040Meta {
     ];
 }
 
-// --- XiaoRp2040System error types ---
-
 /// Error from circuit-related operations on XiaoRp2040System.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum XiaoRp2040CircuitError {
@@ -126,8 +120,6 @@ impl From<RuntimeError> for XiaoRp2040CircuitError {
         XiaoRp2040CircuitError::Runtime(e)
     }
 }
-
-// --- XiaoRp2040System: board-level runtime wrapper ---
 
 /// Seeeduino XIAO RP2040 board system.
 ///
@@ -152,8 +144,6 @@ impl XiaoRp2040System {
             circuit: None,
         }
     }
-
-    // --- XIAO-specific queries ---
 
     /// Query red LED state. Active-low: LED is on when GPIO17 is output-enabled and driven LOW.
     pub fn led_red_on(&self) -> bool {
@@ -186,20 +176,15 @@ impl XiaoRp2040System {
     }
 
     /// Query BOOTSEL button state.
-    /// Phase M: stored boolean only, no SoC-visible effect.
+    /// Stored only: the QSPI_SS effect and USB boot mode are not modelled.
     pub fn bootsel_pressed(&self) -> bool {
         self.bootsel_pressed
     }
 
-    // --- XIAO-specific setters ---
-
-    /// Set BOOTSEL button state.
-    /// Phase M: stored boolean only, no SoC-visible effect.
+    /// Set BOOTSEL button state (stored only, see [`Self::bootsel_pressed`]).
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.bootsel_pressed = pressed;
     }
-
-    // --- Circuit management ---
 
     /// Load an external circuit from a graph definition.
     ///
@@ -252,8 +237,6 @@ impl XiaoRp2040System {
         self.circuit.as_ref()
     }
 
-    // --- SoC access ---
-
     /// Read-only access to the underlying SoC system.
     pub fn soc(&self) -> &Rp2040System {
         &self.system
@@ -264,8 +247,6 @@ impl XiaoRp2040System {
     pub fn soc_mut(&mut self) -> &mut Rp2040System {
         &mut self.system
     }
-
-    // --- Delegated SoC methods ---
 
     pub fn load_elf(
         &mut self,
@@ -397,7 +378,7 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
     }
 
     fn board_name(&self) -> &'static str {
-        // UI-5: canonical selector string matching WebSystem::create.
+        // Must match the selector string in WebSystem::create.
         "xiao-rp2040"
     }
 
@@ -410,9 +391,8 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
     }
 
     fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
-        // UI-4.5 (c): scan window + accessor advertised together. XIAO
-        // RP2040 inherits the RP2040 SRAM geometry (264 KB at 0x2000_0000);
-        // `Rp2040System` implements RttMemory via the DebugTarget blanket impl.
+        // Scan window and accessor are advertised together. `Rp2040System`
+        // implements RttMemory via the DebugTarget blanket impl.
         Some(essiun_core::rtt_poller::RttCapability {
             scan_range: essiun_core::rtt_poller::RttScanRange::rp2040(),
             memory: &mut self.system,

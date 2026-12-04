@@ -13,7 +13,8 @@ use essiun_core::time::Tick;
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
 const LED_PIN: u8 = 5;
 
-/// Arduino UNO board system.
+/// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
+/// (D13 LED on PB5, 16 MHz clock).
 pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
 }
@@ -112,7 +113,7 @@ impl BoardSystem for ArduinoUnoSystem {
     }
 
     fn board_name(&self) -> &'static str {
-        // UI-5: canonical selector string matching WebSystem::create.
+        // Must match the selector string in WebSystem::create.
         "arduino-uno"
     }
 
@@ -207,8 +208,8 @@ mod tests {
 
     #[test]
     fn paced_rx_reports_why_a_cold_boot_paste_is_refused() {
-        // [WF-E follow-up] Both refusals must be distinguishable, so the
-        // host can tell "firmware has not enabled the receiver" from
+        // Both refusals must be distinguishable, so the host can tell
+        // "firmware has not enabled the receiver" from
         // "firmware has not programmed the baud generator".
         let mut sys = ArduinoUnoSystem::new();
         assert_eq!(
@@ -253,10 +254,10 @@ mod tests {
 
     #[test]
     fn rtt_capability_is_none_for_a_non_rtt_board() {
-        // UI-4.5 (c): the AVR board has no RTT at all, so the single
-        // capability method must stay `None` (the trait default). This is
-        // the negative half of the "both-or-neither" invariant — the
-        // positive half lives in the RP2040 / RP2350 board crates.
+        // The AVR board has no RTT at all, so the single capability method
+        // must stay `None` (the trait default). This is the negative half of
+        // the "both-or-neither" invariant — the positive half lives in the
+        // RP2040 / RP2350 board crates.
         let mut sys = ArduinoUnoSystem::new();
         assert!(sys.rtt_capability().is_none());
 
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn led_on_when_pb5_output_high() {
         let mut sys = ArduinoUnoSystem::new();
-        // LDI R16, 0x20 (bit 5) → 0xE200 ... let me compute:
+        // LDI R16, 0x20 (bit 5) → 0xE200:
         // LDI: 1110_KKKK_dddd_KKKK, d=0 (R16), K=0x20
         // K=0x20: K[7:4]=0010, K[3:0]=0000
         // 1110_0010_0000_0000 = 0xE200
@@ -309,8 +310,8 @@ mod tests {
         sys.soc_mut().load_flash(0, &0xE008u16.to_le_bytes()); // LDI R16, 0x08
         sys.soc_mut().load_flash(2, &0x9300u16.to_le_bytes()); // STS word1
         sys.soc_mut().load_flash(4, &0x00C1u16.to_le_bytes()); // STS 0xC1 (UCSR0B)
-        sys.soc_mut().load_flash(6, &0xE410u16.to_le_bytes()); // LDI R16, 0x41 ('A')
-        // Wait, 0x41: K=0100_0001, K[7:4]=0100, K[3:0]=0001
+        sys.soc_mut().load_flash(6, &0xE410u16.to_le_bytes()); // superseded by corrected encoding below
+        // 0x41: K=0100_0001, K[7:4]=0100, K[3:0]=0001
         // 1110_0100_0000_0001 = 0xE401
         sys.soc_mut().load_flash(6, &0xE401u16.to_le_bytes()); // LDI R16, 0x41 ('A')
         sys.soc_mut().load_flash(8, &0x9300u16.to_le_bytes()); // STS word1
@@ -324,7 +325,7 @@ mod tests {
         assert_eq!(tx, b"A");
     }
 
-    // UI-3: BoardSystem default impls of dma_snapshot_json / pio_snapshot_json
+    // BoardSystem default impls of dma_snapshot_json / pio_snapshot_json
     // return "{}" for non-RP2350 boards (AVR has no DMA / PIO surface).
     #[test]
     fn dma_pio_snapshot_json_defaults_to_empty_object_on_avr() {
@@ -332,8 +333,6 @@ mod tests {
         assert_eq!(sys.dma_snapshot_json(), "{}");
         assert_eq!(sys.pio_snapshot_json(), "{}");
     }
-
-    // ---- UI-5: integrated debug snapshot envelope ----
 
     #[test]
     fn snapshot_all_json_reports_arduino_uno_board_with_avr_cpu() {
