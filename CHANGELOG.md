@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Arm semihosting Cargo runner, `run`/`check --semihosting`, and on-target test examples.
 - TypeScript scenarios through CLI `--scenario`, backed by the unpublished
   `essiun-scenario` crate.
 - `essiun-cortex-m`: shared Cortex-M CPU cores. It holds the ARMv6-M

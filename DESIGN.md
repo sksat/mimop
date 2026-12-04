@@ -405,6 +405,38 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 - BMP remote の SCS レジスタ: MEM-AP 経由の AIRCR (SYSRESETREQ)、VTOR 書き込みを BMP server でインターセプトする必要がある。`is_debug_reg` の範囲を `0xE000_ED00..=0xE000_EDFC` に拡張し、DRW read/write パスも統一。
 - defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。
 
+### 9.8 ARM semihosting と cargo runner
+
+**経路。** `essiun test-runner` は Cargo runner 契約で ELF と後続引数を受け取る。`run --semihosting` と `check --semihosting` も `run_semihosting_until` を経由し、各ボードの `SemihostTarget` で処理する。
+
+**検出方式と理由。** RP2040 は BKPT を NOP として実行する。RP2350 の Breakpoint halt は tick の途中で止まるため resume できない。そのため semihost 専用 driver が各 `step_one` の前に「次に実行する命令が BKPT #0xAB か」を確認する。通常経路と fast path は変更せず、通常実行の icount は不変。
+
+**意味論。** ホスト処理の仮想時間は 0。割り込みより先に BKPT が retire したのと等価に、戻り値を r0 に置いて PC を進める。対応操作は `SYS_OPEN/CLOSE/WRITEC/WRITE0/WRITE/READ/READC/ISERROR/ISTTY/SEEK/FLEN/CLOCK/TIME/ERRNO/GET_CMDLINE/HEAPINFO/EXIT/EXIT_EXTENDED/ELAPSED/TICKFREQ`。`:tt` と `:semihosting-features` を提供する。
+
+**制限。**
+
+- core0 が同 tick 中に core1 の次命令へ BKPT を書くと事前検出から漏れる。RP2040 では NOP になり、RP2350 では従来どおり Breakpoint halt になる。
+- ROM/XIP/SRAM 以外の PC は検出対象外。ホストファイルアクセスは不可、stdin は EOF。
+- `SYS_TIME` は固定 epoch 0 に仮想秒を加える。`embedded-test` の probe-rs list/run protocol は未対応。AVR と RISC-V には非対応。
+
+| 終了コード | 意味 |
+| --- | --- |
+| 0–255 | firmware exit の status |
+| 101 | halt / lockup |
+| 124 | 仮想時間 timeout |
+| 2 | CLI・読み込みエラー |
+
+RTT は各 semihosting call と約 1 ms の仮想時間ごとに poll する。この間隔は標準の 1 KiB ring buffer が通常のログ速度で溢れないようにするための目安であり、極端な出力速度では損失しうる。
+
+**性能。** semihost 専用 driver は `step_one` 単位で進み、各 step 前に PC の halfword を読むため、batch/fused fast path を使う通常の `run_until` より遅い。release build、icount の `arith_loop.elf` を 5,000 万 tick 実行した壁時計 (16 thread Ryzen、3 回):
+
+| board | `run` | `run --semihosting` |
+| --- | --- | --- |
+| pico | 0.46 秒 (約 1.08 億 tick/秒) | 2.50–2.79 秒 (約 1,900 万 tick/秒) |
+| pico2 | 0.44 秒 (約 1.13 億 tick/秒) | 2.76–2.80 秒 (約 1,800 万 tick/秒) |
+
+on-target test は短時間で exit するため実用上問題ないが、exit しない firmware は既定 timeout (仮想 10 秒) まで約 1 分かかる。通常経路は変更していないため icount gate の全 45 workload の Ir/tick は変更前と一致する。高速化するなら、BKPT #0xAB を含みうる命令列に入るまでは fast path で進める等の構造的な方法を取る。
+
 ## 10. マルチアーキテクチャ対応
 
 ### 10.1 方針

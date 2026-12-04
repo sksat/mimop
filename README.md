@@ -278,6 +278,38 @@ starts the scenario or firmware automatically.
 See [DESIGN.md §11.7](DESIGN.md#117-シナリオ-typescript) and
 [the scenarios](examples/scenarios/).
 
+## Running on-target tests with `cargo test` (semihosting)
+
+Install the `essiun` binary in `PATH`, then put this in the firmware project's `.cargo/config.toml`:
+
+```toml
+[build]
+target = "thumbv6m-none-eabi"
+[target.thumbv6m-none-eabi]
+runner = "essiun test-runner --board pico"
+rustflags = ["-C", "link-arg=-Tlink.x"]
+```
+
+Run `cargo test`. CLI users can also use `essiun run --semihosting` and `essiun check --semihosting`. Use `--board pico2`, `xiao-rp2040`, or `xiao-rp2350` for those Arm boards. `cortex-m-semihosting` output and exit, the `semihosting` crate's exit, and `defmt-test` over `defmt-rtt` work. Add `-C link-arg=-Tdefmt.x` and `DEFMT_LOG=info` for defmt. The command line returned by `SYS_GET_CMDLINE` is the ELF file name followed by runner arguments separated by spaces; arguments with whitespace or quotes are double quoted, with backslashes and quotes escaped.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Firmware success |
+| 1–255 | Firmware exit status |
+| 101 | Halt or lockup without semihosting exit |
+| 124 | Virtual time limit |
+| 2 | CLI, usage, or load error |
+
+Working projects: [`examples/semihosting-hello`](examples/semihosting-hello/)
+and [`examples/defmt-test-hello`](examples/defmt-test-hello/). Make the panic
+handler report failure through semihosting (as those examples do, e.g.
+`cortex_m_semihosting::debug::exit(EXIT_FAILURE)`): `panic-probe` relies on
+probe-rs catching the resulting HardFault, which essiun does not do, so a
+panicking test would only stop at the virtual time limit (default 10 s of
+virtual time, `--timeout <TICKS>`).
+
+Host file access is unavailable and stdin returns EOF. UART0 bytes are printed at the end, so their order relative to semihosting and RTT output is lost. `embedded-test`'s probe-rs list/run protocol is not supported yet. Semihosting supports RP2040/RP2350 Arm cores, not AVR or RISC-V.
+
 ## Web version
 
 The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)
