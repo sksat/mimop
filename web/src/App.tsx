@@ -113,10 +113,8 @@ function Workbench({ board }: { board: Board }) {
     <>
       <StatusBar
         board={getBoardInfo(board).displayName}
-        halted={emu.halted}
+        state={emu.uiState}
         haltReason={emu.haltReason}
-        running={emu.running}
-        error={emu.error}
       />
 
       <DebugDrawer
@@ -136,17 +134,28 @@ function Workbench({ board }: { board: Board }) {
             gpio={emu.gpio}
           />
 
-          <div className="panel">
-            <div className="panel-label">Load Firmware</div>
-            <ElfLoader onLoad={emu.loadElf} disabled={emu.running} />
-          </div>
         </div>
 
         <div className="workbench-controls">
+          <div className="panel">
+            <h2 className="elf-panel-title">Firmware</h2>
+            <ElfLoader
+              boardName={getBoardInfo(board).displayName}
+              state={emu.uiState}
+              fileName={emu.fileName}
+              loadError={emu.loadError}
+              loadErrorKind={emu.loadErrorKind}
+              disabled={emu.running}
+              onLoad={emu.loadElf}
+              onReadError={emu.failFileRead}
+              onRetry={emu.retryLoad}
+            />
+          </div>
           <Controls
             running={emu.running}
             loaded={emu.loaded}
             halted={emu.halted}
+            haltReason={emu.haltReason}
             tick={emu.tick}
             sysClkHz={emu.sysClkHz}
             speed={emu.speed}
@@ -190,6 +199,7 @@ function Workbench({ board }: { board: Board }) {
                 label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
               />
             )}
+            {emu.error && <div className="elf-error" role="alert">{emu.error}</div>}
             {emu.warning && (
               <div className="warning-banner" role="status">
                 <span className="warning-banner-text">{emu.warning}</span>

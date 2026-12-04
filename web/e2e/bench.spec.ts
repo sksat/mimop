@@ -11,7 +11,7 @@ test.describe("Browser benchmark", () => {
 
     // Load firmware
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 

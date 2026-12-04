@@ -1,81 +1,107 @@
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ElfLoader } from "./ElfLoader";
 
+const base = {
+  boardName: "Raspberry Pi Pico",
+  state: "no-firmware" as const,
+  fileName: null,
+  loadError: null,
+  loadErrorKind: null,
+  disabled: false,
+  onLoad: vi.fn(),
+  onReadError: vi.fn(),
+  onRetry: vi.fn(),
+};
+
 describe("ElfLoader", () => {
-  it("renders drop zone text", () => {
-    render(<ElfLoader onLoad={vi.fn()} disabled={false} />);
-    expect(
-      screen.getByText("Drop ELF file here or click to select"),
-    ).toBeInTheDocument();
+  it("opens a labelled file input from its button", () => {
+    render(<ElfLoader {...base} />);
+    const input = screen.getByLabelText("Firmware file") as HTMLInputElement;
+    const click = vi.spyOn(input, "click");
+    const button = screen.getByRole("button", { name: "Choose ELF file" });
+    fireEvent.click(button);
+    expect(click).toHaveBeenCalledOnce();
+    expect(screen.getByText("Load firmware to start")).toBeInTheDocument();
   });
 
-  it("calls onLoad with Uint8Array when file is selected", async () => {
+  it("reads a selected file with its name", async () => {
     const onLoad = vi.fn();
-    render(<ElfLoader onLoad={onLoad} disabled={false} />);
-
-    const content = new Uint8Array([0x7f, 0x45, 0x4c, 0x46]);
-    const file = new File([content], "test.elf", {
-      type: "application/octet-stream",
-    });
-
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [file] } });
-
-    // Wait for arrayBuffer promise to resolve
-    await vi.waitFor(() => {
-      expect(onLoad).toHaveBeenCalledOnce();
-    });
-
-    const arg = onLoad.mock.calls[0][0];
-    expect(arg).toBeInstanceOf(Uint8Array);
-    expect(Array.from(arg)).toEqual([0x7f, 0x45, 0x4c, 0x46]);
+    render(<ElfLoader {...base} onLoad={onLoad} />);
+    fireEvent.change(screen.getByLabelText("Firmware file"), { target: { files: [new File([new Uint8Array([1, 2])], "test.elf")] } });
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([1, 2]), "test.elf"));
   });
 
-  it("shows disabled state with reduced opacity", () => {
-    const { container } = render(
-      <ElfLoader onLoad={vi.fn()} disabled={true} />,
-    );
-    const dropZone = container.firstChild as HTMLElement;
-    expect(dropZone.style.opacity).toBe("0.5");
-    expect(dropZone.style.cursor).toBe("not-allowed");
+  it("accepts a page-wide file drop", async () => {
+    const onLoad = vi.fn();
+    render(<ElfLoader {...base} onLoad={onLoad} />);
+    const file = new File([new Uint8Array([3])], "drop.elf");
+    fireEvent.dragEnter(document.body, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText("Drop ELF file to load")).toBeInTheDocument();
+    fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [file] } });
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([3]), "drop.elf"));
   });
 
-  it("shows enabled state with full opacity", () => {
-    const { container } = render(
-      <ElfLoader onLoad={vi.fn()} disabled={false} />,
-    );
-    const dropZone = container.firstChild as HTMLElement;
-    expect(dropZone.style.opacity).toBe("1");
-    expect(dropZone.style.cursor).toBe("pointer");
+  it("rejects a drop while disabled and explains why", () => {
+    const onLoad = vi.fn();
+    render(<ElfLoader {...base} disabled onLoad={onLoad} />);
+    expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeDisabled();
+    expect(screen.getByText("Pause the emulator to load other firmware")).toBeVisible();
+    fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Pause the emulator to load other firmware");
   });
 
-  it("shows dragging state visual feedback", () => {
-    const { container } = render(
-      <ElfLoader onLoad={vi.fn()} disabled={false} />,
-    );
-    const dropZone = container.firstChild as HTMLElement;
-
-    // Before drag: default border color (jsdom converts to rgb)
-    expect(dropZone.style.borderColor).toBe("rgb(85, 85, 85)");
-
-    // During dragOver
-    fireEvent.dragOver(dropZone, { preventDefault: vi.fn() });
-    expect(dropZone.style.borderColor).toBe("rgb(74, 158, 255)");
-
-    // After dragLeave
-    fireEvent.dragLeave(dropZone);
-    expect(dropZone.style.borderColor).toBe("rgb(85, 85, 85)");
+  it("rejects a drop while a load is in flight", () => {
+    const onLoad = vi.fn();
+    render(<ElfLoader {...base} state="loading" fileName="busy.elf" onLoad={onLoad} />);
+    expect(screen.getByText("Loading busy.elf…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Load another…" })).toBeDisabled();
+    fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("Wait for firmware to finish loading");
   });
 
-  it("does not trigger file input click when disabled", () => {
-    const { container } = render(
-      <ElfLoader onLoad={vi.fn()} disabled={true} />,
+  it("identifies a failed file read and retries the same file", async () => {
+    const onLoad = vi.fn();
+    const onReadError = vi.fn();
+    const file = new File(["valid"], "retry.elf");
+    const read = vi.spyOn(file, "arrayBuffer").mockRejectedValueOnce(new Error("disk error"));
+    render(
+      <ElfLoader
+        {...base}
+        state="load-failed"
+        fileName="retry.elf"
+        loadError="Disk unavailable."
+        loadErrorKind="read"
+        onLoad={onLoad}
+        onReadError={onReadError}
+      />,
     );
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    const clickSpy = vi.spyOn(input, "click");
+    fireEvent.change(screen.getByLabelText("Firmware file"), { target: { files: [file] } });
+    await vi.waitFor(() => expect(onReadError).toHaveBeenCalledWith("retry.elf", expect.stringContaining("disk error")));
+    read.mockResolvedValueOnce(new Uint8Array([4]).buffer);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([4]), "retry.elf"));
+  });
 
-    fireEvent.click(container.firstChild as HTMLElement);
-    expect(clickSpy).not.toHaveBeenCalled();
+  it("shows loaded name and retries a failed load", () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<ElfLoader {...base} state="ready" fileName="blink.elf" onRetry={onRetry} />);
+    expect(screen.getByText("blink.elf")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Load another…" })).toBeEnabled();
+    rerender(
+      <ElfLoader
+        {...base}
+        state="load-failed"
+        fileName="bad.elf"
+        loadError="Could not load bad.elf: invalid ELF."
+        loadErrorKind="load"
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("bad.elf");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 });

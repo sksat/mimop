@@ -8,10 +8,18 @@ import type {
   WorkerEvent,
 } from "../worker/protocol";
 import EmulatorWorker from "../worker/emulator.worker?worker";
+import { deriveEmulatorUiState } from "./emulatorUiState";
 
 export function useEmulatorWorker(board: Board) {
   const [wasmReady, setWasmReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorKind, setLoadErrorKind] = useState<"read" | "load" | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [hasStarted, setHasStarted] = useState(false);
+  const lastLoadRef = useRef<{ data: Uint8Array; name: string } | null>(null);
+  const loadingRef = useRef(false);
   const [running, setRunning] = useState(false);
   const [halted, setHalted] = useState(false);
   const [haltReason, setHaltReason] = useState<string | undefined>(undefined);
@@ -194,6 +202,10 @@ export function useEmulatorWorker(board: Board) {
           setWasmReady(true);
           break;
         case "load_done":
+          loadingRef.current = false;
+          setLoading(false);
+          setLoadError(null);
+          setLoadErrorKind(null);
           setLoaded(true);
           setRunning(false);
           setWarning(null);
@@ -203,7 +215,18 @@ export function useEmulatorWorker(board: Board) {
           setWarning(event.message);
           break;
         case "error":
-          setError(event.message);
+          if (loadingRef.current) {
+            loadingRef.current = false;
+            setLoading(false);
+            setLoaded(false);
+            setLoadErrorKind("load");
+            const message = event.message.replace(/\.+$/, "");
+            setLoadError(
+              `Could not load ${lastLoadRef.current?.name ?? "firmware"}: ${message}.`,
+            );
+          } else {
+            setError(event.message);
+          }
           break;
         case "state":
           setTick(event.tick);
@@ -212,6 +235,7 @@ export function useEmulatorWorker(board: Board) {
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setRunning(event.running);
+          if (event.running) setHasStarted(true);
           if (event.speed !== undefined) {
             setSpeed(event.speed);
           }
@@ -235,6 +259,7 @@ export function useEmulatorWorker(board: Board) {
           break;
         case "step_done":
           setTick(event.tick);
+          setHasStarted(true);
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
           setHalted(event.halted);
@@ -254,7 +279,18 @@ export function useEmulatorWorker(board: Board) {
     };
   }, [board, setWarning, appendUartOutput]);
 
-  const loadElf = useCallback((data: Uint8Array) => {
+  const loadElf = useCallback((data: Uint8Array, name = "firmware") => {
+    loadingRef.current = true;
+    lastLoadRef.current = { data, name };
+    setFileName(name);
+    setLoading(true);
+    setLoadError(null);
+    setLoadErrorKind(null);
+    setLoaded(false);
+    setRunning(false);
+    setHalted(false);
+    setHaltReason(undefined);
+    setHasStarted(false);
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
@@ -275,6 +311,20 @@ export function useEmulatorWorker(board: Board) {
     setGpio(undefined);
     send({ type: "load_elf", data });
   }, [setWarning, resetAllUartOutput]);
+
+  const retryLoad = useCallback(() => {
+    const last = lastLoadRef.current;
+    if (last) loadElf(last.data, last.name);
+  }, [loadElf]);
+
+  const failFileRead = useCallback((name: string, message: string) => {
+    lastLoadRef.current = null;
+    setFileName(name);
+    setLoaded(false);
+    setLoading(false);
+    setLoadErrorKind("read");
+    setLoadError(`Could not read ${name}: ${message.replace(/\.+$/, "")}.`);
+  }, []);
 
   const run = useCallback(() => {
     send({ type: "run" });
@@ -325,7 +375,22 @@ export function useEmulatorWorker(board: Board) {
     [],
   );
 
+  const uiState = deriveEmulatorUiState({
+    loaded,
+    loading,
+    loadError,
+    running,
+    halted,
+    hasStarted,
+  });
+
   return {
+    uiState,
+    fileName,
+    loadError,
+    loadErrorKind,
+    retryLoad,
+    failFileRead,
     wasmReady,
     loaded,
     running,

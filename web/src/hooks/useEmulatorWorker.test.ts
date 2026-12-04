@@ -89,6 +89,38 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loaded).toBe(true);
   });
 
+  it("loads only after acknowledgement and keeps a load error until retry", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    const bytes = new Uint8Array([0xff]);
+    act(() => result.current.loadElf(bytes, "bad.elf"));
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.uiState).toBe("loading");
+    simulateEvent({ type: "error", message: "invalid ELF." });
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.uiState).toBe("load-failed");
+    expect(result.current.loadError).toContain("bad.elf");
+    expect(result.current.loadError).toBe("Could not load bad.elf: invalid ELF.");
+    expect(result.current.loadErrorKind).toBe("load");
+    act(() => vi.advanceTimersByTime(6_000));
+    expect(result.current.loadError).toContain("bad.elf");
+    act(() => result.current.retryLoad());
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: bytes });
+    simulateEvent({ type: "load_done" });
+    expect(result.current.uiState).toBe("ready");
+    expect(result.current.loadErrorKind).toBeNull();
+    act(() => result.current.loadElf(bytes, "again.elf"));
+    expect(result.current.loaded).toBe(false);
+    simulateEvent({ type: "error", message: "invalid ELF" });
+    expect(result.current.uiState).toBe("load-failed");
+  });
+
+  it("marks file read failures explicitly", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.failFileRead("unreadable.elf", "disk error"));
+    expect(result.current.loadErrorKind).toBe("read");
+    expect(result.current.loadError).toBe("Could not read unreadable.elf: disk error.");
+  });
+
   it("sends run command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

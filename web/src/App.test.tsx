@@ -159,7 +159,9 @@ describe("App board routing", () => {
       localStorage.setItem(STORAGE_KEY, b.id);
       const { container, unmount } = render(<App />);
       expect(container.querySelector(".workbench-sidebar")?.children.length)
-        .toBeGreaterThan(1);
+        .toBeGreaterThan(0);
+      expect(container.querySelector(".workbench-controls")?.textContent)
+        .toContain("Firmware");
       unmount();
     }
   });

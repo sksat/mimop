@@ -35,6 +35,8 @@ describe("Controls", () => {
   it("Run button disabled when not loaded", () => {
     render(<Controls {...defaultProps} loaded={false} />);
     expect(screen.getByText("Run")).toBeDisabled();
+    expect(screen.getByText("Run")).toHaveAttribute("aria-describedby", "run-step-hint");
+    expect(screen.getByText("Load firmware to enable Run and Step")).toBeVisible();
   });
 
   it("Run button disabled when halted", () => {

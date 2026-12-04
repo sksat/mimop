@@ -1,71 +1,176 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
-  onLoad: (data: Uint8Array) => void;
+  boardName: string;
+  state: EmulatorUiState;
+  fileName: string | null;
+  loadError: string | null;
+  loadErrorKind: "read" | "load" | null;
   disabled: boolean;
+  onLoad: (data: Uint8Array, name: string) => void;
+  onReadError: (name: string, message: string) => void;
+  onRetry: () => void;
 }
 
-export function ElfLoader({ onLoad, disabled }: ElfLoaderProps) {
+export function ElfLoader({
+  boardName,
+  state,
+  fileName,
+  loadError,
+  loadErrorKind,
+  disabled,
+  onLoad,
+  onReadError,
+  onRetry,
+}: ElfLoaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const lastFileRef = useRef<File | null>(null);
+  const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [readingName, setReadingName] = useState<string | null>(null);
+  const [dropMessage, setDropMessage] = useState<string | null>(null);
+  const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blocked = disabled || state === "loading" || readingName !== null;
+  const blockedReason = state === "loading" || readingName !== null
+    ? "Wait for firmware to finish loading"
+    : "Pause the emulator to load other firmware";
 
-  const handleFile = useCallback(
-    (file: File) => {
-      file.arrayBuffer().then((buf) => {
-        onLoad(new Uint8Array(buf));
-      });
-    },
-    [onLoad],
-  );
+  const notifyBlocked = useCallback(() => {
+    setDropMessage(blockedReason);
+    if (dropTimer.current) clearTimeout(dropTimer.current);
+    dropTimer.current = setTimeout(() => setDropMessage(null), 5000);
+  }, [blockedReason]);
 
-  const handleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) handleFile(file);
-    },
-    [handleFile],
-  );
+  const readFile = useCallback(async (file: File) => {
+    if (blocked) {
+      notifyBlocked();
+      return;
+    }
+    lastFileRef.current = file;
+    setReadingName(file.name);
+    try {
+      onLoad(new Uint8Array(await file.arrayBuffer()), file.name);
+    } catch (error) {
+      onReadError(file.name, String(error));
+    } finally {
+      setReadingName(null);
+    }
+  }, [blocked, notifyBlocked, onLoad, onReadError]);
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const enter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    };
+    const over = (event: DragEvent) => {
+      if (hasFiles(event)) event.preventDefault();
+    };
+    const leave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepth.current = 0;
       setDragging(false);
-      const file = e.dataTransfer.files[0];
-      if (file) handleFile(file);
-    },
-    [handleFile],
-  );
+      const file = event.dataTransfer?.files[0];
+      if (blocked) notifyBlocked();
+      else if (file) void readFile(file);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [blocked, notifyBlocked, readFile]);
+
+  useEffect(() => () => {
+    if (dropTimer.current) clearTimeout(dropTimer.current);
+  }, []);
+
+  const retry = () => {
+    if (loadErrorKind === "read" && lastFileRef.current) {
+      void readFile(lastFileRef.current);
+    } else {
+      onRetry();
+    }
+  };
 
   return (
-    <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={handleDrop}
-      style={{
-        border: `2px dashed ${dragging ? "#4a9eff" : "#555"}`,
-        borderRadius: 8,
-        padding: "16px 24px",
-        textAlign: "center",
-        cursor: disabled ? "not-allowed" : "pointer",
-        opacity: disabled ? 0.5 : 1,
-        transition: "border-color 0.2s",
-      }}
-      onClick={() => !disabled && inputRef.current?.click()}
-    >
+    <div className="elf-loader">
+      {(state === "no-firmware" || state === "load-failed") && (
+        <div className="elf-empty">
+          <h2>Load firmware to start</h2>
+          <p>
+            Choose an ELF file built for {boardName}, or drop it anywhere on
+            this page.
+          </p>
+        </div>
+      )}
+      {(state === "loading" || readingName) && (
+        <p className="elf-loading">
+          <span className="elf-spinner" aria-hidden="true" />
+          Loading {readingName ?? fileName}…
+        </p>
+      )}
+      {state !== "no-firmware" &&
+        state !== "loading" &&
+        state !== "load-failed" &&
+        fileName && <p className="elf-file-name">{fileName}</p>}
+      {state === "load-failed" && loadError && (
+        <div className="elf-error" role="alert">
+          {loadError} Choose another file or try again.
+        </div>
+      )}
+      <div className="elf-actions">
+        <button
+          type="button"
+          className="btn elf-choose"
+          disabled={blocked}
+          onClick={() => inputRef.current?.click()}
+        >
+          {fileName ? "Load another…" : "Choose ELF file"}
+        </button>
+        {state === "load-failed" && (
+          <button type="button" className="btn" onClick={retry} disabled={blocked}>
+            Try again
+          </button>
+        )}
+      </div>
+      {blocked && <p className="elf-hint">{blockedReason}</p>}
+      {dropMessage && (
+        <p className="elf-drop-message" role="status">{dropMessage}</p>
+      )}
       <input
         ref={inputRef}
+        className="elf-file-input"
         type="file"
         accept=".elf,.bin"
-        onChange={handleChange}
-        style={{ display: "none" }}
-        disabled={disabled}
+        aria-label="Firmware file"
+        disabled={blocked}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void readFile(file);
+          event.target.value = "";
+        }}
       />
-      <p style={{ margin: 0 }}>
-        Drop ELF file here or click to select
-      </p>
+      {dragging && (
+        <div className="elf-drop-overlay" aria-hidden="true">
+          Drop ELF file to load
+        </div>
+      )}
     </div>
   );
 }

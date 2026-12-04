@@ -4,6 +4,7 @@ interface ControlsProps {
   running: boolean;
   loaded: boolean;
   halted: boolean;
+  haltReason?: string;
   tick: number;
   sysClkHz: number;
   speed: number | undefined;
@@ -49,6 +50,7 @@ export function Controls({
   running,
   loaded,
   halted,
+  haltReason,
   tick,
   sysClkHz,
   speed,
@@ -67,13 +69,25 @@ export function Controls({
       <div className="panel-label">Emulator</div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         {running ? (
-          <button className="btn btn-pause" onClick={onPause}>Pause</button>
+          <button className="btn btn-pause" onClick={onPause}>
+            Pause
+          </button>
         ) : (
-          <button className="btn btn-run" onClick={onRun} disabled={!loaded || halted}>
+          <button
+            className="btn btn-run"
+            onClick={onRun}
+            disabled={!loaded || halted}
+            aria-describedby={!loaded || halted ? "run-step-hint" : undefined}
+          >
             Run
           </button>
         )}
-        <button className="btn" onClick={onStep} disabled={!loaded || running || halted}>
+        <button
+          className="btn"
+          onClick={onStep}
+          disabled={!loaded || running || halted}
+          aria-describedby={!loaded || halted ? "run-step-hint" : undefined}
+        >
           Step
         </button>
         <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -103,8 +117,16 @@ export function Controls({
           {debugDrawerOpen ? "Hide" : "Show"} Debug Snapshot
         </button>
       </div>
+      {(!loaded || halted) && (
+        <p id="run-step-hint" className="control-hint">
+          {halted
+            ? `Halted${haltReason ? `: ${haltReason}` : ""}. Load another firmware to continue.`
+            : "Load firmware to enable Run and Step"}
+        </p>
+      )}
       <div className="tick-display">
-        <span className="tick-value">{tick.toLocaleString()}</span> ticks ({formatTime(tick, sysClkHz)})
+        <span className="tick-value">{tick.toLocaleString()}</span> ticks (
+        {formatTime(tick, sysClkHz)})
         {speed !== undefined && (
           <span className="tick-speed" style={{ marginLeft: 8 }}>
             {formatSpeed(speed)} realtime

@@ -20,7 +20,7 @@ test.describe("Emulator Web UI", () => {
   test("shows initial UI with WASM loaded", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
     await expect(page.getByText("Board: Raspberry Pi Pico")).toBeVisible();
-    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.locator(".status-bar").getByRole("status")).toHaveText("No firmware");
     await expect(page.getByText("0 ticks")).toBeVisible();
 
     // Buttons disabled before ELF load
@@ -30,7 +30,7 @@ test.describe("Emulator Web UI", () => {
 
   test("loads ELF and enables controls", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -42,7 +42,7 @@ test.describe("Emulator Web UI", () => {
 
   test("step advances tick", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -54,7 +54,7 @@ test.describe("Emulator Web UI", () => {
 
   test("run executes blink and turns LED on", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -70,7 +70,7 @@ test.describe("Emulator Web UI", () => {
 
   test("pause stops execution", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -90,7 +90,7 @@ test.describe("Emulator Web UI", () => {
 
   test("UART output displays for dma_uart_tx firmware", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
@@ -105,7 +105,7 @@ test.describe("Emulator Web UI", () => {
   test("loading new ELF resets state", async ({ page }) => {
     // Load and run blink
     let fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await page.getByRole("button", { name: "Run" }).click();
@@ -116,7 +116,7 @@ test.describe("Emulator Web UI", () => {
 
     // Load different firmware — should reset
     fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
@@ -126,7 +126,7 @@ test.describe("Emulator Web UI", () => {
 
   test("blink_toggle LED toggles between ON and OFF", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(
       path.join(FIRMWARE_DIR, "blink_toggle.elf"),
@@ -149,7 +149,7 @@ test.describe("Emulator Web UI", () => {
 
   test("shows emulation speed while running", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByText("Drop ELF file here").click();
+    await page.getByRole("button", { name: /Choose ELF file|Load another…/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 

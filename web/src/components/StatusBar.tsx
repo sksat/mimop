@@ -1,39 +1,27 @@
+import type { EmulatorUiState } from "../hooks/emulatorUiState";
+
 interface StatusBarProps {
   board: string;
-  halted: boolean;
+  state: EmulatorUiState;
   haltReason: string | undefined;
-  running: boolean;
-  error: string | null;
 }
 
-export function StatusBar({
-  board,
-  halted,
-  haltReason,
-  running,
-  error,
-}: StatusBarProps) {
-  let status: string;
-  let statusColor: string;
-
-  if (error) {
-    status = `Error: ${error}`;
-    statusColor = "#f44";
-  } else if (halted) {
-    status = `Halted${haltReason ? `: ${haltReason}` : ""}`;
-    statusColor = "#f80";
-  } else if (running) {
-    status = "Running";
-    statusColor = "#0f0";
-  } else {
-    status = "Paused";
-    statusColor = "#aaa";
-  }
-
+export function StatusBar({ board, state, haltReason }: StatusBarProps) {
+  const label: Record<EmulatorUiState, string> = {
+    "no-firmware": "No firmware",
+    loading: "Loading…",
+    "load-failed": "Load failed",
+    ready: "Ready",
+    running: "Running",
+    paused: "Paused",
+    halted: `Halted${haltReason ? `: ${haltReason}` : ""}`,
+  };
   return (
     <div className="status-bar">
       <span>Board: {board}</span>
-      <span style={{ color: statusColor }}>{status}</span>
+      <span role="status" aria-live="polite" className={`status-${state}`}>
+        {label[state]}
+      </span>
     </div>
   );
 }
