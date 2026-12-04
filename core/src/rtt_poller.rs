@@ -120,11 +120,11 @@ impl RttPollerConfig {
 /// descriptor validation.
 ///
 /// Deliberately *excludes* `symbol_addr`: resolving `_SEGGER_RTT` from the
-/// ELF is the responsibility of whoever parses the ELF (today
+/// ELF is the responsibility of whoever parses the ELF (such as
 /// `essiun-wasm`'s `RttState::from_elf`), not of the host that only knows
 /// the board's SRAM geometry. Passing an [`RttPollerConfig`] there instead
 /// let callers hand over a `symbol_addr` that was then silently
-/// overwritten — a type-level lie this struct removes (UI-4.5 (b)).
+/// overwritten — a type-level lie this struct removes.
 ///
 /// [`RttPollerConfig`] is still the input to [`RttPoller::with_config`],
 /// for callers that genuinely own both halves (CLI `RttReader`, tests).
@@ -163,7 +163,7 @@ impl RttScanRange {
 /// `RP2040_DEFAULT_RTT_SRAM_BASE..RP2040_DEFAULT_RTT_SRAM_END` pair is the
 /// natural way to spell an SRAM window — even though board crates now
 /// advertise [`RttScanRange`] directly through
-/// [`crate::board::BoardSystem::rtt_capability`] (UI-4.5 (c)).
+/// [`crate::board::BoardSystem::rtt_capability`].
 impl From<core::ops::Range<u32>> for RttScanRange {
     fn from(range: core::ops::Range<u32>) -> Self {
         Self {
@@ -176,13 +176,12 @@ impl From<core::ops::Range<u32>> for RttScanRange {
 /// A board's RTT capability: the SRAM window to scan **and** the memory
 /// accessor to scan it with, advertised as one indivisible value.
 ///
-/// UI-4.5 (c). Before this struct, [`crate::board::BoardSystem`] carried
+/// Before this struct, [`crate::board::BoardSystem`] carried
 /// two independent methods — `rtt_memory()` and `rtt_scan_range()` — and a
 /// board that overrode only one produced a host-side silent no-op: the
 /// bridge advertised RTT (`has_rtt() == true`) while `load_elf` quietly
-/// skipped poller construction because the other half was `None`. That is
-/// the same "advertised but doesn't work" failure shape UI-4 fixed at the
-/// SoC layer. Bundling both halves into a single `Option` makes the
+/// skipped poller construction because the other half was `None`.
+/// Bundling both halves into a single `Option` makes the
 /// half-configured state unrepresentable: a board either advertises RTT
 /// completely or not at all.
 ///
@@ -236,7 +235,7 @@ impl RttPoller {
 
     /// Create a new RTT poller from an explicit [`RttPollerConfig`].
     ///
-    /// Hosts that target an SoC other than RP2040 (today: RP2350) build the
+    /// Hosts that target an SoC other than RP2040 build the
     /// config from `BoardSystem::rtt_capability` so symbol-driven discovery
     /// and the SRAM scan both honor the SoC's full SRAM window.
     pub fn with_config(config: RttPollerConfig) -> Self {
@@ -260,14 +259,12 @@ impl RttPoller {
     /// Returns `None` if no data is available (control block not found yet,
     /// no new data in ring buffer, etc.).
     pub fn poll(&mut self, mem: &mut dyn RttMemory) -> Option<(Vec<u8>, bool)> {
-        // Find control block if not yet known.
         if self.cb_addr.is_none() {
             self.discover_control_block(mem);
         }
 
         let cb_addr = self.cb_addr?;
 
-        // Parse header and cache channel 0 if not yet done.
         if self.channel.is_none() {
             self.cache_channel(cb_addr, mem);
         }
@@ -278,7 +275,6 @@ impl RttPoller {
         let read_offset = channel.read_offset;
         let is_defmt = channel.is_defmt;
 
-        // Read the live write_offset from the control block.
         // Channel 0 write_offset is at cb_addr + 24 (header) + 12 (offset within channel desc).
         let write_off_addr = cb_addr + 24 + 12;
         let mut wo_buf = [0u8; 4];
@@ -294,13 +290,11 @@ impl RttPoller {
             return None; // No new data
         }
 
-        // Read ring buffer contents.
         let mut ring_buf = vec![0u8; buffer_size as usize];
         if mem.read_memory(buffer_ptr, &mut ring_buf) < buffer_size as usize {
             return None;
         }
 
-        // Build channel state for reading.
         let ch = rtt::RttChannel {
             name_ptr: 0,
             buffer_ptr,
@@ -314,12 +308,10 @@ impl RttPoller {
         let (n, new_read) = ch.read_from_buffer(&ring_buf, &mut out);
 
         if n > 0 {
-            // Write back the new read_offset to emulator memory.
             // Channel 0 read_offset is at cb_addr + 24 (header) + 16 (offset within channel desc).
             let read_off_addr = cb_addr + 24 + 16;
             mem.write_memory(read_off_addr, &new_read.to_le_bytes());
 
-            // Update cached read offset.
             if let Some(ref mut ch) = self.channel {
                 ch.read_offset = new_read;
             }
@@ -333,13 +325,11 @@ impl RttPoller {
     /// Discover the RTT control block address.
     fn discover_control_block(&mut self, mem: &dyn RttMemory) {
         if let Some(sym_addr) = self.symbol_addr {
-            // ELF symbol known: just check magic at that address.
             let mut magic_buf = [0u8; 16];
             if mem.read_memory(sym_addr, &mut magic_buf) == 16 && magic_buf == rtt::RTT_ID {
                 self.cb_addr = Some(sym_addr);
             }
         } else {
-            // No ELF symbol: scan the configured SRAM window for RTT magic.
             let mut sram = vec![0u8; self.sram_size as usize];
             mem.read_memory(self.sram_base, &mut sram);
             if let Some(offset) = rtt::scan_for_rtt(&sram) {
@@ -366,7 +356,6 @@ impl RttPoller {
             return;
         }
 
-        // Read channel 0 descriptor.
         let mut ch_buf = [0u8; 24];
         if mem.read_memory(cb_addr + 24, &mut ch_buf) < 24 {
             return;
@@ -388,7 +377,6 @@ impl RttPoller {
             && ch.read_offset < ch.buffer_size
             && ch.write_offset < ch.buffer_size
         {
-            // Check channel name for "defmt".
             let is_defmt = if ch.name_ptr != 0 {
                 let mut name_buf = [0u8; 6];
                 mem.read_memory(ch.name_ptr, &mut name_buf) >= 5 && &name_buf[..5] == b"defmt"
@@ -405,10 +393,6 @@ impl RttPoller {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -439,7 +423,7 @@ mod tests {
         }
 
         fn write_at(&mut self, addr: u32, data: &[u8]) {
-            // UI-8 nit (1): guard against `addr < self.base` so tests
+            // Guard against `addr < self.base` so tests
             // can freely reference addresses outside the mock's window
             // (e.g. a buffer_ptr in the XIP region below SRAM). The
             // debug-build subtraction previously panicked with
@@ -496,12 +480,10 @@ mod tests {
             0u32
         };
 
-        // Write RTT header
         mem.write_at(cb_addr, &RTT_ID);
         mem.write_at(cb_addr + 16, &1u32.to_le_bytes()); // max_up_channels = 1
         mem.write_at(cb_addr + 20, &0u32.to_le_bytes()); // max_down_channels = 0
 
-        // Write channel 0 descriptor (at cb_addr + 24)
         mem.write_at(cb_addr + 24, &name_addr.to_le_bytes()); // name_ptr
         mem.write_at(cb_addr + 28, &ring_addr.to_le_bytes()); // buffer_ptr
         mem.write_at(cb_addr + 32, &ring_size.to_le_bytes()); // buffer_size
@@ -509,12 +491,10 @@ mod tests {
         mem.write_at(cb_addr + 40, &read_offset.to_le_bytes()); // read_offset
         mem.write_at(cb_addr + 44, &0u32.to_le_bytes()); // flags
 
-        // Write channel name if provided
         if let Some(name) = channel_name {
             mem.write_at(name_addr, name);
         }
 
-        // Write ring buffer data
         if !ring_data.is_empty() {
             mem.write_at(ring_addr, ring_data);
         }
@@ -602,7 +582,6 @@ mod tests {
         //               ^write=3          read=14^
         setup_rtt_memory(&mut mem, cb_offset, None, &[], ring_size, 3, 14);
 
-        // Write ring buffer data manually
         let ring_addr = SRAM_BASE + cb_offset + 256;
         let mut ring = vec![0u8; ring_size as usize];
         ring[14] = b'X';
@@ -629,7 +608,6 @@ mod tests {
         let mut poller = RttPoller::new(Some(SRAM_BASE + cb_offset));
         poller.poll(&mut mem);
 
-        // Check that read_offset was written back
         let read_off_addr = SRAM_BASE + cb_offset + 24 + 16;
         let write = mem.writes.iter().find(|(addr, _)| *addr == read_off_addr);
         assert!(write.is_some());
@@ -645,17 +623,13 @@ mod tests {
 
         let mut poller = RttPoller::new(Some(SRAM_BASE + cb_offset));
 
-        // First poll reads "AB"
         let result = poller.poll(&mut mem);
         assert_eq!(result.unwrap().0, b"AB");
 
-        // No new data
         assert!(poller.poll(&mut mem).is_none());
 
-        // Write more data to ring buffer
         let ring_addr = SRAM_BASE + cb_offset + 256;
         mem.write_at(ring_addr + 2, b"CD");
-        // Update write_offset in control block
         let write_off_addr = SRAM_BASE + cb_offset + 24 + 12;
         mem.write_at(write_off_addr, &4u32.to_le_bytes());
 
@@ -666,7 +640,6 @@ mod tests {
     #[test]
     fn no_rtt_control_block() {
         let mut mem = MockMemory::new(SRAM_BASE, SRAM_SIZE);
-        // Empty memory, no RTT control block
         let mut poller = RttPoller::new(None);
         assert!(poller.poll(&mut mem).is_none());
     }
@@ -674,17 +647,13 @@ mod tests {
     #[test]
     fn symbol_address_not_yet_valid() {
         let mut mem = MockMemory::new(SRAM_BASE, SRAM_SIZE);
-        // Symbol address given but magic not written yet
         let mut poller = RttPoller::new(Some(SRAM_BASE + 0x100));
         assert!(poller.poll(&mut mem).is_none());
 
-        // Now write the control block
         setup_rtt_memory(&mut mem, 0x100, None, b"Late", 64, 4, 0);
         let result = poller.poll(&mut mem);
         assert_eq!(result.unwrap().0, b"Late");
     }
-
-    // ---- UI-4.5: SoC-parametric scan / validation window ----
 
     /// RP2350 SRAM geometry (520 KB at 0x2000_0000). Mirrors the values
     /// the rp-pico2 / xiao-rp2350 board crates advertise through
@@ -692,7 +661,7 @@ mod tests {
     const RP2350_SRAM_BASE: u32 = 0x2000_0000;
     const RP2350_SRAM_SIZE: u32 = 520 * 1024;
 
-    /// Build an RP2350-shaped config for the UI-4.5 regression tests.
+    /// Build an RP2350-shaped config for the upper-SRAM regression tests.
     fn rp2350_config(symbol_addr: Option<u32>) -> RttPollerConfig {
         RttPollerConfig {
             symbol_addr,
@@ -741,7 +710,7 @@ mod tests {
         // Control block + ring buffer placed in the RP2350 upper SRAM
         // half (>= 0x2004_2000, where the RP2040-shaped 264KB window
         // ends). The RP2040 default config used to silently drop these
-        // — UI-4.5's RttPollerConfig must accept them.
+        // — the RP2350 config must accept them.
         let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
         let cb_addr = 0x2007_8000u32;
         let ring_addr = 0x2007_C000u32;
@@ -846,9 +815,7 @@ mod tests {
 
     #[test]
     fn cache_channel_rejects_buffer_below_sram_base() {
-        // UI-8 nit (1): specifically exercise the `ch.buffer_ptr >=
-        // sram_base` lower-bound guard. Prior UI-4.5 regressions only
-        // covered upper-end overflow / off-SRAM cases; this pins the
+        // Exercise the `ch.buffer_ptr >= sram_base` lower-bound guard. This pins the
         // "buffer_ptr points below SRAM" branch (e.g. firmware advertising
         // a ring buffer in the XIP region at 0x1000_0000).
         //
@@ -906,8 +873,6 @@ mod tests {
         assert!(poller.cb_addr.is_some());
         assert!(poller.channel.is_none());
     }
-
-    // ---- UI-4.5 (b): RttScanRange ----
 
     #[test]
     fn scan_range_rp2040_matches_defaults() {
@@ -990,8 +955,6 @@ mod tests {
             .expect("RttScanRange::rp2350 must poll");
         assert_eq!(&result.0, b"scanrange");
     }
-
-    // ---- UI-4.5 (c): RttCapability bundles both halves ----
 
     #[test]
     fn rtt_capability_carries_range_and_memory_together() {

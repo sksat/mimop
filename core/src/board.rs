@@ -10,7 +10,7 @@ use crate::time::Tick;
 
 /// Board-level system trait.
 ///
-/// Implementors: `PicoSystem`, `XiaoRp2040System`, (future) `ArduinoUnoSystem`.
+/// Implemented by board wrappers for RP2040, RP2350, and ATmega328P systems.
 /// SoC-specific internals (`soc()`, `soc_mut()`) are NOT part of this trait.
 pub trait BoardSystem {
     /// Load ELF firmware.
@@ -59,8 +59,8 @@ pub trait BoardSystem {
     fn profile_json(&self) -> String;
 
     /// DMA controller state as a JSON string. Default: empty `"{}"` for
-    /// boards without a DMA snapshot exporter (AVR, RP2040 today, RP2350
-    /// stubs). RP2350 boards override to expose the 16-channel + IRQ view
+    /// boards without a DMA snapshot exporter (AVR and RP2040).
+    /// RP2350 boards override to expose the 16-channel + IRQ view
     /// defined by [`essiun_rp2350::snapshot::dma_snapshot_json`].
     ///
     /// Not a hot path — called ad hoc by Web UI / CLI inspectors.
@@ -97,7 +97,7 @@ pub trait BoardSystem {
         "{}".to_string()
     }
 
-    /// Integrated debug snapshot envelope (UI-5).
+    /// Integrated debug snapshot envelope.
     ///
     /// Produces a single JSON document combining every board-visible
     /// diagnostic surface: `board`, `capabilities`, `cpu`, `dma`, `pio`,
@@ -161,13 +161,13 @@ pub trait BoardSystem {
     ///
     /// Each architecture returns its own `Registers` implementation with
     /// native register widths preserved via `RegValue`. Only called for
-    /// display/assertion (not a hot path). Unimplemented boards should
-    /// use `todo!()` to fail loudly.
+    /// display/assertion (not a hot path). The RP2350 RISC-V core0 path
+    /// returns [`UnimplementedRegisters`] until its register file is available.
     fn cpu_registers(&self) -> Box<dyn Registers>;
 
     /// Read `width` bytes from `addr` as an unsigned integer (little-endian).
     ///
-    /// Used by the Phase S-3 assertion DSL (`memory_u32[addr]` etc.) and
+    /// Used by the assertion DSL (`memory_u32[addr]` etc.) and
     /// fixture-driven tests. Returns `None` if the address is unmapped
     /// or the width exceeds the SoC's native word size.
     ///
@@ -191,7 +191,7 @@ pub trait BoardSystem {
     }
 
     /// This board's RTT capability: the SRAM scan window **and** the
-    /// memory accessor, advertised together (UI-4.5 (c)).
+    /// memory accessor, advertised together.
     ///
     /// Default `None` — the board does not support RTT (Arduino UNO is
     /// the canonical example). Boards that do support it return both
@@ -210,8 +210,7 @@ pub trait BoardSystem {
     /// `rtt_memory()` and `rtt_scan_range()` — which let a board override
     /// one and forget the other. The web bridge then advertised RTT
     /// (`has_rtt() == true`) while `load_elf` silently skipped poller
-    /// construction: the exact "advertised but doesn't work" failure UI-4
-    /// fixed one layer down. With a single method the half-configured
+    /// construction. With a single method the half-configured
     /// state is unrepresentable.
     ///
     /// Takes `&mut self` because
@@ -319,7 +318,7 @@ impl std::fmt::Display for LockupReport {
 /// - USB attach varies (GPIO24 on Pico, CYW43 WL_GPIO2 on Pico W)
 /// - These require board-owned state that doesn't fit a shared SoC-level trait
 ///
-/// UI-10: lives in `essiun-core` (not `essiun-rp2040`) because board profiles
+/// Lives in `essiun-core` (not `essiun-rp2040`) because board profiles
 /// are SoC-agnostic — RP2350 boards need the same vocabulary without pulling in
 /// the RP2040 SoC crate. `essiun_rp2040::board` re-exports it unchanged.
 pub trait BoardMeta {
@@ -563,7 +562,7 @@ pub struct RegEntry {
 ///
 /// Each SoC crate implements this for its own register type (e.g.,
 /// `ArmRegisters`, `AvrRegisters`). The trait provides uniform access
-/// for display and Phase S-3 `--assert` DSL lookups without a central enum.
+/// for display and `--assert` DSL lookups without a central enum.
 pub trait Registers: std::fmt::Debug {
     /// Look up a register by name (case-insensitive).
     ///
@@ -583,10 +582,9 @@ pub trait Registers: std::fmt::Debug {
     fn pc_byte_addr(&self) -> u32;
 }
 
-/// Empty [`Registers`] stub for boards whose CPU registers are not yet
-/// implemented. Every `get()` returns `None`, `iter_entries()` returns
-/// `vec![]`. Used by RP2350 board wrappers pending Phase R-1 so the
-/// Phase S-3 assertion DSL can run against them without panicking — a
+/// Empty [`Registers`] stub used by `Rp2350System::cpu_registers` when
+/// core 0 is configured as RISC-V. Every `get()` returns `None` and
+/// `iter_entries()` is empty, so the assertion DSL can run without panicking — a
 /// `--assert 'r0 == 42'` will fail with "unknown variable 'r0'" rather
 /// than crashing the process.
 #[derive(Debug, Clone, Copy)]
@@ -595,9 +593,9 @@ pub struct UnimplementedRegisters {
 }
 
 impl Default for UnimplementedRegisters {
-    /// Falls back to a non-empty `"Unimplemented"` `arch_name` so the UI-5
+    /// Falls back to a non-empty `"Unimplemented"` `arch_name` so the
     /// snapshot CPU section always has a human-readable architecture
-    /// label. Board wrappers should override with a more specific string
+    /// label. Callers should override with a more specific string
     /// (e.g. `"RISC-V Hazard3 (stub)"`) when the CPU family is known.
     fn default() -> Self {
         Self {
@@ -642,7 +640,7 @@ fn push_json_str_escaped(out: &mut String, s: &str) {
 }
 
 /// Serialise a [`Registers`] trait object to the CPU section of the
-/// UI-5 snapshot envelope: `{ "arch_name": …, "pc_byte_addr": …,
+/// snapshot envelope: `{ "arch_name": …, "pc_byte_addr": …,
 /// "registers": [ { "bit_width": …, "name": …, "value": … }, … ] }`.
 ///
 /// Keys inside each register entry are alphabetical to match the
@@ -685,7 +683,7 @@ pub enum LedStates {
 
 #[cfg(test)]
 mod tests {
-    //! UI-5: schema pin tests for the integrated debug snapshot envelope
+    //! Schema pin tests for the integrated debug snapshot envelope
     //! default implementation. Board-specific overrides are covered in
     //! their own crates.
     use super::*;
@@ -915,7 +913,7 @@ mod tests {
     #[test]
     fn unimplemented_registers_default_has_non_empty_arch_name() {
         // Regression: `UnimplementedRegisters::default()` used to derive
-        // `Default`, which left `arch_name` as `""`. UI-5 snapshots need a
+        // `Default`, which left `arch_name` as `""`. Snapshots need a
         // human-readable label even for boards without a real register
         // file, so the manual `Default` impl now fills it with
         // `"Unimplemented"`.

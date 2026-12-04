@@ -341,7 +341,6 @@ impl<Ctx> BusAccessor<Ctx> for MockBus {
     fn read16(&mut self, _ctx: &Ctx, address: u32) -> Result<u16, BusError> {
         Self::check_alignment(address, AccessWidth::HalfWord)?;
         let offset = self.offset(address)?;
-        // Also check the last byte is in range
         if offset + 1 >= self.memory.len() {
             return Err(BusError::Unmapped { address });
         }

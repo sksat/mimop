@@ -213,8 +213,6 @@ mod tests {
         (Tick(tick), EventKind::GpioOutput { pin, level })
     }
 
-    // --- TraceRecorder tests ---
-
     #[test]
     fn recorder_records_events_with_auto_seq() {
         let mut rec = TraceRecorder::new(TraceFilter::all());
@@ -271,8 +269,6 @@ mod tests {
         rec.clear();
         assert!(rec.events().is_empty());
     }
-
-    // --- TraceReplayer tests ---
 
     #[test]
     fn replayer_delivers_inputs_at_correct_ticks() {
@@ -348,8 +344,6 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert!(due[0].is_input());
     }
-
-    // --- TraceDiff tests ---
 
     #[test]
     fn diff_identical_traces() {
@@ -476,11 +470,9 @@ mod tests {
 
     #[test]
     fn deterministic_replay_verification() {
-        // Simulate: same inputs → same outputs = deterministic
         let mut rec1 = TraceRecorder::new(TraceFilter::all());
         let mut rec2 = TraceRecorder::new(TraceFilter::all());
 
-        // Simulate identical execution twice
         for rec in [&mut rec1, &mut rec2] {
             rec.record(
                 Tick(10),

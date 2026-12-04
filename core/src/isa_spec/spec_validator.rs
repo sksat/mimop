@@ -401,10 +401,6 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
     errors
 }
 
-// ---------------------------------------------------------------------------
-// Set-level validator: spec name uniqueness across a match set
-// ---------------------------------------------------------------------------
-
 /// Set-level validator: report any spec name that appears more than once
 /// in the slice. Each duplicate after the first occurrence is reported,
 /// keyed to the earliest index where the name was seen.
@@ -414,7 +410,7 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
 /// `spec_doc`). A duplicate name is almost always a copy-paste typo and
 /// makes a real failure ambiguous (which spec failed?). The matcher's
 /// existing `validate_match_set` catches encoding ambiguity but does not
-/// look at names — a Phase S-6 enhancement.
+/// look at names.
 ///
 /// Returns an empty `Vec` if all names are unique.
 pub fn validate_unique_spec_names<S>(specs: &[&InstructionSpec<S>]) -> Vec<ValidationError> {
@@ -436,11 +432,7 @@ pub fn validate_unique_spec_names<S>(specs: &[&InstructionSpec<S>]) -> Vec<Valid
     errors
 }
 
-// ---------------------------------------------------------------------------
-// Set-level validator: MatchEntry mask_pattern self-consistency
-// ---------------------------------------------------------------------------
-
-/// Phase S-4 (a) follow-up: assert that every `MatchEntry`'s embedded
+/// Assert that every `MatchEntry`'s embedded
 /// `mask_pattern` agrees bit-for-bit with the one derived from its own
 /// `spec.encoding`.
 ///
@@ -483,10 +475,6 @@ pub fn validate_match_entry_mask_pattern_consistency<S>(
     }
     errors
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -855,8 +843,6 @@ mod tests {
         assert!(errors.is_empty(), "{:?}", errors);
     }
 
-    // --- New Phase S-6 invariants ---
-
     /// `encoding.base` setting a bit inside an operand-field position is a
     /// silent bug (the matcher derives `pattern = base & mask` which clears
     /// those bits). Detect it.
@@ -1015,8 +1001,6 @@ mod tests {
         let errors = validate_unique_spec_names(&specs);
         assert!(errors.is_empty(), "{:?}", errors);
     }
-
-    // -- mask_pattern self-consistency (Phase S-4 (a) follow-up) ----------
 
     /// Entries constructed via the const-fn constructors are tautologically
     /// consistent — they call `from_encoding` themselves.

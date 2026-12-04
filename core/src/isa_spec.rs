@@ -1,4 +1,4 @@
-//! Axiomatic property-based instruction spec framework (Phase S, §13.7).
+//! Axiomatic property-based instruction spec framework (DESIGN.md §13.7).
 //!
 //! This module provides the IR (intermediate representation) for describing
 //! CPU instruction semantics as a list of properties. The IR is ISA-neutral
@@ -20,14 +20,7 @@
 //!   Each SoC builds its own `InstructionSpec<S>` values; runners are
 //!   instantiated per SoC.
 //!
-//! # Phase S-0 status
-//!
-//! Paper-design only. The IR type shapes and SoC-facing hand-coded specs
-//! (e.g., `soc/rp2040/src/isa_spec.rs`) are the deliverable. The
-//! proptest runner (`testkit::properties::run`) and `spec_validator`
-//! return `unimplemented!()` and are S-1 deliverables.
-//!
-//! # Example skeleton (see `soc/rp2040/src/isa_spec.rs` for live code)
+//! # Example skeleton (see `soc/rp2040/src/isa_spec/` for live code)
 //!
 //! ```ignore
 //! use essiun_core::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
@@ -45,10 +38,6 @@
 
 use core::fmt;
 use std::borrow::Cow;
-
-// ---------------------------------------------------------------------------
-// Encoding descriptor
-// ---------------------------------------------------------------------------
 
 /// Instruction encoding metadata.
 ///
@@ -95,10 +84,6 @@ pub struct BitRange {
     pub width: u8,
 }
 
-// ---------------------------------------------------------------------------
-// Operand descriptor
-// ---------------------------------------------------------------------------
-
 /// Semantic description of an operand (drives the proptest generator).
 #[derive(Debug)]
 pub struct OperandDef {
@@ -127,10 +112,6 @@ pub enum OperandKind {
     /// Flag bit (0 or 1). Stored as `u64` in the runtime operand vector.
     Flag,
 }
-
-// ---------------------------------------------------------------------------
-// Callback function pointer types
-// ---------------------------------------------------------------------------
 
 /// Setup callback: writes pre-state needed for the property check.
 ///
@@ -172,7 +153,7 @@ pub type ExecuteFn<S> = fn(state: &mut S, bus: &mut crate::bus::MockBus);
 /// **Discipline**: MUST be a `fn` pointer. See [`SetupFn`] for rationale.
 pub type PropertyCheckFn<S> = fn(pre: &S, post: &S, operands: &[u64]) -> Result<(), PropFailure>;
 
-/// Bus-observing property check callback (Phase S-2 Step 15).
+/// Bus-observing property check callback.
 ///
 /// Like [`PropertyCheckFn`], but additionally receives a reference to the
 /// post-execute [`MockBus`] so the property can inspect memory state. Used
@@ -215,10 +196,6 @@ impl<S> fmt::Debug for BusProperty<S> {
             .finish_non_exhaustive()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Property and InstructionSpec
-// ---------------------------------------------------------------------------
 
 /// Typed property check variants.
 ///
@@ -410,10 +387,6 @@ impl<S> fmt::Debug for InstructionSpec<S> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Property failure
-// ---------------------------------------------------------------------------
-
 /// Property check failure detail.
 ///
 /// Kept allocation-free in the common (fn-pointer) path: the `message`
@@ -446,10 +419,6 @@ impl fmt::Display for PropFailure {
     }
 }
 
-// ---------------------------------------------------------------------------
-// CpuSnapshot trait (runner-only, NEVER used in execute path)
-// ---------------------------------------------------------------------------
-
 /// Read-only snapshot interface for CPU state, used by the runner for
 /// [`PropertyCheck`] evaluation and diagnostic output.
 ///
@@ -480,13 +449,9 @@ pub trait CpuSnapshot {
     fn flag(&self, id: u8) -> Option<bool>;
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-0 deliverable B: MockBus-fixed runner — excluded instruction list
-// ---------------------------------------------------------------------------
-
 /// Instructions that are **excluded** from Layer 1 MockBus-fixed testing.
 ///
-/// Phase S-0 deliverable B (DESIGN.md §13.7 / §17 B): the Layer 1 runner
+/// The Layer 1 runner (DESIGN.md §13.7 / §17 B)
 /// uses [`MockBus`](crate::bus::MockBus) with the blanket
 /// `impl<Ctx> BusAccessor<Ctx> for MockBus`. MockBus provides a flat
 /// byte-addressed RAM region `[base_address, base_address + size)`
@@ -625,10 +590,6 @@ pub trait CpuSnapshot {
 /// approximately 70% of each ISA's instruction count and corresponds to
 /// the existing `cpu_pbt.rs` coverage.
 pub mod excluded_instructions {}
-
-// ---------------------------------------------------------------------------
-// Submodules
-// ---------------------------------------------------------------------------
 
 pub mod bv;
 pub mod matcher;

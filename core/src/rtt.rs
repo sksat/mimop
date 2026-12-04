@@ -200,22 +200,17 @@ pub fn scan_for_rtt(memory: &[u8]) -> Option<usize> {
         .find(|&offset| memory[offset..offset + 16] == RTT_ID)
 }
 
-// ---------------------------------------------------------------------------
 // Tests (TDD — written before implementation was finalized)
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Build a minimal control block in memory.
     fn build_control_block(max_up: u32, max_down: u32, channels: &[RttChannel]) -> Vec<u8> {
         let mut buf = Vec::new();
-        // Header
         buf.extend_from_slice(&RTT_ID);
         buf.extend_from_slice(&max_up.to_le_bytes());
         buf.extend_from_slice(&max_down.to_le_bytes());
-        // Channel descriptors
         for ch in channels {
             buf.extend_from_slice(&ch.name_ptr.to_le_bytes());
             buf.extend_from_slice(&ch.buffer_ptr.to_le_bytes());
@@ -226,8 +221,6 @@ mod tests {
         }
         buf
     }
-
-    // --- Header parsing ---
 
     #[test]
     fn parse_header_valid() {
@@ -258,8 +251,6 @@ mod tests {
         // 24 + 3 * 24 = 96
         assert_eq!(header.control_block_size(), 24 + 3 * 24);
     }
-
-    // --- Channel parsing ---
 
     #[test]
     fn parse_channel_active() {
@@ -293,8 +284,6 @@ mod tests {
         let channels = parse_up_channels(&cb).unwrap();
         assert!(!channels[0].is_active());
     }
-
-    // --- Ring buffer reading ---
 
     #[test]
     fn readable_bytes_normal() {
@@ -410,8 +399,6 @@ mod tests {
         assert_eq!(&out, &[10, 11, 12, 13, 14]);
     }
 
-    // --- Memory scan ---
-
     #[test]
     fn scan_finds_rtt_id() {
         let mut memory = vec![0u8; 256];
@@ -436,8 +423,6 @@ mod tests {
         assert_eq!(scan_for_rtt(&memory), None);
     }
 
-    // --- Channel mode ---
-
     #[test]
     fn channel_modes() {
         assert_eq!(ChannelMode::from_flags(0), ChannelMode::NoBlockSkip);
@@ -446,8 +431,6 @@ mod tests {
         assert_eq!(ChannelMode::from_flags(3), ChannelMode::NoBlockSkip); // undefined
         assert_eq!(ChannelMode::from_flags(0x102), ChannelMode::BlockIfFull); // upper bits ignored
     }
-
-    // --- Down channels ---
 
     #[test]
     fn parse_down_channels_offset() {

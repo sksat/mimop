@@ -1,7 +1,7 @@
-//! Lexer for the Layer 2 assertion expression DSL (Phase S-3).
+//! Lexer for the Layer 2 assertion expression DSL.
 //!
 //! Tokenizes a Rust-like expression language used by `--assert <expr>`,
-//! firmware fixture files, and (future) Phase G backends. See
+//! firmware fixture files. See
 //! [`super`] for the grammar and type rules.
 //!
 //! The lexer is hand-written, single-pass, and depends only on `core` /
@@ -20,13 +20,11 @@ pub enum Token {
     /// Identifier (variable name or reserved keyword like `memory_u32`).
     Ident(String),
 
-    // Punctuation
     LParen,
     RParen,
     LBracket,
     RBracket,
 
-    // Comparison
     EqEq,
     NotEq,
     Lt,
@@ -34,18 +32,15 @@ pub enum Token {
     Gt,
     Ge,
 
-    // Arithmetic
     Plus,
     Minus,
     Star,
     Slash,
 
-    // Logical
     AndAnd,
     OrOr,
     Bang,
 
-    // Bitwise
     Amp,
     Pipe,
     Caret,
@@ -100,7 +95,6 @@ pub fn tokenize(src: &str) -> Result<Vec<SpannedToken>, LexError> {
 
     while i < bytes.len() {
         let c = bytes[i];
-        // Skip whitespace.
         if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' {
             i += 1;
             continue;
@@ -211,7 +205,6 @@ fn lex_int(bytes: &[u8], i: usize) -> Result<(u64, usize), LexError> {
     let start = i;
     let mut j = i;
 
-    // Detect radix prefix.
     let (radix, mut j_digits_start) = if bytes[j] == b'0' && j + 1 < bytes.len() {
         match bytes[j + 1] {
             b'x' | b'X' => (16u32, j + 2),
@@ -245,7 +238,6 @@ fn lex_int(bytes: &[u8], i: usize) -> Result<(u64, usize), LexError> {
         });
     }
 
-    // Strip underscores, then parse.
     let raw = &bytes[digits_start..j];
     let mut buf = String::with_capacity(raw.len());
     for &b in raw {
@@ -285,10 +277,6 @@ fn lex_ident_end(bytes: &[u8], i: usize) -> usize {
     }
     j
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

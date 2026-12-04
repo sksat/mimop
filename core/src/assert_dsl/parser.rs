@@ -1,5 +1,4 @@
-//! Recursive-descent parser for the Layer 2 assertion expression DSL
-//! (Phase S-3).
+//! Recursive-descent parser for the Layer 2 assertion expression DSL.
 //!
 //! Consumes tokens produced by [`super::lexer`] and produces an
 //! [`Expr`](crate::assert_dsl::Expr) AST. The grammar and precedence
@@ -77,8 +76,6 @@ impl<'a> Parser<'a> {
         }
         None
     }
-
-    // ---- expression levels (low precedence first) ----
 
     fn parse_or(&mut self) -> Result<Expr, ParseError> {
         let mut lhs = self.parse_and()?;
@@ -327,10 +324,6 @@ fn discriminant_eq(a: &Token, b: &Token) -> bool {
     core::mem::discriminant(a) == core::mem::discriminant(b)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,9 +453,7 @@ mod tests {
             }
             other => panic!("{:?}", other),
         }
-        // a ^ b | c parses as (a ^ b) ... wait, | is higher than ^ in our ladder?
-        // Our ladder (low to high): || && == <> | ^ & << + * unary
-        // So ^ binds tighter than |: a | b ^ c -> a | (b ^ c)
+        // Bitwise XOR binds tighter than OR: a | b ^ c -> a | (b ^ c).
         let e = parse("1 | 2 ^ 3");
         match e {
             Expr::Binary {

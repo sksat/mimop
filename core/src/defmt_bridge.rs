@@ -93,27 +93,20 @@ mod tests {
 
     #[test]
     fn from_elf_no_defmt_metadata() {
-        // Empty ELF-like data — should return None
         assert!(DefmtDecoder::from_elf(&[]).is_none());
         assert!(DefmtDecoder::from_elf(&[0xFF; 64]).is_none());
     }
 
     #[test]
     fn from_elf_valid_elf_without_defmt() {
-        // A minimal valid ELF header but no .defmt section
-        // This should also return None
+        // ELF magic alone does not supply defmt metadata.
         let mut elf = vec![0u8; 128];
-        // ELF magic
         elf[0..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
         assert!(DefmtDecoder::from_elf(&elf).is_none());
     }
 
     #[test]
     fn decode_empty_returns_empty() {
-        // We can't easily construct a valid defmt ELF in a unit test,
-        // but we can verify the API contract: if from_elf returns Some,
-        // decode with no data returns empty.
-        // This test just verifies the None path works.
         let result = DefmtDecoder::from_elf(&[]);
         assert!(result.is_none());
     }

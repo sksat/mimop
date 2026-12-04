@@ -117,7 +117,6 @@ impl GlobalScheduler {
     /// Stops when no subsystem has a due time <= `limit`.
     pub fn run_until(&mut self, limit: Tick) {
         loop {
-            // Peek at the next due tick without stepping
             let next = self
                 .subsystems
                 .iter()

@@ -7,9 +7,7 @@
 //! Naming: `<op>_<width>` where `<width>` is the operand bit width
 //! (`u8` for AVR, `u32` for ARM Cortex-M).
 
-// ---------------------------------------------------------------------------
 // AddWithCarry (ARM ARM A2.2.1, generalized over width)
-// ---------------------------------------------------------------------------
 
 /// ARM `AddWithCarry` reference for 32-bit operands.
 ///
@@ -109,9 +107,7 @@ pub const fn half_borrow_sub_u8(rd: u8, rr: u8, result: u8) -> bool {
     (!rd3 && rr3) || (rr3 && r3) || (r3 && !rd3)
 }
 
-// ---------------------------------------------------------------------------
 // ARM Shift_C helpers (ARM ARM A5.2.2)
-// ---------------------------------------------------------------------------
 //
 // Every ARM register-form shift returns `(result, carry_out)` where
 // `carry_out` has a critical property:
@@ -211,10 +207,6 @@ pub const fn ror_c_u32(value: u32, shift_amount: u32) -> (u32, Option<bool>) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Flag extraction
-// ---------------------------------------------------------------------------
-
 /// N and Z flags from a 32-bit result (ARM).
 #[inline]
 pub const fn nz_u32(result: u32) -> (bool, bool) {
@@ -227,9 +219,7 @@ pub const fn nz_u8(result: u8) -> (bool, bool) {
     (result & 0x80 != 0, result == 0)
 }
 
-// ---------------------------------------------------------------------------
 // Bit extraction (for encoding field decoders in specs)
-// ---------------------------------------------------------------------------
 
 /// Extract `width` bits starting at `lsb` from `value`.
 #[inline]
@@ -241,10 +231,6 @@ pub const fn extract_bits(value: u32, lsb: u8, width: u8) -> u32 {
     };
     (value >> lsb) & mask
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

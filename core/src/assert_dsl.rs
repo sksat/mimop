@@ -1,8 +1,8 @@
-//! Layer 2: firmware assertion expression DSL (Phase S, §13.7).
+//! Layer 2: firmware assertion expression DSL (DESIGN.md §13.7).
 //!
 //! A small Rust-like expression language for post-execution state
 //! assertions, shared between CLI (`--assert <expr>`), fixture-driven
-//! tests, and future Phase G backends. See DESIGN.md §11.4 and §13.7.
+//! tests. See DESIGN.md §11.4 and §13.7.
 //!
 //! # Grammar
 //!
@@ -28,7 +28,7 @@
 //! `||` < `&&` < `== !=` < `< <= > >=` < `|` < `^` < `&` < `<< >>`
 //!     < `+ -` < `* /` < unary `! - ~`.
 //!
-//! # Scope (Phase S-3 v1)
+//! # Scope
 //!
 //! - **Variables**: the DSL itself does not bake in any variable names.
 //!   The [`AssertContext`] implementer decides which identifiers resolve.
@@ -56,10 +56,6 @@ use core::fmt;
 pub mod evaluator;
 pub mod lexer;
 pub mod parser;
-
-// ---------------------------------------------------------------------------
-// AST
-// ---------------------------------------------------------------------------
 
 /// Assertion expression AST.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,22 +102,18 @@ impl MemWidth {
 /// Binary operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
-    // Comparison
     Eq,
     Ne,
     Lt,
     Le,
     Gt,
     Ge,
-    // Arithmetic
     Add,
     Sub,
     Mul,
     Div,
-    // Logical
     And,
     Or,
-    // Bitwise
     BitAnd,
     BitOr,
     BitXor,
@@ -140,20 +132,12 @@ pub enum UnOp {
     BitNot,
 }
 
-// ---------------------------------------------------------------------------
-// Values
-// ---------------------------------------------------------------------------
-
 /// Runtime value produced by evaluating an [`Expr`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Value {
     Int(u64),
     Bool(bool),
 }
-
-// ---------------------------------------------------------------------------
-// Evaluation context
-// ---------------------------------------------------------------------------
 
 /// Context providing variable and memory lookups to the evaluator.
 ///
@@ -172,10 +156,6 @@ pub trait AssertContext {
     /// to the native pointer width of their architecture.
     fn lookup_memory(&self, addr: u64, width: MemWidth) -> Option<u64>;
 }
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 /// Parse / evaluation error.
 #[derive(Debug, Clone)]
@@ -210,10 +190,6 @@ impl From<parser::ParseError> for AssertError {
         AssertError::new(e.to_string())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Entry points
-// ---------------------------------------------------------------------------
 
 /// Parse an assertion expression from source text.
 ///

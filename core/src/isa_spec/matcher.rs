@@ -1,8 +1,8 @@
 //! Instruction encoding matcher derived from `InstructionSpec` data.
 //!
-//! Phase S-2 "level 1" auto-decoder: build an encoding-only mapping from
-//! a raw instruction word to the matching `InstructionSpec`, using only
-//! the spec's `encoding` and (optionally) a side-car `match_guard`
+//! Builds an encoding-only mapping from a raw instruction word to the matching
+//! `InstructionSpec`, using only the spec's `encoding` and (optionally) a
+//! side-car `match_guard`
 //! predicate over the extracted operand values.
 //!
 //! Scope (intentionally narrow):
@@ -209,10 +209,6 @@ pub struct MatchResult<'a, S: 'static> {
 /// switch the result to a small heap allocation.
 pub const MAX_ENCODED_OPERANDS: usize = 8;
 
-// ---------------------------------------------------------------------------
-// Encoding mask / pattern derivation
-// ---------------------------------------------------------------------------
-
 /// Computed encoding mask and pattern for a spec.
 ///
 /// Cached lazily by callers (the matcher recomputes per call for
@@ -234,7 +230,7 @@ impl EncodingMaskPattern {
     /// bit ranges, intersected with the encoding's full-width mask
     /// (`(1u32 << (width*8)) - 1`, or `u32::MAX` for width=4).
     ///
-    /// **Const-evaluable** (Phase S-4 (a)): callers may bind the result
+    /// **Const-evaluable**: callers may bind the result
     /// in a `pub const` next to the spec, so the matcher's per-spec
     /// mask/pattern is fixed at compile time instead of being recomputed
     /// on every `match_word` or `prepare_matcher` call. The body uses
@@ -284,10 +280,6 @@ const fn bit_range_mask(range: &BitRange) -> u32 {
     };
     span << lsb
 }
-
-// ---------------------------------------------------------------------------
-// Operand extraction
-// ---------------------------------------------------------------------------
 
 /// Extract operand values from an encoded `word` per the spec's
 /// `operand_fields`. Each field's bit ranges are concatenated MSB-first
@@ -346,10 +338,6 @@ fn operand_values_in_domain(operands: &[OperandDef], values: &[u64]) -> bool {
     }
     true
 }
-
-// ---------------------------------------------------------------------------
-// Matching
-// ---------------------------------------------------------------------------
 
 /// Match a single instruction word against a spec set.
 ///
@@ -417,9 +405,6 @@ pub fn match_word<'a, S: 'static>(
     best.map(|(_, _, res)| res)
 }
 
-// ---------------------------------------------------------------------------
-// Prepared matcher (exhaustive-sweep acceleration)
-// ---------------------------------------------------------------------------
 //
 // `match_word` recomputes `EncodingMaskPattern::from_encoding` for every
 // spec on every call. That's fine for the 16-bit sweep (65k words) but
@@ -496,10 +481,6 @@ pub fn matches_any_prepared<S: 'static>(word: u32, prepared: &[PreparedEntry<'_,
     }
     false
 }
-
-// ---------------------------------------------------------------------------
-// Gap-word classification (coverage accounting)
-// ---------------------------------------------------------------------------
 
 /// Classification of a decoder-accepted word that the normal matcher
 /// rejects — the per-word primitive behind the derived coverage
@@ -616,9 +597,6 @@ pub fn classify_gap_word<S: 'static>(word: u32, prepared: &[PreparedEntry<'_, S>
     }
 }
 
-// ---------------------------------------------------------------------------
-// Lookup table acceleration (Thumb-16)
-// ---------------------------------------------------------------------------
 //
 // ## Why a 65536-entry table (technology selection rationale)
 //
@@ -652,8 +630,7 @@ pub fn classify_gap_word<S: 'static>(word: u32, prepared: &[PreparedEntry<'_, S>
 //
 // Thumb-32 is *not* covered by this table — the encoding space is
 // 4 GB, far beyond memory budgets. Thumb-32 acceleration would need a
-// trie or two-stage table (top 16 bits of hw1 → secondary table). See
-// the deferred work in `matcher_thumb32.rs` (not yet implemented).
+// trie or a two-stage table (top 16 bits of hw1 → secondary table).
 
 /// 65536-entry lookup table mapping every 16-bit Thumb word to either
 /// the index of its matching spec (in the spec slice given at build
@@ -743,10 +720,6 @@ impl<S: 'static> ThumbLookupTable<S> {
         self.specs
     }
 }
-
-// ---------------------------------------------------------------------------
-// Match-set validation
-// ---------------------------------------------------------------------------
 
 /// A pair of specs whose mask/pattern + guard combination cannot be
 /// disambiguated by the matcher (i.e., would both accept some word).
@@ -974,10 +947,6 @@ pub fn validate_match_set<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<AmbiguousP
     errors
 }
 
-// ---------------------------------------------------------------------------
-// Combined spec set validation
-// ---------------------------------------------------------------------------
-
 /// Either kind of error [`validate_specs`] can return: a single
 /// malformed [`InstructionSpec`] (caught by
 /// [`spec_validator::validate`]) or a matcher-visible ambiguous pair
@@ -1011,10 +980,6 @@ pub fn validate_specs<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<SpecSetError> 
     }
     errors
 }
-
-// ---------------------------------------------------------------------------
-// Annotation consistency verification
-// ---------------------------------------------------------------------------
 
 /// A single annotation-consistency failure raised by
 /// [`verify_match_entry_annotations`].
@@ -1328,8 +1293,6 @@ mod tests {
         assert!(!operand_fields_share_bits(&a, &c)); // names match but bits differ
     }
 
-    // ---- verify_match_entry_annotations tests ----
-
     type DummyState = u8;
     fn dummy_setup(_: &mut DummyState, _: &mut crate::bus::MockBus, _: &[u64]) {}
     fn dummy_execute(_: &mut DummyState, _: &mut crate::bus::MockBus) {}
@@ -1586,8 +1549,6 @@ mod tests {
         assert!(err.message.contains("out of"));
     }
 
-    // ---- validate_specs combined check tests ----
-
     #[test]
     fn validate_specs_clean_set_returns_empty() {
         // Two distinct, well-formed specs at different base values.
@@ -1671,8 +1632,6 @@ mod tests {
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
-    // -- Phase S-4 (a): const-eval path for EncodingMaskPattern -------------
-
     /// ADDS Rd, Rn, Rm (Thumb-16 reg3) encoding sample for the const-eval
     /// regression tests below.
     const CONST_EVAL_SAMPLE_ENC: crate::isa_spec::Encoding = crate::isa_spec::Encoding {
@@ -1696,7 +1655,7 @@ mod tests {
 
     /// **Const-evaluable** — if `from_encoding`'s signature ever regresses
     /// away from `const fn`, this line fails to compile. That is the load-
-    /// bearing assertion of Phase S-4 (a); the per-bit checks below are
+    /// bearing assertion; the per-bit checks below are
     /// just confirmation that the const path produces the same numbers as
     /// the runtime call.
     const CONST_EVAL_SAMPLE_MP: EncodingMaskPattern =

@@ -10,10 +10,6 @@
 //! - DEMCR (0xE000_EDFC): Debug Exception and Monitor Control Register
 //! - FPB/BPU (0xE000_2000): Flash Patch / Breakpoint Unit
 
-// ---------------------------------------------------------------------------
-// CoreDebug registers
-// ---------------------------------------------------------------------------
-
 /// CoreDebug register state for a single core.
 ///
 /// Implements the DHCSR/DCRSR/DCRDR protocol that probe-rs uses to
@@ -165,10 +161,6 @@ pub enum DcrsrAction {
     WriteReg { reg: u16, value: u32 },
 }
 
-// ---------------------------------------------------------------------------
-// FPB / BPU (Flash Patch and Breakpoint Unit)
-// ---------------------------------------------------------------------------
-
 /// BP_MATCH / REPLACE field (bits [31:30] of FP_COMP).
 /// Controls halfword-granularity breakpoints for Thumb code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -296,10 +288,6 @@ impl<const N: usize> FpbUnit<N> {
             .collect()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

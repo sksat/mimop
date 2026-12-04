@@ -1,4 +1,4 @@
-//! Evaluator for the Layer 2 assertion expression DSL (Phase S-3).
+//! Evaluator for the Layer 2 assertion expression DSL.
 //!
 //! Walks an [`Expr`] tree against an [`AssertContext`] and produces a
 //! [`Value`] (or an error). The evaluator is strictly typed: `Int` and
@@ -166,10 +166,6 @@ pub fn parse_and_eval<C: AssertContext + ?Sized>(src: &str, ctx: &C) -> Result<V
     let expr = crate::assert_dsl::parse(src)?;
     eval_expr(&expr, ctx)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

@@ -34,7 +34,7 @@ pub struct ProfileCounters {
     ///    arbitration against another master in the same tick.
     /// 2. A CPU's exception-entry attempt was deferred to the next tick
     ///    because the 8-word stack frame would have hit a bank already
-    ///    owned by another master (Phase F-3 dual-core IRQ stacking).
+    ///    owned by another master.
     ///
     /// Both cases represent "this core lost a tick of forward progress to
     /// bus arbitration", which is the semantic the counter exists to track.
