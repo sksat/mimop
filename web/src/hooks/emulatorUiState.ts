@@ -14,15 +14,15 @@ interface StateInput {
   loadError?: string | null;
   running?: boolean;
   halted?: boolean;
-  hasStarted?: boolean;
+  tick?: number;
 }
 
-/** Idle is ready before the first run or step; afterward it is paused. */
+/** At tick zero the loaded firmware has not advanced. */
 export function deriveEmulatorUiState(input: StateInput): EmulatorUiState {
   if (input.loading) return "loading";
   if (input.loadError) return "load-failed";
   if (!input.loaded) return "no-firmware";
   if (input.halted) return "halted";
   if (input.running) return "running";
-  return input.hasStarted ? "paused" : "ready";
+  return (input.tick ?? 0) > 0 ? "paused" : "ready";
 }

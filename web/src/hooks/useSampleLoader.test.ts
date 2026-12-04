@@ -1,0 +1,59 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Sample } from "../samples";
+import { getSamplesForBoard, loadSample } from "../samples";
+import { useSampleLoader } from "./useSampleLoader";
+
+vi.mock("../samples", () => ({
+  getSamplesForBoard: vi.fn(),
+  loadSample: vi.fn(),
+}));
+
+const sample: Sample = {
+  id: "blink",
+  boards: ["pico"],
+  title: "Blink",
+  description: "Toggles LED",
+  file: "blink.elf",
+  size: 2,
+  sha256: "abc",
+  license: "MPL-2.0",
+  source: ["blink.s"],
+};
+
+const callbacks = {
+  beginSampleLoad: vi.fn(),
+  failSampleLoad: vi.fn(),
+  loadElf: vi.fn(),
+  retryLoad: vi.fn(),
+};
+
+describe("useSampleLoader", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getSamplesForBoard).mockResolvedValue([sample]);
+  });
+
+  it("retries the failed sample and clears it after a file load", async () => {
+    vi.mocked(loadSample)
+      .mockRejectedValueOnce(new Error("network error"))
+      .mockResolvedValueOnce(new Uint8Array([1, 2]));
+    const { result } = renderHook(() => useSampleLoader("pico", callbacks));
+    await waitFor(() => expect(result.current.samples).toEqual([sample]));
+
+    await act(async () => result.current.loadSelectedSample(sample));
+    expect(callbacks.failSampleLoad).toHaveBeenCalledWith(
+      "blink.elf",
+      expect.stringContaining("network error"),
+    );
+    await act(async () => result.current.retry());
+    expect(callbacks.loadElf).toHaveBeenCalledWith(
+      new Uint8Array([1, 2]),
+      "blink.elf",
+    );
+
+    act(() => result.current.loadFile(new Uint8Array([3]), "manual.elf"));
+    act(() => result.current.retry());
+    expect(callbacks.retryLoad).toHaveBeenCalledOnce();
+  });
+});

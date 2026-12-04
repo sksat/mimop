@@ -14,12 +14,21 @@ const defaultProps = {
   onRun: vi.fn(),
   onPause: vi.fn(),
   onStep: vi.fn(),
+  onReset: vi.fn(),
   onSetTargetSpeed: vi.fn(),
   debugDrawerOpen: false,
   onToggleDebugDrawer: vi.fn(),
 };
 
 describe("Controls", () => {
+  it("enables Reset for loaded firmware, including running and halted", () => {
+    const onReset = vi.fn();
+    const { rerender } = render(<Controls {...defaultProps} loaded={false} onReset={onReset} />);
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    rerender(<Controls {...defaultProps} running halted onReset={onReset} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(onReset).toHaveBeenCalledOnce();
+  });
   it("shows Run button when not running", () => {
     render(<Controls {...defaultProps} running={false} />);
     expect(screen.getByText("Run")).toBeInTheDocument();

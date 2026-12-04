@@ -47,6 +47,7 @@ Rebuild the WASM package after changing any Rust crate; Vite picks up the new
 ```sh
 pnpm lint
 pnpm test          # vitest (unit and component tests)
+pnpm build:samples # build sample firmware and manifest before E2E
 pnpm test:e2e      # Playwright; starts its own Vite server on port 5199
 ```
 
@@ -65,6 +66,7 @@ with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
 ## Build
 
 ```sh
+pnpm build:samples  # requires arm-none-eabi-as/gcc/ld and clang with AVR target
 pnpm build          # production build into dist/, served from /
 pnpm build:pages    # same, with base path /essiun/ for GitHub Pages
 pnpm preview        # serve a `pnpm build` dist/ at http://localhost:4173/
@@ -81,3 +83,5 @@ to GitHub Pages. It builds with `VITE_THIRD_PARTY_LICENSES=1`, which adds the
 no such link, so set it whenever you also generate the notices into `dist/`
 (and do generate them when you redistribute a build). The app is fully
 static; it needs no special response headers (no `SharedArrayBuffer`).
+
+Sample ELFs and `public/firmware/manifest.json` are build outputs from repository sources and installed toolchains. They are ignored by Git to prevent binaries drifting from sources. CI builds them before Pages and Playwright; without them, local development simply hides the sample picker.

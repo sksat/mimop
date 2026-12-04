@@ -45,6 +45,65 @@ describe("useEmulatorWorker", () => {
     vi.useRealTimers();
   });
 
+  it("resets with the same name, clears outputs, and rejects stale UART epochs", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
+    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "uart", port: 0, data: "old", epoch: 1 });
+    simulateEvent({ type: "rtt", data: "old RTT", format: "raw" });
+    simulateEvent({ type: "step_done", tick: 42, ledOn: false, halted: false, haltReason: undefined });
+    expect(result.current.tick).toBe(42);
+    act(() => result.current.reset());
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "reset" });
+    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.rttOutput).toBe("");
+    expect(result.current.fileName).toBe("good.elf");
+    simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
+    expect(result.current.uartOutputs[0]).toBe("");
+    simulateEvent({ type: "load_done" });
+    expect(result.current.uiState).toBe("ready");
+    expect(result.current.tick).toBe(0);
+  });
+
+  it("shows ready after a late state from the run before reset", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "blink.elf"));
+    simulateEvent({ type: "load_done" });
+    simulateEvent({
+      type: "state",
+      tick: 20,
+      running: true,
+      halted: false,
+      haltReason: undefined,
+      ledOn: false,
+      speed: undefined,
+      targetSpeed: "unlimited",
+    });
+    act(() => result.current.reset());
+    simulateEvent({
+      type: "state",
+      tick: 21,
+      running: true,
+      halted: false,
+      haltReason: undefined,
+      ledOn: false,
+      speed: undefined,
+      targetSpeed: "unlimited",
+    });
+    simulateEvent({ type: "load_done" });
+    simulateEvent({
+      type: "state",
+      tick: 0,
+      running: false,
+      halted: false,
+      haltReason: undefined,
+      ledOn: false,
+      speed: undefined,
+      targetSpeed: "unlimited",
+    });
+    expect(result.current.uiState).toBe("ready");
+  });
+
   it("starts with wasmReady=false", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     expect(result.current.wasmReady).toBe(false);

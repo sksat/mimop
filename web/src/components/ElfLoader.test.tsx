@@ -1,3 +1,4 @@
+import type { Sample } from "../samples";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ElfLoader } from "./ElfLoader";
@@ -15,6 +16,42 @@ const base = {
 };
 
 describe("ElfLoader", () => {
+  it("shows board samples and loads selected bytes", async () => {
+    const onLoad = vi.fn();
+    const sample: Sample = { id: "blink", boards: ["pico"], title: "Blink", description: "Toggles LED", file: "blink.elf", size: 2, sha256: "abc", license: "MPL-2.0", source: ["blink.s"] };
+    const onLoadSample = vi.fn(async () => onLoad(new Uint8Array([1, 2]), "blink.elf"));
+    const { rerender } = render(<ElfLoader {...base} samples={[sample]} onLoadSample={onLoadSample} onLoad={onLoad} />);
+    expect(screen.getByRole("group", { name: "Try a sample" })).toBeVisible();
+    expect(screen.getByText("Toggles LED")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Blink" }));
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([1, 2]), "blink.elf"));
+    rerender(<ElfLoader {...base} samples={[]} onLoadSample={onLoadSample} />);
+    expect(screen.queryByText("Try a sample")).not.toBeInTheDocument();
+  });
+
+  it("labels the sample selector once after firmware loads", () => {
+    const sample: Sample = {
+      id: "blink",
+      boards: ["pico"],
+      title: "Blink",
+      description: "Toggles LED",
+      file: "blink.elf",
+      size: 2,
+      sha256: "abc",
+      license: "MPL-2.0",
+      source: ["blink.s"],
+    };
+    render(
+      <ElfLoader
+        {...base}
+        state="ready"
+        fileName="blink.elf"
+        samples={[sample]}
+        onLoadSample={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Try a sample" })).toBeVisible();
+  });
   it("opens a labelled file input from its button", () => {
     render(<ElfLoader {...base} />);
     const input = screen.getByLabelText("Firmware file") as HTMLInputElement;

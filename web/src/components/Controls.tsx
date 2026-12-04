@@ -12,6 +12,7 @@ interface ControlsProps {
   onRun: () => void;
   onPause: () => void;
   onStep: () => void;
+  onReset: () => void;
   onSetTargetSpeed: (target: SpeedTarget) => void;
   /**
    * UI-5 follow-up: the DebugDrawer toggle now lives here (next to Run /
@@ -58,6 +59,7 @@ export function Controls({
   onRun,
   onPause,
   onStep,
+  onReset,
   onSetTargetSpeed,
   debugDrawerOpen,
   onToggleDebugDrawer,
@@ -90,6 +92,7 @@ export function Controls({
         >
           Step
         </button>
+        <button className="btn" onClick={onReset} disabled={!loaded}>Reset</button>
         <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <span className="panel-label" style={{ margin: 0 }}>Speed:</span>
           <select
@@ -120,7 +123,7 @@ export function Controls({
       {(!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
           {halted
-            ? `Halted${haltReason ? `: ${haltReason}` : ""}. Load another firmware to continue.`
+            ? `Halted${haltReason ? `: ${haltReason}` : ""}. Reset or load another firmware to continue.`
             : "Load firmware to enable Run and Step"}
         </p>
       )}

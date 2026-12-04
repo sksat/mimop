@@ -1,0 +1,54 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Board } from "../wasm";
+import { getSamplesForBoard, loadSample } from "../samples";
+import type { Sample } from "../samples";
+
+interface LoaderCallbacks {
+  beginSampleLoad: (name: string) => void;
+  failSampleLoad: (name: string, message: string) => void;
+  loadElf: (bytes: Uint8Array, name: string) => void;
+  retryLoad: () => void;
+}
+
+export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const failedSample = useRef<Sample | null>(null);
+  const { beginSampleLoad, failSampleLoad, loadElf, retryLoad } = callbacks;
+
+  useEffect(() => {
+    let active = true;
+    void getSamplesForBoard(board).then((items) => {
+      if (active) setSamples(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [board]);
+
+  const loadSelectedSample = useCallback(async (sample: Sample) => {
+    beginSampleLoad(sample.file);
+    try {
+      const bytes = await loadSample(sample);
+      failedSample.current = null;
+      loadElf(bytes, sample.file);
+    } catch (error) {
+      failedSample.current = sample;
+      failSampleLoad(sample.file, String(error));
+    }
+  }, [beginSampleLoad, failSampleLoad, loadElf]);
+
+  const loadFile = useCallback((bytes: Uint8Array, name: string) => {
+    failedSample.current = null;
+    loadElf(bytes, name);
+  }, [loadElf]);
+
+  const retry = useCallback(() => {
+    if (failedSample.current) {
+      void loadSelectedSample(failedSample.current);
+    } else {
+      retryLoad();
+    }
+  }, [loadSelectedSample, retryLoad]);
+
+  return { samples, loadSelectedSample, loadFile, retry };
+}

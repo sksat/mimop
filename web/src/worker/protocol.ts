@@ -5,6 +5,7 @@ export type SpeedTarget = number | "unlimited";
 export type WorkerCommand =
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array }
+  | { type: "reset" }
   | { type: "run" }
   | { type: "pause" }
   | { type: "step" }

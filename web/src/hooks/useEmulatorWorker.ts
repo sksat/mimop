@@ -17,7 +17,6 @@ export function useEmulatorWorker(board: Board) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadErrorKind, setLoadErrorKind] = useState<"read" | "load" | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
-  const [hasStarted, setHasStarted] = useState(false);
   const lastLoadRef = useRef<{ data: Uint8Array; name: string } | null>(null);
   const loadingRef = useRef(false);
   const [running, setRunning] = useState(false);
@@ -208,6 +207,7 @@ export function useEmulatorWorker(board: Board) {
           setLoadErrorKind(null);
           setLoaded(true);
           setRunning(false);
+          setTick(0);
           setWarning(null);
           setError(null);
           break;
@@ -235,7 +235,6 @@ export function useEmulatorWorker(board: Board) {
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setRunning(event.running);
-          if (event.running) setHasStarted(true);
           if (event.speed !== undefined) {
             setSpeed(event.speed);
           }
@@ -259,7 +258,6 @@ export function useEmulatorWorker(board: Board) {
           break;
         case "step_done":
           setTick(event.tick);
-          setHasStarted(true);
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
           setHalted(event.halted);
@@ -290,7 +288,7 @@ export function useEmulatorWorker(board: Board) {
     setRunning(false);
     setHalted(false);
     setHaltReason(undefined);
-    setHasStarted(false);
+    setTick(0);
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
@@ -312,10 +310,47 @@ export function useEmulatorWorker(board: Board) {
     send({ type: "load_elf", data });
   }, [setWarning, resetAllUartOutput]);
 
+  const reset = useCallback(() => {
+    if (!loaded) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setLoadError(null);
+    setRunning(false);
+    setHalted(false);
+    setHaltReason(undefined);
+    setTick(0);
+    uartEpochRef.current += 1;
+    resetAllUartOutput();
+    setRttOutput("");
+    setHasDefmt(false);
+    setDebugSnapshotRaw(null);
+    setGpio(undefined);
+    setWarning(null);
+    setError(null);
+    send({ type: "reset" });
+  }, [loaded, resetAllUartOutput, setWarning]);
+
   const retryLoad = useCallback(() => {
     const last = lastLoadRef.current;
     if (last) loadElf(last.data, last.name);
   }, [loadElf]);
+
+  const beginSampleLoad = useCallback((name: string) => {
+    setFileName(name);
+    setLoading(true);
+    setLoadError(null);
+    setLoadErrorKind(null);
+    setLoaded(false);
+  }, []);
+
+  const failSampleLoad = useCallback((name: string, message: string) => {
+    lastLoadRef.current = null;
+    setFileName(name);
+    setLoaded(false);
+    setLoading(false);
+    setLoadErrorKind("load");
+    setLoadError(`${message.replace(/\.+$/, "")}.`);
+  }, []);
 
   const failFileRead = useCallback((name: string, message: string) => {
     lastLoadRef.current = null;
@@ -381,7 +416,7 @@ export function useEmulatorWorker(board: Board) {
     loadError,
     running,
     halted,
-    hasStarted,
+    tick,
   });
 
   return {
@@ -390,7 +425,10 @@ export function useEmulatorWorker(board: Board) {
     loadError,
     loadErrorKind,
     retryLoad,
+    reset,
     failFileRead,
+    failSampleLoad,
+    beginSampleLoad,
     wasmReady,
     loaded,
     running,

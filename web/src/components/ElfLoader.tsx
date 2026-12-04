@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
   boardName: string;
+  samples?: Sample[];
+  onLoadSample?: (sample: Sample) => Promise<void>;
   state: EmulatorUiState;
   fileName: string | null;
   loadError: string | null;
@@ -15,6 +18,8 @@ interface ElfLoaderProps {
 
 export function ElfLoader({
   boardName,
+  samples = [],
+  onLoadSample,
   state,
   fileName,
   loadError,
@@ -32,9 +37,10 @@ export function ElfLoader({
   const [dropMessage, setDropMessage] = useState<string | null>(null);
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blocked = disabled || state === "loading" || readingName !== null;
-  const blockedReason = state === "loading" || readingName !== null
-    ? "Wait for firmware to finish loading"
-    : "Pause the emulator to load other firmware";
+  const blockedReason =
+    state === "loading" || readingName !== null
+      ? "Wait for firmware to finish loading"
+      : "Pause the emulator to load other firmware";
 
   const notifyBlocked = useCallback(() => {
     setDropMessage(blockedReason);
@@ -42,21 +48,24 @@ export function ElfLoader({
     dropTimer.current = setTimeout(() => setDropMessage(null), 5000);
   }, [blockedReason]);
 
-  const readFile = useCallback(async (file: File) => {
-    if (blocked) {
-      notifyBlocked();
-      return;
-    }
-    lastFileRef.current = file;
-    setReadingName(file.name);
-    try {
-      onLoad(new Uint8Array(await file.arrayBuffer()), file.name);
-    } catch (error) {
-      onReadError(file.name, String(error));
-    } finally {
-      setReadingName(null);
-    }
-  }, [blocked, notifyBlocked, onLoad, onReadError]);
+  const readFile = useCallback(
+    async (file: File) => {
+      if (blocked) {
+        notifyBlocked();
+        return;
+      }
+      lastFileRef.current = file;
+      setReadingName(file.name);
+      try {
+        onLoad(new Uint8Array(await file.arrayBuffer()), file.name);
+      } catch (error) {
+        onReadError(file.name, String(error));
+      } finally {
+        setReadingName(null);
+      }
+    },
+    [blocked, notifyBlocked, onLoad, onReadError],
+  );
 
   useEffect(() => {
     const hasFiles = (event: DragEvent) =>
@@ -96,9 +105,12 @@ export function ElfLoader({
     };
   }, [blocked, notifyBlocked, readFile]);
 
-  useEffect(() => () => {
-    if (dropTimer.current) clearTimeout(dropTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (dropTimer.current) clearTimeout(dropTimer.current);
+    },
+    [],
+  );
 
   const retry = () => {
     if (loadErrorKind === "read" && lastFileRef.current) {
@@ -144,14 +156,67 @@ export function ElfLoader({
           {fileName ? "Load another…" : "Choose ELF file"}
         </button>
         {state === "load-failed" && (
-          <button type="button" className="btn" onClick={retry} disabled={blocked}>
+          <button
+            type="button"
+            className="btn"
+            onClick={retry}
+            disabled={blocked}
+          >
             Try again
           </button>
         )}
       </div>
+      {samples.length > 0 &&
+        onLoadSample &&
+        (state === "no-firmware" || state === "load-failed" ? (
+          <div
+            className="elf-samples"
+            role="group"
+            aria-labelledby="sample-group-label"
+          >
+            <p id="sample-group-label">Try a sample</p>
+            {samples.map((sample) => (
+              <div key={sample.id} className="elf-sample">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={blocked}
+                  onClick={() => void onLoadSample(sample)}
+                >
+                  {sample.title}
+                </button>
+                <span>{sample.description}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <label>
+            Try a sample
+            <select
+              className="speed-select"
+              disabled={blocked}
+              value=""
+              onChange={(event) => {
+                const sample = samples.find(
+                  (item) => item.id === event.target.value,
+                );
+                if (sample) void onLoadSample(sample);
+              }}
+            >
+              <option value="">Choose sample…</option>
+              {samples.map((sample) => (
+                <option key={sample.id} value={sample.id}>
+                  {sample.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
       {blocked && <p className="elf-hint">{blockedReason}</p>}
       {dropMessage && (
-        <p className="elf-drop-message" role="status">{dropMessage}</p>
+        <p className="elf-drop-message" role="status">
+          {dropMessage}
+        </p>
       )}
       <input
         ref={inputRef}

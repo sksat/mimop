@@ -105,6 +105,42 @@ describe("emulator worker message handler", () => {
     return createHandler(postMessage, mockCreateEmulator);
   }
 
+  describe("reset command", () => {
+    it("reports an error if no firmware has loaded", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "reset" });
+      expect(posted).toContainEqual({ type: "error", message: "No firmware loaded to reset" });
+    });
+    it("reloads the last successful bytes, bumps the UART epoch, and stops running", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      const good = new Uint8Array([1, 2]);
+      handler({ type: "load_elf", data: good });
+      mockBridge.run_slice.mockReturnValue(1);
+      mockBridge.current_tick.mockReturnValue(1);
+      handler({ type: "run" });
+      handler({ type: "reset" });
+      expect(mockBridge.load_elf).toHaveBeenLastCalledWith(good);
+      expect(mockBridge.load_elf).toHaveBeenCalledTimes(2);
+      mockBridge.drain_uart_tx_string.mockReturnValueOnce("fresh");
+      handler({ type: "step" });
+      expect(posted).toContainEqual({ type: "uart", port: 0, data: "fresh", epoch: 2 });
+      expect(posted.filter(e => e.type === "load_done")).toHaveLength(2);
+      expect(posted.filter(e => e.type === "state").at(-1)).toMatchObject({ running: false });
+    });
+    it("retains the last good ELF after a failed load", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      const good = new Uint8Array([1]);
+      handler({ type: "load_elf", data: good });
+      mockBridge.load_elf.mockImplementationOnce(() => { throw Error("bad ELF"); });
+      handler({ type: "load_elf", data: new Uint8Array([9]) });
+      handler({ type: "reset" });
+      expect(mockBridge.load_elf).toHaveBeenLastCalledWith(good);
+    });
+  });
+
   describe("init command", () => {
     it("creates an emulator and posts init_done", () => {
       const handler = createTestHandler();

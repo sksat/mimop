@@ -21,3 +21,6 @@ web/test-results/
 # Claude Code local state (machine-specific permissions / agent worktrees)
 .claude/settings.json
 .claude/worktrees/
+
+# Derived sample firmware; build with pnpm build:samples
+web/public/firmware/

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:samples": "node scripts/build-samples.mjs",
     "build:pages": "tsc -b && vite build --base=/essiun/",
     "lint": "eslint .",
     "preview": "vite preview",

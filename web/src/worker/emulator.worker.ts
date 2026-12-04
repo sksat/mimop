@@ -127,7 +127,7 @@ export function createHandler(
   let uartPorts: readonly number[] = [0];
   /**
    * WF-G: generation counter for UART TX events, bumped on every
-   * `load_elf` command.
+   * `load_elf` and `reset` command.
    *
    * `useEmulatorWorker.loadElf()` clears its terminals synchronously and
    * then posts `load_elf`, but any `uart` event this worker had already
@@ -135,16 +135,16 @@ export function createHandler(
    * thread *after* the clear and appends the previous firmware's tail to
    * a terminal that is supposed to be empty. Stamping each event with
    * the generation it was produced in lets the hook drop exactly those
-   * — it counts `load_elf` calls itself, so anything tagged with an
+   * — it counts both commands itself, so anything tagged with an
    * older generation is by definition pre-reset.
    *
-   * The bump happens before the `!emu` guard in the handler, so the
-   * count tracks commands *sent*, not loads that succeeded: an
-   * uninitialised worker that answers `load_elf` with an error must
-   * still end up on the same generation as the hook, or every later byte
-   * would be discarded as stale.
+   * The bump happens before the `!emu` guard, so the count tracks
+   * commands sent, not successful loads. A failed `load_elf` or `reset`
+   * must still advance with the hook or later bytes would be discarded.
    */
   let uartEpoch = 0;
+  // Last successfully loaded firmware bytes for reset; init clears them.
+  let lastGoodElf: Uint8Array | null = null;
 
   // UI-5: debug snapshot subscription state. Gate everything behind
   // `subscribed` so the hot path pays zero cost when the drawer is
@@ -555,11 +555,69 @@ export function createHandler(
     }
   }
 
+  function loadElf(data: Uint8Array) {
+    // WF-G: both load_elf and reset count here, before the emulator check.
+    uartEpoch += 1;
+    if (!emu) {
+      post({ type: "error", message: "emulator not initialized" });
+      return;
+    }
+    // Stop run loop before loading (pause equivalent).
+    running = false;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    zeroDelayScheduler.cancel();
+    // Discard remaining output from previous firmware (don't post —
+    // the frontend has already cleared its terminals in loadElf()).
+    discardAllUartTx();
+    emu.drain_rtt_string();
+    // UI-8 follow-up: pre-clear pending RX unconditionally. The
+    // Rust bridge (`EmulatorBridge::load_elf`) re-creates the
+    // board BEFORE parsing the firmware, so even a parse failure
+    // leaves the emulator state blank-reset — any queued bytes
+    // were addressed to the previous firmware and must never leak
+    // into the freshly booted (or blank) one. This matches the
+    // stale-input leak guard UI-7 established.
+    clearPendingUartRx();
+    try {
+      emu.load_elf(data);
+      lastGoodElf = new Uint8Array(data);
+      post({ type: "load_done" });
+      // Warn if RTT not detected for RP2040 firmware.
+      // Posted after load_done so the hook clears stale warnings first.
+      if (emu.is_rp2040() && !emu.has_rtt()) {
+        post({
+          type: "warning",
+          message:
+            "No _SEGGER_RTT symbol or defmt metadata found — RTT/defmt output disabled",
+        });
+      }
+      // Send initial state so UI can show tick=0, LED=OFF etc.
+      post({
+        type: "state",
+        ...readState(),
+        running: false,
+        speed: undefined,
+        targetSpeed,
+      });
+      // UI-5 follow-up: previous firmware's envelope is now stale
+      // (registers/DMA/PIO all reset). Push one fresh snapshot so the
+      // DebugDrawer replaces it immediately instead of waiting for the
+      // next interval tick or the first run/step.
+      if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+    } catch (e) {
+      post({ type: "error", message: String(e) });
+    }
+  }
+
   return function handle(cmd: WorkerCommand) {
     switch (cmd.type) {
       case "init": {
         try {
           emu = createEmulator(cmd.board);
+          lastGoodElf = null;
           // WF-D: resolve the board's UART port list before anything can
           // drain. Only reached when construction succeeded, so a bogus
           // board id never installs a port list.
@@ -573,63 +631,15 @@ export function createHandler(
       }
 
       case "load_elf": {
-        // WF-G: open the new UART generation first — before the `!emu`
-        // guard, before the TX discard. Everything already posted
-        // belongs to the previous firmware, and the hook counts
-        // `load_elf` commands rather than successes, so this bump must
-        // be unconditional to stay in step with it.
-        uartEpoch += 1;
-        if (!emu) {
-          post({ type: "error", message: "emulator not initialized" });
+        loadElf(cmd.data);
+        break;
+      }
+      case "reset": {
+        if (!lastGoodElf) {
+          post({ type: "error", message: "No firmware loaded to reset" });
           break;
         }
-        // Stop run loop before loading (pause equivalent).
-        running = false;
-        if (timerId !== null) {
-          clearTimeout(timerId);
-          timerId = null;
-        }
-        zeroDelayScheduler.cancel();
-        // Discard remaining output from previous firmware (don't post —
-        // the frontend has already cleared its terminals in loadElf()).
-        discardAllUartTx();
-        emu.drain_rtt_string();
-        // UI-8 follow-up: pre-clear pending RX unconditionally. The
-        // Rust bridge (`EmulatorBridge::load_elf`) re-creates the
-        // board BEFORE parsing the firmware, so even a parse failure
-        // leaves the emulator state blank-reset — any queued bytes
-        // were addressed to the previous firmware and must never leak
-        // into the freshly booted (or blank) one. This matches the
-        // stale-input leak guard UI-7 established.
-        clearPendingUartRx();
-        try {
-          emu.load_elf(cmd.data);
-          post({ type: "load_done" });
-          // Warn if RTT not detected for RP2040 firmware.
-          // Posted after load_done so the hook clears stale warnings first.
-          if (emu.is_rp2040() && !emu.has_rtt()) {
-            post({
-              type: "warning",
-              message:
-                "No _SEGGER_RTT symbol or defmt metadata found — RTT/defmt output disabled",
-            });
-          }
-          // Send initial state so UI can show tick=0, LED=OFF etc.
-          post({
-            type: "state",
-            ...readState(),
-            running: false,
-            speed: undefined,
-            targetSpeed,
-          });
-          // UI-5 follow-up: previous firmware's envelope is now stale
-          // (registers/DMA/PIO all reset). Push one fresh snapshot so the
-          // DebugDrawer replaces it immediately instead of waiting for the
-          // next interval tick or the first run/step.
-          if (debugSnapshotSubscribed) emitDebugSnapshotNow();
-        } catch (e) {
-          post({ type: "error", message: String(e) });
-        }
+        loadElf(lastGoodElf);
         break;
       }
 

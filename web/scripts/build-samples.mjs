@@ -1,0 +1,213 @@
+/** Firmware and manifest are build outputs; sources and toolchains are authoritative. */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const output = path.join(root, "web/public/firmware");
+const rp0 = "soc/rp2040/tests/firmware/";
+const rp2 = "soc/rp2350/tests/firmware/";
+const avr = "soc/atmega328p/tests/firmware/";
+
+const catalog = [
+  {
+    id: "rp2040-blink",
+    boards: ["pico", "xiao-rp2040"],
+    title: "Blink GPIO25",
+    description: "Toggles the GPIO25 LED every 0.5 s of emulated time.",
+    source: [rp0 + "blink_toggle.s", rp0 + "minimal.ld"],
+    recipe: "rp2040-asm",
+  },
+  {
+    id: "rp2040-uart-echo",
+    boards: ["pico", "xiao-rp2040"],
+    title: "Dual UART echo",
+    description:
+      "Prints port0 ready and port1 ready on UART0 and UART1, " +
+      "then echoes bytes sent to each port.",
+    source: [
+      rp0 + "uart_dual_echo.c",
+      rp0 + "uart_dual_echo_startup.s",
+      rp0 + "minimal.ld",
+    ],
+    recipe: "rp2040-c",
+  },
+  {
+    id: "rp2350-blink",
+    boards: ["pico2", "xiao-rp2350"],
+    title: "Fast GPIO25 blink",
+    description:
+      "Toggles the GPIO25 LED in a tight loop; " +
+      "it changes too fast to see individual blinks.",
+    source: [rp2 + "blink_sio.s", rp2 + "minimal.ld"],
+    recipe: "rp2350-asm",
+  },
+  {
+    id: "rp2350-uart-hi",
+    boards: ["pico2", "xiao-rp2350"],
+    title: "UART hi",
+    description: "Writes hi to UART0.",
+    source: [rp2 + "uart_hi.s", rp2 + "minimal.ld"],
+    recipe: "rp2350-asm",
+  },
+  {
+    id: "uno-blink",
+    boards: ["arduino-uno"],
+    title: "UNO blink",
+    description: "Toggles the D13 LED with roughly 1,000 delay-loop iterations between changes.",
+    source: [avr + "blink.S"],
+    recipe: "avr",
+  },
+  {
+    id: "uno-uart-hello",
+    boards: ["arduino-uno"],
+    title: "UNO UART hello",
+    description: "Writes Hello to USART0 once.",
+    source: [avr + "uart_hello.S"],
+    recipe: "avr",
+  },
+];
+
+function run(tool, args) {
+  const result = spawnSync(tool, args, { encoding: "utf8" });
+  if (result.error?.code === "ENOENT") {
+    throw Error(
+      `Missing tool: ${tool}. Install the ARM and AVR toolchains before building samples.`,
+    );
+  }
+  if (result.status !== 0) {
+    throw Error(`${tool} failed: ${result.stderr || result.stdout}`);
+  }
+  return result.stdout;
+}
+
+function hasLoadableCode(bytes) {
+  if (bytes.toString("ascii", 1, 4) !== "ELF") return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const elfClass = bytes[4];
+  const littleEndian = bytes[5] === 1;
+  if ((elfClass !== 1 && elfClass !== 2) || (bytes[5] !== 1 && bytes[5] !== 2)) {
+    return false;
+  }
+  const headerOffset = elfClass === 1 ? 28 : 32;
+  const entrySizeOffset = elfClass === 1 ? 42 : 54;
+  const countOffset = elfClass === 1 ? 44 : 56;
+  if (bytes.length < countOffset + 2) return false;
+  const programOffset = elfClass === 1
+    ? view.getUint32(headerOffset, littleEndian)
+    : Number(view.getBigUint64(headerOffset, littleEndian));
+  const entrySize = view.getUint16(entrySizeOffset, littleEndian);
+  const count = view.getUint16(countOffset, littleEndian);
+  const fileSizeOffset = elfClass === 1 ? 16 : 32;
+  if (entrySize < fileSizeOffset + (elfClass === 1 ? 4 : 8)) return false;
+  for (let i = 0; i < count; i += 1) {
+    const entry = programOffset + i * entrySize;
+    if (!Number.isSafeInteger(entry) || entry + entrySize > bytes.length) {
+      return false;
+    }
+    if (view.getUint32(entry, littleEndian) !== 1) continue;
+    const size = elfClass === 1
+      ? view.getUint32(entry + fileSizeOffset, littleEndian)
+      : view.getBigUint64(entry + fileSizeOffset, littleEndian);
+    if (size > 0) return true;
+  }
+  return false;
+}
+
+const toolNames = [
+  "arm-none-eabi-as",
+  "arm-none-eabi-gcc",
+  "arm-none-eabi-ld",
+  "clang",
+];
+const toolchains = Object.fromEntries(
+  toolNames.map((tool) => {
+    const version = run(tool, ["--version"]).split("\n")[0];
+    console.log(`${tool}: ${version}`);
+    return [tool, version];
+  }),
+);
+
+const temp = await mkdtemp(path.join(tmpdir(), "essiun-samples-"));
+try {
+  await mkdir(output, { recursive: true });
+  const samples = [];
+  for (const item of catalog) {
+    const { id, boards, title, description, source, recipe } = item;
+    const elf = path.join(temp, `${id}.elf`);
+    const src = source.map((file) => path.join(root, file));
+    const obj = path.join(temp, `${id}.o`);
+    if (recipe === "avr") {
+      run("clang", [
+        "--target=avr",
+        "-mmcu=atmega328p",
+        "-nostdlib",
+        "-Wl,-e,__start",
+        src[0],
+        "-o",
+        elf,
+      ]);
+    } else if (recipe === "rp2040-c") {
+      const startup = path.join(temp, `${id}-startup.o`);
+      run("arm-none-eabi-as", [
+        "-mcpu=cortex-m0plus",
+        "-mthumb",
+        src[1],
+        "-o",
+        startup,
+      ]);
+      run("arm-none-eabi-gcc", [
+        "-mcpu=cortex-m0plus",
+        "-mthumb",
+        "-nostdlib",
+        "-ffreestanding",
+        "-Os",
+        "-c",
+        src[0],
+        "-o",
+        obj,
+      ]);
+      run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
+    } else {
+      const cpu = recipe === "rp2040-asm" ? "cortex-m0plus" : "cortex-m33";
+      const args = [`-mcpu=${cpu}`, "-mthumb"];
+      if (recipe === "rp2350-asm") args.push("-I", path.dirname(src[0]));
+      run("arm-none-eabi-as", [...args, src[0], "-o", obj]);
+      run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
+    }
+
+    const bytes = await readFile(elf);
+    if (!hasLoadableCode(bytes)) {
+      throw Error(`${id}.elf has no nonempty PT_LOAD segment`);
+    }
+    const file = `${id}.elf`;
+    await copyFile(elf, path.join(output, file));
+    samples.push({
+      id,
+      boards,
+      title,
+      description,
+      file,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      license: "MPL-2.0",
+      source,
+    });
+  }
+  await writeFile(
+    path.join(output, "manifest.json"),
+    `${JSON.stringify({ version: 1, toolchains, samples }, null, 2)}\n`,
+  );
+} finally {
+  await rm(temp, { recursive: true, force: true });
+}

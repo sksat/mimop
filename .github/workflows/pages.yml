@@ -83,6 +83,8 @@ jobs:
           VITE_THIRD_PARTY_LICENSES: "1"
         run: |
           pnpm install --frozen-lockfile
+          sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+          pnpm build:samples
           pnpm build:pages
       - uses: taiki-e/install-action@v2.52.5
         with:

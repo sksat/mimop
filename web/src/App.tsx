@@ -19,6 +19,7 @@ import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
+import { useSampleLoader } from "./hooks/useSampleLoader";
 import type { GpioSnapshot, LedRgb } from "./worker/protocol";
 
 interface BoardArtProps {
@@ -81,6 +82,7 @@ const UART_HEIGHT_STACKED = 150;
 function Workbench({ board }: { board: Board }) {
   const emu = useEmulatorWorker(board);
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
+  const sampleLoader = useSampleLoader(board, emu);
 
   const uartPorts = BOARD_UART_PORTS[board];
   const uartHeight =
@@ -133,7 +135,6 @@ function Workbench({ board }: { board: Board }) {
             ledRgb={emu.ledRgb}
             gpio={emu.gpio}
           />
-
         </div>
 
         <div className="workbench-controls">
@@ -141,14 +142,16 @@ function Workbench({ board }: { board: Board }) {
             <h2 className="elf-panel-title">Firmware</h2>
             <ElfLoader
               boardName={getBoardInfo(board).displayName}
+              samples={sampleLoader.samples}
+              onLoadSample={sampleLoader.loadSelectedSample}
               state={emu.uiState}
               fileName={emu.fileName}
               loadError={emu.loadError}
               loadErrorKind={emu.loadErrorKind}
               disabled={emu.running}
-              onLoad={emu.loadElf}
+              onLoad={sampleLoader.loadFile}
               onReadError={emu.failFileRead}
-              onRetry={emu.retryLoad}
+              onRetry={sampleLoader.retry}
             />
           </div>
           <Controls
@@ -163,6 +166,7 @@ function Workbench({ board }: { board: Board }) {
             onRun={emu.run}
             onPause={emu.pause}
             onStep={emu.step}
+            onReset={emu.reset}
             onSetTargetSpeed={emu.setTargetSpeed}
             debugDrawerOpen={debugDrawerOpen}
             onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
@@ -199,7 +203,11 @@ function Workbench({ board }: { board: Board }) {
                 label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
               />
             )}
-            {emu.error && <div className="elf-error" role="alert">{emu.error}</div>}
+            {emu.error && (
+              <div className="elf-error" role="alert">
+                {emu.error}
+              </div>
+            )}
             {emu.warning && (
               <div className="warning-banner" role="status">
                 <span className="warning-banner-text">{emu.warning}</span>
