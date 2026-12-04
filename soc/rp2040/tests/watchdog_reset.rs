@@ -122,6 +122,81 @@ fn watchdog_boot_magic_and_fallback() {
     bad.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
     bad.step_one();
     assert_eq!(bad.core0.cpu.pc, 0x2000_0000);
+    assert_eq!(bad.periph.watchdog.read(0x1c, 1), 0);
+}
+
+#[test]
+fn fresh_watchdog_rate_follows_e1_registry() {
+    let mut sys = spin();
+    let dec = if sys.errata().is_enabled(&RP2040_E1) {
+        2
+    } else {
+        1
+    };
+    sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    assert_eq!(sys.periph.watchdog.deadline(), 125 * 6u64.div_ceil(dec));
+}
+
+#[test]
+fn debugger_memory_writes_arm_watchdog_mmio() {
+    let mut sys = spin();
+    assert_eq!(
+        DebugTarget::write_memory(&mut sys, 0x4005_8004, &6u32.to_le_bytes()),
+        4
+    );
+    assert_eq!(
+        DebugTarget::write_memory(&mut sys, 0x4005_8000, &(1u32 << 30).to_le_bytes()),
+        4
+    );
+    assert_eq!(sys.periph.watchdog.deadline(), 375);
+}
+
+#[test]
+fn debugger_pause_freezes_and_resume_preserves_remaining_count() {
+    let mut sys = spin();
+    sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+    sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    sys.run_until(essiun_core::time::Tick(126));
+    DebugTarget::halt(&mut sys, 0);
+    let remaining = sys.periph.watchdog.read(0, 126) & 0x00ff_ffff;
+    sys.run_until(essiun_core::time::Tick(2_000));
+    assert_eq!(sys.periph.watchdog.read(8, 2_000), 0);
+    assert_eq!(sys.periph.watchdog.read(0, 2_000) & 0x00ff_ffff, remaining);
+    assert!(DebugTarget::is_halted(&sys, 0));
+    DebugTarget::resume(&mut sys, 0);
+    assert_eq!(
+        sys.periph.watchdog.deadline(),
+        2_000 + 125 * u64::from(remaining.div_ceil(2))
+    );
+}
+
+#[test]
+fn watchdog_runs_when_debug_pause_bit_is_clear() {
+    let mut sys = spin();
+    sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+    sys.periph.watchdog.write(0, 1 << 25, WriteKind::Clr, 0);
+    sys.periph.watchdog.write(4, 2, WriteKind::Normal, 0);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    DebugTarget::halt(&mut sys, 0);
+    sys.run_until(essiun_core::time::Tick(300));
+    assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 1);
+    assert!(DebugTarget::is_halted(&sys, 0));
+}
+
+#[test]
+fn core1_debug_pause_freezes_watchdog() {
+    let mut sys = spin();
+    sys.periph.watchdog.write(4, 2, WriteKind::Normal, 0);
+    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
+    DebugTarget::halt(&mut sys, 1);
+    sys.run_until(essiun_core::time::Tick(300));
+    assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 0);
+    assert_eq!(
+        sys.periph.watchdog.read(0, sys.current_tick.0) & 0x00ff_ffff,
+        2
+    );
 }
 
 #[test]

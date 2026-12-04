@@ -2030,6 +2030,9 @@ impl Default for Rp2040System {
 
 impl Rp2040System {
     pub fn new() -> Self {
+        let errata = ErrataSet::default();
+        let mut watchdog = Watchdog::new();
+        watchdog.set_decrement(if errata.is_enabled(&RP2040_E1) { 2 } else { 1 }, 0);
         Self {
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
@@ -2054,7 +2057,7 @@ impl Rp2040System {
                 xosc: Xosc::new(),
                 pll_sys: Pll::new(0x4002_8000),
                 pll_usb: Pll::new(0x4002_c000),
-                watchdog: Watchdog::new(),
+                watchdog,
                 leniency: LeniencyBits::default(),
                 psm: Psm::new(),
                 resets: Resets::new(),
@@ -2100,8 +2103,14 @@ impl Rp2040System {
             fused_dual_ticks: 0,
             batch_exits: 0,
             code_cache_flushes: 0,
-            errata: ErrataSet::default(),
+            errata,
         }
+    }
+
+    fn refresh_watchdog_debug_pause(&mut self) {
+        self.periph
+            .watchdog
+            .set_debug_halted(self.debug_halted, self.current_tick.0);
     }
 
     pub fn errata(&self) -> &ErrataSet {
@@ -4337,6 +4346,7 @@ impl DebugTarget for Rp2040System {
     fn halt(&mut self, core: CoreId) {
         if (core as usize) < 2 {
             self.debug_halted[core as usize] = true;
+            self.refresh_watchdog_debug_pause();
         }
     }
 
@@ -4354,6 +4364,7 @@ impl DebugTarget for Rp2040System {
                 self.skip_bp_once[idx] = true;
             }
             self.debug_halted[idx] = false;
+            self.refresh_watchdog_debug_pause();
         }
     }
 
@@ -4367,10 +4378,12 @@ impl DebugTarget for Rp2040System {
         let other = 1 - core_idx;
         let other_was_halted = self.debug_halted[other];
         self.debug_halted[other] = true;
+        self.refresh_watchdog_debug_pause();
 
         // Check if the target core is not running (core1 not yet launched).
         if core_idx == 1 && !self.core1.is_running() {
             self.debug_halted[other] = other_was_halted;
+            self.refresh_watchdog_debug_pause();
             return StopReason::Error("core is not running".into());
         }
 
@@ -4386,6 +4399,7 @@ impl DebugTarget for Rp2040System {
         // Also temporarily disable breakpoints to allow stepping over
         // an active breakpoint at the current PC.
         self.debug_halted[core_idx] = false;
+        self.refresh_watchdog_debug_pause();
         let saved_breakpoints = std::mem::take(&mut self.breakpoints);
 
         // Run one full system step
@@ -4403,6 +4417,7 @@ impl DebugTarget for Rp2040System {
         self.breakpoints = saved_breakpoints;
         self.debug_halted[core_idx] = true;
         self.debug_halted[other] = other_was_halted;
+        self.refresh_watchdog_debug_pause();
         result
     }
 
@@ -4542,6 +4557,25 @@ impl DebugTarget for Rp2040System {
     }
 
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        if data.len() == 4
+            && addr & 3 == 0
+            // Only registers without step-effect side channels: a debugger
+            // write lands between steps, so FRCE_OFF/RESET effects that the
+            // step loop applies would be lost or deferred.
+            && (Watchdog::contains(addr)
+                || (Psm::contains(addr) && addr & 0x3fff == 8)
+                || (Resets::contains(addr) && addr & 0x3fff == 4))
+            && sysctrl::write(
+                &mut self.periph,
+                &mut self.effects,
+                addr,
+                u32::from_le_bytes(data.try_into().unwrap()),
+                WriteKind::Normal,
+                self.current_tick.0,
+            )
+        {
+            return 4;
+        }
         let mut count = 0;
         for (i, &byte) in data.iter().enumerate() {
             let a = addr.wrapping_add(i as u32);
@@ -4618,6 +4652,7 @@ impl DebugTarget for Rp2040System {
                     self.skip_bp_once[0] = false;
                 } else {
                     self.debug_halted[0] = true;
+                    self.refresh_watchdog_debug_pause();
                     return StopReason::Breakpoint(self.core0.cpu.pc);
                 }
             } else {
@@ -4631,6 +4666,7 @@ impl DebugTarget for Rp2040System {
                     self.skip_bp_once[1] = false;
                 } else {
                     self.debug_halted[1] = true;
+                    self.refresh_watchdog_debug_pause();
                     return StopReason::Breakpoint(self.core1.cpu.pc);
                 }
             } else {
@@ -4655,6 +4691,7 @@ impl DebugTarget for Rp2040System {
         // Final breakpoint check — catches hits that land on the tick-limit boundary.
         if !self.debug_halted[0] && self.breakpoints.contains_key(&self.core0.cpu.pc) {
             self.debug_halted[0] = true;
+            self.refresh_watchdog_debug_pause();
             return StopReason::Breakpoint(self.core0.cpu.pc);
         }
         if self.core1.is_running()
@@ -4662,6 +4699,7 @@ impl DebugTarget for Rp2040System {
             && self.breakpoints.contains_key(&self.core1.cpu.pc)
         {
             self.debug_halted[1] = true;
+            self.refresh_watchdog_debug_pause();
             return StopReason::Breakpoint(self.core1.cpu.pc);
         }
         StopReason::HaltRequest
@@ -5471,7 +5509,6 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
-                debug_assert!(!Watchdog::contains(addr) || self.effects.batch_break);
                 if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
                         self.periph.io_bank0.write(addr, value);

@@ -5456,6 +5456,20 @@ fn watchdog_spin(load_value: u32, start: u64) -> Rp2040System {
 }
 
 #[test]
+fn watchdog_core1_pause_matches_single_steps() {
+    let make = || {
+        let mut sys = watchdog_spin(4, 0);
+        DebugTarget::halt(&mut sys, 1);
+        sys
+    };
+    compare(make(), make(), &[1, 125, 500, 1_000]);
+    let mut probe = make();
+    probe.run_until(Tick(1_000));
+    assert_eq!(probe.periph.watchdog.read(8, 1_000), 0);
+    assert!(probe.batched_ticks() > 0);
+}
+
+#[test]
 fn watchdog_deadlines_cross_cpu_only_windows() {
     for start in [0, 1, 63, 124, 125, 126, 255, 256] {
         let make = || watchdog_spin(14, start);

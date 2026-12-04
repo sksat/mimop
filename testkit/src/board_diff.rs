@@ -8,6 +8,7 @@
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{BoardControl, BoardSystem, UartRxAccept};
 use essiun_core::debug::BreakpointId;
+use essiun_core::debug::DebugTarget;
 use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
 use essiun_core::time::Tick;
 use proptest::prelude::*;
@@ -24,6 +25,31 @@ pub enum Op<E> {
     SetBaudOverride { port: u8, baud: Option<u32> },
     Reload(usize),
     Ext(E),
+}
+
+pub fn arm_rp2040_watchdog<T: DebugTarget>(
+    soc: &mut T,
+    load: u16,
+    pause_dbg: bool,
+    wdsel_resets: bool,
+) {
+    let mut write = |addr, value: u32| {
+        assert_eq!(soc.write_memory(addr, &value.to_le_bytes()), 4);
+    };
+    write(0x4001_0008, if wdsel_resets { 0x1fffc } else { 0x1_8000 });
+    write(0x4000_c004, if wdsel_resets { 0x01ff_ffff } else { 0 });
+    write(0x4005_8004, u32::from(load));
+    let ctrl = (1 << 30) | if pause_dbg { 0x0700_0000 } else { 1 << 24 };
+    write(0x4005_8000, ctrl);
+}
+
+pub fn rp2040_watchdog_observation<T: DebugTarget>(soc: &T) -> (u32, u32) {
+    let read = |addr| {
+        let mut bytes = [0; 4];
+        assert_eq!(soc.read_memory(addr, &mut bytes), 4);
+        u32::from_le_bytes(bytes)
+    };
+    (read(0x4005_8000), read(0x4005_8008))
 }
 
 pub fn strategy<E: Clone + Debug + 'static>(

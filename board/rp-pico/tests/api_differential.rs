@@ -1,5 +1,6 @@
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::BoardSystem;
+use essiun_core::board_io::BoardInput;
 use essiun_core::debug::{BreakpointId, DebugTarget};
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
@@ -33,6 +34,13 @@ enum Ext {
     /// this checks slice splitting of the debugger loop, not the fast path.
     DebugContinue(u64),
     Reset,
+    RunPin,
+    ArmWatchdog {
+        load: u16,
+        pause_dbg: bool,
+        wdsel_resets: bool,
+    },
+    TriggerWatchdog,
 }
 
 fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool) {
@@ -80,6 +88,21 @@ fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool)
             b.soc_mut().reset();
             breaks.clear();
         }
+        Ext::RunPin => b.reset().unwrap(),
+        Ext::ArmWatchdog {
+            load,
+            pause_dbg,
+            wdsel_resets,
+        } => {
+            board_diff::arm_rp2040_watchdog(b.soc_mut(), load, pause_dbg, wdsel_resets);
+        }
+        Ext::TriggerWatchdog => {
+            assert_eq!(
+                b.soc_mut()
+                    .write_memory(0x4005_8000, &(1u32 << 31).to_le_bytes()),
+                4
+            );
+        }
     }
 }
 
@@ -95,6 +118,7 @@ fn extra(b: &PicoSystem) -> String {
                 .collect::<Vec<_>>(),
             b.read_memory(0x4003_4018, MemWidth::U32), // UART0 FR, side-effect-free
             b.read_memory(0x4003_4000, MemWidth::U32), // UART0 DR debugger peek
+            board_diff::rp2040_watchdog_observation(b.soc()),
         )
     )
 }
@@ -143,6 +167,15 @@ fn ext_strategy() -> impl Strategy<Value = Ext> {
         Just(Ext::Break),
         Just(Ext::ClearBreak),
         Just(Ext::Reset),
+        Just(Ext::RunPin),
+        (1u16..3000, any::<bool>(), any::<bool>()).prop_map(|(load, pause_dbg, wdsel_resets)| {
+            Ext::ArmWatchdog {
+                load,
+                pause_dbg,
+                wdsel_resets,
+            }
+        }),
+        Just(Ext::TriggerWatchdog),
         (1u64..5_000).prop_map(Ext::DebugContinue),
     ]
 }
@@ -220,6 +253,35 @@ fn fast_path_is_exercised() {
             s.fused_dual_ticks()
         ),
         (0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn watchdog_and_run_pin_public_api_match() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("ARM toolchain unavailable");
+        return;
+    };
+    board_diff::replay(
+        &cfg,
+        1,
+        &[
+            Op::Run(1_000),
+            Op::Ext(Ext::ArmWatchdog {
+                load: 32,
+                pause_dbg: true,
+                wdsel_resets: true,
+            }),
+            Op::RunSplit(3_000, vec![31, 707]),
+            Op::Ext(Ext::RunPin),
+            Op::Ext(Ext::ArmWatchdog {
+                load: 20,
+                pause_dbg: false,
+                wdsel_resets: false,
+            }),
+            Op::Ext(Ext::TriggerWatchdog),
+            Op::Run(10),
+        ],
     );
 }
 
@@ -450,6 +512,27 @@ fn rtt_polls_across_slices() {
         ],
     );
     assert!(r.rtt.iter().any(|(_, bytes, _)| !bytes.is_empty()));
+}
+
+#[test]
+fn rtt_reader_resumes_after_run_pin_reset() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("ARM toolchain unavailable");
+        return;
+    };
+    let replay = board_diff::replay(
+        &cfg,
+        7,
+        &[
+            Op::Run(4_000),
+            Op::PollRtt,
+            Op::Ext(Ext::RunPin),
+            Op::Run(4_000),
+            Op::PollRtt,
+        ],
+    );
+    assert_eq!(replay.rtt.len(), 2);
+    assert!(!replay.rtt[1].1.is_empty());
 }
 
 #[test]

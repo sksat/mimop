@@ -12,6 +12,7 @@
 #define WD_LOAD REG(0x40058004)
 #define WD_REASON REG(0x40058008)
 #define WD_SCRATCH0 REG(0x4005800c)
+#define WD_SCRATCH1 REG(0x40058010)
 #define WD_SCRATCH4 REG(0x4005801c)
 #define WD_SCRATCH5 REG(0x40058020)
 #define WD_SCRATCH6 REG(0x40058024)
@@ -44,6 +45,10 @@ void reset_handler(void) {
     uint32_t reason = WD_REASON;
     uint32_t k = WD_SCRATCH0;
     uart_init();
+    if (reason != 0) puts("Watchdog caused reboot\n");
+    if ((reason & 1u) && WD_SCRATCH4 == 0x6ab73121u) {
+        puts("Watchdog enable caused reboot\n");
+    }
     if (reason & 1u) {
         puts("Rebooted by Watchdog! n=");
         putc((char)('0' + k));
@@ -54,9 +59,13 @@ void reset_handler(void) {
     WD_SCRATCH0 = k + 1;
     if (k == 0) {
         PSM_WDSEL = 0x1fffc;
+        WD_SCRATCH4 = 0x6ab73121u;
         WD_LOAD = 2u * 200u;
         WD_CTRL = 1u << 30;
-        for (uint32_t i = 0; i < 3; ++i) WD_LOAD = 2u * 200u;
+        uint32_t start = REG(0x40054028);
+        while (REG(0x40054028) - start < 150u) {}
+        WD_SCRATCH1 = REG(0x40054028);
+        WD_LOAD = 2u * 200u;
         halt();
     }
     if (k == 1) {

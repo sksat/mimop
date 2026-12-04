@@ -265,9 +265,8 @@ impl RttPoller {
 
         let cb_addr = self.cb_addr?;
 
-        if self.channel.is_none() {
-            self.cache_channel(cb_addr, mem);
-        }
+        self.channel = None;
+        self.cache_channel(cb_addr, mem);
 
         let channel = self.channel.as_ref()?;
         let buffer_ptr = channel.buffer_ptr;
@@ -398,6 +397,52 @@ impl RttPoller {
 mod tests {
     use super::*;
     use crate::rtt::RTT_ID;
+
+    #[test]
+    fn reset_offsets_start_a_new_rtt_stream() {
+        let mut mem = MockMemory::new(SRAM_BASE, SRAM_SIZE);
+        let cb = SRAM_BASE + 0x100;
+        setup_rtt_memory(&mut mem, 0x100, None, b"old-data", 64, 8, 0);
+        let mut poller = RttPoller::new(Some(cb));
+        assert_eq!(poller.poll(&mut mem).unwrap().0, b"old-data");
+        mem.write_at(cb + 36, &0u32.to_le_bytes());
+        mem.write_at(cb + 40, &0u32.to_le_bytes());
+        assert!(poller.poll(&mut mem).is_none());
+        mem.write_at(cb + 256, b"new");
+        mem.write_at(cb + 36, &3u32.to_le_bytes());
+        assert_eq!(poller.poll(&mut mem).unwrap().0, b"new");
+    }
+
+    #[test]
+    fn stale_cached_offset_does_not_wrap_into_old_bytes() {
+        let mut mem = MockMemory::new(SRAM_BASE, SRAM_SIZE);
+        let cb = SRAM_BASE + 0x100;
+        setup_rtt_memory(&mut mem, 0x100, None, b"old-data", 64, 8, 0);
+        let mut poller = RttPoller::new(Some(cb));
+        poller.poll(&mut mem);
+        mem.write_at(cb + 256, b"ok");
+        mem.write_at(cb + 36, &2u32.to_le_bytes());
+        mem.write_at(cb + 40, &0u32.to_le_bytes());
+        assert_eq!(poller.poll(&mut mem).unwrap().0, b"ok");
+    }
+
+    #[test]
+    fn changed_channel_descriptor_and_invalid_read_offset_are_rechecked() {
+        let mut mem = MockMemory::new(SRAM_BASE, SRAM_SIZE);
+        let cb = SRAM_BASE + 0x100;
+        setup_rtt_memory(&mut mem, 0x100, None, b"old", 64, 3, 0);
+        let mut poller = RttPoller::new(Some(cb));
+        assert_eq!(poller.poll(&mut mem).unwrap().0, b"old");
+        mem.write_at(cb + 40, &64u32.to_le_bytes());
+        assert!(poller.poll(&mut mem).is_none());
+        let new_ring = cb + 512;
+        mem.write_at(new_ring, b"fresh");
+        mem.write_at(cb + 28, &new_ring.to_le_bytes());
+        mem.write_at(cb + 32, &32u32.to_le_bytes());
+        mem.write_at(cb + 36, &5u32.to_le_bytes());
+        mem.write_at(cb + 40, &0u32.to_le_bytes());
+        assert_eq!(poller.poll(&mut mem).unwrap().0, b"fresh");
+    }
 
     /// Local aliases so existing RP2040-shaped tests keep their concise
     /// names while the public consts carry the explicit `RP2040_DEFAULT_*`

@@ -1,5 +1,7 @@
 use essiun_circuit::device::DeviceType;
 use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use essiun_core::board_io::BoardInput;
+use essiun_core::debug::DebugTarget;
 use essiun_testkit::board_diff::{self, Config, Op};
 use essiun_xiao_rp2040::XiaoRp2040System;
 use proptest::prelude::*;
@@ -15,6 +17,13 @@ enum Ext {
     Release,
     Unload,
     Bootsel(bool),
+    RunPin,
+    ArmWatchdog {
+        load: u16,
+        pause_dbg: bool,
+        wdsel_resets: bool,
+    },
+    TriggerWatchdog,
 }
 
 fn graph() -> CircuitGraph {
@@ -61,6 +70,21 @@ fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<essiun_core::debug::Break
         }
         Ext::Unload => b.unload_circuit(),
         Ext::Bootsel(v) => b.set_bootsel(v),
+        Ext::RunPin => b.reset().unwrap(),
+        Ext::ArmWatchdog {
+            load,
+            pause_dbg,
+            wdsel_resets,
+        } => {
+            board_diff::arm_rp2040_watchdog(b.soc_mut(), load, pause_dbg, wdsel_resets);
+        }
+        Ext::TriggerWatchdog => {
+            assert_eq!(
+                b.soc_mut()
+                    .write_memory(0x4005_8000, &(1u32 << 31).to_le_bytes()),
+                4
+            );
+        }
     }
 }
 
@@ -70,7 +94,8 @@ fn extra(b: &XiaoRp2040System) -> String {
         (
             b.bootsel_pressed(),
             b.circuit()
-                .map(|c| (c.led_on(0).unwrap(), format!("{:?}", c.device_state(1))))
+                .map(|c| (c.led_on(0).unwrap(), format!("{:?}", c.device_state(1)))),
+            board_diff::rp2040_watchdog_observation(b.soc())
         )
     )
 }
@@ -107,7 +132,16 @@ fn public_api_sequences() {
         Just(Ext::Press),
         Just(Ext::Release),
         Just(Ext::Unload),
-        any::<bool>().prop_map(Ext::Bootsel)
+        any::<bool>().prop_map(Ext::Bootsel),
+        Just(Ext::RunPin),
+        (1u16..3000, any::<bool>(), any::<bool>()).prop_map(|(load, pause_dbg, wdsel_resets)| {
+            Ext::ArmWatchdog {
+                load,
+                pause_dbg,
+                wdsel_resets,
+            }
+        }),
+        Just(Ext::TriggerWatchdog)
     ];
     let mut runner = proptest::test_runner::TestRunner::new(board_diff::proptest_config());
     let covered = AtomicU64::new(0);
@@ -186,6 +220,35 @@ fn fast_path_is_exercised() {
             s.fused_dual_ticks()
         ),
         (0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn watchdog_and_run_pin_public_api_match() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("ARM toolchain unavailable");
+        return;
+    };
+    board_diff::replay(
+        &cfg,
+        1,
+        &[
+            Op::Run(1_000),
+            Op::Ext(Ext::ArmWatchdog {
+                load: 32,
+                pause_dbg: true,
+                wdsel_resets: true,
+            }),
+            Op::RunSplit(3_000, vec![31, 707]),
+            Op::Ext(Ext::RunPin),
+            Op::Ext(Ext::ArmWatchdog {
+                load: 20,
+                pause_dbg: false,
+                wdsel_resets: false,
+            }),
+            Op::Ext(Ext::TriggerWatchdog),
+            Op::Run(10),
+        ],
     );
 }
 

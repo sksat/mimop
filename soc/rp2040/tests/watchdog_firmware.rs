@@ -6,7 +6,7 @@ fn run_firmware(elf: &[u8], batched: bool) -> (Vec<u8>, u64, u32, u32, u64) {
     sys.load_elf(elf).unwrap();
     let mut transcript = Vec::new();
     let mut deadline = None;
-    let mut armed_at = None;
+    let mut feed_us = None;
     let mut timeout_tick = None;
     while sys.current_tick.0 < 1_200_000 {
         if batched {
@@ -17,20 +17,17 @@ fn run_firmware(elf: &[u8], batched: bool) -> (Vec<u8>, u64, u32, u32, u64) {
         }
         transcript.extend(sys.periph.uart0.drain_tx());
         let now = sys.current_tick.0;
-        if deadline.is_none() && sys.periph.watchdog.deadline() != u64::MAX {
+        if sys.periph.watchdog.deadline() != u64::MAX {
             deadline = Some(sys.periph.watchdog.deadline());
-            armed_at = Some(now);
+        }
+        if sys.periph.watchdog.read(0x10, now) != 0 {
+            feed_us = Some(sys.periph.watchdog.read(0x10, now));
         }
         if timeout_tick.is_none() && sys.periph.watchdog.read(8, now) & 1 != 0 {
             timeout_tick = Some(now);
         }
     }
-    if !batched {
-        assert_eq!(
-            deadline,
-            armed_at.map(|start| ((start - 1) / 125 + 200) * 125)
-        );
-    }
+    assert_eq!(deadline, feed_us.map(|us| (u64::from(us) + 200) * 125));
     if batched {
         assert!(timeout_tick.unwrap() > deadline.unwrap());
         assert!(timeout_tick.unwrap() <= deadline.unwrap() + 100);
@@ -59,7 +56,7 @@ fn watchdog_reboot_firmware_matches_step_and_batch() {
     assert_eq!(stepped, batched);
     assert_eq!(
         stepped.0,
-        b"Clean boot\nRebooted by Watchdog! n=1\nScratch boot\n"
+        b"Clean boot\nWatchdog caused reboot\nWatchdog enable caused reboot\nRebooted by Watchdog! n=1\nScratch boot\n"
     );
     assert_eq!(stepped.1, 1_200_000);
     assert_eq!(stepped.2 & 2, 2);

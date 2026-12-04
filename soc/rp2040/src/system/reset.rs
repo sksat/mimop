@@ -140,7 +140,6 @@ impl Rp2040System {
             p.uart1.reset_keep_host_state();
         }
         if peripherals & (1 << 24) != 0 {
-            Self::reset_stub(p, 0x5010_0000);
             Self::reset_stub(p, 0x5011_0000);
         }
         if domains & ((1 << 1) | (1 << 2)) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
@@ -148,20 +147,22 @@ impl Rp2040System {
         }
         if domains & (1 << 15) != 0 {
             self.core0 = Core::new(true);
-            self.core_debug[0] = crate::core_debug::CoreDebugRegs::new();
-            self.fpb = crate::core_debug::Rp2040FpbUnit::new();
-            self.debug_halted[0] = false;
+            if !watchdog {
+                self.core_debug[0] = crate::core_debug::CoreDebugRegs::new();
+                self.fpb = crate::core_debug::Rp2040FpbUnit::new();
+                self.debug_halted[0] = false;
+            }
             self.skip_bp_once[0] = false;
             self.pending_exception_entry[0] = false;
             self.halted = false;
             self.halt_reason = None;
-            if watchdog
-                && p.watchdog.scratch(4) == 0xb007_c0d3
-                && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d
-            {
+            let scratch_magic = watchdog && p.watchdog.scratch(4) == 0xb007_c0d3;
+            if scratch_magic {
+                p.watchdog.set_scratch(4, 0);
+            }
+            if scratch_magic && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d {
                 self.core0.cpu.sp_main = p.watchdog.scratch(6);
                 self.core0.cpu.pc = p.watchdog.scratch(7) & !1;
-                p.watchdog.set_scratch(4, 0);
             } else if let Some(params) = &self.boot_params {
                 self.core0.cpu.pc = params.entry_point;
                 self.core0.cpu.sp_main = params.initial_sp;
@@ -171,11 +172,14 @@ impl Rp2040System {
         if domains & (1 << 16) != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
-            self.core_debug[1] = crate::core_debug::CoreDebugRegs::new();
-            self.debug_halted[1] = false;
+            if !watchdog {
+                self.core_debug[1] = crate::core_debug::CoreDebugRegs::new();
+                self.debug_halted[1] = false;
+            }
             self.skip_bp_once[1] = false;
             self.pending_exception_entry[1] = false;
         }
+        self.refresh_watchdog_debug_pause();
         self.effects = StepEffects {
             gpio_dirty: true,
             ..StepEffects::default()
@@ -210,7 +214,58 @@ impl Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use essiun_core::arm::core_debug::dhcsr;
     use essiun_core::bus::BusAccessor;
+
+    #[test]
+    fn watchdog_keeps_debug_domain_but_run_pin_clears_it() {
+        let mut sys = Rp2040System::new();
+        sys.set_boot_params(0x2000_0000, 0x2000_4000, 0);
+        sys.periph
+            .psm
+            .write(8, (1 << 15) | (1 << 16), WriteKind::Normal);
+        sys.core_debug[0].write_dhcsr(0xa05f_0000 | dhcsr::C_DEBUGEN | dhcsr::C_HALT);
+        sys.core_debug[0].write_demcr(1);
+        sys.fpb.write_ctrl(3);
+        sys.fpb.write_comp(0, 0x2000_0101);
+        self::DebugTarget::halt(&mut sys, 0);
+        sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
+        assert_eq!(sys.core_debug[0].read_dhcsr(true, false) & 3, 3);
+        assert_eq!(sys.core_debug[0].read_demcr(), 1);
+        assert_eq!(sys.fpb.read_ctrl() & 3, 1);
+        assert_eq!(sys.fpb.read_comp(0), Some(0x101));
+        assert!(sys.debug_halted[0]);
+        sys.run_pin_reset();
+        assert_eq!(sys.core_debug[0].read_dhcsr(false, false) & 3, 0);
+        assert_eq!(sys.core_debug[0].read_demcr(), 0);
+        assert_eq!(sys.fpb.read_ctrl() & 3, 0);
+        assert_eq!(sys.fpb.read_comp(0), Some(0));
+        assert!(!sys.debug_halted[0]);
+    }
+
+    #[test]
+    fn usb_dpram_survives_resets_usbctrl() {
+        let mut sys = Rp2040System::new();
+        let dpram = sys
+            .periph
+            .stubs
+            .iter_mut()
+            .find(|s| s.contains(0x5010_0000))
+            .unwrap();
+        dpram.write(0x5010_0000, 0x1234_5678);
+        sys.periph.psm.write(8, 1 << 3, WriteKind::Normal);
+        sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        let dpram = sys
+            .periph
+            .stubs
+            .iter()
+            .find(|s| s.contains(0x5010_0000))
+            .unwrap();
+        assert_eq!(dpram.read(0x5010_0000), 0x1234_5678);
+    }
 
     #[test]
     fn run_pin_clears_reset_domain_execution_and_irq_state() {

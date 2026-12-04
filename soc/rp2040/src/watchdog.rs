@@ -2,7 +2,8 @@
 //!
 //! Model assumptions: LOAD=0 fires on the next grid boundary, TRIGGER fires
 //! at the end of its write tick, and a fired watchdog disables its counter.
-//! PAUSE bits are stored, but debug/JTAG pause is not simulated.
+//! PAUSE_DBG0/1 freeze the counter while the respective core is debug-halted.
+//! PAUSE_JTAG has no effect because there is no JTAG/DAP-access model.
 
 use crate::bus::WriteKind;
 use crate::timer::TICKS_PER_US;
@@ -11,6 +12,8 @@ const COUNT_MASK: u32 = 0x00ff_ffff;
 const CTRL_MASK: u32 = 0x4700_0000;
 const ENABLE: u32 = 1 << 30;
 const TRIGGER: u32 = 1 << 31;
+const PAUSE_DBG0: u32 = 1 << 25;
+const PAUSE_DBG1: u32 = 1 << 26;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchdogCause {
@@ -29,6 +32,8 @@ pub struct Watchdog {
     dec: u32,
     deadline: u64,
     force_pending: bool,
+    debug_halted: [bool; 2],
+    debug_paused: bool,
 }
 
 impl Default for Watchdog {
@@ -40,9 +45,11 @@ impl Default for Watchdog {
             tick: 0x200,
             count_at_ref: 0,
             ref_tick: 0,
-            dec: 2,
+            dec: 1,
             deadline: u64::MAX,
             force_pending: false,
+            debug_halted: [false; 2],
+            debug_paused: false,
         }
     }
 }
@@ -63,7 +70,7 @@ impl Watchdog {
     }
 
     fn count_at(&self, now: u64) -> u32 {
-        if self.ctrl & ENABLE == 0 {
+        if self.ctrl & ENABLE == 0 || self.debug_paused {
             return self.count_at_ref;
         }
         let boundaries = (now / TICKS_PER_US).saturating_sub(self.ref_tick / TICKS_PER_US);
@@ -73,7 +80,7 @@ impl Watchdog {
     }
 
     fn timer_deadline(&self) -> u64 {
-        if self.ctrl & ENABLE == 0 {
+        if self.ctrl & ENABLE == 0 || self.debug_paused {
             return u64::MAX;
         }
         let n = u64::from(self.count_at_ref.div_ceil(self.dec)).max(1);
@@ -88,6 +95,22 @@ impl Watchdog {
         } else {
             self.timer_deadline()
         };
+    }
+
+    fn refresh_debug_pause(&mut self, now: u64) {
+        let paused = (self.ctrl & PAUSE_DBG0 != 0 && self.debug_halted[0])
+            || (self.ctrl & PAUSE_DBG1 != 0 && self.debug_halted[1]);
+        if paused != self.debug_paused {
+            self.count_at_ref = self.count_at(now);
+            self.ref_tick = now;
+            self.debug_paused = paused;
+        }
+        self.reschedule();
+    }
+
+    pub fn set_debug_halted(&mut self, halted: [bool; 2], now: u64) {
+        self.debug_halted = halted;
+        self.refresh_debug_pause(now);
     }
 
     pub fn read(&self, offset: u32, now: u64) -> u32 {
@@ -112,7 +135,7 @@ impl Watchdog {
                 if next & TRIGGER != 0 {
                     self.force_pending = true;
                 }
-                self.reschedule();
+                self.refresh_debug_pause(now);
             }
             4 => {
                 self.count_at_ref = kind.apply(0, value) & COUNT_MASK;
@@ -186,6 +209,7 @@ mod tests {
     #[test]
     fn countdown_pause_reload_and_grid() {
         let mut w = Watchdog::new();
+        w.set_decrement(2, 0);
         w.write(4, 5, WriteKind::Normal, 125);
         w.write(0, ENABLE, WriteKind::Set, 125);
         assert_eq!(w.deadline(), 500);
@@ -212,6 +236,7 @@ mod tests {
         assert_eq!(w.deadline(), u64::MAX);
         w.reset_run();
         assert_eq!(w.read(8, 43), 0);
+        w.set_decrement(2, 0);
 
         w.write(4, 2, WriteKind::Normal, 0);
         w.write(0, ENABLE, WriteKind::Set, 0);
@@ -224,11 +249,43 @@ mod tests {
     #[test]
     fn tick_register_does_not_gate_counter() {
         let mut w = Watchdog::new();
+        w.set_decrement(2, 0);
         w.write(0x2c, 0, WriteKind::Normal, 0);
         w.write(4, 3, WriteKind::Normal, 0);
         w.write(0, ENABLE, WriteKind::Set, 0);
         assert_eq!(w.deadline(), 250);
         assert_eq!(w.read(0, 126) & COUNT_MASK, 1);
         assert_eq!(w.read(0, 251) & COUNT_MASK, 0);
+    }
+
+    #[test]
+    fn ctrl_pause_bits_recompute_while_debug_halted() {
+        let mut w = Watchdog::new();
+        w.set_decrement(2, 0);
+        w.set_debug_halted([true, false], 0);
+        w.write(4, 4, WriteKind::Normal, 0);
+        w.write(0, ENABLE, WriteKind::Set, 0);
+        assert_eq!(w.deadline(), u64::MAX);
+        w.write(0, PAUSE_DBG0, WriteKind::Clr, 125);
+        assert_eq!(w.deadline(), 375);
+        w.write(0, PAUSE_DBG0, WriteKind::Set, 125);
+        assert_eq!(w.deadline(), u64::MAX);
+        w.set_debug_halted([false, false], 500);
+        assert_eq!(w.deadline(), 750);
+    }
+
+    #[test]
+    fn datasheet_pause_bit_positions() {
+        let mut w = Watchdog::new();
+        w.set_debug_halted([true, false], 0);
+        w.write(4, 4, WriteKind::Normal, 0);
+        w.write(0, ENABLE, WriteKind::Set, 0);
+        assert_eq!(w.deadline(), u64::MAX);
+        w.write(0, 1 << 25, WriteKind::Clr, 0);
+        assert_eq!(w.deadline(), 500);
+        w.set_debug_halted([false, true], 0);
+        assert_eq!(w.deadline(), u64::MAX);
+        w.write(0, 1 << 26, WriteKind::Clr, 0);
+        assert_eq!(w.deadline(), 500);
     }
 }
