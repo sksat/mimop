@@ -307,6 +307,7 @@ export function createHandler(
         dropPendingUartRx(port);
         post({
           type: "warning",
+          epoch: uartEpoch,
           message: `push_uart_rx: port ${port} rejected ${dropped} B — ${summary.reason ?? "unknown reason"}`,
         });
       }
@@ -740,6 +741,7 @@ export function createHandler(
         ) {
           post({
             type: "warning",
+            epoch: uartEpoch,
             message: `push_uart_rx: invalid port ${String(cmd.port)} (expected integer 0..255)`,
           });
           break;
@@ -753,6 +755,7 @@ export function createHandler(
         if (!emu) {
           post({
             type: "warning",
+            epoch: uartEpoch,
             message: "push_uart_rx: emulator not initialized (dropped)",
           });
           break;
@@ -769,6 +772,7 @@ export function createHandler(
         if (!uartPorts.includes(cmd.port)) {
           post({
             type: "warning",
+            epoch: uartEpoch,
             message: `push_uart_rx: port ${cmd.port} not available on this board (has ${uartPorts.join(", ")})`,
           });
           break;
@@ -779,6 +783,7 @@ export function createHandler(
         if (remaining <= 0) {
           post({
             type: "warning",
+            epoch: uartEpoch,
             message: `push_uart_rx: port ${port} queue full (${UART_RX_QUEUE_MAX_BYTES} B cap), ${cmd.data.length} B dropped`,
           });
           break;
@@ -800,6 +805,7 @@ export function createHandler(
         if (accepted.length < cmd.data.length) {
           post({
             type: "warning",
+            epoch: uartEpoch,
             message: `push_uart_rx: port ${port} queue overflow (${cmd.data.length - accepted.length} B dropped, ${UART_RX_QUEUE_MAX_BYTES} B cap)`,
           });
         }

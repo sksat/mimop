@@ -105,7 +105,7 @@ export type WorkerEvent =
    */
   | { type: "load_done"; rtt: boolean | null }
   | { type: "error"; message: string }
-  | { type: "warning"; message: string }
+  | { type: "warning"; message: string; epoch: number }
   | {
       type: "state";
       tick: number;

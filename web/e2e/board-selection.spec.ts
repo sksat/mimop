@@ -47,7 +47,7 @@ test.describe("Board Selection", () => {
   test("switching board resets emulator state", async ({ page }) => {
     // Load firmware on Pico
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
@@ -69,7 +69,7 @@ test.describe("Board Selection", () => {
 
   test("selector remains enabled while running (key remount pattern)", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
@@ -89,7 +89,7 @@ test.describe("Board Selection", () => {
 
     // Load UART firmware (board-agnostic)
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 

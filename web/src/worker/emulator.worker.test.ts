@@ -104,6 +104,44 @@ describe("emulator worker message handler", () => {
   function createTestHandler() {
     return createHandler(postMessage, mockCreateEmulator);
   }
+  it("tags RTT drained after load and reset with the current epoch", () => {
+    const handler = createTestHandler();
+    handler({ type: "init", board: "pico" });
+    mockBridge.has_rtt.mockReturnValue(true);
+    mockBridge.drain_rtt_string
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("after load");
+    handler({ type: "load_elf", data: new Uint8Array([1]) });
+    handler({ type: "step" });
+    expect(posted).toContainEqual({
+      type: "rtt", data: "after load", format: "raw", epoch: 1,
+    });
+    mockBridge.drain_rtt_string
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("after reset");
+    handler({ type: "reset" });
+    handler({ type: "step" });
+    expect(posted).toContainEqual({
+      type: "rtt", data: "after reset", format: "raw", epoch: 2,
+    });
+    mockBridge.drain_rtt_string
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("new firmware");
+    handler({ type: "load_elf", data: new Uint8Array([2]) });
+    handler({ type: "step" });
+    expect(posted).toContainEqual({
+      type: "rtt", data: "new firmware", format: "raw", epoch: 3,
+    });
+  });
+  it("tags warnings with the generation in which they were produced", () => {
+    const handler = createTestHandler();
+    handler({ type: "init", board: "pico" });
+    handler({ type: "load_elf", data: new Uint8Array([1]) });
+    handler({ type: "push_uart_rx", port: 99, data: new Uint8Array([1]) });
+    expect(posted.filter((event) => event.type === "warning")).toEqual([
+      expect.objectContaining({ type: "warning", epoch: 1 }),
+    ]);
+  });
 
   describe("reset command", () => {
     it("reports an error if no firmware has loaded", () => {

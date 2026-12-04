@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import "./styles/workbench.css";
 import type { Board } from "./wasm";
 import {
@@ -106,7 +106,21 @@ function Workbench({
   const loadBusy = emu.loadInProgress || readingFile;
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
+  const runRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const focusAfterEmptyLoad = useRef(false);
+  const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
+  useEffect(() => {
+    if (!focusAfterEmptyLoad.current) return;
+    if (emu.uiState === "ready") {
+      focusAfterEmptyLoad.current = false;
+      runRef.current?.focus();
+    } else if (emu.uiState === "load-failed") {
+      focusAfterEmptyLoad.current = false;
+      retryRef.current?.focus();
+    }
+  }, [emu.uiState]);
 
   const uartPorts = BOARD_UART_PORTS[board];
   const uartHeight =
@@ -147,7 +161,7 @@ function Workbench({
 
       <div
         className="workbench-toolbar"
-        role="toolbar"
+        role="group"
         aria-label="Emulator controls"
       >
         <div className="toolbar-setup">
@@ -159,11 +173,22 @@ function Workbench({
           <div className="firmware-field">
             <span className="firmware-label">Firmware</span>
             <ElfLoader
-              compact
               inputRef={firmwareInputRef}
-              boardName={getBoardInfo(board).displayName}
+              retryRef={retryRef}
               samples={sampleLoader.samples}
-              onLoadSample={sampleLoader.loadSelectedSample}
+              onLoadSample={(sample) => {
+                emptyFileChooser.current = false;
+                return sampleLoader.loadSelectedSample(sample);
+              }}
+              onOpenFile={() => {
+                emptyFileChooser.current = false;
+              }}
+              onFileChosen={() => {
+                if (emptyFileChooser.current) {
+                  focusAfterEmptyLoad.current = true;
+                }
+                emptyFileChooser.current = false;
+              }}
               state={emu.uiState}
               fileName={emu.fileName}
               loadError={emu.loadError}
@@ -181,6 +206,7 @@ function Workbench({
         </div>
         <div className="toolbar-run">
           <Controls
+            runRef={runRef}
             showHint={false}
             running={emu.running}
             loaded={emu.loaded}
@@ -215,22 +241,16 @@ function Workbench({
       </div>
 
       <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
-        <div className="workbench-sidebar">
-          <BoardArt
-            board={board}
-            ledOn={emu.ledOn}
-            ledRgb={emu.ledRgb}
-            gpio={emu.gpio}
-          />
-        </div>
         <div className="workbench-controls">
           {emu.sampleError && (
             <div className="notice notice-error" role="alert">
               <span>{emu.sampleError}</span>
               <button
                 type="button"
-                onClick={sampleLoader.retry}
-                disabled={loadBusy}
+                onClick={() => {
+                  if (!loadBusy) sampleLoader.retry();
+                }}
+                aria-disabled={loadBusy}
               >
                 Try again
               </button>
@@ -254,7 +274,10 @@ function Workbench({
                 type="button"
                 className="btn elf-choose-primary"
                 disabled={emu.running || loadBusy}
-                onClick={() => firmwareInputRef.current?.click()}
+                onClick={() => {
+                  emptyFileChooser.current = true;
+                  firmwareInputRef.current?.click();
+                }}
               >
                 Choose ELF file
               </button>
@@ -268,7 +291,11 @@ function Workbench({
                       className="elf-sample-row"
                       aria-label={`${sample.title}: ${sample.description}`}
                       disabled={emu.running || loadBusy}
-                      onClick={() => void sampleLoader.loadSelectedSample(sample)}
+                      onClick={() => {
+                        emptyFileChooser.current = false;
+                        focusAfterEmptyLoad.current = true;
+                        void sampleLoader.loadSelectedSample(sample);
+                      }}
                     >
                       <span className="elf-sample-title">{sample.title}</span>
                       <span className="elf-sample-description">{sample.description}</span>
@@ -276,8 +303,23 @@ function Workbench({
                   ))}
                 </div>
               )}
+              {sampleLoader.samplesError && (
+                <p className="samples-note">
+                  Samples could not be loaded.{" "}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={sampleLoader.retrySamples}
+                  >
+                    Retry
+                  </button>
+                </p>
+              )}
             </section>
           )}
+          <div className="workbench-sidebar">
+            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
+          </div>
           <div className="uart-container">
             <h2 className="output-heading">Output</h2>
             {/*
@@ -295,7 +337,8 @@ function Workbench({
             */}
             {uartPorts.map((port) => (
               <UartTerminal
-                key={`${port}-${emu.uartEpoch}`}
+                key={port}
+                uartEpoch={emu.uartEpoch}
                 label={`UART${port} Output`}
                 output={emu.uartOutputs[port] ?? ""}
                 height={uartHeight}

@@ -47,22 +47,26 @@ function valid(value: unknown): value is Sample {
 }
 
 async function manifest(): Promise<Sample[]> {
-  try {
-    const response = await fetch(`${base}manifest.json`);
-    if (!response.ok) return [];
-    const value: unknown = await response.json();
-    if (!value || typeof value !== "object") return [];
-    const data = value as { version?: unknown; samples?: unknown };
-    return data.version === 1 && Array.isArray(data.samples)
-      ? data.samples.filter(valid)
-      : [];
-  } catch {
-    return [];
+  const response = await fetch(`${base}manifest.json`);
+  if (!response.ok) {
+    throw Error(`Could not fetch sample manifest (${response.status})`);
   }
+  const value: unknown = await response.json();
+  if (!value || typeof value !== "object") {
+    throw Error("Invalid sample manifest");
+  }
+  const data = value as { version?: unknown; samples?: unknown };
+  if (data.version !== 1 || !Array.isArray(data.samples)) {
+    throw Error("Invalid sample manifest");
+  }
+  return data.samples.filter(valid);
 }
 
 export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
-  manifestPromise ??= manifest();
+  manifestPromise ??= manifest().catch((error) => {
+    manifestPromise = undefined;
+    throw error;
+  });
   return (await manifestPromise).filter((sample) =>
     sample.boards.includes(board),
   );

@@ -37,6 +37,38 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("drops untagged output and stale warnings", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "test.elf"));
+    simulateEvent({
+      type: "uart",
+      port: 0,
+      data: "bad",
+      epoch: undefined as unknown as number,
+    });
+    simulateEvent({
+      type: "rtt",
+      data: "bad",
+      format: "raw",
+      epoch: undefined as unknown as number,
+    });
+    simulateEvent({ type: "warning", message: "old", epoch: 0 });
+    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.rttOutput).toBe("");
+    expect(result.current.warning).toBeNull();
+    simulateEvent({ type: "warning", message: "current", epoch: 1 });
+    expect(result.current.warning).toBe("current");
+  });
+  it("clears runtime errors as soon as load or reset begins", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "error", message: "old" });
+    act(() => result.current.loadElf(new Uint8Array([1]), "test.elf"));
+    expect(result.current.error).toBeNull();
+    simulateEvent({ type: "load_done", rtt: false });
+    simulateEvent({ type: "error", message: "another" });
+    act(() => result.current.reset());
+    expect(result.current.error).toBeNull();
+  });
   it("keeps runtime errors after ten seconds until dismissed or loaded", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "error", message: "Worker stopped" });
@@ -837,7 +869,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "warning", message: "queue overflow" });
+    simulateEvent({ type: "warning", epoch: 0, message: "queue overflow" });
     expect(result.current.warning).toBe("queue overflow");
 
     act(() => {
@@ -856,14 +888,14 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "warning", message: "first" });
+    simulateEvent({ type: "warning", epoch: 0, message: "first" });
     act(() => {
       vi.advanceTimersByTime(4000);
     });
     // Still showing first, but only 1 s left on its timer.
     expect(result.current.warning).toBe("first");
 
-    simulateEvent({ type: "warning", message: "second" });
+    simulateEvent({ type: "warning", epoch: 0, message: "second" });
     // The new warning should not evaporate at t=5000 (which was the
     // original first-warning deadline) — the timer must have reset.
     act(() => {
@@ -882,7 +914,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "warning", message: "port out of range" });
+    simulateEvent({ type: "warning", epoch: 0, message: "port out of range" });
     expect(result.current.warning).toBe("port out of range");
 
     act(() => result.current.dismissWarning());
@@ -897,7 +929,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "warning", message: "x" });
+    simulateEvent({ type: "warning", epoch: 0, message: "x" });
     expect(result.current.warning).toBe("x");
 
     unmount();

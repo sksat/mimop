@@ -24,6 +24,12 @@ interface SampleEntry {
 const samples: SampleEntry[] = available
   ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[])
   : [];
+if (process.env.CI || available) {
+  test("sample manifest exists", () => {
+    expect(available).toBe(true);
+    expect(samples.length).toBeGreaterThan(0);
+  });
+}
 
 if (samples.length > 0) {
   test("blocks file actions and page drops during a sample fetch", async ({ page }) => {
@@ -47,7 +53,7 @@ if (samples.length > 0) {
     await page.getByRole("button", { name: new RegExp(sample.title) }).click();
     await fetchStarted;
     await expect(page.getByRole("button", { name: "Open ELF…" }))
-      .toBeDisabled();
+      .toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("combobox", { name: "Try a sample" }))
       .toBeDisabled();
     await page.evaluate(() => {
@@ -128,6 +134,11 @@ for (const board of [
       );
       await expect(page.getByRole("button", { name: /UART0/ }))
         .toHaveAttribute("aria-expanded", "false");
+      if (!sample.id.endsWith("blink")) {
+        await expect(page.getByRole("button", { name: /UART0/ })).toContainText("No output yet");
+        await page.getByRole("button", { name: /UART0/ }).click();
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("");
+      }
     });
   }
 }

@@ -100,4 +100,4 @@ Sample ELFs and `public/firmware/manifest.json` are build outputs from
 repository sources and installed toolchains. They are ignored by Git to
 prevent binaries drifting from sources. CI builds them before Pages and
 Playwright; without them, local development simply hides the sample picker,
-and `e2e/samples.spec.ts` is skipped (it fails instead when `CI` is set).
+and `e2e/samples.spec.ts` is skipped (its manifest check fails when `CI` is set).

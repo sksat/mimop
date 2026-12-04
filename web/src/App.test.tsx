@@ -12,11 +12,16 @@ import type { Board } from "./wasm";
  */
 const hookState = {
   loaded: false,
+  uiState: null as string | null,
+  uartEpoch: 0,
+  rttAvailable: null as boolean | null,
   uartOutputs: ["", ""] as readonly string[],
   rttOutput: "",
   error: null as string | null,
   warning: null as string | null,
   sampleError: null as string | null,
+  samplesError: false,
+  retrySamples: vi.fn(),
   pushUartRx: vi.fn(),
 };
 
@@ -27,6 +32,8 @@ vi.mock("./hooks/useSampleLoader", () => ({
       description: "Toggles LED", file: "blink.elf", size: 1,
       sha256: "abc", license: "MPL-2.0", source: ["blink.s"],
     }],
+    samplesError: hookState.samplesError,
+    retrySamples: hookState.retrySamples,
     loadSelectedSample: vi.fn(),
     loadFile: vi.fn(),
     retry: vi.fn(),
@@ -40,7 +47,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     wasmReady: true,
     loaded: hookState.loaded,
-    uiState: hookState.loaded ? "ready" : "no-firmware",
+    uiState: hookState.uiState ?? (hookState.loaded ? "ready" : "no-firmware"),
     fileName: hookState.loaded ? "current.elf" : null,
     loadError: null,
     loadErrorKind: null,
@@ -52,6 +59,8 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     speed: undefined,
     targetSpeed: "unlimited" as const,
     uartOutputs: hookState.uartOutputs,
+    uartEpoch: hookState.uartEpoch,
+    rttAvailable: hookState.rttAvailable,
     rttOutput: hookState.rttOutput,
     hasDefmt: false,
     ledOn: false,
@@ -92,12 +101,103 @@ function boardArt(container: HTMLElement): string | null {
 
 beforeEach(() => {
   hookState.loaded = false;
+  hookState.uiState = null;
+  hookState.uartEpoch = 0;
+  hookState.rttAvailable = null;
   hookState.uartOutputs = ["", ""];
   hookState.rttOutput = "";
   hookState.error = null;
   hookState.warning = null;
   hookState.sampleError = null;
+  hookState.samplesError = false;
+  hookState.retrySamples = vi.fn();
   hookState.pushUartRx = vi.fn();
+});
+
+describe("workbench focus and terminal state", () => {
+  it("does not focus Run after a cancelled empty-state chooser and toolbar load", () => {
+    const { rerender } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose ELF file" }));
+    const sample = screen.getByRole("combobox", { name: "Try a sample" });
+    fireEvent.change(sample, { target: { value: "blink" } });
+    const load = screen.getByRole("button", { name: "Load sample" });
+    load.focus();
+    fireEvent.click(load);
+    hookState.uiState = "loading";
+    rerender(<App />);
+    hookState.loaded = true;
+    hookState.uiState = "ready";
+    rerender(<App />);
+    expect(load).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Run" })).not.toHaveFocus();
+  });
+
+  it("focuses Run when an empty-state sample finishes loading", () => {
+    const { rerender } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Blink: Toggles LED" }));
+    hookState.uiState = "loading";
+    rerender(<App />);
+    hookState.loaded = true;
+    hookState.uiState = "ready";
+    rerender(<App />);
+    expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
+  });
+  it("places empty-state actions before the board in DOM order", () => {
+    const { container } = render(<App />);
+    const empty = container.querySelector(".firmware-empty")!;
+    const board = container.querySelector(".workbench-sidebar")!;
+    const output = container.querySelector(".uart-container")!;
+    expect(
+      empty.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      board.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+  it("keeps an unsent UART draft and line ending across a reset epoch", () => {
+    hookState.loaded = true;
+    const { rerender } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Send to UART0" }), {
+      target: { value: "draft" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Line ending" }), {
+      target: { value: "crlf" },
+    });
+    hookState.uartEpoch = 1;
+    rerender(<App />);
+    expect(screen.getByRole("button", { name: /UART0/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveValue("draft");
+    expect(screen.getByRole("combobox", { name: "Line ending" })).toHaveValue("crlf");
+  });
+  it("shows the RTT capability note without warning semantics", () => {
+    hookState.rttAvailable = false;
+    render(<App />);
+    const note = screen.getByText(/RTT: not used/);
+    expect(note).not.toHaveClass("warning-banner");
+    expect(note).not.toHaveAttribute("role", "alert");
+  });
+  it("offers a quiet retry when the sample manifest cannot load", () => {
+    hookState.samplesError = true;
+    render(<App />);
+    const note = screen.getByText(/Samples could not be loaded/);
+    expect(note).not.toHaveAttribute("role", "alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(hookState.retrySamples).toHaveBeenCalledOnce();
+  });
+  it("focuses Try again after an empty-state load fails", () => {
+    const { rerender } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Blink: Toggles LED" }));
+    hookState.uiState = "loading";
+    rerender(<App />);
+    hookState.uiState = "load-failed";
+    rerender(<App />);
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+  });
 });
 
 describe("App board routing", () => {
@@ -258,12 +358,12 @@ describe("workbench setup", () => {
     render(<App />);
     const empty = screen.getByRole("region", { name: "Load firmware to start" });
     expect(empty.querySelector(".elf-choose-primary")).toHaveTextContent("Choose ELF file");
-    expect(screen.getByRole("toolbar", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
+    expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
   });
 
   it("places setup, run, state and hint inside the toolbar", () => {
     render(<App />);
-    const toolbar = screen.getByRole("toolbar", { name: "Emulator controls" });
+    const toolbar = screen.getByRole("group", { name: "Emulator controls" });
     expect(toolbar.querySelector(".toolbar-setup")).toBeInTheDocument();
     expect(toolbar.querySelector(".toolbar-run")).toBeInTheDocument();
     expect(toolbar.querySelector(".toolbar-hint")).toHaveTextContent("Load firmware to enable Run and Step");

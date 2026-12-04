@@ -227,6 +227,10 @@ export function useEmulatorWorker(board: Board) {
           setError(null);
           break;
         case "warning":
+          if (
+            typeof event.epoch !== "number" ||
+            event.epoch < uartEpochRef.current
+          ) break;
           setWarning(event.message);
           break;
         case "error":
@@ -265,13 +269,19 @@ export function useEmulatorWorker(board: Board) {
           // they were in flight while `loadElf` cleared the terminals
           // and would otherwise reappear as the new firmware's first
           // output. See `uartEpochRef`.
-          if (event.epoch < uartEpochRef.current) break;
+          if (
+            typeof event.epoch !== "number" ||
+            event.epoch < uartEpochRef.current
+          ) break;
           appendUartOutput(event.port, event.data);
           break;
         case "rtt":
           // Same WF-G guard as `uart`: a load or reset clears the RTT
           // pane, so output drained before it must not reappear.
-          if (event.epoch < uartEpochRef.current) break;
+          if (
+            typeof event.epoch !== "number" ||
+            event.epoch < uartEpochRef.current
+          ) break;
           setRttOutput((prev) => prev + event.data);
           if (event.format === "defmt") setHasDefmt(true);
           break;
@@ -327,6 +337,7 @@ export function useEmulatorWorker(board: Board) {
     setHasDefmt(false);
     setRttAvailable(null);
     setWarning(null);
+    setError(null);
     // UI-5 follow-up: discard the previous firmware's snapshot immediately
     // so the DebugDrawer never renders a stale envelope while the new ELF
     // is loading. A fresh envelope arrives right after `load_done` when a
@@ -362,6 +373,7 @@ export function useEmulatorWorker(board: Board) {
     setDebugSnapshotRaw(null);
     setGpio(undefined);
     setWarning(null);
+    setError(null);
     send({ type: "reset" });
   }, [loaded, resetAllUartOutput, setWarning, setLoadBusy]);
 
@@ -517,7 +529,7 @@ export function useEmulatorWorker(board: Board) {
     targetSpeed,
     /** WF-D: per-port UART TX output, indexed by port number. */
     uartOutputs,
-    /** Remount terminal disclosure state for each load or reset. */
+    /** Reset terminal disclosure state for each load or reset. */
     uartEpoch,
     rttOutput,
     hasDefmt,

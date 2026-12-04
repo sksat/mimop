@@ -32,7 +32,7 @@ function rxInput(page: Page, port: number) {
 
 async function loadDualUartFirmware(page: Page) {
   const fileChooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+  await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(DUAL_UART_ELF);
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
@@ -171,7 +171,7 @@ test.describe("WF-D: per-port UART panes", () => {
     // — the failure a UART0-only reset used to produce on port 1.
     requireFirmware(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("toolbar", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 

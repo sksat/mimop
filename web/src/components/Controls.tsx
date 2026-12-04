@@ -1,6 +1,8 @@
 import type { SpeedTarget } from "../worker/protocol";
+import type { RefObject } from "react";
 
 interface ControlsProps {
+  runRef?: RefObject<HTMLButtonElement | null>;
   running: boolean;
   loaded: boolean;
   halted: boolean;
@@ -56,6 +58,7 @@ function controlHint(halted: boolean, haltReason?: string): string {
 }
 
 export function Controls({
+  runRef,
   running,
   loaded,
   halted,
@@ -90,6 +93,7 @@ export function Controls({
           </button>
         ) : (
           <button
+            ref={runRef}
             className="btn btn-run"
             onClick={onRun}
             disabled={runStepBlocked}
@@ -108,8 +112,10 @@ export function Controls({
         </button>
         <button
           className="btn"
-          onClick={onReset}
-          disabled={!loaded || loadInProgress}
+          onClick={() => {
+            if (loaded && !loadInProgress) onReset();
+          }}
+          aria-disabled={!loaded || loadInProgress}
         >
           Reset
         </button>

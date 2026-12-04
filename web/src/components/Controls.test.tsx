@@ -35,11 +35,29 @@ describe("Controls", () => {
 
   it("enables Reset for loaded firmware, including running and halted", () => {
     const onReset = vi.fn();
-    const { rerender } = render(<Controls {...defaultProps} loaded={false} onReset={onReset} />);
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    const { rerender } = render(
+      <Controls {...defaultProps} loaded={false} onReset={onReset} />,
+    );
+    const reset = screen.getByRole("button", { name: "Reset" });
+    expect(reset).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(reset);
+    expect(onReset).not.toHaveBeenCalled();
     rerender(<Controls {...defaultProps} running halted onReset={onReset} />);
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(onReset).toHaveBeenCalledOnce();
+  });
+  it("keeps focus on Reset through a pending reload", () => {
+    const onReset = vi.fn();
+    const { rerender } = render(<Controls {...defaultProps} onReset={onReset} />);
+    const reset = screen.getByRole("button", { name: "Reset" });
+    reset.focus();
+    fireEvent.click(reset);
+    rerender(<Controls {...defaultProps} loaded={false} loadInProgress onReset={onReset} />);
+    expect(reset).toHaveFocus();
+    fireEvent.click(reset);
+    expect(onReset).toHaveBeenCalledOnce();
+    rerender(<Controls {...defaultProps} onReset={onReset} />);
+    expect(reset).toHaveFocus();
   });
   it("shows Run button when not running", () => {
     render(<Controls {...defaultProps} running={false} />);

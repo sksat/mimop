@@ -2,11 +2,13 @@ import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
 import { readFile } from "fs/promises";
+import { existsSync } from "node:fs";
 
 const firmware = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../soc/rp2040/tests/firmware/blink_simple.elf",
 );
+const sampleManifest = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/firmware/manifest.json");
 
 async function dropFirmware(page: import("@playwright/test").Page, name: string) {
   const bytes = await readFile(firmware);
@@ -34,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 
 test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, isMobile }) => {
   test.skip(!isMobile);
-  const toolbar = page.getByRole("toolbar", { name: "Emulator controls" });
+  const toolbar = page.getByRole("group", { name: "Emulator controls" });
   const board = page.locator("[data-board-art]");
   const toolbarBox = await toolbar.boundingBox();
   const boardBox = await board.boundingBox();
@@ -70,7 +72,7 @@ test("first run and persistent invalid file error", async ({ page }) => {
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
   await expect(
-    page.getByRole("toolbar", { name: "Emulator controls" })
+    page.getByRole("group", { name: "Emulator controls" })
       .getByRole("button", { name: "Open ELF…" }),
   ).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
@@ -96,6 +98,43 @@ test("first run and persistent invalid file error", async ({ page }) => {
   );
   await expect(page.getByRole("alert")).toContainText("bad.elf");
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.waitForTimeout(5500);
+  await expect(page.getByRole("alert")).toContainText("bad.elf");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Load failed");
+  await expect(page.getByRole("alert")).toContainText("bad.elf");
+  await page.getByLabel("Firmware file").setInputFiles(firmware);
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("empty-state file button opens chooser from the keyboard", async ({ page }) => {
+  const choose = page.getByRole("button", { name: "Choose ELF file" });
+  await choose.focus();
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  const chooser = await chooserPromise;
+  await chooser.setFiles(firmware);
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await expect(page.getByRole("button", { name: "Run" })).toBeFocused();
+});
+
+test("sample first run keeps focus and produces UART output", async ({ page }) => {
+  test.skip(!existsSync(sampleManifest) && !process.env.CI, "Build samples with pnpm build:samples");
+  expect(existsSync(sampleManifest)).toBe(true);
+  const sample = page.getByRole("button", { name: /Dual UART echo/ });
+  await sample.click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
+    .toHaveValue(/port0 ready/, { timeout: 15000 });
+  await page.getByRole("button", { name: "Pause" }).click();
+  const reset = page.getByRole("button", { name: "Reset" });
+  await reset.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
 });
 
 test("loads a file dropped on the page", async ({ page }) => {

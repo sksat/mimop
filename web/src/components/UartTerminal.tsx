@@ -46,6 +46,7 @@ interface UartTerminalProps {
    * caller that knows the port count owns the decision.
    */
   height?: number;
+  uartEpoch?: number;
 }
 
 const DEFAULT_HEIGHT = 200;
@@ -56,6 +57,7 @@ function UartTerminalImpl({
   onSend,
   defaultLineEnding = "lf",
   height = DEFAULT_HEIGHT,
+  uartEpoch,
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(output.length > 0);
@@ -64,6 +66,18 @@ function UartTerminalImpl({
   const userCollapsed = useRef(false);
   const atBottom = useRef(true);
   const previousOutput = useRef(output);
+  const previousEpoch = useRef(uartEpoch);
+  useEffect(() => {
+    if (previousEpoch.current === uartEpoch) return;
+    previousEpoch.current = uartEpoch;
+    userCollapsed.current = false;
+    atBottom.current = true;
+    previousOutput.current = "";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setExpanded(false);
+    setUnreadLines(0);
+    setHasUnread(false);
+  }, [uartEpoch]);
 
   const suffix = labelId(label);
   const paneId = `uart-pane-${suffix}`;
@@ -235,14 +249,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
   };
 
   return (
-    <div
-      style={{
-        display: "flex",
-        gap: 6,
-        alignItems: "center",
-        marginTop: 4,
-      }}
-    >
+    <div className="uart-rx-row">
       <label className="uart-send-field">
         <span>{inputAriaLabel}</span>
         <input
@@ -250,6 +257,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
           value={text}
           aria-label={inputAriaLabel}
           placeholder="Type text and press Enter"
+          className="uart-rx-text"
           onChange={(e) => setText(e.target.value)}
           onCompositionStart={() => {
             composingRef.current = true;
@@ -273,31 +281,13 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
               handleSend();
             }
           }}
-          style={{
-            width: "100%",
-            fontFamily: "monospace",
-            fontSize: 13,
-            backgroundColor: "#1a1a1a",
-            color: "#0f0",
-            border: "1px solid #333",
-            borderRadius: 4,
-            padding: "6px 8px",
-          }}
         />
       </label>
       <select
+        className="uart-rx-ending"
         aria-label="Line ending"
         value={ending}
         onChange={(e) => setEnding(e.target.value as UartLineEnding)}
-        style={{
-          fontFamily: "monospace",
-          fontSize: 12,
-          backgroundColor: "#1a1a1a",
-          color: "#ccc",
-          border: "1px solid #333",
-          borderRadius: 4,
-          padding: "6px 6px",
-        }}
       >
         <option value="lf">LF</option>
         <option value="cr">CR</option>
@@ -305,18 +295,9 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
         <option value="none">None</option>
       </select>
       <button
+        className="uart-rx-send"
         type="button"
         onClick={handleSend}
-        style={{
-          fontFamily: "monospace",
-          fontSize: 12,
-          backgroundColor: "#222",
-          color: "#0f0",
-          border: "1px solid #333",
-          borderRadius: 4,
-          padding: "6px 12px",
-          cursor: "pointer",
-        }}
       >
         Send
       </button>
