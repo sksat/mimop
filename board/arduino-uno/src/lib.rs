@@ -14,7 +14,7 @@ use essiun_core::time::Tick;
 const LED_PIN: u8 = 5;
 
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
-/// (D13 LED on PB5, 16 MHz clock).
+/// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
 pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
 }

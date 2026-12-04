@@ -595,7 +595,6 @@ mod tests {
 
     #[test]
     fn push_uart_rx_routes_to_the_selected_port() {
-        // Pin the port-index routing of UART RX.
         let mut sys = XiaoRp2350System::new();
         sys.push_uart_rx(0, b'A');
         assert!(sys.system.periph.uart0.rx_available());

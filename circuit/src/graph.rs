@@ -81,7 +81,6 @@ impl CircuitGraph {
         for conn in &self.connections {
             let key = (conn.gpio, conn.device_index, conn.port.as_str());
             if !seen_connections.insert(key) {
-                // Only report each duplicate once
                 let dup_err = ValidationError::DuplicateConnection {
                     gpio: conn.gpio,
                     device_index: conn.device_index,
@@ -121,6 +120,7 @@ impl CircuitGraph {
             }
         }
 
+        // Driver conflict: at most one Output port per GPIO, reported once per GPIO.
         let mut conflict_reported: HashSet<u8> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];
@@ -163,7 +163,8 @@ impl CircuitGraph {
             }
         }
 
-        // Only checks valid ports (skip nonexistent ports — already caught by PortNotFound).
+        // Same (device_index, port) on different GPIOs, reported once per pair.
+        // Nonexistent ports are skipped: PortNotFound already reports them.
         let mut dup_port_reported: HashSet<(usize, &str)> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];

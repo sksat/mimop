@@ -100,7 +100,7 @@ pub fn evaluate_assertion(
 }
 
 /// TOML fixture format for firmware assertion tests. See DESIGN.md
-/// §13.7 "Phase S-3 D. Fixture ファイル形式".
+/// §17 "S-3 D. Fixture ファイル形式".
 ///
 /// Example:
 /// ```toml

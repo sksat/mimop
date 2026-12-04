@@ -46,7 +46,6 @@ pub fn print_summary(result: &RunResult) {
     eprintln!("--- Final State ---");
     eprintln!("Tick: {}", result.final_tick.0);
     let regs = &result.registers;
-    // Print registers in display order
     let entries = regs.iter_entries();
     for (i, entry) in entries.iter().enumerate() {
         eprint!("  {}={}", entry.name, entry.value);

@@ -26,6 +26,8 @@ pub struct PortDef {
 }
 
 impl DeviceType {
+    /// Port definitions of this device type. A port's position in this slice
+    /// is the `port_index` used by the compiled connection table.
     pub fn ports(self) -> &'static [PortDef] {
         match self {
             DeviceType::Led => &[PortDef {

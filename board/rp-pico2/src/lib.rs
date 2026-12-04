@@ -183,6 +183,8 @@ impl BoardSystem for Pico2System {
         // `RttScanRange::rp2350()` (520 KB SRAM at 0x2000_0000, datasheet
         // §2.2) is shared so all RP2350 boards stay in lockstep with the
         // poller; an RP2040-sized 264 KB window would miss control blocks.
+        // `Rp2350System` implements `RttMemory` directly, not via the
+        // `DebugTarget` blanket (see soc/rp2350/src/system.rs).
         Some(essiun_core::rtt_poller::RttCapability {
             scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
             memory: &mut self.system,
@@ -459,9 +461,8 @@ mod tests {
 
     #[test]
     fn rtt_capability_covers_the_full_rp2350_sram() {
-        // Regression: the advertised window
-        // must reach the upper SRAM half (0x2004_0000+), not stop at the
-        // RP2040-shaped 264 KB boundary.
+        // Regression: the advertised window must reach the upper SRAM half
+        // (0x2004_0000+), not stop at the RP2040-shaped 264 KB boundary.
         use essiun_core::board::BoardSystem;
         let mut sys = Pico2System::new();
         let range = sys

@@ -328,8 +328,7 @@ impl CliBoard for PicoSystem {
             load_uf2(soc, data, args)?;
         } else if firmware_path.ends_with(".hex") || is_ihex(data) {
             let bytes = load_ihex_rp2040(soc, data)?;
-            // RP2040 ihex images typically don't carry a vector-table base, so
-            // try the same heuristic as the (boot2-less) UF2 path.
+            // ihex carries no vector-table base; guess it as for UF2.
             setup_cortex_m_reset(soc)?;
             if args.verbose {
                 eprintln!("Intel HEX loaded: {} bytes", bytes);
@@ -406,8 +405,7 @@ impl CliBoard for XiaoRp2040System {
             load_uf2(soc, data, args)?;
         } else if firmware_path.ends_with(".hex") || is_ihex(data) {
             let bytes = load_ihex_rp2040(soc, data)?;
-            // RP2040 ihex images typically don't carry a vector-table base, so
-            // try the same heuristic as the (boot2-less) UF2 path.
+            // ihex carries no vector-table base; guess it as for UF2.
             setup_cortex_m_reset(soc)?;
             if args.verbose {
                 eprintln!("Intel HEX loaded: {} bytes", bytes);
@@ -495,7 +493,6 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
-/// Create a board system for the given board selection.
 fn create_board(board: Board) -> Box<dyn CliBoard> {
     match board {
         Board::Pico => Box::new(PicoSystem::new()),
@@ -506,11 +503,10 @@ fn create_board(board: Board) -> Box<dyn CliBoard> {
     }
 }
 
-/// Load firmware and execute, returning the result.
 /// Execute firmware under the requested board profile.
 ///
 /// Returns `(board, result)` where `board` is kept alive so callers
-/// (notably `cmd_check` + the Phase S-3 assertion DSL) can evaluate
+/// (notably `cmd_check` and its assertion DSL) can evaluate
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
 pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String> {
@@ -935,7 +931,9 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
     // boot2 is not executed, so guess the vector table: after a 256-byte
     // boot2 stage (0x10000100), then the XIP, ROM and SRAM bases. The first
-    // candidate with a non-zero SP and reset vector wins.
+    // candidate with a non-zero SP and reset vector wins. Caveat: an image
+    // without boot2 whose table sits at 0x10000000 usually has non-zero
+    // words at 0x10000100 too, so the wrong table is picked.
     let vtor_candidates: &[u32] = &[0x10000100, 0x10000000, 0x00000000, 0x20000000];
 
     for &vtor in vtor_candidates {
@@ -1114,12 +1112,10 @@ impl RttReader {
     /// Create a new RTT reader. Tries to find _SEGGER_RTT from ELF symbols.
     /// If the ELF contains defmt metadata, also creates a defmt decoder.
     ///
-    /// UI-4.5: `sram_base` / `sram_size` parameterise the SRAM range the
-    /// poller walks during no-symbol scans and validates buffer pointers
-    /// against. UI-4.5 (c): the caller sources them from
-    /// `BoardSystem::rtt_capability`, so the window always matches the
-    /// board being polled (RP2040 264 KB today; RP2350 520 KB once
-    /// `--rtt` is un-gated for those boards).
+    /// `sram_base` / `sram_size` are the SRAM range the poller walks during
+    /// no-symbol scans and validates buffer pointers against. The caller
+    /// takes them from `BoardSystem::rtt_capability` so the window matches
+    /// the board being polled.
     fn new(elf_data: &[u8], sram_base: u32, sram_size: u32) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);
         let defmt = essiun_core::defmt_bridge::DefmtDecoder::from_elf(elf_data);

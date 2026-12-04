@@ -41,7 +41,6 @@ fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
 }
 
 // Cached to avoid parallel build races.
-
 static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| build_firmware_asm("blink_simple"));
 
