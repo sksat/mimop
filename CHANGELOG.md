@@ -11,6 +11,11 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+### Added
+
+- TypeScript scenarios through CLI `--scenario`, backed by the unpublished
+  `essiun-scenario` crate.
+
 ## [0.1.0] - Unreleased
 
 Initial public release.

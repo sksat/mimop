@@ -416,6 +416,8 @@ essiun/
   atmega328p/     # ATmega328P SoC エミュレーション (AVR CPU + SoC ペリフェラル)
   arduino-uno/    # Arduino UNO ボードプロファイル
   circuit/        # SoC 非依存の外部回路モデル
+  wave/           # 入力の適用と VCD 記録
+  scenario/       # 決定的なシナリオ実行 (essiun-scenario)
   probe/          # probe-rs Plugin (ProbeFactory 実装、将来追加)
   cli/            # CLI ツール (全ボード対応)
   testkit/        # テストインフラ (全アーキテクチャ対応)
@@ -842,6 +844,31 @@ UART 出力は実行完了後に `drain_tx()` で一括取得する。トレー�
 SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経路には GPIO resolve の変種が複数あり、別作業とも衝突するためである。必要なら将来、境界 sample を hook に置き換えられる。
 
 VCD stimulus は board の `pin_by_name` で信号名を自動対応する。essiun 記録に `gpioN` と `gpioN.in` が共存するときは release (`z`) を保持する host drive 側を優先する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。sigrok には `z` がないため、export された `gpioN.in` の `z` は 0 と読まれる。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。連続する frame は 1 つの paced event に再構成し、PL011 の baud 位相を保持する。元の event 境界や受信器内部の位相が VCD から判別できない場合、離れた frame や queue-full 後の再生は完全一致を保証しない。PL011 の stick parity (`LCR_H.SPS`) は合成しない。同一 tick に複数の pulse が着地すると最後の値だけが残る。入力の着地規則は §13.5 を参照。RP2350 には IO_BANK0 edge IRQ model がないため、host GPIO edge は firmware に割り込みを発生させない。
+
+### 11.7 シナリオ (TypeScript)
+
+TypeScript シナリオは、UART の準備通知を待って GPIO を駆動する S1、接点のバウンスとデバウンスを確かめる S2、ADC 入力と UART コマンドを並行させる S3、入力 edge に対する出力 edge の時間制約を監視する S6 のような firmware 結合テストに使う。`essiun-scenario` は非公開 crate で、`engine` が board と IO に依存しない waiter・counter・monitor・RNG・入力要求・結果を管理し、`runner` が `essiun-wave::Session` と board を使って境界順序を管理する。Rust async API は境界駆動の小さな executor を使う。`ts` feature の前面では oxc 0.110 が TypeScript の型を除去して source map を作り、rquickjs 0.15 が JavaScript を実行する。oxc 0.110 は固定した Rust 1.90 でビルドできる最新版として選んだ。`dts` は board の pin 名、ADC channel、UART port、button capability から型宣言を生成し、`essiun scenario-types` が出力する。BOOTSEL は board が入力を受け付けても現時点で SoC から見える効果がなく、使用時に警告する。生成する button 型には BOOTSEL を含めない。
+
+実行契約は次の順序である。時間は board の tick を使い、`s` / `ms` / `us` / `ns` の十進 duration は切り上げて tick に変換する。
+
+1. 初期境界では既存の起動入力を適用し、pad level と UART TX cursor を基準値として採る。既存の UART byte はイベントにしない。script を開始して待機・入力要求を登録し、要求した入力を適用する。VCD を指定した場合は最初の命令より前に記録を開始する。
+2. 以後は `Session::step_boundary` で一度に 1 board step 進める。次の境界で pad と新しい UART TX を観測する。イベント順序は pin 番号順の GPIO rise/fall、port 番号と byte 順の UART byte、完了した UART line の順である。line は LF で完了し、末尾の CR を 1 個除いて lossy UTF-8 にする。途中から line waiter を登録しても、その line の先頭からの文字列を照合する。境界で適用する入力の pad 効果は、その境界の観測に含めず、後の境界で見る。
+3. monitor を登録順に評価し、最初の違反で失敗する。次に waiter を判定する。イベントは deadline と同じ tick まで有効で、期限を越えた最初の境界で `WaitTimeout` を waiter に返す。`sleep` は目標 tick 以上の最初の境界で再開する。命令が tick を飛び越えた場合もこの到達境界を使う。`wait(cond, { within, from })` の期限は `from` のイベント tick、指定がなければ登録境界 tick に `within` を足す。TS の `from` には同じ実行から得たイベントだけを渡せる。`within` を省くと run limit が実質的な上限になる。期限が登録時に過去なら直ちに timeout を返す。
+4. 準備できた waiter を登録 ID 順に 1 個ずつ再開し、その都度 JS job queue を空になるまで処理する。Rust API は main と spawn した task を順に poll して静止させる。同じ境界の再開中に登録した edge・UART event 待ちは後続境界だけを照合する。level 待ちは登録時の境界 sample に一致すれば直ちに準備でき、ゼロ時間 sleep も同様にこの境界で準備できる。1 境界のゼロ時間再開が 100,000 回を超えた場合は `ScriptError` とする。
+5. script の GPIO・button・ADC・UART 入力要求は呼び出し時に capability を検証し、発行順に queue する。既存 schedule の期限到来入力の後で、専用 scenario source として同じ境界に適用する。適用 tick は `AppliedLog` に残り、`--record-input` から再生できる。`uart.send` の戻りは pacing 要求の受理であり、byte 配送の成功ではない。結果には要求 byte、受理した byte と到着 tick、queue-full continuation、drop を要求ごとに記録し、drop は `InputRejected` で失敗する。明示した baud は同じ port の後続送信にも残る。
+6. monitor 違反を処理した後、main と追跡対象の spawn task がすべて完了し、monitor の未解決 obligation がなければ pass とする。spawn task の失敗と未処理 Promise rejection は失敗になる。task 完了時に放棄された wait は警告とし、未来の期限を持つ monitor obligation が残れば `Inconclusive` とする。main が未完了のまま board が停止すれば `BoardHalted`、run limit に達すれば `RunLimit`、wait・sleep・monitor obligation がなく進行不能なら `Stalled` とする。
+
+`gpio(pin).rise()` / `fall()` / `edge()` は登録より後の境界の edge を待ち、`level(bool)` と `high()` / `low()` は現在の level でも成立する。`uart(port).line("text")` は line 全体の一致で、RegExp は Rust `regex` 構文を使う。lookaround と backreference は使えず、flag は `i` / `m` / `s` / `u` のみ受け付ける (`u` は無視する)。不正な flag と pattern は登録時に失敗する。`count(cond)` は登録後のイベントを数え、`counter.expect(n)` は呼び出し境界で `CountMismatch` を投げるが、counter 自体は実行を継続させない。
+
+`monitor.always(state)` は登録境界と後続の sample で GPIO level の `all` / `any` / `not` 合成を確認する。`monitor.never(event)` は登録後のイベントを禁止する。`monitor.implies(trigger, response, within)` は trigger ごとに独立した期限付き obligation を作る。同じ境界の response は event 順序によらず成立し、1 つの response で複数の obligation を満たせる。期限超過で `MonitorViolation` とする。monitor は `stop()` または実行終了まで有効で、説明文を report に付けられる。
+
+RNG の master seed は `--seed` の u64 で、既定値は 0、report に記録する。`rng(name)` は名前ごとの独立 stream で、同じ名前を 2 回取得するとエラーになる。初期 state は `seed XOR FNV-1a 64(name の UTF-8 byte)` から SplitMix64 を 4 回進めた値で、生成器は xoshiro256** である。`int(lo, hi)` は両端を含む rejection sampling、`float()` は上位 53 bit を 2^-53 倍し、`bool(p)` はその値を `p` と比較する。TS の整数引数は safe integer に限る。`Date` と `Math.random` は使えず、`setTimeout` / `setInterval` はない。JS の job queue は仮想時刻を進めない。runtime module import はできず、`essiun-scenario` からの type-only import と default export の script を使う。メモリ・stack・interrupt による runaway guard はあるが、guard の閾値は決定性契約に含めない。
+
+失敗 report は kind、tick、message、TS source map または Rust caller から得た site、該当する condition・deadline・from・trigger tick・monitor 説明、保留中の wait、直近 8 行と途中までの UART line、pad 値を持つ。結果は pass/fail、seed、終了 tick、警告、tick 付き log、入力ごとの配送記録を JSON にできる。CLI は失敗を stderr に表示し、`--scenario-report` で JSON を保存する。
+
+`essiun run|check fw.elf --scenario s.ts` で実行する。`--timeout` は仮想 tick の上限で、未指定なら scenario は仮想 10 秒、通常実行は 100000 tick とする。`--gpio-in`、`--press-button`、`--circuit`、`--vcd`、`--record-input` は併用できる。phase 1 の `--scenario` は `--input`、`--stimulus`、`--steps`、`--trace`、`--gdb`、`--bmp`、`--rtt` と併用できない。`check` は scenario の後に既存 assertion も評価する。終了コードは pass が 0、scenario または assertion の失敗が 1、引数・TypeScript compile など実行開始前の入力不正が 2 である。`run` の UART0 出力は stdout に出す。
+
+phase 1 は常に single-step であり、quiet な境界では event 処理を省くが `run_until` の高速経路を使わない。SoC の hot path は変更していない。同一機の release 計測で Pico 1250 万 step (仮想 100 ms) は raw `step_one` loop 約 0.27 秒、`Session::step` と pad sample 約 0.46 秒、counter と sleep を持つ Rust API scenario 約 0.43–0.53 秒、同じ TS scenario 約 0.50 秒だった。scenario は plain `step_one` のおよそ半分の速度で、fast `run_until` より大幅に遅い。fast path は境界同値性テストを伴う将来作業とする。browser/web UI は scenario に未対応で、Monaco 編集と URL 共有は phase 2 の対象である。TS からの VCD stimulus 指定、複数 board の S8、property 生成の S7 も未実装である。
 
 ## 12. 性能戦略と fidelity モード
 
@@ -1277,7 +1304,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 入力は指定 tick 以降の最初の step 境界で適用する。`run_until` は次の入力 tick を越える値を要求しないが、命令が要求値を越えた場合はその到達境界で適用する。記録には指定 tick ではなく適用 tick を書くので、再生時も同じ境界に乗る。UART は paced RX を使い、`QueueFull` の残りは retry tick の continuation にする。受信器の無効・未初期化で破棄した byte は警告を出し、記録には残さない。`baud` は当該 RX port に残る baud override で、後続のイベントにも効く。
 
-`InputSchedule::next_due` / `pop_due` と `apply` は pull 型の入力 API である。`Session` は境界ごとに入力適用 → sample → 実行の順を守る。後続の TypeScript scenario runtime もこの境界契約を使う想定である。`core::trace::TraceReplayer` は削除し、`TraceRecorder` は peripheral contract の出力 trace 形式として残した。VCD と stimulus の仕様は §11.6 を参照。
+`InputSchedule::next_due` / `pop_due` と `apply` は pull 型の入力 API である。`Session` は境界ごとに入力適用 → sample → 実行の順を守る。TypeScript scenario runtime の境界順序は §11.7 を参照。`core::trace::TraceReplayer` は削除し、`TraceRecorder` は peripheral contract の出力 trace 形式として残した。VCD と stimulus の仕様は §11.6 を参照。
 
 ### 13.6 参考にすべきテスト手法
 

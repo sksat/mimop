@@ -209,6 +209,57 @@ to the exact tick. PulseView / sigrok may infer very high sample rates; import
 with `sigrok-cli -I vcd:downsample=N` or `-I vcd:compress=N`, or use the
 corresponding PulseView import options.
 
+### Scenarios (TypeScript)
+
+Write a default-exported async function. For example, a Pico firmware that
+prints `ready`, reads GPIO2, then raises GPIO25 and prints `pressed`:
+
+```ts
+import type { Scenario } from "essiun-scenario";
+export default async function (s: Scenario<"pico">) {
+  await s.wait(s.uart(0).line("ready"), { within: "1s" });
+  s.gpio(2).set(true);
+  await s.wait(s.gpio(25).rise(), { within: "100ms" });
+  await s.wait(s.uart(0).line("pressed"), { within: "100ms" });
+}
+```
+
+```sh
+essiun run fw.elf --scenario s.ts
+essiun run fw.elf --scenario s.ts --seed 42 --scenario-report result.json --vcd out.vcd
+essiun scenario-types > essiun-scenario.d.ts
+```
+
+For editor type checking, map the `essiun-scenario` module to the generated
+declaration in `tsconfig.json` `compilerOptions.paths`; see
+[the example tsconfig](examples/scenarios/tsconfig.json). `essiun check` also
+accepts `--scenario` and evaluates its usual assertions after the scenario.
+Exit codes are 0 for pass, 1 for a scenario or assertion failure, and 2 for
+invalid input such as a TypeScript compile error or incompatible flags.
+
+- Time is virtual board time; durations round up to ticks. Without `--timeout`,
+  scenarios have a ten virtual second run limit (`--timeout` itself takes ticks).
+- GPIO edges and UART lines are observed after each board step. A level wait
+  can resolve immediately; edge and line waits see only later boundaries.
+- Deadlines include their target tick. Waits resume in registration order, one
+  at a time; each resumption drains the JavaScript job queue.
+- Script inputs apply after scheduled inputs at the boundary, before the next
+  instruction. Their effects are observed at a later boundary. UART send
+  requests can still fail on delivery; drops fail the scenario.
+- Main and spawned tasks must settle, and monitor obligations must clear.
+  A pending obligation when tasks finish is `Inconclusive`; abandoned waits
+  are warnings. Named RNG streams use the reported seed.
+
+Phase 1 always single-steps: on the measured Pico case it runs at roughly
+half the speed of a plain `step_one` loop and much slower than `run_until`.
+`--scenario` cannot be combined with `--input`, `--stimulus`, `--steps`,
+`--trace`, `--gdb`, `--bmp`, or `--rtt`; `--gpio-in`, `--press-button`,
+`--circuit`, `--vcd`, and `--record-input` work. BOOTSEL currently has no
+SoC-visible effect. RegExp line patterns use Rust regex syntax, without
+lookaround or backreferences. The browser UI does not support scenarios yet.
+See [DESIGN.md §11.7](DESIGN.md#117-シナリオ-typescript) and
+[the scenarios](examples/scenarios/).
+
 ## Web version
 
 The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)
@@ -229,6 +280,7 @@ for local development.
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |
+| [`essiun-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |
 | `essiun-wasm` | WebAssembly / browser bindings (not published to crates.io) |
 
 ## Design principles
