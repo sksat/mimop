@@ -1,6 +1,7 @@
 pub mod adc;
 pub mod bmp_server;
 pub mod board;
+pub mod boot2;
 pub mod bus;
 pub mod core;
 pub mod core_debug;

@@ -1127,41 +1127,19 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
     Ok(())
 }
 
+/// Reset from a UF2 or Intel HEX image. Since boot2 is not executed, a valid
+/// boot2 CRC selects the standard application table at XIP base + 256;
+/// otherwise the validated XIP, ROM, SRAM fallback tables are tried.
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
-    // boot2 is not executed, so guess the vector table: after a 256-byte
-    // boot2 stage (0x10000100), then the XIP, ROM and SRAM bases. The first
-    // candidate with a non-zero SP and reset vector wins. Caveat: an image
-    // without boot2 whose table sits at 0x10000000 usually has non-zero
-    // words at 0x10000100 too, so the wrong table is picked.
-    let vtor_candidates: &[u32] = &[0x10000100, 0x10000000, 0x00000000, 0x20000000];
-
-    for &vtor in vtor_candidates {
-        if let (Some(sp), Some(reset)) = (read_word(sys, vtor), read_word(sys, vtor + 4))
-            && sp != 0
-            && reset != 0
-        {
-            let entry = reset & !1; // Clear Thumb bit
-            sys.core0.cpu.sp_main = sp;
-            sys.core0.cpu.pc = entry;
-            sys.core0.nvic.write_reg(0xE000ED08, vtor);
-            sys.set_boot_params(entry, sp, vtor);
-            return Ok(());
-        }
-    }
-
-    Err("could not find valid vector table in loaded UF2 data".to_string())
-}
-
-fn read_word(sys: &Rp2040System, addr: u32) -> Option<u32> {
-    if addr < 0x00004000 {
-        sys.bus.rom().read32(addr)
-    } else if (0x10000000..0x10200000).contains(&addr) {
-        sys.bus.xip().read32(addr)
-    } else if (0x20000000..0x20042000).contains(&addr) {
-        sys.bus.sram().read32(addr)
-    } else {
-        None
-    }
+    let table = essiun_rp2040::boot2::select_vector_table(
+        &sys.bus,
+        &[0x1000_0000, 0x0000_0000, 0x2000_0000],
+    )?;
+    sys.core0.cpu.sp_main = table.initial_sp;
+    sys.core0.cpu.pc = table.entry_point;
+    sys.core0.nvic.write_reg(0xE000ED08, table.vtor);
+    sys.set_boot_params(table.entry_point, table.initial_sp, table.vtor);
+    Ok(())
 }
 
 /// Run subcommand: execute firmware and print UART output.
@@ -1378,5 +1356,62 @@ mod startup_input_tests {
         assert_eq!(driven.drive & 0b111, 0b111);
         assert_eq!(driven.level & 0b111, 0b101);
         assert_eq!(board.gpio_pad_levels().unwrap() & 0b111, 0b101);
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+    use clap::Parser;
+    use essiun_rp2040::boot2::boot2_crc32;
+
+    #[derive(Parser)]
+    struct TestArgs {
+        #[command(flatten)]
+        run: RunArgs,
+    }
+
+    fn uf2_block(addr: u32, payload: &[u8]) -> [u8; 512] {
+        let mut block = [0; 512];
+        block[0..4].copy_from_slice(&UF2_MAGIC_START0.to_le_bytes());
+        block[4..8].copy_from_slice(&UF2_MAGIC_START1.to_le_bytes());
+        block[12..16].copy_from_slice(&addr.to_le_bytes());
+        block[16..20].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        block[32..32 + payload.len()].copy_from_slice(payload);
+        block[508..512].copy_from_slice(&UF2_MAGIC_END.to_le_bytes());
+        block
+    }
+
+    #[test]
+    fn uf2_boot2_uses_application_vector_table() {
+        let mut boot2 = [0x55; 256];
+        let crc = boot2_crc32(&boot2[..252]);
+        boot2[252..].copy_from_slice(&crc.to_le_bytes());
+        let mut table = [0; 8];
+        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
+        let mut uf2 = Vec::new();
+        uf2.extend_from_slice(&uf2_block(0x1000_0000, &boot2));
+        uf2.extend_from_slice(&uf2_block(0x1000_0100, &table));
+        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
+        let mut sys = Rp2040System::new();
+        load_uf2(&mut sys, &uf2, &args).unwrap();
+        assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
+        assert_eq!(sys.core0.cpu.sp_main, 0x2004_0000);
+        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
+    }
+
+    #[test]
+    fn uf2_without_boot2_uses_xip_base_despite_nonzero_plus_256() {
+        let mut image = [0x55; 264];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x1000_0021u32.to_le_bytes());
+        image[256..260].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        image[260..264].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
+        let args = TestArgs::try_parse_from(["test", "test.uf2"]).unwrap().run;
+        let mut sys = Rp2040System::new();
+        load_uf2(&mut sys, &uf2_block(0x1000_0000, &image), &args).unwrap();
+        assert_eq!(sys.core0.cpu.pc, 0x1000_0020);
+        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0000));
     }
 }

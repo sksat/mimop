@@ -1,25 +1,120 @@
-//! ELF loader for RP2040 firmware — thin shim over the RP-family loader.
+//! ELF loader for RP2040 firmware.
 //!
-//! The actual segment placement + Cortex-M reset sequence lives in
-//! `essiun_rp_common::elf` (region geometry comes from the bus, shared
-//! with RP2350). This module keeps the rp2040-facing signature over
-//! `ArbitratedBus` and re-exports the result/error types at the old
-//! paths.
+//! The RP-family loader places segments and reads the lowest segment's reset
+//! words. RP2040 then recognizes a CRC-valid boot2 and selects the standard
+//! application table at XIP base + 256. Other images retain the lowest
+//! segment convention; every selected table is validated before boot.
 
 use crate::bus::ArbitratedBus;
 
 pub use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 
-/// Load an ELF binary into the bus memory regions and perform the
-/// Cortex-M reset sequence (SP from vector-table word 0, reset vector
-/// from word 1, Thumb bit cleared).
+/// Load an ELF and select its RP2040 Cortex-M reset vector table.
 pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-    essiun_rp_common::elf::load_elf(bus.memory_mut(), elf_data)
+    let mut result = essiun_rp_common::elf::load_elf(bus.memory_mut(), elf_data)?;
+    let table =
+        crate::boot2::select_vector_table(bus, &[result.vtor]).map_err(ElfError::ParseError)?;
+    result.vtor = table.vtor;
+    result.entry_point = table.entry_point;
+    result.initial_sp = table.initial_sp;
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::boot2::boot2_crc32;
+
+    fn make_two_segment_elf(
+        first_addr: u32,
+        first: &[u8],
+        second_addr: u32,
+        second: &[u8],
+    ) -> Vec<u8> {
+        let mut elf = make_minimal_elf(first_addr, first_addr, first);
+        elf[44..46].copy_from_slice(&2u16.to_le_bytes());
+        let first_offset = 52 + 64;
+        elf[56..60].copy_from_slice(&(first_offset as u32).to_le_bytes());
+        let second_offset = first_offset + first.len();
+        let mut header = Vec::new();
+        header.extend_from_slice(&1u32.to_le_bytes());
+        header.extend_from_slice(&(second_offset as u32).to_le_bytes());
+        header.extend_from_slice(&second_addr.to_le_bytes());
+        header.extend_from_slice(&second_addr.to_le_bytes());
+        header.extend_from_slice(&(second.len() as u32).to_le_bytes());
+        header.extend_from_slice(&(second.len() as u32).to_le_bytes());
+        header.extend_from_slice(&5u32.to_le_bytes());
+        header.extend_from_slice(&4u32.to_le_bytes());
+        elf.splice(84..84, header);
+        elf.extend_from_slice(second);
+        elf
+    }
+
+    fn boot2_with_fallback_table() -> [u8; 256] {
+        let mut boot2 = [0x55; 256];
+        boot2[0..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        boot2[4..8].copy_from_slice(&0x1000_0021u32.to_le_bytes());
+        let crc = boot2_crc32(&boot2[..252]);
+        boot2[252..].copy_from_slice(&crc.to_le_bytes());
+        boot2
+    }
+
+    fn app_table() -> [u8; 8] {
+        let mut table = [0; 8];
+        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
+        table
+    }
+
+    #[test]
+    fn valid_boot2_selects_application_table() {
+        let elf = make_two_segment_elf(
+            0x1000_0000,
+            &boot2_with_fallback_table(),
+            0x1000_0100,
+            &app_table(),
+        );
+        let result = load_elf(&mut ArbitratedBus::new(), &elf).unwrap();
+        assert_eq!(
+            (result.vtor, result.entry_point, result.initial_sp),
+            (0x1000_0100, 0x1000_01c0, 0x2004_0000)
+        );
+    }
+
+    #[test]
+    fn corrupt_boot2_keeps_lowest_segment_table() {
+        let mut boot2 = boot2_with_fallback_table();
+        boot2[32] ^= 1;
+        let elf = make_two_segment_elf(0x1000_0000, &boot2, 0x1000_0100, &app_table());
+        let result = load_elf(&mut ArbitratedBus::new(), &elf).unwrap();
+        assert_eq!(
+            (result.vtor, result.entry_point),
+            (0x1000_0000, 0x1000_0020)
+        );
+    }
+
+    #[test]
+    fn no_boot2_ignores_nonzero_words_at_plus_256() {
+        let mut image = [0x55; 264];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x1000_0021u32.to_le_bytes());
+        image[256..].copy_from_slice(&app_table());
+        let elf = make_minimal_elf(0x1000_0000, 0x1000_0000, &image);
+        let result = load_elf(&mut ArbitratedBus::new(), &elf).unwrap();
+        assert_eq!(result.vtor, 0x1000_0000);
+    }
+
+    #[test]
+    fn invalid_vector_table_is_an_error() {
+        for (sp, reset) in [(0x2004_2004u32, 0x1000_0021u32), (0x2004_2000, 0x1000_0020)] {
+            let mut image = [0; 8];
+            image[..4].copy_from_slice(&sp.to_le_bytes());
+            image[4..].copy_from_slice(&reset.to_le_bytes());
+            let elf = make_minimal_elf(0x1000_0000, 0x1000_0000, &image);
+            assert!(load_elf(&mut ArbitratedBus::new(), &elf).is_err());
+        }
+    }
 
     /// Create a minimal valid ELF32 binary with one LOAD segment.
     /// `entry` is the ELF entry point (vector table base).
