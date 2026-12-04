@@ -77,6 +77,9 @@ describe("useEmulatorWorker", () => {
     expect(result.current.uartOutputs[0]).toBe("");
     expect(result.current.rttOutput).toBe("");
     expect(result.current.fileName).toBe("good.elf");
+    // Run / Step stay disabled until the reload is confirmed, like a load.
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.uiState).toBe("loading");
     simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
     expect(result.current.uartOutputs[0]).toBe("");
     simulateEvent({ type: "load_done", rtt: false });

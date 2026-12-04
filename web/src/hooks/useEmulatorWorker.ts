@@ -318,6 +318,9 @@ export function useEmulatorWorker(board: Board) {
     if (!loaded) return;
     loadingRef.current = true;
     setLoading(true);
+    // Like loadElf: Run / Step stay disabled until the worker confirms
+    // the reload with load_done, so they cannot be queued behind it.
+    setLoaded(false);
     setLoadError(null);
     setRunning(false);
     setHalted(false);
