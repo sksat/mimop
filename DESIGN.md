@@ -855,6 +855,8 @@ M33 (`mainline`) は移していない。移動の準備として、M33 の core
 2. 例外エントリ / 復帰、NVIC、SCB、SysTick、MPU を、それぞれ別の workflow で共有 crate に移す。いずれも既存の動作を変えない移動とし、移動ごとに等価性テストと icount gate で確かめる。
 3. その後で、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を共有実装に加え、ARMv6-M と Mainline の差をテストする。通常の例外復帰での tail chaining の要否も、FreeRTOS の fixture と合わせてここで決める。
 
+**採否の判断 (2026-12-04)**: profile の generic 化に加え、`Apsr` / `Registers` / `CpuState` の `Clone` / `PartialEq` を元の concrete 型と同じフィールド単位の実装にした (generic 化で derive の形が変わり、timer の早送りが周回ごとに行う `CpuState` の複製と比較が重くなっていた)。この状態で、Callgrind の Ir/tick は移動前 (7d847a1) に対し最大 +1.55% (timer_busy_wait)、ほかは ±1.1% 以内で、基準値を更新した。Ir は crate の境界をまたぐ移動で LLVM のインライン展開の判断が変わるため、差を 0 にすることは目標にしなかった。代わりに実時間で判断した。ネイティブの CLI (ユーザー CPU 時間、変更前と後を交互に 9 回の中央値) は、Zen 2 (Ryzen 7 3700X) で dualcore_idle −13.7%、dualcore_compute −4.4% など同等か速い workload が多く、dma_memcpy_loop だけが +9〜13% (命令数は同じで、分岐予測ミスが +34%) だった。同じ binary を Zen 4 (Ryzen 7 7840U) で測ると dma_memcpy_loop は +2.5%、timer_busy_wait は +5.6%、arith_loop は +2.4% と、悪化する workload が CPU で入れ替わる。WASM (Node) は load の高いホストで ±10% 程度振れ、一貫した悪化は見えなかった。一貫した悪化がないので受け入れ、dma_memcpy_loop の分岐予測がコード配置に敏感であることをここに記録する。
+
 ## 11. CLI ツール
 
 ### 11.1 目的

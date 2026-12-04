@@ -14,7 +14,7 @@ firmware_toolchains = [
 
 [workloads."atmega328p/adc_compute/run_until"]
 ticks = 2000000
-ir = 190821658
+ir = 190821856
 firmware = "27e30562ebd8f58b"
 
 [workloads."atmega328p/blink/run_until"]
@@ -51,7 +51,7 @@ firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
 ticks = 500000
-ir = 139894954
+ir = 139691956
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
@@ -76,27 +76,27 @@ firmware = "f5d09ca661d861ec"
 
 [workloads."rp2040/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 587135446
+ir = 588000038
 firmware = "56c4f519146a2acb"
 
 [workloads."rp2040/dma_pio_uart/run_until"]
 ticks = 2000000
-ir = 68932812
+ir = 69096409
 firmware = "27e3d677b2f7072d"
 
 [workloads."rp2040/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 157149809
+ir = 158063431
 firmware = "0201cf5275250145"
 
 [workloads."rp2040/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 203638444
+ir = 204779910
 firmware = "8bcf205967a00562"
 
 [workloads."rp2040/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 288294808
+ir = 288334228
 firmware = "3ea77340c977efb2"
 
 [workloads."rp2040/dualcore_contention/run_until"]
@@ -106,7 +106,7 @@ firmware = "738ac60a62226523"
 
 [workloads."rp2040/dualcore_fifo_wait/run_until"]
 ticks = 2000000
-ir = 79400037
+ir = 79719525
 firmware = "f1a3779c7507798f"
 
 [workloads."rp2040/dualcore_idle/run_until"]
@@ -116,12 +116,12 @@ firmware = "9de1912bed40dedd"
 
 [workloads."rp2040/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 570999467
+ir = 571038887
 firmware = "97d32ddad243ef2c"
 
 [workloads."rp2040/dualcore_pio_uart/run_until"]
 ticks = 2000000
-ir = 14324021
+ir = 14482434
 firmware = "e80697ee1f4dbed6"
 
 [workloads."rp2040/pio_blink/run_until"]
@@ -131,22 +131,22 @@ firmware = "d5fbc11d8e26555b"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 14255149
+ir = 14413574
 firmware = "c4cbb5d8dd45445d"
 
 [workloads."rp2040/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 49702727
+ir = 49856243
 firmware = "fec5dd58c29e621b"
 
 [workloads."rp2040/timer_busy_wait/run_until"]
 ticks = 2000000
-ir = 33767845
+ir = 34292565
 firmware = "4fbbec515883055e"
 
 [workloads."rp2040/timer_busy_wait64/run_until"]
 ticks = 2000000
-ir = 46154303
+ir = 46732663
 firmware = "5c4f14f2121f8e0e"
 
 [workloads."rp2040/timer_irq/run_until"]
@@ -231,10 +231,10 @@ firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 4373398
+ir = 4371394
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 35859266
+ir = 35864762
 firmware = "c404405dee8f71f7"
