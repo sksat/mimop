@@ -867,6 +867,8 @@ dependencies = [
  "essiun-rp-pico2",
  "essiun-rp2040",
  "essiun-rp2350",
+ "essiun-testkit",
+ "essiun-wave",
  "essiun-xiao-rp2040",
  "essiun-xiao-rp2350",
  "gdbstub",

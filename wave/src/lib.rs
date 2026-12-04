@@ -1,6 +1,7 @@
 pub mod input;
 pub mod record;
 pub mod replay;
+pub mod session;
 pub mod signal;
 pub mod stimulus;
 pub mod time;

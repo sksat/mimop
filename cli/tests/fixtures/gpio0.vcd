@@ -1,0 +1,11 @@
+$timescale 1 ns $end
+$scope module source $end
+$var wire 1 ! input $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+1!
+$end
+#40
+0!

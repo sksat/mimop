@@ -48,10 +48,15 @@ impl Recorder {
         }
     }
     pub fn initial_values(&self, s: &PinSample) -> Vec<Value> {
-        self.selection
+        let mut values = self
+            .selection
             .iter()
             .map(|k| Self::pin_value(*k, s).unwrap_or(Value::V1))
-            .collect()
+            .collect::<Vec<_>>();
+        for (_, &(index, value)) in self.pending.range(..=(0, u64::MAX)) {
+            values[index] = value;
+        }
+        values
     }
     fn pin_value(kind: SignalKind, s: &PinSample) -> Option<Value> {
         let bit = |v: u64, p: u8| v & (1u64 << p) != 0;
@@ -255,5 +260,26 @@ mod rx_timing_tests {
         let mut changes = Vec::new();
         fallback.finish(7, &mut changes).unwrap();
         assert_eq!(changes.first(), Some(&(7, 0, Value::V0)));
+    }
+    #[test]
+    fn tick_zero_uart_start_is_an_initial_value() {
+        let cfg = UartLineConfig {
+            bit_ticks_num: 10,
+            bit_ticks_den: 1,
+            data_bits: 8,
+            parity: UartParity::None,
+            stop_bits: 1,
+        };
+        let mut recorder = Recorder::new(vec![SignalKind::UartRx(0)]);
+        recorder.uart_rx(0, b'A', 0, None, cfg).unwrap();
+        assert_eq!(
+            recorder.initial_values(&PinSample {
+                out: 0,
+                oe: 0,
+                pad: 0,
+                drive: GpioDrive::default()
+            }),
+            vec![Value::V0]
+        );
     }
 }

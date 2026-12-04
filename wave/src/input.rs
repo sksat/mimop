@@ -34,6 +34,7 @@ pub enum Action {
     Uart {
         port: u8,
         bytes: Vec<u8>,
+        /// An explicit baud persists for later UART events on this port until changed.
         baud: Option<u32>,
     },
     Adc {

@@ -8,12 +8,18 @@ use essiun_core::board::BoardControl as BoardControlTrait;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::board::Registers;
 use essiun_core::board::{FaultPolicy, LockupReport};
+use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::system::Rp2040System;
+use essiun_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use essiun_wave::replay::InputSchedule;
+use essiun_wave::session::{Session, SessionOptions};
+use essiun_wave::vcd::reader::VcdCapture;
+use essiun_wave::{signal, stimulus};
 use essiun_xiao_rp2040::XiaoRp2040System;
 use essiun_xiao_rp2350::XiaoRp2350System;
 
@@ -89,6 +95,26 @@ pub struct RunArgs {
     /// Set initial GPIO input pins (hex value)
     #[arg(long, value_parser = parse_hex_u32)]
     pub gpio_in: Option<u32>,
+
+    /// Record selected board signals as VCD.
+    #[arg(long)]
+    pub vcd: Option<PathBuf>,
+    /// Signal selection (default: all pads and UART lines).
+    #[arg(long)]
+    pub vcd_signals: Option<String>,
+    /// Input script (.toml or .json); repeat in source order. A UART event's
+    /// explicit baud persists for later events on that port.
+    #[arg(long = "input")]
+    pub input: Vec<PathBuf>,
+    /// VCD input stimulus; repeat in source order.
+    #[arg(long)]
+    pub stimulus: Vec<PathBuf>,
+    /// Map a stimulus signal to a pin or uartN@baud.
+    #[arg(long = "stimulus-map")]
+    pub stimulus_map: Vec<String>,
+    /// Save applied inputs as a replayable script.
+    #[arg(long)]
+    pub record_input: Option<PathBuf>,
 
     /// Load address for raw binary files (hex, e.g. 0x20000000)
     #[arg(long, value_parser = parse_hex_u32)]
@@ -196,26 +222,9 @@ pub struct RunResult {
 /// Exposed as `pub(crate)` so `check.rs` can receive a `Box<dyn CliBoard>`
 /// from [`execute`] and evaluate assertions against the live
 /// board after firmware execution.
-pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
-    /// Execute one scheduler step. Returns the new tick if progress was made.
-    ///
-    /// Wraps `BoardSystem::step_one()`. Board trait impls already route
-    /// through their circuit-propagating inherent methods, so no per-board
-    /// override is needed.
-    fn cli_step_one(&mut self) -> Option<Tick> {
-        if BoardSystemTrait::step_one(self) {
-            Some(BoardSystemTrait::current_tick(self))
-        } else {
-            None
-        }
-    }
-
-    /// Run until the given tick limit (circuit propagation included via
-    /// the board's `BoardSystem::run_until` impl).
-    fn cli_run_until(&mut self, limit: Tick) {
-        BoardSystemTrait::run_until(self, limit);
-    }
-
+pub(crate) trait CliBoard:
+    BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals
+{
     /// Optional: load external circuit. Default returns error.
     fn load_circuit(&mut self, _graph: &CircuitGraph) -> Result<(), String> {
         Err("circuit not supported for this board".into())
@@ -230,9 +239,6 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     fn circuit(&self) -> Option<&ExternalCircuit> {
         None
     }
-
-    /// Optional: set GPIO input pins.
-    fn set_gpio_input(&mut self, _value: u32) {}
 
     /// Optional: downcast to RP2040 SoC (immutable).
     fn as_rp2040(&self) -> Option<&Rp2040System> {
@@ -262,11 +268,15 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     /// Default builds the result from `BoardSystem` observation methods —
     /// boards only override `profile_counters` (the one field the trait
     /// cannot supply).
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
+    fn collect_result(
+        &mut self,
+        circuit_devices: Vec<CircuitDeviceInfo>,
+        uart_tx: [Vec<u8>; 8],
+    ) -> RunResult {
         let gpio = BoardSystemTrait::gpio_output_state(self);
         RunResult {
-            uart0_tx: BoardSystemTrait::drain_uart_tx(self, 0),
-            uart1_tx: BoardSystemTrait::drain_uart_tx(self, 1),
+            uart0_tx: uart_tx[0].clone(),
+            uart1_tx: uart_tx[1].clone(),
             gpio_out: gpio.output,
             gpio_oe: gpio.output_enable,
             halted: BoardSystemTrait::is_halted(self),
@@ -291,10 +301,6 @@ impl CliBoard for PicoSystem {
 
     fn circuit(&self) -> Option<&ExternalCircuit> {
         PicoSystem::circuit(self)
-    }
-
-    fn set_gpio_input(&mut self, value: u32) {
-        PicoSystem::set_gpio_input(self, value);
     }
 
     fn as_rp2040(&self) -> Option<&Rp2040System> {
@@ -368,10 +374,6 @@ impl CliBoard for XiaoRp2040System {
 
     fn circuit(&self) -> Option<&ExternalCircuit> {
         XiaoRp2040System::circuit(self)
-    }
-
-    fn set_gpio_input(&mut self, value: u32) {
-        XiaoRp2040System::set_gpio_input(self, value);
     }
 
     fn as_rp2040(&self) -> Option<&Rp2040System> {
@@ -503,6 +505,94 @@ fn create_board(board: Board) -> Box<dyn CliBoard> {
     }
 }
 
+fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, String> {
+    let hz = board.sys_clk_hz();
+    let mut sources = Vec::new();
+    let mut source_names = vec!["--gpio-in".to_string()];
+    let mut startup = Vec::new();
+    if let Some(bits) = args.gpio_in {
+        for pin in 0..32u8 {
+            if bits & (1u32 << pin) != 0 {
+                startup.push(InputEvent {
+                    at: At::Tick(0),
+                    action: Action::Gpio {
+                        pin: PinRef::Number(pin),
+                        level: Level::High,
+                    },
+                });
+            }
+        }
+    }
+    sources.push(startup);
+    for path in &args.input {
+        source_names.push(path.display().to_string());
+        let data = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let parsed = if path.extension().is_some_and(|x| x == "json") {
+            InputScript::from_json(&data)
+        } else {
+            InputScript::from_toml(&data)
+        };
+        sources.push(
+            parsed
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .events,
+        );
+    }
+    let map = stimulus::StimulusMap::parse(&args.stimulus_map)?;
+    for path in &args.stimulus {
+        source_names.push(path.display().to_string());
+        let data = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let capture = VcdCapture::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
+        let converted =
+            stimulus::convert(&capture, &map.entries, hz, &|name| board.pin_by_name(name))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        for (name, target) in converted.summary {
+            eprintln!("stimulus {}: {name} -> {target}", path.display());
+        }
+        for warning in converted.warnings {
+            eprintln!("stimulus {}: {warning}", path.display());
+        }
+        sources.push(converted.events);
+    }
+    let schedule = InputSchedule::new(sources, hz, &|name| board.pin_by_name(name))
+        .map_err(|e| e.to_string())?;
+    let caps = board.input_capabilities();
+    for event in schedule.pending() {
+        let unsupported = match &event.action {
+            Action::Gpio {
+                pin: PinRef::Number(pin),
+                ..
+            } => *pin >= 64 || caps.gpio_drive_mask & (1u64 << pin) == 0,
+            Action::Gpio { .. } => true,
+            Action::Button { name, .. } => !caps.buttons.contains(name),
+            Action::Adc { channel, .. } => {
+                *channel >= 32 || caps.adc_channels & (1u32 << channel) == 0
+            }
+            Action::Uart { port, .. } => *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0,
+            Action::Reset => !caps.reset,
+        };
+        if unsupported {
+            if event.source == 0 && args.gpio_in.is_some() {
+                return Err(format!(
+                    "--gpio-in is not supported on {}",
+                    board.board_name()
+                ));
+            }
+            return Err(format!(
+                "source {} event {} at tick {} ({}): unsupported action {:?} on {}",
+                event.source + 1,
+                event.index + 1,
+                event.tick,
+                source_names[event.source],
+                event.action,
+                board.board_name()
+            ));
+        }
+    }
+    Ok(schedule)
+}
+
+/// Load firmware and execute, returning the result.
 /// Execute firmware under the requested board profile.
 ///
 /// Returns `(board, result)` where `board` is kept alive so callers
@@ -510,14 +600,21 @@ fn create_board(board: Board) -> Box<dyn CliBoard> {
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
 pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String> {
+    if (args.gdb.is_some() || args.bmp.is_some())
+        && (args.vcd.is_some()
+            || !args.input.is_empty()
+            || !args.stimulus.is_empty()
+            || args.record_input.is_some())
+    {
+        return Err(
+            "--gdb/--bmp cannot be combined with --vcd, --input, --stimulus, or --record-input"
+                .into(),
+        );
+    }
     let data = std::fs::read(&args.firmware)
         .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
 
     let mut sys = create_board(args.board);
-
-    if let Some(gpio_in) = args.gpio_in {
-        sys.set_gpio_input(gpio_in);
-    }
 
     let circuit_graph = if let Some(circuit_path) = &args.circuit {
         let json = std::fs::read_to_string(circuit_path)
@@ -551,9 +648,17 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         return Err("--rtt is only supported for RP2040 boards".to_string());
     }
 
+    let mut pressed_labels = Vec::new();
     for &btn_idx in &args.press_button {
         sys.press_button(btn_idx)
             .map_err(|e| format!("--press-button {}: {}", btn_idx, e))?;
+        if let Some(label) = circuit_graph
+            .as_ref()
+            .and_then(|g| g.devices.get(btn_idx))
+            .map(|d| d.label.clone())
+        {
+            pressed_labels.push(label);
+        }
         if args.verbose {
             eprintln!("Button {} pressed", btn_idx);
         }
@@ -664,23 +769,40 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
     // At 125MHz, 100ms = 12_500_000 ticks.
     const RTT_POLL_TICKS: u64 = 12_500_000;
 
+    let schedule = wave_schedule(args, sys.as_ref())?;
+    let mut session = Session::new(SessionOptions {
+        step_mode: args.steps.is_some() || trace || args.vcd.is_some(),
+    });
+    session.set_schedule(schedule);
+    for label in pressed_labels {
+        session.record_preapplied(
+            Action::Button {
+                name: label,
+                pressed: true,
+            },
+            0,
+        );
+    }
+    if let Some(path) = &args.vcd {
+        let gpio_count = sys.gpio_output_state().pin_count;
+        let port_mask = sys.input_capabilities().paced_uart_ports;
+        let ports = (8 - port_mask.leading_zeros()) as u8;
+        let selected = signal::select(args.vcd_signals.as_deref(), gpio_count, ports)?;
+        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        session.start_recording(sys.as_mut(), file, selected)?;
+    }
     if let Some(steps) = args.steps {
-        let mut step_count = 0u64;
-        let mut last_rtt_tick = BoardSystemTrait::current_tick(sys.as_ref()).0;
-        for _ in 0..steps {
-            if BoardSystemTrait::is_halted(sys.as_ref()) {
+        let mut last_rtt_tick = sys.current_tick().0;
+        for step_count in 0..steps {
+            if !session.step(sys.as_mut())? {
                 break;
             }
-            if sys.cli_step_one().is_none() {
-                break;
-            }
-            step_count += 1;
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
             if let Some(ref mut reader) = rtt_reader {
-                let now = BoardSystemTrait::current_tick(sys.as_ref()).0;
-                if now - last_rtt_tick >= RTT_POLL_TICKS || step_count == steps {
+                let now = sys.current_tick().0;
+                if now - last_rtt_tick >= RTT_POLL_TICKS || step_count + 1 == steps {
                     // `now` is read before acquiring the capability: the
                     // capability holds `sys` mutably for its whole scope,
                     // so any `&self` read must happen first.
@@ -691,45 +813,40 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
                 }
             }
         }
-    } else if trace {
-        let mut last_rtt_tick = BoardSystemTrait::current_tick(sys.as_ref()).0;
-        while BoardSystemTrait::current_tick(sys.as_ref()) < limit
-            && !BoardSystemTrait::is_halted(sys.as_ref())
-        {
-            if sys.cli_step_one().is_none() {
+    } else if trace || args.vcd.is_some() {
+        let mut last_rtt_tick = sys.current_tick().0;
+        while sys.current_tick() < limit && !sys.is_halted() {
+            if !session.step(sys.as_mut())? {
                 break;
             }
-            sys.print_trace_line(args.trace_regs);
-            let current = BoardSystemTrait::current_tick(sys.as_ref());
-            // Tick check first, capability last: `rtt_capability()` takes
-            // `&mut sys` and holds it for the rest of the let-chain.
-            if let Some(ref mut reader) = rtt_reader
-                && current.0 - last_rtt_tick >= RTT_POLL_TICKS
-                && let Some(cap) = sys.rtt_capability()
-            {
-                reader.poll(cap.memory);
-                last_rtt_tick = current.0;
+            if trace {
+                sys.print_trace_line(args.trace_regs);
             }
-        }
-    } else if rtt_reader.is_some() {
-        // RTT-only mode: run in batches, poll RTT between batches
-        while BoardSystemTrait::current_tick(sys.as_ref()) < limit
-            && !BoardSystemTrait::is_halted(sys.as_ref())
-        {
-            let batch_end = std::cmp::min(
-                Tick(BoardSystemTrait::current_tick(sys.as_ref()).0 + RTT_POLL_TICKS),
-                limit,
-            );
-            sys.cli_run_until(batch_end);
-
+            let now = sys.current_tick().0;
             if let Some(ref mut reader) = rtt_reader
-                && let Some(cap) = sys.rtt_capability()
+                && now - last_rtt_tick >= RTT_POLL_TICKS
             {
-                reader.poll(cap.memory);
+                if let Some(cap) = sys.rtt_capability() {
+                    reader.poll(cap.memory);
+                }
+                last_rtt_tick = now;
             }
         }
     } else {
-        sys.cli_run_until(limit);
+        while sys.current_tick() < limit && !sys.is_halted() {
+            let now = sys.current_tick().0;
+            let rtt_stop = if rtt_reader.is_some() {
+                now.saturating_add(RTT_POLL_TICKS)
+            } else {
+                limit.0
+            };
+            session.run_until(sys.as_mut(), limit.0.min(rtt_stop))?;
+            if let Some(ref mut reader) = rtt_reader
+                && let Some(cap) = sys.rtt_capability()
+            {
+                reader.poll(cap.memory);
+            }
+        }
     }
 
     // Final RTT poll to flush any remaining data
@@ -741,7 +858,20 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
 
     let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
 
-    let result = sys.collect_result(circuit_devices);
+    let report = session.finish(sys.as_mut())?;
+    for warning in &report.warnings {
+        eprintln!("input: {warning}");
+    }
+    if let Some(path) = &args.record_input {
+        let script = report.applied.to_script();
+        let data = if path.extension().is_some_and(|x| x == "json") {
+            script.to_json()?
+        } else {
+            script.to_toml()?
+        };
+        std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let result = sys.collect_result(circuit_devices, report.uart_tx);
 
     Ok((sys, result))
 }

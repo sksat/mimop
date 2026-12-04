@@ -43,7 +43,8 @@ impl InputSchedule {
                     } => Action::Gpio {
                         pin: PinRef::Number(resolve_pin(&s).ok_or_else(|| {
                             ScheduleError(format!(
-                                "source {source} event {}: unknown pin {s}",
+                                "source {} event {}: unknown pin {s}",
+                                source + 1,
                                 index + 1
                             ))
                         })?),
@@ -73,6 +74,12 @@ impl InputSchedule {
     }
     pub fn next_due(&self) -> Option<u64> {
         self.events.get(self.cursor).map(|e| e.tick)
+    }
+    pub fn remaining(&self) -> usize {
+        self.events.len() - self.cursor
+    }
+    pub fn pending(&self) -> &[ResolvedEvent] {
+        &self.events[self.cursor..]
     }
     pub fn pop_due(&mut self, now: u64) -> Vec<ResolvedEvent> {
         let start = self.cursor;

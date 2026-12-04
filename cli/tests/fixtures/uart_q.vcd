@@ -1,0 +1,25 @@
+$timescale 1 ns $end
+$scope module source $end
+$var wire 1 ! uart0_rx $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+1!
+$end
+#8000
+0!
+#16681
+1!
+#25361
+0!
+#51403
+1!
+#60083
+0!
+#68764
+1!
+#77444
+0!
+#86125
+1!

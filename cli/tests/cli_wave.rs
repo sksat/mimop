@@ -1,0 +1,636 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use essiun_core::board_io::{UartLineConfig, UartParity};
+use essiun_wave::signal::{SignalKind, Value};
+use essiun_wave::uart_line::UartLineDecoder;
+use essiun_wave::vcd::reader::VcdCapture;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("essiun-wave-cli-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+fn firmware(dir: &Path, avr: bool) -> PathBuf {
+    let file = dir.join(if avr { "idle-avr.bin" } else { "idle-arm.bin" });
+    std::fs::write(
+        &file,
+        if avr {
+            &[0xff, 0xcf][..]
+        } else {
+            &[0xfe, 0xe7][..]
+        },
+    )
+    .unwrap();
+    file
+}
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn tick(capture: &VcdCapture, time: u64) -> u64 {
+    (u128::from(time) * capture.timescale_fs * 125_000_000 / 1_000_000_000_000_000) as u64
+}
+fn build_fixture(name: &str) -> Option<PathBuf> {
+    if Command::new("arm-none-eabi-as")
+        .arg("--version")
+        .output()
+        .is_err()
+        || Command::new("arm-none-eabi-ld")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        eprintln!("skipping: ARM toolchain unavailable");
+        return None;
+    }
+    let dir = scratch(name);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("tests/fixtures").join(format!("{name}.s"));
+    let obj = dir.join(format!("{name}.o"));
+    let elf = dir.join(format!("{name}.elf"));
+    let as_out = Command::new("arm-none-eabi-as")
+        .args(["-mcpu=cortex-m0plus", "-mthumb"])
+        .arg(source)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        as_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&as_out.stderr)
+    );
+    let ld_out = Command::new("arm-none-eabi-ld")
+        .arg("-T")
+        .arg(root.join("../soc/rp2040/tests/firmware/minimal.ld"))
+        .arg(obj)
+        .arg("-o")
+        .arg(&elf)
+        .output()
+        .unwrap();
+    assert!(
+        ld_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ld_out.stderr)
+    );
+    Some(elf)
+}
+
+#[test]
+fn pico_blink_recording_preserves_state_and_period() {
+    let Some(fw) = build_fixture("blink_fast") else {
+        return;
+    };
+    let dir = scratch("blink_fast");
+    let vcd = dir.join("blink.vcd");
+    let plain = run(&["run", fw.to_str().unwrap(), "--timeout", "220", "--verbose"]);
+    let recorded = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--timeout",
+        "220",
+        "--verbose",
+        "--vcd",
+        vcd.to_str().unwrap(),
+    ]);
+    assert!(
+        plain.status.success() && recorded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    assert_eq!(plain.stdout, recorded.stdout);
+    assert_eq!(plain.stderr, recorded.stderr);
+    let capture = VcdCapture::parse(&std::fs::read_to_string(vcd).unwrap()).unwrap();
+    let gpio = capture
+        .vars
+        .iter()
+        .position(|v| v.canonical_signal() == Some(SignalKind::Pad(25)))
+        .unwrap();
+    let edges = capture
+        .changes
+        .iter()
+        .filter(|c| c.var == gpio && c.time > 0)
+        .map(|c| tick(&capture, c.time))
+        .collect::<Vec<_>>();
+    assert!(edges.len() >= 3, "{edges:?}");
+    assert_eq!(edges[1] - edges[0], 43);
+    assert_eq!(edges[2] - edges[1], 43);
+}
+
+#[test]
+fn input_observing_firmware_edges_follow_events_and_replay() {
+    let Some(fw) = build_fixture("input_observer") else {
+        return;
+    };
+    let dir = scratch("input_observer");
+    let script = dir.join("events.toml");
+    let replay = dir.join("replay.toml");
+    let vcd = dir.join("observed.vcd");
+    let again = dir.join("again.vcd");
+    std::fs::write(&script, "version = 1\n[[event]]\ntick = 100\ngpio = 0\nlevel = 'high'\n[[event]]\ntick = 200\ngpio = 0\nlevel = 'low'\n").unwrap();
+    let base = ["--timeout", "250", "--vcd-signals", "gpio25,gpio0.in"];
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        vcd.to_str().unwrap(),
+        "--record-input",
+        replay.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&vcd).unwrap();
+    let capture = VcdCapture::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let gpio = capture
+        .vars
+        .iter()
+        .position(|v| v.canonical_signal() == Some(SignalKind::Pad(25)))
+        .unwrap();
+    let high = capture
+        .changes
+        .iter()
+        .find(|c| c.var == gpio && tick(&capture, c.time) >= 100 && c.value == Value::V1)
+        .unwrap();
+    let low = capture
+        .changes
+        .iter()
+        .find(|c| c.var == gpio && tick(&capture, c.time) >= 200 && c.value == Value::V0)
+        .unwrap();
+    assert!((100..=110).contains(&tick(&capture, high.time)), "{high:?}");
+    assert!((200..=210).contains(&tick(&capture, low.time)), "{low:?}");
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--input",
+        replay.to_str().unwrap(),
+        "--vcd",
+        again.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(bytes, std::fs::read(again).unwrap());
+}
+
+#[test]
+fn input_recording_replays_byte_identical_vcd() {
+    let dir = scratch("replay");
+    let fw = firmware(&dir, false);
+    let script = dir.join("input.toml");
+    let recorded = dir.join("recorded.json");
+    let first = dir.join("first.vcd");
+    let second = dir.join("second.vcd");
+    std::fs::write(&script, "version = 1\n[[event]]\ntick = 0\ngpio = 0\nlevel = 'high'\n[[event]]\ntick = 5\ngpio = 0\nlevel = 'release'\n").unwrap();
+    let common = [
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "10",
+        "--vcd-signals",
+        "gpio0.in",
+    ];
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(common);
+    args.extend([
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        first.to_str().unwrap(),
+        "--record-input",
+        recorded.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vcd = std::fs::read(&first).unwrap();
+    assert!(String::from_utf8_lossy(&vcd).contains("$dumpvars\n1!"));
+    let capture = VcdCapture::parse(std::str::from_utf8(&vcd).unwrap()).unwrap();
+    assert_eq!(capture.vars[0].canonical_signal(), Some(SignalKind::In(0)));
+    assert!(capture.changes.iter().any(|c| c.value == Value::Z));
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(common);
+    args.extend([
+        "--input",
+        recorded.to_str().unwrap(),
+        "--vcd",
+        second.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(vcd, std::fs::read(second).unwrap());
+}
+
+#[test]
+fn mapped_stimulus_matches_input_script() {
+    let dir = scratch("stimulus");
+    let fw = firmware(&dir, false);
+    let script = dir.join("input.toml");
+    let direct = dir.join("direct.vcd");
+    let mapped = dir.join("mapped.vcd");
+    std::fs::write(&script, "version = 1\n[[event]]\ntick = 0\ngpio = 0\nlevel = 'high'\n[[event]]\ntick = 5\ngpio = 0\nlevel = 'low'\n").unwrap();
+    let base = [
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "10",
+        "--vcd-signals",
+        "gpio0.in",
+    ];
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        direct.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gpio0.vcd");
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--stimulus",
+        fixture.to_str().unwrap(),
+        "--stimulus-map",
+        "input=gpio0",
+        "--vcd",
+        mapped.to_str().unwrap(),
+    ]);
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("input -> gpio0"));
+    assert_eq!(
+        std::fs::read(direct).unwrap(),
+        std::fs::read(mapped).unwrap()
+    );
+}
+
+#[test]
+fn arduino_d_label_and_adc_are_accepted() {
+    let dir = scratch("avr");
+    let fw = firmware(&dir, true);
+    let script = dir.join("input.toml");
+    let vcd = dir.join("avr.vcd");
+    std::fs::write(&script, "version = 1\n[[event]]\ntick = 0\ngpio = 'D13'\nlevel = 'high'\n[[event]]\ntick = 1\nadc = 0\nvolts = 1.0\n").unwrap();
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+        "--load-addr",
+        "0",
+        "--timeout",
+        "5",
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        vcd.to_str().unwrap(),
+        "--vcd-signals",
+        "gpio5.in",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!"));
+}
+
+#[test]
+fn debugger_rejects_wave_options_before_starting() {
+    let out = run(&["run", "missing.elf", "--gdb", "1234", "--vcd", "out.vcd"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be combined"));
+}
+
+#[test]
+fn check_accepts_wave_inputs_before_assertions() {
+    let dir = scratch("check");
+    let fw = firmware(&dir, false);
+    let script = dir.join("events.toml");
+    let vcd = dir.join("check.vcd");
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\ntick = 0\ngpio = 0\nlevel = 'high'\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "check",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "10",
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        vcd.to_str().unwrap(),
+        "--assert",
+        "tick == 10",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::read(vcd).unwrap().starts_with(b"$version"));
+}
+
+#[test]
+fn unsupported_and_unknown_actions_fail_before_run() {
+    let dir = scratch("errors");
+    let fw = firmware(&dir, false);
+    let script = dir.join("event.toml");
+    for (event, needle) in [
+        ("gpio = 'NO_SUCH_PIN'\nlevel = 'high'", "unknown pin"),
+        ("reset = true", "unsupported action"),
+        ("uart = 2\ntext = 'X'", "unsupported action"),
+    ] {
+        std::fs::write(
+            &script,
+            format!("version = 1\n[[event]]\ntick = 0\n{event}\n"),
+        )
+        .unwrap();
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
+            "--load-addr",
+            "0x20000000",
+            "--input",
+            script.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("source 2 event 1") && stderr.contains(needle),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn gpio_in_is_recorded_after_firmware_load() {
+    let dir = scratch("gpio-in");
+    let fw = firmware(&dir, false);
+    let vcd = dir.join("gpio.vcd");
+    let script = dir.join("applied.toml");
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "3",
+        "--gpio-in",
+        "1",
+        "--vcd",
+        vcd.to_str().unwrap(),
+        "--vcd-signals",
+        "gpio0.in",
+        "--record-input",
+        script.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!"));
+    let applied =
+        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+            .unwrap();
+    assert_eq!(applied.events.len(), 1);
+}
+
+#[test]
+fn startup_button_label_is_in_applied_log() {
+    let dir = scratch("button");
+    let fw = firmware(&dir, false);
+    let circuit = dir.join("circuit.json");
+    let script = dir.join("applied.toml");
+    std::fs::write(&circuit, r#"{"devices":[{"device_type":"PushButton","label":"SW"}],"connections":[{"gpio":0,"device_index":0,"port":"out"}]}"#).unwrap();
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "3",
+        "--circuit",
+        circuit.to_str().unwrap(),
+        "--press-button",
+        "0",
+        "--record-input",
+        script.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let applied =
+        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+            .unwrap();
+    assert!(
+        matches!(&applied.events[0].action, essiun_wave::input::Action::Button { name, pressed: true } if name == "SW")
+    );
+}
+
+#[test]
+fn pico2_rejects_unsupported_adc_before_execution() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+    else {
+        eprintln!("skipping: ARM toolchain unavailable");
+        return;
+    };
+    let dir = scratch("pico2-adc");
+    let fw = dir.join("blink.elf");
+    let script = dir.join("adc.toml");
+    std::fs::write(&fw, elf).unwrap();
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\ntick = 0\nadc = 0\nvolts = 1.0\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "pico2",
+        "--input",
+        script.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("source 2 event 1") && stderr.contains("unsupported"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn pico_uart_echo_has_decodable_rx_and_tx() {
+    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        eprintln!("skipping: ARM toolchain unavailable");
+        return;
+    };
+    let dir = scratch("uart");
+    let fw = dir.join("echo.elf");
+    let script = dir.join("uart.toml");
+    let vcd = dir.join("uart.vcd");
+    std::fs::write(&fw, elf).unwrap();
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\ntick = 1000\nuart = 0\ntext = 'Q'\nbaud = 115200\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--timeout",
+        "100000",
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        vcd.to_str().unwrap(),
+        "--vcd-signals",
+        "uart0.*",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stdout.contains(&b'Q'),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let capture = VcdCapture::parse(&std::fs::read_to_string(vcd).unwrap()).unwrap();
+    let cfg = UartLineConfig {
+        bit_ticks_num: 125_000_000,
+        bit_ticks_den: 115_200,
+        data_bits: 8,
+        parity: UartParity::None,
+        stop_bits: 1,
+    };
+    for kind in [SignalKind::UartRx(0), SignalKind::UartTx(0)] {
+        let var = capture
+            .vars
+            .iter()
+            .position(|v| v.canonical_signal() == Some(kind))
+            .unwrap();
+        let edges = capture
+            .changes
+            .iter()
+            .filter(|c| c.var == var)
+            .filter_map(|c| {
+                match c.value {
+                    Value::V0 => Some(false),
+                    Value::V1 => Some(true),
+                    _ => None,
+                }
+                .map(|v| {
+                    (
+                        (u128::from(c.time) * capture.timescale_fs * 125_000_000
+                            / 1_000_000_000_000_000) as u64,
+                        v,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        let decoded = UartLineDecoder::decode(&edges, true, cfg);
+        assert!(
+            decoded.iter().any(|d| d.byte == b'Q' && !d.framing_error),
+            "{kind:?}: {decoded:?}"
+        );
+    }
+}
+
+#[test]
+fn mapped_uart_stimulus_matches_input_script() {
+    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        eprintln!("skipping: ARM toolchain unavailable");
+        return;
+    };
+    let dir = scratch("uart_stimulus");
+    let fw = dir.join("echo.elf");
+    let script = dir.join("uart.toml");
+    let direct = dir.join("direct.vcd");
+    let mapped = dir.join("mapped.vcd");
+    std::fs::write(&fw, elf).unwrap();
+    std::fs::write(
+        &script,
+        "version = 1\n[[event]]\ntick = 1000\nuart = 0\ntext = 'Q'\nbaud = 115200\n",
+    )
+    .unwrap();
+    let base = ["--timeout", "100000", "--vcd-signals", "uart0.*"];
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--input",
+        script.to_str().unwrap(),
+        "--vcd",
+        direct.to_str().unwrap(),
+    ]);
+    let input = run(&args);
+    assert!(
+        input.status.success(),
+        "{}",
+        String::from_utf8_lossy(&input.stderr)
+    );
+    let stimulus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uart_q.vcd");
+    let mut args = vec!["run", fw.to_str().unwrap()];
+    args.extend(base);
+    args.extend([
+        "--stimulus",
+        stimulus.to_str().unwrap(),
+        "--stimulus-map",
+        "uart0_rx=uart0@115200",
+        "--vcd",
+        mapped.to_str().unwrap(),
+    ]);
+    let driven = run(&args);
+    assert!(
+        driven.status.success(),
+        "{}",
+        String::from_utf8_lossy(&driven.stderr)
+    );
+    assert!(String::from_utf8_lossy(&driven.stderr).contains("uart0@115200"));
+    assert_eq!(input.stdout, driven.stdout);
+    assert_eq!(
+        std::fs::read(direct).unwrap(),
+        std::fs::read(mapped).unwrap()
+    );
+}

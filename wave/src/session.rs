@@ -1,0 +1,513 @@
+//! A board independent virtual time driver.
+//!
+//! At each boundary, inputs due at or before the current tick are applied in
+//! schedule order, then the board is sampled, then execution advances. A fast
+//! `run_until` request never extends beyond the next input tick; an instruction
+//! may overshoot that request, in which case the input lands at the overshot
+//! boundary. Recording uses `step_one` and samples after every step. `gpioN`
+//! is the effective pad level, never Z; `gpioN.in` is the host drive and is Z
+//! when released. UART wires are synthesized from bytes and line configuration,
+//! rather than observed pad edges.
+
+use crate::input::Action;
+use crate::record::{PinSample, Recorder};
+use crate::replay::{AppliedLog, InputSchedule, apply};
+use crate::signal::SignalKind;
+use crate::vcd::writer::VcdWriter;
+use essiun_core::board::{BoardControl, BoardSystem};
+use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::time::Tick;
+use std::io::Write;
+
+/// Port count is fixed by the board API's eight-bit UART port mask.
+pub const UART_PORTS: usize = 8;
+
+/// Execution mode requested by a host; recording always uses single steps.
+#[derive(Default)]
+pub struct SessionOptions {
+    pub step_mode: bool,
+}
+
+/// Applied inputs, drained UART output, and any incomplete schedule at stop.
+pub struct SessionReport {
+    pub applied: AppliedLog,
+    pub uart_tx: [Vec<u8>; UART_PORTS],
+    pub warnings: Vec<String>,
+    pub remaining: usize,
+}
+
+/// Drives a borrowed board while owning its input and waveform state.
+pub struct Session<'a> {
+    opts: SessionOptions,
+    schedule: Option<InputSchedule>,
+    applied: AppliedLog,
+    recorder: Option<Recorder>,
+    writer: Option<VcdWriter<Box<dyn Write + 'a>>>,
+    initial_sample_pending: bool,
+    uart_tx: [Vec<u8>; UART_PORTS],
+    warnings: Vec<String>,
+}
+
+impl<'a> Session<'a> {
+    /// Create a session with no scheduled inputs or waveform sink.
+    pub fn new(opts: SessionOptions) -> Self {
+        Self {
+            opts,
+            schedule: None,
+            applied: AppliedLog::default(),
+            recorder: None,
+            writer: None,
+            initial_sample_pending: false,
+            uart_tx: std::array::from_fn(|_| Vec::new()),
+            warnings: Vec::new(),
+        }
+    }
+    /// Install the resolved schedule before execution.
+    pub fn set_schedule(&mut self, schedule: InputSchedule) {
+        self.schedule = Some(schedule);
+    }
+    /// Record a startup circuit action already applied by the host before firmware load.
+    pub fn record_preapplied(&mut self, action: Action, tick: u64) {
+        let event = crate::replay::ResolvedEvent {
+            tick,
+            seq: 0,
+            source: 0,
+            index: self.applied.entries.len(),
+            action,
+        };
+        let outcome = crate::replay::ApplyOutcome {
+            delivered: Vec::new(),
+            continuation: None,
+            warnings: Vec::new(),
+        };
+        self.applied.record(&event, tick, &outcome);
+    }
+    /// Next event tick, for a host that also has its own stop points.
+    pub fn next_stop(&self) -> Option<u64> {
+        self.schedule.as_ref().and_then(InputSchedule::next_due)
+    }
+    /// Apply tick-zero inputs before writing the VCD initial values.
+    pub fn start_recording<
+        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        W: Write + 'a,
+    >(
+        &mut self,
+        board: &mut B,
+        writer: W,
+        selection: Vec<SignalKind>,
+    ) -> Result<(), String> {
+        if self.writer.is_some() {
+            return Err("recording already started".into());
+        }
+        self.recorder = Some(Recorder::new(selection.clone()));
+        self.apply_due(board)?;
+        let name = board
+            .board_name()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>();
+        let mut sink = VcdWriter::new(
+            Box::new(writer) as Box<dyn Write>,
+            &name,
+            board.sys_clk_hz(),
+            &selection,
+            &[],
+        )
+        .map_err(|e| e.to_string())?;
+        sink.begin(
+            &self
+                .recorder
+                .as_ref()
+                .unwrap()
+                .initial_values(&Self::sample(board)),
+        )
+        .map_err(|e| e.to_string())?;
+        self.writer = Some(sink);
+        self.initial_sample_pending = true;
+        Ok(())
+    }
+    fn sample<B: BoardSystem + BoardSignals + ?Sized>(board: &B) -> PinSample {
+        let gpio = board.gpio_output_state();
+        let out = gpio.output;
+        let oe = gpio.output_enable;
+        PinSample {
+            out,
+            oe,
+            pad: board.gpio_pad_levels().unwrap_or(out & oe),
+            drive: board.external_gpio_drive(),
+        }
+    }
+    fn apply_due<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<(), String> {
+        let now = board.current_tick().0;
+        let Some(schedule) = self.schedule.as_mut() else {
+            return Ok(());
+        };
+        for event in schedule.pop_due(now) {
+            let result = apply(board, &event, now).map_err(|e| {
+                format!(
+                    "source {} event {} at tick {}: {e}",
+                    event.source + 1,
+                    event.index + 1,
+                    event.tick
+                )
+            })?;
+            if let Action::Uart { port, .. } = event.action
+                && let Some(recorder) = self.recorder.as_mut()
+            {
+                for &(byte, due) in &result.delivered {
+                    if let Some(cfg) = board.uart_rx_line_config(port) {
+                        recorder.uart_rx(port, byte, now, due, cfg)?;
+                    } else {
+                        self.warnings
+                            .push(format!("UART {port} RX configuration unavailable"));
+                    }
+                }
+            }
+            self.applied.record(&event, now, &result);
+            if let Some(next) = result.continuation {
+                schedule.push_continuation(next);
+            }
+        }
+        Ok(())
+    }
+    fn drain_uart<B: BoardSystem + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<(), String> {
+        let now = board.current_tick().0;
+        for port in 0..UART_PORTS as u8 {
+            for byte in board.drain_uart_tx(port) {
+                self.uart_tx[port as usize].push(byte);
+                if let Some(recorder) = self.recorder.as_mut() {
+                    recorder.uart_tx(now, port, byte, board.uart_tx_line_config(port))?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn record_sample<B: BoardSystem + BoardSignals + ?Sized>(
+        &mut self,
+        board: &B,
+    ) -> Result<(), String> {
+        if let (Some(recorder), Some(writer)) = (self.recorder.as_mut(), self.writer.as_mut()) {
+            recorder.sample(board.current_tick().0, &Self::sample(board), writer)?;
+        }
+        Ok(())
+    }
+    /// Execute one board step, including both surrounding input boundaries.
+    pub fn step<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<bool, String> {
+        if !board.is_halted() {
+            self.apply_due(board)?;
+        }
+        if self.initial_sample_pending {
+            self.initial_sample_pending = false;
+        } else {
+            self.record_sample(board)?;
+        }
+        if board.is_halted() {
+            return Ok(false);
+        }
+        if !board.step_one() {
+            return Ok(false);
+        }
+        self.drain_uart(board)?;
+        self.record_sample(board)?;
+        if !board.is_halted() {
+            self.apply_due(board)?;
+        }
+        Ok(true)
+    }
+    /// Advance to a virtual tick limit, stopping early on board halt.
+    pub fn run_until<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        limit: u64,
+    ) -> Result<(), String> {
+        while board.current_tick().0 < limit && !board.is_halted() {
+            if self.opts.step_mode || self.recorder.is_some() {
+                if !self.step(board)? {
+                    break;
+                }
+            } else {
+                self.apply_due(board)?;
+                let stop = self.next_stop().unwrap_or(limit).min(limit);
+                let before = board.current_tick();
+                board.run_until(Tick(stop));
+                self.drain_uart(board)?;
+                if board.current_tick() <= before && !board.is_halted() {
+                    return Err("board made no progress".into());
+                }
+            }
+        }
+        if !board.is_halted() {
+            self.apply_due(board)?;
+        }
+        Ok(())
+    }
+    /// Take buffered bytes for a host that streams UART while running.
+    pub fn take_uart_tx(&mut self, port: u8) -> Vec<u8> {
+        self.uart_tx
+            .get_mut(port as usize)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    /// Flush synthetic frames and return the applied log and TX tee.
+    pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        mut self,
+        board: &mut B,
+    ) -> Result<SessionReport, String> {
+        if !board.is_halted() {
+            self.apply_due(board)?;
+        }
+        self.drain_uart(board)?;
+        if !self.initial_sample_pending {
+            self.record_sample(board)?;
+        }
+        if let (Some(recorder), Some(writer)) = (self.recorder.as_mut(), self.writer.as_mut()) {
+            let end = recorder.finish(board.current_tick().0, writer)?;
+            writer.finish(end).map_err(|e| e.to_string())?;
+            self.warnings.append(&mut recorder.warnings);
+        }
+        let remaining = self.schedule.as_ref().map_or(0, InputSchedule::remaining);
+        if board.is_halted() && remaining > 0 {
+            self.warnings.push(format!(
+                "{remaining} input event(s) not applied before halt"
+            ));
+        }
+        self.warnings.extend(self.applied.warnings.iter().cloned());
+        Ok(SessionReport {
+            applied: self.applied,
+            uart_tx: self.uart_tx,
+            warnings: self.warnings,
+            remaining,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{Action, At, InputEvent, Level, PinRef};
+    use essiun_core::board::{
+        BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers,
+    };
+    use essiun_core::board_io::{
+        BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError,
+    };
+    use essiun_core::time::Tick;
+    use std::cell::Cell;
+
+    struct Fake {
+        tick: u64,
+        drive: GpioDrive,
+        calls: Vec<u64>,
+        halt: u64,
+        samples: Cell<usize>,
+    }
+    impl BoardInput for Fake {
+        fn input_capabilities(&self) -> InputCapabilities {
+            InputCapabilities {
+                gpio_drive_mask: 1,
+                ..Default::default()
+            }
+        }
+        fn drive_gpio(&mut self, _: u8, level: Option<bool>) -> Result<(), InputError> {
+            self.drive.drive = u64::from(level.is_some());
+            self.drive.level = u64::from(level == Some(true));
+            Ok(())
+        }
+    }
+    impl BoardSignals for Fake {
+        fn external_gpio_drive(&self) -> GpioDrive {
+            self.samples.set(self.samples.get() + 1);
+            self.drive
+        }
+    }
+    impl BoardControl for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+    }
+    impl BoardSystem for Fake {
+        fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
+            unimplemented!()
+        }
+        fn step_one(&mut self) -> bool {
+            if self.is_halted() {
+                false
+            } else {
+                self.tick += if self.tick.is_multiple_of(2) { 2 } else { 3 };
+                true
+            }
+        }
+        fn run_until(&mut self, limit: Tick) {
+            self.calls.push(limit.0);
+            if !self.is_halted() {
+                self.tick = limit.0 + 2;
+            }
+        }
+        fn is_halted(&self) -> bool {
+            self.tick >= self.halt
+        }
+        fn halt_reason(&self) -> Option<&str> {
+            None
+        }
+        fn current_tick(&self) -> Tick {
+            Tick(self.tick)
+        }
+        fn sys_clk_hz(&self) -> u64 {
+            1_000_000
+        }
+        fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+            Vec::new()
+        }
+        fn led_states(&self) -> LedStates {
+            unimplemented!()
+        }
+        fn gpio_output_state(&self) -> GpioSnapshot {
+            GpioSnapshot {
+                output: 0,
+                output_enable: 0,
+                pin_count: 1,
+            }
+        }
+        fn debug_summary(&self) -> String {
+            String::new()
+        }
+        fn profile_json(&self) -> String {
+            String::new()
+        }
+        fn cpu_registers(&self) -> Box<dyn Registers> {
+            unimplemented!()
+        }
+        fn read_memory(&self, _: u64, _: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+            None
+        }
+    }
+    fn board(halt: u64) -> Fake {
+        Fake {
+            tick: 0,
+            drive: GpioDrive::default(),
+            calls: Vec::new(),
+            halt,
+            samples: Cell::new(0),
+        }
+    }
+    fn schedule() -> InputSchedule {
+        InputSchedule::new(
+            vec![vec![
+                InputEvent {
+                    at: At::Tick(0),
+                    action: Action::Gpio {
+                        pin: PinRef::Number(0),
+                        level: Level::High,
+                    },
+                },
+                InputEvent {
+                    at: At::Tick(5),
+                    action: Action::Gpio {
+                        pin: PinRef::Number(0),
+                        level: Level::Release,
+                    },
+                },
+            ]],
+            1_000_000,
+            &|_| None,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn fast_boundaries_and_halt_remainder() {
+        let mut b = board(8);
+        let mut s = Session::new(SessionOptions::default());
+        s.set_schedule(schedule());
+        s.run_until(&mut b, 20).unwrap();
+        let report = s.finish(&mut b).unwrap();
+        assert_eq!(b.calls, vec![5, 20]);
+        assert_eq!(
+            report
+                .applied
+                .entries
+                .iter()
+                .map(|e| e.applied_tick)
+                .collect::<Vec<_>>(),
+            vec![0, 7]
+        );
+        assert_eq!(report.remaining, 0);
+    }
+    #[test]
+    fn halt_leaves_future_events_pending() {
+        let mut b = board(5);
+        let mut s = Session::new(SessionOptions::default());
+        s.set_schedule(schedule());
+        s.run_until(&mut b, 20).unwrap();
+        let report = s.finish(&mut b).unwrap();
+        assert_eq!(report.remaining, 1);
+        assert!(report.warnings.iter().any(|w| w.contains("1 input event")));
+    }
+    #[test]
+    fn tick_zero_is_dumpvars_and_replay_matches() {
+        let mut vcd = Vec::new();
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        s.set_schedule(schedule());
+        s.start_recording(&mut b, &mut vcd, vec![crate::signal::SignalKind::In(0)])
+            .unwrap();
+        s.run_until(&mut b, 10).unwrap();
+        let report = s.finish(&mut b).unwrap();
+        assert!(String::from_utf8_lossy(&vcd).contains("$dumpvars\n1!"));
+        assert_eq!(
+            report
+                .applied
+                .entries
+                .iter()
+                .map(|e| e.applied_tick)
+                .collect::<Vec<_>>(),
+            vec![0, 6]
+        );
+        let mut vcd2 = Vec::new();
+        let mut replay = Session::new(SessionOptions::default());
+        replay.set_schedule(
+            InputSchedule::new(vec![report.applied.to_script().events], 1_000_000, &|_| {
+                None
+            })
+            .unwrap(),
+        );
+        let mut b2 = board(100);
+        replay
+            .start_recording(&mut b2, &mut vcd2, vec![crate::signal::SignalKind::In(0)])
+            .unwrap();
+        replay.run_until(&mut b2, 10).unwrap();
+        let r2 = replay.finish(&mut b2).unwrap();
+        assert_eq!(
+            report
+                .applied
+                .entries
+                .iter()
+                .map(|e| e.applied_tick)
+                .collect::<Vec<_>>(),
+            r2.applied
+                .entries
+                .iter()
+                .map(|e| e.applied_tick)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(vcd, vcd2);
+    }
+    #[test]
+    fn initial_boundary_is_sampled_once() {
+        let mut vcd = Vec::new();
+        let mut b = board(100);
+        let mut session = Session::new(SessionOptions::default());
+        session
+            .start_recording(&mut b, &mut vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        assert_eq!(b.samples.get(), 1);
+        session.step(&mut b).unwrap();
+        assert_eq!(b.samples.get(), 2);
+    }
+}
