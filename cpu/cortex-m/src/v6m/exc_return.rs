@@ -1,3 +1,6 @@
+//! EXC_RETURN recognition shared by the executor (BX / POP to PC leave the
+//! value in PC as a sentinel) and the SoC's exception-return path.
+
 /// EXC_RETURN magic values (Cortex-M0+).
 /// Only Thread/Handler with MSP/PSP are relevant.
 pub const EXC_RETURN_HANDLER_MSP: u32 = 0xFFFFFFF1;

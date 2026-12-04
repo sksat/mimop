@@ -146,6 +146,11 @@ impl DecodeCacheEntry {
         (&self.insn, self.width.into(), self.needs_full_check)
     }
 
+    /// Overwrite this slot. Invariant: the slot must be the one
+    /// `DecodeCache::entry_mut(pc)` returned for the same `pc`, and `width`
+    /// must be 2 or 4; `lookup` trusts the tag-to-slot mapping without
+    /// re-checking it. Public only for the SoC fused loops, which reuse the
+    /// slot they probed instead of hashing the PC twice.
     #[inline]
     pub fn fill(&mut self, pc: u32, insn: DecodedInsn, width: u32) {
         self.tag = pc;
@@ -182,6 +187,8 @@ impl DecodeCache {
     }
 
     /// Return the direct-mapped slot for `pc`, whether it is a hit or a miss.
+    /// A miss must be filled through [`DecodeCacheEntry::fill`] with this
+    /// same `pc` (see its invariant).
     #[inline]
     pub fn entry_mut(&mut self, pc: u32) -> &mut DecodeCacheEntry {
         let idx = Self::index(pc);

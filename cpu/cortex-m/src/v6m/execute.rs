@@ -704,8 +704,8 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             let addr = state.read_reg(rm);
             if exc_return::is_exc_return(addr) {
                 // EXC_RETURN: mark for exception return processing by caller.
-                // Store the EXC_RETURN value in PC as a sentinel; the system
-                // loop in Rp2040System::step_cpu() handles the actual unstacking.
+                // Store the EXC_RETURN value in PC as a sentinel; the embedding
+                // SoC's step loop detects it and performs the unstacking.
                 state.pc = addr;
             } else {
                 // Clear Thumb bit for PC

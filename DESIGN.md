@@ -830,7 +830,30 @@ STM32 (M0/M0+、M3、M4F、M7、M33) の追加と、FreeRTOS が使う例外 (SV
 
 第 1 段階では RP2040 の `state`、`decode`、`decode_cache`、`execute` と `is_exc_return` を `essiun_cortex_m::v6m` に移した。`soc/rp2040/src/cpu/mod.rs` は re-export だけの facade で、既存のパス (`essiun_rp2040::cpu::...`) はそのまま使える。例外エントリ / 復帰と NVIC は RP2040 側に残っている。中身は 1 行も変えていない。変えたのは import と、SoC の fused loop が使う `DecodeCacheEntry` まわりの可視性 (`pub(crate)` → `pub`) だけである。
 
-この移動だけで、生成コードが変わった。icount gate (同一環境で移動の前後を比較) では、RP2040 の fused loop の workload が -2.2% (`blink_simple`、`timer_irq`) から +7.1% (`dma_ws2812`)、+6.9% (`dma_uart_tx_loop`)、+3.1% (`dma_memcpy_loop`) まで動いた。step_one と RP2350、AVR は ±0.000% である。WASM (release、wasm-opt なし) は 2,433,377 → 2,142,126 B (-12.0%) と小さくなった。原因は crate 境界をまたぐ inline 展開である。`Registers::read_reg` / `write_reg` / `sp` / `set_sp`、`Apsr::update_nz`、`add_with_carry`、`eval_condition`、`is_exc_return` などは generic でも `#[inline]` 付きでもない。同じ crate にあった間は、SoC crate の最適化 (codegen-units = 1) の中で inline 展開されていた。別 crate に移ると、thin LTO のリンク時 import でしか展開されなくなる。実験として、移動した非 generic な helper 20 個に `#[inline]` を付けると、RP2040 の差分は `dma_uart_tx_loop` +0.57%、`dma_ws2812` +0.56% を除いて ±0.15% 以内に戻った。WASM も 2,433,303 B と移動前にほぼ戻った。workspace の `lto = "fat"` は代替策にならない。移動前の thin LTO と比べて RP2350 が最大 +6.5%、AVR の IRQ workload が +4.9% 悪化し、fat LTO の中でも v6m の移動で ±7% の揺れが残った。`#[inline]` を付けるか、移動する helper を generic にするかは、局所最適を避ける方針 (§12.1) に照らして未決定である。そのため、この段階の Ir 差分は未解決として扱う。M33 (`mainline`) の移動は、この方針が決まるまで保留している。M33 は `CpuState` が DCP の状態を持ち、`CpuError` が RCP fault を持つ。そのため、移動には coprocessor hook による generic 化が要る。それでも softfp や `Registers` のような非 generic な helper は、同じ問題を抱えたまま crate 境界の外に出る。
+この移動だけで、生成コードが変わった。icount gate (同一環境で移動の前後を比較) では、RP2040 の fused loop の workload が -2.2% (`blink_simple`、`timer_irq`) から +7.1% (`dma_ws2812`)、+6.9% (`dma_uart_tx_loop`)、+3.1% (`dma_memcpy_loop`) まで動いた。step_one と RP2350、AVR は ±0.000% である。WASM (release、wasm-opt なし) は 2,433,377 → 2,142,126 B (-12.0%) と小さくなった。out-of-line に残る関数の集合は移動の前後で同じで、差は `run_core0_quiet` に inline 展開された `state.rs` と `execute.rs` の部分 (dma_ws2812 で 29.5M → 39.1M Ir と +3M Ir) にある。原因は crate 境界である。依存先 crate の非 generic な関数 (`Registers::read_reg` / `write_reg`、`Apsr::update_nz`、`eval_condition` など) は依存先 crate で codegen され、SoC crate の fused loop には thin LTO のリンク時 import でしか届かない。同じ crate にあった間は、SoC crate の最適化 (codegen-units = 1) の前段で展開されていた。`#[inline]` を付けると差は ±0.6% 以内に戻るが、inline hint は閾値を変える局所最適なので採らない。workspace の `lto = "fat"` も、RP2350 が最大 +6.5%、AVR の IRQ workload が +4.9% 悪化するので代替策にならない。
+
+そこで、`Apsr`、`Registers`、`CpuState` と、それらを引数に取る executor の関数を、静的な core profile `V6mProfile` (実装は `CortexM0Plus`) について generic にした。generic な関数は、同じ crate にあったときと同じく SoC crate の中で具体化される。profile は Cortex-M0 と M0+ の実装差 (非特権 Thread mode、VTOR、MPU) を STM32 向けに表す場所でもある。今はまだ定数を持たない。marker は `Apsr` の `PhantomData` 1 つだけで、`Registers<P>` と `CpuState<P>` は `apsr` を通して P を持つので layout は変わらない。RP2040 の facade は `CpuState = v6m::CpuState<CortexM0Plus>` などの別名を公開する。`add_with_carry`、`is_exc_return`、decoder、decode cache のように状態を取らない関数は generic にしていない。main (7d847a1) と比べた Ir / tick (同じ container) は次のとおりである。
+
+| workload (RP2040) | 移動のみ | generic 化後 |
+|---|---|---|
+| dma_ws2812 | +7.13% | +0.56% |
+| dma_uart_tx_loop | +6.95% | +0.57% |
+| dma_memcpy_loop | +3.05% | +0.15% |
+| blink_simple / timer_irq | -2.19% | 0 |
+| timer_busy_wait / timer_busy_wait64 | +0.06% / +1.04% | +2.66% / +2.60% |
+| dualcore_idle | 0 | +2.27% |
+| pio_uart_tx / dualcore_pio_uart | +0.42% | +0.70% |
+| arith_loop / blink_toggle の step_one | 0 | +0.53% / +0.76% |
+
+RP2350 と AVR は 0 である。WASM (release の cdylib、wasm-opt なし、同じ container) は main の 2,432,609 B に対して 2,435,235 B (+0.11%) で、移動のみのときの -12% (inline 展開が減ったことの表れ) は無くなった。大きな後退は消えたが、gate の許容幅 (0.5%) を超える workload がまだ 10 個ある。out-of-line の関数の集合は変わらず、差は inline 展開後のレジスタ割り当てなどに散っていて、特定の関数には帰せない。この差を inline hint や関数の配置で詰めることは、§12.1 の方針に反するのでしない。baseline を更新するかどうかは未決定で、`perf/icount-baseline.toml` は更新していない。
+
+M33 (`mainline`) は移していない。移動の準備として、M33 の core を SoC crate の中のまま `MainlineProfile` (関連型 `CoprocState`、`CoprocFaultKind`、`Ports<'a>` と `coproc_execute`。RP2350 の実装 `Rp2350M33` が DCP / RCP / GPIOC へ dispatch する) について generic にし、`coproc.rs` / `scs.rs` / `exception.rs` / `fetch_window.rs` から CPACR の判定、FP の SCB 定数、`is_exc_return`、`FetchPolicy` を切り出す変更を試した。この時点で移動は `git mv` だけで済む。ところが crate 境界をまたがないこの変更だけで、RP2350 の Ir / tick が -2.6% (blink_sio の step_one) から +6.7% (fp_loop の run_until) まで動いた (dma_uart_tx_loop +3.8%、dma_ws2812 +3.7%、dma_memcpy_loop +3.3%、dualcore_idle +2.9%)。ここでも out-of-line の関数の集合は変わらない。この変更は branch `wf_228a7bbb-795-1-m33-prep-wip` に置いてあり、merge していない。M33 の移動は、この程度の Ir の揺れを受け入れて baseline を更新するかどうかを決めてから行う。
+
+今後の順序は次のとおりである。
+
+1. コアの移動を終える。M33 を `mainline` に移し、v6m と同じく profile について generic にする。CPU 単体のテスト (`soc/rp2040/tests` の fixture、PBT、`decoder_match_diff`、ISA spec) は、STM32 が 2 つ目の利用者になった時点で共有 crate に移す。
+2. 例外エントリ / 復帰、NVIC、SCB、SysTick、MPU を、それぞれ別の workflow で共有 crate に移す。いずれも既存の動作を変えない移動とし、移動ごとに等価性テストと icount gate で確かめる。
+3. その後で、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を共有実装に加え、ARMv6-M と Mainline の差をテストする。通常の例外復帰での tail chaining の要否も、FreeRTOS の fixture と合わせてここで決める。
 
 ## 11. CLI ツール
 
@@ -1409,7 +1432,7 @@ IR を主役とし、syntax と backend は IR からの写像に過ぎない。
 
 **Execute 規約の差**: 3 ISA の CPU execute API は以下のように異なる:
 
-| 項目 | RP2040 (`soc/rp2040/src/cpu/execute.rs`) | RP2350 (`soc/rp2350/src/cpu/execute.rs`) | AVR (`soc/atmega328p/src/cpu/execute.rs`) |
+| 項目 | RP2040 (`cpu/cortex-m/src/v6m/execute.rs`) | RP2350 (`soc/rp2350/src/cpu/execute.rs`) | AVR (`soc/atmega328p/src/cpu/execute.rs`) |
 |---|---|---|---|
 | シグネチャ | `execute_one(state, bus, ctx)` 内部で fetch+decode | `execute_one(state, bus, ctx)` 内部で fetch+decode | `execute(cpu, bus, ctx, flash, insn)` 呼び出し側が decode |
 | 命令幅 | 16bit 固定 | 16/32bit 動的 (Thumb-2) | 16/32bit (LPM/CALL/JMP 等) |

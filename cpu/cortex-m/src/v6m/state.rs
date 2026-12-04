@@ -33,7 +33,7 @@ impl<P: V6mProfile> std::fmt::Debug for Apsr<P> {
 }
 
 impl<P: V6mProfile> Apsr<P> {
-    /// Pack APSR flags into the upper bits of xPSR (bits [31:28]).
+    /// Pack APSR flags into the upper bits of xPSR (bits `[31:28]`).
     pub fn to_xpsr_bits(self) -> u32 {
         let mut bits = 0u32;
         if self.n {
@@ -154,7 +154,7 @@ impl<P: V6mProfile> Registers<P> {
         self.pc.wrapping_add(4)
     }
 
-    /// Base address for PC-relative loads (LDR Rd, [PC, #imm]).
+    /// Base address for PC-relative loads (`LDR Rd, [PC, #imm]`).
     pub fn literal_base_pc(&self) -> u32 {
         self.architectural_pc() & !3
     }

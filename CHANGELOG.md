@@ -15,6 +15,16 @@ All crates in the workspace share one version and are released together.
 
 - TypeScript scenarios through CLI `--scenario`, backed by the unpublished
   `essiun-scenario` crate.
+- `essiun-cortex-m`: shared Cortex-M CPU cores. It holds the ARMv6-M
+  (Cortex-M0+) state, decoder, decode cache and executor, generic over a
+  static `V6mProfile`; exception entry / return, NVIC and the fused loops stay
+  in the SoC crates.
+
+### Changed
+
+- `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
+  `essiun_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
+  the generic types for the Cortex-M0+ profile. Existing paths keep working.
 
 ## [0.1.0] - Unreleased
 
