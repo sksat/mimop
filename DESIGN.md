@@ -132,10 +132,26 @@ Phase B で以下を実装する。
 
 - 割り込みペンディング、優先度に基づくプリエンプション、PRIMASK による割り込み禁止。
 - VTOR レジスタと RAM ベクタテーブル。SDK の `irq_set_exclusive_handler()` は RAM 上のベクタテーブルに関数ポインタを書き込むため、VTOR による再配置が必須である。
-- SysTick、PendSV、SVCall の PPB レジスタはスタブ (read → 0、write → nop) として扱い、アクセス時にクラッシュしないことだけ保証する。これらのシステム例外の本格実装は RTOS 対応時に行う。
-- 現状 (0.1.0) の RP2040 では `SVC` 命令は実行せず `CpuError::Unimplemented` で halt する (FreeRTOS など初回タスク起動に SVC を使う RTOS はここで止まる)。fault (未定義命令、例外 entry/return 時のバスエラー等) も HardFault へは配送せず、emulator を halt して理由を報告する。RP2350 (ARMv8-M) 側は fault 配送を実装済み (§14.3)。
+- SysTick、PendSV、SVCall、HardFault のシステム例外 (2026-12 に実装、下記「システム例外と FreeRTOS」)。
 
-テイルチェイン (割り込み処理中に次の割り込みへ直接遷移する最適化) は初期段階では実装せず、割り込み復帰後に再エントリする形で動作させる。これにより、実機と比較してスタック使用量の増加および例外応答の遅延が生じる。この差異は既知の制約として扱い、テイルチェインの必要性が明確になった段階で追加する。
+#### システム例外と FreeRTOS
+
+FreeRTOS (single core) を動かすために、2026-12 に ARMv6-M のシステム例外を実装した。アーキテクチャの部分は `essiun_cortex_m::v6m` に置き、RP2040 は配線だけを持つ (§10.13)。
+
+- core ごとの `Scs` (System Control Space) が NVIC、SCB、SysTick をまとめて持ち、PPB の CPU アクセスはすべてここに届く。SCB は CPUID (0x410CC601)、ICSR (NMIPENDSET、PENDSVSET/CLR、PENDSTSET/CLR、ISRPENDING、VECTPENDING、VECTACTIVE)、VTOR、AIRCR、SCR、CCR (STKALIGN と UNALIGN_TRP は 1 固定)、SHPR2/3、SHCSR.SVCALLPENDED を持つ。
+- 例外の選択は IRQ とシステム例外で 1 つの規則にした。NMI (−2) と HardFault (−1) は固定、SVCall / PendSV / SysTick は SHPR、IRQ は IPR の上位 2 bit で、同じ優先度なら例外番号の小さい方を取る。実行優先度は active な例外 (システム例外を含む) の最小値で、PRIMASK は 0 に引き上げるが NMI と HardFault は止めない。
+- 例外 entry は ARMv6-M の PushStack に従い、SP の bit 2 が立っていれば frame を 4 byte 下げて stacked xPSR の bit 9 を立てる。stacked xPSR には割り込まれた側の IPSR を入れ、IPSR は CPU の register state で持つ (MRS IPSR / xPSR 系もこれを読む)。entry で CONTROL.SPSEL を落とし、EXC_RETURN (F1 / F9 / FD) で戻り先の stack を表す。EXC_RETURN と見なすのは Handler mode での BX / BLX / POP{pc} だけで、F1 / F9 / FD 以外の値、frame の IPSR と戻り mode の不一致、T bit が 0 の frame は HardFault にする。
+- `SVC` は実行を終えた命令として扱い (CpuState の request bit)、同じ tick の tail で SVCall に入る。stacked PC は SVC の次の命令である。SVCall がその時点で preempt できない (PRIMASK が 1、または実行優先度が SVCall 以上) 場合は HardFault に escalate する。
+- fault は「アーキテクチャ上の fault」と「emulator の停止」を分ける。前者は未定義命令 (UDF を含む)、非 align アクセス、偶数番地への BX / BLX / POP{pc} と T bit が 0 の frame (INVSTATE、HardFault は NMI 以外のすべてに優先するので、次の命令を実行する前の同じ tick で配送する)、preempt できない SVC、不正な EXC_RETURN で、HardFault に配送する。HardFault か NMI の実行中の fault は lockup とし、`LockupReport` を付けてシステムを halt する (実機は lockup した core を止めたまま WATCHDOG で復帰できるが、それはモデル化しない)。後者は未 map / read-only へのアクセスと、例外 entry / return の stacking・vector fetch 中のバスエラーで、従来どおり理由を付けて halt する。RP2040 では「slave の無い番地」と「モデル化していない周辺」を区別できないためである。`FaultPolicy::HaltBeforeDelivery` (CLI の `--fault-policy halt`) では配送の前に halt する。semihosting の runner は probe-rs の vector catch に合わせ、Pico 2 と同じく既定で halt にした。
+- SysTick は core ごとの 24 bit の down counter で、値と基準 tick の組を記録して必要な時だけ進める (lazy)。CLKSOURCE=1 は 1 tick に 1 count、CLKSOURCE=0 は TIMER と同じ 1 µs の grid (125 tick) に 1 count とする。実機の外部参照は WATCHDOG の TICK 生成器から来るが、その CYCLES / ENABLE は SysTick にはモデル化していない。SYST_CALIB は RP2040 の register 表の reset 値 0 を返す。debugger で停止した core の SysTick は進まない。TICKINT を落としても pending 済みの SysTick は消えず、消すのは ICSR.PENDSTCLR だけである。
+- `WFI` は実際の sleep で、event register と SEV を見ない。PRIMASK を無視して preempt できる例外が pending になると起き、PRIMASK が 1 ならハンドラに入らず WFI の次から続ける。WFE の動作は変えていない。SCR.SEVONPEND と SLEEPONEXIT は値を保持するだけで動作しない (CPU-only window の契約は SEVONPEND が働かないことに依存している)。
+- AIRCR.SYSRESETREQ は RP2040 でのリセット範囲をまだモデル化していないので、理由を付けて halt する。
+
+性能の扱い: SysTick は仮想時間の期限で表す。`tick_tail` の WATCHDOG の期限との比較 1 回を、WATCHDOG と両 core の SysTick の最小値を cache した `next_system_deadline` との比較 1 回に置き換えた。cache は PPB / WATCHDOG への書き込み、debugger の停止と再開、発火、core 1 の起動、リセットの後に 1 か所の関数で求め直し、debug build では使うたびに元の値から求め直して一致を確かめる。期限の tick では CPU 命令と PPB の書き込みの後に SysTick を進め、例外の選択をし、WATCHDOG のリセットはその後で行う (以前と同じ順)。CPU-only window はこの期限で終わる。これが SysTick の window 契約で、全 core が眠っている window は次の SysTick の発火まで早送りされる。window はシステム例外が pending の間は開かない。
+
+テイルチェインは実装していない。例外 return と次の例外 entry は同じ tick の中で行うので、return の後で pending の PendSV に入る前に Thread の命令が実行されることはない。unstack と再 stack の分だけ実機より仕事が多く、例外のタイミングも実機とは異なるが、return 直後の PendSV で stack が深くなることはない。
+
+FreeRTOS の end-to-end テスト (`soc/rp2040/tests/freertos_e2e.rs`) は、`third_party/freertos-kernel/` に置いた FreeRTOS-Kernel V11.3.3 (MIT、upstream のまま) を汎用の GCC/ARM_CM0 port でビルドし、pico-sdk を使わずに RP2040 の register の上で動かす。scheduler は `svc 100` で始まり (configCHECK_HANDLER_INSTALLATION は有効)、5 つの task、queue、mutex、自動再起動の software timer、tick hook からの task 通知と `portYIELD_FROM_ISR` (SysTick の実行中に PendSV を pending にする)、idle hook の `WFI` を使う。UART の出力を期待ファイルと完全一致で比べ、RTOS の tick が仮想時間 (1 kHz = 125,000 tick) に沿うこと、idle で眠ったこと、`run_until` と `step_one` で UART の各 byte の完了 tick、DONE の tick、決めた tick での CPU と SCS の状態が一致することを確かめる。SMP (両 core) と RP2350 での FreeRTOS は今後の課題である。
 
 SDK の基本的な割り込み API (`irq_set_exclusive_handler()`、`irq_set_enabled()` 等) が正常に動作することが最低条件である。
 
@@ -216,7 +232,7 @@ CPU と TIMER は固定の仮想クロック (clk_sys 125 MHz、TIMER 1 MHz) で
 - PLL_SYS / PLL_USB (§2.18): CS.LOCK は PWR.PD と PWR.VCOPD が 0、REFDIV ≥ 1、FBDIV_INT が 16〜320、かつ XOSC が安定している間だけ 1 を読む。lock までの遅延は扱わない。出力周波数は 12 MHz / REFDIV × FBDIV / (POSTDIV1 × POSTDIV2) とする。
 - CLOCKS (§2.15): glitchless mux を持つ clk_ref (SRC 1:0) と clk_sys (SRC bit 0) の SELECTED は選択元の one-hot を返し、それ以外の clock の SELECTED は 1 を返す。CLK_PERI_CTRL の ENABLE と AUXSRC (clk_sys、PLL_SYS、PLL_USB、XOSC) から clk_peri を求め、PL011 の baud 基準に使う。clk_sys は固定値 125 MHz とみなし、ROSC と GPIN は未対応である。clk_peri が止まっているか未対応の元を選んでいる間 (CLOCKS に触れない既存の bare-metal fixture はこれに当たる) は 48 MHz (`UART_REF_CLK_HZ`) を使い、leniency として記録する。XOSC の安定前に XOSC や PLL を clk_peri に選んだ場合は、firmware が STATUS.STABLE を読むだけでシステム制御レジスタに書かなくても安定した時点の clk_peri に切り替わるよう、安定する tick を覚えておき、その tick 以降の最初の UART レジスタアクセス (host からの RX 投入を含む) で clk_peri を求め直す。安定した tick にすでに送受信中の frame は次の UART アクセスまで 48 MHz の時間で進む。実機では clk_peri が止まっている間は送受信自体が進まないので、どちらも実機と一致しない leniency の範囲であり、tick ごとに判定する版は icount gate で RP2040 の `step_one` が +2 Ir / tick (arith_loop 279.79 → 281.79) 増えたので、アクセス時だけで求め直す。
 - WATCHDOG (§4.7): CTRL、LOAD、REASON、SCRATCH0〜7、TICK を持つ。TICK のリセット値は 0x200 で、RUNNING は ENABLE に従う。1 µs のグローバル grid で countdown し、RP2040-E1 により 1 grid ごとに 2 減算する。残り C、減算幅 dec の期限は n=max(1,ceil(C/dec)) 個目の grid とする。期限の tick の実行後にリセットし、TRIGGER は書き込み tick の末尾で発火する。発火時は ENABLE を消す。PAUSE_DBG0/1 が有効な core が debugger で停止すると、残りの count を固定し、再開時に期限を更新する。CTRL の PAUSE bit の変更も即時反映する。PAUSE_JTAG は JTAG/DAP access モデルがないため効果を持たない。TICK.CYCLES は使わない。TIMER は TICK の設定に関わらず 1 MHz で進み、未設定でも動く leniency とする。
-- 上記のレジスタ読み書きは MMIO の cold path だけで行う。tick ごとの処理は、WATCHDOG の期限 (`Watchdog::deadline`、書き込みとリセットの時だけ求め直す) と現在の tick の比較 1 回だけである。
+- 上記のレジスタ読み書きは MMIO の cold path だけで行う。tick ごとの処理は、WATCHDOG の期限 (`Watchdog::deadline`、書き込みとリセットの時だけ求め直す) と両 core の SysTick の期限の最小値 (`next_system_deadline`) と現在の tick の比較 1 回だけである (§6「システム例外と FreeRTOS」)。
 
 モデルが実機より寛容に振る舞った箇所は `Rp2040System::leniencies()` が返し、CLI の `run --verbose` が終了時に `model leniency:` として出力する。対象は clk_peri 不在時の UART 48 MHz fallback、watchdog tick 未設定のままの TIMER、時限送信できない UART からの host drain (FIFO とシフトレジスタの内容をそのまま返す)、PSM DONE.PROC0 の立ち下がりの無視、RESETS によるアクセス非制限である。記録は MMIO 書き込みなどの cold path か、問い合わせ時点の状態からの導出で行う。
 
@@ -914,6 +930,23 @@ M33 (`mainline`) は移していない。移動の準備として、M33 の core
 2. 例外エントリ / 復帰、NVIC、SCB、SysTick、MPU を、それぞれ別の workflow で共有 crate に移す。いずれも既存の動作を変えない移動とし、移動ごとに等価性テストと icount gate で確かめる。
 3. その後で、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を共有実装に加え、ARMv6-M と Mainline の差をテストする。通常の例外復帰での tail chaining の要否も、FreeRTOS の fixture と合わせてここで決める。
 
+**ARMv6-M の例外 (2026-12)**: v6m については 2. と 3. を 1 つの workflow で行った。まず RP2040 の例外 entry / return と NVIC を `v6m::{exception, nvic}` に動作を変えずに移した (NVIC の IRQ 数は const generic、RP2040 は `Nvic<26>`)。Callgrind の Ir / tick は全 workload で移動前と同じだった。続いて SCB、SysTick、例外の選択、SVC、HardFault への配送を `v6m::{scs, systick, exception}` に加え、RP2040 は PPB の routing、仮想時間の期限、debugger の停止、リセット、fused loop だけを持つ形にした (§6「システム例外と FreeRTOS」)。SysTick の外部参照 clock の周期と SYST_CALIB は SoC が渡す。tail chaining は入れていない (§6)。Mainline (M33) の側はまだ RP2350 の実装 (`sysexc.rs`、`systick.rs`) のままで、共有は M33 を移した後に行う。
+
+性能: 途中の版では、新しい `CpuError` の variant で `Result<(), CpuError>` の判別値が変わり、fused loop がこの `Result` を毎命令 stack に組み立てて運ぶようになって、`blink_simple` の `run_until` が 46.05 → 55.07 Ir / tick (+19.6%) まで悪化した。fused loop は実行結果でその場で分岐し、Ok の経路では `full` だけを運び、Err のときだけ slow path 用の場所に入れるように直した。生産者のなくなった `CpuError::Unimplemented(DecodedInsn)` も削除した。WFE / SEV / WFI / SVC の要求は 1 つの `requests` bit field にまとめ、fused loop は 1 回の比較で slow path に抜ける。これは inline hint や配置に頼らない構造的な変更である。結果として、変更前 (d4bc088) に対する Ir / tick は次のとおりである (CI と同じ container、Ryzen 7 3700X)。
+
+| workload (RP2040) | 変更前 | 変更後 | 差 |
+|---|---|---|---|
+| blink_simple / timer_irq (run_until) | 46.05 / 46.06 | 33.04 / 33.05 | −28.3% |
+| blink_toggle (run_until) | 67.05 | 52.04 | −22.4% |
+| arith_loop (run_until) | 80.97 | 65.53 | −19.1% |
+| dma_uart_tx_loop / dma_ws2812 | 79.05 / 102.41 | 67.25 / 90.24 | −14.9% / −11.9% |
+| dualcore_idle / dualcore_fifo_wait | 88.12 / 40.13 | 80.13 / 37.50 | −9.1% / −6.6% |
+| arith_loop / blink_toggle (step_one) | 283.38 / 267.50 | 290.16 / 274.00 | +2.4% / +2.4% |
+| decode_thrash | 236.06 | 240.05 | +1.7% |
+| timer_busy_wait / timer_busy_wait64 | 17.16 / 23.38 | 17.40 / 24.05 | +1.4% / +2.9% |
+
+RP2350 と AVR は変わらない。step_one の増加は、命令後の要求と例外 return の判定、`check_pending_irqs` の早期 return の判定が増えた分である (SysTick の期限の比較は WATCHDOG の比較を置き換えたので増えていない)。timer の早送りは `CpuState` を周回ごとに複製・比較するので、`ipsr`、`epsr_t`、`exc_return_pc` の分だけ重い。実時間 (native の CLI、ユーザー CPU 時間、変更前と後を交互に 9 回ずつ実行した中央値、Zen 2 3700X) では、step_one (`--steps 20000000`) が arith_loop 2.301 → 2.261 s、blink_toggle 2.264 → 2.225 s と悪化は見えず、`run_until` は arith_loop 2.233 → 1.493 s、blink_simple 3.762 → 2.380 s、dma_memcpy_loop 2.741 → 2.447 s、dualcore_idle 1.666 → 1.412 s、dualcore_fifo_wait 1.173 → 1.100 s、timer_busy_wait64 1.108 → 1.064 s だった。基準値 (`perf/icount-baseline.toml`) はこの版で更新した。
+
 **採否の判断 (2026-12-04)**: profile の generic 化に加え、`Apsr` / `Registers` / `CpuState` の `Clone` / `PartialEq` を元の concrete 型と同じフィールド単位の実装にした (generic 化で derive の形が変わり、timer の早送りが周回ごとに行う `CpuState` の複製と比較が重くなっていた)。この状態で、Callgrind の Ir/tick は移動前 (7d847a1) に対し最大 +1.55% (timer_busy_wait)、ほかは ±1.1% 以内で、基準値を更新した。Ir は crate の境界をまたぐ移動で LLVM のインライン展開の判断が変わるため、差を 0 にすることは目標にしなかった。代わりに実時間で判断した。ネイティブの CLI (ユーザー CPU 時間、変更前と後を交互に 9 回の中央値) は、Zen 2 (Ryzen 7 3700X) で dualcore_idle −13.7%、dualcore_compute −4.4% など同等か速い workload が多く、dma_memcpy_loop だけが +9〜13% (命令数は同じで、分岐予測ミスが +34%) だった。同じ binary を Zen 4 (Ryzen 7 7840U) で測ると dma_memcpy_loop は +2.5%、timer_busy_wait は +5.6%、arith_loop は +2.4% と、悪化する workload が CPU で入れ替わる。WASM (Node) は load の高いホストで ±10% 程度振れ、一貫した悪化は見えなかった。一貫した悪化がないので受け入れ、dma_memcpy_loop の分岐予測がコード配置に敏感であることをここに記録する。
 
 **M33 (mainline) の移動は見送った (2026-12-05)**: RP2350 の M33 を `essiun_cortex_m::mainline` に移す試み (worktree での実装、DCP / RCP / GPIOC は SoC 側の generic な hook) では、SoC 内で `MainlineProfile` について generic にする段階 (Callgrind Ir は全 workload で main と同一) までは悪化がなく、これだけを取り込んだ。crate を分ける段階では、RP2350 の `run_until` が Ir で +2.3〜7.8%、mold の `--shuffle-sections` で関数配置を 5 通りに変えた実時間 (Zen 2) で DMA / PIO / dual core の workload が +5〜23% 遅くなった。両方を `-Zinline-mir=no` でビルドすると Ir が一致するので、原因は rustc の MIR inliner が他 crate の関数を別に扱うことである (fused loop の入口を `pub` にすると `#[inline(never)]` の slow path が external linkage になる、という別の要因は fused driver を SoC 側に残して解消済み)。perf では dma_uart_tx_loop の hot loop が Zen 2 の micro-op cache から外れていた。inline のヒントで合わせ込むことはせず、次に進めるなら 1 tick ごとに実行するコードを小さくする (稀な処理を out of line にする) か、STM32 で 2 つ目の利用者ができた時点で改めて構造を決める。
@@ -1537,11 +1570,12 @@ Phase S-1/S-2 の中核として、spec から派生した encoding matcher を 
   - **Thumb-16 / AVR 16-bit**: 全 65,536 word を CI で毎回 sweep (`match_word_agrees_with_decoder_on_thumb16` 等)。RP2040 は完全網羅、AVR は narrowing のみの gap、RP2350 Thumb-16 は Cpsie/Cpsid 系 2 word を残し飽和。
   - **RP2350 Thumb-32**: 構造的に有効な 32-bit word (6,144 prefix × 65,536 = 約 4.02 億 word) を全数 sweep する `match_word_agrees_with_decoder_on_thumb32` を追加 (`#[ignore]`、release で ~100s、nightly/手動実行)。**Spec ⊆ Decoder は over-claim 0 word で成立**。decoder-only gap の測定 baseline (2026-06) は **25,580,736 word / 23 InsnKind** で、これが Thumb-2 spec 網羅までの正確な残距離。内訳は3カテゴリ: ①完全未 spec (Clz/Rbit。decoder が hw2[3:0] の Rm 予約コピーを無視する permissive 実装のため、ARM ARM 準拠の decoder narrowing で閉じる方針)、②既存 spec の operand-domain narrowing — さらに **[2a] 恒久 (PC/SP 等 ISA-UNPREDICTABLE 除外、注釈して残す)** と **[2b] deferred valid (LR=14・barrier option・BASEPRI/FAULTMASK 等、ISA 上 valid だが未実装。恒久固定せず後で spec を広げる)** に再分割が必要 (大半の kind は両者混在)、③decoder の selector kind (DataProcImm 8.0M / DataProcReg 6.8M / LoadStoreImm 6.1M、sub-encoding 未モデル化、最大の reducible bucket) の3つ。
 
-サイドカー annotation `CoverageGapReason` enum (7 variants) で「decoder-only word が存在する理由」を type-safe に記録する:
+サイドカー annotation `CoverageGapReason` enum (8 variants) で「decoder-only word が存在する理由」を type-safe に記録する:
 
 | variant | 意味 |
 |---|---|
-| `ExecuteUnimplemented` | semantics 未実装 (BKPT/SVC/WFI 等) |
+| `ExecuteUnimplemented` | semantics 未実装 (BKPT 等) |
+| `SystemLevelSemantics` | executor は命令を終えるが、効果は CPU 単体の spec runner の外 (system の scheduler) で起きる (RP2040 の SVC / WFI) |
 | `RegisterDomainNarrowing { operand }` | spec の `Register { max }` が encoding field 幅未満 (ARM 高 reg 除外、AVR R30/R31 = Z 除外等) |
 | `ImmediateRangeNarrowing { operand }` | spec の `Immediate { min, max }` が field 幅未満 (AVR OUT の I/O addr narrowing 等) |
 | `SeededThumbTarget { operand }` | spec の setup が operand を Thumb-aligned 値に seed する (BX/BLX) |
@@ -1731,7 +1765,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - テスト fixture はハイブリッド方式とする。CPU 命令テストは外部データファイル、ペリフェラル以上は Rust マクロで記述する。
 - 決定性リプレイは `essiun-wave` が入力の適用 tick を記録し、同じ step 境界で再生する (§13.5)。
 - NVIC は Phase B でペンディング、優先度、PRIMASK、VTOR + RAM ベクタテーブルを実装する。テイルチェインは後回しにし、未実装によるスタック増加・遅延を既知の差異として扱う。
-- SysTick / PendSV / SVCall は Phase B では PPB レジスタスタブのみ。本格実装は RTOS 対応時に行う。
+- SysTick / PendSV / SVCall は Phase B では PPB レジスタスタブのみだった。2026-12 に FreeRTOS 対応として RP2040 に実装した (§6「システム例外と FreeRTOS」)。
 - DMA は Phase C でグローバルスケジューラのサブシステムとして PIO と同時に実装する。Phase B では DMA レジスタ空間をスタブとする。同一時刻のタイブレークは CPU → DMA の固定順とし、SRAM バンクレベルの競合再現は Phase F の ArbitratedBus で扱う。DMA はペリフェラルかつバスマスターであるため、バスマスターとしてのアクセスには DMA 自身の MMIO を含まない専用バスアクセサ (`DmaBus`) を使用する。Phase C の DREQ 対象は PIO と UART のみとし、SPI DREQ は SPI モジュール実装時まで延期する。
 - Phase C の GPIO 関連スコープ: IO_BANK0 の FUNCSEL のみ使用する。IO override (OUTOVER, OEOVER, INOVER, IRQOVER) および PADS_BANK0 の電気特性は Phase C の非目標とする。
 - CLI ツールは Phase B と同時期にテスト補助ツールとして導入する。ブラウザ UI の代替ではなく、テスト・CI 向けの軽量ハーネスとして位置づける。入力形式は ELF、raw バイナリ、UF2 に対応する。v1 では CLI フラグベースの簡易アサーションとし、将来 Event / TraceDiff が成熟した段階で fixture 駆動に移行する。

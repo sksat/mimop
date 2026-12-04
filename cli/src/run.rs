@@ -44,8 +44,8 @@ pub enum Board {
     ArduinoUno,
 }
 
-/// `--fault-policy` values (boards with architectural fault delivery,
-/// currently the RP2350 boards).
+/// `--fault-policy` values (boards with architectural fault delivery:
+/// the RP2040 and RP2350 boards).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FaultPolicyArg {
     /// Deliver faults to the firmware's handlers (UsageFault / BusFault /
@@ -178,7 +178,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub bmp: Option<u16>,
 
-    /// CPU fault handling (RP2350 boards): `deliver` (default) vectors
+    /// CPU fault handling (RP2040 and RP2350 boards): `deliver` (default) vectors
     /// faults to the firmware's handlers and halts only on lockup; `halt`
     /// stops before delivery with the raw CPU error.
     #[arg(long, value_enum)]

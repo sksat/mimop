@@ -52,9 +52,19 @@ silicon yet (hardware-in-the-loop testing is planned).
   `essiun run --verbose` lists where the model was more lenient than
   silicon (for example, ungated RESETS).
 
-- CPU: the ARMv6-M Thumb instruction set except `SVC`, dual core with the
-  SIO inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
+- CPU: the full ARMv6-M Thumb instruction set, dual core with the SIO
+  inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
   handshake (pico-sdk `multicore_launch_core1` works unmodified).
+- Exceptions: NVIC plus the ARMv6-M system exceptions: SVCall, PendSV,
+  per-core SysTick, NMI pending and HardFault delivery for architectural
+  faults (undefined instructions, unaligned accesses, invalid Thumb state
+  or EXC_RETURN, SVC that cannot preempt), with lockup reported as a halt.
+  `WFI` sleeps until an exception is pending. `--fault-policy halt` stops
+  before delivery instead.
+- FreeRTOS: FreeRTOS-Kernel V11.3.3 with the generic `GCC/ARM_CM0` port runs
+  single-core on RP2040 (tasks, queues, mutexes, software timers, task
+  notifications from ISRs, idle `WFI`) as an end-to-end test subject. SMP
+  FreeRTOS on both cores and FreeRTOS on RP2350 are not tested yet.
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
   TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
   machines).
@@ -64,12 +74,12 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Debugging: GDB remote protocol server, SEGGER RTT and defmt log decoding,
   a Black Magic Probe–compatible remote server so `probe-rs run` / `attach`
   work against the emulator.
-- Limitations: `SVC` is not executed (the emulator halts with
-  "unimplemented"), so an RTOS that starts its first task with `SVC`
-  (FreeRTOS, for example) stops there; faults are not delivered to a
-  HardFault handler, the emulator halts and reports the fault instead;
-  SysTick/PendSV/SVCall registers are stubs; no tail-chaining (interrupts
-  return and re-enter instead); no USB device emulation; boot starts at the
+- Limitations: bus errors on unmapped or unmodelled addresses, and during
+  exception stacking, halt the emulator instead of raising HardFault;
+  `AIRCR.SYSRESETREQ` halts (not modelled); SysTick's external reference
+  clock is a fixed 1 µs grid; `SCR.SEVONPEND` / `SLEEPONEXIT` have no
+  effect; no tail-chaining (an exception return and the next entry happen
+  on the same tick instead); no USB device emulation; boot starts at the
   ELF entry point with XIP already configured (no boot ROM / boot2
   execution); clocks are stubs.
 
@@ -318,9 +328,9 @@ Firmware statuses 2, 101, and 124 collide with CLI error, halt, and timeout code
 Working projects: [`examples/semihosting-hello`](examples/semihosting-hello/)
 and [`examples/defmt-test-hello`](examples/defmt-test-hello/). `panic-probe`
 emits a UDF that halts immediately with status 101 on all four Arm boards
-(on the RP2350 boards the runner defaults to `--fault-policy halt`, like
-probe-rs's HardFault vector catch; pass `--fault-policy deliver` to run the
-firmware's fault handlers instead).
+(the runner defaults to `--fault-policy halt`, like probe-rs's HardFault
+vector catch; pass `--fault-policy deliver` to run the firmware's fault
+handlers instead).
 Use a semihosting exit in the panic handler when tests need a specific status
 or panic message. The default timeout is 10 s of virtual time; `--timeout <TICKS>`
 overrides it.
