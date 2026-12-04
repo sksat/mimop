@@ -77,3 +77,14 @@ courtesy.
 |---|---|
 | `web/src/assets/board-rp-pico.svg` | Extracted from the poster artwork. |
 | `web/src/assets/board-rp-pico-w.svg`, `web/src/assets/board-rp-pico2.svg` | Derived from `board-rp-pico.svg`. |
+
+## RISC-V riscv-tests (BSD-3-Clause)
+
+The Hazard3 test suite vendors selected ISA sources, scalar macros and physical
+environment files from `riscv-tests` commit
+`9117a35d5a906a1380d50d4d6b87be5e6d29be82`, with `env` at
+`6de71edb142be36319e380ce782c3d1830c65d68`, under
+`cpu/hazard3/tests/riscv-tests/`. The complete license texts are at
+`cpu/hazard3/tests/riscv-tests/LICENSE` and `env/LICENSE` there. See its README
+for the selected files and test adaptations. These files are excluded from the
+published crate by `cpu/hazard3/Cargo.toml`'s `include` allow-list.

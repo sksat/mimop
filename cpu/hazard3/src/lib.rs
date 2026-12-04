@@ -8,9 +8,12 @@
 //! The real RP2350 reports `misa = 0x40901105` (U and X); this standalone
 //! implementation reports only its implemented extensions, `0x40001105`.
 
+mod csr;
 pub mod decode;
-use decode::{Decoded, Insn, decode};
-use essiun_core::bus::{AccessWidth, BusAccessor};
+use decode::{
+    AtomicKind, BranchKind, CsrKind, Decoded, Insn, LoadKind, OpImmKind, OpKind, StoreKind, decode,
+};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
 /// Integration-specific constant CSR and reset values.
 #[derive(Debug, Clone, Copy)]
@@ -158,6 +161,7 @@ impl Hart {
         self.csr_read(a)
     }
     fn csr_read(&self, a: u16) -> Option<u32> {
+        csr::access(a)?;
         Some(match a {
             0x300 => self.mstatus,
             0x301 => 0x4000_1105,
@@ -180,11 +184,11 @@ impl Hart {
             0xf13 => self.cfg.mimpid,
             0xf14 => self.cfg.mhartid,
             0xf15 => self.cfg.mconfigptr,
-            _ => return None,
+            _ => unreachable!("CSR address map and value dispatch must agree"),
         })
     }
     fn csr_writable(a: u16) -> bool {
-        matches!(a,0x300|0x301|0x304|0x305|0x310|0x320|0x340..=0x344|0xb00|0xb02|0xb80|0xb82|0xb03..=0xb1f|0xb83..=0xb9f|0x323..=0x33f)
+        matches!(csr::access(a), Some(csr::Access::ReadWrite))
     }
     /// Write a modeled CSR for setup. Returns false when the address is not writable.
     pub fn csr_write_debug(&mut self, a: u16, v: u32) -> bool {
@@ -229,12 +233,20 @@ impl Hart {
             self.mcycle = self.mcycle.wrapping_add(1)
         }
     }
-    fn retire(&mut self, suppress_cycle: bool, suppress_instret: bool, old_inhibit: u32) {
-        if !suppress_cycle && old_inhibit & 1 == 0 {
-            self.mcycle = self.mcycle.wrapping_add(1)
+    fn retire(&mut self, written: Option<u16>, old_cycle: u64, old_instret: u64, old_inhibit: u32) {
+        fn advance(current: u64, old: u64, written: Option<u16>, low: u16, high: u16) -> u64 {
+            let advanced = old.wrapping_add(1);
+            match written {
+                Some(a) if a == low => (advanced & !0xffff_ffff) | (current & 0xffff_ffff),
+                Some(a) if a == high => (current & !0xffff_ffff) | (advanced & 0xffff_ffff),
+                _ => advanced,
+            }
         }
-        if !suppress_instret && old_inhibit & 4 == 0 {
-            self.minstret = self.minstret.wrapping_add(1)
+        if old_inhibit & 1 == 0 {
+            self.mcycle = advance(self.mcycle, old_cycle, written, 0xb00, 0xb80);
+        }
+        if old_inhibit & 4 == 0 {
+            self.minstret = advance(self.minstret, old_instret, written, 0xb02, 0xb82);
         }
     }
     /// Execute one instruction or take an enabled interrupt. An AMO with a
@@ -285,8 +297,9 @@ impl Hart {
         let d = cache.get(self.pc, raw);
         let oldpc = self.pc;
         let mut next = self.pc.wrapping_add(d.len as u32);
-        let mut suppress_cycle = false;
-        let mut suppress_instret = false;
+        let mut written_counter = None;
+        let old_cycle = self.mcycle;
+        let old_instret = self.minstret;
         let old_inhibit = self.inhibit;
         let result: Result<(), Fault> = (|| {
             match d.insn {
@@ -308,40 +321,42 @@ impl Hart {
                     rs2,
                     imm,
                 } => {
-                    let kind = kind as u8;
                     let a = self.reg(rs1 as usize);
                     let b = self.reg(rs2 as usize);
                     if match kind {
-                        0 => a == b,
-                        1 => a != b,
-                        4 => (a as i32) < (b as i32),
-                        5 => (a as i32) >= (b as i32),
-                        6 => a < b,
-                        _ => a >= b,
+                        BranchKind::Eq => a == b,
+                        BranchKind::Ne => a != b,
+                        BranchKind::Lt => (a as i32) < (b as i32),
+                        BranchKind::Ge => (a as i32) >= (b as i32),
+                        BranchKind::Ltu => a < b,
+                        BranchKind::Geu => a >= b,
                     } {
                         next = oldpc.wrapping_add(imm)
                     }
                 }
                 Insn::Load { kind, rd, rs1, imm } => {
-                    let kind = kind as u8;
                     let addr = self.reg(rs1 as usize).wrapping_add(imm);
                     let width = match kind {
-                        0 | 4 => 1,
-                        1 | 5 => 2,
-                        _ => 4,
+                        LoadKind::Byte | LoadKind::ByteUnsigned => 1,
+                        LoadKind::Half | LoadKind::HalfUnsigned => 2,
+                        LoadKind::Word => 4,
                     };
                     if addr & (width - 1) != 0 {
                         return Err(Fault::Trap(4));
                     };
                     let v = match kind {
-                        0 | 4 => bus.read8(ctx, addr).map(u32::from),
-                        1 | 5 => bus.read16(ctx, addr).map(u32::from),
-                        _ => bus.read32(ctx, addr),
+                        LoadKind::Byte | LoadKind::ByteUnsigned => {
+                            bus.read8(ctx, addr).map(u32::from)
+                        }
+                        LoadKind::Half | LoadKind::HalfUnsigned => {
+                            bus.read16(ctx, addr).map(u32::from)
+                        }
+                        LoadKind::Word => bus.read32(ctx, addr),
                     }
                     .map_err(|_| Fault::Trap(5))?;
                     let value = match kind {
-                        0 => (v as i8 as i32) as u32,
-                        1 => (v as i16 as i32) as u32,
+                        LoadKind::Byte => (v as i8 as i32) as u32,
+                        LoadKind::Half => (v as i16 as i32) as u32,
                         _ => v,
                     };
                     self.set_reg(rd as usize, value)
@@ -352,39 +367,41 @@ impl Hart {
                     rs2,
                     imm,
                 } => {
-                    let kind = kind as u8;
                     let addr = self.reg(rs1 as usize).wrapping_add(imm);
-                    let width = 1u32 << kind;
+                    let width = match kind {
+                        StoreKind::Byte => 1,
+                        StoreKind::Half => 2,
+                        StoreKind::Word => 4,
+                    };
                     if addr & (width - 1) != 0 {
                         return Err(Fault::Trap(6));
                     };
                     let v = self.reg(rs2 as usize);
                     match kind {
-                        0 => bus.write8(ctx, addr, v as u8),
-                        1 => bus.write16(ctx, addr, v as u16),
-                        _ => bus.write32(ctx, addr, v),
+                        StoreKind::Byte => bus.write8(ctx, addr, v as u8),
+                        StoreKind::Half => bus.write16(ctx, addr, v as u16),
+                        StoreKind::Word => bus.write32(ctx, addr, v),
                     }
                     .map_err(|_| Fault::Trap(7))?;
                 }
                 Insn::OpImm { kind, rd, rs1, imm } => {
-                    let kind = kind as u8;
                     let a = self.reg(rs1 as usize);
                     let sh = imm & 31;
                     let v = match kind {
-                        0 => a.wrapping_add(imm),
-                        1 => a << sh,
-                        2 => u32::from((a as i32) < (imm as i32)),
-                        3 => u32::from(a < imm),
-                        4 => a ^ imm,
-                        5 => {
+                        OpImmKind::Add => a.wrapping_add(imm),
+                        OpImmKind::ShiftLeft => a << sh,
+                        OpImmKind::SetLess => u32::from((a as i32) < (imm as i32)),
+                        OpImmKind::SetLessUnsigned => u32::from(a < imm),
+                        OpImmKind::Xor => a ^ imm,
+                        OpImmKind::ShiftRight => {
                             if imm & 0x400 != 0 {
                                 ((a as i32) >> sh) as u32
                             } else {
                                 a >> sh
                             }
                         }
-                        6 => a | imm,
-                        _ => a & imm,
+                        OpImmKind::Or => a | imm,
+                        OpImmKind::And => a & imm,
                     };
                     self.set_reg(rd as usize, v)
                 }
@@ -395,91 +412,86 @@ impl Hart {
                     rs2,
                     sub,
                 } => {
-                    let kind = kind as u8;
                     let a = self.reg(rs1 as usize);
                     let b = self.reg(rs2 as usize);
                     let sh = b & 31;
-                    let v = if sub == 1 {
-                        match kind - 8 {
-                            0 => a.wrapping_mul(b),
-                            1 => ((a as i32 as i64 * b as i32 as i64) >> 32) as u32,
-                            2 => ((a as i32 as i64 * b as u64 as i64) >> 32) as u32,
-                            3 => ((a as u64 * b as u64) >> 32) as u32,
-                            4 => {
-                                if b == 0 {
-                                    u32::MAX
-                                } else {
-                                    (a as i32).checked_div(b as i32).unwrap_or(i32::MIN) as u32
-                                }
-                            }
-                            5 => {
-                                if b == 0 {
-                                    u32::MAX
-                                } else {
-                                    a / b
-                                }
-                            }
-                            6 => {
-                                if b == 0 {
-                                    a
-                                } else {
-                                    (a as i32).checked_rem(b as i32).unwrap_or(0) as u32
-                                }
-                            }
-                            _ => {
-                                if b == 0 {
-                                    a
-                                } else {
-                                    a % b
-                                }
+                    let v = match kind {
+                        OpKind::Mul => a.wrapping_mul(b),
+                        OpKind::Mulh => ((a as i32 as i64 * b as i32 as i64) >> 32) as u32,
+                        OpKind::Mulhsu => ((a as i32 as i64 * b as u64 as i64) >> 32) as u32,
+                        OpKind::Mulhu => ((a as u64 * b as u64) >> 32) as u32,
+                        OpKind::Div => {
+                            if b == 0 {
+                                u32::MAX
+                            } else {
+                                (a as i32).checked_div(b as i32).unwrap_or(i32::MIN) as u32
                             }
                         }
-                    } else {
-                        match kind {
-                            0 => {
-                                if sub == 0x20 {
-                                    a.wrapping_sub(b)
-                                } else {
-                                    a.wrapping_add(b)
-                                }
+                        OpKind::Divu => {
+                            if b == 0 {
+                                u32::MAX
+                            } else {
+                                a / b
                             }
-                            1 => a << sh,
-                            2 => u32::from((a as i32) < (b as i32)),
-                            3 => u32::from(a < b),
-                            4 => a ^ b,
-                            5 => {
-                                if sub == 0x20 {
-                                    ((a as i32) >> sh) as u32
-                                } else {
-                                    a >> sh
-                                }
-                            }
-                            6 => a | b,
-                            _ => a & b,
                         }
+                        OpKind::Rem => {
+                            if b == 0 {
+                                a
+                            } else {
+                                (a as i32).checked_rem(b as i32).unwrap_or(0) as u32
+                            }
+                        }
+                        OpKind::Remu => {
+                            if b == 0 {
+                                a
+                            } else {
+                                a % b
+                            }
+                        }
+                        OpKind::Add => {
+                            if sub == 0x20 {
+                                a.wrapping_sub(b)
+                            } else {
+                                a.wrapping_add(b)
+                            }
+                        }
+                        OpKind::ShiftLeft => a << sh,
+                        OpKind::SetLess => u32::from((a as i32) < (b as i32)),
+                        OpKind::SetLessUnsigned => u32::from(a < b),
+                        OpKind::Xor => a ^ b,
+                        OpKind::ShiftRight => {
+                            if sub == 0x20 {
+                                ((a as i32) >> sh) as u32
+                            } else {
+                                a >> sh
+                            }
+                        }
+                        OpKind::Or => a | b,
+                        OpKind::And => a & b,
                     };
                     self.set_reg(rd as usize, v)
                 }
                 Insn::Atomic { kind, rd, rs1, rs2 } => {
-                    let kind = kind as u8;
-                    if kind != 3 {
+                    if kind != AtomicKind::Sc {
                         self.reservation = false;
                     }
                     let addr = self.reg(rs1 as usize);
                     if addr & 3 != 0 {
-                        return Err(Fault::Trap(if kind == 2 { 4 } else { 6 }));
+                        return Err(Fault::Trap(if kind == AtomicKind::Lr { 4 } else { 6 }));
                     };
                     match kind {
-                        2 => {
+                        AtomicKind::Lr => {
                             let (v, ok) = bus
                                 .read_exclusive_status(ctx, addr, AccessWidth::Word)
                                 .map_err(|_| Fault::Trap(5))?;
                             self.set_reg(rd as usize, v);
                             self.reservation = ok
                         }
-                        3 => {
+                        AtomicKind::Sc => {
                             let reserved = self.reservation;
                             self.reservation = false;
+                            bus.probe(ctx, addr, AccessWidth::Word, BusAccessKind::Write)
+                                .map_err(|_| Fault::Trap(7))?;
                             let ok = if reserved {
                                 bus.write_exclusive(
                                     ctx,
@@ -502,27 +514,28 @@ impl Hart {
                             };
                             let b = self.reg(rs2 as usize);
                             let new = match kind {
-                                0 => v.wrapping_add(b),
-                                1 => b,
-                                4 => v ^ b,
-                                8 => v | b,
-                                12 => v & b,
-                                16 => {
+                                AtomicKind::Add => v.wrapping_add(b),
+                                AtomicKind::Swap => b,
+                                AtomicKind::Xor => v ^ b,
+                                AtomicKind::Or => v | b,
+                                AtomicKind::And => v & b,
+                                AtomicKind::Min => {
                                     if (v as i32) < (b as i32) {
                                         v
                                     } else {
                                         b
                                     }
                                 }
-                                20 => {
+                                AtomicKind::Max => {
                                     if (v as i32) > (b as i32) {
                                         v
                                     } else {
                                         b
                                     }
                                 }
-                                24 => v.min(b),
-                                _ => v.max(b),
+                                AtomicKind::MinUnsigned => v.min(b),
+                                AtomicKind::MaxUnsigned => v.max(b),
+                                AtomicKind::Lr | AtomicKind::Sc => unreachable!("handled above"),
                             };
                             self.reservation = false;
                             if !bus
@@ -541,26 +554,30 @@ impl Hart {
                     rs1,
                     addr,
                 } => {
-                    let kind = kind as u8;
                     let old = self.csr_read(addr).ok_or(Fault::Trap(2))?;
-                    let write = matches!(kind, 1 | 5) || rs1 != 0;
+                    let write =
+                        matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
                     if write && !Self::csr_writable(addr) {
                         return Err(Fault::Trap(2));
                     };
-                    let src = if kind >= 5 {
+                    let src = if matches!(
+                        kind,
+                        CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
+                    ) {
                         rs1 as u32
                     } else {
                         self.reg(rs1 as usize)
                     };
                     if write {
                         let value = match kind {
-                            1 | 5 => src,
-                            2 | 6 => old | src,
-                            _ => old & !src,
+                            CsrKind::Write | CsrKind::WriteImmediate => src,
+                            CsrKind::Set | CsrKind::SetImmediate => old | src,
+                            CsrKind::Clear | CsrKind::ClearImmediate => old & !src,
                         };
                         self.csr_write(addr, value);
-                        suppress_cycle = matches!(addr, 0xb00 | 0xb80);
-                        suppress_instret = matches!(addr, 0xb02 | 0xb82)
+                        if matches!(addr, 0xb00 | 0xb80 | 0xb02 | 0xb82) {
+                            written_counter = Some(addr);
+                        }
                     }
                     self.set_reg(rd as usize, old)
                 }
@@ -580,7 +597,7 @@ impl Hart {
         match result {
             Ok(()) => {
                 self.pc = next;
-                self.retire(suppress_cycle, suppress_instret, old_inhibit);
+                self.retire(written_counter, old_cycle, old_instret, old_inhibit);
                 StepOutcome::Retired
             }
             Err(Fault::AmoRetry) => {

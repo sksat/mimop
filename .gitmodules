@@ -1,0 +1,3 @@
+[submodule "cpu/hazard3/tests/riscv-tests"]
+	path = cpu/hazard3/tests/riscv-tests
+	url = https://github.com/riscv-software-src/riscv-tests.git

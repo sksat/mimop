@@ -19,7 +19,19 @@ fn trapping_instruction_retirement() {
 }
 
 #[test]
-fn high_counter_writes_suppress_entire_counter_increment() {
+fn mret_retirement() {
+    let mut h = Hart::new(Hazard3Config::default());
+    h.csr_write_debug(0x320, 0);
+    h.csr_write_debug(0x341, 0x40);
+    let mut b = Ram::new();
+    b.load(0, &0x3020_0073u32.to_le_bytes());
+    assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
+    assert_eq!(h.pc(), 0x40);
+    assert_eq!(h.csr_read_debug(0xb02), Some(1));
+}
+
+#[test]
+fn high_counter_writes_allow_low_counter_increment() {
     for (csr, low, high) in [(0xb80u32, 0xb00, 0xb80), (0xb82, 0xb02, 0xb82)] {
         let mut h = Hart::new(Hazard3Config::default());
         h.csr_write_debug(0x320, 0);
@@ -30,7 +42,7 @@ fn high_counter_writes_suppress_entire_counter_increment() {
         b.load(0, &word.to_le_bytes());
         assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
         assert_eq!(h.csr_read_debug(high as u16), Some(9));
-        assert_eq!(h.csr_read_debug(low as u16), Some(7));
+        assert_eq!(h.csr_read_debug(low as u16), Some(8));
     }
 }
 use support::Ram;
@@ -114,7 +126,7 @@ fn counter_write_suppresses_increment() {
     code(&mut b, 0, 0xb000d073); // csrrwi x0,mcycle,1
     assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
     assert_eq!(h.csr_read_debug(0xb00), Some(1));
-    assert_eq!(h.csr_read_debug(0xb80), Some(0));
+    assert_eq!(h.csr_read_debug(0xb80), Some(1));
     assert_eq!(h.csr_read_debug(0xb02), Some(1));
 }
 
@@ -194,7 +206,7 @@ fn failed_lr_and_amo_clear_local_monitor() {
 }
 
 #[test]
-fn sc_bus_fault_depends_on_local_monitor() {
+fn sc_bus_fault_precedes_local_monitor_check() {
     for had_lr in [false, true] {
         let mut h = Hart::new(Hazard3Config::default());
         let mut b = Ram::new();
@@ -209,17 +221,7 @@ fn sc_bus_fault_depends_on_local_monitor() {
         h.set_reg(11, 0x300); // unmapped global-monitor address
         b.exclusive_write_fault = true;
         h.set_pc(4);
-        // The local monitor suppresses an invalid SC before any bus request.
-        // A valid local monitor issues the exclusive write, which faults here.
-        let expected = if had_lr {
-            StepOutcome::Trap { mcause: 7 }
-        } else {
-            StepOutcome::Retired
-        };
-        assert_eq!(run(&mut h, &mut b), expected);
-        if !had_lr {
-            assert_eq!(h.reg(11), 1);
-        }
+        assert_eq!(run(&mut h, &mut b), StepOutcome::Trap { mcause: 7 });
     }
 }
 

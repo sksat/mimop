@@ -1,6 +1,6 @@
 #[allow(dead_code)]
 pub mod elf;
-use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use std::collections::HashMap;
 
 pub struct Ram {
@@ -51,6 +51,19 @@ impl Ram {
     }
 }
 impl BusAccessor<()> for Ram {
+    fn probe(
+        &self,
+        _: &(),
+        address: u32,
+        _: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if kind == BusAccessKind::Write && self.exclusive_write_fault {
+            Err(BusError::Unmapped { address })
+        } else {
+            Ok(())
+        }
+    }
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, 1).map(|v| v as u8)
     }

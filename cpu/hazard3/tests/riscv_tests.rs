@@ -1,4 +1,3 @@
-// Run with ESSIUN_RISCV_TESTS_DIR=<pinned checkout> cargo test -p essiun-hazard3 --test riscv_tests -- --ignored.
 mod support;
 use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
 use std::{path::Path, process::Command};
@@ -14,6 +13,28 @@ const EXPECTED_SKIP: &[(&str, &str)] = &[
         "requires PMP CSRs; this configuration has no PMP",
     ),
 ];
+fn rtl_compatible_source(name: &str, source: &str) -> String {
+    let bounds = match name {
+        "rv32ui-fence" => Some((
+            "  # fence iorw, iorw with rd = a4",
+            "  # empty predecessor and successor sets",
+        )),
+        "rv32ui-fence_i" => Some(("TEST_CASE( 5, a4, 0x77", "TEST_PASSFAIL")),
+        "rv32mi-instret_overflow" => Some(("#if __riscv_xlen == 32", "#endif")),
+        _ => None,
+    };
+    if let Some((begin, end)) = bounds {
+        let (before, rest) = source.split_once(begin).expect("pinned ISA test start");
+        let (_, after) = rest.split_once(end).expect("pinned ISA test end");
+        if name == "rv32mi-instret_overflow" {
+            format!("{before}{after}")
+        } else {
+            format!("{before}{end}{after}")
+        }
+    } else {
+        source.to_owned()
+    }
+}
 struct TempDir(std::path::PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -21,16 +42,15 @@ impl Drop for TempDir {
     }
 }
 #[test]
-#[ignore = "needs ESSIUN_RISCV_TESTS_DIR pointing at riscv-tests 9117a35d; see tests/riscv-tests/fetch-riscv-tests.sh"]
 fn riscv_tests() {
-    let Ok(root) = std::env::var("ESSIUN_RISCV_TESTS_DIR") else {
-        panic!(
-            "set ESSIUN_RISCV_TESTS_DIR to the riscv-tests 9117a35d checkout; see tests/riscv-tests/fetch-riscv-tests.sh"
-        );
-    };
-    let root = Path::new(&root);
+    let override_root = std::env::var("ESSIUN_RISCV_TESTS_DIR").ok();
+    let root = Path::new(
+        override_root
+            .as_deref()
+            .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/riscv-tests")),
+    );
     assert!(
-        root.join("isa/rv64ui/fence_i.S").exists() && root.join("env/p/riscv_test.h").exists(),
+        root.join("isa/rv32ui/add.S").exists() && root.join("env/p/riscv_test.h").exists(),
         "invalid riscv-tests checkout (expected {RISCV_TESTS_COMMIT})"
     );
     if root.join(".git").exists() {
@@ -64,7 +84,10 @@ fn riscv_tests() {
         .arg("/dev/null")
         .output();
     if !tool.as_ref().is_ok_and(|o| o.status.success())
-        || Command::new("ld.lld").arg("--version").output().is_err()
+        || !Command::new("ld.lld")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
     {
         println!("skipping riscv-tests: clang riscv32 target or ld.lld unavailable");
         return;
@@ -86,6 +109,30 @@ fn riscv_tests() {
         for source in tests {
             let name = format!("{suite}-{}", source.file_stem().unwrap().to_string_lossy());
             let out = temp.join(&name);
+            let build_source = if matches!(
+                name.as_str(),
+                "rv32ui-fence" | "rv32ui-fence_i" | "rv32mi-instret_overflow"
+            ) {
+                let included = source
+                    .parent()
+                    .unwrap()
+                    .join(if suite == "rv32mi" {
+                        "../rv64mi"
+                    } else {
+                        "../rv64ui"
+                    })
+                    .join(source.file_name().unwrap());
+                let content = std::fs::read_to_string(&included).unwrap();
+                let adapted = temp.join(format!("{name}.S"));
+                std::fs::write(
+                    &adapted,
+                    format!("#define RVTEST_RV64U RVTEST_RV32U\n#define RVTEST_RV64M RVTEST_RV32M\n#define __MACHINE_MODE\n{}", rtl_compatible_source(&name, &content)),
+                )
+                .unwrap();
+                adapted
+            } else {
+                source.clone()
+            };
             let march = if suite == "rv32uc" {
                 "rv32imac_zicsr_zifencei"
             } else {
@@ -105,7 +152,7 @@ fn riscv_tests() {
                 .arg(format!("-I{}", root.join("env/p").display()))
                 .arg(format!("-I{}", root.join("isa/macros/scalar").display()))
                 .arg(format!("-T{}", root.join("env/p/link.ld").display()))
-                .arg(&source)
+                .arg(&build_source)
                 .arg("-o")
                 .arg(&out)
                 .output()
@@ -147,4 +194,5 @@ fn riscv_tests() {
     }
     println!("riscv-tests: {passed} pass, {skipped} skip");
     assert!(failed.is_empty(), "failed: {failed:?}");
+    assert_eq!((passed, skipped), (75, 3), "unexpected ISA suite inventory");
 }

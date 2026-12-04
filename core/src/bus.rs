@@ -169,7 +169,8 @@ pub trait BusAccessor<Ctx> {
 
     /// Exclusive read with the global monitor's success status (`HEXOKAY`).
     /// Hazard3 uses the status to distinguish a refused reservation from a
-    /// successful read. The default reports success for every region. An SoC
+    /// successful read. Existing buses have no global monitor or exclusive
+    /// refusal region, so `true` preserves their local-monitor contract. An SoC
     /// bus with regions that refuse exclusives (for example RP2350 SystemBus
     /// when Hazard3 is integrated in R-3) must override this method;
     /// otherwise AMOs in those regions succeed instead of raising mcause 7.
