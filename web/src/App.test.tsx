@@ -13,6 +13,8 @@ import type { Board } from "./wasm";
 const hookState = {
   uartOutputs: ["", ""] as readonly string[],
   rttOutput: "",
+  error: null as string | null,
+  warning: null as string | null,
   pushUartRx: vi.fn(),
 };
 
@@ -40,8 +42,9 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     ledOn: false,
     ledRgb: undefined,
     gpio: undefined,
-    warning: null,
-    error: null,
+    warning: hookState.warning,
+    error: hookState.error,
+    dismissError: vi.fn(),
     debugSnapshotRaw: undefined,
     loadElf: vi.fn(),
     failFileRead: vi.fn(),
@@ -71,6 +74,8 @@ function boardArt(container: HTMLElement): string | null {
 beforeEach(() => {
   hookState.uartOutputs = ["", ""];
   hookState.rttOutput = "";
+  hookState.error = null;
+  hookState.warning = null;
   hookState.pushUartRx = vi.fn();
 });
 
@@ -240,10 +245,8 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   function paneLabels(): string[] {
-    return screen
-      .getAllByRole("textbox")
-      .map((el) => el.getAttribute("aria-label") ?? "")
-      .filter((name) => name.endsWith("(output)"));
+    return screen.getAllByRole("button", { name: /^UART[01]/ })
+      .map((el) => el.textContent?.match(/^UART[01]/)?.[0] ?? "");
   }
 
   it("mounts one always-visible pane per UART the board has", () => {
@@ -253,15 +256,15 @@ describe("WF-D: stacked UART panes", () => {
     localStorage.setItem(STORAGE_KEY, "pico");
     render(<App />);
     expect(paneLabels()).toEqual([
-      "UART0 Output (output)",
-      "UART1 Output (output)",
+      "UART0",
+      "UART1",
     ]);
   });
 
   it("mounts only UART0 on a single-USART board", () => {
     localStorage.setItem(STORAGE_KEY, "arduino-uno");
     render(<App />);
-    expect(paneLabels()).toEqual(["UART0 Output (output)"]);
+    expect(paneLabels()).toEqual(["UART0"]);
   });
 
   it("mounts a pane for every port in BOARD_UART_PORTS, on every board", () => {
@@ -272,7 +275,7 @@ describe("WF-D: stacked UART panes", () => {
       localStorage.setItem(STORAGE_KEY, b.id);
       const { unmount } = render(<App />);
       expect(paneLabels(), `panes for ${b.id}`).toEqual(
-        BOARD_UART_PORTS[b.id].map((p) => `UART${p} Output (output)`),
+        BOARD_UART_PORTS[b.id].map((p) => `UART${p}`),
       );
       unmount();
     }
@@ -293,8 +296,10 @@ describe("WF-D: stacked UART panes", () => {
   it("gives every UART pane an RX input", () => {
     localStorage.setItem(STORAGE_KEY, "pico");
     render(<App />);
-    expect(screen.getByLabelText("UART0 Output (RX input)")).toBeInTheDocument();
-    expect(screen.getByLabelText("UART1 Output (RX input)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
+    expect(screen.getByLabelText("Send to UART0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Send to UART1")).toBeInTheDocument();
   });
 
   it("sends UART1 input to port 1, not port 0", () => {
@@ -305,11 +310,12 @@ describe("WF-D: stacked UART panes", () => {
     // firmware just sees bytes on the wrong port.
     localStorage.setItem(STORAGE_KEY, "pico");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
 
-    fireEvent.change(screen.getByLabelText("UART1 Output (RX input)"), {
+    fireEvent.change(screen.getByLabelText("Send to UART1"), {
       target: { value: "to-one" },
     });
-    fireEvent.keyDown(screen.getByLabelText("UART1 Output (RX input)"), {
+    fireEvent.keyDown(screen.getByLabelText("Send to UART1"), {
       key: "Enter",
     });
 
@@ -325,11 +331,12 @@ describe("WF-D: stacked UART panes", () => {
   it("sends UART0 input to port 0", () => {
     localStorage.setItem(STORAGE_KEY, "pico");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
 
-    fireEvent.change(screen.getByLabelText("UART0 Output (RX input)"), {
+    fireEvent.change(screen.getByLabelText("Send to UART0"), {
       target: { value: "to-zero" },
     });
-    fireEvent.keyDown(screen.getByLabelText("UART0 Output (RX input)"), {
+    fireEvent.keyDown(screen.getByLabelText("Send to UART0"), {
       key: "Enter",
     });
 
@@ -339,6 +346,8 @@ describe("WF-D: stacked UART panes", () => {
   it("shrinks the output boxes when two UARTs share the column", () => {
     localStorage.setItem(STORAGE_KEY, "pico");
     const { unmount } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
     for (const name of ["UART0 Output (output)", "UART1 Output (output)"]) {
       expect(screen.getByLabelText(name), name).toHaveStyle({
         height: "150px",
@@ -350,6 +359,7 @@ describe("WF-D: stacked UART panes", () => {
     // there to fit the stack, not a blanket restyle.
     localStorage.setItem(STORAGE_KEY, "arduino-uno");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
       height: "200px",
     });
@@ -369,8 +379,21 @@ describe("WF-D: stacked UART panes", () => {
     expect(
       screen.queryByLabelText("RTT Output (RX input)"),
     ).not.toBeInTheDocument();
-    // Two UART panes still present, each with its own input.
-    expect(screen.getAllByRole("button", { name: "Send" })).toHaveLength(2);
+    // Empty UART ports stay collapsed while RTT output is visible.
+    expect(screen.getByRole("button", { name: /UART0/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /UART1/ })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("workbench notices", () => {
+  it("uses alert for persistent worker errors and status for transient info", () => {
+    hookState.error = "Worker stopped";
+    hookState.warning = "File rejected";
+    render(<App />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Worker stopped");
+    expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("File rejected");
+    expect(screen.getByRole("button", { name: "Dismiss notice" })).toBeVisible();
   });
 });
 

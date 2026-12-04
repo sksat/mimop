@@ -51,7 +51,9 @@ export function DebugDrawer({
     modalRef.current = modal;
   }, [modal]);
 
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!window.matchMedia) return;
@@ -75,7 +77,9 @@ export function DebugDrawer({
       // Trap Tab only while the drawer covers the page (modal); on wide
       // screens it sits beside the workbench and Tab must leave it.
       if (event.key !== "Tab" || !modalRef.current) return;
-      const items = drawerRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])');
+      const items = drawerRef.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
       if (!items?.length) return;
       const first = items[0];
       const last = items[items.length - 1];
@@ -117,7 +121,13 @@ export function DebugDrawer({
   if (!open) return null;
 
   return (
-    <aside ref={drawerRef} className="debug-drawer" role={modal ? "dialog" : "complementary"} aria-modal={modal ? "true" : undefined} aria-labelledby="debug-drawer-title">
+    <aside
+      ref={drawerRef}
+      className="debug-drawer"
+      role={modal ? "dialog" : "complementary"}
+      aria-modal={modal ? "true" : undefined}
+      aria-labelledby="debug-drawer-title"
+    >
       <div className="debug-drawer-header">
         <h2 className="debug-drawer-title" id="debug-drawer-title">Debug snapshot</h2>
         {envelope && (

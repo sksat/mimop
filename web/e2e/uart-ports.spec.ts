@@ -27,7 +27,7 @@ function outputPane(page: Page, port: number) {
 }
 
 function rxInput(page: Page, port: number) {
-  return page.getByRole("textbox", { name: `UART${port} Output (RX input)` });
+  return page.getByRole("textbox", { name: `Send to UART${port}` });
 }
 
 async function loadDualUartFirmware(page: Page) {
@@ -52,8 +52,9 @@ test.describe("WF-D: per-port UART panes", () => {
     // Both panes are mounted up front, before any firmware runs — the
     // M3 stacked layout, as opposed to a tab or a port selector that
     // would leave UART1 undiscoverable until the user goes looking.
-    await expect(outputPane(page, 0)).toBeVisible();
-    await expect(outputPane(page, 1)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Output" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   test("routes concurrent UART0 and UART1 output to their own panes", async ({
@@ -74,6 +75,22 @@ test.describe("WF-D: per-port UART panes", () => {
     // its events with the wrong port (or reused one tag for both).
     await expect(outputPane(page, 0)).not.toHaveValue(/port1/);
     await expect(outputPane(page, 1)).not.toHaveValue(/port0/);
+  });
+
+
+  test("keeps both panes visible and focus in UART1 while UART0 is collapsed", async ({ page }) => {
+    await loadDualUartFirmware(page);
+    await page.getByRole("button", { name: "Run" }).click();
+    await expect(outputPane(page, 0)).toHaveValue(/port0 ready/);
+    await expect(outputPane(page, 1)).toHaveValue(/port1 ready/);
+    await page.getByRole("button", { name: /^UART0\b/ }).click();
+    const input = rxInput(page, 1);
+    await input.fill("ping-one");
+    await input.press("Enter");
+    await expect(outputPane(page, 1)).toHaveValue(/ping-one/);
+    await expect(input).toBeFocused();
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByText(/New output:/)).toHaveCount(0);
   });
 
   test("delivers UART1 keystrokes to UART1's RX FIFO", async ({ page }) => {
@@ -159,8 +176,8 @@ test.describe("WF-D: per-port UART panes", () => {
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(outputPane(page, 0)).toHaveValue("");
-    await expect(outputPane(page, 1)).toHaveValue("");
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   test("shows only UART0 for the single-USART Arduino UNO", async ({
@@ -172,7 +189,7 @@ test.describe("WF-D: per-port UART panes", () => {
     await page.reload();
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
 
-    await expect(outputPane(page, 0)).toBeVisible();
-    await expect(outputPane(page, 1)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveCount(0);
   });
 });

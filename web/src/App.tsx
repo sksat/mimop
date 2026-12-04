@@ -196,13 +196,13 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
             </section>
           )}
           <div className="uart-container">
+            <h2 className="output-heading">Output</h2>
             {/*
-              WF-D: one always-mounted pane per UART the board exposes,
-              stacked in this column. Not tabs and not a port selector:
-              both hide a port that is actively printing, and "my output
-              never showed up" is indistinguishable from a firmware bug
-              from the user's side. Stacking costs vertical space, which
-              `uartHeight` pays for.
+              WF-D: mount every UART pane in one stack so simultaneous
+              output remains visible. Empty ports collapse to a row and
+              unread badges identify output hidden by the user. Tabs or
+              auto-switching would make a printing port easy to miss.
+              `uartHeight` limits the cost of showing both output boxes.
 
               UI-7: every UART pane gets the RX input (the device sees
               keystrokes as incoming bytes via `push_uart_rx`). RTT /
@@ -212,7 +212,7 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
             */}
             {uartPorts.map((port) => (
               <UartTerminal
-                key={port}
+                key={`${port}-${emu.uartEpoch}`}
                 label={`UART${port} Output`}
                 output={emu.uartOutputs[port] ?? ""}
                 height={uartHeight}
@@ -226,21 +226,24 @@ function Workbench({ board, onBoardChange }: { board: Board; onBoardChange: (boa
                 label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
               />
             )}
+            {emu.rttAvailable === false && (
+              <p className="rtt-capability">RTT: not used by this firmware (no _SEGGER_RTT symbol)</p>
+            )}
             {emu.error && (
-              <div className="elf-error" role="alert">
-                {emu.error}
+              <div className="notice notice-error" role="alert">
+                <span>{emu.error}</span>
+                <button type="button" aria-label="Dismiss error" onClick={emu.dismissError}>Dismiss</button>
               </div>
             )}
             {emu.warning && (
-              <div className="warning-banner" role="status">
-                <span className="warning-banner-text">{emu.warning}</span>
+              <div className="notice notice-info" role="status">
+                <span>{emu.warning}</span>
                 <button
                   type="button"
-                  className="warning-banner-dismiss"
-                  aria-label="Dismiss warning"
+                  aria-label="Dismiss notice"
                   onClick={emu.dismissWarning}
                 >
-                  ×
+                  Dismiss
                 </button>
               </div>
             )}

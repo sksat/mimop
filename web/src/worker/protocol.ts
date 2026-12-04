@@ -97,7 +97,13 @@ export interface GpioSnapshot {
 export type WorkerEvent =
   | { type: "ready" }
   | { type: "init_done"; sysClkHz: number }
-  | { type: "load_done" }
+  /**
+   * Successful load. `rtt` is true when the ELF contains an RTT control
+   * block, false when it does not, and null when the board cannot read
+   * RTT at all (the bridge's `is_rp2040()`, i.e. `BoardSystem::has_rtt`),
+   * so the UI never describes RTT for a board that has none.
+   */
+  | { type: "load_done"; rtt: boolean | null }
   | { type: "error"; message: string }
   | { type: "warning"; message: string }
   | {

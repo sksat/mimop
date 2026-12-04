@@ -26,7 +26,8 @@ describe("chrome contrast", () => {
       ["bg-workbench", "bg-surface", "bg-panel"].map((bg) => [fg, bg])),
     ["text-primary", "bg-button"], ["accent-green", "bg-button"],
     ["accent-orange", "bg-button"], ["text-warning", "bg-warning"],
-    ["text-error", "bg-error"], ["led-green-on", "bg-workbench"],
+    ["text-error", "bg-error"], ["text-info", "bg-info"],
+    ["led-green-on", "bg-workbench"],
   ];
   it.each(pairs)("%s on %s is at least 4.5:1", (fg, bg) => {
     expect(tokens[fg]).toBeDefined();

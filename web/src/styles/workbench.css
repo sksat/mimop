@@ -14,6 +14,8 @@
   --text-warning: #ffcc88;
   --bg-error: #3b2228;
   --text-error: #ffc5c9;
+  --bg-info: #263039;
+  --text-info: #c7d8e7;
   --focus-ring: #8debc1;
   --led-unlit: #a0a0b2;
 
@@ -811,7 +813,20 @@ body {
 .elf-loader { color: var(--text-secondary); }
 .elf-hint, .elf-drop-message { color: var(--text-warning); }
 .elf-error { color: var(--text-error); background: var(--bg-error); }
-.warning-banner { color: var(--text-warning); background: var(--bg-warning); }
+.warning-banner { color: var(--text-info); background: var(--bg-info); }
+.output-heading { margin: 0 0 8px; font: 600 18px var(--font-ui); color: var(--text-primary); }
+.uart-pane { margin-bottom: 8px; }
+.uart-disclosure { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); background: var(--bg-panel); color: var(--text-primary); text-align: left; cursor: pointer; }
+.uart-disclosure .uart-label { font-family: var(--font-ui); font-weight: 600; }
+.uart-empty, .rtt-capability { color: var(--text-muted); font: 12px var(--font-ui); }
+.uart-unread { margin-left: auto; color: var(--text-info); font: 600 12px var(--font-ui); }
+.uart-send-field { flex: 1; display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); font: 12px var(--font-ui); }
+.rtt-capability { margin: 4px 0 10px; }
+.notice { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); padding: 8px 10px; font: 12px var(--font-ui); }
+.notice span { flex: 1; }
+.notice button { border: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
+.notice-error { color: var(--text-error); background: var(--bg-error); }
+.notice-info { color: var(--text-info); background: var(--bg-info); }
 .elf-drop-overlay { border-color: var(--accent-green); color: var(--text-primary); }
 :where(button, select, input, textarea, a, [tabindex]):focus-visible {
   outline: 3px solid var(--focus-ring);

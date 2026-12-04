@@ -84,9 +84,8 @@ for (const board of [
       await expect(page.locator(".elf-file-name")).toHaveText(
         `${sample.id}.elf`,
       );
-      await expect(
-        page.getByRole("textbox", { name: "UART0 Output (output)" }),
-      ).toHaveValue("");
+      await expect(page.getByRole("button", { name: /UART0/ }))
+        .toHaveAttribute("aria-expanded", "false");
     });
   }
 }

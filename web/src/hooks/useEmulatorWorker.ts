@@ -42,8 +42,10 @@ export function useEmulatorWorker(board: Board) {
    */
   const [uart0Output, setUart0Output] = useState("");
   const [uart1Output, setUart1Output] = useState("");
+  const [uartEpoch, setUartEpoch] = useState(0);
   const [rttOutput, setRttOutput] = useState("");
   const [hasDefmt, setHasDefmt] = useState(false);
+  const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   /**
@@ -201,6 +203,7 @@ export function useEmulatorWorker(board: Board) {
           setWasmReady(true);
           break;
         case "load_done":
+          setRttAvailable(event.rtt);
           loadingRef.current = false;
           setLoading(false);
           setLoadError(null);
@@ -292,11 +295,12 @@ export function useEmulatorWorker(board: Board) {
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
+    setUartEpoch((epoch) => epoch + 1);
     resetAllUartOutput();
     setRttOutput("");
     setHasDefmt(false);
+    setRttAvailable(null);
     setWarning(null);
-    setError(null);
     // UI-5 follow-up: discard the previous firmware's snapshot immediately
     // so the DebugDrawer never renders a stale envelope while the new ELF
     // is loading. A fresh envelope arrives right after `load_done` when a
@@ -320,13 +324,14 @@ export function useEmulatorWorker(board: Board) {
     setHaltReason(undefined);
     setTick(0);
     uartEpochRef.current += 1;
+    setUartEpoch((epoch) => epoch + 1);
     resetAllUartOutput();
     setRttOutput("");
     setHasDefmt(false);
+    setRttAvailable(null);
     setDebugSnapshotRaw(null);
     setGpio(undefined);
     setWarning(null);
-    setError(null);
     send({ type: "reset" });
   }, [loaded, resetAllUartOutput, setWarning]);
 
@@ -334,6 +339,8 @@ export function useEmulatorWorker(board: Board) {
     const last = lastLoadRef.current;
     if (last) loadElf(last.data, last.name);
   }, [loadElf]);
+
+  const dismissError = useCallback(() => setError(null), []);
 
   const beginSampleLoad = useCallback((name: string) => {
     setFileName(name);
@@ -440,13 +447,17 @@ export function useEmulatorWorker(board: Board) {
     targetSpeed,
     /** WF-D: per-port UART TX output, indexed by port number. */
     uartOutputs,
+    /** Remount terminal disclosure state for each load or reset. */
+    uartEpoch,
     rttOutput,
     hasDefmt,
+    rttAvailable,
     warning,
     ledOn,
     ledRgb,
     gpio,
     error,
+    dismissError,
     loadElf,
     run,
     pause,

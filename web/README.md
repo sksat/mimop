@@ -10,6 +10,18 @@ The emulator itself is the Rust workspace compiled to WebAssembly by
 (`src/worker/emulator.worker.ts`) so the UI thread stays responsive; the UI
 is React + TypeScript built with Vite.
 
+## Using the web UI
+
+Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
+it, Step to advance it, and Reset to restart the loaded firmware. The Output
+section shows a row for each UART port; a row opens when output arrives, and
+you can expand or collapse it. Enter text in **Send to UART0** (or another
+port) and press Enter or Send to send it to that UART. Pick a line ending if
+the firmware expects one. RTT and defmt output appear in a read-only pane
+when the firmware uses them; otherwise supported boards show a quiet RTT
+capability note. All controls are reachable by Tab. Escape closes the debug
+drawer.
+
 ## Layout
 
 | Path | Contents |
@@ -66,7 +78,7 @@ with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
 ## Build
 
 ```sh
-pnpm build:samples  # requires arm-none-eabi-as/gcc/ld and clang with AVR target
+pnpm build:samples  # requires ARM binutils, clang with AVR target, and binutils-avr (avr-ld)
 pnpm build          # production build into dist/, served from /
 pnpm build:pages    # same, with base path /essiun/ for GitHub Pages
 pnpm preview        # serve a `pnpm build` dist/ at http://localhost:4173/
@@ -84,4 +96,7 @@ no such link, so set it whenever you also generate the notices into `dist/`
 (and do generate them when you redistribute a build). The app is fully
 static; it needs no special response headers (no `SharedArrayBuffer`).
 
-Sample ELFs and `public/firmware/manifest.json` are build outputs from repository sources and installed toolchains. They are ignored by Git to prevent binaries drifting from sources. CI builds them before Pages and Playwright; without them, local development simply hides the sample picker.
+Sample ELFs and `public/firmware/manifest.json` are build outputs from
+repository sources and installed toolchains. They are ignored by Git to
+prevent binaries drifting from sources. CI builds them before Pages and
+Playwright; without them, local development simply hides the sample picker.

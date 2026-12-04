@@ -2,10 +2,58 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { UartTerminal } from "./UartTerminal";
 
+describe("output disclosure", () => {
+  it("starts empty and collapsed, then expands on first output", () => {
+    const { rerender } = render(<UartTerminal output="" onSend={vi.fn()} />);
+    const toggle = screen.getByRole("button", { name: /UART0/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("No output yet")).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: /output/ })).not.toBeInTheDocument();
+    rerender(<UartTerminal output={"hello\n"} onSend={vi.fn()} />);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("hello\n");
+  });
+
+  it("keeps a user-collapsed port closed, counts unread lines, and clears on expand", () => {
+    const { rerender } = render(<UartTerminal output={"first\n"} />);
+    const toggle = screen.getByRole("button", { name: /UART0/ });
+    fireEvent.click(toggle);
+    rerender(<UartTerminal output={"first\nsecond\nthird\n"} />);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(/New output: 2 lines/)).toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.queryByText(/New output:/)).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("first\nsecond\nthird\n");
+  });
+
+  it("preserves a scrolled-up position and marks new output unread", () => {
+    const { rerender } = render(<UartTerminal output={"first\n"} />);
+    const box = screen.getByRole("textbox", { name: "UART0 Output (output)" });
+    Object.defineProperties(box, {
+      scrollHeight: { configurable: true, value: 500 },
+      clientHeight: { configurable: true, value: 100 },
+    });
+    box.scrollTop = 100;
+    fireEvent.scroll(box);
+    rerender(<UartTerminal output={"first\nsecond\n"} />);
+    expect(box.scrollTop).toBe(100);
+    expect(screen.getByText(/New output: 1 line/)).toBeVisible();
+    box.scrollTop = 400;
+    fireEvent.scroll(box);
+    expect(screen.queryByText(/New output:/)).not.toBeInTheDocument();
+  });
+
+  it("labels the send controls", () => {
+    render(<UartTerminal output="ready" onSend={vi.fn()} />);
+    expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveAttribute("placeholder", "Type text and press Enter");
+    expect(screen.getByRole("combobox", { name: "Line ending" })).toBeVisible();
+  });
+});
+
 describe("UartTerminal", () => {
   it("renders UART0 Output label", () => {
-    render(<UartTerminal output="" />);
-    expect(screen.getByText("UART0 Output")).toBeInTheDocument();
+    render(<UartTerminal output="ready" />);
+    expect(screen.getByRole("button", { name: /UART0/ })).toBeInTheDocument();
   });
 
   it("shows output text in the output textarea", () => {
@@ -60,21 +108,21 @@ describe("UartTerminal", () => {
 
   it("renders input, selector, and Send button when onSend is provided", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
-    expect(screen.getByLabelText("UART0 Output (RX input)")).toBeInTheDocument();
+    render(<UartTerminal output="ready" onSend={onSend} />);
+    expect(screen.getByLabelText("Send to UART0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Send" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("UART0 Output line ending"),
+      screen.getByLabelText("Line ending"),
     ).toBeInTheDocument();
   });
 
   it("sends payload with LF terminator by default on Enter", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
+    render(<UartTerminal output="ready" onSend={onSend} />);
     const input = screen.getByLabelText(
-      "UART0 Output (RX input)",
+      "Send to UART0",
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -87,8 +135,8 @@ describe("UartTerminal", () => {
 
   it("sends payload with CR terminator when lineEnding='cr'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="cr" />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} defaultLineEnding="cr" />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(Array.from(onSend.mock.calls[0][0] as Uint8Array)).toEqual([
@@ -98,8 +146,8 @@ describe("UartTerminal", () => {
 
   it("sends payload with CRLF terminator when lineEnding='crlf'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="crlf" />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} defaultLineEnding="crlf" />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(Array.from(onSend.mock.calls[0][0] as Uint8Array)).toEqual([
@@ -109,8 +157,8 @@ describe("UartTerminal", () => {
 
   it("sends payload with no terminator when lineEnding='none'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="none" />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} defaultLineEnding="none" />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(Array.from(onSend.mock.calls[0][0] as Uint8Array)).toEqual([
@@ -120,7 +168,7 @@ describe("UartTerminal", () => {
 
   it("does not send when input is empty and lineEnding='none'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="none" />);
+    render(<UartTerminal output="ready" onSend={onSend} defaultLineEnding="none" />);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -129,7 +177,7 @@ describe("UartTerminal", () => {
     // UI-7 spec: empty input with LF selected = send a lone \n (allow
     // firmware line-based protocols to receive blank lines).
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="lf" />);
+    render(<UartTerminal output="ready" onSend={onSend} defaultLineEnding="lf" />);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(Array.from(onSend.mock.calls[0][0] as Uint8Array)).toEqual([0x0a]);
   });
@@ -138,8 +186,8 @@ describe("UartTerminal", () => {
     // Japanese IME confirms candidates with Enter; the compositionstart
     // event flips a ref that must gate the send until compositionend.
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "にほんご" } });
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter" });
@@ -153,8 +201,8 @@ describe("UartTerminal", () => {
     // Modern browsers set KeyboardEvent.isComposing=true even before
     // the compositionstart event fires for the very first keystroke.
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "a" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(onSend).not.toHaveBeenCalled();
@@ -165,8 +213,8 @@ describe("UartTerminal", () => {
     // composition (mouse click during Kanji candidate selection) would
     // otherwise transmit the pre-conversion input plus terminator.
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "にほんご" } });
     fireEvent.compositionStart(input);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -178,8 +226,8 @@ describe("UartTerminal", () => {
 
   it("Shift+Enter does not send", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} />);
-    const input = screen.getByLabelText("UART0 Output (RX input)");
+    render(<UartTerminal output="ready" onSend={onSend} />);
+    const input = screen.getByLabelText("Send to UART0");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(onSend).not.toHaveBeenCalled();
@@ -188,14 +236,14 @@ describe("UartTerminal", () => {
   // ---- WF-D: stacked panes ----
 
   it("defaults the output box to 200px", () => {
-    render(<UartTerminal output="" />);
+    render(<UartTerminal output="ready" />);
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
       height: "200px",
     });
   });
 
   it("honours an explicit height so stacked panes fit one column", () => {
-    render(<UartTerminal output="" height={150} />);
+    render(<UartTerminal output="ready" height={150} />);
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
       height: "150px",
     });
@@ -207,10 +255,10 @@ describe("UartTerminal", () => {
     // Playwright locator. A hardcoded label would make both panes
     // ambiguous.
     const onSend = vi.fn();
-    render(<UartTerminal output="" label="UART1 Output" onSend={onSend} />);
+    render(<UartTerminal output="ready" label="UART1 Output" onSend={onSend} />);
     expect(screen.getByLabelText("UART1 Output (output)")).toBeInTheDocument();
-    expect(screen.getByLabelText("UART1 Output (RX input)")).toBeInTheDocument();
-    expect(screen.getByLabelText("UART1 Output line ending")).toBeInTheDocument();
+    expect(screen.getByLabelText("Send to UART1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Line ending")).toBeInTheDocument();
   });
 
   it("still shows new output through the memo boundary", () => {
@@ -237,13 +285,13 @@ describe("UartTerminal", () => {
     const { rerender } = render(
       <UartTerminal output="steady" onSend={onSend} />,
     );
-    fireEvent.change(screen.getByLabelText("UART0 Output (RX input)"), {
+    fireEvent.change(screen.getByLabelText("Send to UART0"), {
       target: { value: "draft" },
     });
 
     rerender(<UartTerminal output="steady" onSend={onSend} />);
 
-    expect(screen.getByLabelText("UART0 Output (RX input)")).toHaveValue(
+    expect(screen.getByLabelText("Send to UART0")).toHaveValue(
       "draft",
     );
   });

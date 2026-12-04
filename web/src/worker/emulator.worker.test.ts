@@ -176,11 +176,35 @@ describe("emulator worker message handler", () => {
       handler({ type: "load_elf", data });
 
       expect(mockBridge.load_elf).toHaveBeenCalledWith(data);
-      expect(posted).toContainEqual({ type: "load_done" });
+      // The mock board is not RTT-capable (is_rp2040() -> false), so the
+      // capability is unknown rather than "absent".
+      expect(posted).toContainEqual({ type: "load_done", rtt: null });
+      expect(posted.filter((event) => event.type === "warning")).toHaveLength(0);
       // Should also send initial state after load
       expect(posted).toContainEqual(
         expect.objectContaining({ type: "state", running: false }),
       );
+    });
+
+    it("reports missing RTT on an RTT-capable board without a warning", () => {
+      mockBridge.is_rp2040.mockReturnValue(true);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      expect(posted).toContainEqual({ type: "load_done", rtt: false });
+      expect(posted.filter((event) => event.type === "warning")).toHaveLength(0);
+    });
+
+    it("reports detected RTT without a warning", () => {
+      mockBridge.is_rp2040.mockReturnValue(true);
+      mockBridge.has_rtt.mockReturnValue(true);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      expect(posted).toContainEqual({ type: "load_done", rtt: true });
+      expect(posted.filter((event) => event.type === "warning")).toHaveLength(0);
     });
 
     it("discards buffered TX on every port without posting it", () => {

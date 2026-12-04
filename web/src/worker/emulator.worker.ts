@@ -584,16 +584,10 @@ export function createHandler(
     try {
       emu.load_elf(data);
       lastGoodElf = new Uint8Array(data);
-      post({ type: "load_done" });
-      // Warn if RTT not detected for RP2040 firmware.
-      // Posted after load_done so the hook clears stale warnings first.
-      if (emu.is_rp2040() && !emu.has_rtt()) {
-        post({
-          type: "warning",
-          message:
-            "No _SEGGER_RTT symbol or defmt metadata found — RTT/defmt output disabled",
-        });
-      }
+      post({
+        type: "load_done",
+        rtt: emu.is_rp2040() ? emu.has_rtt() : null,
+      });
       // Send initial state so UI can show tick=0, LED=OFF etc.
       post({
         type: "state",

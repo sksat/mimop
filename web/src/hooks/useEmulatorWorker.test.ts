@@ -37,6 +37,25 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("keeps runtime errors after ten seconds until dismissed or loaded", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "error", message: "Worker stopped" });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(result.current.error).toBe("Worker stopped");
+    act(() => result.current.dismissError());
+    expect(result.current.error).toBeNull();
+    simulateEvent({ type: "error", message: "Again" });
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("tracks RTT capability from each successful load", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.rttAvailable).toBe(false);
+    simulateEvent({ type: "load_done", rtt: true });
+    expect(result.current.rttAvailable).toBe(true);
+  });
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -48,7 +67,7 @@ describe("useEmulatorWorker", () => {
   it("resets with the same name, clears outputs, and rejects stale UART epochs", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     simulateEvent({ type: "uart", port: 0, data: "old", epoch: 1 });
     simulateEvent({ type: "rtt", data: "old RTT", format: "raw" });
     simulateEvent({ type: "step_done", tick: 42, ledOn: false, halted: false, haltReason: undefined });
@@ -60,7 +79,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.fileName).toBe("good.elf");
     simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
     expect(result.current.uartOutputs[0]).toBe("");
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
     expect(result.current.tick).toBe(0);
   });
@@ -68,7 +87,7 @@ describe("useEmulatorWorker", () => {
   it("shows ready after a late state from the run before reset", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "blink.elf"));
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     simulateEvent({
       type: "state",
       tick: 20,
@@ -90,7 +109,7 @@ describe("useEmulatorWorker", () => {
       speed: undefined,
       targetSpeed: "unlimited",
     });
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     simulateEvent({
       type: "state",
       tick: 0,
@@ -144,7 +163,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
     expect(result.current.loaded).toBe(false);
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.loaded).toBe(true);
   });
 
@@ -164,7 +183,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loadError).toContain("bad.elf");
     act(() => result.current.retryLoad());
     expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: bytes });
-    simulateEvent({ type: "load_done" });
+    simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
     expect(result.current.loadErrorKind).toBeNull();
     act(() => result.current.loadElf(bytes, "again.elf"));

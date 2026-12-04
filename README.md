@@ -13,10 +13,10 @@ timing is virtual, so a run is deterministic: the same firmware and the same
 inputs produce the same trace every time. That makes it usable as a CI test
 harness for firmware as well as an interactive tool.
 
-**Try it in the browser: <https://sksat.github.io/essiun/>** (load an ELF,
-watch the UART / RTT output and the board's LEDs/GPIO). The web version does
-not bundle sample firmware yet; the [Quick start](#quick-start) below builds
-one you can load there.
+**Try it in the browser: <https://sksat.github.io/essiun/>** (load an ELF or
+try a bundled sample, watch UART / RTT output and the board's LEDs/GPIO, and
+use Reset to restart firmware). The [Quick start](#quick-start) below also
+builds firmware you can load there.
 
 > **Status: early development (0.x).** The emulated hardware is incomplete
 > (see the support matrix below) and the Rust APIs of the library crates will

@@ -58,13 +58,46 @@ function UartTerminalImpl({
   height = DEFAULT_HEIGHT,
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [expanded, setExpanded] = useState(output.length > 0);
+  const [unread, setUnread] = useState(0);
+  const userCollapsed = useRef(false);
+  const atBottom = useRef(true);
+  const previousOutput = useRef(output);
 
+  const suffix = labelId(label);
+  const paneId = `uart-pane-${suffix}`;
+  const portName = label.replace(/ Output$/, "");
+
+  // Output arrives asynchronously from the worker; disclosure and unread
+  // state must follow each new chunk without waiting for a user action.
   useEffect(() => {
+    const previous = previousOutput.current;
+    previousOutput.current = output;
+    if (!output) {
+      if (previous) {
+        userCollapsed.current = false;
+        atBottom.current = true;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setExpanded(false);
+        setUnread(0);
+      }
+      return;
+    }
+    if (output === previous) {
+      const el = textareaRef.current;
+      if (el && expanded && atBottom.current) el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (!previous && !userCollapsed.current) setExpanded(true);
+    if ((userCollapsed.current && !expanded) || (expanded && !atBottom.current)) {
+      const added = output.startsWith(previous) ? output.slice(previous.length) : output;
+      setUnread((count) => count + Math.max(1, (added.match(/\n/g) ?? []).length));
+    }
     const el = textareaRef.current;
-    if (el) {
+    if (el && expanded && atBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [output]);
+  }, [output, expanded]);
 
   const displayed =
     output.length > MAX_LENGTH
@@ -74,15 +107,34 @@ function UartTerminalImpl({
   const outputAriaLabel = useMemo(() => `${label} (output)`, [label]);
 
   return (
-    <div>
-      <div className="uart-label" id={`uart-label-${labelId(label)}`}>
-        {label}
-      </div>
-      <textarea
+    <div className="uart-pane">
+      <button
+        type="button"
+        className="uart-disclosure"
+        aria-expanded={expanded}
+        aria-controls={paneId}
+        onClick={() => {
+          userCollapsed.current = expanded;
+          setExpanded(!expanded);
+          atBottom.current = true;
+          if (!expanded) setUnread(0);
+        }}
+      >
+        <span className="uart-label">{portName}</span>
+        {!output && <span className="uart-empty">No output yet</span>}
+        {unread > 0 && <span className="uart-unread">New output: {unread} {unread === 1 ? "line" : "lines"}</span>}
+      </button>
+      <div id={paneId} hidden={!expanded}>
+      {expanded && <textarea
         ref={textareaRef}
         readOnly
         value={displayed}
         aria-label={outputAriaLabel}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          atBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+          if (atBottom.current) setUnread(0);
+        }}
         style={{
           width: "100%",
           height,
@@ -97,14 +149,15 @@ function UartTerminalImpl({
           display: "block",
           marginTop: 4,
         }}
-      />
-      {onSend && (
+      />}
+      {expanded && onSend && (
         <UartRxInput
-          label={label}
+          label={portName}
           defaultLineEnding={defaultLineEnding}
           onSend={onSend}
         />
       )}
+      </div>
     </div>
   );
 }
@@ -154,7 +207,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
   const [text, setText] = useState("");
   const [ending, setEnding] = useState<UartLineEnding>(defaultLineEnding);
   const composingRef = useRef(false);
-  const inputAriaLabel = `${label} (RX input)`;
+  const inputAriaLabel = `Send to ${label}`;
 
   const handleSend = () => {
     // Symmetric IME guard: the Enter keydown path already gates on
@@ -177,10 +230,13 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
         marginTop: 4,
       }}
     >
+      <label className="uart-send-field">
+        <span>{inputAriaLabel}</span>
       <input
         type="text"
         value={text}
         aria-label={inputAriaLabel}
+        placeholder="Type text and press Enter"
         onChange={(e) => setText(e.target.value)}
         onCompositionStart={() => {
           composingRef.current = true;
@@ -205,7 +261,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
           }
         }}
         style={{
-          flex: 1,
+          width: "100%",
           fontFamily: "monospace",
           fontSize: 13,
           backgroundColor: "#1a1a1a",
@@ -215,8 +271,9 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
           padding: "6px 8px",
         }}
       />
+      </label>
       <select
-        aria-label={`${label} line ending`}
+        aria-label="Line ending"
         value={ending}
         onChange={(e) => setEnding(e.target.value as UartLineEnding)}
         style={{
