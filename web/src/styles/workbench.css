@@ -999,6 +999,8 @@ body {
     padding: 16px 12px;
   }
   .toolbar-setup, .toolbar-run { display: contents; }
+  .share-control { min-width: 0; }
+  .share-control .notice { position: static; width: 100%; min-width: 0; max-width: none; box-shadow: none; overflow-wrap: anywhere; }
   .emulator-state { grid-area: state; }
   .tick-display { grid-area: readout; margin: 0 0 4px; white-space: normal; }
   .toolbar-field { grid-area: board; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); }

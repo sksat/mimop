@@ -14,12 +14,14 @@ function setup(initialReady = true, shared: SharedState = state) {
   const setTargetSpeed = vi.fn();
   const loadFile = vi.fn();
   const loadSampleById = vi.fn().mockResolvedValue(sample);
-  const emu = { wasmReady: initialReady, setTargetSpeed };
+  const emu = { wasmReady: initialReady, loaded: false, fileName: null as string | null,
+    loadError: null as string | null, sampleError: null as string | null,
+    uiState: "no-firmware", setTargetSpeed };
   const loader = { loadFile, loadSampleById };
   const hook = renderHook(({ ready }) => useApplySharedState(
     shared, { ...emu, wasmReady: ready }, loader,
   ), { initialProps: { ready: initialReady } });
-  return { ...hook, setTargetSpeed, loadFile, loadSampleById };
+  return { ...hook, emu, setTargetSpeed, loadFile, loadSampleById };
 }
 
 describe("useApplySharedState", () => {
@@ -30,22 +32,41 @@ describe("useApplySharedState", () => {
     expect(hook.setTargetSpeed).toHaveBeenCalledExactlyOnceWith(0.5);
     act(() => hook.rerender({ ready: true }));
     expect(hook.setTargetSpeed).toHaveBeenCalledOnce();
-    expect(hook.result.current.notice?.kind).toBe("info");
+    await waitFor(() => expect(hook.result.current.notice?.kind).toBe("info"));
   });
 
-  it("loads embedded ELF and shows an info notice", () => {
+  it("waits for worker confirmation before showing embedded ELF success", async () => {
     const bytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46]);
     const hook = setup(true, {
       v: 1, board: "pico", elf: { name: "demo.elf", bytes },
     });
     expect(hook.loadFile).toHaveBeenCalledExactlyOnceWith(bytes, "demo.elf");
-    expect(hook.result.current.notice).toMatchObject({ kind: "info" });
+    expect(hook.result.current.notice).toBeNull();
+    hook.emu.loaded = true;
+    hook.emu.fileName = "demo.elf";
+    hook.rerender({ ready: true });
+    await waitFor(() => expect(hook.result.current.notice).toMatchObject({ kind: "info" }));
     expect(hook.result.current.notice?.message).toContain("demo.elf");
   });
 
+  it("shows a shared ELF load error instead of success", async () => {
+    const hook = setup(true, { v: 1, board: "pico", elf: {
+      name: "demo.elf", bytes: new Uint8Array([0x7f, 0x45, 0x4c, 0x46]),
+    } });
+    hook.emu.loadError = "Could not load demo.elf: bad image.";
+    hook.rerender({ ready: true });
+    await waitFor(() => expect(hook.result.current.notice).toEqual({ kind: "error", message: hook.emu.loadError }));
+  });
+
   it("loads a sample by id and reports the title", async () => {
-    const hook = setup(true, { v: 1, board: "pico", sample: "blink" });
+    const hook = setup(true, { v: 1, board: "pico", sample: "blink", ignored: ["scenario"] });
+    await waitFor(() => expect(hook.loadSampleById).toHaveBeenCalledOnce());
+    expect(hook.result.current.notice).toBeNull();
+    hook.emu.loaded = true;
+    hook.emu.fileName = "blink.elf";
+    hook.rerender({ ready: true });
     await waitFor(() => expect(hook.result.current.notice?.message).toContain('sample "Blink"'));
+    expect(hook.result.current.notice?.message).toContain("cannot use (scenario); it was ignored.");
     expect(hook.loadSampleById).toHaveBeenCalledExactlyOnceWith("blink");
   });
 
@@ -55,7 +76,8 @@ describe("useApplySharedState", () => {
       finish = resolve;
     });
     const shared: SharedState = { v: 1, board: "pico", sample: "blink" };
-    const emu = { wasmReady: true, setTargetSpeed: vi.fn() };
+    const emu = { wasmReady: true, loaded: true, fileName: "blink.elf",
+      loadError: null, sampleError: null, uiState: "ready", setTargetSpeed: vi.fn() };
     const first = { loadFile: vi.fn(), loadSampleById: vi.fn(() => pending) };
     const hook = renderHook(
       ({ loader }) => useApplySharedState(shared, emu, loader),
@@ -83,5 +105,14 @@ describe("useApplySharedState", () => {
     act(() => hook.rerender({ ready: true }));
     await waitFor(() => expect(hook.result.current.notice?.message).toBe("load failed"));
     expect(hook.result.current.notice?.kind).toBe("error");
+  });
+
+  it("reports sample failure and ignored fields", async () => {
+    const hook = setup(true, { v: 1, board: "pico", sample: "blink", ignored: ["scenario"] });
+    await waitFor(() => expect(hook.loadSampleById).toHaveBeenCalledOnce());
+    hook.emu.sampleError = "Could not load sample Blink.";
+    hook.rerender({ ready: true });
+    expect(hook.result.current.notice?.kind).toBe("error");
+    expect(hook.result.current.notice?.message).toContain("Could not load sample Blink.");
   });
 });

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { Board } from "../wasm";
 import { decodeShareFragment, isShareFragment, type SharedState } from "../share/link";
 
 interface Incoming {
@@ -7,10 +8,14 @@ interface Incoming {
   error?: string;
 }
 
-export function useIncomingShare(onReady?: (state: SharedState) => void): Incoming {
+export function useIncomingShare(board: Board, onReady?: (board: Board) => void) {
   const [incoming, setIncoming] = useState<Incoming>(() =>
     isShareFragment(location.hash) ? { status: "pending" } : { status: "none" },
   );
+  const [consumed, setConsumed] = useState(false);
+  const [dismissedError, setDismissedError] = useState(false);
+  const dismissError = useCallback(() => setDismissedError(true), []);
+  const consume = useCallback(() => setConsumed(true), []);
 
   useEffect(() => {
     const hash = location.hash;
@@ -19,22 +24,15 @@ export function useIncomingShare(onReady?: (state: SharedState) => void): Incomi
     void decodeShareFragment(hash).then(
       (state) => {
         if (active) {
-          onReady?.(state);
+          onReady?.(state.board);
           setIncoming({ status: "ready", state });
         }
       },
       (error) => {
-        if (active) {
-          setIncoming({
-            status: "error",
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        if (active) setIncoming({ status: "error", error: error instanceof Error ? error.message : String(error) });
       },
     ).finally(() => {
-      if (active) {
-        history.replaceState(history.state, "", `${location.pathname}${location.search}`);
-      }
+      if (active) history.replaceState(history.state, "", `${location.pathname}${location.search}`);
     });
     return () => { active = false; };
   }, [onReady]);
@@ -47,5 +45,12 @@ export function useIncomingShare(onReady?: (state: SharedState) => void): Incomi
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  return incoming;
+  return {
+    gate: incoming.status === "pending" ||
+      (incoming.status === "ready" && !consumed && board !== incoming.state?.board),
+    stateToApply: consumed ? undefined : incoming.state,
+    error: incoming.status === "error" && !dismissedError ? incoming.error : undefined,
+    dismissError,
+    consume,
+  };
 }

@@ -11,6 +11,11 @@ interface Loader {
 
 interface Emulator {
   wasmReady: boolean;
+  loaded: boolean;
+  fileName: string | null;
+  loadError: string | null;
+  sampleError: string | null;
+  uiState: string;
   setTargetSpeed: (speed: SpeedTarget) => void;
 }
 
@@ -25,74 +30,65 @@ export function useApplySharedState(
   loader: Loader,
 ) {
   const applied = useRef(false);
-  // Tracks the component rather than one effect run: dependency changes
-  // re-run the effect after the async sample load started, and `applied`
-  // makes that re-run a no-op, so a per-run flag would drop the notice.
   const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [asyncError, setAsyncError] = useState<string | null>(null);
+  const [sample, setSample] = useState<Sample | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const [appliedReady, setAppliedReady] = useState(false);
   const { wasmReady, setTargetSpeed } = emu;
   const { loadSampleById, loadFile } = loader;
 
   useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
     if (!state || !wasmReady || applied.current) return;
     applied.current = true;
-    const board = getBoardInfo(state.board).displayName;
-    const speed = state.speed === undefined
-      ? ""
-      : `, speed ${state.speed === "unlimited" ? "unlimited" : `${state.speed}x`}`;
-    const show = (next: Notice) => {
-      if (mounted.current) setNotice(next);
-    };
-
+    queueMicrotask(() => { if (mounted.current) setAppliedReady(true); });
     try {
       if (state.speed !== undefined) setTargetSpeed(state.speed);
       if (state.elf) {
-        const { bytes, name } = state.elf;
-        loadFile(bytes, name);
-        show({
-          kind: "info",
-          message: `Opened from a shared link: ${board}, firmware ${name} ` +
-            `(embedded in the link, ${(bytes.length / 1024).toFixed(1)} KB)` +
-            `${speed}. Press Run to start.`,
-        });
+        loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
         const id = state.sample;
         void loadSampleById(id).then((found) => {
-          show(found
-            ? {
-              kind: "info",
-              message: `Opened from a shared link: ${board}, sample ` +
-                `"${found.title}"${speed}. Press Run to start.`,
-            }
-            : {
-              kind: "error",
-              message: `The shared sample "${id}" is not available for ${board}.`,
-            });
+          if (!mounted.current) return;
+          if (found) setSample(found);
+          else setAsyncError(`The shared sample "${id}" is not available for ${getBoardInfo(state.board).displayName}.`);
         }).catch((error) => {
-          show({
-            kind: "error",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        });
-      } else {
-        show({
-          kind: "info",
-          message: `Opened from a shared link: ${board}${speed}. Load firmware to start.`,
+          if (mounted.current) setAsyncError(error instanceof Error ? error.message : String(error));
         });
       }
     } catch (error) {
-      show({
-        kind: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      queueMicrotask(() => { if (mounted.current) setAsyncError(message); });
     }
   }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile]);
 
-  return { notice, dismiss: () => setNotice(null) };
+  let notice: Notice | null = null;
+  if (state && wasmReady && appliedReady && !dismissed) {
+    const error = asyncError || emu.sampleError || emu.loadError;
+    const board = getBoardInfo(state.board).displayName;
+    const speed = state.speed === undefined ? "" : `, speed ${state.speed === "unlimited" ? "unlimited" : `${state.speed}x`}`;
+    const ignored = state.ignored?.length
+      ? ` This link also contains data this version cannot use (${state.ignored.join(", ")}); it was ignored.`
+      : "";
+    if (error) {
+      notice = { kind: "error", message: error };
+    } else if (state.elf || state.sample) {
+      const expectedName = state.elf?.name ?? sample?.file;
+      if (expectedName && emu.loaded && emu.fileName === expectedName) {
+        const content = state.elf
+          ? `firmware ${state.elf.name} (embedded in the link, ${(state.elf.bytes.length / 1024).toFixed(1)} KB)`
+          : `sample "${sample?.title}"`;
+        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${ignored}` };
+      }
+    } else {
+      notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. Load firmware to start.${ignored}` };
+    }
+  }
+
+  return { notice, dismiss: () => setDismissed(true) };
 }

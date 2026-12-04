@@ -43,11 +43,14 @@ The state is stored in URL fragment parameters, for example:
 | `sample` | Bundled sample identifier, exclusive with `elf` |
 | `elf` | Base64url encoded raw-deflate ELF bytes, exclusive with `sample` |
 | `name` | Optional displayed ELF filename |
-| `speed` | Optional speed: `0.1`, `0.5`, `1`, `2`, or `unlimited` |
+| `speed` | Speed: `0.1`, `0.5`, `1`, `2`, or `unlimited`; new links always include it |
 
 Embedded ELF data is limited to 32 KiB of encoded text and 1 MiB after
 decompression, and must start with ELF magic bytes. Unknown parameters are
-ignored; later fields such as `scenario` can use the same version 1 format.
+ignored and reported to the user. The displayed name is sanitised to
+`[A-Za-z0-9._-]`. Opening a link does not save its board as your default;
+the fragment is removed, so reloading returns to your saved board without
+the shared firmware.
 
 The fragment (`#...`) is never sent to the web server in HTTP requests, so
 embedded firmware stays between people who have the link. Anyone with the

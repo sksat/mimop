@@ -1,6 +1,7 @@
 import { BOARDS } from "../boards";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../worker/protocol";
+import { isAllowedSpeed, SPEED_VALUES } from "../speed";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { deflateRaw, inflateRaw } from "./compression";
 
@@ -13,6 +14,7 @@ export interface SharedState {
   sample?: string;
   elf?: { name: string; bytes: Uint8Array };
   speed?: SpeedTarget;
+  ignored?: string[];
 }
 
 export class ShareLinkError extends Error {
@@ -21,34 +23,43 @@ export class ShareLinkError extends Error {
 
 export class ShareTooLargeError extends ShareLinkError {
   name = "ShareTooLargeError";
+  readonly sizeBytes: number;
+  readonly limit: "raw" | "encoded";
+  constructor(sizeBytes: number, limit: "raw" | "encoded") {
+    super("Firmware is too large to embed in a link.");
+    this.sizeBytes = sizeBytes;
+    this.limit = limit;
+  }
 }
 
-/** Unknown version 1 fields are ignored to permit future fields such as scenario. */
 export async function encodeShareFragment(state: SharedState): Promise<string> {
   if (state.sample && state.elf) {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
   }
+  const speed = state.speed ?? "unlimited";
+  if (!isAllowedSpeed(speed)) throw new ShareLinkError("Invalid speed in shared link.");
   const params = new URLSearchParams({ v: "1", board: state.board });
   if (state.sample) params.set("sample", state.sample);
   if (state.elf) {
     // Highly compressible images can fit the parameter limit yet exceed
     // the decoder's bomb guard, which would yield a link nobody can open.
     if (state.elf.bytes.length > MAX_ELF_BYTES) {
-      throw new ShareTooLargeError("Firmware is too large to embed in a link.");
+      throw new ShareTooLargeError(state.elf.bytes.length, "raw");
     }
     const encoded = toBase64Url(await deflateRaw(state.elf.bytes));
     if (encoded.length > MAX_ELF_PARAM_CHARS) {
-      throw new ShareTooLargeError("Firmware is too large to embed in a link.");
+      throw new ShareTooLargeError(encoded.length, "encoded");
     }
     params.set("elf", encoded);
     params.set("name", state.elf.name);
   }
-  if (state.speed !== undefined) params.set("speed", String(state.speed));
+  params.set("speed", String(speed));
   return `#${params}`;
 }
 
 export function isShareFragment(hash: string): boolean {
-  return new URLSearchParams(hash.replace(/^#/, "")).has("v");
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  return ["v", "board", "sample", "elf"].some((key) => params.has(key));
 }
 
 export async function decodeShareFragment(hash: string): Promise<SharedState> {
@@ -75,7 +86,10 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
   }
 
-  const state: SharedState = { v: 1, board };
+  // Unknown fields are reported rather than rejected so that later fields
+  // (such as a scenario) keep v1 links openable on older builds.
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed"]);
+  const state: SharedState = { v: 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key)))] };
   if (sample !== null) state.sample = sample;
   if (elfText !== null) {
     if (elfText.length > MAX_ELF_PARAM_CHARS) {
@@ -94,15 +108,17 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
       throw new ShareLinkError("Embedded firmware is not an ELF file.");
     }
     const rawName = params.get("name")?.split(/[\\/]/).pop() || "shared.elf";
+    const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_");
+    const extension = safeName.endsWith(".elf") ? ".elf" : "";
     state.elf = {
-      name: rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "shared.elf",
+      name: (extension ? safeName.slice(0, -extension.length).slice(0, 64 - extension.length) + extension : safeName.slice(0, 64)) || "shared.elf",
       bytes,
     };
   }
 
   const speed = params.get("speed");
   if (speed !== null) {
-    if (!["0.1", "0.5", "1", "2", "unlimited"].includes(speed)) {
+    if (!SPEED_VALUES.some((value) => String(value) === speed)) {
       throw new ShareLinkError("Invalid speed in shared link.");
     }
     state.speed = speed === "unlimited" ? "unlimited" : Number(speed);

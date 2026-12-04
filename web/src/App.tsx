@@ -120,6 +120,7 @@ function Workbench({
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
+  const shareRef = useRef<HTMLButtonElement>(null);
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
@@ -245,7 +246,7 @@ function Workbench({
             debugDrawerOpen={debugDrawerOpen}
             onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
           />
-          <ShareButton {...shareLink} />
+          <ShareButton {...shareLink} buttonRef={shareRef} />
         </div>
         {(!emu.loaded || emu.halted || emu.running || loadBusy) && (
           <p
@@ -268,10 +269,11 @@ function Workbench({
               kind="error"
               message={incomingError}
               onDismiss={onDismissIncomingError}
+              returnFocusTo={shareRef}
             />
           )}
           {shared.notice && (
-            <SharedLinkNotice {...shared.notice} onDismiss={shared.dismiss} />
+            <SharedLinkNotice {...shared.notice} onDismiss={shared.dismiss} returnFocusTo={shareRef} />
           )}
           {emu.sampleError && (
             <div className="notice notice-error" role="alert">
@@ -437,17 +439,16 @@ function licensesUrl(): string | undefined {
 export default function App() {
   const [board, setBoard] = useState<Board>(loadSavedBoard);
   const licenses = licensesUrl();
-  const incoming = useIncomingShare(useCallback((state: SharedState) => {
-    setBoard(state.board);
+  const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {
+    setBoard(linkedBoard);
   }, []));
-  const [dismissedIncomingError, setDismissedIncomingError] = useState(false);
-  const [incomingConsumed, setIncomingConsumed] = useState(false);
 
+  const { consume: consumeIncoming } = incoming;
   const handleBoardChange = useCallback((newBoard: Board) => {
     saveBoard(newBoard);
     setBoard(newBoard);
-    setIncomingConsumed(true);
-  }, []);
+    consumeIncoming();
+  }, [consumeIncoming]);
 
   return (
     <div className="workbench">
@@ -469,19 +470,16 @@ export default function App() {
         </div>
       </div>
 
-      {incoming.status === "pending" ||
-      (incoming.status === "ready" && !incomingConsumed && board !== incoming.state?.board) ? (
+      {incoming.gate ? (
         <div className="loading-screen">Initializing emulator</div>
       ) : (
         <Workbench
           key={board}
           board={board}
           onBoardChange={handleBoardChange}
-          incomingShare={!incomingConsumed ? incoming.state : undefined}
-          incomingError={incoming.status === "error" && !dismissedIncomingError
-            ? incoming.error
-            : undefined}
-          onDismissIncomingError={() => setDismissedIncomingError(true)}
+          incomingShare={incoming.stateToApply}
+          incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
+          onDismissIncomingError={incoming.dismissError}
         />
       )}
     </div>

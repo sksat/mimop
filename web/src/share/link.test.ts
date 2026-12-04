@@ -21,7 +21,7 @@ describe("share fragment", () => {
     });
     expect(hash).toBe("#v=1&board=pico&sample=rp2040-blink&speed=0.5");
     expect(await decodeShareFragment(`${hash}&scenario=next`)).toEqual({
-      v: 1, board: "pico", sample: "rp2040-blink", speed: 0.5,
+      v: 1, board: "pico", sample: "rp2040-blink", speed: 0.5, ignored: ["scenario"],
     });
   });
 
@@ -32,7 +32,7 @@ describe("share fragment", () => {
     });
     expect(await decodeShareFragment(hash)).toEqual({
       v: 1, board: "pico", elf: { name: "blink.elf", bytes: elf },
-      speed: "unlimited",
+      speed: "unlimited", ignored: [],
     });
     const renamed = new URLSearchParams(hash.slice(1));
     renamed.set("name", "folder/odd ?!.elf");
@@ -40,7 +40,7 @@ describe("share fragment", () => {
       .toBe("odd___.elf");
     renamed.set("name", `folder\\${"a".repeat(70)} ?!.elf`);
     expect((await decodeShareFragment(`#${renamed}`)).elf?.name)
-      .toBe("a".repeat(64));
+      .toBe(`${"a".repeat(60)}.elf`);
   });
 
   it.each([
@@ -112,7 +112,26 @@ describe("share fragment", () => {
     })).rejects.toBeInstanceOf(ShareLinkError);
   });
 
-  it("replaces fragments and recognizes only versioned hashes", () => {
+  it("always encodes speed and rejects unknown encoder speeds", async () => {
+    expect(await encodeShareFragment({ v: 1, board: "pico" }))
+      .toBe("#v=1&board=pico&speed=unlimited");
+    await expect(encodeShareFragment({ v: 1, board: "pico", speed: 3 }))
+      .rejects.toBeInstanceOf(ShareLinkError);
+  });
+
+  it("accepts older links without speed without applying one", async () => {
+    expect(await decodeShareFragment("#v=1&board=pico")).toEqual({
+      v: 1, board: "pico", ignored: [],
+    });
+  });
+
+  it("reports missing versions on share shaped fragments", async () => {
+    expect(isShareFragment("#board=pico&sample=rp2040-blink")).toBe(true);
+    await expect(decodeShareFragment("#board=pico&sample=rp2040-blink"))
+      .rejects.toThrow("Missing or unsupported share link version.");
+  });
+
+  it("replaces fragments and recognizes share hashes", () => {
     expect(buildShareUrl("https://example.com/app?q=1#old", "#v=1"))
       .toBe("https://example.com/app?q=1#v=1");
     expect(isShareFragment("#other=1")).toBe(false);

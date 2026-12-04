@@ -1,4 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getBoardInfo } from "../boards";
+import { flushSync } from "react-dom";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../worker/protocol";
 import type { Sample } from "../samples";
@@ -16,8 +18,8 @@ export type FirmwareSource =
 
 export type ShareStatus =
   | { kind: "idle" }
-  | { kind: "copied"; url: string }
-  | { kind: "too-large"; sizeBytes: number }
+  | { kind: "copied"; url: string; description: string }
+  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded" }
   | { kind: "copy-failed"; url: string }
   | { kind: "error"; message: string };
 
@@ -31,15 +33,26 @@ interface Options {
 
 export function useShareLink({ board, source, loaded, fileName, targetSpeed }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
+  const previous = useRef({ board, source, loaded, fileName });
+  useEffect(() => {
+    const last = previous.current;
+    if (last.board !== board || last.source !== source || last.loaded !== loaded || last.fileName !== fileName) {
+      setStatus({ kind: "idle" });
+      previous.current = { board, source, loaded, fileName };
+    }
+  }, [board, source, loaded, fileName]);
   const create = useCallback(async (includeFirmware: boolean) => {
-    const state: SharedState = { v: 1, board };
-    if (targetSpeed !== "unlimited") state.speed = targetSpeed;
+    flushSync(() => setStatus({ kind: "idle" }));
+    const state: SharedState = { v: 1, board, speed: targetSpeed };
+    let firmware = "no firmware";
     if (includeFirmware && loaded && source) {
       if (source.kind === "sample" && source.sample.file === fileName) {
         state.sample = source.sample.id;
+        firmware = `sample ${source.sample.title}`;
       }
       if (source.kind === "file" && source.name === fileName) {
         state.elf = { name: source.name, bytes: source.bytes };
+        firmware = `firmware ${source.name}`;
       }
     }
     try {
@@ -47,13 +60,13 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed }: O
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }
     } catch (error) {
       if (error instanceof ShareTooLargeError && source?.kind === "file") {
-        setStatus({ kind: "too-large", sizeBytes: source.bytes.length });
+        setStatus({ kind: "too-large", sizeBytes: error.sizeBytes, limit: error.limit });
       } else {
         setStatus({
           kind: "error",

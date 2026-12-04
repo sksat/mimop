@@ -10,49 +10,66 @@ const available = existsSync(manifestPath);
 test.skip(!available && !process.env.CI, "Build samples with pnpm build:samples to run this spec");
 interface SampleEntry { id: string; boards: string[]; title: string; file: string; size: number }
 const samples: SampleEntry[] = available ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[]) : [];
-const sample = samples[0];
+const sample = samples.find((entry) => !entry.boards.includes("pico") && entry.boards.some((board) => board !== "pico"));
+const board = sample?.boards.find((entry) => entry !== "pico");
 
-if (sample) {
+if (sample && board) {
   test("opens a sample link without running", async ({ page }) => {
-    await page.goto(`/#v=1&board=${sample.boards[0]}&sample=${sample.id}&speed=0.5`);
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(sample.boards[0]);
+    await page.goto(`/#v=1&board=${board}&sample=${sample.id}&speed=0.5`);
+    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
     await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
     await expect(page.getByLabel("Speed")).toHaveValue("0.5");
   });
 
-  test("shares a bundled sample round trip", async ({ page, context }) => {
-    await page.goto("/");
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-    await page.getByRole("combobox", { name: "Board" }).selectOption(sample.boards[0]);
-    await page.getByRole("button", { name: new RegExp(sample.title) }).click();
-    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-    await page.getByRole("button", { name: "Share" }).click();
-    const url = await page.evaluate(() => navigator.clipboard.readText());
-    const opened = await context.newPage();
-    await opened.goto(url);
-    await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
-    await expect(opened.getByRole("button", { name: "Run" })).toBeEnabled();
-  });
-
-  test("shares an embedded ELF round trip", async ({ page, context }) => {
-    await page.goto("/");
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-    await page.getByRole("combobox", { name: "Board" }).selectOption(sample.boards[0]);
-    await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
-    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-    await page.getByRole("button", { name: "Share" }).click();
-    const url = await page.evaluate(() => navigator.clipboard.readText());
-    const opened = await context.newPage();
-    await opened.goto(url);
-    await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
-    await expect(opened.getByRole("button", { name: "Run" })).toBeEnabled();
-  });
+  for (const source of ["bundled sample", "embedded ELF"] as const) {
+    test(`shares a ${source} round trip`, async ({ page, context, browser }) => {
+      await page.goto("/");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+      await page.getByRole("combobox", { name: "Board" }).selectOption(board);
+      if (source === "bundled sample") {
+        await page.getByRole("button", { name: new RegExp(sample.title) }).click();
+      } else {
+        await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
+      }
+      await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+      await page.getByLabel("Speed").selectOption("0.5");
+      await page.getByRole("button", { name: "Share", exact: true }).click();
+      const url = await page.evaluate(() => navigator.clipboard.readText());
+      const ctx = await browser.newContext();
+      try {
+        const opened = await ctx.newPage();
+        await opened.goto(url);
+        await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+        await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
+        await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
+        await expect(opened.getByRole("button", { name: "Run" })).toBeEnabled();
+        await expect(opened.getByRole("button", { name: "Pause" })).toHaveCount(0);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
 }
 
 test("invalid shared board leaves empty state usable", async ({ page }) => {
   await page.goto("/#v=1&board=nope");
   await expect(page.getByRole("alert")).toContainText("Unknown board");
   await expect(page.getByText("Load firmware to start")).toBeVisible();
+});
+
+test("share notice fits a narrow viewport and returns focus on dismissal", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: () => Promise.reject(new Error("denied")),
+    } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(page.getByRole("status", { name: "Share status" })).toContainText("Copy failed");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "Dismiss share notice" }).click();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
 });

@@ -17,18 +17,20 @@ describe("ShareButton", () => {
     const region = screen.getByRole("status");
     expect(region).toBeEmptyDOMElement();
     rerender(<ShareButton share={vi.fn()} shareWithoutFirmware={vi.fn()}
-      dismiss={vi.fn()} status={{ kind: "copied", url: "https://example.com" }} />);
+      dismiss={vi.fn()} status={{ kind: "copied", url: "https://example.com", description: "Pico, no firmware, speed unlimited" }} />);
     expect(screen.getByRole("status")).toBe(region);
-    expect(region).toHaveTextContent("Link copied to clipboard.");
+    expect(region).toHaveTextContent("Link copied: Pico, no firmware, speed unlimited.");
   });
 
   it("offers a plain link when firmware is too large", () => {
-    const props = setup({ kind: "too-large", sizeBytes: 2049 });
-    expect(screen.getByRole("status")).toHaveTextContent("3 KB");
+    const props = setup({ kind: "too-large", sizeBytes: 2049, limit: "encoded" });
+    expect(screen.getByRole("status")).toHaveTextContent("3 KiB, the limit is 32 KiB");
     const button = screen.getByRole("button", { name: "Copy link without firmware" });
     expect(button).toHaveClass("btn");
     fireEvent.click(button);
     expect(props.shareWithoutFirmware).toHaveBeenCalledOnce();
+    props.rerender(<ShareButton {...props} status={{ kind: "copied", url: "#", description: "Pico, no firmware, speed unlimited" }} />);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Share" }));
   });
 
   it("focuses the read-only URL after copy failure", () => {
@@ -47,5 +49,7 @@ describe("ShareButton", () => {
     expect(button).toHaveClass("btn");
     fireEvent.click(button);
     expect(props.dismiss).toHaveBeenCalledOnce();
+    props.rerender(<ShareButton {...props} status={{ kind: "idle" }} />);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Share" }));
   });
 });

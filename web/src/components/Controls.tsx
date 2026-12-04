@@ -1,4 +1,5 @@
 import type { SpeedTarget } from "../worker/protocol";
+import { SPEED_VALUES } from "../speed";
 import type { RefObject } from "react";
 
 interface ControlsProps {
@@ -27,13 +28,9 @@ interface ControlsProps {
   showHint?: boolean;
 }
 
-const SPEED_OPTIONS: { label: string; value: string }[] = [
-  { label: "0.1x", value: "0.1" },
-  { label: "0.5x", value: "0.5" },
-  { label: "1x", value: "1" },
-  { label: "2x", value: "2" },
-  { label: "Unlimited", value: "unlimited" },
-];
+const SPEED_OPTIONS = SPEED_VALUES.map((value) => ({
+  value: String(value), label: value === "unlimited" ? "Unlimited" : `${value}x`,
+}));
 
 // TODO: sysClkHz will vary per board once clock configuration is emulated
 function formatTime(ticks: number, sysClkHz: number): string {

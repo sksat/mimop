@@ -31,10 +31,10 @@ beforeEach(() => {
 });
 
 describe("useShareLink", () => {
-  it("omits unlimited speed and includes a selected speed", async () => {
+  it("includes unlimited speed and a selected speed", async () => {
     const first = setup();
     await act(async () => first.result.current.share());
-    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+    expect(await copiedState()).toEqual({ v: 1, board: "pico", speed: "unlimited", ignored: [] });
     first.unmount();
     const second = setup(null, true, null, 0.5);
     await act(async () => second.result.current.share());
@@ -76,15 +76,15 @@ describe("useShareLink", () => {
     }
     const hook = setup({ kind: "file", name: "big.elf", bytes }, true, "big.elf");
     await act(async () => hook.result.current.share());
-    expect(hook.result.current.status).toEqual({ kind: "too-large", sizeBytes: bytes.length });
+    expect(hook.result.current.status).toMatchObject({ kind: "too-large", limit: "encoded", sizeBytes: expect.any(Number) });
     await act(async () => hook.result.current.shareWithoutFirmware());
-    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+    expect(await copiedState()).toEqual({ v: 1, board: "pico", speed: "unlimited", ignored: [] });
   });
 
   it("removes a sample from a link without firmware", async () => {
     const hook = setup({ kind: "sample", sample }, true, "blink.elf");
     await act(async () => hook.result.current.shareWithoutFirmware());
-    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+    expect(await copiedState()).toEqual({ v: 1, board: "pico", speed: "unlimited", ignored: [] });
   });
 
   it.each(["missing", "rejecting"])("reports %s clipboard with the URL", async (mode) => {
@@ -98,5 +98,31 @@ describe("useShareLink", () => {
     expect(hook.result.current.status).toMatchObject({
       kind: "copy-failed", url: expect.stringContaining("#v=1&board=pico"),
     });
+  });
+
+  it("describes the copied content and clears stale status when firmware changes", async () => {
+    const source: FirmwareSource = { kind: "sample", sample };
+    const initial = { board: "pico" as const, source, loaded: true, fileName: "blink.elf", targetSpeed: 0.5 };
+    const hook = renderHook(({ fileName }) => useShareLink({ ...initial, fileName }),
+      { initialProps: { fileName: "blink.elf" } });
+    await act(async () => hook.result.current.share());
+    expect(hook.result.current.status).toMatchObject({
+      kind: "copied", description: "Raspberry Pi Pico, sample Blink, speed 0.5x",
+    });
+    hook.rerender({ fileName: "other.elf" });
+    expect(hook.result.current.status.kind).toBe("idle");
+  });
+
+  it("clears copied status before announcing the same link again", async () => {
+    const hook = setup();
+    await act(async () => hook.result.current.share());
+    const statuses: string[] = [];
+    await act(async () => {
+      const pending = hook.result.current.share();
+      statuses.push(hook.result.current.status.kind);
+      await pending;
+    });
+    expect(statuses).toEqual(["idle"]);
+    expect(hook.result.current.status.kind).toBe("copied");
   });
 });

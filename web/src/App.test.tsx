@@ -23,7 +23,7 @@ const hookState = {
   samplesError: false,
   retrySamples: vi.fn(),
   pushUartRx: vi.fn(),
-  loadSampleById: vi.fn(async () => ({ id: "blink", title: "Blink" })),
+  loadSampleById: vi.fn(async () => ({ id: "blink", title: "Blink", file: "blink.elf" })),
   loadFile: vi.fn(),
   setTargetSpeed: vi.fn(),
   loadElf: vi.fn(),
@@ -54,7 +54,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     wasmReady: true,
     loaded: hookState.loaded,
     uiState: hookState.uiState ?? (hookState.loaded ? "ready" : "no-firmware"),
-    fileName: hookState.loaded ? "current.elf" : null,
+    fileName: hookState.loaded ? "blink.elf" : null,
     loadError: null,
     loadErrorKind: null,
     running: false,
@@ -118,7 +118,7 @@ beforeEach(() => {
   hookState.samplesError = false;
   hookState.retrySamples = vi.fn();
   hookState.pushUartRx = vi.fn();
-  hookState.loadSampleById = vi.fn(async () => ({ id: "blink", title: "Blink" }));
+  hookState.loadSampleById = vi.fn(async () => ({ id: "blink", title: "Blink", file: "blink.elf" }));
   hookState.loadFile = vi.fn();
   hookState.setTargetSpeed = vi.fn();
   history.replaceState(null, "", "/");
@@ -593,12 +593,11 @@ describe("App source and license links", () => {
   });
 });
 
-
 describe("incoming share links", () => {
   it("selects the linked board, loads the sample without running, and clears the hash", async () => {
     hookState.loadSampleById = vi.fn(async () => {
       hookState.loaded = true;
-      return { id: "blink", title: "Blink" };
+      return { id: "blink", title: "Blink", file: "blink.elf" };
     });
     history.replaceState(null, "", "/#v=1&board=pico2&sample=blink&speed=0.5");
     render(<App />);
@@ -618,19 +617,25 @@ describe("incoming share links", () => {
     expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
     expect(screen.getByText("Load firmware to start")).toBeVisible();
     expect(location.hash).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not open the shared link:");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss shared link notice" }));
+    expect(screen.getByRole("button", { name: "Share" })).toHaveFocus();
   });
-});
-
-it("applies an incoming link only once after switching away and back", async () => {
-  history.replaceState(null, "", "/#v=1&board=pico&sample=blink");
-  render(<App />);
-  const board = await screen.findByRole("combobox", { name: "Board" });
-  await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledOnce());
-  expect(screen.getByText(/Opened from a shared link/)).toBeVisible();
-  fireEvent.change(board, { target: { value: "pico2" } });
-  expect(board).toHaveValue("pico2");
-  fireEvent.change(board, { target: { value: "pico" } });
-  expect(board).toHaveValue("pico");
-  expect(hookState.loadSampleById).toHaveBeenCalledOnce();
-  expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
+  it("applies an incoming link only once after switching away and back", async () => {
+    hookState.loadSampleById = vi.fn(async () => {
+      hookState.loaded = true;
+      return { id: "blink", title: "Blink", file: "blink.elf" };
+    });
+    history.replaceState(null, "", "/#v=1&board=pico&sample=blink");
+    render(<App />);
+    const board = await screen.findByRole("combobox", { name: "Board" });
+    await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/Opened from a shared link/)).toBeVisible();
+    fireEvent.change(board, { target: { value: "pico2" } });
+    expect(board).toHaveValue("pico2");
+    fireEvent.change(board, { target: { value: "pico" } });
+    expect(board).toHaveValue("pico");
+    expect(hookState.loadSampleById).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
+  });
 });

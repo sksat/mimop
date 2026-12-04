@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { ShareStatus } from "../hooks/useShareLink";
 
 interface Props {
@@ -6,10 +6,13 @@ interface Props {
   shareWithoutFirmware: () => void | Promise<void>;
   status: ShareStatus;
   dismiss: () => void;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function ShareButton({ share, shareWithoutFirmware, status, dismiss }: Props) {
+export function ShareButton({ share, shareWithoutFirmware, status, dismiss, buttonRef }: Props) {
   const urlInput = useRef<HTMLInputElement>(null);
+  const localButtonRef = useRef<HTMLButtonElement>(null);
+  const shareButton = buttonRef ?? localButtonRef;
 
   useEffect(() => {
     if (status.kind === "copy-failed") urlInput.current?.focus();
@@ -17,7 +20,7 @@ export function ShareButton({ share, shareWithoutFirmware, status, dismiss }: Pr
 
   return (
     <div className="share-control">
-      <button type="button" className="btn" onClick={() => void share()}>
+      <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
         Share
       </button>
       <div
@@ -28,15 +31,16 @@ export function ShareButton({ share, shareWithoutFirmware, status, dismiss }: Pr
           ? ""
           : `notice ${status.kind === "error" ? "notice-error" : "notice-info"}`}
       >
-        {status.kind === "copied" && <span>Link copied to clipboard.</span>}
+        {status.kind === "copied" && <span>Link copied: {status.description}.</span>}
         {status.kind === "too-large" && (
           <span>
-            This firmware is too large to embed in a link
-            ({Math.ceil(status.sizeBytes / 1024)} KB).{" "}
+            {status.limit === "raw"
+              ? `This firmware does not fit in a link: raw it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is 1 MiB. `
+              : `This firmware does not fit in a link: compressed it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is 32 KiB. `}
             <button
               type="button"
               className="btn"
-              onClick={() => void shareWithoutFirmware()}
+              onClick={() => { void shareWithoutFirmware(); shareButton.current?.focus(); }}
             >
               Copy link without firmware
             </button>
@@ -60,7 +64,7 @@ export function ShareButton({ share, shareWithoutFirmware, status, dismiss }: Pr
             type="button"
             className="btn"
             aria-label="Dismiss share notice"
-            onClick={dismiss}
+            onClick={() => { dismiss(); shareButton.current?.focus(); }}
           >
             Dismiss
           </button>
