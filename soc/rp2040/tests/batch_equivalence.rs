@@ -4698,6 +4698,147 @@ fn timer_busy_wait_us32_matches_step_one() {
 }
 
 #[test]
+fn timer_busy_wait_with_active_dma_matches_step_one() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+        for i in 0..12_000 {
+            sys.bus
+                .sram_mut()
+                .write32(0x2001_0000 + i * 4, i ^ 0x5a5a_1234);
+        }
+        dma_channel(
+            &mut sys,
+            0,
+            0x2001_0000,
+            0x2003_0000,
+            12_000,
+            2,
+            0x3f,
+            (1 << 4) | (1 << 5),
+        );
+        sys
+    };
+    check(make, 600);
+    let mut probe = make();
+    probe.run_until(Tick(2_000));
+    assert!(probe.dma.has_active_channels());
+    probe.run_until(Tick(40_000));
+    assert!(probe.bus.sram().read32(0x2000_0800).unwrap() > 0);
+}
+
+#[test]
+fn timer_busy_wait_with_short_dma_matches_step_one() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+        for i in 0..256 {
+            sys.bus
+                .sram_mut()
+                .write32(0x2001_0000 + i * 4, i ^ 0x1234_5678);
+        }
+        dma_channel(
+            &mut sys,
+            0,
+            0x2001_0000,
+            0x2002_0000,
+            256,
+            2,
+            0x3f,
+            (1 << 4) | (1 << 5),
+        );
+        sys
+    };
+    check(make, 600);
+}
+
+#[test]
+fn timer_busy_wait_with_dma_writing_timelw_matches_step_one() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+        for i in 0..2048 {
+            sys.bus.sram_mut().write32(0x2001_0000 + i * 4, i * 7 + 3);
+        }
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4005_4004, 2048, 2, 0x3f, 1 << 4);
+        sys
+    };
+    check(make, 600);
+}
+
+#[test]
+fn timer_busy_wait_with_dma_writing_counter_matches_step_one() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_4028);
+        for i in 0..2048 {
+            sys.bus.sram_mut().write32(0x2001_0000 + i * 4, i + 0x100);
+        }
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2000_0800, 2048, 2, 0x3f, 1 << 4);
+        sys
+    };
+    check(make, 600);
+}
+
+#[test]
+fn timer_busy_wait_with_dma_writing_literal_matches_step_one() {
+    let make = || {
+        let mut sys = timer_busy_wait(&TIMER_BUSY_WAIT_LITERAL, 0x4005_4028);
+        for i in 0..2048 {
+            let addr = if i & 1 == 0 { 0x4005_4028 } else { 0x4005_4024 };
+            sys.bus.sram_mut().write32(0x2001_0000 + i * 4, addr);
+        }
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2000_0014, 2048, 2, 0x3f, 1 << 4);
+        sys
+    };
+    check(make, 600);
+}
+
+#[test]
+fn timer_busy_wait_us32_sweep_matches_step_one() {
+    const WRAP_PRESET: u64 = 0x0000_0000_FFFF_FFF0;
+    const TARGETS: [u64; 11] = [2, 7, 124, 125, 126, 249, 250, 5_200, 5_400, 10_400, 12_000];
+    // The 125 start phases are independent; split them to keep this full
+    // cross-product reasonably quick in debug builds.
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            scope.spawn(move || {
+                for phase in (worker..125).step_by(8) {
+                    for wait_us in [0, 1, 2, 40] {
+                        for wrap in [false, true] {
+                            let make = || {
+                                let mut sys = settled(parked_loop());
+                                for _ in 0..phase {
+                                    sys.step_one();
+                                }
+                                load(&TIMER_BUSY_WAIT, 0x2000_0000, &mut sys);
+                                sys.core0.cpu.pc = 0x2000_0000;
+                                sys.core0.cpu.r[0] = wait_us;
+                                sys.core0.cpu.r[2] = 0x4005_4028;
+                                sys.core0.cpu.r[4] = 0;
+                                sys.core0.cpu.r[5] = 0x2000_0800;
+                                if wrap {
+                                    let tick = sys.current_tick;
+                                    sys.periph.timer.write(tick, 0x04, WRAP_PRESET as u32);
+                                    sys.periph
+                                        .timer
+                                        .write(tick, 0x00, (WRAP_PRESET >> 32) as u32);
+                                    assert_eq!(
+                                        sys.periph.timer.read(tick, 0x28),
+                                        WRAP_PRESET as u32
+                                    );
+                                    sys.core0.cpu.r[1] = WRAP_PRESET as u32;
+                                } else {
+                                    sys.core0.cpu.r[1] = 0;
+                                }
+                                sys
+                            };
+                            compare(make(), make(), &TARGETS);
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
 fn timer_busy_wait_us32_xor_alias_matches_step_one() {
     let make = || timer_busy_wait(&TIMER_BUSY_WAIT, 0x4005_5028);
     check(make, 300);

@@ -53,6 +53,10 @@ impl Timer {
 
     /// The first tick strictly after `tick` whose microsecond differs, i.e.
     /// the next multiple of [`TICKS_PER_US`]. Saturates instead of wrapping.
+    /// Assumes one microsecond per `TICKS_PER_US` ticks without pause. PAUSE
+    /// (0x30), DBGPAUSE (0x2C), and the WATCHDOG TICK generator are not
+    /// modelled; writes to them are ignored. If any is modelled, this must
+    /// take `&self` and `timer_fast_forward` in system.rs must be revisited.
     pub fn next_value_change(tick: Tick) -> u64 {
         (tick.0 / TICKS_PER_US)
             .saturating_add(1)
@@ -81,6 +85,8 @@ impl Timer {
     /// - `0x28` TIMERAWL: the raw low word (no latch)
     ///
     /// Any other offset returns `None`.
+    /// The fast-forward treats these values as a function of the tick under
+    /// the unpaused counter assumption documented on [`Self::next_value_change`].
     pub fn time_read(&self, tick: Tick, offset: u32, latch: &mut u32) -> Option<u32> {
         match offset {
             0x08 => Some(*latch),
@@ -457,22 +463,25 @@ mod tests {
 
     #[test]
     fn time_read_agrees_with_read_for_all_four_offsets() {
-        // Include a high word so the latch is observable.
         let tick = tick_at_us(0x1_0000_0042);
+        let later = tick_at_us(0x2_0000_0007);
         let mut timer = Timer::new();
-        let mut reference = Timer::new();
-
-        // The high-before-low order exercises a stale latch first.
-        for offset in [0x08, 0x0C, 0x24, 0x28, 0x08, 0x0C] {
-            let mut latch = timer.latched_high();
-            let fast = timer.time_read(tick, offset, &mut latch);
-            timer.set_latched_high(latch);
-            assert_eq!(
-                fast,
-                Some(reference.read(tick, offset)),
-                "offset {offset:#x}"
-            );
-            assert_eq!(timer.latched_high(), reference.latched_high());
+        let mut latch = 0;
+        for (at, offset, expected, expected_latch) in [
+            (tick, 0x28, 0x42, 0),
+            (tick, 0x24, 1, 0),
+            (tick, 0x08, 0, 0),
+            (tick, 0x0C, 0x42, 1),
+            (tick, 0x08, 1, 1),
+            (later, 0x24, 2, 1),
+            (later, 0x08, 1, 1),
+            (later, 0x0C, 7, 2),
+            (later, 0x08, 2, 2),
+        ] {
+            assert_eq!(timer.time_read(at, offset, &mut latch), Some(expected));
+            assert_eq!(latch, expected_latch);
+            assert_eq!(timer.read(at, offset), expected, "offset {offset:#x}");
+            assert_eq!(timer.latched_high(), expected_latch);
         }
         for offset in [0x00, 0x04, 0x10, 0x20, 0x40, 0x2C] {
             assert_eq!(timer.time_read(tick, offset, &mut 0), None);

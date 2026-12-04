@@ -984,7 +984,7 @@ struct TimerLap {
     /// Bus reads in the lap: TIMER time reads plus ordinary-memory reads.
     reads: u64,
     /// Phases of the TIMER time reads (only the first `timer_reads` entries).
-    timer_phases: [u64; 4],
+    timer_phases: [u64; POLL_LAP_MAX_MEMORY_READS],
     timer_reads: usize,
 }
 
@@ -1030,7 +1030,7 @@ fn simulate_timer_lap(
             if timer_reads == 0 {
                 return None;
             }
-            let mut timer_phases = [0u64; 4];
+            let mut timer_phases = [0u64; POLL_LAP_MAX_MEMORY_READS];
             timer_phases[..timer_reads].copy_from_slice(&lapbus.timer_phases);
             return Some(TimerLap {
                 exit: sim,
