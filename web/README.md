@@ -28,7 +28,7 @@ Press **Share** in the toolbar to copy a link with the selected board, loaded
 bundled sample or small ELF, and speed setting. Opening it loads the firmware
 without running it; press Run when ready. If the ELF is too large, the button
 offers a link without firmware.
-When the scenario editor has source, **Include scenario** is checked by default.
+When the scenario was edited, opened from a link, or run in this session, **Include scenario** is checked by default. An untouched saved draft is excluded.
 Opening the link fills and opens the editor without running the scenario.
 
 The state is stored in URL fragment parameters, for example:
@@ -53,11 +53,11 @@ Embedded ELF data is limited to 32 KiB of encoded text and 1 MiB after
 decompression, and must start with ELF magic bytes. Scenario source is limited to 64 KiB of
 UTF-8 bytes and 16 KiB of encoded text. The entire fragment is limited to
 48 KiB of characters; sharing reports which limit was exceeded. Opening a
-link never runs firmware or a scenario. Unknown parameters are
+link never runs firmware or a scenario. A v1 link with a duplicated known key is rejected. Unknown parameters are
 ignored and reported to the user. The displayed name is sanitised to
 `[A-Za-z0-9._-]`. Opening a link does not save its board as your default;
 the fragment is removed, so reloading returns to your saved board without
-the shared firmware.
+the shared firmware. Shared scenario source appears in the editor without replacing your saved per-board draft. Editing it or choosing an example saves the new draft; reloading without the fragment otherwise restores the old draft.
 
 The fragment (`#...`) is never sent to the web server in HTTP requests, so
 embedded firmware stays between people who have the link. Anyone with the
@@ -151,7 +151,7 @@ paired ELF. A run starts from reset; when it finishes or is stopped, the board
 remains paused at its final tick, so Run, Step, and Reset work normally. The
 result shows the CLI report, logs, warnings, and failure details. Click a
 `scenario.ts:line:column` site to jump to its source in the editor; Monaco's
-usual keyboard shortcuts also work. RTT is not polled while a scenario runs
+usual keyboard shortcuts also work. Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab. The browser always names script sites `scenario.ts`; run the CLI with `--scenario scenario.ts` for identical site names. RTT is not polled while a scenario runs
 (polling writes the target's read offset, and the CLI likewise rejects `--rtt`
 with `--scenario`), so RTT/defmt output appears only after the run, when Run
 resumes polling; data that overflowed the ring buffer meanwhile is lost.

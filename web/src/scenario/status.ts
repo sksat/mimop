@@ -30,8 +30,8 @@ export function diagnosticsOf(values: unknown[]): EditorMarker[] {
 
 export function scenarioStatusLabel(status: string, tick: number, sysClkHz: number, passed: boolean | undefined, failureKind: string | undefined): string {
   switch (status) {
-    case "running": return `Running at ${(tick / sysClkHz * 1000).toFixed(2)} ms`;
-    case "done": return passed ? "Passed" : `Failed: ${failureKind ?? "unknown"}`;
+    case "running": return "Running";
+    case "done": return passed ? "Passed" : `Failed: ${failureKind ?? "unknown"} at ${(tick / sysClkHz * 1000).toFixed(2)} ms`;
     case "compile-error": return "Compile error";
     case "loading-module": return "Loading scenario module";
     case "stopped": return "Stopped";

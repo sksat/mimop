@@ -36,7 +36,7 @@ function fixture(start: object, resumes: object[] = [], compiled: object = { ok:
     readState: () => ({ tick: 0, ledOn: undefined, ledRgb: undefined, halted: false, haltReason: undefined, gpio: undefined }),
     emitDebugSnapshotNow: vi.fn(), maybeEmitDebugSnapshot: vi.fn(), postPausedState: vi.fn(), clearPendingUartRx: vi.fn(), discardAllUartTx: vi.fn(),
   };
-  return { session: createScenarioSession(ctx), bridge, events, scheduled };
+  return { session: createScenarioSession(ctx), ctx, bridge, events, scheduled };
 }
 
 const run = { type: "scenario_run" as const, source: "", seed: "0" };
@@ -66,5 +66,25 @@ describe("scenario session", () => {
     f.session.handle(run);
     await vi.waitFor(() => expect(f.events.some((event) => event.type === "scenario_compile_error")).toBe(true));
     expect(f.bridge.scenario_start).not.toHaveBeenCalled();
+  });
+  it("replaces a bridge that throws without touching it again", async () => {
+    const f = fixture({ status: "running", tick: 0 });
+    const fresh = { ...f.bridge, load_elf: vi.fn(), scenario_start: vi.fn(() => JSON.stringify({ status: "done", tick: 0, passed: true, text: "ok" })) } as ScenarioBridgeLike;
+    let created = 0;
+    f.ctx.loadScenarioModule = async () => ({ create: () => ++created === 1 ? f.bridge : fresh, compile: () => '{"ok":true}', types: () => "" });
+    const resume = vi.fn((): string => { throw new RangeError("Maximum call stack size exceeded"); });
+    f.bridge.scenario_resume = resume;
+    const tick = vi.fn(() => { if (resume.mock.calls.length) throw new Error("recursive use"); return 0; });
+    f.bridge.current_tick = tick;
+    const session = createScenarioSession(f.ctx);
+    session.handle(run);
+    await vi.waitFor(() => expect(f.scheduled).toHaveLength(1));
+    expect(() => f.scheduled.shift()?.()).not.toThrow();
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_error", message: "RangeError: Maximum call stack size exceeded" }));
+    expect(f.ctx.emu).toBe(fresh);
+    expect(tick).toHaveBeenCalledTimes(1);
+    session.handle(run);
+    await vi.waitFor(() => expect(fresh.scenario_start).toHaveBeenCalled());
+    expect(session.gate({ type: "step" })).toBe(false);
   });
 });

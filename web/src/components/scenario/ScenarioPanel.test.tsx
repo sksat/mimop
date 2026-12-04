@@ -37,12 +37,15 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
   fireEvent.click(screen.getByRole("button", { name: /Scenarios/ }));
   const textarea = screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement;
   fireEvent.change(textarea, { target: { value: "first\n  second" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
   fireEvent.click(screen.getByRole("button", { name: "scenario.ts:2:3" }));
   expect(textarea.selectionStart).toBe(8);
+  fireEvent.change(textarea, { target: { value: "changed" } });
+  expect(screen.queryByRole("heading", { name: "Diagnostics" })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "-1" } });
   expect(screen.getByRole("button", { name: "Run scenario" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "7" } });
   fireEvent.change(screen.getByLabelText("Limit"), { target: { value: "1ms" } });
   fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
-  expect(runScenario).toHaveBeenCalledWith("first\n  second", { seed: "7", limitTicks: 125_000 });
+  expect(runScenario).toHaveBeenCalledWith("changed", { seed: "7", limitTicks: 125_000 });
 });

@@ -35,7 +35,7 @@ export function scenarioClientReducer(state: ScenarioClientState, action: Scenar
         case "scenario_done": return event.epoch >= action.epoch ? { ...state, result: event, status: "done" } : state;
         case "scenario_stopped": return event.epoch >= action.epoch ? { ...state, status: "stopped" } : state;
         case "scenario_compile_error": return event.epoch >= action.epoch ? { ...state, diagnostics: event.diagnostics, status: "compile-error" } : state;
-        case "scenario_compiled": return event.requestId === action.compileRequestId ? { ...state, diagnostics: event.diagnostics } : state;
+        case "scenario_compiled": return event.requestId === action.compileRequestId ? { ...state, diagnostics: event.diagnostics, status: state.status === "compile-error" && event.diagnostics.length === 0 ? "idle" : state.status } : state;
         case "scenario_types": return { ...state, types: event.dts };
         case "scenario_error": return event.epoch >= action.epoch ? { ...state, error: event.message, status: "error" } : state;
         default: return state;

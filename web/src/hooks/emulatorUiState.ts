@@ -6,6 +6,7 @@ export type EmulatorUiState =
   | "ready"
   | "running"
   | "scenario-running"
+  | "scenario-loading"
   | "paused"
   | "halted";
 
@@ -15,6 +16,7 @@ interface StateInput {
   loadError?: string | null;
   running?: boolean;
   scenarioRunning?: boolean;
+  scenarioLoading?: boolean;
   halted?: boolean;
   tick?: number;
 }
@@ -23,6 +25,7 @@ interface StateInput {
 export function deriveEmulatorUiState(input: StateInput): EmulatorUiState {
   if (input.loading) return "loading";
   if (input.loadError) return "load-failed";
+  if (input.scenarioLoading) return "scenario-loading";
   if (input.scenarioRunning) return "scenario-running";
   if (!input.loaded) return "no-firmware";
   if (input.halted) return "halted";

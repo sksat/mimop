@@ -155,7 +155,7 @@ describe("scenario worker", () => {
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "scenario_run", source: "", seed: "0" });
     await vi.waitFor(() => expect(events.some((e) => e.type === "scenario_error")).toBe(true));
-    expect(scenario.scenario_stop).toHaveBeenCalledOnce();
+    expect(scenario.scenario_stop).not.toHaveBeenCalled();
     handle({ type: "step" });
     expect(events.some((e) => e.type === "warning")).toBe(false);
   });

@@ -47,3 +47,37 @@ test("Arduino UNO example passes", async ({ page }) => {
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
+
+test("recursive script failure leaves Pico controls usable", async ({ page }) => {
+  await openScenario(page, "pico", "s1_ready_press", "scenario-s1");
+  await replaceSource(page, "export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }");
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Failed: ScriptError" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".scenario-report")).toContainText("Maximum call stack size exceeded");
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeEnabled();
+});
+
+test("scenario report and share controls fit a 390px viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openScenario(page, "pico", "s1_ready_press", "scenario-s1");
+  await replaceSource(page, 'export default async function(s) { s.log("a long report entry ".repeat(30)); s.spawn(async () => { await s.wait(s.uart(0).line("pending")); }); await s.wait(s.uart(0).line("never"), { within: "1ms" }); }');
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Failed: WaitTimeout" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".scenario-report")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Log" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pending waits" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Include scenario" })).toBeVisible();
+  for (const selector of ["#scenario-seed", "#scenario-limit", ".scenario-report"]) {
+    const box = await page.locator(selector).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
+  const run = await page.getByRole("button", { name: "Run scenario" }).boundingBox();
+  expect(run).not.toBeNull();
+  expect(run!.x + run!.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

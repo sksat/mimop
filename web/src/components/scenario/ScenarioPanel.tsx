@@ -4,7 +4,7 @@ import type { Sample } from "../../samples";
 import type { WorkerEvent } from "../../worker/protocol";
 import { examplesForBoard, type ScenarioExample } from "../../scenario/examples";
 import { parseLimit, parseSeed } from "../../scenario/options";
-import type { ScenarioEditor } from "./editor";
+import { focusFromTextarea, type ScenarioEditor } from "./editor";
 import { diagnosticsOf, type Site, type Failure } from "../../scenario/status";
 import { ScenarioReport } from "./ScenarioReport";
 
@@ -45,6 +45,7 @@ export function ScenarioPanel(props: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<ScenarioEditor | null>(null);
   const sourceRef = useRef(source);
+  const runSourceRef = useRef<string | null>(null);
   const { compileScenario, requestScenarioTypes } = props;
   const [available, setAvailable] = useState<ScenarioExample[]>([]);
   const outcome = props.scenario.result?.outcome as {
@@ -58,7 +59,7 @@ export function ScenarioPanel(props: Props) {
   const busy = props.scenario.status === "running" || props.scenario.status === "loading-module";
   const markers = useMemo(() => {
     const items = diagnosticsOf(props.scenario.diagnostics);
-    if (failure?.site) {
+    if (source === runSourceRef.current && failure?.site) {
       items.push({
         line: failure.site.line,
         column: failure.site.column,
@@ -66,7 +67,7 @@ export function ScenarioPanel(props: Props) {
       });
     }
     return items;
-  }, [props.scenario.diagnostics, failure]);
+  }, [props.scenario.diagnostics, failure, source]);
 
   useEffect(() => {
     sourceRef.current = source;
@@ -110,6 +111,7 @@ export function ScenarioPanel(props: Props) {
       });
       if (props.scenario.types) editor.setTypes(props.scenario.types);
       editor.setMarkers(markers);
+      focusFromTextarea(editor, textareaRef.current, sourceRef.current);
       setEditorReady(true);
     });
     return () => {
@@ -176,6 +178,7 @@ export function ScenarioPanel(props: Props) {
         {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={busy || props.running} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
       </div>
       <p className="scenario-guidance">Type diagnostics guide editing; execution strips types.</p>
+      <p className="scenario-guidance">Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab.</p>
       <div ref={hostRef} className="scenario-monaco" aria-hidden={!editorReady} />
       {!editorReady && <textarea ref={textareaRef} aria-label="Scenario source" className="scenario-textarea" spellCheck={false} value={source} onChange={(event) => { setEdited(true); setSource(event.target.value); }} />}
       <div className="scenario-row">
@@ -187,10 +190,10 @@ export function ScenarioPanel(props: Props) {
       {seedValue === null && <p role="alert">Seed must be a decimal u64.</p>}
       {limitTicks === null && <p role="alert">Limit must be a nonnegative time in ms or s.</p>}
       <div className="scenario-row">
-        {busy ? <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined })}>Run scenario</button>}
+        {busy ? <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
         <span>Runs from reset; the board stays at the end state.</span>
       </div>
-      <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} markersCount={markers.length} onJump={jump} />
+      <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} onJump={jump} />
     </div>}
   </section>;
 }

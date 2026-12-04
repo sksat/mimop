@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sample } from "../samples";
+import type { Board } from "../wasm";
 import { decodeShareFragment } from "../share/link";
 import { useShareLink, type FirmwareSource } from "./useShareLink";
 
@@ -12,9 +13,9 @@ const sample: Sample = {
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 function setup(source: FirmwareSource = null, loaded = true,
-  fileName: string | null = null, targetSpeed: 0.5 | "unlimited" = "unlimited", scenarioSource = "") {
+  fileName: string | null = null, targetSpeed: 0.5 | "unlimited" = "unlimited", scenarioSource = "", scenarioTouched = true) {
   return renderHook(() => useShareLink({
-    board: "pico", source, loaded, fileName, targetSpeed, scenarioSource,
+    board: "pico", source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched,
   }));
 }
 
@@ -31,6 +32,21 @@ beforeEach(() => {
 });
 
 describe("useShareLink", () => {
+  it("excludes an untouched stored draft", async () => {
+    const hook = setup(null, true, null, "unlimited", "old draft", false);
+    expect(hook.result.current.includeScenario).toBe(false);
+    await act(async () => hook.result.current.share());
+    expect((await copiedState()).scn).toBeUndefined();
+  });
+  it("uses each board's touched state for the default", () => {
+    const hook = renderHook(({ board, scenarioTouched }: { board: Board; scenarioTouched: boolean }) => useShareLink({
+      board, source: null, loaded: false, fileName: null, targetSpeed: "unlimited",
+      scenarioSource: "saved", scenarioTouched,
+    }), { initialProps: { board: "pico" as Board, scenarioTouched: true } });
+    expect(hook.result.current.includeScenario).toBe(true);
+    hook.rerender({ board: "arduino-uno", scenarioTouched: false });
+    expect(hook.result.current.includeScenario).toBe(false);
+  });
   it("includes scenario by default and allows omitting it", async () => {
     const hook = setup(null, true, null, "unlimited", "// shared 🌸");
     expect(hook.result.current.hasScenario).toBe(true);
@@ -121,7 +137,7 @@ describe("useShareLink", () => {
   it("describes the copied content and clears stale status when firmware changes", async () => {
     const source: FirmwareSource = { kind: "sample", sample };
     const initial = { board: "pico" as const, source, loaded: true, fileName: "blink.elf", targetSpeed: 0.5, scenarioSource: "" };
-    const hook = renderHook(({ fileName }) => useShareLink({ ...initial, fileName }),
+    const hook = renderHook(({ fileName }) => useShareLink({ ...initial, fileName, scenarioTouched: false }),
       { initialProps: { fileName: "blink.elf" } });
     await act(async () => hook.result.current.share());
     expect(hook.result.current.status).toMatchObject({

@@ -117,7 +117,7 @@ function Workbench({
 }) {
   const emu = useEmulatorWorker(board);
   const [readingFile, setReadingFile] = useState(false);
-  const { source: scenarioSource, setSource: setScenarioSource, busy: scenarioBusy } = useScenarioDraft(board, emu.scenario?.status);
+  const { source: scenarioSource, setSource: setScenarioSource, showShared, touched: scenarioTouched, markTouched, busy: scenarioBusy } = useScenarioDraft(board, emu.scenario?.status);
   const loadBusy = emu.loadInProgress || readingFile;
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
@@ -134,8 +134,9 @@ function Workbench({
     fileName: emu.fileName,
     targetSpeed: emu.targetSpeed,
     scenarioSource,
+    scenarioTouched,
   });
-  const shared = useApplySharedState(incomingShare, emu, sampleLoader, setScenarioSource);
+  const shared = useApplySharedState(incomingShare, emu, sampleLoader, showShared);
   useEffect(() => {
     if (!focusAfterEmptyLoad.current) return;
     if (emu.uiState === "ready") {
@@ -409,7 +410,7 @@ function Workbench({
               sysClkHz={emu.sysClkHz}
               tick={emu.tick}
               scenario={emu.scenario}
-              runScenario={emu.runScenario}
+              runScenario={(source, options) => { markTouched(); emu.runScenario(source, options); }}
               stopScenario={emu.stopScenario}
               compileScenario={emu.compileScenario}
               requestScenarioTypes={emu.requestScenarioTypes}

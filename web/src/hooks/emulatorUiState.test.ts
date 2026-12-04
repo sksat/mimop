@@ -6,6 +6,7 @@ describe("scenario UI priority", () => {
     expect(deriveEmulatorUiState({ loaded: true, scenarioRunning: true, running: true, halted: true })).toBe("scenario-running");
     expect(deriveEmulatorUiState({ loaded: true, loading: true, scenarioRunning: true })).toBe("loading");
     expect(deriveEmulatorUiState({ loaded: true, loadError: "bad", scenarioRunning: true })).toBe("load-failed");
+    expect(deriveEmulatorUiState({ loaded: true, scenarioLoading: true })).toBe("scenario-loading");
   });
 });
 

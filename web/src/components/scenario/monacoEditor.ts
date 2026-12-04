@@ -25,7 +25,7 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
     model,
     automaticLayout: true,
     minimap: { enabled: false },
-    theme: document.documentElement.dataset.theme === "light" ? "vs" : "vs-dark",
+    theme: "vs-dark",
   });
   let library: { dispose(): void } | undefined;
   return {
@@ -41,6 +41,10 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
       const position = { lineNumber: line, column };
       editor.setPosition(position);
       editor.revealPositionInCenter(position);
+      editor.focus();
+    },
+    focusAtOffset(offset) {
+      editor.setPosition(model.getPositionAt(offset));
       editor.focus();
     },
     setMarkers(markers: EditorMarker[]) {

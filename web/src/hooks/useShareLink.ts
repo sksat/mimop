@@ -30,11 +30,14 @@ interface Options {
   fileName: string | null;
   targetSpeed: SpeedTarget;
   scenarioSource: string;
+  scenarioTouched: boolean;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource }: Options) {
+export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
-  const [includeScenario, setIncludeScenario] = useState(true);
+  const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
+  const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
+  const setIncludeScenario = (value: boolean) => setScenarioChoice({ board, value });
   const previous = useRef({ board, source, loaded, fileName });
   useEffect(() => {
     const last = previous.current;

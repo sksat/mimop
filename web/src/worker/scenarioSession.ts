@@ -45,6 +45,7 @@ export interface ScenarioSessionContext {
 export function createScenarioSession(ctx: ScenarioSessionContext) {
   let scenarioBridge: ScenarioBridgeLike | null = null;
   let scenarioModulePromise: Promise<ScenarioModule> | null = null;
+  let loadedModule: ScenarioModule | null = null;
   let scenarioRunning = false;
   let scenarioLoadingGeneration: number | null = null;
   let scenarioGeneration = 0;
@@ -57,12 +58,38 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       return Promise.reject(new Error("scenario module unavailable"));
     }
     if (!scenarioModulePromise) {
-      scenarioModulePromise = ctx.loadScenarioModule().catch((error) => {
+      scenarioModulePromise = ctx.loadScenarioModule().then((module) => {
+        loadedModule = module;
+        return module;
+      }).catch((error) => {
         scenarioModulePromise = null;
         throw error;
       });
     }
     return scenarioModulePromise;
+  }
+  function recoverBridge(error: unknown) {
+    scenarioRunning = false;
+    ctx.stopScheduling();
+    if (!loadedModule || !ctx.lastGoodElf) {
+      scenarioError(String(error));
+      return;
+    }
+    try {
+      const fresh = loadedModule.create(ctx.board);
+      fresh.load_elf(ctx.lastGoodElf);
+      ctx.emu = fresh;
+      scenarioBridge = fresh;
+      ctx.uartEpoch += 1;
+      ctx.clearPendingUartRx();
+      ctx.discardAllUartTx();
+      scenarioError(String(error));
+      ctx.postPausedState();
+    } catch (recoveryError) {
+      ctx.emu = null;
+      scenarioBridge = null;
+      scenarioError(String(recoveryError));
+    }
   }
   function finishScenario(result: Record<string, unknown>) {
     scenarioRunning = false;
@@ -95,8 +122,8 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       return;
     }
     const before = ctx.now();
-    const previousTick = ctx.emu.current_tick();
     try {
+      const previousTick = ctx.emu.current_tick();
       const result = JSON.parse(
         scenarioBridge.scenario_resume(scenarioBatchSize),
       ) as Record<string, unknown>;
@@ -137,17 +164,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ctx.timerId = setTimeout(scenarioIteration, next.sleepMs);
       }
     } catch (error) {
-      scenarioRunning = false;
-      ctx.stopScheduling();
-      // The bridge refuses Run/Step/load while its run is active, so release
-      // it; a trapped wasm instance may throw again, which changes nothing.
-      try {
-        scenarioBridge.scenario_stop();
-      } catch {
-        // Best effort only.
-      }
-      scenarioError(String(error));
-      ctx.postPausedState();
+      recoverBridge(error);
     }
   }
 
@@ -183,19 +200,15 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       let candidate = scenarioBridge;
       if (!candidate) {
         candidate = module.create(ctx.board);
-        try {
-          candidate.load_elf(ctx.lastGoodElf);
-        } catch (error) {
-          candidate.free();
-          throw error;
-        }
+        candidate.load_elf(ctx.lastGoodElf);
       }
       ctx.stopScheduling();
       ctx.clearPendingUartRx();
       if (candidate !== ctx.emu) {
-        ctx.emu.free();
+        const previous = ctx.emu;
         ctx.emu = candidate;
         scenarioBridge = candidate;
+        previous.free();
       }
       // scenario_start reloads firmware; the transition begins a fresh UART generation.
       ctx.uartEpoch += 1;
@@ -232,8 +245,12 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       }
     } catch (error) {
       if (generation === scenarioGeneration) {
-        scenarioError(String(error));
-        if (!ctx.running) {
+        if (scenarioBridge && ctx.emu === scenarioBridge) {
+          recoverBridge(error);
+        } else {
+          scenarioError(String(error));
+        }
+        if (!ctx.running && ctx.emu !== scenarioBridge) {
           ctx.postPausedState();
         }
       }
@@ -265,17 +282,21 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ++scenarioGeneration;
         scenarioLoadingGeneration = null;
         if (scenarioRunning && scenarioBridge) {
-          const result = JSON.parse(scenarioBridge.scenario_stop()) as { tick?: number };
-          scenarioRunning = false;
-          ctx.stopScheduling();
-          ctx.drainUart();
-          ctx.drainRtt();
-          ctx.post({
-            type: "scenario_stopped",
-            epoch: ctx.uartEpoch,
-            tick: result.tick ?? ctx.emu!.current_tick(),
-          });
-          ctx.postPausedState();
+          try {
+            const result = JSON.parse(scenarioBridge.scenario_stop()) as { tick?: number };
+            scenarioRunning = false;
+            ctx.stopScheduling();
+            ctx.drainUart();
+            ctx.drainRtt();
+            ctx.post({
+              type: "scenario_stopped",
+              epoch: ctx.uartEpoch,
+              tick: result.tick ?? ctx.emu!.current_tick(),
+            });
+            ctx.postPausedState();
+          } catch (error) {
+            recoverBridge(error);
+          }
         }
         break;
       }

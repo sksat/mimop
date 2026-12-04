@@ -316,6 +316,12 @@ export function useEmulatorWorker(board: Board) {
         case "scenario_error":
           if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
           clearScenarioStopTimer();
+          if (event.epoch > uartEpochRef.current) {
+            uartEpochRef.current = event.epoch;
+            setUartEpoch(event.epoch);
+            resetAllUartOutput();
+            setRttOutput("");
+          }
           break;
         case "warning":
           if (
@@ -644,6 +650,7 @@ export function useEmulatorWorker(board: Board) {
     loadError,
     running,
     scenarioRunning: scenarioState.status === "running",
+    scenarioLoading: scenarioState.status === "loading-module",
     halted,
     tick,
   });
