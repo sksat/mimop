@@ -380,6 +380,64 @@ pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     Some(read_elf(&elf))
 }
 
+/// Sources and options for a freestanding Cortex-M0+ firmware project.
+pub struct M0Project<'a> {
+    pub sources: &'a [&'a Path],
+    pub includes: &'a [&'a Path],
+    pub defines: &'a [&'a str],
+    pub linker_script: &'a Path,
+}
+
+fn m0_compile_command(project: &M0Project<'_>, source: &Path, object: &Path) -> Command {
+    let mut cmd = Command::new("arm-none-eabi-gcc");
+    cmd.args([
+        "-mcpu=cortex-m0plus",
+        "-mthumb",
+        "-Os",
+        "-ffreestanding",
+        "-nostdlib",
+        "-c",
+    ]);
+    for include in project.includes {
+        cmd.arg("-I").arg(include);
+    }
+    for define in project.defines {
+        cmd.arg(format!("-D{define}"));
+    }
+    cmd.arg(source).arg("-o").arg(object);
+    cmd
+}
+
+/// Build independent C and assembly sources, then link with GCC's ARM helpers.
+/// The firmware supplies any libc routines it needs (including memcpy/memset).
+pub fn build_m0_project(project: &M0Project<'_>) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    assert!(
+        !project.sources.is_empty(),
+        "firmware project has no sources"
+    );
+    let out = build_scratch_dir();
+    let mut objects = Vec::new();
+    for (index, source) in project.sources.iter().enumerate() {
+        let object = out.join(format!("source-{index}.o"));
+        let mut cmd = m0_compile_command(project, source, &object);
+        run_step(&mut cmd);
+        objects.push(object);
+    }
+    let elf = out.join("firmware.elf");
+    let mut link = Command::new("arm-none-eabi-gcc");
+    link.args(["-mcpu=cortex-m0plus", "-mthumb", "-nostdlib", "-T"])
+        .arg(project.linker_script);
+    for object in &objects {
+        link.arg(object);
+    }
+    link.args(["-lgcc", "-o"]).arg(&elf);
+    run_step(&mut link);
+    Some(read_elf(&elf))
+}
+
 fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     let candidates = [
@@ -663,6 +721,26 @@ mod tests {
     /// Assembles fine, fails at link time (undefined symbol).
     const LINK_FAIL_ASM: &str =
         ".syntax unified\n.thumb\n.global _start\n_start:\n    bl no_such_symbol\n";
+
+    #[test]
+    fn m0_project_command_keeps_sources_includes_and_defines() {
+        let project = M0Project {
+            sources: &[],
+            includes: &[Path::new("inc one"), Path::new("inc-two")],
+            defines: &["FEATURE=1", "OTHER"],
+            linker_script: Path::new("link.ld"),
+        };
+        let command = m0_compile_command(&project, Path::new("task.c"), Path::new("task.o"));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|w| w == ["-I", "inc one"]));
+        assert!(args.windows(2).any(|w| w == ["-I", "inc-two"]));
+        assert!(args.contains(&"-DFEATURE=1".to_owned()));
+        assert!(args.contains(&"-DOTHER".to_owned()));
+        assert!(args.ends_with(&["task.c".to_owned(), "-o".to_owned(), "task.o".to_owned()]));
+    }
 
     #[test]
     fn asm_assemble_failure_panics_with_stderr() {
