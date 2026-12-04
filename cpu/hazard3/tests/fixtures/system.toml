@@ -1,0 +1,101 @@
+[[test]]
+name = "mret"
+code_width = "words"
+description = "MRET resumes at MEPC"
+code = [0x30200073]
+[test.initial]
+pc = 0
+[test.initial.csr]
+mepc = 0x100
+[test.expected]
+outcome = "retired"
+pc = 0x100
+
+
+[[test]]
+name = "wfi_sleep"
+code_width = "words"
+description = "WFI retires, then the hart sleeps"
+code = [0x10500073]
+steps = 2
+[test.initial]
+pc = 0
+[test.expected]
+outcome = "sleeping"
+pc = 4
+
+
+[[test]]
+name = "mret_mpie_to_mie"
+description = "mret_mpie_to_mie"
+code_width = "words"
+code = [0x30200073]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mepc = 0x00000100
+mstatus = 0x00000080
+[test.expected]
+outcome = "retired"
+pc = 0x00000100
+[test.expected.csr]
+mstatus = 0x00001888
+
+[[test]]
+name = "mret_sets_mpie"
+description = "mret_sets_mpie"
+code_width = "words"
+code = [0x30200073]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mepc = 0x00000100
+mstatus = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000100
+[test.expected.csr]
+mstatus = 0x00001880
+
+[[test]]
+name = "fence"
+description = "fence"
+code_width = "words"
+code = [0xfff0000f]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+
+[[test]]
+name = "fence_i"
+description = "fence_i"
+code_width = "words"
+code = [0x0000100f]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+
+[[test]]
+name = "fence_bad_rs1"
+description = "fence_bad_rs1"
+code_width = "words"
+code = [0x0000800f]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "trap"
+mcause = 0x00000002
+
+[[test]]
+name = "fence_i_bad_imm"
+description = "fence_i_bad_imm"
+code_width = "words"
+code = [0x0010100f]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "trap"
+mcause = 0x00000002
+

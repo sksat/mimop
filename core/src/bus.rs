@@ -167,6 +167,21 @@ pub trait BusAccessor<Ctx> {
         })
     }
 
+    /// Exclusive read with the global monitor's success status (`HEXOKAY`).
+    /// Hazard3 uses the status to distinguish a refused reservation from a
+    /// successful read. The default reports success for every region. An SoC
+    /// bus with regions that refuse exclusives (for example RP2350 SystemBus
+    /// when Hazard3 is integrated in R-3) must override this method;
+    /// otherwise AMOs in those regions succeed instead of raising mcause 7.
+    fn read_exclusive_status(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<(u32, bool), BusError> {
+        Ok((self.read_exclusive(ctx, address, width)?, true))
+    }
+
     /// Exclusive write (AHB5 `HEXCL` write: STREX / STLEX family), issued
     /// only after the CPU's local monitor passed. Returns `Ok(true)` when
     /// the fabric reports exclusive success (`HEXOKAY`), `Ok(false)` when

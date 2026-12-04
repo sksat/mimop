@@ -1,0 +1,272 @@
+[[test]]
+name = "lr_sc_success"
+description = "lr_sc_success"
+code_width = "words"
+code = [0x1005262f, 0x18b526af]
+steps = 2
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000009
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+a3 = 0x00000000
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000009]
+
+[[test]]
+name = "sc_without_lr"
+description = "sc_without_lr"
+code_width = "words"
+code = [0x18b526af]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000009
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a3 = 0x00000001
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000007]
+
+[[test]]
+name = "amoadd"
+description = "amoadd"
+code_width = "words"
+code = [0x00b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000003
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x0000000a]
+
+[[test]]
+name = "amoswap"
+description = "amoswap"
+code_width = "words"
+code = [0x08b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000003
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000003]
+
+[[test]]
+name = "amoxor"
+description = "amoxor"
+code_width = "words"
+code = [0x20b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000003
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000004]
+
+[[test]]
+name = "amoor"
+description = "amoor"
+code_width = "words"
+code = [0x40b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000003
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000007]
+
+[[test]]
+name = "amoand"
+description = "amoand"
+code_width = "words"
+code = [0x60b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000003
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000007]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000007
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000003]
+
+[[test]]
+name = "amomin"
+description = "amomin"
+code_width = "words"
+code = [0x80b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000001
+[[test.initial.memory]]
+address = 0x00000100
+words = [0xffffffff]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+[[test.expected.memory]]
+address = 0x00000100
+words = [0xffffffff]
+
+[[test]]
+name = "amomax"
+description = "amomax"
+code_width = "words"
+code = [0xa0b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000001
+[[test.initial.memory]]
+address = 0x00000100
+words = [0xffffffff]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000001]
+
+[[test]]
+name = "amominu"
+description = "amominu"
+code_width = "words"
+code = [0xc0b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000001
+[[test.initial.memory]]
+address = 0x00000100
+words = [0xffffffff]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x00000001]
+
+[[test]]
+name = "amomaxu"
+description = "amomaxu"
+code_width = "words"
+code = [0xe0b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x00000001
+[[test.initial.memory]]
+address = 0x00000100
+words = [0xffffffff]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+[[test.expected.memory]]
+address = 0x00000100
+words = [0xffffffff]
+
+[[test]]
+name = "lr_misaligned"
+description = "lr_misaligned"
+code_width = "words"
+code = [0x1005262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000101
+[test.expected]
+outcome = "trap"
+mcause = 0x00000004
+
+[[test]]
+name = "sc_misaligned"
+description = "sc_misaligned"
+code_width = "words"
+code = [0x18b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000101
+[test.expected]
+outcome = "trap"
+mcause = 0x00000006
+
+[[test]]
+name = "amo_misaligned"
+description = "amo_misaligned"
+code_width = "words"
+code = [0x00b5262f]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000101
+[test.expected]
+outcome = "trap"
+mcause = 0x00000006
+

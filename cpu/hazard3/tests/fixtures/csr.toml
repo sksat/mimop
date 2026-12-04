@@ -1,0 +1,199 @@
+[[test]]
+name = "illegal_vendor_write"
+code_width = "words"
+description = "Identification CSRs reject writes"
+code = [0xf1101073]
+[test.initial]
+pc = 0
+[test.expected]
+outcome = "trap"
+mcause = 2
+
+
+[[test]]
+name = "misa_write_ignored"
+code_width = "words"
+description = "misa accepts a write that does not change its value"
+code = [0x30151073]
+[test.initial]
+pc = 0
+[test.initial.regs]
+a0 = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.csr]
+misa = 0x40001105
+
+
+[[test]]
+name = "csrrw"
+description = "csrrw"
+code_width = "words"
+code = [0x34051673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x0000000a
+
+[[test]]
+name = "csrrs"
+description = "csrrs"
+code_width = "words"
+code = [0x34052673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x0000005f
+
+[[test]]
+name = "csrrc"
+description = "csrrc"
+code_width = "words"
+code = [0x34053673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+
+[[test]]
+name = "csrrwi"
+description = "csrrwi"
+code_width = "words"
+code = [0x34055673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x0000000a
+
+[[test]]
+name = "csrrsi"
+description = "csrrsi"
+code_width = "words"
+code = [0x34056673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x0000005f
+
+[[test]]
+name = "csrrci"
+description = "csrrci"
+code_width = "words"
+code = [0x34057673]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000000a
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+
+[[test]]
+name = "csr_zero_source_2"
+description = "csr_zero_source_2"
+code_width = "words"
+code = [0x34002673]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+
+[[test]]
+name = "csr_zero_source_3"
+description = "csr_zero_source_3"
+code_width = "words"
+code = [0x34003673]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+
+[[test]]
+name = "csr_zero_source_6"
+description = "csr_zero_source_6"
+code_width = "words"
+code = [0x34006673]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+
+[[test]]
+name = "csr_zero_source_7"
+description = "csr_zero_source_7"
+code_width = "words"
+code = [0x34007673]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mscratch = 0x00000055
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000055
+[test.expected.csr]
+mscratch = 0x00000055
+

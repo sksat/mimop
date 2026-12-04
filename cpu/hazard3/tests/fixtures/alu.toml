@@ -1,0 +1,86 @@
+[[test]]
+name = "addi"
+code_width = "words"
+description = "Immediate arithmetic retires and preserves x0"
+code = [0x00500513]
+[ test.initial ]
+pc = 0
+[ test.expected ]
+steps = 1
+pc = 4
+outcome = "retired"
+[ test.expected.regs ]
+a0 = 5
+x0 = 0
+
+
+[[test]]
+name = "x0_write"
+description = "x0_write"
+code_width = "words"
+code = [0x07b50013]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "slt_signed_edge"
+description = "slt_signed_edge"
+code_width = "words"
+code = [0x00b52633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000001
+
+[[test]]
+name = "sltu_unsigned_edge"
+description = "sltu_unsigned_edge"
+code_width = "words"
+code = [0x00b53633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000000
+
+[[test]]
+name = "slti_negative"
+description = "slti_negative"
+code_width = "words"
+code = [0xfff52613]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000001
+
+[[test]]
+name = "sltiu_negative"
+description = "sltiu_negative"
+code_width = "words"
+code = [0xfff53613]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000001
+

@@ -918,6 +918,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-hazard3"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "object 0.38.1",
+ "proptest",
+ "serde",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
 name = "essiun-icount"
 version = "0.1.0"
 dependencies = [

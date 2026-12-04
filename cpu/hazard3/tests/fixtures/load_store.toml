@@ -1,0 +1,166 @@
+[[test]]
+name = "load_misaligned"
+code_width = "words"
+description = "LW traps before a bus read"
+code = [0x00052583]
+[test.initial]
+pc = 0
+[test.initial.regs]
+a0 = 0x101
+[test.expected]
+outcome = "trap"
+mcause = 4
+[test.expected.regs]
+a1 = 0
+
+
+[[test]]
+name = "load_access_fault"
+code_width = "words"
+description = "Unmapped LW raises access fault"
+code = [0x00052583]
+[test.initial]
+pc = 0
+[test.initial.regs]
+a0 = 0x100
+[test.expected]
+outcome = "trap"
+mcause = 5
+
+
+[[test]]
+name = "lb"
+description = "lb"
+code_width = "words"
+code = [0x00050603]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000080]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffff80
+
+[[test]]
+name = "lh"
+description = "lh"
+code_width = "words"
+code = [0x00051603]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00008001]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffff8001
+
+[[test]]
+name = "lbu"
+description = "lbu"
+code_width = "words"
+code = [0x00054603]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000080]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000080
+
+[[test]]
+name = "lhu"
+description = "lhu"
+code_width = "words"
+code = [0x00055603]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00008001]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00008001
+
+[[test]]
+name = "lw"
+description = "lw"
+code_width = "words"
+code = [0x00052603]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x80000001]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x80000001
+
+[[test]]
+name = "sb"
+description = "sb"
+code_width = "words"
+code = [0x00b50023]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x000000ab
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000000]
+[test.expected]
+outcome = "retired"
+
+[[test]]
+name = "sh"
+description = "sh"
+code_width = "words"
+code = [0x00b51023]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0x0000abcd
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000000]
+[test.expected]
+outcome = "retired"
+
+[[test]]
+name = "sw"
+description = "sw"
+code_width = "words"
+code = [0x00b52023]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000100
+a1 = 0xabcdefff
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000000]
+[test.expected]
+outcome = "retired"
+[[test.expected.memory]]
+address = 0x00000100
+words = [0xabcdefff]
+

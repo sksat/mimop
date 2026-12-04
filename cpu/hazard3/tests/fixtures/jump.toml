@@ -1,0 +1,28 @@
+[[test]]
+name = "jal_link"
+description = "jal_link"
+code_width = "words"
+code = [0x008006ef]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+[test.expected.regs]
+a3 = 0x00000004
+
+[[test]]
+name = "jalr_clear_bit0"
+description = "jalr_clear_bit0"
+code_width = "words"
+code = [0x000506e7]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000009
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+[test.expected.regs]
+a3 = 0x00000004
+

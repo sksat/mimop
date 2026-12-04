@@ -1,0 +1,402 @@
+[[test]]
+name = "compressed_ebreak"
+code_width = "halfwords"
+description = "Compressed ebreak uses cause 3"
+code = [0x9002]
+[test.initial]
+pc = 0
+[test.expected]
+steps = 1
+outcome = "trap"
+mcause = 3
+
+
+[[test]]
+name = "compressed_addi"
+code_width = "halfwords"
+description = "C.ADDI advances by two bytes"
+code = [0x0505]
+[test.initial]
+pc = 0
+[test.initial.regs]
+a0 = 10
+[test.expected]
+outcome = "retired"
+pc = 2
+[test.expected.regs]
+a0 = 11
+
+
+[[test]]
+name = "compressed_li"
+code_width = "halfwords"
+description = "C.LI uses sign extended immediate"
+code = [0x557d]
+[test.initial]
+pc = 0
+[test.expected]
+outcome = "retired"
+pc = 2
+[test.expected.regs]
+a0 = 0xffffffff
+
+
+[[test]]
+name = "c_lui_negative"
+description = "c_lui_negative"
+code_width = "halfwords"
+code = [0x00007501]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0xfffe0000
+
+[[test]]
+name = "c_addi16sp_negative"
+description = "c_addi16sp_negative"
+code_width = "halfwords"
+code = [0x0000717d]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+sp = 0x00000100
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+sp = 0x000000f0
+
+[[test]]
+name = "c_addi4spn"
+description = "c_addi4spn"
+code_width = "halfwords"
+code = [0x00000040]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+sp = 0x00000100
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000104
+
+[[test]]
+name = "c_lw"
+description = "c_lw"
+code_width = "halfwords"
+code = [0x00004004]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x87654321]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s1 = 0x87654321
+
+[[test]]
+name = "c_sw"
+description = "c_sw"
+code_width = "halfwords"
+code = [0x0000c004]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000100
+s1 = 0x12345678
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000000]
+[test.expected]
+outcome = "retired"
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x12345678]
+
+[[test]]
+name = "c_nop"
+description = "c_nop"
+code_width = "halfwords"
+code = [0x00000001]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+
+[[test]]
+name = "c_jal"
+description = "c_jal"
+code_width = "halfwords"
+code = [0x00002001]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000000
+[test.expected.regs]
+ra = 0x00000002
+
+[[test]]
+name = "c_srli"
+description = "c_srli"
+code_width = "halfwords"
+code = [0x00008005]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x40000000
+
+[[test]]
+name = "c_srai"
+description = "c_srai"
+code_width = "halfwords"
+code = [0x00008405]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0xc0000000
+
+[[test]]
+name = "c_andi"
+description = "c_andi"
+code_width = "halfwords"
+code = [0x00008805]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000001
+
+[[test]]
+name = "c_sub"
+description = "c_sub"
+code_width = "halfwords"
+code = [0x00008c05]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000005
+s1 = 0x00000003
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000002
+
+[[test]]
+name = "c_xor"
+description = "c_xor"
+code_width = "halfwords"
+code = [0x00008c25]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000005
+s1 = 0x00000003
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000006
+
+[[test]]
+name = "c_or"
+description = "c_or"
+code_width = "halfwords"
+code = [0x00008c45]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000005
+s1 = 0x00000003
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000007
+
+[[test]]
+name = "c_and"
+description = "c_and"
+code_width = "halfwords"
+code = [0x00008c65]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000005
+s1 = 0x00000003
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+s0 = 0x00000001
+
+[[test]]
+name = "c_j"
+description = "c_j"
+code_width = "halfwords"
+code = [0x0000a001]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000000
+
+[[test]]
+name = "c_beqz"
+description = "c_beqz"
+code_width = "halfwords"
+code = [0x0000c001]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000000
+
+[[test]]
+name = "c_bnez"
+description = "c_bnez"
+code_width = "halfwords"
+code = [0x0000e001]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+s0 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000000
+
+[[test]]
+name = "c_slli"
+description = "c_slli"
+code_width = "halfwords"
+code = [0x00000506]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x00000002
+
+[[test]]
+name = "c_lwsp"
+description = "c_lwsp"
+code_width = "halfwords"
+code = [0x00004502]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+sp = 0x00000100
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x12345678]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x12345678
+
+[[test]]
+name = "c_jr"
+description = "c_jr"
+code_width = "halfwords"
+code = [0x00008502]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000009
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "c_mv"
+description = "c_mv"
+code_width = "halfwords"
+code = [0x00008506]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+ra = 0x00000007
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x00000007
+
+[[test]]
+name = "c_ebreak"
+description = "c_ebreak"
+code_width = "halfwords"
+code = [0x00009002]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "trap"
+mcause = 0x00000003
+[test.expected.csr]
+mepc = 0x00000000
+
+[[test]]
+name = "c_jalr"
+description = "c_jalr"
+code_width = "halfwords"
+code = [0x00009502]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000009
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+[test.expected.regs]
+ra = 0x00000002
+
+[[test]]
+name = "c_add"
+description = "c_add"
+code_width = "halfwords"
+code = [0x00009506]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000005
+ra = 0x00000007
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x0000000c
+
+[[test]]
+name = "c_swsp"
+description = "c_swsp"
+code_width = "halfwords"
+code = [0x0000c02e]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+sp = 0x00000100
+a1 = 0x12345678
+[[test.initial.memory]]
+address = 0x00000100
+words = [0x00000000]
+[test.expected]
+outcome = "retired"
+[[test.expected.memory]]
+address = 0x00000100
+words = [0x12345678]
+

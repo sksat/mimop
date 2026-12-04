@@ -1,0 +1,182 @@
+[[test]]
+name = "beq_taken"
+description = "beq_taken"
+code_width = "words"
+code = [0x00b50463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000005
+a1 = 0x00000005
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "beq_not_taken"
+description = "beq_not_taken"
+code_width = "words"
+code = [0x00b50463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000005
+a1 = 0x00000006
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "bne_taken"
+description = "bne_taken"
+code_width = "words"
+code = [0x00b51463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000005
+a1 = 0x00000006
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "bne_not_taken"
+description = "bne_not_taken"
+code_width = "words"
+code = [0x00b51463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000005
+a1 = 0x00000005
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "blt_taken"
+description = "blt_taken"
+code_width = "words"
+code = [0x00b54463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "blt_not_taken"
+description = "blt_not_taken"
+code_width = "words"
+code = [0x00b54463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "bge_taken"
+description = "bge_taken"
+code_width = "words"
+code = [0x00b55463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "bge_not_taken"
+description = "bge_not_taken"
+code_width = "words"
+code = [0x00b55463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "bltu_taken"
+description = "bltu_taken"
+code_width = "words"
+code = [0x00b56463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "bltu_not_taken"
+description = "bltu_not_taken"
+code_width = "words"
+code = [0x00b56463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "bgeu_taken"
+description = "bgeu_taken"
+code_width = "words"
+code = [0x00b57463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+
+[[test]]
+name = "bgeu_not_taken"
+description = "bgeu_not_taken"
+code_width = "words"
+code = [0x00b57463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+pc = 0x00000004
+
+[[test]]
+name = "blt_signed_unsigned"
+description = "blt_signed_unsigned"
+code_width = "words"
+code = [0x00b54463]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+pc = 0x00000008
+

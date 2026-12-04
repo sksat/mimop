@@ -1,0 +1,87 @@
+[[test]]
+name = "sra"
+description = "sra"
+code_width = "words"
+code = [0x40b55633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xc0000000
+
+[[test]]
+name = "srl"
+description = "srl"
+code_width = "words"
+code = [0x00b55633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x40000000
+
+[[test]]
+name = "sll"
+description = "sll"
+code_width = "words"
+code = [0x00b51633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+a1 = 0x0000001f
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x80000000
+
+[[test]]
+name = "srai"
+description = "srai"
+code_width = "words"
+code = [0x40155613]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xc0000000
+
+[[test]]
+name = "srli"
+description = "srli"
+code_width = "words"
+code = [0x00155613]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x40000000
+
+[[test]]
+name = "slli"
+description = "slli"
+code_width = "words"
+code = [0x01f51613]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x00000001
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x80000000
+

@@ -1,0 +1,48 @@
+[[test]]
+name = "counter_enable"
+code_width = "words"
+description = "Counters increment after mcountinhibit is cleared"
+code = [0x00100513]
+[test.initial]
+pc = 0
+[test.initial.csr]
+mcountinhibit = 0
+[test.expected]
+outcome = "retired"
+[test.expected.csr]
+mcycle = 1
+minstret = 1
+
+[[test]]
+name = "mcycle_carry"
+description = "mcycle_carry"
+code_width = "words"
+code = [0x00000013]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mcountinhibit = 0x00000000
+mcycle = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.csr]
+mcycle = 0x00000000
+mcycleh = 0x00000001
+minstret = 0x00000001
+
+[[test]]
+name = "minstret_carry"
+description = "minstret_carry"
+code_width = "words"
+code = [0x00000013]
+[test.initial]
+pc = 0x00000000
+[test.initial.csr]
+mcountinhibit = 0x00000000
+minstret = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.csr]
+minstret = 0x00000000
+minstreth = 0x00000001
+

@@ -1,0 +1,165 @@
+[[test]]
+name = "div_by_zero"
+code_width = "words"
+description = "Signed division by zero returns all ones"
+code = [0x02554533]
+[test.initial]
+pc = 0
+[test.expected]
+steps = 1
+pc = 4
+outcome = "retired"
+[test.expected.regs]
+a0 = 0xffffffff
+
+
+[[test]]
+name = "mul"
+description = "mul"
+code_width = "words"
+code = [0x02b50633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0x00000002
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000000
+
+[[test]]
+name = "mulh"
+description = "mulh"
+code_width = "words"
+code = [0x02b51633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000002
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+
+[[test]]
+name = "mulhsu"
+description = "mulhsu"
+code_width = "words"
+code = [0x02b52633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000002
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+
+[[test]]
+name = "mulhu"
+description = "mulhu"
+code_width = "words"
+code = [0x02b53633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0xffffffff
+a1 = 0x00000002
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000001
+
+[[test]]
+name = "div"
+description = "div"
+code_width = "words"
+code = [0x02b54633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x80000000
+
+[[test]]
+name = "div_zero"
+description = "div_zero"
+code_width = "words"
+code = [0x02b54633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000002a
+a1 = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+
+[[test]]
+name = "divu"
+description = "divu"
+code_width = "words"
+code = [0x02b55633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000002a
+a1 = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0xffffffff
+
+[[test]]
+name = "rem"
+description = "rem"
+code_width = "words"
+code = [0x02b56633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x80000000
+a1 = 0xffffffff
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x00000000
+
+[[test]]
+name = "rem_zero"
+description = "rem_zero"
+code_width = "words"
+code = [0x02b56633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000002a
+a1 = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x0000002a
+
+[[test]]
+name = "remu"
+description = "remu"
+code_width = "words"
+code = [0x02b57633]
+[test.initial]
+pc = 0x00000000
+[test.initial.regs]
+a0 = 0x0000002a
+a1 = 0x00000000
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a2 = 0x0000002a
+

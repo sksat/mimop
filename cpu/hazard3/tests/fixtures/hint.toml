@@ -1,0 +1,130 @@
+[[test]]
+name = "c_nop"
+description = "c_nop"
+code_width = "halfwords"
+code = [0x00000001]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_addi_zero_imm"
+description = "c_addi_zero_imm"
+code_width = "halfwords"
+code = [0x00000501]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_addi_rd0"
+description = "c_addi_rd0"
+code_width = "halfwords"
+code = [0x00000005]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_li_rd0"
+description = "c_li_rd0"
+code_width = "halfwords"
+code = [0x00004005]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_lui_rd0"
+description = "c_lui_rd0"
+code_width = "halfwords"
+code = [0x00006005]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_slli_rd0"
+description = "c_slli_rd0"
+code_width = "halfwords"
+code = [0x00000002]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_mv_rd0"
+description = "c_mv_rd0"
+code_width = "halfwords"
+code = [0x00008006]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_add_rd0"
+description = "c_add_rd0"
+code_width = "halfwords"
+code = [0x00009006]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_srli_zero"
+description = "c_srli_zero"
+code_width = "halfwords"
+code = [0x00008001]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
+[[test]]
+name = "c_srai_zero"
+description = "c_srai_zero"
+code_width = "halfwords"
+code = [0x00008401]
+[test.initial]
+pc = 0x00000000
+[test.expected]
+outcome = "retired"
+pc = 0x00000002
+[test.expected.regs]
+zero = 0x00000000
+
