@@ -133,6 +133,10 @@ sketches are omitted so the gate needs only apt toolchains. The native debug
 test `perf/icount/tests/workloads.rs` runs with `cargo test --workspace` and
 takes about a second on a fast machine.
 
+While the baseline is being calibrated on hosted runners, `Ir` regressions
+only warn (`continue-on-error` on the gate step). Path-guard failures, and a
+gate that stops before printing its report, fail the job.
+
 On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
 binutils, run:
 

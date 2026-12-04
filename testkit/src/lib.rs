@@ -1,3 +1,4 @@
+pub mod board_diff;
 pub mod cpu_fixture;
 pub mod firmware;
 pub mod firmware_fixture;

@@ -27,4 +27,6 @@ essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-circuit = { path = "../../circuit", version = "0.1.0" }
 
 [dev-dependencies]
+essiun-testkit = { path = "../../testkit" }
+proptest = { workspace = true }
 serde_json = { workspace = true }

@@ -93,6 +93,48 @@ jobs:
           path: soc/atmega328p/tests/firmware/*.elf
           retention-days: 1
 
+  # Release-mode correctness of the fast paths. `cargo test --workspace` above
+  # runs in debug, where `debug_assert!` guards are live and the optimised
+  # codegen that actually ships is never executed; `--features profile` also
+  # turns on the path-counter equality checks inside batch_equivalence. This
+  # job runs the fast-path-vs-reference suites in the release profile (thin
+  # LTO, codegen-units = 1) with profile counters on, in ONE cargo invocation
+  # so feature unification builds every crate once. See DESIGN.md §13.3.
+  # Local reference (16-thread Ryzen, warm deps): build ~75 s, tests ~35 s
+  # at PROPTEST_CASES=256.
+  release-equivalence:
+    name: Release fast-path equivalence
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    timeout-minutes: 30
+    env:
+      PROPTEST_CASES: "256"
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.1
+        with:
+          key: release-equivalence
+      # Firmware for the differential tests is built at test time; without
+      # these toolchains the firmware-backed tests would silently skip.
+      - name: Install ARM toolchain + AVR binutils
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - name: SoC equivalence suites + public-API differential (release, profile)
+        run: >-
+          cargo test --release --locked
+          -p essiun-rp2040 -p essiun-rp2350 -p essiun-atmega328p
+          -p essiun-rp-pico -p essiun-rp-pico2 -p essiun-xiao-rp2040 -p essiun-arduino-uno
+          --features essiun-rp2040/profile,essiun-rp2350/profile
+          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential
+      - name: PIO step vs step_reference unit tests (release)
+        run: cargo test --release --locked -p essiun-rp-common --lib pio
+
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
   # provides repeatable counts. Failures print an actionable report and upload
@@ -101,13 +143,16 @@ jobs:
     name: Perf gate (Callgrind instruction counts)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     timeout-minutes: 30
-    # Non-blocking while the baseline is being calibrated on hosted runners.
-    # perf/icount-baseline.toml was first generated in a local ubuntu:24.04
-    # container on an AMD Ryzen host; runner CPUs vary (glibc memcpy IFUNC
-    # choice can shift Callgrind Ir). Replace the baseline with the
-    # `icount-report` artifact once several runs on different runner CPUs
-    # agree, then remove this line to make the gate blocking.
-    continue-on-error: true
+    # The Ir comparison is non-blocking while the baseline is being
+    # calibrated on hosted runners: perf/icount-baseline.toml was first
+    # generated in a local ubuntu:24.04 container on an AMD Ryzen host, and
+    # runner CPUs vary (glibc memcpy IFUNC choice can shift Callgrind Ir).
+    # That is why `continue-on-error` sits on the `gate` step, not on the job.
+    # Path guards (did each workload take its intended fast path?) do not
+    # depend on the host CPU, so the `Path guards` step below makes them
+    # blocking now. Once several runs on different runner CPUs agree, replace
+    # the baseline with the `icount-report` artifact and drop the step-level
+    # `continue-on-error` to make the whole gate blocking.
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
@@ -126,7 +171,35 @@ jobs:
       - run: valgrind --version
       - run: cargo build --locked --profile profiling -p essiun-icount
       - run: target/profiling/essiun-icount build-firmware --out "$RUNNER_TEMP/icount-fw"
-      - run: target/profiling/essiun-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out"
+      - name: Instruction-count gate (Ir non-blocking)
+        id: gate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/icount-out"
+          target/profiling/essiun-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out" 2>&1 | tee "$RUNNER_TEMP/icount-gate.log"
+      # Blocking: a workload that fell off its fast path (`::error::<id> path
+      # guard: ...`) fails CI even while Ir regressions only warn. Exit code 2
+      # means a workload run failed before the report, so its path was never
+      # checked; that fails too. Exit code 1 without a path-guard line is an
+      # Ir / baseline issue and stays non-blocking.
+      - name: Path guards (blocking)
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/icount-gate.log"
+          if [ ! -s "$log" ]; then
+            echo "::error::icount gate produced no output; path guards not evaluated"
+            exit 1
+          fi
+          if grep -q 'path guard:' "$log"; then
+            grep 'path guard:' "$log"
+            exit 1
+          fi
+          if ! grep -q '^workload ' "$log"; then
+            echo "::error::icount gate stopped before its report; path guards not evaluated (see log above)"
+            exit 1
+          fi
+          echo "All workloads took their intended paths."
       - uses: actions/upload-artifact@v7.0.0
         if: always()
         with:

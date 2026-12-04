@@ -24,4 +24,6 @@ essiun-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
 ihex = "3.0"
 
 [dev-dependencies]
+essiun-testkit = { path = "../../testkit" }
+proptest = { workspace = true }
 serde_json = { workspace = true }
