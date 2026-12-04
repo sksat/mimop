@@ -18,7 +18,7 @@
 //! - IC_CON           (0x00): MASTER_MODE, SPEED, IC_RESTART_EN, IC_SLAVE_DISABLE, ...
 //! - IC_TAR           (0x04): target address (master)
 //! - IC_SAR           (0x08): slave address
-//! - IC_DATA_CMD      (0x10): DAT[7:0] + CMD[8] (1=read) + STOP[9] + RESTART[10]
+//! - IC_DATA_CMD      (0x10): `DAT[7:0]` + `CMD[8]` (1=read) + `STOP[9]` + `RESTART[10]`
 //! - IC_SS_SCL_HCNT   (0x14) / IC_SS_SCL_LCNT (0x18): standard-speed SCL counts
 //! - IC_FS_SCL_HCNT   (0x1c) / IC_FS_SCL_LCNT (0x20): fast-speed SCL counts
 //! - IC_INTR_STAT     (0x2c): masked interrupt status (RO)
