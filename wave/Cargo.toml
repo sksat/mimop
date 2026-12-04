@@ -1,0 +1,21 @@
+[package]
+name = "essiun-wave"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+description = "Deterministic waveform and input-event tools for essiun"
+publish = false
+
+[dependencies]
+essiun-core = { path = "../core" }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+toml = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

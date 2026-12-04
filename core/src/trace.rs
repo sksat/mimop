@@ -114,36 +114,6 @@ impl TraceRecorder {
     }
 }
 
-/// Replays input events at their recorded virtual timestamps.
-pub struct TraceReplayer {
-    inputs: Vec<Event>,
-    cursor: usize,
-}
-
-impl TraceReplayer {
-    /// Create a replayer from a list of input events.
-    /// Only input events (is_input() == true) are kept; they are sorted by order_key.
-    pub fn new(mut inputs: Vec<Event>) -> Self {
-        inputs.retain(|e| e.is_input());
-        inputs.sort();
-        Self { inputs, cursor: 0 }
-    }
-
-    /// Returns all input events due at or before `tick`.
-    pub fn events_due(&mut self, tick: Tick) -> &[Event] {
-        let start = self.cursor;
-        while self.cursor < self.inputs.len() && self.inputs[self.cursor].tick <= tick {
-            self.cursor += 1;
-        }
-        &self.inputs[start..self.cursor]
-    }
-
-    /// Whether all inputs have been consumed.
-    pub fn is_exhausted(&self) -> bool {
-        self.cursor >= self.inputs.len()
-    }
-}
-
 /// A difference found between two event traces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceDiffEntry {
@@ -270,80 +240,7 @@ mod tests {
         assert!(rec.events().is_empty());
     }
 
-    #[test]
-    fn replayer_delivers_inputs_at_correct_ticks() {
-        let events = vec![
-            Event {
-                tick: Tick(10),
-                seq: 0,
-                kind: EventKind::UartRx {
-                    uart_id: 0,
-                    byte: b'A',
-                },
-            },
-            Event {
-                tick: Tick(20),
-                seq: 0,
-                kind: EventKind::UartRx {
-                    uart_id: 0,
-                    byte: b'B',
-                },
-            },
-            Event {
-                tick: Tick(30),
-                seq: 0,
-                kind: EventKind::UartRx {
-                    uart_id: 0,
-                    byte: b'C',
-                },
-            },
-        ];
-        let mut replayer = TraceReplayer::new(events);
-
-        assert!(!replayer.is_exhausted());
-
-        let due = replayer.events_due(Tick(5));
-        assert!(due.is_empty());
-
-        let due = replayer.events_due(Tick(10));
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].tick, Tick(10));
-
-        let due = replayer.events_due(Tick(25));
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].tick, Tick(20));
-
-        let due = replayer.events_due(Tick(100));
-        assert_eq!(due.len(), 1);
-
-        assert!(replayer.is_exhausted());
-    }
-
-    #[test]
-    fn replayer_filters_out_output_events() {
-        let events = vec![
-            Event {
-                tick: Tick(10),
-                seq: 0,
-                kind: EventKind::UartTx {
-                    uart_id: 0,
-                    byte: b'A',
-                },
-            }, // output, filtered
-            Event {
-                tick: Tick(10),
-                seq: 1,
-                kind: EventKind::UartRx {
-                    uart_id: 0,
-                    byte: b'B',
-                },
-            }, // input, kept
-        ];
-        let mut replayer = TraceReplayer::new(events);
-        let due = replayer.events_due(Tick(100));
-        assert_eq!(due.len(), 1);
-        assert!(due[0].is_input());
-    }
+    // --- TraceDiff tests ---
 
     #[test]
     fn diff_identical_traces() {

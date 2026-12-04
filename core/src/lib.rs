@@ -1,6 +1,7 @@
 pub mod arm;
 pub mod assert_dsl;
 pub mod board;
+pub mod board_io;
 pub mod bus;
 pub mod debug;
 pub mod defmt_bridge;

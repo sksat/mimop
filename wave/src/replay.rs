@@ -1,0 +1,462 @@
+use crate::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use crate::time::fs_to_tick_ceil;
+use essiun_core::board::{BoardControl, UartRxAccept};
+use essiun_core::board_io::{BoardInput, BoardSignals, InputError};
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedEvent {
+    pub tick: u64,
+    pub seq: u64,
+    pub source: usize,
+    pub index: usize,
+    pub action: Action,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleError(pub String);
+impl std::fmt::Display for ScheduleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ScheduleError {}
+pub struct InputSchedule {
+    events: Vec<ResolvedEvent>,
+    cursor: usize,
+    next_seq: u64,
+}
+impl InputSchedule {
+    pub fn new(
+        sources: Vec<Vec<InputEvent>>,
+        hz: u64,
+        resolve_pin: &dyn Fn(&str) -> Option<u8>,
+    ) -> Result<Self, ScheduleError> {
+        let mut events = Vec::new();
+        for (source, list) in sources.into_iter().enumerate() {
+            for (index, event) in list.into_iter().enumerate() {
+                let tick = match event.at {
+                    At::Tick(n) => n,
+                    At::Fs(n) => fs_to_tick_ceil(n, hz).map_err(ScheduleError)?,
+                };
+                let action = match event.action {
+                    Action::Gpio {
+                        pin: PinRef::Name(s),
+                        level,
+                    } => Action::Gpio {
+                        pin: PinRef::Number(resolve_pin(&s).ok_or_else(|| {
+                            ScheduleError(format!(
+                                "source {source} event {}: unknown pin {s}",
+                                index + 1
+                            ))
+                        })?),
+                        level,
+                    },
+                    a => a,
+                };
+                events.push(ResolvedEvent {
+                    tick,
+                    seq: 0,
+                    source,
+                    index,
+                    action,
+                })
+            }
+        }
+        events.sort_by_key(|e| e.tick);
+        for (i, e) in events.iter_mut().enumerate() {
+            e.seq = i as u64
+        }
+        let next_seq = events.len() as u64;
+        Ok(Self {
+            events,
+            cursor: 0,
+            next_seq,
+        })
+    }
+    pub fn next_due(&self) -> Option<u64> {
+        self.events.get(self.cursor).map(|e| e.tick)
+    }
+    pub fn pop_due(&mut self, now: u64) -> Vec<ResolvedEvent> {
+        let start = self.cursor;
+        while self.cursor < self.events.len() && self.events[self.cursor].tick <= now {
+            self.cursor += 1
+        }
+        self.events[start..self.cursor].to_vec()
+    }
+    pub fn push_continuation(&mut self, mut event: ResolvedEvent) {
+        event.seq = self.next_seq;
+        self.next_seq += 1;
+        let offset = self.events[self.cursor..].partition_point(|e| e.tick <= event.tick);
+        self.events.insert(self.cursor + offset, event)
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApplyOutcome {
+    pub delivered: Vec<(u8, Option<u64>)>,
+    pub continuation: Option<ResolvedEvent>,
+    pub warnings: Vec<String>,
+}
+pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
+    board: &mut B,
+    ev: &ResolvedEvent,
+    now: u64,
+) -> Result<ApplyOutcome, InputError> {
+    let mut out = ApplyOutcome {
+        delivered: Vec::new(),
+        continuation: None,
+        warnings: Vec::new(),
+    };
+    match &ev.action {
+        Action::Gpio {
+            pin: PinRef::Number(p),
+            level,
+        } => board.drive_gpio(
+            *p,
+            match level {
+                Level::High => Some(true),
+                Level::Low => Some(false),
+                Level::Release => None,
+            },
+        )?,
+        Action::Gpio {
+            pin: PinRef::Name(_),
+            ..
+        } => return Err(InputError::InvalidArgument("unresolved pin".into())),
+        Action::Button { name, pressed } => board.set_button(name, *pressed)?,
+        Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
+        Action::Reset => board.reset()?,
+        Action::Uart { port, bytes, baud } => {
+            if *port >= 8 || board.input_capabilities().paced_uart_ports & (1 << port) == 0 {
+                return Err(InputError::Unsupported(format!("paced UART {port}")));
+            }
+            if let Some(baud) = baud {
+                board.set_uart_rx_baud_override(*port, Some(*baud))
+            }
+            for (i, &byte) in bytes.iter().enumerate() {
+                match board.push_uart_rx_paced(*port, byte) {
+                    UartRxAccept::Accepted { due_tick } => out.delivered.push((byte, due_tick)),
+                    UartRxAccept::QueueFull { retry_tick } => {
+                        if retry_tick <= now {
+                            return Err(InputError::InvalidArgument(
+                                "UART retry tick does not advance".into(),
+                            ));
+                        }
+                        out.continuation = Some(ResolvedEvent {
+                            tick: retry_tick,
+                            seq: ev.seq,
+                            source: ev.source,
+                            index: ev.index,
+                            action: Action::Uart {
+                                port: *port,
+                                bytes: bytes[i..].to_vec(),
+                                baud: *baud,
+                            },
+                        });
+                        break;
+                    }
+                    reject => {
+                        out.warnings.push(format!(
+                            "tick {now}: {} UART byte(s) dropped: {}",
+                            bytes.len() - i,
+                            reject.reject_reason().unwrap_or("unknown reason")
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppliedEntry {
+    pub applied_tick: u64,
+    pub source: usize,
+    pub index: usize,
+    pub action: Action,
+    pub delivered: Vec<(u8, Option<u64>)>,
+    pub continuation: Option<ResolvedEvent>,
+    pub warnings: Vec<String>,
+}
+#[derive(Debug, Default, Clone)]
+pub struct AppliedLog {
+    pub entries: Vec<AppliedEntry>,
+    pub events: Vec<InputEvent>,
+    pub warnings: Vec<String>,
+}
+impl AppliedLog {
+    pub fn record(&mut self, ev: &ResolvedEvent, now: u64, out: &ApplyOutcome) {
+        self.entries.push(AppliedEntry {
+            applied_tick: now,
+            source: ev.source,
+            index: ev.index,
+            action: ev.action.clone(),
+            delivered: out.delivered.clone(),
+            continuation: out.continuation.clone(),
+            warnings: out.warnings.clone(),
+        });
+        self.warnings.extend(out.warnings.iter().cloned());
+        let action = match &ev.action {
+            Action::Uart { port, baud, .. } => {
+                if out.delivered.is_empty() {
+                    return;
+                }
+                Action::Uart {
+                    port: *port,
+                    bytes: out.delivered.iter().map(|(b, _)| *b).collect(),
+                    baud: *baud,
+                }
+            }
+            a => a.clone(),
+        };
+        self.events.push(InputEvent {
+            at: At::Tick(now),
+            action,
+        })
+    }
+    pub fn to_script(&self) -> InputScript {
+        InputScript {
+            version: 1,
+            events: self.events.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use essiun_core::board_io::*;
+    struct Fake {
+        calls: Vec<String>,
+    }
+    impl BoardInput for Fake {
+        fn input_capabilities(&self) -> InputCapabilities {
+            InputCapabilities {
+                gpio_drive_mask: u64::MAX,
+                paced_uart_ports: 1,
+                ..Default::default()
+            }
+        }
+        fn drive_gpio(&mut self, p: u8, l: Option<bool>) -> Result<(), InputError> {
+            self.calls.push(format!("{p}:{l:?}"));
+            Ok(())
+        }
+    }
+    impl BoardSignals for Fake {}
+    impl BoardControl for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+        fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
+            UartRxAccept::Accepted { due_tick: Some(10) }
+        }
+    }
+    #[test]
+    fn stable_source_order_and_record() {
+        let events = vec![
+            vec![InputEvent {
+                at: At::Tick(2),
+                action: Action::Gpio {
+                    pin: PinRef::Number(1),
+                    level: Level::High,
+                },
+            }],
+            vec![InputEvent {
+                at: At::Tick(2),
+                action: Action::Gpio {
+                    pin: PinRef::Number(2),
+                    level: Level::Low,
+                },
+            }],
+        ];
+        let mut schedule = InputSchedule::new(events, 125_000_000, &|_| None).unwrap();
+        let mut board = Fake { calls: Vec::new() };
+        let mut log = AppliedLog::default();
+        for ev in schedule.pop_due(2) {
+            let out = apply(&mut board, &ev, 2).unwrap();
+            log.record(&ev, 2, &out)
+        }
+        assert_eq!(board.calls, vec!["1:Some(true)", "2:Some(false)"]);
+        assert_eq!(log.to_script().events.len(), 2)
+    }
+}
+#[cfg(test)]
+mod continuation_tests {
+    use super::*;
+    #[test]
+    fn continuation_follows_existing_events_at_retry_tick() {
+        let reset = InputEvent {
+            at: At::Tick(5),
+            action: Action::Reset,
+        };
+        let mut schedule = InputSchedule::new(vec![vec![reset]], 1, &|_| None).unwrap();
+        schedule.push_continuation(ResolvedEvent {
+            tick: 5,
+            seq: 0,
+            source: 1,
+            index: 0,
+            action: Action::Button {
+                name: "SW".into(),
+                pressed: true,
+            },
+        });
+        let due = schedule.pop_due(5);
+        assert!(matches!(due[0].action, Action::Reset));
+        assert!(matches!(due[1].action, Action::Button { .. }));
+    }
+}
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+    use essiun_core::board_io::{GpioDrive, InputCapabilities, UartLineConfig};
+    struct Fake {
+        gpio: GpioDrive,
+    }
+    impl BoardInput for Fake {
+        fn input_capabilities(&self) -> InputCapabilities {
+            InputCapabilities {
+                gpio_drive_mask: 1,
+                ..Default::default()
+            }
+        }
+        fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
+            if pin != 0 {
+                return Err(InputError::InvalidArgument("pin".into()));
+            }
+            self.gpio.drive = u64::from(level.is_some());
+            self.gpio.level = u64::from(level == Some(true));
+            Ok(())
+        }
+    }
+    impl BoardControl for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+    }
+    impl BoardSignals for Fake {
+        fn external_gpio_drive(&self) -> GpioDrive {
+            self.gpio
+        }
+        fn uart_rx_line_config(&self, _: u8) -> Option<UartLineConfig> {
+            None
+        }
+    }
+    #[test]
+    fn recorded_script_replays_at_same_boundaries() {
+        let source = vec![
+            InputEvent {
+                at: At::Fs(1),
+                action: Action::Gpio {
+                    pin: PinRef::Name("GP0".into()),
+                    level: Level::High,
+                },
+            },
+            InputEvent {
+                at: At::Tick(4),
+                action: Action::Gpio {
+                    pin: PinRef::Number(0),
+                    level: Level::Release,
+                },
+            },
+        ];
+        let mut schedule = InputSchedule::new(
+            vec![source],
+            125_000_000,
+            &essiun_core::board_io::default_pin_by_name,
+        )
+        .unwrap();
+        let mut fake = Fake {
+            gpio: GpioDrive::default(),
+        };
+        let mut log = AppliedLog::default();
+        for tick in [0, 1, 4] {
+            for ev in schedule.pop_due(tick) {
+                let outcome = apply(&mut fake, &ev, tick).unwrap();
+                log.record(&ev, tick, &outcome);
+            }
+        }
+        let text = log.to_script().to_toml().unwrap();
+        let loaded = InputScript::from_toml(&text).unwrap();
+        let mut replay = InputSchedule::new(vec![loaded.events], 125_000_000, &|_| None).unwrap();
+        let boundaries = [0, 1, 4]
+            .into_iter()
+            .flat_map(|tick| replay.pop_due(tick).into_iter().map(move |_| tick))
+            .collect::<Vec<_>>();
+        assert_eq!(boundaries, vec![1, 4]);
+    }
+}
+#[cfg(test)]
+mod paced_uart_tests {
+    use super::*;
+    use essiun_core::board_io::InputCapabilities;
+    struct Full {
+        pushes: usize,
+    }
+    impl BoardInput for Full {
+        fn input_capabilities(&self) -> InputCapabilities {
+            InputCapabilities {
+                paced_uart_ports: 1,
+                ..Default::default()
+            }
+        }
+    }
+    impl BoardSignals for Full {}
+    impl BoardControl for Full {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {
+            panic!("immediate path must not be used")
+        }
+        fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
+            self.pushes += 1;
+            if self.pushes == 2 {
+                UartRxAccept::QueueFull { retry_tick: 7 }
+            } else {
+                UartRxAccept::Accepted { due_tick: Some(6) }
+            }
+        }
+    }
+    #[test]
+    fn queue_full_keeps_only_remaining_bytes() {
+        let mut board = Full { pushes: 0 };
+        let ev = ResolvedEvent {
+            tick: 5,
+            seq: 0,
+            source: 0,
+            index: 0,
+            action: Action::Uart {
+                port: 0,
+                bytes: vec![1, 2, 3],
+                baud: None,
+            },
+        };
+        let out = apply(&mut board, &ev, 5).unwrap();
+        assert_eq!(out.delivered, vec![(1, Some(6))]);
+        let continuation = out.continuation.unwrap();
+        assert_eq!(continuation.tick, 7);
+        assert!(matches!(continuation.action, Action::Uart { bytes, .. } if bytes == vec![2, 3]));
+    }
+}
+#[cfg(test)]
+mod applied_metadata_tests {
+    use super::*;
+    #[test]
+    fn rejected_uart_remains_in_applied_log_but_not_recording() {
+        let ev = ResolvedEvent {
+            tick: 3,
+            seq: 4,
+            source: 1,
+            index: 2,
+            action: Action::Uart {
+                port: 0,
+                bytes: vec![42],
+                baud: None,
+            },
+        };
+        let outcome = ApplyOutcome {
+            delivered: vec![],
+            continuation: None,
+            warnings: vec!["tick 3: receiver disabled".into()],
+        };
+        let mut log = AppliedLog::default();
+        log.record(&ev, 3, &outcome);
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].source, 1);
+        assert_eq!(log.entries[0].index, 2);
+        assert_eq!(log.entries[0].applied_tick, 3);
+        assert_eq!(log.entries[0].warnings, outcome.warnings);
+        assert!(log.to_script().events.is_empty());
+    }
+}

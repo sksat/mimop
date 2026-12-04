@@ -1042,6 +1042,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-wave"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
 name = "essiun-xiao-rp2040"
 version = "0.1.0"
 dependencies = [

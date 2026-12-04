@@ -1,0 +1,355 @@
+use crate::time::parse_time_fs;
+use serde::{Deserialize, Serialize};
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputEvent {
+    pub at: At,
+    pub action: Action,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum At {
+    Tick(u64),
+    Fs(u128),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinRef {
+    Number(u8),
+    Name(String),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    High,
+    Low,
+    Release,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Gpio {
+        pin: PinRef,
+        level: Level,
+    },
+    Button {
+        name: String,
+        pressed: bool,
+    },
+    Uart {
+        port: u8,
+        bytes: Vec<u8>,
+        baud: Option<u32>,
+    },
+    Adc {
+        channel: u8,
+        volts: f64,
+    },
+    Reset,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputScript {
+    pub version: u32,
+    pub events: Vec<InputEvent>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum RawPin {
+    Number(u8),
+    Name(String),
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum RawLevel {
+    Word(String),
+    Number(u8),
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    t: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tick: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpio: Option<RawPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<RawLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    button: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pressed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uart: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bytes: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baud: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adc: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset: Option<bool>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScript {
+    version: u32,
+    #[serde(rename = "event", default)]
+    events: Vec<RawEvent>,
+}
+impl InputScript {
+    pub fn from_toml(s: &str) -> Result<Self, String> {
+        let raw: RawScript = toml::from_str(s).map_err(|e| e.to_string())?;
+        Self::from_raw(raw)
+    }
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        let raw: RawScript = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        Self::from_raw(raw)
+    }
+    fn from_raw(raw: RawScript) -> Result<Self, String> {
+        if raw.version != 1 {
+            return Err("input script version must be 1".into());
+        }
+        let mut events = Vec::new();
+        for (i, r) in raw.events.into_iter().enumerate() {
+            let parse = || -> Result<InputEvent, String> {
+                let at = match (r.tick, r.t) {
+                    (Some(n), None) => At::Tick(n),
+                    (None, Some(t)) => At::Fs(parse_time_fs(&t)?),
+                    _ => return Err("exactly one of tick or t is required".into()),
+                };
+                let count = usize::from(r.gpio.is_some())
+                    + usize::from(r.button.is_some())
+                    + usize::from(r.uart.is_some())
+                    + usize::from(r.adc.is_some())
+                    + usize::from(r.reset.is_some());
+                if count != 1 {
+                    return Err("exactly one action is required".into());
+                }
+                let action = if let Some(pin) = r.gpio {
+                    let level = match r.level.ok_or("gpio requires level")? {
+                        RawLevel::Word(s) => match s.as_str() {
+                            "high" => Level::High,
+                            "low" => Level::Low,
+                            "release" => Level::Release,
+                            _ => return Err("invalid GPIO level".into()),
+                        },
+                        RawLevel::Number(1) => Level::High,
+                        RawLevel::Number(0) => Level::Low,
+                        _ => return Err("invalid GPIO level".into()),
+                    };
+                    if r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for gpio".into());
+                    }
+                    Action::Gpio {
+                        pin: match pin {
+                            RawPin::Number(n) => PinRef::Number(n),
+                            RawPin::Name(s) => PinRef::Name(s),
+                        },
+                        level,
+                    }
+                } else if let Some(name) = r.button {
+                    if r.level.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for button".into());
+                    }
+                    Action::Button {
+                        name,
+                        pressed: r.pressed.unwrap_or(true),
+                    }
+                } else if let Some(port) = r.uart {
+                    if r.level.is_some() || r.pressed.is_some() || r.volts.is_some() {
+                        return Err("unexpected fields for uart".into());
+                    }
+                    let bytes = match (r.text, r.bytes) {
+                        (Some(s), None) => s.into_bytes(),
+                        (None, Some(v)) => v,
+                        _ => return Err("uart requires exactly one of text or bytes".into()),
+                    };
+                    if r.baud == Some(0) {
+                        return Err("baud must be nonzero".into());
+                    }
+                    Action::Uart {
+                        port,
+                        bytes,
+                        baud: r.baud,
+                    }
+                } else if let Some(channel) = r.adc {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                    {
+                        return Err("unexpected fields for adc".into());
+                    }
+                    let volts = r.volts.ok_or("adc requires volts")?;
+                    if !volts.is_finite() {
+                        return Err("volts must be finite".into());
+                    }
+                    Action::Adc { channel, volts }
+                } else {
+                    if r.reset != Some(true)
+                        || r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("reset must be true and have no other fields".into());
+                    }
+                    Action::Reset
+                };
+                Ok(InputEvent { at, action })
+            };
+            events.push(parse().map_err(|e| format!("event {}: {e}", i + 1))?)
+        }
+        Ok(Self { version: 1, events })
+    }
+    fn to_raw(&self) -> Result<RawScript, String> {
+        if self.version != 1 {
+            return Err("input script version must be 1".into());
+        }
+        let events = self
+            .events
+            .iter()
+            .map(|ev| {
+                let mut r = RawEvent {
+                    tick: None,
+                    t: None,
+                    gpio: None,
+                    level: None,
+                    button: None,
+                    pressed: None,
+                    uart: None,
+                    text: None,
+                    bytes: None,
+                    baud: None,
+                    adc: None,
+                    volts: None,
+                    reset: None,
+                };
+                match ev.at {
+                    At::Tick(n) => r.tick = Some(n),
+                    At::Fs(n) => r.t = Some(format!("{n}fs")),
+                }
+                match &ev.action {
+                    Action::Gpio { pin, level } => {
+                        r.gpio = Some(match pin {
+                            PinRef::Number(n) => RawPin::Number(*n),
+                            PinRef::Name(s) => RawPin::Name(s.clone()),
+                        });
+                        r.level = Some(RawLevel::Word(
+                            match level {
+                                Level::High => "high",
+                                Level::Low => "low",
+                                Level::Release => "release",
+                            }
+                            .into(),
+                        ))
+                    }
+                    Action::Button { name, pressed } => {
+                        r.button = Some(name.clone());
+                        r.pressed = Some(*pressed)
+                    }
+                    Action::Uart { port, bytes, baud } => {
+                        r.uart = Some(*port);
+                        r.baud = *baud;
+                        if let Ok(s) = std::str::from_utf8(bytes) {
+                            if s.chars()
+                                .all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t')
+                            {
+                                r.text = Some(s.into())
+                            } else {
+                                r.bytes = Some(bytes.clone())
+                            }
+                        } else {
+                            r.bytes = Some(bytes.clone())
+                        }
+                    }
+                    Action::Adc { channel, volts } => {
+                        r.adc = Some(*channel);
+                        r.volts = Some(*volts)
+                    }
+                    Action::Reset => r.reset = Some(true),
+                }
+                r
+            })
+            .collect();
+        Ok(RawScript { version: 1, events })
+    }
+    pub fn to_toml(&self) -> Result<String, String> {
+        toml::to_string_pretty(&self.to_raw()?).map_err(|e| e.to_string())
+    }
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.to_raw()?).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    #[test]
+    fn parse_actions_and_reject_ambiguous() {
+        let s = "version = 1\n[[event]]\nt = '1ms'\ngpio = 'GP3'\nlevel = 'high'\n[[event]]\ntick = 5\nuart = 0\ntext = 'hi'\n";
+        let script = InputScript::from_toml(s).unwrap();
+        assert_eq!(script.events.len(), 2);
+        assert!(
+            InputScript::from_toml("version=1\n[[event]]\ntick=1\nt='1ms'\nreset=true").is_err()
+        );
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+    }
+    proptest! { #[test] fn gpio_round_trip(tick in any::<u64>(),pin in any::<u8>(),high in any::<bool>()) {
+        let s=InputScript{version:1,events:vec![InputEvent{at:At::Tick(tick),action:Action::Gpio{pin:PinRef::Number(pin),level:if high {Level::High}else{Level::Low}}}]};
+        prop_assert_eq!(InputScript::from_toml(&s.to_toml().unwrap()).unwrap(),s);
+    }}
+}
+#[cfg(test)]
+mod all_action_properties {
+    use super::*;
+    use proptest::prelude::*;
+    fn action() -> impl Strategy<Value = Action> {
+        prop_oneof![
+            (any::<u8>(), 0u8..3).prop_map(|(pin, level)| Action::Gpio {
+                pin: PinRef::Number(pin),
+                level: match level {
+                    0 => Level::Low,
+                    1 => Level::High,
+                    _ => Level::Release,
+                }
+            }),
+            ("[A-Z][A-Z0-9]{0,8}", any::<bool>())
+                .prop_map(|(name, pressed)| Action::Button { name, pressed }),
+            (
+                0u8..4,
+                proptest::collection::vec(any::<u8>(), 0..16),
+                prop_oneof![Just(None), (1u32..1_000_000).prop_map(Some)]
+            )
+                .prop_map(|(port, bytes, baud)| Action::Uart { port, bytes, baud }),
+            (0u8..16, -10.0f64..10.0).prop_map(|(channel, volts)| Action::Adc { channel, volts }),
+            Just(Action::Reset),
+        ]
+    }
+    proptest! { #[test] fn every_action_round_trips(
+        at in prop_oneof![any::<u64>().prop_map(At::Tick), any::<u64>().prop_map(|n| At::Fs(u128::from(n)))],
+        action in action(),
+    ) {
+        let script = InputScript { version: 1, events: vec![InputEvent { at, action }] };
+        let toml = script.to_toml().unwrap();
+        prop_assert_eq!(InputScript::from_toml(&toml).unwrap(), script.clone());
+        prop_assert_eq!(InputScript::from_json(&script.to_json().unwrap()).unwrap(), script);
+    }}
+}
