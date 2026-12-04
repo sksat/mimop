@@ -90,11 +90,9 @@ fn riscv_tests() {
             .output()
             .is_ok_and(|o| o.status.success())
     {
-        // Same policy as essiun_testkit::toolchain::require_toolchain_or_skip.
-        if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
-            panic!("missing clang riscv32 target or ld.lld");
-        }
-        println!("skipping riscv-tests: clang riscv32 target or ld.lld unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "missing clang riscv32 target or ld.lld",
+        );
         return;
     }
     let temp = std::env::temp_dir().join(format!("essiun-riscv-{}", std::process::id()));

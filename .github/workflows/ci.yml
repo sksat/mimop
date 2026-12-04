@@ -42,7 +42,16 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
+      # The thumbv6m firmware crates are standalone workspaces with their own
+      # target/; without listing them every run rebuilds their dependencies.
       - uses: Swatinem/rust-cache@v2.9.1
+        with:
+          workspaces: |
+            . -> target
+            soc/rp2040/tests/firmware-rs -> target
+            soc/rp2040/tests/firmware-rtt -> target
+            soc/rp2040/tests/firmware-defmt -> target
+            soc/rp2040/tests/firmware-embassy -> target
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr clang lld lldb
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
@@ -92,6 +101,15 @@ jobs:
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
         run: make -j -C soc/atmega328p/tests/firmware
+      # The tests above already built these (a no-op here); building them
+      # explicitly keeps the Playwright RTT/defmt specs independent of which
+      # Rust tests happen to build which binary.
+      - name: Build RTT firmware ELF
+        working-directory: soc/rp2040/tests/firmware-rtt
+        run: cargo build --release --locked --bin rtt_hello
+      - name: Build defmt firmware ELF
+        working-directory: soc/rp2040/tests/firmware-defmt
+        run: cargo build --release --locked --bin defmt_hello
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: test-firmware
@@ -101,6 +119,16 @@ jobs:
         with:
           name: test-firmware-avr
           path: soc/atmega328p/tests/firmware/*.elf
+          retention-days: 1
+      # Common ancestor is soc/rp2040/tests, so downloading there restores
+      # the paths web/e2e/rtt-defmt.spec.ts reads.
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: test-firmware-rtt
+          path: |
+            soc/rp2040/tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello
+            soc/rp2040/tests/firmware-defmt/target/thumbv6m-none-eabi/release/defmt_hello
+          if-no-files-found: error
           retention-days: 1
 
   # Release-mode correctness of the fast paths. `cargo test --workspace` above
@@ -259,9 +287,17 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
+      # The script would otherwise `cargo run --release` the CLI with
+      # CARGO_NET_OFFLINE=true, which fails on a cold cache because the wasm
+      # build above never fetched the CLI-only crates. A dev build fetches
+      # them online and skips the thin-LTO release link; locally the suite
+      # takes ~19 s against a debug CLI versus ~7 s against release.
+      - name: Build essiun CLI (dev) for scenario-equivalence
+        run: cargo build --locked -p essiun
       - run: pnpm test:scenario-equivalence
         env:
           ESSIUN_REQUIRE_FIRMWARE: "1"
+          ESSIUN_BIN: ${{ github.workspace }}/target/debug/essiun
         working-directory: web
       - uses: actions/upload-artifact@v7.0.0
         with:
@@ -341,6 +377,10 @@ jobs:
         with:
           name: test-firmware
           path: soc/rp2040/tests/firmware
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: test-firmware-rtt
+          path: soc/rp2040/tests
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr

@@ -552,21 +552,11 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
         .unwrap_or(&candidates[0]);
     run_step(
         Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "--bins",
-                "--locked",
-                "-j",
-                "4",
-                "--target-dir",
-            ])
+            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
             .arg(dir.join("target"))
             .current_dir(dir)
             .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_NET_OFFLINE")
-            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-            .env("RUSTC_WRAPPER", ""),
+            .env_remove("CARGO_NET_OFFLINE"),
     );
     let elf_dir = dir.join("target/thumbv6m-none-eabi/release");
     Some(EmbassyElfs {
@@ -600,18 +590,8 @@ pub fn build_thumbv6m_firmware(fw_dir: &Path, bin_name: &str) -> Option<PathBuf>
     }
     run_step(
         Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "--locked",
-                "-j",
-                "4",
-                "--bin",
-                bin_name,
-            ])
+            .args(["build", "--release", "--locked", "--bin", bin_name])
             .env_remove("CARGO_TARGET_DIR")
-            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-            .env("RUSTC_WRAPPER", "")
             .current_dir(fw_dir),
     );
     let elf = fw_dir

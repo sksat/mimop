@@ -60,7 +60,7 @@ test("invalid shared board leaves empty state usable", async ({ page }) => {
 });
 
 test("shares a scenario without starting it on open", async ({ page, context, browser }) => {
-  test.skip(!available, "Build samples to run this spec");
+  test.skip(!available && !process.env.CI, "Build samples to run this spec");
   const source = 'export default async function (s) { await s.sleep("1ms"); }';
   await page.goto("/");
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });

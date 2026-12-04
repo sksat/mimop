@@ -1010,6 +1010,7 @@ name = "essiun-hazard3"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-testkit",
  "object 0.38.1",
  "proptest",
  "serde",

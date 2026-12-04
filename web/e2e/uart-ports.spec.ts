@@ -7,12 +7,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIRMWARE_DIR = path.resolve(__dirname, "../../soc/rp2040/tests/firmware");
 const DUAL_UART_ELF = path.join(FIRMWARE_DIR, "uart_dual_echo.elf");
 
-/** Skip test if the firmware ELF is not built (gitignored build artifact). */
+/** Skip locally when the firmware ELF (gitignored) is not built; CI must have it. */
 function requireFirmware(filePath: string): void {
-  test.skip(
-    !fs.existsSync(filePath),
-    `firmware not built: ${path.basename(filePath)} (build with make -C soc/rp2040/tests/firmware)`,
-  );
+  if (fs.existsSync(filePath)) return;
+  const reason = `firmware not built: ${filePath} (build with make -C soc/rp2040/tests/firmware)`;
+  if (process.env.CI) throw new Error(reason);
+  test.skip(true, reason);
 }
 
 /**

@@ -36,7 +36,6 @@ fn locate_or_build() -> PathBuf {
             .expect("testkit has no workspace parent");
         let output = Command::new("cargo")
             .args(&args)
-            .args(["-j", "4"])
             .current_dir(workspace_root)
             .output()
             .expect("failed to start essiun CLI build");

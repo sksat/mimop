@@ -14,12 +14,12 @@ const DEFMT_FIRMWARE = path.resolve(
   "../../soc/rp2040/tests/firmware-defmt/target/thumbv6m-none-eabi/release/defmt_hello",
 );
 
-/** Skip test if firmware ELF is not built (gitignored build artifact). */
+/** Skip locally when the firmware ELF (gitignored) is not built; CI must have it. */
 function requireFirmware(filePath: string): void {
-  test.skip(
-    !fs.existsSync(filePath),
-    `firmware not built: ${path.basename(filePath)} (build with cargo build --release in the firmware workspace)`,
-  );
+  if (fs.existsSync(filePath)) return;
+  const reason = `firmware not built: ${filePath} (build with cargo build --release in the firmware workspace)`;
+  if (process.env.CI) throw new Error(reason);
+  test.skip(true, reason);
 }
 
 test.describe("RTT/defmt browser integration", () => {

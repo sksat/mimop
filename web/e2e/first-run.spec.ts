@@ -113,6 +113,9 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
   // asynchronously when the listener is added, and a key press sent right
   // after it could open the picker before interception was on (no event,
   // although the app had clicked the enabled input with user activation).
+  // Playwright offers no way to await that subscription; the awaited
+  // focus() round-trips between it and the press are what order them, so
+  // keep waitForEvent ahead of focus() rather than right before the press.
   const chooserPromise = page.waitForEvent("filechooser");
   const choose = page.getByRole("button", { name: "Choose ELF file" });
   await choose.focus();

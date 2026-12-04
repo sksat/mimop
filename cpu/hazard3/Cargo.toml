@@ -19,6 +19,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 
 [dev-dependencies]
+essiun-testkit = { path = "../../testkit" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 serde = { workspace = true }
 toml = { workspace = true }
