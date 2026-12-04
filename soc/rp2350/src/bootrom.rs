@@ -1,0 +1,302 @@
+//! High-level emulation of the RP2350 boot ROM's public function table.
+//!
+//! Datasheet §5.4.1 (Table 464) fixes the ROM's well-known pointers at
+//! 0x10..0x18; the pico SDK's `rom_func_lookup_inline` loads the helper at
+//! 0x16 and calls it with a table code and a `RT_FLAG_*` mask.
+//!
+//! Deviations from silicon, deliberate:
+//!
+//! - Words 0x0..0xF stay zero. We never execute the boot ROM: firmware is
+//!   entered with PC/SP/VTOR already set up, and existing fault tests rely
+//!   on an unvectored fault locking up when VTOR = 0.
+//! - `bootrom_state_reset` is a real Thumb function (`bx lr`) with a known
+//!   address, but it does no work. Boot locks are to be released by the
+//!   BOOTRAM model, not here (datasheet §5.4.8.1).
+//! - TrustZone is not modelled, so TT never reports S=1 and the SDK looks
+//!   functions up with `RT_FLAG_FUNC_ARM_NONSEC`. On silicon the Non-secure
+//!   table has no `bootrom_state_reset`; the HLE table advertises ARM_SEC |
+//!   ARM_NONSEC on that entry so runtime init can proceed. This is an
+//!   explicit leniency, not a claim about the real table.
+//!
+//! Only the table headers and the two lookup helpers are real code. Other
+//! ROM functions remain absent and correctly return NULL.
+
+use essiun_rp_common::bus::SimpleBus;
+
+/// Size of the RP2350 boot ROM window (datasheet §10.9).
+pub const ROM_SIZE: usize = 32 * 1024;
+/// Address of the ROM function table.
+pub const ROM_TABLE_ADDR: u16 = 0x0040;
+/// Thumb pointer stored at 0x16 for `rom_table_lookup_val`.
+pub const LOOKUP_VAL_ADDR: u16 = 0x0081;
+/// Thumb pointer stored at 0x18 for `rom_table_lookup_entry`.
+pub const LOOKUP_ENTRY_ADDR: u16 = 0x00C1;
+/// Thumb address of `bootrom_state_reset` (the table's value field).
+pub const STATE_RESET_ADDR: u32 = 0x0101;
+/// `RT_FLAG_FUNC_ARM_SEC` (`bootrom_constants.h`).
+pub const RT_FLAG_FUNC_ARM_SEC: u16 = 0x0004;
+/// `RT_FLAG_FUNC_ARM_NONSEC` (`bootrom_constants.h`).
+pub const RT_FLAG_FUNC_ARM_NONSEC: u16 = 0x0010;
+/// `RT_FLAG_DATA` (`bootrom_constants.h`).
+pub const RT_FLAG_DATA: u16 = 0x0040;
+/// `ROM_FUNC_BOOTROM_STATE_RESET` = `ROM_TABLE_CODE('S', 'R')`.
+pub const ROM_FUNC_BOOTROM_STATE_RESET: u16 = 0x5253;
+
+const TABLE_OFFSET: usize = ROM_TABLE_ADDR as usize;
+const LOOKUP_VAL_OFFSET: usize = (LOOKUP_VAL_ADDR & !1) as usize;
+const LOOKUP_ENTRY_OFFSET: usize = (LOOKUP_ENTRY_ADDR & !1) as usize;
+const STATE_RESET_OFFSET: usize = (STATE_RESET_ADDR & !1) as usize;
+
+// Hand-assembled Thumb code. Each line is one instruction (mnemonic on the
+// right); the assembler-equivalence unit test checks these encodings against
+// `arm-none-eabi-as`. `r0` = code, `r1` = RT_FLAG mask. The literal at +4 is
+// the table address (LDR reads align(PC+4), so offset 4 is word 0).
+const LOOKUP_VAL_CODE: &[u16] = &[
+    0x4A00, // ldr  r2, [pc, #0]      ; r2 = table
+    0xE006, // b.n  check
+    0x0040, // .word 0x0040 (low half)
+    0x0000, // .word 0x0040 (high half)
+    0x6850, // ldr  r0, [r2, #4]      ; found: value
+    0x4770, // bx   lr
+    0x2000, // movs r0, #0            ; not found: NULL
+    0x4770, // bx   lr
+    0x3208, // adds r2, #8            ; next entry
+    0x8813, // ldrh r3, [r2, #0]      ; check: code
+    0x2B00, // cmp  r3, #0            ; terminator
+    0xD0F9, // beq.n not_found
+    0x4283, // cmp  r3, r0
+    0xD1F9, // bne.n next
+    0x8853, // ldrh r3, [r2, #2]      ; flags
+    0x400B, // ands r3, r1
+    0x2B00, // cmp  r3, #0
+    0xD0F3, // beq.n not_found
+    0xE7F0, // b.n  found
+];
+
+const LOOKUP_ENTRY_CODE: &[u16] = &[
+    0x4A00, // ldr  r2, [pc, #0]      ; r2 = table
+    0xE006, // b.n  check
+    0x0040, // .word 0x0040 (low half)
+    0x0000, // .word 0x0040 (high half)
+    0x1D10, // adds r0, r2, #4        ; found: &entry.value
+    0x4770, // bx   lr
+    0x2000, // movs r0, #0            ; not found: NULL
+    0x4770, // bx   lr
+    0x3208, // adds r2, #8            ; next entry
+    0x8813, // ldrh r3, [r2, #0]      ; check: code
+    0x2B00, // cmp  r3, #0            ; terminator
+    0xD0F9, // beq.n not_found
+    0x4283, // cmp  r3, r0
+    0xD1F9, // bne.n next
+    0x8853, // ldrh r3, [r2, #2]      ; flags
+    0x400B, // ands r3, r1
+    0x2B00, // cmp  r3, #0
+    0xD0F3, // beq.n not_found
+    0xE7F0, // b.n  found
+];
+
+const fn put_u16(rom: &mut [u8; ROM_SIZE], off: usize, value: u16) {
+    rom[off] = value as u8;
+    rom[off + 1] = (value >> 8) as u8;
+}
+
+const fn put_u32(rom: &mut [u8; ROM_SIZE], off: usize, value: u32) {
+    put_u16(rom, off, value as u16);
+    put_u16(rom, off + 2, (value >> 16) as u16);
+}
+
+const fn put_code(rom: &mut [u8; ROM_SIZE], off: usize, code: &[u16]) {
+    let mut i = 0;
+    while i < code.len() {
+        put_u16(rom, off + i * 2, code[i]);
+        i += 1;
+    }
+}
+
+const fn build_rom() -> [u8; ROM_SIZE] {
+    let mut rom = [0u8; ROM_SIZE];
+    // Table 464 well-known pointers. Words 0x0..0xF are left zero.
+    rom[0x10] = b'M';
+    rom[0x11] = b'u';
+    rom[0x12] = 0x02;
+    rom[0x13] = 2; // bootrom version
+    put_u16(&mut rom, 0x14, ROM_TABLE_ADDR);
+    put_u16(&mut rom, 0x16, LOOKUP_VAL_ADDR);
+    put_u16(&mut rom, 0x18, LOOKUP_ENTRY_ADDR);
+
+    // Table entries are {code: u16, flags: u16, value: u32}, code 0 ends
+    // the table. Only 'SR' is implemented by this HLE image.
+    put_u16(&mut rom, TABLE_OFFSET, ROM_FUNC_BOOTROM_STATE_RESET);
+    put_u16(
+        &mut rom,
+        TABLE_OFFSET + 2,
+        RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC,
+    );
+    put_u32(&mut rom, TABLE_OFFSET + 4, STATE_RESET_ADDR);
+
+    put_code(&mut rom, LOOKUP_VAL_OFFSET, LOOKUP_VAL_CODE);
+    put_code(&mut rom, LOOKUP_ENTRY_OFFSET, LOOKUP_ENTRY_CODE);
+    put_u16(&mut rom, STATE_RESET_OFFSET, 0x4770); // bx lr
+    rom
+}
+
+/// The 32 KiB boot ROM image installed into the ROM region at construction.
+// A const (not a static) keeps one image definition for both installation
+// and the assembler-equivalence test; the 32 KiB copy only happens once.
+#[allow(clippy::large_const_arrays)]
+pub const ROM_IMAGE: [u8; ROM_SIZE] = build_rom();
+
+/// Install the HLE image. The region is read-only to the CPU; loading at
+/// construction time keeps every ELF load path unchanged.
+pub fn install(bus: &mut SimpleBus) {
+    bus.rom_mut().load(0, &ROM_IMAGE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u16_at(rom: &[u8], off: usize) -> u16 {
+        u16::from_le_bytes(rom[off..off + 2].try_into().unwrap())
+    }
+
+    #[test]
+    fn well_known_pointers_and_zero_vectors() {
+        assert_eq!(&ROM_IMAGE[0..16], &[0; 16]);
+        assert_eq!(&ROM_IMAGE[0x10..0x14], b"Mu\x02\x02");
+        assert_eq!(u16_at(&ROM_IMAGE, 0x14), ROM_TABLE_ADDR);
+        assert_eq!(u16_at(&ROM_IMAGE, 0x16), LOOKUP_VAL_ADDR);
+        assert_eq!(u16_at(&ROM_IMAGE, 0x18), LOOKUP_ENTRY_ADDR);
+        assert_eq!(u16_at(&ROM_IMAGE, 0x16) & 1, 1, "SDK does `bx` on it");
+        assert_eq!(u16_at(&ROM_IMAGE, 0x18) & 1, 1);
+        assert_eq!(u16_at(&ROM_IMAGE, STATE_RESET_OFFSET), 0x4770);
+    }
+
+    #[test]
+    fn table_has_one_lenient_arm_entry_and_a_terminator() {
+        assert_eq!(
+            u16_at(&ROM_IMAGE, TABLE_OFFSET),
+            ROM_FUNC_BOOTROM_STATE_RESET
+        );
+        assert_eq!(
+            u16_at(&ROM_IMAGE, TABLE_OFFSET + 2),
+            RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC
+        );
+        assert_eq!(
+            u32::from_le_bytes(
+                ROM_IMAGE[TABLE_OFFSET + 4..TABLE_OFFSET + 8]
+                    .try_into()
+                    .unwrap()
+            ),
+            STATE_RESET_ADDR
+        );
+        assert_eq!(u16_at(&ROM_IMAGE, TABLE_OFFSET + 8), 0);
+    }
+
+    const ASM: &str = r#"
+        .syntax unified
+        .cpu cortex-m33
+        .thumb
+        .section .text
+        .org 0x10
+        .byte 'M', 'u', 0x02, 0x02
+        .short 0x0040
+        .short 0x0081
+        .short 0x00c1
+        .org 0x40
+        .short 0x5253
+        .short 0x0014
+        .word 0x0101
+        .short 0
+        .short 0
+        .word 0
+        .org 0x80
+    lookup_val:
+        ldr  r2, [pc, #0]
+        b    check_val
+        .word 0x0040
+    found_val:
+        ldr  r0, [r2, #4]
+        bx   lr
+    notfound_val:
+        movs r0, #0
+        bx   lr
+    next_val:
+        adds r2, #8
+    check_val:
+        ldrh r3, [r2, #0]
+        cmp  r3, #0
+        beq  notfound_val
+        cmp  r3, r0
+        bne  next_val
+        ldrh r3, [r2, #2]
+        ands r3, r1
+        cmp  r3, #0
+        beq  notfound_val
+        b    found_val
+        .org 0xc0
+    lookup_entry:
+        ldr  r2, [pc, #0]
+        b    check_entry
+        .word 0x0040
+    found_entry:
+        adds r0, r2, #4
+        bx   lr
+    notfound_entry:
+        movs r0, #0
+        bx   lr
+    next_entry:
+        adds r2, #8
+    check_entry:
+        ldrh r3, [r2, #0]
+        cmp  r3, #0
+        beq  notfound_entry
+        cmp  r3, r0
+        bne  next_entry
+        ldrh r3, [r2, #2]
+        ands r3, r1
+        cmp  r3, #0
+        beq  notfound_entry
+        b    found_entry
+        .org 0x100
+        bx   lr
+    "#;
+
+    #[test]
+    fn hand_encodings_match_arm_assembler_when_available() {
+        let dir = std::env::temp_dir().join(format!("essiun-bootrom-{}", std::process::id()));
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            panic!("temp dir: {e}");
+        }
+        let src = dir.join("rom.s");
+        let obj = dir.join("rom.o");
+        let bin = dir.join("rom.bin");
+        if let Err(e) = std::fs::write(&src, ASM) {
+            panic!("write asm: {e}");
+        }
+        let run = |program: &str, args: &[&str]| -> Result<bool, std::io::Error> {
+            let status = std::process::Command::new(program).args(args).status()?;
+            Ok(status.success())
+        };
+        let src = src.to_str().unwrap();
+        let obj = obj.to_str().unwrap();
+        let bin = bin.to_str().unwrap();
+        for (program, args) in [
+            ("arm-none-eabi-as", &["-o", obj, src][..]),
+            (
+                "arm-none-eabi-objcopy",
+                &["-O", "binary", "--only-section=.text", obj, bin][..],
+            ),
+        ] {
+            match run(program, args) {
+                Ok(true) => {}
+                Ok(false) => panic!("{program} failed"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(e) => panic!("{program}: {e}"),
+            }
+        }
+        let bytes = std::fs::read(bin).expect("assembled binary");
+        assert_eq!(&ROM_IMAGE[..bytes.len()], &bytes[..]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

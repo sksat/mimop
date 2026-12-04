@@ -14,9 +14,11 @@
     rustdoc::invalid_html_tags,
     rustdoc::private_intra_doc_links
 )]
+pub mod bootrom;
 pub mod cpu;
 pub mod exclusive;
 pub mod hstx;
+pub mod image_def;
 pub mod isa_spec;
 pub mod mpu;
 pub mod multicore;

@@ -1,0 +1,424 @@
+//! RP2350 flash-image metadata (`IMAGE_DEF`) discovery.
+//!
+//! The boot ROM's flash image boot searches the first 4 KiB of XIP for a
+//! closed block loop containing an executable ARM/RP2350 `IMAGE_DEF`, and
+//! takes the initial PC/SP/VTOR from it (datasheet §5.1.12, §5.1.5.2,
+//! §5.9.1–5.9.5). The ELF program headers do not describe boot state:
+//! pico-sdk's `e_entry` deliberately re-enters through the boot ROM vector
+//! table rather than pointing at the application reset handler.
+
+/// Base of the XIP window the boot ROM scans for a block loop.
+pub const XIP_BASE: u32 = 0x1000_0000;
+/// Flash image boot searches the first 4 KiB (datasheet §5.1.5.2).
+pub const SEARCH_WINDOW: usize = 4 * 1024;
+/// `PICOBIN_BLOCK_MARKER_START`.
+pub const BLOCK_MARKER_START: u32 = 0xFFFF_DED3;
+/// `PICOBIN_BLOCK_MARKER_END`.
+pub const BLOCK_MARKER_END: u32 = 0xAB12_3579;
+
+/// Boot state derived from an `IMAGE_DEF` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootTarget {
+    /// Initial PC, Thumb bit cleared (the M33 PC stores instruction addresses).
+    pub pc: u32,
+    /// Initial main stack pointer.
+    pub sp: u32,
+    /// Optional ENTRY_POINT stack limit (`MSPLIM`).
+    pub msplim: Option<u32>,
+    /// Vector table address the boot ROM would write to VTOR.
+    pub vtor: u32,
+}
+
+const ITEM_IMAGE_TYPE: u8 = 0x42;
+const ITEM_VECTOR_TABLE: u8 = 0x03;
+const ITEM_ENTRY_POINT: u8 = 0x44;
+const ITEM_LAST: u8 = 0x7F;
+const TWO_BYTE_SIZE: u8 = 0x80;
+
+const IMAGE_TYPE_EXE: u16 = 1;
+const EXE_CPU_ARM: u16 = 0;
+const EXE_CHIP_RP2350: u16 = 1;
+const IMAGE_TYPE_MASK: u16 = 0x000F;
+const EXE_CPU_MASK: u16 = 0x0700;
+const EXE_CPU_SHIFT: u32 = 8;
+const EXE_CHIP_MASK: u16 = 0x7000;
+const EXE_CHIP_SHIFT: u32 = 12;
+
+// IMAGE_DEF blocks are limited to 384 bytes (datasheet §5.9.1).
+const MAX_BLOCK_WORDS: usize = 384 / 4;
+const MAX_ITEMS: usize = 64;
+
+#[derive(Clone, Copy)]
+struct Item {
+    kind: u8,
+    two_byte_size: bool,
+    start: usize,
+    words: usize,
+}
+
+#[derive(Clone, Copy)]
+struct EntryPoint {
+    pc: u32,
+    sp: u32,
+    msplim: Option<u32>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ImageDefBoot {
+    vector: Option<u32>,
+    entry: Option<EntryPoint>,
+}
+
+fn read_u16(buf: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(buf.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn read_u32(buf: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(buf.get(off..off + 4)?.try_into().ok()?))
+}
+
+// The vector table may sit anywhere in the image; only the first block of
+// the loop is confined to the 4 KiB search window. A table outside XIP
+// (e.g. copied to SRAM by a LOAD_MAP) is not followed: the caller then falls
+// back to the DirectElf rule.
+fn at(addr: u32) -> Option<usize> {
+    let off = addr.checked_sub(XIP_BASE)? as usize;
+    (off & 3 == 0).then_some(off)
+}
+
+/// Parse one block. `items` excludes the LAST item; the returned link is the
+/// signed byte offset to the next block header (datasheet §5.9.1).
+fn parse_block(xip: &[u8], off: usize) -> Option<(Vec<Item>, i32)> {
+    if read_u32(xip, off)? != BLOCK_MARKER_START {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mut pos = off + 4;
+    let mut item_words = 0usize;
+    for _ in 0..MAX_ITEMS {
+        let flags = *xip.get(pos)?;
+        if flags & !TWO_BYTE_SIZE == ITEM_LAST {
+            if flags != ITEM_LAST | TWO_BYTE_SIZE || xip.get(pos + 3) != Some(&0) {
+                return None;
+            }
+            let total = read_u16(xip, pos + 1)? as usize;
+            if total != item_words || total + 4 > MAX_BLOCK_WORDS {
+                return None;
+            }
+            let link = read_u32(xip, pos + 4)? as i32;
+            if read_u32(xip, pos + 8)? != BLOCK_MARKER_END {
+                return None;
+            }
+            return Some((items, link));
+        }
+        let two_byte_size = flags & TWO_BYTE_SIZE != 0;
+        let words = if two_byte_size {
+            read_u16(xip, pos + 1)? as usize
+        } else {
+            usize::from(*xip.get(pos + 1)?)
+        };
+        if words == 0 || item_words.saturating_add(words) > MAX_BLOCK_WORDS {
+            return None;
+        }
+        let end = pos.checked_add(words.checked_mul(4)?)?;
+        if end > xip.len() {
+            return None;
+        }
+        items.push(Item {
+            kind: flags & !TWO_BYTE_SIZE,
+            two_byte_size,
+            start: pos,
+            words,
+        });
+        item_words += words;
+        pos = end;
+    }
+    None
+}
+
+fn item_u16(xip: &[u8], item: Item) -> Option<u16> {
+    let payload = item.start + if item.two_byte_size { 4 } else { 2 };
+    read_u16(xip, payload)
+}
+
+fn item_u32(xip: &[u8], item: Item) -> Option<u32> {
+    // All word-payload items use a 4-byte header, regardless of size_flag.
+    read_u32(xip, item.start + 4)
+}
+
+fn arm_rp2350_exe(xip: &[u8], item: Item) -> bool {
+    let Some(flags) = item_u16(xip, item) else {
+        return false;
+    };
+    flags & IMAGE_TYPE_MASK == IMAGE_TYPE_EXE
+        && (flags & EXE_CPU_MASK) >> EXE_CPU_SHIFT == EXE_CPU_ARM
+        && (flags & EXE_CHIP_MASK) >> EXE_CHIP_SHIFT == EXE_CHIP_RP2350
+}
+
+/// Walk a closed block loop starting at `first`, returning the last
+/// bootable IMAGE_DEF's boot state. A loop that does not return to `first`
+/// is discarded in full (datasheet §5.1.5.2).
+fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
+    let mut cursor = first;
+    let mut seen = Vec::new();
+    let mut image: Option<ImageDefBoot> = None;
+    for _ in 0..MAX_ITEMS {
+        if cursor == first && !seen.is_empty() {
+            break;
+        }
+        if seen.contains(&cursor) || cursor & 3 != 0 || cursor + 12 > xip.len() {
+            return None;
+        }
+        seen.push(cursor);
+        let (items, link) = parse_block(xip, cursor)?;
+        if items
+            .iter()
+            .any(|item| item.kind == ITEM_IMAGE_TYPE && arm_rp2350_exe(xip, *item))
+        {
+            let vector = items
+                .iter()
+                .find(|item| item.kind == ITEM_VECTOR_TABLE && item.words >= 2)
+                .and_then(|item| item_u32(xip, *item));
+            let entry = items
+                .iter()
+                .find(|item| item.kind == ITEM_ENTRY_POINT && item.words >= 3)
+                .and_then(|item| {
+                    Some(EntryPoint {
+                        pc: read_u32(xip, item.start + 4)?,
+                        sp: read_u32(xip, item.start + 8)?,
+                        msplim: (item.words >= 4)
+                            .then(|| read_u32(xip, item.start + 12))
+                            .flatten(),
+                    })
+                });
+            image = Some(ImageDefBoot { vector, entry });
+        }
+        cursor = (cursor as i32).wrapping_add(link) as usize;
+    }
+    let image = image?;
+    let vtor = image.vector.unwrap_or(XIP_BASE);
+    if let Some(entry) = image.entry {
+        return Some(BootTarget {
+            pc: entry.pc & !1,
+            sp: entry.sp,
+            msplim: entry.msplim,
+            vtor,
+        });
+    }
+    let off = at(vtor)?;
+    Some(BootTarget {
+        pc: read_u32(xip, off + 4)? & !1,
+        sp: read_u32(xip, off)?,
+        msplim: None,
+        vtor,
+    })
+}
+
+/// Find a bootable `IMAGE_DEF` in the first 4 KiB of the XIP image.
+///
+/// Only the loop's first block must start inside the window; the loop
+/// itself links on through the whole image (pico-sdk places its end block
+/// after `.text`, well past 4 KiB).
+pub fn boot_target(xip: &[u8]) -> Option<BootTarget> {
+    for off in (0..xip.len().min(SEARCH_WINDOW)).step_by(4) {
+        if read_u32(xip, off) == Some(BLOCK_MARKER_START)
+            && let Some(target) = boot_target_from_loop(xip, off)
+        {
+            return Some(target);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image() -> Vec<u8> {
+        vec![0; SEARCH_WINDOW]
+    }
+
+    fn put32(img: &mut [u8], off: usize, val: u32) {
+        img[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    }
+
+    fn block(img: &mut [u8], off: usize, items: &[&[u8]], link: i32) {
+        put32(img, off, BLOCK_MARKER_START);
+        let mut pos = off + 4;
+        let mut words = 0u16;
+        for item in items {
+            img[pos..pos + item.len()].copy_from_slice(item);
+            pos += item.len();
+            words += (item.len() / 4) as u16;
+        }
+        img[pos] = 0xFF;
+        img[pos + 1..pos + 3].copy_from_slice(&words.to_le_bytes());
+        pos += 4;
+        put32(img, pos, link as u32);
+        pos += 4;
+        put32(img, pos, BLOCK_MARKER_END);
+    }
+
+    fn image_type(flags: u16) -> [u8; 4] {
+        [0x42, 1, flags as u8, (flags >> 8) as u8]
+    }
+
+    const ARM_RP2350_EXE: u16 = 0x1001;
+    const RISCV_RP2350_EXE: u16 = 0x1101;
+    const ARM_RP2040_EXE: u16 = 0x0001;
+
+    fn vector_table(addr: u32) -> [u8; 8] {
+        let mut item = [0, 2, 0, 0, 0, 0, 0, 0];
+        item[0] = 0x03;
+        item[4..].copy_from_slice(&addr.to_le_bytes());
+        item
+    }
+
+    fn entry_point(pc: u32, sp: u32, limit: Option<u32>) -> Vec<u8> {
+        let words = if limit.is_some() { 4 } else { 3 };
+        let mut item = vec![0x44, words, 0, 0];
+        item.extend_from_slice(&pc.to_le_bytes());
+        item.extend_from_slice(&sp.to_le_bytes());
+        if let Some(limit) = limit {
+            item.extend_from_slice(&limit.to_le_bytes());
+        }
+        item
+    }
+
+    fn minimal_vectors(img: &mut [u8], off: usize, sp: u32, reset: u32) {
+        put32(img, off, sp);
+        put32(img, off + 4, reset);
+    }
+
+    #[test]
+    fn minimal_image_def_boots_from_the_image_start() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0);
+        assert_eq!(
+            boot_target(&img),
+            Some(BootTarget {
+                pc: 0x1000_015A,
+                sp: 0x2008_2000,
+                msplim: None,
+                vtor: XIP_BASE,
+            })
+        );
+    }
+
+    #[test]
+    fn vector_table_item_relocates_the_vector_table() {
+        let mut img = image();
+        let vtor = XIP_BASE + 0x800;
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        minimal_vectors(&mut img, 0x800, 0x2008_4000, 0x1000_0911);
+        block(
+            &mut img,
+            0x40,
+            &[&image_type(ARM_RP2350_EXE), &vector_table(vtor)],
+            0,
+        );
+        assert_eq!(
+            boot_target(&img),
+            Some(BootTarget {
+                pc: 0x1000_0910,
+                sp: 0x2008_4000,
+                msplim: None,
+                vtor,
+            })
+        );
+    }
+
+    #[test]
+    fn entry_point_overrides_vectors_but_vtor_still_comes_from_vector_table() {
+        let mut img = image();
+        let vtor = XIP_BASE + 0x800;
+        minimal_vectors(&mut img, 0x800, 0x2008_4000, 0x1000_0911);
+        let entry = entry_point(0x1000_0A01, 0x2008_3000, Some(0x2008_1000));
+        block(
+            &mut img,
+            0x40,
+            &[&image_type(ARM_RP2350_EXE), &vector_table(vtor), &entry],
+            0,
+        );
+        assert_eq!(
+            boot_target(&img),
+            Some(BootTarget {
+                pc: 0x1000_0A00,
+                sp: 0x2008_3000,
+                msplim: Some(0x2008_1000),
+                vtor,
+            })
+        );
+    }
+
+    #[test]
+    fn entry_point_without_sp_limit_has_no_msplim() {
+        let mut img = image();
+        let entry = entry_point(0x1000_0A01, 0x2008_3000, None);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE), &entry], 0);
+        let target = boot_target(&img).expect("boot target");
+        assert_eq!(target.msplim, None);
+        assert_eq!(target.pc, 0x1000_0A00);
+        assert_eq!(target.vtor, XIP_BASE);
+    }
+
+    #[test]
+    fn closed_multi_block_loop_is_followed() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        // The first block is not an image definition; the linked one is.
+        block(&mut img, 0x40, &[&[0xFE, 1, 0, 0]], 0x100);
+        block(&mut img, 0x140, &[&image_type(ARM_RP2350_EXE)], -(0x100));
+        assert_eq!(boot_target(&img).map(|t| t.pc), Some(0x1000_015A));
+    }
+
+    #[test]
+    fn loop_may_link_past_the_search_window() {
+        // pico-sdk's end block follows `.text`, beyond the first 4 KiB.
+        let mut img = vec![0; 2 * SEARCH_WINDOW];
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        let end = 0x16F0;
+        block(&mut img, 0x138, &[&image_type(ARM_RP2350_EXE)], end - 0x138);
+        block(&mut img, end as usize, &[&[0xFE, 1, 0, 0]], 0x138 - end);
+        assert_eq!(boot_target(&img).map(|t| t.pc), Some(0x1000_015A));
+    }
+
+    #[test]
+    fn broken_loop_is_rejected() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        // The IMAGE_DEF links to a self-contained block loop that does not
+        // return to it, so the whole chain must be ignored.
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0x100);
+        block(&mut img, 0x140, &[&[0xFE, 1, 0, 0]], 0);
+        assert_eq!(boot_target(&img), None);
+    }
+
+    #[test]
+    fn bad_end_marker_is_rejected() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0);
+        put32(&mut img, 0x40 + 16, 0xDEAD_BEEF);
+        assert_eq!(boot_target(&img), None);
+    }
+
+    #[test]
+    fn non_arm_or_non_rp2350_image_type_is_rejected() {
+        for flags in [RISCV_RP2350_EXE, ARM_RP2040_EXE, 0x0] {
+            let mut img = image();
+            minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+            block(&mut img, 0x40, &[&image_type(flags)], 0);
+            assert_eq!(boot_target(&img), None, "flags {flags:#06x}");
+        }
+    }
+
+    #[test]
+    fn unaligned_marker_is_not_a_block() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        img[0x45..0x49].copy_from_slice(&BLOCK_MARKER_START.to_le_bytes());
+        assert_eq!(boot_target(&img), None);
+    }
+}

@@ -24,6 +24,7 @@ use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
+use crate::bootrom;
 use crate::cpu::CpuState;
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::decode_cache::{DecodeCache, InsnFlags};
@@ -36,6 +37,7 @@ use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
     DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
 };
+use crate::image_def;
 use crate::mpu::{Mpu, MpuCheckedBus};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
@@ -1258,10 +1260,12 @@ impl Rp2350System {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => CpuCore::RiscV,
         };
+        let mut bus = SimpleBus::with_map(&RP2350_MEMORY_MAP);
+        bootrom::install(&mut bus);
         Self {
             core0,
             core1,
-            bus: SimpleBus::with_map(&RP2350_MEMORY_MAP),
+            bus,
             periph: Peripherals {
                 sio: Sio::new(),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
@@ -1407,13 +1411,30 @@ impl Rp2350System {
     }
 
     /// Load an ELF and perform the Cortex-M reset sequence on core0.
+    ///
+    /// Bare-metal ELFs keep the rp-common DirectElf rule (vector table at
+    /// the lowest loaded PT_LOAD address). A RP2350 flash image with a
+    /// bootable `IMAGE_DEF` instead takes the boot ROM's PC/SP/VTOR from
+    /// its metadata — notably not from ELF `e_entry`, which pico-sdk uses
+    /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-        let result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        let image_target = image_def::boot_target(self.bus.xip().as_slice());
+        let mut msplim = None;
+        if let Some(target) = image_target {
+            result.entry_point = target.pc;
+            result.initial_sp = target.sp;
+            result.vtor = target.vtor;
+            msplim = target.msplim;
+        }
         self.scs0.write(0xD08, result.vtor);
         match &mut self.core0 {
             CpuCore::Arm(state) => {
                 state.reg.pc = result.entry_point;
                 state.reg.sp_main = result.initial_sp;
+                if let Some(limit) = msplim {
+                    state.reg.msplim = limit;
+                }
             }
             CpuCore::RiscV => {}
         }
