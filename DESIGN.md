@@ -898,7 +898,7 @@ phase 1 は常に single-step であり、quiet な境界では event 処理を�
 
 **web での実行。** Web UI は CLI と同じ `essiun-scenario`（oxc と rquickjs 経由の QuickJS-ng）を `wasm32-unknown-unknown` にビルドし、別 package として必要時だけ読み込む。browser の JavaScript engine に置き換えると job scheduling、`Error.stack`、削除した intrinsic、runaway guard の挙動が CLI と異なるためである。rquickjs-sys の wasm shim が `env` から import する時計は module 内で定数 0 を返す関数として解決し、package に追加の host import はない。WASM は既定 package が 1,976,764 B (gzip 552 kB) で変わらず、scenario package が 6,409,320 B (gzip 2.17 MB) である。初期 JS は 377.06 kB → 390.16 kB (gzip 104.09 → 107.77 kB) で、Monaco は初めて panel を開いたときに読む別 chunk (2.83 MB、gzip 728 kB) と TypeScript worker (6.96 MB) である。Monaco の型診断は編集の補助であり、実行時は CLI と同じく型を除去するだけで型検査はしない。
 
-web の runner は `resume` で再開し、budget は完結した境界の間だけで判定する。開始時は board を reset して firmware を再読込する。実行中は Stop だけを許し、終了時は最終 tick で paused にする。Stop は scenario の outcome を作らない。強制停止が必要な場合は worker を作り直す。UART 出力は session から読み、scenario の観測 cursor を消費せずに画面へ流す。
+web の runner は `resume` で再開し、budget は完結した境界の間だけで判定する。開始時は board を reset して firmware を再読込する。実行中は Stop だけを許し、終了時は最終 tick で paused にする。Stop は scenario の outcome を作らない。強制停止が必要な場合は worker を作り直す。UART 出力は session から読み、scenario の観測 cursor を消費せずに画面へ流す。RTT は scenario の実行中には poll しない。poll は target RAM の read offset を書き換えるため、CLI が `--rtt` と `--scenario` の併用を拒むのと同じ理由である。そのため実行中の RTT・defmt 出力は表示されず、ring buffer が溢れた分は失われる。終了後の Run では通常どおり poll する。
 
 `pnpm test:scenario-equivalence` は CLI と WASM の outcome JSON と compile diagnostics を比較し、複数の slice budget で同じ結果を確認する。share link v1 の任意 `scn` は TypeScript source を UTF-8・raw deflate・base64url で保持する。source は 64 KiB、encoded text は 16 KiB、fragment 全体は 48 KiB までとする。リンクを開くと editor を表示するが、firmware も scenario も自動実行しない。
 

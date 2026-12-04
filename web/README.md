@@ -151,7 +151,10 @@ paired ELF. A run starts from reset; when it finishes or is stopped, the board
 remains paused at its final tick, so Run, Step, and Reset work normally. The
 result shows the CLI report, logs, warnings, and failure details. Click a
 `scenario.ts:line:column` site to jump to its source in the editor; Monaco's
-usual keyboard shortcuts also work.
+usual keyboard shortcuts also work. RTT is not polled while a scenario runs
+(polling writes the target's read offset, and the CLI likewise rejects `--rtt`
+with `--scenario`), so RTT/defmt output appears only after the run, when Run
+resumes polling; data that overflowed the ring buffer meanwhile is lost.
 
 Monaco and the scenario WASM package load only when needed. Monaco's TypeScript
 diagnostics guide editing; the shared CLI/browser executor strips types at run
