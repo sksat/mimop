@@ -250,6 +250,7 @@ mod uart_tests {
     // Flag register bits
     const FR_TXFE: u32 = 1 << 7;
     const FR_RXFE: u32 = 1 << 4;
+    const FR_BUSY: u32 = 1;
 
     // Interrupt bits
     const INT_TX: u32 = 1 << 5;
@@ -287,6 +288,10 @@ mod uart_tests {
                 }
                 _ => false,
             }
+        }
+
+        fn tick(&mut self, tick: Tick) {
+            self.uart.commit_due_tx(tick.0);
         }
     }
 
@@ -330,7 +335,7 @@ mod uart_tests {
         let tc = PeripheralTestCaseBuilder::new("uart_write_dr_clears_txfe")
             .write32(UARTCR, 0x301)
             .write32(UARTDR, 0x41) // write 'A'
-            .read32(UARTFR, FR_RXFE) // TXFE cleared, RXFE still set
+            .read32(UARTFR, FR_RXFE | FR_BUSY) // TXFE cleared; transmitter busy
             .build();
         run_uart_test(&tc);
     }
@@ -374,7 +379,10 @@ mod uart_tests {
         let tc = PeripheralTestCaseBuilder::new("uart_tx_interrupt")
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
-            .write32(UARTDR, 0x41) // write triggers TX interrupt
+            .write32(UARTIBRD, 1)
+            .write32(UARTDR, 0x41)
+            .read32(UARTRIS, 0) // no interrupt merely from writing
+            .advance(1) // holding register empties into the shift register
             .read32(UARTRIS, INT_TX) // RIS has TX bit
             .read32(UARTMIS, INT_TX) // MIS = RIS & IMSC
             .build();
@@ -386,7 +394,9 @@ mod uart_tests {
         let tc = PeripheralTestCaseBuilder::new("uart_interrupt_clear")
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
-            .write32(UARTDR, 0x41) // triggers TX interrupt
+            .write32(UARTIBRD, 1)
+            .write32(UARTDR, 0x41)
+            .advance(1)
             .read32(UARTRIS, INT_TX)
             .write32(UARTICR, INT_TX) // W1C clear
             .read32(UARTRIS, 0) // cleared

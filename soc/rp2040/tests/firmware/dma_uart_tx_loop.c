@@ -9,6 +9,7 @@
 #define UART0_FBRD (*(volatile uint32_t *)(UART0_BASE + 0x28))
 #define UART0_LCR_H (*(volatile uint32_t *)(UART0_BASE + 0x2c))
 #define UART0_CR (*(volatile uint32_t *)(UART0_BASE + 0x30))
+#define UART0_DMACR (*(volatile uint32_t *)(UART0_BASE + 0x48))
 
 #define DMA_BASE 0x50000000
 #define DMA_CH0_READ_ADDR (*(volatile uint32_t *)(DMA_BASE + 0x00))
@@ -40,6 +41,7 @@ void reset_handler(void) {
     UART0_FBRD = 3;
     UART0_LCR_H = 3u << 5;
     UART0_CR = 1u | (1u << 8);
+    UART0_DMACR = 1u << 1;
     uint32_t s = 1;
     for (;;) {
         DMA_CH0_READ_ADDR = (uint32_t)message;

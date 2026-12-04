@@ -1,5 +1,6 @@
 @ UART0 paced RX fixture. The main loop touches only registers and SRAM.
-@ Log: 0x20000100 = count; 0x20000104 = (byte, TIMER_TIMELR) pairs.
+@ Log: 0x20001000 = count; 0x20001004 = (byte, TIMER_TIMELR) pairs.
+@ Kept clear of the image: 0x20000100 lies inside this file's literal pool.
 .syntax unified
 .cpu cortex-m0plus
 .thumb
@@ -22,7 +23,7 @@ reset_handler:
     ldr  r1, =0xe000ed08       @ VTOR
     str  r0, [r1]
 
-    ldr  r1, =0x20000100
+    ldr  r1, =0x20001000
     movs r0, #0
     str  r0, [r1]             @ Empty ISR log
 
@@ -46,7 +47,7 @@ reset_handler:
     ldr  r0, =0x00100000
     str  r0, [r1]
 
-    ldr  r2, =0x20000140      @ SRAM main-loop counter
+    ldr  r2, =0x20001040      @ SRAM main-loop counter
     movs r3, #0
 main_loop:
     adds r3, #1
@@ -62,7 +63,7 @@ uart0_irq_handler:
     ands r1, r2
     ldr  r2, =0x4005400c      @ TIMER TIMELR
     ldr  r2, [r2]
-    ldr  r3, =0x20000100
+    ldr  r3, =0x20001000
     ldr  r4, [r3]             @ Count; cap log at four entries
     cmp  r4, #4
     bhs  echo

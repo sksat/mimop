@@ -460,6 +460,8 @@ fn dma_uart_escape_short_batch_backoff() {
     let make = || {
         let mut sys = settled(parked_loop());
         sys.periph.uart0.write(0x030, 1 | (1 << 8));
+        sys.periph.uart0.write(0x02c, 1 << 4);
+        sys.periph.uart0.write(0x048, 1 << 1);
         for i in 0..32 {
             sys.bus.sram_mut().write8(0x2001_0000 + i, i as u8);
         }
@@ -1272,6 +1274,59 @@ fn paced_uart_arrival() {
         sys
     };
     check(make, 3000);
+}
+
+#[test]
+fn uart_tx_burst_irq_matches_single_step() {
+    for index in 0..2u32 {
+        let make = || {
+            let mut sys = parked_loop();
+            // Poll TXFF, write forty bytes, then park. The IRQ clears TXIC.
+            load(
+                &[
+                    0x69A0, 0x4228, 0xD1FC, 0x7022, 0x3201, 0x2A28, 0xD1F8, 0xE7FE,
+                ],
+                0x2000_0000,
+                &mut sys,
+            );
+            load(
+                &[0x2020, 0x6470, 0x6838, 0x3001, 0x6038, 0x4770],
+                0x2000_0200,
+                &mut sys,
+            );
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1090 + index * 4, &0x2000_0201u32.to_le_bytes());
+            let base = 0x4003_4000 + index * 0x4000;
+            sys.core0.cpu.r[4] = base;
+            sys.core0.cpu.r[5] = 1 << 5;
+            sys.core0.cpu.r[6] = base;
+            sys.core0.cpu.r[7] = 0x2001_0000;
+            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.nvic.write_reg(0xE000_E100, 1 << (20 + index));
+            let uart = if index == 0 {
+                &mut sys.periph.uart0
+            } else {
+                &mut sys.periph.uart1
+            };
+            uart.write(0x024, 1);
+            uart.write(0x02c, (3 << 5) | (1 << 4));
+            uart.write(0x030, 0x101);
+            uart.write(0x038, 1 << 5);
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(20_000));
+        assert_eq!(probe.core0.cpu.r[2], 40);
+        assert!(probe.bus.sram().read32(0x2001_0000).unwrap_or(0) > 0);
+        let uart = if index == 0 {
+            &mut probe.periph.uart0
+        } else {
+            &mut probe.periph.uart1
+        };
+        assert_eq!(uart.drain_tx(), (0..40).collect::<Vec<_>>());
+    }
 }
 
 #[test]

@@ -379,12 +379,24 @@ fn paced_rx_due_echo() {
             ],
         );
         assert!(r.fast.soc().batched_ticks() > 0);
-        for board in [&r.fast, &r.reference] {
-            let fr = board.read_memory(0x4003_4018, MemWidth::U32).unwrap();
-            assert_eq!(fr & (1 << 4), 0, "RX byte absent at due + {offset}");
-            assert_eq!(
+        // UART0_IRQ is routed, so the fixture's ISR pops each byte and logs
+        // it at 0x20001004. Shortly after the due tick the byte may still be
+        // in the FIFO or already popped but not yet logged; both paths must
+        // agree exactly, and the ISR must have logged it a few dozen ticks on.
+        let observe = |board: &PicoSystem| {
+            (
+                board.read_memory(0x4003_4018, MemWidth::U32),
                 board.read_memory(0x4003_4000, MemWidth::U32),
-                Some(u64::from(b'Z'))
+                board.read_memory(0x2000_1000, MemWidth::U32),
+                board.read_memory(0x2000_1004, MemWidth::U32),
+            )
+        };
+        assert_eq!(observe(&r.fast), observe(&r.reference), "due + {offset}");
+        let (_, _, count, logged) = observe(&r.reference);
+        if offset >= 32 {
+            assert!(
+                count.unwrap() >= 1 && logged == Some(u64::from(b'Z')),
+                "UART0_IRQ did not log the byte by due + {offset}"
             );
         }
     }

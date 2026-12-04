@@ -337,20 +337,21 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     if periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available() {
         dreq |= 1 << 35;
     }
-    // UART0 TX (bit 20) — ready when FIFO has space
-    if periph.uart0.tx_space_available() {
+    // UART DREQs require UARTDMACR's direction enable as well as FIFO state.
+    // UART0 TX (bit 20)
+    if periph.uart0.tx_dma_enabled() && periph.uart0.tx_space_available() {
         dreq |= 1 << 20;
     }
-    // UART0 RX (bit 21) — has data if rx buffer not empty
-    if periph.uart0.rx_available() {
+    // UART0 RX (bit 21)
+    if periph.uart0.rx_dma_enabled() && periph.uart0.rx_available() {
         dreq |= 1 << 21;
     }
     // UART1 TX (bit 22) — ready when FIFO has space
-    if periph.uart1.tx_space_available() {
+    if periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available() {
         dreq |= 1 << 22;
     }
     // UART1 RX (bit 23)
-    if periph.uart1.rx_available() {
+    if periph.uart1.rx_dma_enabled() && periph.uart1.rx_available() {
         dreq |= 1 << 23;
     }
     // ADC (bit 36) — FCS.DREQ_EN set and the FIFO has samples to drain.
@@ -373,10 +374,10 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         17 => periph.spi0.rx_dma_enabled() && periph.spi0.rx_available(),
         18 => periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available(),
         19 => periph.spi1.rx_dma_enabled() && periph.spi1.rx_available(),
-        20 => periph.uart0.tx_space_available(),
-        21 => periph.uart0.rx_available(),
-        22 => periph.uart1.tx_space_available(),
-        23 => periph.uart1.rx_available(),
+        20 => periph.uart0.tx_dma_enabled() && periph.uart0.tx_space_available(),
+        21 => periph.uart0.rx_dma_enabled() && periph.uart0.rx_available(),
+        22 => periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available(),
+        23 => periph.uart1.rx_dma_enabled() && periph.uart1.rx_available(),
         32 => {
             periph.i2c0.is_enabled()
                 && periph.i2c0.tx_dma_enabled()
@@ -1976,8 +1977,8 @@ impl Rp2040System {
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),
-                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
-                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
@@ -2155,18 +2156,10 @@ impl Rp2040System {
             self.periph.timer.step(current_tick);
         }
 
-        // UART RX wire (WF-E): deliver host-injected bytes that have
-        // finished clocking in at the firmware-programmed baud rate. The
-        // `has_pending_rx` guard is a single emptiness check, so an idle
-        // UART costs nothing on the hot path. UART IRQ lines are not routed
-        // to the NVIC on RP2040 yet, so there is no settle step to pair
-        // with this — `commit_due_rx` only raises UARTRIS.
-        if self.periph.uart0.has_pending_rx() {
-            self.periph.uart0.commit_due_rx(current_tick.0);
-        }
-        if self.periph.uart1.has_pending_rx() {
-            self.periph.uart1.commit_due_rx(current_tick.0);
-        }
+        // Wire transitions precede IRQ settle, so RX, TX, and RT changes
+        // become visible to the NVIC on the same virtual tick.
+        crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
+        crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
 
         // ADC: due when a conversion completes at or before current_tick.
         if let Some(due) = self.periph.adc.next_due()
@@ -2228,6 +2221,7 @@ impl Rp2040System {
         self.settle_dma_irqs();
         self.settle_pio_irqs();
         self.settle_spi_irqs();
+        self.settle_uart_irqs();
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
@@ -3137,6 +3131,10 @@ impl Rp2040System {
         for due in [
             self.periph.uart0.next_rx_due(now),
             self.periph.uart1.next_rx_due(now),
+            self.periph.uart0.next_tx_due(now),
+            self.periph.uart1.next_tx_due(now),
+            self.periph.uart0.next_rt_due(now),
+            self.periph.uart1.next_rt_due(now),
             self.periph.adc.next_due().map(|t| t.0),
             self.periph.rtc.next_due().map(|t| t.0),
         ]
@@ -3175,6 +3173,8 @@ impl Rp2040System {
             || (p.pio1.has_irq_enabled() && (p.pio1.read_reg(0x134) | p.pio1.read_reg(0x140)) != 0)
             || p.spi0.has_pending_interrupt()
             || p.spi1.has_pending_interrupt()
+            || p.uart0.has_pending_interrupt()
+            || p.uart1.has_pending_interrupt()
             || p.i2c0.has_pending_interrupt()
             || p.i2c1.has_pending_interrupt()
             || (p.adc.has_irq_enabled() && p.adc.debug_read(0x20) != 0)
@@ -3845,6 +3845,16 @@ impl Rp2040System {
         }
         if self.periph.spi1.has_pending_interrupt() {
             self.set_irq_pending_both(19);
+        }
+    }
+
+    /// PL011 MIS drives level IRQ 20/21 on both RP2040 cores.
+    fn settle_uart_irqs(&mut self) {
+        if self.periph.uart0.has_pending_interrupt() {
+            self.set_irq_pending_both(20);
+        }
+        if self.periph.uart1.has_pending_interrupt() {
+            self.set_irq_pending_both(21);
         }
     }
 
@@ -5711,6 +5721,52 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uart_irq_and_dreq_wiring() {
+        let mut sys = Rp2040System::new();
+        for (index, irq) in [(0, 20), (1, 21)] {
+            let uart = if index == 0 {
+                &mut sys.periph.uart0
+            } else {
+                &mut sys.periph.uart1
+            };
+            uart.write(0x038, 1 << 4);
+            uart.inject_rx(0x55);
+            assert!(!dreq_asserted(
+                &sys.periph,
+                if index == 0 { 21 } else { 23 }
+            ));
+            sys.step_one();
+            assert_ne!(sys.core0.nvic.pending() & (1 << irq), 0);
+            let uart = if index == 0 {
+                &mut sys.periph.uart0
+            } else {
+                &mut sys.periph.uart1
+            };
+            uart.write(0x048, 3);
+            assert!(dreq_asserted(&sys.periph, if index == 0 { 21 } else { 23 }));
+            assert!(dreq_asserted(&sys.periph, if index == 0 { 20 } else { 22 }));
+        }
+    }
+
+    #[test]
+    fn uart_tx_fifo_progresses_without_host_drain() {
+        let mut sys = Rp2040System::new();
+        let uart = &mut sys.periph.uart0;
+        uart.write(0x024, 1);
+        uart.write(0x02c, (3 << 5) | (1 << 4));
+        uart.write(0x030, 0x101);
+        let mut sent = 0u8;
+        while sent < 40 {
+            if sys.periph.uart0.read(0x018) & (1 << 5) == 0 {
+                sys.periph.uart0.write(0, sent.into());
+                sent += 1;
+            }
+            sys.step_one();
+            assert!(sys.current_tick.0 < 100_000);
+        }
+        assert_eq!(sys.periph.uart0.drain_tx(), (0..40).collect::<Vec<_>>());
+    }
     #[test]
     fn dma_classifier_matches_bus_escape() {
         for (read, write, size) in [

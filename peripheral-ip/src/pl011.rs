@@ -15,10 +15,12 @@
 //! - UARTFBRD (0x028): Fractional baud rate divisor
 //! - UARTLCR_H (0x02C): Line control (word length, FIFO enable, etc.)
 //! - UARTCR (0x030): Control register (UARTEN, TXE, RXE)
+//! - UARTIFLS (0x034): FIFO interrupt thresholds
 //! - UARTIMSC (0x038): Interrupt mask
 //! - UARTRIS (0x03C): Raw interrupt status
 //! - UARTMIS (0x040): Masked interrupt status
 //! - UARTICR (0x044): Interrupt clear
+//! - UARTDMACR (0x048): DMA control
 //!
 //! # Baud-rate paced receive
 //!
@@ -59,6 +61,13 @@ pub const RX_PENDING_CAP: usize = 512;
 #[derive(Debug, Clone)]
 pub struct Uart {
     tx_fifo: VecDeque<u8>,
+    tx_shift: Option<(u8, u64)>,
+    tx_output: Vec<u8>,
+    tx_frame_phase_acc: u64,
+    tx_wire_enabled: bool,
+    rt_due: Option<u64>,
+    ifls: u32,
+    dmacr: u32,
     rx_fifo: VecDeque<u8>,
     cr: u32,
     lcr_h: u32,
@@ -116,6 +125,13 @@ impl Default for Uart {
     fn default() -> Self {
         Self {
             tx_fifo: VecDeque::new(),
+            tx_shift: None,
+            tx_output: Vec::new(),
+            tx_frame_phase_acc: 0,
+            tx_wire_enabled: true,
+            rt_due: None,
+            ifls: 0x12,
+            dmacr: 0,
             rx_fifo: VecDeque::new(),
             cr: 0,
             lcr_h: 0,
@@ -135,6 +151,7 @@ impl Default for Uart {
 
 // Flag register bits
 const FR_TXFE: u32 = 1 << 7; // TX FIFO empty
+const FR_BUSY: u32 = 1;
 const FR_RXFF: u32 = 1 << 6; // RX FIFO full
 const FR_TXFF: u32 = 1 << 5; // TX FIFO full
 const FR_RXFE: u32 = 1 << 4; // RX FIFO empty
@@ -142,6 +159,7 @@ const FR_RXFE: u32 = 1 << 4; // RX FIFO empty
 // Interrupt bits
 const INT_TX: u32 = 1 << 5; // TX interrupt
 const INT_RX: u32 = 1 << 4; // RX interrupt
+const INT_RT: u32 = 1 << 6;
 const INT_OE: u32 = 1 << 10; // Overrun error interrupt (OEIS/OEIM/OEIC)
 
 // UARTRSR bits (also mirrored into UARTDR[11:8] on read)
@@ -150,6 +168,7 @@ const DR_OE: u32 = 1 << 11; // Overrun error, as reported in UARTDR
 
 // UARTLCR_H bits
 const LCR_H_PEN: u32 = 1 << 1; // Parity enable
+const LCR_H_FEN: u32 = 1 << 4;
 const LCR_H_STP2: u32 = 1 << 3; // Two stop bits
 const LCR_H_WLEN_SHIFT: u32 = 5; // Word length: 5 + WLEN data bits
 
@@ -166,8 +185,16 @@ impl Uart {
     pub fn with_sys_clk_hz(sys_clk_hz: u64) -> Self {
         Self {
             sys_clk_hz,
+            // SoCs using the clock-specific constructor opt in when their
+            // tick loop services the transmitter's due events.
+            tx_wire_enabled: false,
             ..Self::default()
         }
+    }
+
+    pub fn with_tx_wire_enabled(mut self) -> Self {
+        self.tx_wire_enabled = true;
+        self
     }
 
     /// System clock in Hz assumed by the paced RX path.
@@ -197,7 +224,57 @@ impl Uart {
 
     /// Check if TX FIFO has space available (for DMA DREQ).
     pub fn tx_space_available(&self) -> bool {
-        self.tx_fifo.len() < TX_FIFO_SIZE
+        self.tx_fifo.len() < self.tx_capacity()
+    }
+
+    pub fn tx_dma_enabled(&self) -> bool {
+        self.dmacr & 2 != 0
+    }
+    pub fn rx_dma_enabled(&self) -> bool {
+        self.dmacr & 1 != 0
+    }
+
+    fn tx_capacity(&self) -> usize {
+        // Pre-init host drains preserve bytes written before firmware starts
+        // the one-deep transmitter.
+        if !self.tx_wire_enabled
+            || !self.is_enabled()
+            || !self.is_tx_enabled()
+            || (self.ibrd == 0 && self.fbrd == 0)
+            || self.lcr_h & LCR_H_FEN != 0
+        {
+            TX_FIFO_SIZE
+        } else {
+            1
+        }
+    }
+
+    fn threshold(&self, select: u32) -> usize {
+        if self.lcr_h & LCR_H_FEN == 0 {
+            return 1;
+        }
+        match select & 7 {
+            0 => 4,
+            1 => 8,
+            2 => 16,
+            3 => 24,
+            _ => 28,
+        }
+    }
+
+    fn rx_threshold(&self) -> usize {
+        self.threshold((self.ifls >> 3) & 7)
+    }
+    fn tx_threshold(&self) -> usize {
+        self.threshold(self.ifls & 7)
+    }
+
+    fn update_rx_irq(&mut self) {
+        if self.rx_fifo.len() < self.rx_threshold() || self.rx_fifo.is_empty() {
+            self.ris &= !INT_RX;
+        } else {
+            self.ris |= INT_RX;
+        }
     }
 
     /// Read a UART register. `offset` is relative to UART base.
@@ -213,10 +290,13 @@ impl Uart {
             0x018 => {
                 // UARTFR
                 let mut flags = 0u32;
+                if self.tx_shift.is_some() || !self.tx_fifo.is_empty() {
+                    flags |= FR_BUSY;
+                }
                 if self.tx_fifo.is_empty() {
                     flags |= FR_TXFE;
                 }
-                if self.tx_fifo.len() >= TX_FIFO_SIZE {
+                if self.tx_fifo.len() >= self.tx_capacity() {
                     flags |= FR_TXFF;
                 }
                 if self.rx_fifo.is_empty() {
@@ -231,9 +311,11 @@ impl Uart {
             0x028 => self.fbrd,
             0x02C => self.lcr_h,
             0x030 => self.cr,
+            0x034 => self.ifls,
             0x038 => self.imsc,
             0x03C => self.ris,
             0x040 => self.ris & self.imsc, // MIS = RIS & IMSC
+            0x048 => self.dmacr,
             _ => 0,
         }
     }
@@ -253,6 +335,11 @@ impl Uart {
         let byte = self.rx_fifo.pop_front().unwrap_or(0) as u32;
         if self.rx_fifo.len() < RX_FIFO_SIZE {
             self.dr_oe = false;
+        }
+        self.update_rx_irq();
+        if self.rx_fifo.is_empty() {
+            self.rt_due = None;
+            self.ris &= !INT_RT;
         }
         byte | errors
     }
@@ -290,10 +377,14 @@ impl Uart {
         match offset {
             0x000 => {
                 let byte = value as u8;
-                if self.tx_fifo.len() < TX_FIFO_SIZE {
+                if self.tx_fifo.len() < self.tx_capacity() {
                     self.tx_fifo.push_back(byte);
                 }
-                self.ris |= INT_TX;
+                if !self.tx_wire_enabled {
+                    self.ris |= INT_TX;
+                } else if self.tx_fifo.len() > self.tx_threshold() {
+                    self.ris &= !INT_TX;
+                }
                 Some(byte)
             }
             0x004 => {
@@ -311,6 +402,7 @@ impl Uart {
             }
             0x02C => {
                 self.lcr_h = value & 0xFF;
+                self.update_rx_irq();
                 // TODO(pl011 fidelity): the real part flushes both FIFOs on a
                 // UARTLCR_H write, and with LCR_H.FEN clear the RX path is a
                 // 1-deep holding register rather than the 32-entry FIFO this
@@ -338,6 +430,11 @@ impl Uart {
                 }
                 None
             }
+            0x034 => {
+                self.ifls = value & 0x3f;
+                self.update_rx_irq();
+                None
+            }
             0x038 => {
                 self.imsc = value;
                 None
@@ -347,13 +444,23 @@ impl Uart {
                 self.ris &= !value;
                 None
             }
+            0x048 => {
+                self.dmacr = value & 7;
+                None
+            }
             _ => None,
         }
     }
 
-    /// Drain the TX FIFO, returning all pending bytes.
+    /// Consume completed output, then the in-flight byte, then queued bytes.
+    /// This preserves legacy host drains before the UART is configured.
     pub fn drain_tx(&mut self) -> Vec<u8> {
-        self.tx_fifo.drain(..).collect()
+        let mut bytes = std::mem::take(&mut self.tx_output);
+        if let Some((byte, _)) = self.tx_shift.take() {
+            bytes.push(byte);
+        }
+        bytes.extend(self.tx_fifo.drain(..));
+        bytes
     }
 
     /// Inject a byte into the RX FIFO immediately (test/replay path).
@@ -365,6 +472,9 @@ impl Uart {
     /// If the RX FIFO is full the byte is lost and the overrun condition
     /// (UARTRSR.OE + UARTRIS.OEIS) is raised, as on real hardware.
     pub fn inject_rx(&mut self, byte: u8) {
+        // Immediate injections have no virtual arrival tick, so RT stays unarmed.
+        self.rt_due = None;
+        self.ris &= !INT_RT;
         self.commit_rx_byte(byte);
     }
 
@@ -373,7 +483,7 @@ impl Uart {
     fn commit_rx_byte(&mut self, byte: u8) -> bool {
         if self.rx_fifo.len() < RX_FIFO_SIZE {
             self.rx_fifo.push_back(byte);
-            self.ris |= INT_RX;
+            self.update_rx_irq();
             true
         } else {
             self.rsr |= RSR_OE;
@@ -419,12 +529,19 @@ impl Uart {
     /// Q6 fractional divisor exact. Returns `None` when the baud generator
     /// has not been programmed.
     fn rx_frame_ticks_ratio(&self) -> Option<(u64, u64)> {
-        let frame_bits = self.rx_frame_bits();
+        self.rx_bits_ticks_ratio(self.rx_frame_bits())
+    }
+
+    fn rx_bits_ticks_ratio(&self, bits: u64) -> Option<(u64, u64)> {
         if let Some(baud) = self.rx_baud_override {
-            return Some((frame_bits * self.sys_clk_hz, u64::from(baud)));
+            return Some((bits * self.sys_clk_hz, u64::from(baud)));
         }
+        self.wire_ticks_ratio(bits)
+    }
+
+    fn wire_ticks_ratio(&self, bits: u64) -> Option<(u64, u64)> {
         let (bit_num, bit_den) = self.programmed_bit_ticks()?;
-        Some((frame_bits * bit_num, bit_den))
+        Some((bits * bit_num, bit_den))
     }
 
     /// Programmed TX bit time and framing in system ticks.
@@ -471,6 +588,68 @@ impl Uart {
             (64 * u64::from(self.ibrd) + u64::from(self.fbrd)) * self.sys_clk_hz,
             4 * UART_REF_CLK_HZ,
         ))
+    }
+
+    /// Earliest TX transition; an idle transmitter with queued data starts at `now`.
+    pub fn next_tx_due(&self, now: u64) -> Option<u64> {
+        if !self.tx_wire_enabled {
+            return None;
+        }
+        if let Some((_, due)) = self.tx_shift {
+            return Some(due.max(now));
+        }
+        if self.is_enabled()
+            && self.is_tx_enabled()
+            && !self.tx_fifo.is_empty()
+            && self.wire_ticks_ratio(self.rx_frame_bits()).is_some()
+        {
+            Some(now)
+        } else {
+            None
+        }
+    }
+
+    /// Complete frames and load the shift register at their virtual ticks.
+    pub fn commit_due_tx(&mut self, now: u64) {
+        if !self.tx_wire_enabled {
+            return;
+        }
+        if let Some((byte, due)) = self.tx_shift {
+            if due > now {
+                return;
+            }
+            self.tx_output.push(byte);
+            self.tx_shift = None;
+        }
+        if self.tx_shift.is_none()
+            && self.is_enabled()
+            && self.is_tx_enabled()
+            && let Some((numer, denom)) = self.wire_ticks_ratio(self.rx_frame_bits())
+            && let Some(byte) = self.tx_fifo.pop_front()
+        {
+            let old_level = self.tx_fifo.len() + 1;
+            if (self.lcr_h & LCR_H_FEN == 0 || old_level > self.tx_threshold())
+                && self.tx_fifo.len() <= self.tx_threshold()
+            {
+                self.ris |= INT_TX;
+            }
+            let scaled = numer + self.tx_frame_phase_acc;
+            self.tx_frame_phase_acc = scaled % denom;
+            self.tx_shift = Some((byte, now.saturating_add((scaled / denom).max(1))));
+        }
+    }
+
+    pub fn next_rt_due(&self, now: u64) -> Option<u64> {
+        self.rt_due.map(|due| due.max(now))
+    }
+
+    pub fn commit_due_rt(&mut self, now: u64) {
+        if self.rt_due.is_some_and(|due| due <= now) {
+            self.rt_due = None;
+            if !self.rx_fifo.is_empty() {
+                self.ris |= INT_RT;
+            }
+        }
     }
 
     /// One RX frame's wire time in system ticks, rounded down, ignoring the
@@ -565,6 +744,10 @@ impl Uart {
                 .expect("front() just matched")
                 .byte;
             if self.commit_rx_byte(byte) {
+                if let Some((numer, denom)) = self.rx_bits_ticks_ratio(32) {
+                    self.rt_due = Some(now.saturating_add((numer / denom).max(1)));
+                    self.ris &= !INT_RT;
+                }
                 committed += 1;
             }
         }
@@ -607,6 +790,139 @@ impl DreqSource for Uart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tx_wire_and_transition_irq() {
+        let mut uart = uart_115200();
+        uart.write(0x02c, (3 << 5) | (1 << 4));
+        uart.write(0x030, 0x301);
+        uart.write(0x034, 0); // TX threshold: 1/8 FIFO
+        uart.write(0x038, INT_TX);
+        assert_eq!(uart.read(0x03c) & INT_TX, 0);
+        for b in 0..6 {
+            uart.write(0, b);
+        }
+        assert_eq!(uart.read(0x018) & FR_TXFE, 0);
+        assert_eq!(uart.read(0x018) & 1, 1); // BUSY
+        uart.commit_due_tx(0);
+        assert_eq!(uart.next_tx_due(0), Some(FRAME_TICKS_115200));
+        assert_eq!(uart.read(0x03c) & INT_TX, 0);
+        uart.commit_due_tx(FRAME_TICKS_115200);
+        assert_eq!(uart.read(0x03c) & INT_TX, INT_TX);
+        uart.write(0, 6);
+        assert_eq!(uart.read(0x03c) & INT_TX, 0);
+        for n in 1..7 {
+            uart.commit_due_tx((n + 1) * FRAME_TICKS_115200);
+        }
+        assert_eq!(uart.drain_tx(), (0..7).collect::<Vec<_>>());
+        assert_eq!(uart.read(0x018) & 1, 0);
+    }
+
+    #[test]
+    fn rx_ifls_timeout_and_dma_registers() {
+        let mut uart = uart_115200();
+        uart.write(0x02c, (3 << 5) | (1 << 4));
+        uart.write(0x034, 4 << 3); // RX threshold: 7/8
+        uart.write(0x048, 7);
+        assert_eq!(uart.read(0x034), 4 << 3);
+        assert_eq!(uart.read(0x048), 7);
+        for b in 0..27 {
+            uart.inject_rx(b);
+        }
+        assert_eq!(uart.read(0x03c) & INT_RX, 0);
+        uart.inject_rx(27);
+        assert_eq!(uart.read(0x03c) & INT_RX, INT_RX);
+        uart.read_dr();
+        assert_eq!(uart.read(0x03c) & INT_RX, 0);
+        while uart.read(0x018) & FR_RXFE == 0 {
+            uart.read_dr();
+        }
+        assert_eq!(uart.next_rt_due(0), None); // immediate injection has no tick
+        let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(1, 0) else {
+            panic!()
+        };
+        uart.commit_due_rx(due);
+        let rt_due = uart.next_rt_due(due).unwrap();
+        assert_eq!(
+            rt_due - due,
+            32 * 1667 * 125_000_000 / (4 * UART_REF_CLK_HZ)
+        );
+        uart.commit_due_rt(rt_due - 1);
+        assert_eq!(uart.read(0x03c) & (1 << 6), 0);
+        uart.commit_due_rt(rt_due);
+        assert_ne!(uart.read(0x03c) & (1 << 6), 0);
+        uart.write(0x044, 1 << 6);
+        assert_eq!(uart.read(0x03c) & (1 << 6), 0);
+    }
+
+    #[test]
+    fn timeout_restarts_on_next_paced_character_and_clears_on_empty() {
+        let mut uart = uart_115200();
+        let RxEnqueue::Accepted { due: first } = uart.enqueue_rx_paced(1, 0) else {
+            panic!()
+        };
+        uart.commit_due_rx(first);
+        let original_timeout = uart.next_rt_due(first).unwrap();
+        let RxEnqueue::Accepted { due: second } = uart.enqueue_rx_paced(2, first) else {
+            panic!()
+        };
+        uart.commit_due_rx(second);
+        assert!(uart.next_rt_due(second).unwrap() > original_timeout);
+        uart.commit_due_rt(original_timeout);
+        assert_eq!(uart.read(0x03c) & INT_RT, 0);
+        uart.commit_due_rt(u64::MAX);
+        assert_ne!(uart.read(0x03c) & INT_RT, 0);
+        uart.read_dr();
+        uart.read_dr();
+        assert_eq!(uart.read(0x03c) & INT_RT, 0);
+    }
+
+    #[test]
+    fn timeout_uses_paced_receive_baud_override() {
+        let mut uart = Uart::new();
+        uart.write(0x030, 0x201);
+        uart.set_rx_baud_override(Some(1_000_000));
+        let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(1, 0) else {
+            panic!()
+        };
+        uart.commit_due_rx(due);
+        assert_eq!(uart.next_rt_due(due), Some(due + 32 * 125));
+    }
+
+    #[test]
+    fn drain_preserves_completed_shift_and_fifo_order() {
+        let mut uart = uart_115200();
+        uart.write(0x02c, (3 << 5) | LCR_H_FEN);
+        uart.write(0x030, 0x101);
+        for byte in b"ABC" {
+            uart.write(0, u32::from(*byte));
+        }
+        uart.commit_due_tx(0);
+        uart.commit_due_tx(FRAME_TICKS_115200);
+        assert_eq!(uart.drain_tx(), b"ABC");
+        assert_eq!(uart.next_tx_due(FRAME_TICKS_115200), None);
+    }
+
+    #[test]
+    fn clock_specific_constructor_keeps_tx_wire_inactive_until_soc_opts_in() {
+        let mut uart = Uart::with_sys_clk_hz(150_000_000);
+        uart.write(0x024, 26);
+        uart.write(0x030, 0x101);
+        uart.write(0, b'A'.into());
+        uart.write(0, b'B'.into());
+        assert_eq!(uart.next_tx_due(0), None);
+        uart.commit_due_tx(100_000);
+        assert_eq!(uart.drain_tx(), b"AB");
+    }
+
+    #[test]
+    fn unconfigured_uart_keeps_legacy_host_drain_order() {
+        let mut uart = Uart::new();
+        uart.write(0, b'A'.into());
+        uart.write(0, b'B'.into());
+        assert_eq!(uart.next_tx_due(0), None);
+        assert_eq!(uart.drain_tx(), b"AB");
+    }
 
     #[test]
     fn default_state() {
@@ -661,10 +977,12 @@ mod tests {
 
     #[test]
     fn interrupt_mask() {
-        let mut uart = Uart::new();
+        let mut uart = uart_115200();
         uart.write(0x030, 1 | (1 << 8));
         uart.write(0x038, INT_TX); // enable TX interrupt
         uart.write(0x000, b'A' as u32);
+        assert!(!uart.has_pending_interrupt());
+        uart.commit_due_tx(0);
         assert!(uart.has_pending_interrupt());
         assert_eq!(uart.read(0x040), INT_TX); // MIS
 
@@ -700,10 +1018,12 @@ mod tests {
 
     #[test]
     fn interrupt_source_trait() {
-        let mut uart = Uart::new();
+        let mut uart = uart_115200();
+        uart.write(0x030, 0x301);
         assert_eq!(uart.pending_irq_bits(), 0);
         uart.write(0x038, INT_TX | INT_RX); // mask both
-        uart.write(0x000, b'A' as u32); // triggers TX
+        uart.write(0x000, b'A' as u32);
+        uart.commit_due_tx(0); // holding register empties
         assert_eq!(uart.pending_irq_bits(), INT_TX);
         uart.inject_rx(b'B'); // triggers RX
         assert_eq!(uart.pending_irq_bits(), INT_TX | INT_RX);

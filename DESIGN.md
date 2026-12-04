@@ -549,6 +549,8 @@ RP2040 の入力は 3 層の OR merge であり、host の low では他層の h
 
 これはグローバルスケジューラのサブシステムとしてではなく、ペリフェラル自身が持つローカルスケジューリング (§4) として実装する。`Rp2040System::step_one` / `Rp2350System::step_one` は CPU ホットパスの仮想呼び出しを避けるため順序固定のディスパッチを手書きしており、UART をそこに `Box<dyn Subsystem>` として足すとその形が崩れるためである。代わりに DMA/Timer と同じ `next_rx_due(now)` 形のアクセサを持たせ、`rx_pending` が空なら 1 回の空判定で抜ける。
 
+RP2040 の PL011 TX は UARTEN・TXE とボーレート設定がそろうと、FIFO からシフトレジスタへ 1 バイト移し、フレーム時間後にホスト出力ログへ確定する。FR.TXFE は FIFO、FR.BUSY は FIFO またはシフトレジスタの占有を示す。`drain_tx()` は確定済みログ、送信中のバイト、FIFO の順に取得して消去するため、未初期化 UART に書いた既存テストの観測順も維持する。TXRIS は DR 書き込みや TXIM 有効化だけでは立たず、FIFO 残量が UARTIFLS.TXIFLSEL のしきい値を上から下へ横切る時に立つ (FEN=0 では保持レジスタが空になる時)。RXRIS は FEN=1 で RXIFLSEL 以上、FEN=0 で受信時に立つ。RX FIFO が空でなく最後の paced 受信から 32 bit 時間が経つと RTRIS が立つ。tick のない即時注入は RT を予約しない。UARTDMACR の TXDMAE/RXDMAE が対応 DREQ の発生条件である。RP2040 は UART0/1 MIS を NVIC IRQ20/21 に両 core へ配送し、TX・RT の due tick を batch の境界にする。共有 PL011 モデルのこれらの挙動は RP2350 でも利用できるが、RP2350 SoC の TX・RT tick 処理と UART IRQ 配線はまだ追加していないため、同 SoC ではこれらの新しい時限動作は発火しない。
+
 ##### 既知の制限: 初期化前の入力は破棄される
 
 ファームウェアが `uart_init` 相当を実行するまでの間に貼り付けたバイトは、受理されずに破棄される (`ReceiverDisabled` / `BaudUnconfigured`)。UI-7 はこれをホスト側でバッファしていたが、WF-E ではそうしない。到着 tick がホストの実行タイミング (いつリトライしたか) に依存してしまい、WF-E が取り除こうとしている壁時計依存そのものになるからである。
