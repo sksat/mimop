@@ -1,4 +1,4 @@
-//! CLI assertion context adapter for the Phase S-3 assertion DSL.
+//! CLI assertion context adapter for the assertion DSL (DESIGN.md §13.7).
 //!
 //! Bridges the core `AssertContext` trait to a live [`CliBoard`] by
 //! resolving register names via `BoardSystem::cpu_registers()` and
@@ -9,10 +9,6 @@
 use essiun_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
 
 use crate::run::CliBoard;
-
-// ---------------------------------------------------------------------------
-// CliAssertContext — live view into a post-run board
-// ---------------------------------------------------------------------------
 
 /// Wraps a `&dyn CliBoard` and exposes it as an [`AssertContext`].
 ///
@@ -64,10 +60,6 @@ impl<'a> AssertContext for CliAssertContext<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Assertion definition
-// ---------------------------------------------------------------------------
-
 /// A single parsed assertion. Produced by [`parse_assertion`] and reused
 /// across evaluation calls — per DESIGN.md §13.7 "parser runs once at
 /// startup, AST is reused".
@@ -107,10 +99,6 @@ pub fn evaluate_assertion(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Fixture TOML format
-// ---------------------------------------------------------------------------
-
 /// TOML fixture format for firmware assertion tests. See DESIGN.md
 /// §13.7 "Phase S-3 D. Fixture ファイル形式".
 ///
@@ -129,11 +117,10 @@ pub fn evaluate_assertion(
 /// ```
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)] // `firmware` / `board` / `run_until_tick` / `run_steps` are read
-// by the Phase S-3 test runner in `essiun-testkit`; the CLI `--fixture`
-// path only consumes the assertion list (firmware + board are supplied
-// via command-line flags). Keeping them here means both users share one
-// struct and one schema. `deny_unknown_fields` so typos like
+#[allow(dead_code)] // The CLI `--fixture` path only consumes the assertion list
+// (firmware + board come from command-line flags); the other fields keep the
+// schema identical to the testkit runner's mirror in
+// `testkit/src/firmware_fixture.rs`. `deny_unknown_fields` so typos like
 // `run_untill_tick` fail loudly at parse time.
 pub struct FixtureFile {
     /// Path to the firmware file, relative to the fixture file's directory.
@@ -172,7 +159,7 @@ fn default_board() -> String {
     "pico".to_string()
 }
 
-/// Parse a fixture file from a TOML string.
+/// Parse a fixture from TOML, returning a readable error message on failure.
 pub fn parse_fixture(src: &str) -> Result<FixtureFile, String> {
     toml::from_str(src).map_err(|e| format!("invalid fixture TOML: {}", e))
 }

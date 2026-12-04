@@ -30,7 +30,6 @@ pub fn print_avr_trace_line(sys: &Atmega328pSystem, regs: bool) {
             sys.current_tick.0,
             sys.cpu.pc * 2 // word → byte address
         );
-        // Show R0-R31 in groups of 8
         for i in 0..32 {
             eprint!("r{}={:02X} ", i, sys.cpu.r[i]);
             if (i + 1) % 8 == 0 && i < 31 {
@@ -43,7 +42,6 @@ pub fn print_avr_trace_line(sys: &Atmega328pSystem, regs: bool) {
     }
 }
 
-/// Print final state summary.
 pub fn print_summary(result: &RunResult) {
     eprintln!("--- Final State ---");
     eprintln!("Tick: {}", result.final_tick.0);

@@ -26,8 +26,6 @@ fn parse_json(name: &str) -> serde_json::Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is not valid JSON: {}", name, e))
 }
 
-// -- Structural validity --
-
 #[test]
 fn launch_json_is_valid_with_three_configs() {
     let val = parse_json("launch.json");
@@ -55,8 +53,6 @@ fn extensions_json_is_valid() {
     assert!(names.contains(&"probe-rs.probe-rs-debugger"));
 }
 
-// -- Cross-reference: preLaunchTask in launch.json must exist in tasks.json --
-
 #[test]
 fn prelaunch_tasks_exist_in_tasks_json() {
     let launch = parse_json("launch.json");
@@ -81,8 +77,6 @@ fn prelaunch_tasks_exist_in_tasks_json() {
     }
 }
 
-// -- Background task patterns match actual essiun output --
-
 #[test]
 fn gdb_background_pattern_matches_server_output() {
     let tasks = parse_json("tasks.json");
@@ -102,7 +96,7 @@ fn gdb_background_pattern_matches_server_output() {
         .as_str()
         .unwrap();
 
-    // Must match cli/src/run.rs line 857:
+    // Must match the GDB server banner in cli/src/run.rs `run_gdb_server`:
     //   eprintln!("Waiting for GDB connection on {}...", addr);
     let actual_output = "Waiting for GDB connection on 127.0.0.1:3333...";
     assert!(
@@ -132,7 +126,7 @@ fn bmp_background_pattern_matches_server_output() {
         .as_str()
         .unwrap();
 
-    // Must match rp2040/src/bmp_server.rs line 87:
+    // Must match the banner in soc/rp2040/src/bmp_server.rs:
     //   eprintln!("BMP: connect with: probe-rs run --probe ...");
     let actual_output =
         "BMP: connect with: probe-rs run --probe 1d50:6018:127.0.0.1:4444 firmware.elf";
@@ -143,8 +137,6 @@ fn bmp_background_pattern_matches_server_output() {
         actual_output
     );
 }
-
-// -- Port consistency --
 
 #[test]
 fn gdb_port_consistent_between_launch_and_tasks() {
@@ -223,8 +215,6 @@ fn bmp_port_consistent_between_launch_and_tasks() {
         port
     );
 }
-
-// -- Example project files exist --
 
 #[test]
 fn chip_yaml_exists_in_example() {

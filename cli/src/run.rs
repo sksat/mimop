@@ -22,19 +22,16 @@ use crate::output;
 /// Board selection for the emulator.
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Board {
-    // --- RP2040 ---
     /// Raspberry Pi Pico (RP2040)
     Pico,
     /// Seeeduino XIAO RP2040
     #[value(name = "xiao-rp2040")]
     XiaoRp2040,
-    // --- RP2350 ---
     /// Raspberry Pi Pico 2 (RP2350)
     Pico2,
     /// Seeeduino XIAO RP2350
     #[value(name = "xiao-rp2350")]
     XiaoRp2350,
-    // --- AVR ---
     /// Arduino UNO (ATmega328P)
     #[value(name = "arduino-uno")]
     ArduinoUno,
@@ -192,14 +189,12 @@ pub struct RunResult {
     pub lockup: Option<LockupReport>,
 }
 
-// --- CliBoard: CLI-local board abstraction ---
-
 /// CLI-local board abstraction. Extends core BoardSystem + BoardControl
 /// with CLI-specific capabilities. Default implementations handle the
 /// common case (no circuit, no RP2040 SoC access).
 ///
 /// Exposed as `pub(crate)` so `check.rs` can receive a `Box<dyn CliBoard>`
-/// from [`execute`] and evaluate Phase S-3 assertions against the live
+/// from [`execute`] and evaluate assertions against the live
 /// board after firmware execution.
 pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     /// Execute one scheduler step. Returns the new tick if progress was made.
@@ -284,8 +279,6 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
         }
     }
 }
-
-// --- CliBoard implementations ---
 
 impl CliBoard for PicoSystem {
     fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
@@ -454,9 +447,6 @@ impl CliBoard for Pico2System {
     }
 
     fn profile_counters(&self) -> ProfileCounters {
-        // UI-4 follow-up: surface the RP2350 SoC's `ProfileCounters` so
-        // `--features profile` lights up `--profile` output here too
-        // (mirrors the RP2040 boards above).
         self.soc().profile.clone()
     }
 }
@@ -484,7 +474,6 @@ impl CliBoard for ArduinoUnoSystem {
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         let firmware_path = args.firmware.to_string_lossy();
         if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
-            // Raw binary: load directly into flash
             let addr = args.load_addr.unwrap_or(0) as usize;
             self.soc_mut().load_flash(addr, data);
             if args.verbose {
@@ -496,7 +485,6 @@ impl CliBoard for ArduinoUnoSystem {
                 eprintln!("Intel HEX loaded: {} bytes into flash", bytes);
             }
         } else {
-            // ELF
             BoardSystemTrait::load_elf(self, data)
                 .map_err(|e| format!("failed to load firmware: {}", e))?;
             if args.verbose {
@@ -535,7 +523,6 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         sys.set_gpio_input(gpio_in);
     }
 
-    // Load external circuit if specified
     let circuit_graph = if let Some(circuit_path) = &args.circuit {
         let json = std::fs::read_to_string(circuit_path)
             .map_err(|e| format!("failed to read {}: {}", circuit_path.display(), e))?;
@@ -560,17 +547,14 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         None
     };
 
-    // Validate: --press-button requires --circuit
     if !args.press_button.is_empty() && args.circuit.is_none() {
         return Err("--press-button requires --circuit".to_string());
     }
 
-    // Validate: --rtt only supported on RP2040 boards
     if args.rtt && sys.as_rp2040().is_none() {
         return Err("--rtt is only supported for RP2040 boards".to_string());
     }
 
-    // Press buttons at startup
     for &btn_idx in &args.press_button {
         sys.press_button(btn_idx)
             .map_err(|e| format!("--press-button {}: {}", btn_idx, e))?;
@@ -591,7 +575,6 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             .map_err(|e| format!("--fault-policy: {e}"))?;
     }
 
-    // GDB server mode: if --gdb is specified, start GDB RSP server
     if let Some(gdb_port) = args.gdb {
         if sys.as_rp2040().is_none() {
             return Err("--gdb is only supported for RP2040 boards".to_string());
@@ -609,7 +592,6 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         return run_gdb_server(loaded_soc, gdb_port);
     }
 
-    // BMP remote server mode
     if let Some(bmp_port) = args.bmp {
         if sys.as_rp2040().is_none() {
             return Err("--bmp is only supported for RP2040 boards".to_string());
@@ -646,7 +628,6 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         return Ok((Box::new(replaced), result));
     }
 
-    // Execute
     let trace = args.trace || args.trace_regs;
     let limit = Tick(args.timeout);
 
@@ -660,12 +641,10 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
                 eprintln!("RTT: no ELF symbol, will scan SRAM each poll");
             }
         }
-        // UI-4.5 (c): take the SRAM window from the board's own RTT
-        // capability instead of restating the RP2040 literals here. The
-        // capability bundles the scan range with the memory accessor, so
-        // the range can no longer drift away from the board that will be
-        // polled. `scan_range` is `Copy`, so the `&mut sys` borrow ends on
-        // this statement.
+        // Take the SRAM window from the board's own RTT capability instead
+        // of restating the RP2040 literals here, so the range cannot drift
+        // away from the board that will be polled. `scan_range` is `Copy`,
+        // so the `&mut sys` borrow ends on this statement.
         //
         // `--rtt` is already gated to RP2040 boards above, so this is
         // `Some` in practice; the explicit error keeps the failure loud
@@ -703,13 +682,12 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
-            // Poll RTT at intervals
             if let Some(ref mut reader) = rtt_reader {
                 let now = BoardSystemTrait::current_tick(sys.as_ref()).0;
                 if now - last_rtt_tick >= RTT_POLL_TICKS || step_count == steps {
                     // `now` is read before acquiring the capability: the
                     // capability holds `sys` mutably for its whole scope,
-                    // so any `&self` read must happen first (UI-4.5 (c)).
+                    // so any `&self` read must happen first.
                     if let Some(cap) = sys.rtt_capability() {
                         reader.poll(cap.memory);
                     }
@@ -765,10 +743,8 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         reader.poll(cap.memory);
     }
 
-    // Collect circuit device states
     let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
 
-    // Collect results via board-specific method
     let result = sys.collect_result(circuit_devices);
 
     Ok((sys, result))
@@ -900,8 +876,6 @@ fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), S
         total_bytes += payload_size;
     }
 
-    // Set up Cortex-M reset from vector table at the lowest loaded address
-    // UF2 for RP2040 typically targets XIP (0x10000000)
     setup_cortex_m_reset(sys)?;
 
     if args.verbose {
@@ -942,7 +916,6 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
 
 fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(), String> {
     let end = addr as u64 + data.len() as u64;
-    // Route to the appropriate memory region with bounds check
     if addr < 0x00004000 && end <= 0x00004000 {
         sys.bus.rom_mut().load(addr, data);
     } else if addr >= 0x10000000 && end <= 0x10200000 {
@@ -960,11 +933,9 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
 }
 
 fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
-    // Try to read vector table from known base addresses.
-    // NOTE: Standard RP2040 UF2 images with boot2 place the application vector
-    // table at 0x10000100, not 0x10000000. This simple heuristic only handles
-    // UF2 files without boot2 (e.g., SRAM-only images). Full boot2 support
-    // requires parsing the boot2 stub to find the actual application entry.
+    // boot2 is not executed, so guess the vector table: after a 256-byte
+    // boot2 stage (0x10000100), then the XIP, ROM and SRAM bases. The first
+    // candidate with a non-zero SP and reset vector wins.
     let vtor_candidates: &[u32] = &[0x10000100, 0x10000000, 0x00000000, 0x20000000];
 
     for &vtor in vtor_candidates {
@@ -1000,7 +971,6 @@ fn read_word(sys: &Rp2040System, addr: u32) -> Option<u32> {
 pub fn cmd_run(args: &RunArgs) -> i32 {
     match execute(args) {
         Ok((_board, result)) => {
-            // Print UART output to stdout
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
                 print!("{}", text);
@@ -1037,10 +1007,6 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// GDB RSP server
-// ---------------------------------------------------------------------------
 
 fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, RunResult), String> {
     use gdbstub::conn::ConnectionExt;
@@ -1112,7 +1078,6 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, Ru
                 }
                 DisconnectReason::Kill => eprintln!("GDB kill command received."),
             }
-            // Return a minimal result
             let soc = &target.sys;
             let result = RunResult {
                 uart0_tx: Vec::new(),
@@ -1133,10 +1098,6 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, Ru
         Err(e) => Err(format!("GDB server error: {:?}", e)),
     }
 }
-
-// ---------------------------------------------------------------------------
-// RTT reader — polls RTT control block and reads data from up channels
-// ---------------------------------------------------------------------------
 
 /// RTT reader that polls the emulator's memory for RTT data.
 ///
@@ -1194,7 +1155,6 @@ impl RttReader {
                 }
                 return;
             }
-            // Raw text fallback
             let text = String::from_utf8_lossy(&data);
             eprint!("{}", text);
         }

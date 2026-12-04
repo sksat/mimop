@@ -1,5 +1,5 @@
 //! `essiun run --fault-policy deliver|halt` and the lockup report printed
-//! on halt (fault step F3).
+//! on halt.
 //!
 //! The firmware is a hand-built ELF (no toolchain needed): one PT_LOAD
 //! segment at 0x2000_0000 holding a vector table (SP, reset; every other

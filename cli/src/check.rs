@@ -54,11 +54,9 @@ struct Failure {
     actual: String,
 }
 
-/// Check subcommand: run firmware and verify expectations.
 pub fn cmd_check(args: &CheckArgs) -> i32 {
-    // --fixture files can override the --board / firmware / run limits
-    // from --run_args. For now we only support CLI-supplied firmware +
-    // board; fixtures contribute their assertion lists on top.
+    // Firmware and board always come from the CLI flags; fixtures only
+    // contribute their assertion lists.
     let fixture_assertions = match load_fixture_assertions(&args.fixtures) {
         Ok(list) => list,
         Err(e) => {
@@ -91,7 +89,6 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
 
     let mut failures: Vec<Failure> = Vec::new();
 
-    // UART expectations.
     if let Some(expected) = &args.expect_uart {
         let actual = String::from_utf8_lossy(&result.uart0_tx);
         if actual != *expected {
@@ -141,7 +138,6 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         });
     }
 
-    // Phase S-3 assertion DSL: evaluate against the live post-run board.
     let ctx = CliAssertContext::new(board.as_ref());
     for assertion in &parsed_assertions {
         if let Err(reason) = evaluate_assertion(assertion, &ctx) {
