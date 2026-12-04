@@ -10,6 +10,9 @@ pub enum Leniency {
     TimerWithoutTick,
     FixedSysClock,
     XoscDormantIgnored,
+    PadIsolationIgnored,
+    UsbNotModelled,
+    PsmNotModelled,
 }
 
 impl Leniency {
@@ -26,6 +29,9 @@ impl Leniency {
             }
             Self::FixedSysClock => "CPU and timers use fixed 150 MHz clk_sys",
             Self::XoscDormantIgnored => "XOSC dormant entry is ignored",
+            Self::PadIsolationIgnored => "GPIO pad ISO, OD, and IE do not gate pin resolution",
+            Self::UsbNotModelled => "USB controller registers do not drive a USB bus",
+            Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
         }
     }
 }
@@ -49,6 +55,9 @@ impl LeniencyBits {
             Leniency::TimerWithoutTick,
             Leniency::FixedSysClock,
             Leniency::XoscDormantIgnored,
+            Leniency::PadIsolationIgnored,
+            Leniency::UsbNotModelled,
+            Leniency::PsmNotModelled,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

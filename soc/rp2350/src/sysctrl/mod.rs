@@ -1,4 +1,5 @@
 //! APB system-control dispatcher for the RP2350 register blocks.
+mod bringup;
 mod clocks;
 mod pll;
 mod resets;
@@ -11,6 +12,7 @@ use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::write_kind::WriteKind;
 
 pub use self::{clocks::Clocks, pll::Pll, resets::Resets, ticks::Ticks, xosc::Xosc};
+pub use bringup::{BOOTRAM, Bringup, USB_DPRAM, USB_REGS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SysCtrl {
@@ -20,6 +22,7 @@ pub struct SysCtrl {
     pub pll_sys: Pll,
     pub pll_usb: Pll,
     pub ticks: Ticks,
+    pub bringup: Bringup,
     pub leniency: LeniencyBits,
     uart_clock_refresh_at: Option<u64>,
 }
@@ -52,6 +55,9 @@ impl SysCtrl {
 }
 
 pub fn contains(addr: u32) -> bool {
+    if Bringup::contains(addr) {
+        return true;
+    }
     [
         clocks::BASE,
         resets::BASE,
@@ -67,6 +73,9 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     let s = &periph.sysctrl;
     if !contains(addr) {
         return None;
+    }
+    if Bringup::contains(addr) {
+        return Some(s.bringup.read(addr, now));
     }
     Some(match addr & !0xfff {
         clocks::BASE => s.clocks.read(addr & 0xfff),
@@ -90,9 +99,25 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         _ => unreachable!(),
     })
 }
+pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if Bringup::contains(addr) {
+        return Some(periph.sysctrl.bringup.read_mut(addr, now));
+    }
+    read(periph, addr, now)
+}
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
     if !contains(addr) {
         return false;
+    }
+    if Bringup::contains(addr) {
+        periph.sysctrl.bringup.write(addr, value, kind, now);
+        if periph.sysctrl.bringup.usb_enabled {
+            periph.sysctrl.leniency.record(Leniency::UsbNotModelled);
+        }
+        if periph.sysctrl.bringup.psm_forced_off {
+            periph.sysctrl.leniency.record(Leniency::PsmNotModelled);
+        }
+        return true;
     }
     let s = &mut periph.sysctrl;
     let offset = addr & 0xfff;
@@ -146,7 +171,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             true
         }
         ticks::BASE => {
+            s.bringup.set_watchdog_tick_running(s.ticks.running(4), now);
             s.ticks.write(offset, value, kind);
+            s.bringup.set_watchdog_tick_running(s.ticks.running(4), now);
             if !s.ticks.running(2) || !s.ticks.running(3) {
                 s.leniency.record(Leniency::TimerWithoutTick);
             }
@@ -230,5 +257,179 @@ mod tests {
         assert_eq!(read(p, ticks::BASE, 0), Some(3));
         write(p, ticks::BASE, 2, WriteKind::Clr, 0);
         assert_eq!(read(p, ticks::BASE, 0), Some(3));
+    }
+
+    #[test]
+    fn bringup_register_contracts_through_dispatcher() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        let cases = [
+            (0x4003_8004, 0x116, 0x1ff),
+            (0x4003_80c4, 0x5a, 0x1ff),
+            (0x4004_0004, 0x156, 0x1ff),
+            (0x4003_0014, 0x1f, 0x3003_f01f),
+            (0x4000_0000, 0x2000_4927, 0),
+            (0x4000_0004, 1, 0),
+            (0x4000_0008, 2, 0),
+            (0x4000_800c, 6, 0xe),
+            (0x4001_800c, 0x01ff_ffff, 0),
+            (0x5011_004c, 0x8000, 0xff0f_8f4e),
+        ];
+        for (addr, reset, mask) in cases {
+            assert_eq!(read(p, addr, 0), Some(reset), "reset {addr:#x}");
+            write(p, addr, u32::MAX, WriteKind::Set, 0);
+            assert_eq!(read(p, addr, 0), Some(reset | mask), "set {addr:#x}");
+            write(p, addr, mask, WriteKind::Xor, 0);
+            assert_eq!(read(p, addr, 0), Some(reset & !mask), "xor {addr:#x}");
+            write(p, addr, mask, WriteKind::Set, 0);
+            write(p, addr, mask, WriteKind::Clr, 0);
+            assert_eq!(read(p, addr, 0), Some(reset & !mask), "clear {addr:#x}");
+        }
+    }
+
+    #[test]
+    fn bootram_contract_through_dispatcher() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        let base = 0x400e_0000;
+        write(p, base + 0x20, 0x1234_5678, WriteKind::Normal, 0);
+        assert_eq!(read(p, base + 0x20, 0), Some(0x1234_5678));
+        write(p, base + 0x800, 0x11, WriteKind::Set, 0);
+        write(p, base + 0x800, 0x10, WriteKind::Clr, 0);
+        write(p, base + 0x800, 0x20, WriteKind::Clr, 0);
+        write(p, base + 0x800, 0x30, WriteKind::Xor, 0);
+        assert_eq!(read(p, base + 0x800, 0), Some(0x31));
+        write(p, base + 0x800, 0x30, WriteKind::Xor, 0);
+        assert_eq!(read(p, base + 0x800, 0), Some(0x31));
+        assert_eq!(read(p, base + 0x808, 0), Some(0xff));
+        assert_eq!(read_mut(p, base + 0x80c, 0), Some(1));
+        assert_eq!(read(p, base + 0x808, 0), Some(0xfe));
+        assert_eq!(read(p, base + 0x80c, 0), Some(0));
+        assert_eq!(read_mut(p, base + 0x80c, 0), Some(0));
+        write(p, base + 0x80c, 0, WriteKind::Normal, 0);
+        assert_eq!(read(p, base + 0x808, 0), Some(0xff));
+    }
+
+    #[test]
+    fn watchdog_contract_through_dispatcher() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        let base = 0x400d_8000;
+        assert_eq!(read(p, base, 0), Some(0x0700_0000));
+        write(p, ticks::BASE + 0x30, 1, WriteKind::Set, 0);
+        write(p, base + 4, 10, WriteKind::Normal, 0);
+        write(p, base, 1 << 30, WriteKind::Set, 0);
+        assert_eq!(read(p, base, 750).unwrap() & 0x00ff_ffff, 5);
+        write(p, base + 0xc, 0x55, WriteKind::Normal, 0);
+        write(p, base + 0xc, 0xf0, WriteKind::Xor, 0);
+        assert_eq!(read(p, base + 0xc, 0), Some(0xa5));
+        write(p, base + 0xc, 0x10, WriteKind::Clr, 0);
+        write(p, base + 0xc, 0x10, WriteKind::Set, 0);
+        assert_eq!(read(p, base + 0xc, 0), Some(0xb5));
+        assert_eq!(read(p, base + 8, 0), Some(0));
+        write(p, ticks::BASE + 0x30, 1, WriteKind::Clr, 750);
+        assert_eq!(read(p, base, 1500).unwrap() & 0x00ff_ffff, 5);
+    }
+
+    #[test]
+    fn all_pad_resets_and_alias_masks() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        for pin in 0..48 {
+            let addr = 0x4003_8004 + pin * 4;
+            assert_eq!(read(p, addr, 0), Some(0x116));
+            write(p, addr, 0x100, WriteKind::Clr, 0);
+            write(p, addr, 0x40, WriteKind::Set, 0);
+            assert_eq!(read(p, addr, 0), Some(0x56));
+        }
+        for off in [0xc4, 0xc8] {
+            assert_eq!(read(p, 0x4003_8000 + off, 0), Some(0x5a));
+        }
+        for (index, reset) in [0x156, 0x156, 0x156, 0x15a, 0x15a, 0x15a]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(read(p, 0x4004_0004 + index as u32 * 4, 0), Some(reset));
+        }
+        for base in [0x4003_8000, 0x4004_0000] {
+            write(p, base, 0xffff_ffff, WriteKind::Set, 0);
+            assert_eq!(read(p, base, 0), Some(1));
+            write(p, base, 1, WriteKind::Xor, 0);
+            assert_eq!(read(p, base, 0), Some(0));
+        }
+    }
+
+    #[test]
+    fn io_qspi_interrupts_and_syscfg_masks() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        for off in (0x10..0x40).step_by(8) {
+            assert_eq!(read(p, 0x4003_0000 + off, 0), Some(0));
+            assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0x1f));
+            write(p, 0x4003_0000 + off + 4, u32::MAX, WriteKind::Normal, 0);
+            assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0x3003_f01f));
+        }
+        for off in [0x21c, 0x220, 0x228, 0x22c, 0x234, 0x238] {
+            write(p, 0x4003_0000 + off, 0x55, WriteKind::Set, 0);
+            write(p, 0x4003_0000 + off, 0x50, WriteKind::Xor, 0);
+            assert_eq!(read(p, 0x4003_0000 + off, 0), Some(5));
+            write(p, 0x4003_0000 + off, 5, WriteKind::Clr, 0);
+            assert_eq!(read(p, 0x4003_0000 + off, 0), Some(0));
+        }
+        write(p, 0x4003_021c, 0x40, WriteKind::Set, 0);
+        write(p, 0x4003_0220, 0x40, WriteKind::Set, 0);
+        assert_eq!(read(p, 0x4003_0224, 0), Some(0x40));
+        write(p, 0x4003_0218, u32::MAX, WriteKind::Normal, 0);
+        assert_eq!(read(p, 0x4003_0218, 0), Some(0));
+        write(p, 0x4000_8000, u32::MAX, WriteKind::Set, 0);
+        assert_eq!(read(p, 0x4000_8000, 0), Some(0));
+        write(p, 0x4000_8008, u32::MAX, WriteKind::Normal, 0);
+        assert_eq!(read(p, 0x4000_8008, 0), Some(0xff00_ffff));
+        write(p, 0x4000_8010, u32::MAX, WriteKind::Normal, 0);
+        assert_eq!(read(p, 0x4000_8010, 0), Some(0x1fff));
+    }
+
+    #[test]
+    fn usb_psm_leniencies_follow_enable_writes() {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::UsbNotModelled));
+        assert!(!sys.leniencies().contains(&Leniency::PsmNotModelled));
+        write(&mut sys.periph, 0x5011_0040, 1, WriteKind::Set, 0);
+        write(&mut sys.periph, 0x5011_0090, 0x20, WriteKind::Set, 0);
+        write(&mut sys.periph, 0x5011_0094, 0x20, WriteKind::Set, 0);
+        assert_eq!(read(&sys.periph, 0x5011_0098, 0), Some(0x20));
+        write(&mut sys.periph, 0x4001_8004, 1 << 20, WriteKind::Set, 0);
+        assert!(sys.leniencies().contains(&Leniency::UsbNotModelled));
+        assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
+    }
+
+    #[test]
+    fn snapshot_and_reconstruction_cover_bringup_state() {
+        let mut sys = Rp2350System::new();
+        write(&mut sys.periph, 0x4003_8004, 0x40, WriteKind::Set, 0);
+        write(
+            &mut sys.periph,
+            BOOTRAM + 0x20,
+            0x1234_5678,
+            WriteKind::Normal,
+            0,
+        );
+        write(
+            &mut sys.periph,
+            USB_DPRAM + 0x20,
+            0x8765_4321,
+            WriteKind::Normal,
+            0,
+        );
+        let mut snapshots = crate::snapshot::SnapshotRecorder::new();
+        snapshots.capture_with_probes(&sys, "bringup", &[BOOTRAM + 0x20, USB_DPRAM + 0x20]);
+        let snapshot = snapshots.find_first("bringup").unwrap();
+        assert_eq!(snapshot.sysctrl.bringup.read(0x4003_8004, 0), 0x156);
+        assert_eq!(snapshot.probes[0].1, Some(0x1234_5678));
+        assert_eq!(snapshot.probes[1].1, Some(0x8765_4321));
+        let reset = Rp2350System::new();
+        assert_eq!(reset.periph.sysctrl.bringup.read(0x4003_8004, 0), 0x116);
+        assert_eq!(read(&reset.periph, BOOTRAM + 0x20, 0), Some(0));
+        assert_eq!(read(&reset.periph, USB_DPRAM + 0x20, 0), Some(0));
     }
 }

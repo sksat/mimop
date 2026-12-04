@@ -9,9 +9,8 @@
 //! - Words 0x0..0xF stay zero. We never execute the boot ROM: firmware is
 //!   entered with PC/SP/VTOR already set up, and existing fault tests rely
 //!   on an unvectored fault locking up when VTOR = 0.
-//! - `bootrom_state_reset` is a real Thumb function (`bx lr`) with a known
-//!   address, but it does no work. Boot locks are to be released by the
-//!   BOOTRAM model, not here (datasheet §5.4.8.1).
+//! - `bootrom_state_reset` executes Thumb stores to release BOOTRAM locks
+//!   for `STATE_RESET_GLOBAL_STATE`. Other ROM state is not modelled.
 //! - TrustZone is not modelled, so TT never reports S=1 and the SDK looks
 //!   functions up with `RT_FLAG_FUNC_ARM_NONSEC`. On silicon the Non-secure
 //!   table has no `bootrom_state_reset`; the HLE table advertises ARM_SEC |
@@ -95,6 +94,27 @@ const LOOKUP_ENTRY_CODE: &[u16] = &[
     0xE7F0, // b.n  found
 ];
 
+// The ROM routine releases each BOOTLOCK through the same MMIO path used by
+// firmware. Only bit 2 of `r0` (STATE_RESET_GLOBAL_STATE) has modelled state.
+const STATE_RESET_CODE: &[u16] = &[
+    0x2104, // movs r1, #4
+    0x4208, // tst  r0, r1
+    0xD009, // beq  done
+    0x4A05, // ldr  r2, bootram_addr
+    0x2300, // movs r3, #0
+    0x6013, // str  r3, [r2, #0]
+    0x6053, // str  r3, [r2, #4]
+    0x6093, // str  r3, [r2, #8]
+    0x60D3, // str  r3, [r2, #12]
+    0x6113, // str  r3, [r2, #16]
+    0x6153, // str  r3, [r2, #20]
+    0x6193, // str  r3, [r2, #24]
+    0x61D3, // str  r3, [r2, #28]
+    0x4770, // done: bx lr
+    0x080C, // bootram_addr: .word 0x400e080c
+    0x400E,
+];
+
 const fn put_u16(rom: &mut [u8; ROM_SIZE], off: usize, value: u16) {
     rom[off] = value as u8;
     rom[off + 1] = (value >> 8) as u8;
@@ -136,7 +156,7 @@ const fn build_rom() -> [u8; ROM_SIZE] {
 
     put_code(&mut rom, LOOKUP_VAL_OFFSET, LOOKUP_VAL_CODE);
     put_code(&mut rom, LOOKUP_ENTRY_OFFSET, LOOKUP_ENTRY_CODE);
-    put_u16(&mut rom, STATE_RESET_OFFSET, 0x4770); // bx lr
+    put_code(&mut rom, STATE_RESET_OFFSET, STATE_RESET_CODE);
     rom
 }
 
@@ -169,7 +189,7 @@ mod tests {
         assert_eq!(u16_at(&ROM_IMAGE, 0x18), LOOKUP_ENTRY_ADDR);
         assert_eq!(u16_at(&ROM_IMAGE, 0x16) & 1, 1, "SDK does `bx` on it");
         assert_eq!(u16_at(&ROM_IMAGE, 0x18) & 1, 1);
-        assert_eq!(u16_at(&ROM_IMAGE, STATE_RESET_OFFSET), 0x4770);
+        assert_eq!(u16_at(&ROM_IMAGE, STATE_RESET_OFFSET), 0x2104);
     }
 
     #[test]
@@ -259,7 +279,25 @@ mod tests {
         beq  notfound_entry
         b    found_entry
         .org 0x100
-        bx   lr
+    state_reset:
+        movs r1, #4
+        tst  r0, r1
+        beq  done
+        ldr  r2, bootram_addr
+        movs r3, #0
+        str  r3, [r2, #0]
+        str  r3, [r2, #4]
+        str  r3, [r2, #8]
+        str  r3, [r2, #12]
+        str  r3, [r2, #16]
+        str  r3, [r2, #20]
+        str  r3, [r2, #24]
+        str  r3, [r2, #28]
+    done:
+        bx lr
+        .align 2
+    bootram_addr:
+        .word 0x400e080c
     "#;
 
     #[test]

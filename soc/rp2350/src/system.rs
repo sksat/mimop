@@ -1459,6 +1459,28 @@ impl Rp2350System {
 
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.sysctrl.leniency;
+        let pads = &self.periph.sysctrl.bringup.pads_bank0;
+        let driven_lo = self.resolved_gpio.oe();
+        let driven_hi = self.resolved_gpio_hi.oe();
+        if (0..48).any(|pin| {
+            let oe = if pin < 32 {
+                driven_lo & (1 << pin) != 0
+            } else {
+                driven_hi & (1 << (pin - 32)) != 0
+            };
+            oe && pads[pin + 1] & 0x180 != 0
+                || if pin < 32 {
+                    self.periph.sysctrl.bringup.input_read_lo
+                        && driven_lo & (1 << pin) == 0
+                        && pads[pin + 1] & 0x40 == 0
+                } else {
+                    self.periph.sysctrl.bringup.input_read_hi
+                        && driven_hi & (1 << (pin - 32)) == 0
+                        && pads[pin + 1] & 0x40 == 0
+                }
+        }) {
+            bits.record(Leniency::PadIsolationIgnored);
+        }
         if self
             .periph
             .sysctrl
@@ -1619,6 +1641,9 @@ impl Rp2350System {
         if self.halted {
             return false;
         }
+        if self.watchdog_halt_if_due() {
+            return false;
+        }
         // Profile: count every `step_one` entry that proceeds past the
         // halt early-out (matches the RP2040 placement). Note that a
         // mid-step `step_core` halt still ticks this counter once — the
@@ -1631,14 +1656,37 @@ impl Rp2350System {
             return false;
         }
 
+        if self.watchdog_halt_if_due() {
+            return false;
+        }
+
         self.current_tick = Tick(self.current_tick.0 + 1);
         self.settle_tick();
-        true
+        !self.halted
+    }
+
+    fn watchdog_halt_if_due(&mut self) -> bool {
+        if self
+            .periph
+            .sysctrl
+            .bringup
+            .watchdog_due()
+            .is_some_and(|due| due <= self.current_tick.0)
+        {
+            self.halted = true;
+            self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
+            true
+        } else {
+            false
+        }
     }
 
     /// Post-CPU work for one virtual tick. The batch path calls this at the
     /// first event boundary or immediately after an MMIO/fault instruction.
     fn settle_tick(&mut self) {
+        if self.watchdog_halt_if_due() {
+            return;
+        }
         // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
@@ -2660,6 +2708,9 @@ impl Rp2350System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
+            if self.watchdog_halt_if_due() {
+                break;
+            }
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     self.batch_windows += 1;
@@ -3564,6 +3615,9 @@ impl Rp2350System {
         }
         let now = self.current_tick.0;
         let mut due = limit.0;
+        if let Some(watchdog_due) = self.periph.sysctrl.bringup.watchdog_due() {
+            due = due.min(watchdog_due);
+        }
         for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
                 return None;
@@ -3646,6 +3700,16 @@ impl Rp2350System {
     }
 
     fn read_mem_u8(&self, addr: u32) -> Option<u8> {
+        if (sysctrl::BOOTRAM..sysctrl::BOOTRAM + 0x1000).contains(&addr)
+            || (sysctrl::USB_DPRAM..sysctrl::USB_DPRAM + 0x1000).contains(&addr)
+        {
+            let word = self
+                .periph
+                .sysctrl
+                .bringup
+                .read(addr & !3, self.current_tick.0);
+            return Some((word >> ((addr & 3) * 8)) as u8);
+        }
         let region = if self.bus.rom().contains(addr) {
             self.bus.rom()
         } else if self.bus.xip().contains(addr) {
@@ -3950,6 +4014,13 @@ fn decode_mmio(address: u32) -> MmioRegion {
         let (kind, block_addr) = WriteKind::from_apb_address(address);
         return MmioRegion::HstxFifo {
             offset: block_addr - HSTX_FIFO_BASE,
+            write_kind: kind,
+        };
+    }
+    if (sysctrl::USB_REGS..sysctrl::USB_REGS + 0x4000).contains(&address) {
+        let (kind, block_addr) = WriteKind::from_apb_address(address);
+        return MmioRegion::Other {
+            addr: block_addr,
             write_kind: kind,
         };
     }
@@ -4462,6 +4533,11 @@ impl<'a> SystemBus<'a> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
+                if offset & !3 == 0x004 {
+                    self.periph.sysctrl.bringup.input_read_lo = true;
+                } else if offset & !3 == 0x008 {
+                    self.periph.sysctrl.bringup.input_read_hi = true;
+                }
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
@@ -4534,7 +4610,7 @@ impl<'a> SystemBus<'a> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                sysctrl::read(self.periph, addr, self.tick.0)
+                sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
         }
     }
@@ -4723,6 +4799,11 @@ impl<'a> SystemBus<'a> {
                         .sio
                         .write(self.core_id, offset & !3, value << ((address & 3) * 8));
                 true
+            }
+            MmioRegion::Other { addr, write_kind }
+                if (sysctrl::BOOTRAM + 0x80c..=sysctrl::BOOTRAM + 0x828).contains(&addr) =>
+            {
+                sysctrl::write(self.periph, addr & !3, value, write_kind, self.tick.0)
             }
             _ => false,
         }
@@ -7559,6 +7640,18 @@ mod tests {
             0x2008_2000,
             0x3000_0000,
             0x4001_0000, // CLOCKS
+            0x4000_0000, // SYSINFO
+            0x4000_8000, // SYSCFG
+            0x4001_8000, // PSM
+            0x4003_0000, // IO_QSPI
+            0x4003_8000, // PADS_BANK0
+            0x4004_0000, // PADS_QSPI
+            0x400d_8000, // WATCHDOG
+            0x400e_0000, // BOOTRAM SRAM
+            0x400e_080c, // BOOTLOCK0
+            0x5010_0000, // USB DPRAM
+            0x5011_0000, // USB regs
+            0x5011_2000, // USB SET alias
             0x400a_0000, // unmodelled APB peripheral
             IO_BANK0_BASE,
             UART0_BASE + 0x18, // UARTFR (no read side effect)
@@ -10899,6 +10992,20 @@ mod tests {
 #[cfg(test)]
 mod host_input_contract_tests {
     use super::*;
+    fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> SystemBus<'a> {
+        SystemBus {
+            bus: &mut sys.bus,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            monitor: &mut sys.global_monitor,
+            tick: sys.current_tick,
+            core_id: 0,
+            effects,
+        }
+    }
     fn bus_read(sys: &mut Rp2350System, offset: u32) -> u32 {
         let mut effects = BusEffects::default();
         let mut bus = SystemBus {
@@ -10996,5 +11103,141 @@ mod host_input_contract_tests {
         sys.step_one();
         sys.step_one();
         assert_eq!(bus_read(&mut sys, 4) & 1, 1);
+    }
+
+    #[test]
+    fn bringup_mmio_aliases_and_subwords_reach_cpu_bus() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let mut bus = test_bus(&mut sys, &mut effects);
+        for (base, offset, reset, mask) in [
+            (0x4003_8000, 4, 0x116, 0x1ff),
+            (0x4004_0000, 4, 0x156, 0x1ff),
+            (0x4003_0000, 0x14, 0x1f, 0x3003_f01f),
+            (0x4000_8000, 0xc, 6, 0xe),
+            (0x4001_8000, 8, 0, 0x01ff_ffff),
+            (0x5011_0000, 0x4c, 0x8000, 0xff0f_8f4e),
+        ] {
+            assert_eq!(bus.read32(&(), base + offset).unwrap(), reset);
+            bus.write32(&(), base + 0x2000 + offset, mask).unwrap();
+            assert_eq!(bus.read32(&(), base + offset).unwrap(), reset | mask);
+            bus.write32(&(), base + 0x1000 + offset, mask).unwrap();
+            assert_eq!(bus.read32(&(), base + offset).unwrap(), reset & !mask);
+            bus.write32(&(), base + 0x2000 + offset, mask).unwrap();
+            bus.write32(&(), base + 0x3000 + offset, mask).unwrap();
+            assert_eq!(bus.read32(&(), base + offset).unwrap(), reset & !mask);
+        }
+        let ram = sysctrl::BOOTRAM + 0x20;
+        bus.write32(&(), ram, 0x1234_5678).unwrap();
+        bus.write8(&(), ram + 1, 0xab).unwrap();
+        bus.write16(&(), ram + 2, 0xcdef).unwrap();
+        assert_eq!(bus.read32(&(), ram).unwrap(), 0xcdef_ab78);
+        let dpram = sysctrl::USB_DPRAM + 0x100;
+        bus.write32(&(), dpram, 0x1122_3344).unwrap();
+        bus.write8(&(), dpram + 3, 0x99).unwrap();
+        assert_eq!(bus.read32(&(), dpram).unwrap(), 0x9922_3344);
+    }
+
+    #[test]
+    fn bootlock_claims_only_on_cpu_read_and_rom_global_reset_releases() {
+        let mut sys = Rp2350System::new();
+        let lock = sysctrl::BOOTRAM + 0x80c;
+        {
+            let mut effects = BusEffects::default();
+            let mut bus = test_bus(&mut sys, &mut effects);
+            assert_eq!(bus.read32(&(), lock).unwrap(), 1);
+            assert_eq!(bus.read32(&(), lock).unwrap(), 0);
+            assert_eq!(bus.read32(&(), lock + 4).unwrap(), 2);
+            assert_eq!(bus.read32(&(), lock - 4).unwrap(), 0xfc);
+            bus.write8(&(), lock + 1, 0).unwrap();
+            assert_eq!(bus.read32(&(), lock - 4).unwrap(), 0xfd);
+        }
+        assert_eq!(
+            sys.read_memory_u64(lock as u64, essiun_core::assert_dsl::MemWidth::U32),
+            Some(0)
+        );
+        assert_eq!(sys.periph.sysctrl.bringup.read(lock - 4, 0), 0xfd);
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.pc = crate::bootrom::STATE_RESET_ADDR & !1;
+        core.reg.r[0] = 4;
+        core.reg.lr = 0x2000_0001;
+        core.reg.sp_main = 0x2008_0000;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        for _ in 0..15 {
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+        }
+        assert_eq!(sys.periph.sysctrl.bringup.read(lock - 4, 0), 0xff);
+    }
+
+    #[test]
+    fn watchdog_deadline_halts_run_until_at_expiry() {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.pc = 0x2000_0000;
+        core.reg.sp_main = 0x2008_0000;
+        sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+        sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
+        sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
+        sys.run_until(Tick(1499));
+        assert!(!sys.is_halted());
+        sys.run_until(Tick(1600));
+        assert!(sys.is_halted());
+        assert_eq!(sys.current_tick, Tick(1500));
+        assert_eq!(
+            sys.halt_reason(),
+            Some("watchdog reset is not modelled on RP2350")
+        );
+    }
+
+    #[test]
+    fn watchdog_trigger_halts_without_advancing_time() {
+        let mut sys = Rp2350System::new();
+        sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 31, WriteKind::Set, 0);
+        assert!(!sys.step_one());
+        assert_eq!(sys.current_tick, Tick(0));
+        assert_eq!(
+            sys.halt_reason(),
+            Some("watchdog reset is not modelled on RP2350")
+        );
+    }
+
+    #[test]
+    fn pad_leniency_is_derived_from_live_output_state() {
+        let mut sys = Rp2350System::new();
+        sys.periph
+            .io_bank0
+            .write(IO_BANK0_BASE + 4, FUNCSEL_SIO as u32);
+        sys.periph.sio.write(0, 0x038, 1);
+        sys.resolve_gpio();
+        assert!(sys.leniencies().contains(&Leniency::PadIsolationIgnored));
+        sysctrl::write(&mut sys.periph, 0x4003_8004, 0x100, WriteKind::Clr, 0);
+        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
+    }
+
+    #[test]
+    fn pad_input_leniency_reflects_current_ie_bits_after_sio_read() {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
+        assert_eq!(bus_read(&mut sys, 4), 0);
+        assert!(sys.leniencies().contains(&Leniency::PadIsolationIgnored));
+        for pin in 0..32 {
+            sysctrl::write(
+                &mut sys.periph,
+                0x4003_8004 + pin * 4,
+                0x40,
+                WriteKind::Set,
+                0,
+            );
+        }
+        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
     }
 }
