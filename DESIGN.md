@@ -417,6 +417,7 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 
 - core0 が同 tick 中に core1 の次命令へ BKPT を書くと事前検出から漏れる。RP2040 では NOP になり、RP2350 では従来どおり Breakpoint halt になる。
 - ROM/XIP/SRAM 以外の PC は検出対象外。ホストファイルアクセスは不可、stdin は EOF。
+- `SYS_HEAPINFO` は全 0 (「不明」、newlib crt0 は linker script の heap/stack を使う) を返す。ホストは firmware の memory map を知らないため値を作らない。
 - `SYS_TIME` は固定 epoch 0 に仮想秒を加える。`embedded-test` の probe-rs list/run protocol は未対応。AVR と RISC-V には非対応。
 
 | 終了コード | 意味 |

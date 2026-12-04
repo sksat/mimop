@@ -341,6 +341,17 @@ fn run_accepts_dyn_semihost_board() {
         SemihostStop::Call(0)
     );
     assert_eq!(board.result, Some(125_000_000));
+
+    // A call reached exactly at the limit belongs to the next run: a
+    // timeout must win over an exit issued at the deadline.
+    board.pending = true;
+    board.result = None;
+    let dyn_board: &mut dyn SemihostBoard = &mut board;
+    assert_eq!(
+        run_semihosting_until(dyn_board, &mut service, Tick(0)),
+        SemihostStop::Limit
+    );
+    assert_eq!(board.result, None);
 }
 
 proptest! {

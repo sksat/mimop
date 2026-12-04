@@ -363,6 +363,9 @@ impl Semihost {
                 Action::Return(0)
             }
             SYS_HEAPINFO => {
+                // All-zero bounds mean "unknown": newlib's crt0 then keeps its
+                // linker-script heap/stack. The host has no view of the
+                // firmware's memory map, so inventing bounds would be worse.
                 let Some(p) = Self::words(mem, param, 1) else {
                     return self.fail(INVAL);
                 };
@@ -436,6 +439,15 @@ pub fn run_semihosting_until<T: SemihostBoard + ?Sized>(
     limit: Tick,
 ) -> SemihostStop {
     loop {
+        // The limit is checked before servicing so a call (in particular an
+        // exit) reached at the deadline cannot override a timeout; a caller
+        // that only chunked the run services it on its next invocation.
+        if target.is_halted() {
+            return SemihostStop::Halted;
+        }
+        if target.current_tick() >= limit {
+            return SemihostStop::Limit;
+        }
         if let Some(core) = target.semihost_pending() {
             let (op, param) = target.semihost_args(core);
             let now = target.current_tick();
@@ -446,12 +458,6 @@ pub fn run_semihosting_until<T: SemihostBoard + ?Sized>(
                 }
                 Action::Exit(exit) => return SemihostStop::Exit(exit),
             }
-        }
-        if target.is_halted() {
-            return SemihostStop::Halted;
-        }
-        if target.current_tick() >= limit {
-            return SemihostStop::Limit;
         }
         if !target.step_one() {
             return SemihostStop::Halted;
