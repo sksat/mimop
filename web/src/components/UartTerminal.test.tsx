@@ -3,6 +3,17 @@ import { describe, it, expect, vi } from "vitest";
 import { UartTerminal } from "./UartTerminal";
 
 describe("output disclosure", () => {
+  it("disables UART input during a scenario without discarding the draft", () => {
+    const onSend = vi.fn();
+    const { rerender } = render(<UartTerminal output="ready" onSend={onSend} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Send to UART0" }), { target: { value: "draft" } });
+    rerender(<UartTerminal output="ready" onSend={onSend} inputDisabled />);
+    expect(screen.getByRole("textbox", { name: "Send to UART0" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Line ending" })).toBeDisabled();
+    rerender(<UartTerminal output="ready" onSend={onSend} />);
+    expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveValue("draft");
+  });
   it("starts empty and collapsed, then expands on first output", () => {
     const { rerender } = render(<UartTerminal output="" onSend={vi.fn()} />);
     const toggle = screen.getByRole("button", { name: /UART0/ });

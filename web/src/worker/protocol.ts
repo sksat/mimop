@@ -6,6 +6,10 @@ export type WorkerCommand =
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array }
   | { type: "reset" }
+  | { type: "scenario_run"; source: string; seed: string; limitTicks?: number }
+  | { type: "scenario_stop" }
+  | { type: "scenario_compile"; source: string; requestId?: number }
+  | { type: "scenario_types" }
   | { type: "run" }
   | { type: "pause" }
   | { type: "step" }
@@ -96,6 +100,14 @@ export interface GpioSnapshot {
 /** Events sent from the emulator worker back to the main thread. */
 export type WorkerEvent =
   | { type: "ready" }
+  | { type: "scenario_started"; epoch: number }
+  | { type: "scenario_progress"; epoch: number; tick: number }
+  | { type: "scenario_done"; epoch: number; passed: boolean; tick: number; outcome: unknown; text: string; log: unknown[] }
+  | { type: "scenario_compile_error"; epoch: number; diagnostics: unknown[] }
+  | { type: "scenario_stopped"; epoch: number; tick: number }
+  | { type: "scenario_compiled"; epoch: number; requestId?: number; diagnostics: unknown[] }
+  | { type: "scenario_types"; epoch: number; dts: string }
+  | { type: "scenario_error"; epoch: number; message: string }
   | { type: "init_done"; sysClkHz: number }
   /**
    * Successful load. `rtt` is true when the ELF contains an RTT control

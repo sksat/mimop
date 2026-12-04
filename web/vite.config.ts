@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
+const scenarioPkgPath = path.resolve(__dirname, "./bindings/pkg-scenario");
 const wasmPkgPath = path.resolve(__dirname, "./bindings/pkg");
 
 export default defineConfig({
@@ -9,11 +10,12 @@ export default defineConfig({
   resolve: {
     alias: {
       "essiun-wasm": wasmPkgPath,
+      "essiun-wasm-scenario": scenarioPkgPath,
     },
   },
   server: {
     fs: {
-      allow: [wasmPkgPath, "."],
+      allow: [wasmPkgPath, scenarioPkgPath, "."],
     },
   },
   test: {

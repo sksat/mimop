@@ -5,6 +5,7 @@ import type { RefObject } from "react";
 interface ControlsProps {
   runRef?: RefObject<HTMLButtonElement | null>;
   running: boolean;
+  scenarioRunning?: boolean;
   loaded: boolean;
   halted: boolean;
   haltReason?: string;
@@ -57,6 +58,7 @@ function controlHint(halted: boolean, haltReason?: string): string {
 export function Controls({
   runRef,
   running,
+  scenarioRunning = false,
   loaded,
   halted,
   haltReason,
@@ -79,13 +81,13 @@ export function Controls({
 
   // A pending load (file read, sample fetch, worker load) would replace
   // the firmware right after a Run/Step, so they wait for it too.
-  const runStepBlocked = !loaded || halted || loadInProgress;
+  const runStepBlocked = !loaded || halted || loadInProgress || scenarioRunning;
 
   return (
     <div className="controls-strip">
       <div className="control-buttons">
         {running ? (
-          <button className="btn btn-pause" onClick={onPause}>
+          <button className="btn btn-pause" onClick={onPause} disabled={scenarioRunning}>
             Pause
           </button>
         ) : (
@@ -110,9 +112,9 @@ export function Controls({
         <button
           className="btn"
           onClick={() => {
-            if (loaded && !loadInProgress) onReset();
+            if (loaded && !loadInProgress && !scenarioRunning) onReset();
           }}
-          aria-disabled={!loaded || loadInProgress}
+          aria-disabled={!loaded || loadInProgress || scenarioRunning}
         >
           Reset
         </button>

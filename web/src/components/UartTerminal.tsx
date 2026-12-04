@@ -27,6 +27,7 @@ interface UartTerminalProps {
    * for RTT/defmt output where the device has no RX path.
    */
   onSend?: (data: Uint8Array) => void;
+  inputDisabled?: boolean;
   /**
    * UI-7: initial line terminator appended before encoding. Default
    * `"lf"` matches typical UNIX-line firmware; switch to `"crlf"` for
@@ -55,6 +56,7 @@ function UartTerminalImpl({
   output,
   label = "UART0 Output",
   onSend,
+  inputDisabled = false,
   defaultLineEnding = "lf",
   height = DEFAULT_HEIGHT,
   uartEpoch,
@@ -182,6 +184,7 @@ function UartTerminalImpl({
             label={portName}
             defaultLineEnding={defaultLineEnding}
             onSend={onSend}
+            disabled={inputDisabled}
           />
         )}
       </div>
@@ -217,6 +220,7 @@ interface UartRxInputProps {
   /** UI-8 nit (9): initial-only snapshot; subsequent changes ignored. */
   defaultLineEnding: UartLineEnding;
   onSend: (data: Uint8Array) => void;
+  disabled: boolean;
 }
 
 /**
@@ -230,7 +234,7 @@ interface UartRxInputProps {
  * called with at least one byte, which matches the worker's
  * empty-buffer no-op).
  */
-function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
+function UartRxInput({ label, defaultLineEnding, onSend, disabled }: UartRxInputProps) {
   const [text, setText] = useState("");
   const [ending, setEnding] = useState<UartLineEnding>(defaultLineEnding);
   const composingRef = useRef(false);
@@ -241,7 +245,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
     // composingRef, but the Send button's onClick would otherwise fire
     // mid-composition (mouse click during Kanji candidate selection),
     // sending the pre-conversion input plus terminator.
-    if (composingRef.current) return;
+    if (disabled || composingRef.current) return;
     const payload = text + LINE_ENDING_LITERAL[ending];
     if (payload.length === 0) return;
     onSend(new TextEncoder().encode(payload));
@@ -254,6 +258,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
         <span>{inputAriaLabel}</span>
         <input
           type="text"
+          disabled={disabled}
           value={text}
           aria-label={inputAriaLabel}
           placeholder="Type text and press Enter"
@@ -285,6 +290,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
       </label>
       <select
         className="uart-rx-ending"
+        disabled={disabled}
         aria-label="Line ending"
         value={ending}
         onChange={(e) => setEnding(e.target.value as UartLineEnding)}
@@ -296,6 +302,7 @@ function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
       </select>
       <button
         className="uart-rx-send"
+        disabled={disabled}
         type="button"
         onClick={handleSend}
       >

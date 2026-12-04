@@ -21,6 +21,15 @@ const defaultProps = {
 };
 
 describe("Controls", () => {
+  it("blocks ordinary controls during a scenario while keeping speed available", () => {
+    const onReset = vi.fn();
+    render(<Controls {...defaultProps} scenarioRunning onReset={onReset} />);
+    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Step" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(onReset).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox", { name: "Speed" })).toBeEnabled();
+  });
   it("disables Run and Step while a replacement firmware is loading", () => {
     // The old firmware is still loaded, but a run started now would be
     // stopped by the pending load a moment later.

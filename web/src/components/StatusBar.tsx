@@ -12,6 +12,7 @@ export function StatusBar({ state, haltReason }: StatusBarProps) {
     "load-failed": "Load failed",
     ready: "Ready",
     running: "Running",
+    "scenario-running": "Scenario running",
     paused: "Paused",
     halted: `Halted${haltReason ? `: ${haltReason}` : ""}`,
   };

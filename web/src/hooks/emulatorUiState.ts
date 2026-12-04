@@ -1,10 +1,11 @@
-/** Priority: loading, load failure, no firmware, halted, running, then idle. */
+/** Priority: loading, load failure, scenario running, no firmware, halted, running, then idle. */
 export type EmulatorUiState =
   | "no-firmware"
   | "loading"
   | "load-failed"
   | "ready"
   | "running"
+  | "scenario-running"
   | "paused"
   | "halted";
 
@@ -13,6 +14,7 @@ interface StateInput {
   loading?: boolean;
   loadError?: string | null;
   running?: boolean;
+  scenarioRunning?: boolean;
   halted?: boolean;
   tick?: number;
 }
@@ -21,6 +23,7 @@ interface StateInput {
 export function deriveEmulatorUiState(input: StateInput): EmulatorUiState {
   if (input.loading) return "loading";
   if (input.loadError) return "load-failed";
+  if (input.scenarioRunning) return "scenario-running";
   if (!input.loaded) return "no-firmware";
   if (input.halted) return "halted";
   if (input.running) return "running";

@@ -37,6 +37,56 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("tracks scenario events by epoch and hard stops after an unanswered Stop", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("export default {}", { seed: "7" }));
+    expect(result.current.scenario.status).toBe("loading-module");
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "scenario_run", source: "export default {}", seed: "7" });
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    expect(result.current.uiState).toBe("scenario-running");
+    simulateEvent({ type: "scenario_done", epoch: 1, passed: true, tick: 99, outcome: {}, text: "old", log: [] });
+    expect(result.current.scenario.status).toBe("running");
+    act(() => result.current.stopScenario());
+    const oldWorker = mockWorker;
+    act(() => vi.advanceTimersByTime(2000));
+    expect(oldWorker.terminate).toHaveBeenCalled();
+    expect(result.current.scenario.status).toBe("error");
+    expect(result.current.scenario.error).toMatch(/state was reset/);
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: new Uint8Array([1]) });
+  });
+
+  it("does not hard stop after an acknowledged scenario Stop", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    act(() => result.current.stopScenario());
+    simulateEvent({ type: "scenario_stopped", epoch: 2, tick: 12 });
+    act(() => vi.advanceTimersByTime(2100));
+    expect(mockWorker.terminate).not.toHaveBeenCalled();
+    expect(result.current.scenario.status).toBe("stopped");
+    expect(result.current.tick).toBe(12);
+  });
+
+  it("drops stale scenario diagnostics and type replies after a reset", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => {
+      result.current.compileScenario("bad");
+      result.current.requestScenarioTypes();
+      result.current.reset();
+    });
+    simulateEvent({ type: "scenario_compiled", epoch: 1, diagnostics: [{ message: "old" }] });
+    simulateEvent({ type: "scenario_types", epoch: 1, dts: "old" });
+    expect(result.current.scenario.diagnostics).toEqual([]);
+    expect(result.current.scenario.types).toBeNull();
+  });
   it("drops untagged output and stale warnings", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "test.elf"));

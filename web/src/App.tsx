@@ -116,6 +116,7 @@ function Workbench({
   const emu = useEmulatorWorker(board);
   const [readingFile, setReadingFile] = useState(false);
   const loadBusy = emu.loadInProgress || readingFile;
+  const scenarioBusy = emu.scenario?.status === "running" || emu.scenario?.status === "loading-module";
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);
@@ -189,7 +190,7 @@ function Workbench({
           <BoardSelector
             board={board}
             onChange={onBoardChange}
-            disabled={false}
+            disabled={scenarioBusy}
           />
           <div className="firmware-field">
             <span className="firmware-label">Firmware</span>
@@ -214,7 +215,7 @@ function Workbench({
               fileName={emu.fileName}
               loadError={emu.loadError}
               loadErrorKind={emu.loadErrorKind}
-              disabled={emu.running || loadBusy}
+              disabled={emu.running || scenarioBusy || loadBusy}
               loadInProgress={loadBusy}
               onBeginRead={emu.beginFileRead}
               onReadingChange={setReadingFile}
@@ -230,6 +231,7 @@ function Workbench({
             runRef={runRef}
             showHint={false}
             running={emu.running}
+            scenarioRunning={scenarioBusy}
             loaded={emu.loaded}
             halted={emu.halted}
             haltReason={emu.haltReason}
@@ -376,6 +378,7 @@ function Workbench({
                 output={emu.uartOutputs[port] ?? ""}
                 height={uartHeight}
                 onSend={sendToPort.get(port)}
+                inputDisabled={scenarioBusy}
               />
             ))}
             {emu.rttOutput && (

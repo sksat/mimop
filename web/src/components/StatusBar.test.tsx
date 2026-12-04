@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { StatusBar } from "./StatusBar";
 
 describe("StatusBar", () => {
-  it.each(["no-firmware", "loading", "load-failed", "ready", "running", "paused", "halted"] as const)("announces %s", (state) => {
+  it.each(["no-firmware", "loading", "load-failed", "ready", "running", "scenario-running", "paused", "halted"] as const)("announces %s", (state) => {
     render(<StatusBar state={state} haltReason="breakpoint" />);
-    const labels = { "no-firmware": "No firmware", loading: "Loading…", "load-failed": "Load failed", ready: "Ready", running: "Running", paused: "Paused", halted: "Halted: breakpoint" };
+    const labels = { "no-firmware": "No firmware", loading: "Loading…", "load-failed": "Load failed", ready: "Ready", running: "Running", "scenario-running": "Scenario running", paused: "Paused", halted: "Halted: breakpoint" };
     expect(screen.getByRole("status", { name: "Emulator state" })).toHaveTextContent(labels[state]);
     expect(screen.queryByText(/Board:/)).not.toBeInTheDocument();
   });

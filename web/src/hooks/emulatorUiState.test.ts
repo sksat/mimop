@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 
+describe("scenario UI priority", () => {
+  it("places an active scenario below load failures and above ordinary runtime states", () => {
+    expect(deriveEmulatorUiState({ loaded: true, scenarioRunning: true, running: true, halted: true })).toBe("scenario-running");
+    expect(deriveEmulatorUiState({ loaded: true, loading: true, scenarioRunning: true })).toBe("loading");
+    expect(deriveEmulatorUiState({ loaded: true, loadError: "bad", scenarioRunning: true })).toBe("load-failed");
+  });
+});
+
 describe("deriveEmulatorUiState", () => {
   it.each([
     [{ loaded: false }, "no-firmware"],

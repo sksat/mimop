@@ -787,7 +787,7 @@ body {
 .state-led { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
 .status-no-firmware .state-led { color: var(--led-unlit); }
 .status-ready .state-led { color: var(--accent-green); }
-.status-running .state-led { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+.status-scenario-running .state-led, .status-running .state-led { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
 .status-paused { color: var(--accent-orange); }
 .status-paused .state-led { background: var(--accent-orange); }
 .status-loading { color: var(--text-primary); }
