@@ -1,3 +1,7 @@
+use std::marker::PhantomData;
+
+use super::V6mProfile;
+
 /// CPU execution mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecMode {
@@ -6,15 +10,29 @@ pub enum ExecMode {
 }
 
 /// APSR (Application Program Status Register) flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Apsr {
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Apsr<P: V6mProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
     pub c: bool, // Carry
     pub v: bool, // Overflow
+    /// The only carrier of the profile type: `Registers<P>` and `CpuState<P>`
+    /// reach it through `apsr`, so all three stay zero-cost and layout-identical.
+    pub _profile: PhantomData<P>,
 }
 
-impl Apsr {
+impl<P: V6mProfile> std::fmt::Debug for Apsr<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Apsr")
+            .field("n", &self.n)
+            .field("z", &self.z)
+            .field("c", &self.c)
+            .field("v", &self.v)
+            .finish()
+    }
+}
+
+impl<P: V6mProfile> Apsr<P> {
     /// Pack APSR flags into the upper bits of xPSR (bits [31:28]).
     pub fn to_xpsr_bits(self) -> u32 {
         let mut bits = 0u32;
@@ -40,6 +58,7 @@ impl Apsr {
             z: bits & (1 << 30) != 0,
             c: bits & (1 << 29) != 0,
             v: bits & (1 << 28) != 0,
+            _profile: PhantomData,
         }
     }
 
@@ -60,19 +79,19 @@ impl Apsr {
 /// - `lr`: Link Register (R14)
 /// - `pc`: Program Counter (R15) — stores current instruction address
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Registers {
+pub struct Registers<P: V6mProfile> {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
     pub sp_process: u32,
     pub lr: u32,
     pub pc: u32,
-    pub apsr: Apsr,
+    pub apsr: Apsr<P>,
     pub primask: bool,
     pub control: u8, // bit 0: nPRIV, bit 1: SPSEL
     pub mode: ExecMode,
 }
 
-impl Default for Registers {
+impl<P: V6mProfile> Default for Registers<P> {
     fn default() -> Self {
         Self {
             r: [0; 13],
@@ -88,7 +107,7 @@ impl Default for Registers {
     }
 }
 
-impl Registers {
+impl<P: V6mProfile> Registers<P> {
     /// Get the active stack pointer value.
     pub fn sp(&self) -> u32 {
         if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
@@ -157,7 +176,7 @@ const REG_NAMES: [&str; 13] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
 ];
 
-impl essiun_core::board::Registers for Registers {
+impl<P: V6mProfile> essiun_core::board::Registers for Registers<P> {
     fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
         use essiun_core::board::RegValue;
         let name = name.to_ascii_lowercase();
@@ -218,9 +237,9 @@ impl essiun_core::board::Registers for Registers {
 ///
 /// Contains the register file (`reg`) plus execution control state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CpuState {
+pub struct CpuState<P: V6mProfile> {
     /// Register file.
-    pub reg: Registers,
+    pub reg: Registers<P>,
     /// Set by WFE instruction, consumed by system-level handler.
     pub wfe_requested: bool,
     /// Set by SEV instruction, consumed by system-level handler.
@@ -229,15 +248,15 @@ pub struct CpuState {
 
 // Convenience delegation: CpuState proxies all register access to self.reg.
 // This allows existing code to call cpu.r, cpu.pc etc. through Deref.
-impl std::ops::Deref for CpuState {
-    type Target = Registers;
-    fn deref(&self) -> &Registers {
+impl<P: V6mProfile> std::ops::Deref for CpuState<P> {
+    type Target = Registers<P>;
+    fn deref(&self) -> &Registers<P> {
         &self.reg
     }
 }
 
-impl std::ops::DerefMut for CpuState {
-    fn deref_mut(&mut self) -> &mut Registers {
+impl<P: V6mProfile> std::ops::DerefMut for CpuState<P> {
+    fn deref_mut(&mut self) -> &mut Registers<P> {
         &mut self.reg
     }
 }
@@ -246,7 +265,7 @@ impl std::ops::DerefMut for CpuState {
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 // ---------------------------------------------------------------------------
 
-impl essiun_core::isa_spec::CpuSnapshot for CpuState {
+impl<P: V6mProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
         self.reg.pc as u64
     }
@@ -273,6 +292,11 @@ impl essiun_core::isa_spec::CpuSnapshot for CpuState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v6m::CortexM0Plus;
+
+    type Apsr = super::Apsr<CortexM0Plus>;
+    type Registers = super::Registers<CortexM0Plus>;
+    type CpuState = super::CpuState<CortexM0Plus>;
 
     #[test]
     fn default_state() {
@@ -351,6 +375,7 @@ mod tests {
             z: false,
             c: true,
             v: false,
+            ..Default::default()
         };
         let xpsr = s.xpsr();
         assert_eq!(xpsr & (1 << 31), 1 << 31); // N
@@ -408,6 +433,7 @@ mod tests {
             z: true,
             c: false,
             v: false,
+            ..Default::default()
         };
         reg
     }

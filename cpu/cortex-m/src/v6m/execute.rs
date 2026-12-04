@@ -1,5 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
+use super::V6mProfile;
 use super::decode::{self, DecodedInsn};
 use super::exc_return;
 use super::state::CpuState;
@@ -32,7 +33,7 @@ fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
 }
 
 /// Evaluate ARM condition code against APSR flags.
-fn eval_condition(cond: u8, apsr: &super::Apsr) -> bool {
+fn eval_condition<P: V6mProfile>(cond: u8, apsr: &super::Apsr<P>) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ: Z==1
         0b0001 => !apsr.z,                       // NE: Z==0
@@ -54,7 +55,7 @@ fn eval_condition(cond: u8, apsr: &super::Apsr) -> bool {
 }
 
 /// Read special register by SYSm encoding (for MRS).
-fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
+fn read_special_reg<P: V6mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     match sysm {
         0 => state.xpsr(),     // APSR
         1 => state.xpsr(),     // IAPSR
@@ -75,7 +76,7 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
 }
 
 /// Write special register by SYSm encoding (for MSR).
-fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
+fn write_special_reg<P: V6mProfile>(state: &mut CpuState<P>, sysm: u8, value: u32) {
     match sysm {
         0..=3 => {
             // Write APSR bits (N/Z/C/V in bits [31:28])
@@ -102,8 +103,8 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
 ///
 /// `nvic` is needed for EXC_RETURN handling on BX instructions. Pass `None`
 /// if exception return is not needed (e.g., in unit tests without NVIC).
-pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn execute_one<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(), CpuError> {
@@ -113,8 +114,8 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
 
 /// Fetch and decode the instruction at the current PC.
 /// Returns the decoded instruction and its width in bytes.
-pub fn fetch_decode<Ctx, B: BusAccessor<Ctx>>(
-    state: &CpuState,
+pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(DecodedInsn, u32), CpuError> {
@@ -131,8 +132,8 @@ pub fn fetch_decode<Ctx, B: BusAccessor<Ctx>>(
 
 /// Execute an already-decoded instruction and advance PC.
 #[inline]
-pub fn execute_decoded<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn execute_decoded<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
@@ -152,8 +153,8 @@ pub fn execute_decoded<Ctx, B: BusAccessor<Ctx>>(
 // through memory) cost ~40 host insn per emulated instruction (2026-11).
 // Keep the number of call sites small; see `system::cached_decode`.
 #[inline(always)]
-fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
@@ -771,7 +772,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::v6m::state::Registers;
+    use crate::v6m::CortexM0Plus;
+    type CpuState = super::CpuState<CortexM0Plus>;
+    type Registers = crate::v6m::state::Registers<CortexM0Plus>;
     use essiun_core::bus::MockBus;
 
     fn setup(pc: u32, instructions: &[u16]) -> (CpuState, MockBus) {
