@@ -58,3 +58,38 @@ describe("useSampleLoader", () => {
     expect(callbacks.retryLoad).toHaveBeenCalledOnce();
   });
 });
+
+describe("shared firmware source", () => {
+  it("loads an id from the manifest even before samples state updates", async () => {
+    vi.mocked(getSamplesForBoard).mockResolvedValue([sample]);
+    vi.mocked(loadSample).mockResolvedValue(new Uint8Array([1, 2]));
+    const { result } = renderHook(() => useSampleLoader("pico", callbacks));
+    let found: Sample | false = false;
+    await act(async () => { found = await result.current.loadSampleById("blink"); });
+    expect(found).toEqual(sample);
+    expect(result.current.source).toEqual({ kind: "sample", sample });
+    expect(await result.current.loadSampleById("absent")).toBe(false);
+  });
+  it("keeps the previous source when a sample fetch fails", async () => {
+    vi.mocked(loadSample).mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useSampleLoader("pico", callbacks));
+    act(() => result.current.loadFile(new Uint8Array([1]), "manual.elf"));
+    await act(async () => {
+      await result.current.loadSelectedSample(sample);
+    });
+    expect(callbacks.failSampleLoad).toHaveBeenCalled();
+    expect(result.current.source).toEqual({
+      kind: "file", name: "manual.elf", bytes: new Uint8Array([1]),
+    });
+  });
+  it("tracks files and clears source on load failure", async () => {
+    const { result, rerender } = renderHook(
+      ({ loadError }) => useSampleLoader("pico", { ...callbacks, loadError }),
+      { initialProps: { loadError: null as string | null } },
+    );
+    act(() => result.current.loadFile(new Uint8Array([1]), "manual.elf"));
+    expect(result.current.source).toEqual({ kind: "file", name: "manual.elf", bytes: new Uint8Array([1]) });
+    act(() => rerender({ loadError: "failed" }));
+    expect(result.current.source).toBeNull();
+  });
+});

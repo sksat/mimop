@@ -22,6 +22,37 @@ when the firmware uses them; otherwise supported boards show a quiet RTT
 capability note. All controls are reachable by Tab. Escape closes the debug
 drawer.
 
+## Sharing links
+
+Press **Share** in the toolbar to copy a link with the selected board, loaded
+bundled sample or small ELF, and speed setting. Opening it loads the firmware
+without running it; press Run when ready. If the ELF is too large, the button
+offers a link without firmware.
+
+The state is stored in URL fragment parameters, for example:
+
+```text
+#v=1&board=pico&sample=rp2040-blink&speed=0.5
+#v=1&board=pico&elf=<base64url(deflate-raw ELF bytes)>&name=blink.elf&speed=unlimited
+```
+
+| Parameter | Meaning |
+|---|---|
+| `v` | Format version; currently `1` |
+| `board` | Board identifier |
+| `sample` | Bundled sample identifier, exclusive with `elf` |
+| `elf` | Base64url encoded raw-deflate ELF bytes, exclusive with `sample` |
+| `name` | Optional displayed ELF filename |
+| `speed` | Optional speed: `0.1`, `0.5`, `1`, `2`, or `unlimited` |
+
+Embedded ELF data is limited to 32 KiB of encoded text and 1 MiB after
+decompression, and must start with ELF magic bytes. Unknown parameters are
+ignored; later fields such as `scenario` can use the same version 1 format.
+
+The fragment (`#...`) is never sent to the web server in HTTP requests, so
+embedded firmware stays between people who have the link. Anyone with the
+link can read it, and links may persist in browser history or chat logs.
+
 ## Layout
 
 | Path | Contents |

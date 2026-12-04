@@ -39,7 +39,7 @@ test.describe("RTT/defmt browser integration", () => {
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "bare_blink.elf"));
 
     await expect(page.getByText("RTT: not used by this firmware (no _SEGGER_RTT symbol)")).toBeVisible();
-    await expect(page.getByRole("status")).toHaveCount(1);
+    await expect(page.getByRole("status").filter({ hasText: "RTT" })).toHaveCount(0);
 
     // RTT/defmt output panel should NOT appear
     await expect(

@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import {
+  encodeShareFragment,
+  decodeShareFragment,
+  isShareFragment,
+  buildShareUrl,
+  MAX_ELF_PARAM_CHARS,
+  MAX_ELF_BYTES,
+  ShareLinkError,
+  ShareTooLargeError,
+} from "./link";
+import { deflateRaw } from "./compression";
+import { toBase64Url } from "./base64url";
+
+const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
+
+describe("share fragment", () => {
+  it("round trips sample and speed, and ignores future fields", async () => {
+    const hash = await encodeShareFragment({
+      v: 1, board: "pico", sample: "rp2040-blink", speed: 0.5,
+    });
+    expect(hash).toBe("#v=1&board=pico&sample=rp2040-blink&speed=0.5");
+    expect(await decodeShareFragment(`${hash}&scenario=next`)).toEqual({
+      v: 1, board: "pico", sample: "rp2040-blink", speed: 0.5,
+    });
+  });
+
+  it("round trips embedded ELF and sanitizes its name", async () => {
+    const hash = await encodeShareFragment({
+      v: 1, board: "pico", elf: { name: "blink.elf", bytes: elf },
+      speed: "unlimited",
+    });
+    expect(await decodeShareFragment(hash)).toEqual({
+      v: 1, board: "pico", elf: { name: "blink.elf", bytes: elf },
+      speed: "unlimited",
+    });
+    const renamed = new URLSearchParams(hash.slice(1));
+    renamed.set("name", "folder/odd ?!.elf");
+    expect((await decodeShareFragment(`#${renamed}`)).elf?.name)
+      .toBe("odd___.elf");
+    renamed.set("name", `folder\\${"a".repeat(70)} ?!.elf`);
+    expect((await decodeShareFragment(`#${renamed}`)).elf?.name)
+      .toBe("a".repeat(64));
+  });
+
+  it.each([
+    "#", "#board=pico", "#v=3&board=pico", "#v=abc&board=pico",
+    "#v=1&board=nope", "#v=1&board=pico&sample=Bad!",
+    "#v=1&board=pico&sample=x&elf=AA", "#v=1&board=pico&elf=a!",
+    "#v=1&board=pico&speed=3",
+  ])("rejects invalid %s", async (hash) => {
+    await expect(decodeShareFragment(hash)).rejects.toBeInstanceOf(ShareLinkError);
+  });
+
+  it("explains newer versions", async () => {
+    await expect(decodeShareFragment("#v=2&board=pico"))
+      .rejects.toThrow(/newer version/i);
+  });
+
+  it("enforces encoded and decoded limits and ELF magic", async () => {
+    await expect(decodeShareFragment(
+      `#v=1&board=pico&elf=${"A".repeat(MAX_ELF_PARAM_CHARS + 1)}`,
+    )).rejects.toThrow(/too large/i);
+    const bomb = toBase64Url(await deflateRaw(new Uint8Array(MAX_ELF_BYTES + 1)));
+    await expect(decodeShareFragment(`#v=1&board=pico&elf=${bomb}`))
+      .rejects.toThrow(/too large/i);
+    const badMagic = toBase64Url(await deflateRaw(new Uint8Array([1, 2, 3, 4])));
+    await expect(decodeShareFragment(`#v=1&board=pico&elf=${badMagic}`))
+      .rejects.toThrow(/ELF/i);
+    const random = new Uint8Array(40000);
+    let seed = 1;
+    for (let i = 0; i < random.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      random[i] = seed >>> 24;
+    }
+    await expect(encodeShareFragment({
+      v: 1, board: "pico", elf: { name: "x", bytes: random },
+    })).rejects.toBeInstanceOf(ShareTooLargeError);
+  });
+
+  it("accepts the decoded boundary and rejects the next byte", async () => {
+    const bytes = new Uint8Array(MAX_ELF_BYTES);
+    bytes.set(elf.subarray(0, 4));
+    const encoded = toBase64Url(await deflateRaw(bytes));
+    expect((await decodeShareFragment(`#v=1&board=pico&elf=${encoded}`))
+      .elf?.bytes.length).toBe(MAX_ELF_BYTES);
+    const larger = new Uint8Array(MAX_ELF_BYTES + 1);
+    larger.set(elf.subarray(0, 4));
+    await expect(decodeShareFragment(
+      `#v=1&board=pico&elf=${toBase64Url(await deflateRaw(larger))}`,
+    )).rejects.toThrow(/too large/i);
+    await expect(decodeShareFragment(
+      `#v=1&board=pico&elf=${"A".repeat(MAX_ELF_PARAM_CHARS)}`,
+    )).rejects.not.toThrow(/too large/i);
+    await expect(decodeShareFragment(
+      `#v=1&board=pico&elf=${"A".repeat(MAX_ELF_PARAM_CHARS + 1)}`,
+    )).rejects.toThrow(/too large/i);
+  });
+
+  it("refuses to encode an ELF the decoder would reject", async () => {
+    const bytes = new Uint8Array(MAX_ELF_BYTES + 1);
+    bytes.set(elf.subarray(0, 4));
+    await expect(encodeShareFragment({
+      v: 1, board: "pico", elf: { name: "big.elf", bytes },
+    })).rejects.toBeInstanceOf(ShareTooLargeError);
+  });
+
+  it("rejects mutually exclusive sources while encoding", async () => {
+    await expect(encodeShareFragment({
+      v: 1, board: "pico", sample: "blink",
+      elf: { name: "blink.elf", bytes: elf },
+    })).rejects.toBeInstanceOf(ShareLinkError);
+  });
+
+  it("replaces fragments and recognizes only versioned hashes", () => {
+    expect(buildShareUrl("https://example.com/app?q=1#old", "#v=1"))
+      .toBe("https://example.com/app?q=1#v=1");
+    expect(isShareFragment("#other=1")).toBe(false);
+    expect(isShareFragment("#v=2")).toBe(true);
+  });
+});

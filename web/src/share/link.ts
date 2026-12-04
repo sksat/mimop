@@ -1,0 +1,115 @@
+import { BOARDS } from "../boards";
+import type { Board } from "../wasm";
+import type { SpeedTarget } from "../worker/protocol";
+import { fromBase64Url, toBase64Url } from "./base64url";
+import { deflateRaw, inflateRaw } from "./compression";
+
+export const MAX_ELF_PARAM_CHARS = 32 * 1024;
+export const MAX_ELF_BYTES = 1024 * 1024;
+
+export interface SharedState {
+  v: 1;
+  board: Board;
+  sample?: string;
+  elf?: { name: string; bytes: Uint8Array };
+  speed?: SpeedTarget;
+}
+
+export class ShareLinkError extends Error {
+  name = "ShareLinkError";
+}
+
+export class ShareTooLargeError extends ShareLinkError {
+  name = "ShareTooLargeError";
+}
+
+/** Unknown version 1 fields are ignored to permit future fields such as scenario. */
+export async function encodeShareFragment(state: SharedState): Promise<string> {
+  if (state.sample && state.elf) {
+    throw new ShareLinkError("A link cannot contain both a sample and firmware.");
+  }
+  const params = new URLSearchParams({ v: "1", board: state.board });
+  if (state.sample) params.set("sample", state.sample);
+  if (state.elf) {
+    // Highly compressible images can fit the parameter limit yet exceed
+    // the decoder's bomb guard, which would yield a link nobody can open.
+    if (state.elf.bytes.length > MAX_ELF_BYTES) {
+      throw new ShareTooLargeError("Firmware is too large to embed in a link.");
+    }
+    const encoded = toBase64Url(await deflateRaw(state.elf.bytes));
+    if (encoded.length > MAX_ELF_PARAM_CHARS) {
+      throw new ShareTooLargeError("Firmware is too large to embed in a link.");
+    }
+    params.set("elf", encoded);
+    params.set("name", state.elf.name);
+  }
+  if (state.speed !== undefined) params.set("speed", String(state.speed));
+  return `#${params}`;
+}
+
+export function isShareFragment(hash: string): boolean {
+  return new URLSearchParams(hash.replace(/^#/, "")).has("v");
+}
+
+export async function decodeShareFragment(hash: string): Promise<SharedState> {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const version = params.get("v");
+  if (version !== "1") {
+    if (version && /^\d+$/.test(version) && Number(version) > 1) {
+      throw new ShareLinkError("This link was made by a newer version of essiun.");
+    }
+    throw new ShareLinkError("Missing or unsupported share link version.");
+  }
+
+  const boardValue = params.get("board");
+  if (!BOARDS.some((entry) => entry.id === boardValue)) {
+    throw new ShareLinkError("Unknown board in shared link.");
+  }
+  const board = boardValue as Board;
+  const sample = params.get("sample");
+  const elfText = params.get("elf");
+  if (sample !== null && !/^[a-z0-9-]+$/.test(sample)) {
+    throw new ShareLinkError("Invalid sample id in shared link.");
+  }
+  if (sample !== null && elfText !== null) {
+    throw new ShareLinkError("A link cannot contain both a sample and firmware.");
+  }
+
+  const state: SharedState = { v: 1, board };
+  if (sample !== null) state.sample = sample;
+  if (elfText !== null) {
+    if (elfText.length > MAX_ELF_PARAM_CHARS) {
+      throw new ShareLinkError("Embedded firmware is too large.");
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = await inflateRaw(fromBase64Url(elfText), MAX_ELF_BYTES);
+    } catch (error) {
+      throw new ShareLinkError(
+        error instanceof Error ? error.message : "Invalid embedded firmware.",
+      );
+    }
+    if (bytes.length < 4 || bytes[0] !== 0x7f || bytes[1] !== 0x45 ||
+      bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+      throw new ShareLinkError("Embedded firmware is not an ELF file.");
+    }
+    const rawName = params.get("name")?.split(/[\\/]/).pop() || "shared.elf";
+    state.elf = {
+      name: rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "shared.elf",
+      bytes,
+    };
+  }
+
+  const speed = params.get("speed");
+  if (speed !== null) {
+    if (!["0.1", "0.5", "1", "2", "unlimited"].includes(speed)) {
+      throw new ShareLinkError("Invalid speed in shared link.");
+    }
+    state.speed = speed === "unlimited" ? "unlimited" : Number(speed);
+  }
+  return state;
+}
+
+export function buildShareUrl(base: string, fragment: string): string {
+  return `${base.split("#", 1)[0]}${fragment}`;
+}

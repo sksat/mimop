@@ -1,0 +1,102 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Sample } from "../samples";
+import { decodeShareFragment } from "../share/link";
+import { useShareLink, type FirmwareSource } from "./useShareLink";
+
+const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2]);
+const sample: Sample = {
+  id: "blink", file: "blink.elf", title: "Blink", boards: ["pico"],
+  description: "", size: 1, sha256: "", license: "MPL-2.0", source: [],
+};
+const writeText = vi.fn().mockResolvedValue(undefined);
+
+function setup(source: FirmwareSource = null, loaded = true,
+  fileName: string | null = null, targetSpeed: 0.5 | "unlimited" = "unlimited") {
+  return renderHook(() => useShareLink({
+    board: "pico", source, loaded, fileName, targetSpeed,
+  }));
+}
+
+async function copiedState() {
+  const url = writeText.mock.lastCall?.[0] as string;
+  return decodeShareFragment(new URL(url).hash);
+}
+
+beforeEach(() => {
+  writeText.mockReset().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText },
+  });
+});
+
+describe("useShareLink", () => {
+  it("omits unlimited speed and includes a selected speed", async () => {
+    const first = setup();
+    await act(async () => first.result.current.share());
+    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+    first.unmount();
+    const second = setup(null, true, null, 0.5);
+    await act(async () => second.result.current.share());
+    expect((await copiedState()).speed).toBe(0.5);
+  });
+
+  it("includes a loaded sample only while its name matches", async () => {
+    const source: FirmwareSource = { kind: "sample", sample };
+    for (const [loaded, name, expected] of [
+      [true, "blink.elf", "blink"],
+      [false, "blink.elf", undefined],
+      [true, "other.elf", undefined],
+    ] as const) {
+      const hook = setup(source, loaded, name);
+      await act(async () => hook.result.current.share());
+      expect((await copiedState()).sample).toBe(expected);
+      hook.unmount();
+    }
+  });
+
+  it("embeds a loaded ELF and omits it when the source name differs", async () => {
+    const source: FirmwareSource = { kind: "file", name: "demo.elf", bytes: elf };
+    const first = setup(source, true, "demo.elf");
+    await act(async () => first.result.current.share());
+    expect((await copiedState()).elf).toEqual({ name: "demo.elf", bytes: elf });
+    first.unmount();
+    const second = setup(source, true, "other.elf");
+    await act(async () => second.result.current.share());
+    expect((await copiedState()).elf).toBeUndefined();
+  });
+
+  it("reports oversized firmware and offers a board-only link", async () => {
+    const bytes = new Uint8Array(40000);
+    bytes.set(elf);
+    let seed = 1;
+    for (let i = elf.length; i < bytes.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      bytes[i] = seed >>> 24;
+    }
+    const hook = setup({ kind: "file", name: "big.elf", bytes }, true, "big.elf");
+    await act(async () => hook.result.current.share());
+    expect(hook.result.current.status).toEqual({ kind: "too-large", sizeBytes: bytes.length });
+    await act(async () => hook.result.current.shareWithoutFirmware());
+    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+  });
+
+  it("removes a sample from a link without firmware", async () => {
+    const hook = setup({ kind: "sample", sample }, true, "blink.elf");
+    await act(async () => hook.result.current.shareWithoutFirmware());
+    expect(await copiedState()).toEqual({ v: 1, board: "pico" });
+  });
+
+  it.each(["missing", "rejecting"])("reports %s clipboard with the URL", async (mode) => {
+    if (mode === "missing") {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    } else {
+      writeText.mockRejectedValue(new Error("denied"));
+    }
+    const hook = setup();
+    await act(async () => hook.result.current.share());
+    expect(hook.result.current.status).toMatchObject({
+      kind: "copy-failed", url: expect.stringContaining("#v=1&board=pico"),
+    });
+  });
+});
