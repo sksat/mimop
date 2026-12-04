@@ -270,7 +270,9 @@ SoC-visible effect. RegExp line patterns use Rust regex syntax, without
 lookaround or backreferences.
 
 In the Web UI, open **Scenarios** below the UART output to edit and run a
-TypeScript scenario. It uses the same executor as the CLI. Share links can
+TypeScript scenario. It uses the same executor as the CLI and gives the same
+results, except for the recursion depth at which a too-deep script fails and the
+`**` operator, which can differ in the last bit (use `Math.pow`). Share links can
 include the current scenario source; opening a link fills the editor but never
 starts the scenario or firmware automatically.
 See [DESIGN.md §11.7](DESIGN.md#117-シナリオ-typescript) and
