@@ -1,3 +1,4 @@
+mod sysctrl;
 use std::collections::HashMap;
 
 use essiun_core::board::UartRxAccept;
@@ -5,6 +6,7 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
+use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
@@ -81,7 +83,7 @@ impl Peripherals {
         let hz = self
             .clocks
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
-            .unwrap_or(48_000_000);
+            .unwrap_or(UART_REF_CLK_HZ);
         self.uart0.set_ref_clk_hz(hz);
         self.uart1.set_ref_clk_hz(hz);
     }
@@ -4278,45 +4280,7 @@ impl Rp2040System {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                if (0x4001_c000..0x4001_d000).contains(&addr) {
-                    return self
-                        .periph
-                        .stubs
-                        .iter()
-                        .find(|s| s.contains(addr))
-                        .map(|s| s.read(addr));
-                }
-                if Psm::contains(addr) {
-                    return Some(self.periph.psm.read(addr & 0xfff));
-                }
-                if Resets::contains(addr) {
-                    return Some(self.periph.resets.read(addr & 0xfff));
-                }
-                if Vreg::contains(addr) {
-                    return Some(self.periph.vreg.read(addr & 0xfff));
-                }
-                if Clocks::contains(addr) {
-                    return Some(self.periph.clocks.read(addr & 0xfff));
-                }
-                if Xosc::contains(addr) {
-                    return Some(self.periph.xosc.read(addr & 0xfff, self.current_tick.0));
-                }
-                let stable = self.periph.xosc.stable(self.current_tick.0);
-                if self.periph.pll_sys.contains(addr) {
-                    return Some(self.periph.pll_sys.read(addr & 0xfff, stable));
-                }
-                if self.periph.pll_usb.contains(addr) {
-                    return Some(self.periph.pll_usb.read(addr & 0xfff, stable));
-                }
-                if Watchdog::contains(addr) {
-                    return Some(self.periph.watchdog.read(addr & 0xfff));
-                }
-                for stub in self.periph.stubs.iter() {
-                    if stub.contains(addr) {
-                        return Some(stub.read(addr));
-                    }
-                }
-                None
+                sysctrl::read(&self.periph, addr, self.current_tick.0)
             }
         }
     }
@@ -4822,45 +4786,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                if (0x4001_c000..0x4001_d000).contains(&addr) {
-                    return self
-                        .periph
-                        .stubs
-                        .iter()
-                        .find(|s| s.contains(addr))
-                        .map(|s| s.read(addr));
-                }
-                if Psm::contains(addr) {
-                    return Some(self.periph.psm.read(addr & 0xfff));
-                }
-                if Resets::contains(addr) {
-                    return Some(self.periph.resets.read(addr & 0xfff));
-                }
-                if Vreg::contains(addr) {
-                    return Some(self.periph.vreg.read(addr & 0xfff));
-                }
-                if Clocks::contains(addr) {
-                    return Some(self.periph.clocks.read(addr & 0xfff));
-                }
-                if Xosc::contains(addr) {
-                    return Some(self.periph.xosc.read(addr & 0xfff, self.current_tick.0));
-                }
-                let stable = self.periph.xosc.stable(self.current_tick.0);
-                if self.periph.pll_sys.contains(addr) {
-                    return Some(self.periph.pll_sys.read(addr & 0xfff, stable));
-                }
-                if self.periph.pll_usb.contains(addr) {
-                    return Some(self.periph.pll_usb.read(addr & 0xfff, stable));
-                }
-                if Watchdog::contains(addr) {
-                    return Some(self.periph.watchdog.read(addr & 0xfff));
-                }
-                for stub in self.periph.stubs.iter() {
-                    if stub.contains(addr) {
-                        return Some(stub.read(addr));
-                    }
-                }
-                None
+                sysctrl::read(self.periph, addr, self.current_tick.0)
             }
         }
     }
@@ -4994,70 +4920,14 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                if (0x4001_c000..0x4001_d000).contains(&addr)
-                    && let Some(stub) = self.periph.stubs.iter_mut().find(|s| s.contains(addr))
-                {
-                    stub.write(addr, write_kind.apply(stub.read(addr), value));
-                    return true;
-                }
-                if Psm::contains(addr) {
-                    write_psm(self.periph, self.effects, addr, value, write_kind);
-                    if self.periph.psm.read(4) & (1 << 15) != 0 {
-                        self.periph.leniency.record(Leniency::PsmProc0ResetIgnored);
-                    }
-                    return true;
-                }
-                if Resets::contains(addr) {
-                    self.periph.resets.write(addr & 0xfff, value, write_kind);
-                    if addr & 0xfff == 0 {
-                        self.periph.leniency.record(Leniency::ResetsAccessUngated);
-                    }
-                    return true;
-                }
-                if Vreg::contains(addr) {
-                    self.periph.vreg.write(addr & 0xfff, value, write_kind);
-                    return true;
-                }
-                if Clocks::contains(addr) {
-                    self.periph.clocks.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if Xosc::contains(addr) {
-                    self.periph
-                        .xosc
-                        .write(addr & 0xfff, value, write_kind, self.current_tick.0);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if self.periph.pll_sys.contains(addr) {
-                    self.periph.pll_sys.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if self.periph.pll_usb.contains(addr) {
-                    self.periph.pll_usb.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if Watchdog::contains(addr) {
-                    self.periph.watchdog.write(addr & 0xfff, value, write_kind);
-                    if self.periph.watchdog.read(0) & (3 << 30) != 0 {
-                        self.periph.leniency.record(Leniency::WatchdogResetIgnored);
-                    }
-                    return true;
-                }
-                for stub in self.periph.stubs.iter_mut() {
-                    if stub.contains(addr) {
-                        if write_kind == WriteKind::Normal {
-                            stub.write(addr, value);
-                        } else {
-                            stub.write(addr, write_kind.apply(stub.read(addr), value));
-                        }
-                        return true;
-                    }
-                }
-                false
+                sysctrl::write(
+                    self.periph,
+                    self.effects,
+                    addr,
+                    value,
+                    write_kind,
+                    self.current_tick.0,
+                )
             }
         }
     }
@@ -5397,45 +5267,7 @@ impl<'a> SystemBus<'a> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                if (0x4001_c000..0x4001_d000).contains(&addr) {
-                    return self
-                        .periph
-                        .stubs
-                        .iter()
-                        .find(|s| s.contains(addr))
-                        .map(|s| s.read(addr));
-                }
-                if Psm::contains(addr) {
-                    return Some(self.periph.psm.read(addr & 0xfff));
-                }
-                if Resets::contains(addr) {
-                    return Some(self.periph.resets.read(addr & 0xfff));
-                }
-                if Vreg::contains(addr) {
-                    return Some(self.periph.vreg.read(addr & 0xfff));
-                }
-                if Clocks::contains(addr) {
-                    return Some(self.periph.clocks.read(addr & 0xfff));
-                }
-                if Xosc::contains(addr) {
-                    return Some(self.periph.xosc.read(addr & 0xfff, self.current_tick.0));
-                }
-                let stable = self.periph.xosc.stable(self.current_tick.0);
-                if self.periph.pll_sys.contains(addr) {
-                    return Some(self.periph.pll_sys.read(addr & 0xfff, stable));
-                }
-                if self.periph.pll_usb.contains(addr) {
-                    return Some(self.periph.pll_usb.read(addr & 0xfff, stable));
-                }
-                if Watchdog::contains(addr) {
-                    return Some(self.periph.watchdog.read(addr & 0xfff));
-                }
-                for stub in self.periph.stubs.iter() {
-                    if stub.contains(addr) {
-                        return Some(stub.read(addr));
-                    }
-                }
-                None
+                sysctrl::read(self.periph, addr, self.current_tick.0)
             }
         }
     }
@@ -5602,70 +5434,14 @@ impl<'a> SystemBus<'a> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                if (0x4001_c000..0x4001_d000).contains(&addr)
-                    && let Some(stub) = self.periph.stubs.iter_mut().find(|s| s.contains(addr))
-                {
-                    stub.write(addr, write_kind.apply(stub.read(addr), value));
-                    return true;
-                }
-                if Psm::contains(addr) {
-                    write_psm(self.periph, self.effects, addr, value, write_kind);
-                    if self.periph.psm.read(4) & (1 << 15) != 0 {
-                        self.periph.leniency.record(Leniency::PsmProc0ResetIgnored);
-                    }
-                    return true;
-                }
-                if Resets::contains(addr) {
-                    self.periph.resets.write(addr & 0xfff, value, write_kind);
-                    if addr & 0xfff == 0 {
-                        self.periph.leniency.record(Leniency::ResetsAccessUngated);
-                    }
-                    return true;
-                }
-                if Vreg::contains(addr) {
-                    self.periph.vreg.write(addr & 0xfff, value, write_kind);
-                    return true;
-                }
-                if Clocks::contains(addr) {
-                    self.periph.clocks.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if Xosc::contains(addr) {
-                    self.periph
-                        .xosc
-                        .write(addr & 0xfff, value, write_kind, self.current_tick.0);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if self.periph.pll_sys.contains(addr) {
-                    self.periph.pll_sys.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if self.periph.pll_usb.contains(addr) {
-                    self.periph.pll_usb.write(addr & 0xfff, value, write_kind);
-                    self.periph.update_uart_clock(self.current_tick.0);
-                    return true;
-                }
-                if Watchdog::contains(addr) {
-                    self.periph.watchdog.write(addr & 0xfff, value, write_kind);
-                    if self.periph.watchdog.read(0) & (3 << 30) != 0 {
-                        self.periph.leniency.record(Leniency::WatchdogResetIgnored);
-                    }
-                    return true;
-                }
-                for stub in self.periph.stubs.iter_mut() {
-                    if stub.contains(addr) {
-                        if write_kind == WriteKind::Normal {
-                            stub.write(addr, value);
-                        } else {
-                            stub.write(addr, write_kind.apply(stub.read(addr), value));
-                        }
-                        return true;
-                    }
-                }
-                false
+                sysctrl::write(
+                    self.periph,
+                    self.effects,
+                    addr,
+                    value,
+                    write_kind,
+                    self.current_tick.0,
+                )
             }
         }
     }
