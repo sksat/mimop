@@ -72,8 +72,7 @@ fn semihosting_hello_cargo_runner() {
     assert!(
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .any(|line| line.starts_with("cmdline: hello-")
-                && line.trim_end_matches('\0').ends_with(" foo --bar")),
+            .any(|line| line.starts_with("cmdline: hello-") && line.ends_with(" foo --bar")),
         "{}",
         output(&out)
     );
