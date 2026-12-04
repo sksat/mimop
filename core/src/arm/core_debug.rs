@@ -50,8 +50,8 @@ pub mod dhcsr {
 /// DCRSR bit definitions.
 pub mod dcrsr {
     pub const REGWNR: u32 = 1 << 16;
-    /// REGSEL field: bits [4:0] on ARMv6-M/ARMv7-M (5 bits, max 31).
-    /// ARMv8-M extends this to bits [6:0].
+    /// REGSEL field: bits `[4:0]` on ARMv6-M/ARMv7-M (5 bits, max 31).
+    /// ARMv8-M extends this to bits `[6:0]`.
     pub const REGSEL_MASK: u32 = 0x1F;
 }
 
@@ -161,7 +161,7 @@ pub enum DcrsrAction {
     WriteReg { reg: u16, value: u32 },
 }
 
-/// BP_MATCH / REPLACE field (bits [31:30] of FP_COMP).
+/// BP_MATCH / REPLACE field (bits `[31:30]` of FP_COMP).
 /// Controls halfword-granularity breakpoints for Thumb code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BpMatch {

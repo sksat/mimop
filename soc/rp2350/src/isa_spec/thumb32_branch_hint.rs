@@ -1,6 +1,6 @@
 //! Thumb-32 wide branch and preload-hint specs.
 //!
-//! Phase S-2 Steps 84-86 (B.W T4 unconditional, B<cond>.W T3, PLD imm T3)
+//! Phase S-2 Steps 84-86 (B.W T4 unconditional, B`<cond>`.W T3, PLD imm T3)
 //! and Step 115 (PLI imm T3). Shared helpers live in the parent module
 //! (`use super::*`).
 

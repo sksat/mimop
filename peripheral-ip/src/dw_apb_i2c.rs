@@ -522,7 +522,7 @@ impl I2c {
     }
 
     /// Write a register. IC_DATA_CMD writes queue a command (see
-    /// [`I2c::write_data_cmd`]).
+    /// `I2c::write_data_cmd`).
     pub fn write(&mut self, offset: u32, value: u32) {
         match offset {
             IC_CON => {

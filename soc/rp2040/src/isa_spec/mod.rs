@@ -2,17 +2,17 @@
 //!
 //! Split into submodules by instruction category:
 //!
-//! - [`arith_reg`]      — register-form arithmetic (ADDS_REG3, SUBS_REG3, ADCS, SBCS, RSBS, MULS)
-//! - [`logic_reg`]      — register-form bitwise logic (ANDS, EORS, ORRS, MVNS, BICS)
-//! - [`compare_reg`]    — register-form compare/test (CMP, TST, CMN)
-//! - [`shift_reg`]      — register-form shifts (LSLS, LSRS, ASRS, RORS)
-//! - [`shift_add_imm`]   — immediate-form shifts + 3-bit immediate add/sub
-//! - [`imm8`]             — 8-bit immediate MOV/CMP/ADD/SUB
-//! - [`load_store_imm`]   — immediate-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH imm5, LDR literal, LDR/STR SP-relative)
-//! - [`load_store_reg`]   — register-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH reg)
-//! - [`extend_reverse`]   — sign/zero extend + byte reverse (SXTB/SXTH/UXTB/UXTH/REV/REV16/REVSH)
+//! - `arith_reg`      — register-form arithmetic (ADDS_REG3, SUBS_REG3, ADCS, SBCS, RSBS, MULS)
+//! - `logic_reg`      — register-form bitwise logic (ANDS, EORS, ORRS, MVNS, BICS)
+//! - `compare_reg`    — register-form compare/test (CMP, TST, CMN)
+//! - `shift_reg`      — register-form shifts (LSLS, LSRS, ASRS, RORS)
+//! - `shift_add_imm`   — immediate-form shifts + 3-bit immediate add/sub
+//! - `imm8`             — 8-bit immediate MOV/CMP/ADD/SUB
+//! - `load_store_imm`   — immediate-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH imm5, LDR literal, LDR/STR SP-relative)
+//! - `load_store_reg`   — register-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH reg)
+//! - `extend_reverse`   — sign/zero extend + byte reverse (SXTB/SXTH/UXTB/UXTH/REV/REV16/REVSH)
 //!
-//! Shared helpers ([`setup_reg3`], [`setup_reg2`], [`execute_thumb16`]) live
+//! Shared helpers (`setup_reg3`, `setup_reg2`, `execute_thumb16`) live
 //! here in the parent module and are accessible to submodules via
 //! `use super::*`.
 
@@ -106,7 +106,7 @@ pub use system_hint::*;
 /// up at `init_rm`. Properties see `expected = op(init_rm, init_rm)`
 /// which the impl also computes — well-defined under any alias pattern.
 ///
-/// Matches the [`SetupFn<S>`] signature directly so specs can use
+/// Matches the `SetupFn<S>` signature directly so specs can use
 /// `setup: setup_reg3` without a per-spec wrapper. The `bus` arg is
 /// unused (this helper only seeds register state).
 pub fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
@@ -124,7 +124,7 @@ pub fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 /// - `[2]` initial Rdn value (env, u32)
 /// - `[3]` initial Rm  value (env, u32)
 ///
-/// Matches the [`SetupFn<S>`] signature directly so specs can use
+/// Matches the `SetupFn<S>` signature directly so specs can use
 /// `setup: setup_reg2` without a per-spec wrapper.
 pub fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rdn = ops[0] as usize;

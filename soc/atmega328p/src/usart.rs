@@ -72,7 +72,7 @@ pub enum RxEnqueue {
     Accepted,
     /// RXEN0 is clear — the receiver is off and the frame is discarded.
     ReceiverDisabled,
-    /// The wire queue is at [`RX_PENDING_CAP`].
+    /// The wire queue is at `RX_PENDING_CAP`.
     QueueFull,
     /// Firmware has not programmed UBRR0 yet, so there is no line rate to
     /// pace against. Mirrors `pl011::RxEnqueue::BaudUnconfigured`.
@@ -252,7 +252,7 @@ impl AvrUsart {
     }
 
     /// Whether the USART is currently configured for 9-bit data
-    /// (UCSZ = 0b111: UCSZ02 in UCSR0B.bit2 and UCSZ0[1:0] in UCSR0C.bit[2:1]).
+    /// (UCSZ = 0b111: UCSZ02 in UCSR0B.bit2 and `UCSZ0[1:0]` in `UCSR0C.bit[2:1]`).
     pub fn is_9bit_mode(&self) -> bool {
         let ucsz_low = (self.ucsr0c >> 1) & 0x03;
         let ucsz_high = (self.ucsr0b >> UCSZ02) & 0x01;
@@ -479,7 +479,7 @@ impl AvrUsart {
     /// frame whose wire time has elapsed. Returns `true` only when a frame
     /// was actually enqueued into the RX FIFO; frames dropped by the MPCM0
     /// address filter or by FIFO overrun report `false` (the drop side-effects
-    /// — silent discard or DOR0 — are still applied via [`commit_rx`]).
+    /// — silent discard or DOR0 — are still applied via `commit_rx`).
     pub fn tick(&mut self) -> bool {
         let mut committed = false;
         // At most one frame finishes per tick under normal baud rates, but loop

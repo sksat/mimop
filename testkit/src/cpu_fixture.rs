@@ -74,7 +74,7 @@ pub struct ApsrFlags {
     /// Saturation flag (Cortex-M33 DSP). M0+ fixtures omit this.
     #[serde(default)]
     pub q: Option<bool>,
-    /// GE[3:0] bits (Cortex-M33 SIMD/DSP). M0+ fixtures omit this.
+    /// `GE[3:0]` bits (Cortex-M33 SIMD/DSP). M0+ fixtures omit this.
     #[serde(default)]
     pub ge: Option<u8>,
 }

@@ -16,7 +16,7 @@
 //! - `match_guard` is metadata only relevant to matcher consumers; it
 //!   does not change runtime execution or proptest behaviour.
 //!
-//! ```ignore
+//! ```text
 //! use essiun_core::isa_spec::matcher::{match_entry, MatchEntry, match_word, validate_match_set};
 //!
 //! const SPECS: &[MatchEntry<CpuState>] = &[
@@ -496,7 +496,7 @@ pub fn matches_any_prepared<S: 'static>(word: u32, prepared: &[PreparedEntry<'_,
 pub enum GapClass {
     /// Only register-kind domains (`Register` / `RegisterExcluding`)
     /// fail on some candidate entry — accounted register narrowing
-    /// ([2a]: SP/PC exclusions and friends).
+    /// (`[2a]`: SP/PC exclusions and friends).
     NarrowedRegister,
     /// Only immediate-kind domains fail on some candidate entry —
     /// accounted immediate narrowing (annotated exclusions such as the
@@ -506,7 +506,7 @@ pub enum GapClass {
     /// domains simultaneously (e.g. Rt=SP *and* imm12 < 8).
     NarrowedMixed,
     /// No entry's mask/pattern + guard accept the word at all —
-    /// genuinely unclaimed encoding space ([1]/[2b]/[3] territory).
+    /// genuinely unclaimed encoding space (`[1]`/`[2b]`/`[3]` territory).
     Structural,
 }
 

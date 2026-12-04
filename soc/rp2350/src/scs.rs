@@ -181,11 +181,11 @@ pub mod fpccr {
     pub const WRITABLE: u32 = ASPEN | LSPEN | LAZY_STATE;
 }
 
-/// FPDSCR implemented bits: AHP [26], DN [25], FZ [24], RMode [23:22]
+/// FPDSCR implemented bits: AHP `[26]`, DN `[25]`, FZ `[24]`, RMode `[23:22]`
 /// (the FPSCR fields a new FP context starts from). Everything else is
 /// RES0 on the Cortex-M33 (no FZ16 / LTPSIZE: those are Armv8.1-M).
 pub const FPDSCR_MASK: u32 = 0x07C0_0000;
-/// FPCAR.ADDRESS [31:3]; bits [2:0] are RES0.
+/// FPCAR.ADDRESS `[31:3]`; bits `[2:0]` are RES0.
 pub const FPCAR_MASK: u32 = 0xFFFF_FFF8;
 
 /// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
@@ -204,8 +204,8 @@ pub mod icsr {
     pub const ISRPREEMPT: u32 = 1 << 23;
 }
 
-/// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
-/// UFSR [31:16]). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
+/// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR `[7:0]`, BFSR `[15:8]`,
+/// UFSR `[31:16]`). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
 /// PRECISERR / BFARVALID / IBUSERR / STKERR / UNSTKERR / UNALIGNED /
 /// DIVBYZERO / STKOF. The MemManage bits, IMPRECISERR, LSPERR / MLSPERR
 /// and INVPC are defined (W1C) but never latched yet.
@@ -545,7 +545,7 @@ impl Scs {
     }
 
     /// ARMv8-M `UpdateFPCCR` for a lazy exception entry: FPCAR =
-    /// `fpcar` (bits [2:0] dropped), LSPACT = 1 and the other lazy-state
+    /// `fpcar` (bits `[2:0]` dropped), LSPACT = 1 and the other lazy-state
     /// fields replaced by `capture` (USER / THREAD / *RDY / SPLIMVIOL, see
     /// `crate::sysexc`). ASPEN / LSPEN are kept.
     pub fn activate_lazy_fp(&mut self, fpcar: u32, capture: u32) {
@@ -621,7 +621,7 @@ impl Scs {
     /// is a 4-bit level (the implemented upper nibble of the 8-bit
     /// priority byte, RP2350) or a fixed negative priority (NMI / HardFault,
     /// returned unchanged). PRIGROUP = n splits the byte into group bits
-    /// [7:n+1] and subpriority bits [n:0]; with 4 implemented bits,
+    /// `[7:n+1]` and subpriority bits `[n:0]`; with 4 implemented bits,
     /// PRIGROUP 0-3 leaves every level a group priority, 4-6 fold 1-3
     /// low bits into the subpriority, and 7 makes every configurable
     /// priority group 0 (configurable exceptions never preempt each
@@ -681,7 +681,7 @@ impl Scs {
         }
     }
 
-    /// Write an EPPB register. NMI_MASK1 keeps bits [19:0] (IRQ 32-51).
+    /// Write an EPPB register. NMI_MASK1 keeps bits `[19:0]` (IRQ 32-51).
     pub fn eppb_write(&mut self, offset: u32, value: u32) {
         match offset {
             0x0 => self.nmi_mask[0] = value,

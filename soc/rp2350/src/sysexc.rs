@@ -1115,7 +1115,7 @@ fn pending_system_exceptions(scs: &Scs) -> impl Iterator<Item = Exception> + '_ 
 
 /// Highest-priority pending exception that can preempt now: NVIC IRQs
 /// (pending, enabled, not active) and the pending system exceptions
-/// ([`pending_system_exceptions`]: NMI, SHCSR-pended faults / SVCall,
+/// (`pending_system_exceptions`: NMI, SHCSR-pended faults / SVCall,
 /// PendSV, SysTick). Candidates are ranked by full priority (group, then
 /// subpriority) and then exception number; the winner preempts iff its
 /// priority is below the (group-aligned) [`execution_priority`].

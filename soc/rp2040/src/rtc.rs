@@ -16,13 +16,13 @@
 //!
 //! Registers (offset from base):
 //! - CLKDIV_M1   (0x00): clock divider minus 1 (16-bit)
-//! - SETUP_0     (0x04): year[23:12] / month[11:8] / day[4:0]
-//! - SETUP_1     (0x08): dotw[26:24] / hour[20:16] / min[13:8] / sec[5:0]
+//! - SETUP_0     (0x04): `year[23:12]` / `month[11:8]` / `day[4:0]`
+//! - SETUP_1     (0x08): `dotw[26:24]` / `hour[20:16]` / `min[13:8]` / `sec[5:0]`
 //! - CTRL        (0x0C): LOAD(4, WO), RTC_ENABLE(0, RW), RTC_ACTIVE(1, RO)
 //! - IRQ_SETUP_0 (0x10): MATCH_ACTIVE(28, RO), YEAR_ENA(26), MONTH_ENA(25),
-//!   DAY_ENA(24), year[23:12], month[11:8], day[4:0]
+//!   DAY_ENA(24), `year[23:12]`, `month[11:8]`, `day[4:0]`
 //! - IRQ_SETUP_1 (0x14): DOTW_ENA(31), HOUR_ENA(30), MIN_ENA(29), SEC_ENA(28),
-//!   dotw[26:24], hour[20:16], min[13:8], sec[5:0]
+//!   `dotw[26:24]`, `hour[20:16]`, `min[13:8]`, `sec[5:0]`
 //! - RTC_1       (0x18, RO): current year/month/day
 //! - RTC_0       (0x1C, RO): current dotw/hour/min/sec
 //! - INTR        (0x20, RO): raw interrupt status

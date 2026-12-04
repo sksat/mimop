@@ -144,7 +144,7 @@ impl AvrSpi {
     }
 
     /// Inject the byte the slave will shift in over MOSI on the next transfer.
-    /// (Alias of [`set_miso`] — both name the byte arriving from the wire.)
+    /// (Alias of `set_miso` — both name the byte arriving from the wire.)
     pub fn set_mosi(&mut self, byte: u8) {
         self.wire_in = byte;
     }

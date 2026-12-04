@@ -28,7 +28,7 @@ use super::{PioRegMap, RP2040_PIO_MAP};
 
 /// 16.8 fixed-point clock divider state per SM.
 ///
-/// RP2040 PIO clkdiv register: bits[31:16] = integer part, bits[15:8] = fractional part.
+/// RP2040 PIO clkdiv register: `bits[31:16]` = integer part, `bits[15:8]` = fractional part.
 /// SM executes one instruction every `ceil(int + frac/256)` system clocks.
 /// We use a fractional accumulator to handle sub-cycle timing.
 #[derive(Debug, Clone)]
@@ -165,7 +165,7 @@ pub struct PioBlock {
     gpio_oe: u32,
 
     /// FDEBUG register: sticky bits for FIFO overflow/underflow.
-    /// bits[27:24]=TXSTALL, [19:16]=TXOVER, [11:8]=RXUNDER, [3:0]=RXSTALL.
+    /// `bits[27:24]`=TXSTALL, `[19:16]`=TXOVER, `[11:8]`=RXUNDER, `[3:0]`=RXSTALL.
     /// Write-1-to-clear semantics.
     pub fdebug: u32,
 
@@ -278,11 +278,11 @@ impl PioBlock {
         self.ctrl & (1 << sm_index) != 0
     }
 
-    /// Enable/disable state machines via CTRL register bits[3:0].
+    /// Enable/disable state machines via CTRL register `bits[3:0]`.
     ///
     /// On RP2040, SM_ENABLE only starts/stops execution. It does NOT reset
     /// SM state (PC, stall, shift registers, FIFO). Use `sm_restart()` for
-    /// that (corresponds to CTRL bits[7:4] SM_RESTART).
+    /// that (corresponds to CTRL `bits[7:4]` SM_RESTART).
     pub fn set_ctrl(&mut self, value: u32, current_tick: Tick) {
         let old_enable = self.ctrl & 0xF;
         let new_enable = value & 0xF;

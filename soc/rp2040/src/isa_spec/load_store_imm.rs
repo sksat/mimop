@@ -674,7 +674,7 @@ pub const STR_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
 /// First store spec. State properties (registers, flags, PC) are in
 /// `STR_IMM5.properties`; the memory write verification is in
 /// [`STR_IMM5_BUS_PROPERTIES`] (sidecar, passed to
-/// [`run_with_bus`]).
+/// `run_with_bus`).
 pub const STR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
     name: "STR (Thumb-16, imm5)",
     encoding: STR_IMM5_ENCODING,

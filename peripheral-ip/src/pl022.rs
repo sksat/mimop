@@ -10,16 +10,16 @@
 //! scheduler integration) belong in the SoC crate.
 //!
 //! Implemented registers (offsets from the SSP base):
-//! - SSPCR0   (0x00): SCR[15:8], SPH[7], SPO[6], FRF[5:4], DSS[3:0]
-//! - SSPCR1   (0x04): SOD[3], MS[2], SSE[1], LBM[0]
+//! - SSPCR0   (0x00): `SCR[15:8]`, `SPH[7]`, `SPO[6]`, `FRF[5:4]`, `DSS[3:0]`
+//! - SSPCR1   (0x04): `SOD[3]`, `MS[2]`, `SSE[1]`, `LBM[0]`
 //! - SSPDR    (0x08): TX/RX data FIFO port (16-bit data)
-//! - SSPSR    (0x0C): BSY[4], RFF[3], RNE[2], TNF[1], TFE[0] (read-only)
-//! - SSPCPSR  (0x10): CPSDVSR[7:0] (clock prescale divisor, even 2..=254)
-//! - SSPIMSC  (0x14): interrupt mask (TXIM[3], RXIM[2], RTIM[1], RORIM[0])
+//! - SSPSR    (0x0C): `BSY[4]`, `RFF[3]`, `RNE[2]`, `TNF[1]`, `TFE[0]` (read-only)
+//! - SSPCPSR  (0x10): `CPSDVSR[7:0]` (clock prescale divisor, even 2..=254)
+//! - SSPIMSC  (0x14): interrupt mask (`TXIM[3]`, `RXIM[2]`, `RTIM[1]`, `RORIM[0]`)
 //! - SSPRIS   (0x18): raw interrupt status (read-only)
 //! - SSPMIS   (0x1C): masked interrupt status (read-only)
-//! - SSPICR   (0x20): interrupt clear (write-1-to-clear RTIC[1], RORIC[0])
-//! - SSPDMACR (0x24): DMA control (TXDMAE[1], RXDMAE[0])
+//! - SSPICR   (0x20): interrupt clear (write-1-to-clear `RTIC[1]`, `RORIC[0]`)
+//! - SSPDMACR (0x24): DMA control (`TXDMAE[1]`, `RXDMAE[0]`)
 //! - PeriphID0-3 / PCellID0-3 (0xFE0..0xFFC): identification (read-only)
 
 use std::collections::VecDeque;

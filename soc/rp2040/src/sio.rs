@@ -142,7 +142,7 @@ impl InterCoreFifo {
     /// Push a value directly into the given core's RX FIFO.
     /// Used by boot protocol to inject echo responses.
     ///
-    /// Never grows the FIFO past [`FIFO_CAPACITY`]: a push into a full FIFO
+    /// Never grows the FIFO past `FIFO_CAPACITY`: a push into a full FIFO
     /// is dropped. The real core1 ROM would block on its FIFO write until
     /// core 0 pops; firmware that floods FIFO_WR while core 1 is dormant can
     /// reach this state, so it must not overflow the modelled FIFO.

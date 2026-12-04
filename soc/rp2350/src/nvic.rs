@@ -44,7 +44,7 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 ///   clamped to BASEPRI's level. Lower numeric values mean higher
 ///   priority, so BASEPRI=4 blocks IRQs at priority >= 4. The lower 4
 ///   bits are RES0 on RP2350 (same nibble layout as IPR), so we right-
-///   shift by [`PRIO_SHIFT`] before comparing.
+///   shift by `PRIO_SHIFT` before comparing.
 ///
 /// WFE wake (B3.10) is mask-independent: a pending IRQ above the
 /// *active-IRQ* execution priority wakes the core regardless of these

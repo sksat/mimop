@@ -2570,7 +2570,7 @@ impl Rp2350System {
     /// Run until the tick limit or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
-    /// runs of quiet ticks (see [`Self::cpu_only_window`]) without the full
+    /// runs of quiet ticks (see `Self::cpu_only_window`) without the full
     /// settle phase. Due PIO steps and GPIO resolution still run per tick.
     /// `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.

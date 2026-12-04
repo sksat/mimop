@@ -2360,7 +2360,7 @@ impl Rp2040System {
     /// Run until `limit` tick or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
-    /// runs of quiet CPU ticks (see [`Self::cpu_only_window`]) without the
+    /// runs of quiet CPU ticks (see `Self::cpu_only_window`) without the
     /// full per-tick tail. Active DMA, due PIO steps, and GPIO resolution
     /// run inline as needed. `step_one` stays
     /// the reference path; `tests/batch_equivalence.rs` checks both paths.

@@ -61,7 +61,7 @@ pub trait BoardSystem {
     /// DMA controller state as a JSON string. Default: empty `"{}"` for
     /// boards without a DMA snapshot exporter (AVR and RP2040).
     /// RP2350 boards override to expose the 16-channel + IRQ view
-    /// defined by [`essiun_rp2350::snapshot::dma_snapshot_json`].
+    /// defined by `essiun_rp2350::snapshot::dma_snapshot_json`.
     ///
     /// Not a hot path — called ad hoc by Web UI / CLI inspectors.
     fn dma_snapshot_json(&self) -> String {
@@ -70,7 +70,7 @@ pub trait BoardSystem {
 
     /// PIO state as a JSON string. Default: empty `"{}"`. RP2350 boards
     /// override to expose the 3 blocks × 4 SM view defined by
-    /// [`essiun_rp2350::snapshot::pio_snapshot_json`]. Bulky `instr_mem`
+    /// `essiun_rp2350::snapshot::pio_snapshot_json`. Bulky `instr_mem`
     /// is intentionally excluded from the per-call snapshot.
     fn pio_snapshot_json(&self) -> String {
         "{}".to_string()

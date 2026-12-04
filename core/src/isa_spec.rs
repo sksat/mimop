@@ -156,7 +156,7 @@ pub type PropertyCheckFn<S> = fn(pre: &S, post: &S, operands: &[u64]) -> Result<
 /// Bus-observing property check callback.
 ///
 /// Like [`PropertyCheckFn`], but additionally receives a reference to the
-/// post-execute [`MockBus`] so the property can inspect memory state. Used
+/// post-execute `MockBus` so the property can inspect memory state. Used
 /// by store instruction specs (STR, STRB, STRH) to verify that the correct
 /// value was written at the correct address.
 ///
@@ -178,9 +178,9 @@ pub type BusPropertyCheckFn<S> = fn(
 /// A bus-observing property of an instruction.
 ///
 /// Structurally identical to [`Property`] but with a wider check signature
-/// that includes the post-execute [`MockBus`]. This is a **sidecar** type:
+/// that includes the post-execute `MockBus`. This is a **sidecar** type:
 /// it is NOT embedded in [`InstructionSpec`] (which would require updating
-/// all existing specs). Instead, the runner's [`run_with_bus`] function
+/// all existing specs). Instead, the runner's `run_with_bus` function
 /// accepts an extra `&[BusProperty<S>]` slice alongside the spec.
 pub struct BusProperty<S: 'static> {
     /// Human-readable property name (for diagnostics).

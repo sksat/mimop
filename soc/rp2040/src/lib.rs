@@ -6,6 +6,9 @@ pub mod bus;
 pub mod clocks;
 pub mod core;
 pub mod core_debug;
+// CPU docs are deferred while these modules move into a shared Cortex-M crate;
+// remove this allow when their doc comments are fixed.
+#[allow(rustdoc::broken_intra_doc_links)]
 pub mod cpu;
 pub mod debugger;
 pub mod dma;

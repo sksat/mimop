@@ -471,7 +471,7 @@ impl EmulatorBridge {
     }
 
     /// UI-6: GPIO output snapshot as a JSON string. See
-    /// [`crate::bridge::WebSystem::gpio_snapshot_json`] for the schema.
+    /// `crate::bridge::WebSystem::gpio_snapshot_json` for the schema.
     ///
     /// Split-word (`outputLo` / `outputHi`) because JS bitwise operators
     /// are 32-bit. The worker calls this only when it's about to post a

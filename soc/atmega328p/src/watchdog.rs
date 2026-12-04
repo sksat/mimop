@@ -14,7 +14,7 @@
 //!   bit 1 — WDP1 : Prescaler bit 1
 //!   bit 0 — WDP0 : Prescaler bit 0
 //!
-//! Prescaler (WDP[3:0]) maps the 128 kHz WDT oscillator to nominal timeouts:
+//! Prescaler (`WDP[3:0]`) maps the 128 kHz WDT oscillator to nominal timeouts:
 //!   0=16ms, 1=32ms, 2=64ms, 3=125ms, 4=250ms, 5=500ms, 6=1s, 7=2s,
 //!   8=4s, 9=8s. WDP values 10..15 are reserved (treated as the longest 9 mapping).
 //!
@@ -230,7 +230,7 @@ impl AvrWatchdog {
         self.wdtcsr & (1 << WDE) != 0 && self.wdtcsr & (1 << WDIE) == 0
     }
 
-    /// Current prescaler index (WDP[3:0]).
+    /// Current prescaler index (`WDP[3:0]`).
     pub fn wdp(&self) -> u8 {
         let low = self.wdtcsr & 0x07;
         let p3 = (self.wdtcsr >> WDP3) & 0x01;

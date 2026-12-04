@@ -1,7 +1,7 @@
 //! ATmega328P Analog Comparator (AC).
 //!
 //! Register addresses (data memory):
-//!   ACSR  = 0x50 (control/status: ACD, ACBG, ACO, ACI, ACIE, ACIC, ACIS[1:0])
+//!   ACSR  = 0x50 (control/status: ACD, ACBG, ACO, ACI, ACIE, ACIC, `ACIS[1:0]`)
 //!   DIDR1 = 0x7F (digital input disable for AIN0/AIN1)
 //!
 //! ADCSRB (0x7B) is owned by the ADC peripheral; only its ACME bit (bit 6) is
@@ -19,7 +19,7 @@
 //!   and no interrupt fires.
 //!
 //! Interrupt:
-//!   ACIS[1:0] selects the edge that latches ACI:
+//!   `ACIS[1:0]` selects the edge that latches ACI:
 //!     00 → toggle (any change in ACO)
 //!     01 → reserved (treated as no-edge: ACI never sets via the sense logic)
 //!     10 → falling edge of ACO (1→0)

@@ -1,7 +1,7 @@
 //! Recursive-descent parser for the Layer 2 assertion expression DSL.
 //!
 //! Consumes tokens produced by [`super::lexer`] and produces an
-//! [`Expr`](crate::assert_dsl::Expr) AST. The grammar and precedence
+//! [`Expr`] AST. The grammar and precedence
 //! ladder are documented on the module ([`super`]). Parsing is a single
 //! left-to-right pass; errors point at the offending span.
 

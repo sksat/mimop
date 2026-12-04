@@ -48,13 +48,13 @@ pub struct CpuSnapshot {
     pub lr: u32,
     /// R15 / Program Counter (current instruction address).
     pub pc: u32,
-    /// APSR flags (N, Z, C, V, Q, GE[3:0]).
+    /// APSR flags (N, Z, C, V, Q, `GE[3:0]`).
     pub apsr: Apsr,
     /// Full xPSR encoding (APSR + IPSR + EPSR) as the architecture
     /// presents it on exception entry. T bit and ITSTATE bits are
     /// included so a snapshot uniquely identifies the EPSR view.
     pub xpsr: u32,
-    /// ITSTATE byte (EPSR[26:25] and EPSR[15:10] joined).
+    /// ITSTATE byte (`EPSR[26:25]` and `EPSR[15:10]` joined).
     pub it_state: u8,
     /// PRIMASK: when set, blocks all exceptions of configurable priority.
     pub primask: bool,
@@ -101,7 +101,7 @@ impl CpuSnapshot {
         self.control & 0x04 != 0
     }
 
-    /// IPSR exception number field (xPSR[8:0]).
+    /// IPSR exception number field (`xPSR[8:0]`).
     /// Always 0 until the NVIC / exception model lands on RP2350.
     pub fn exception_number(&self) -> u16 {
         (self.xpsr & 0x1FF) as u16
@@ -323,9 +323,9 @@ impl HstxSnapshot {
 /// Per-core redundancy coprocessor (RCP, CP7) state. The salt value itself
 /// is deliberately not captured (only whether it is valid): snapshots end
 /// up in dumps and fixtures, and the salt is the one secret the RCP holds.
-/// Note `prng` is seeded from salt[63:40] on the salt write, so right after
+/// Note `prng` is seeded from `salt[63:40]` on the salt write, so right after
 /// salting it reveals those 24 bits (the delay seed, not the canary bits
-/// salt[39:0]); it then diverges as the PRNG steps.
+/// `salt[39:0]`); it then diverges as the PRNG steps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RcpSnapshot {
     pub salt_valid: bool,

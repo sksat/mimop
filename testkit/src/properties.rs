@@ -61,7 +61,7 @@ pub const RUNNER_RAM_SIZE: usize = 0x4000;
 pub struct RunFailure<S> {
     /// Instruction spec name.
     pub spec_name: &'static str,
-    /// Failing property name (or a synthetic "<spec validation>" if the
+    /// Failing property name (or a synthetic "`<spec validation>`" if the
     /// failure was pre-proptest). Stored as owned `String` to avoid
     /// leaking a `&'static str` on every test-time failure path.
     pub property_name: String,

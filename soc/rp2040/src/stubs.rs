@@ -82,7 +82,7 @@ impl StubPeripheral {
 ///
 /// Register layout per GPIO pin (30 pins, stride 8):
 /// - GPIOx_STATUS (offset 0x000 + pin*8): read-only status (stubbed as 0)
-/// - GPIOx_CTRL   (offset 0x004 + pin*8): FUNCSEL in bits[4:0]
+/// - GPIOx_CTRL   (offset 0x004 + pin*8): FUNCSEL in `bits[4:0]`
 ///
 pub use essiun_rp_common::io_bank::IoBank0;
 

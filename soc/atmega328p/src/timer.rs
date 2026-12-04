@@ -57,9 +57,9 @@ fn ctc_event_edges(count: u64, top: u64, compare_b: u64, needed: u8) -> u64 {
 /// 8-bit Timer/Counter (Timer0 or Timer2).
 #[derive(Debug, Clone)]
 pub struct Timer8 {
-    /// TCCR0A: WGM bits [1:0] + COM bits
+    /// TCCR0A: WGM bits `[1:0]` + COM bits
     pub tccra: u8,
-    /// TCCR0B: WGM bit [2] + CS bits [2:0]
+    /// TCCR0B: WGM bit `[2]` + CS bits `[2:0]`
     pub tccrb: u8,
     /// Counter value
     pub tcnt: u8,

@@ -366,8 +366,8 @@ impl Uart {
 
     /// Read UARTDR, popping from RX FIFO.
     ///
-    /// The returned word carries the receive error bits in UARTDR[11:8] —
-    /// currently only OE (bit 11). See [`Self::dr_error_bits`] for why that
+    /// The returned word carries the receive error bits in `UARTDR[11:8]` —
+    /// currently only OE (bit 11). See `Self::dr_error_bits` for why that
     /// bit does *not* share UARTRSR.OE's lifetime.
     pub fn read_dr(&mut self) -> u32 {
         // Sample the error bits *before* the pop, then let the pop clear

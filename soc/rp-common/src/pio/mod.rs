@@ -59,7 +59,7 @@ pub struct PioRegMap {
     /// even when `Some(_)`; the field exists so RP2350 mount sites can
     /// be added in P4 without re-plumbing.
     pub gpiobase: Option<u32>,
-    /// PIO version reported in `DBG_CFGINFO.VERSION` (bits[7:0]):
+    /// PIO version reported in `DBG_CFGINFO.VERSION` (`bits[7:0]`):
     /// 0 for RP2040 PIO v0, 1 for RP2350 PIO v1. Firmware reads this to
     /// detect the RP2350 extensions (PUT/GET, cross-PIO IRQs, GPIOBASE).
     pub version: u8,

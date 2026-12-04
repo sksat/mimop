@@ -21,7 +21,7 @@ pub const FLAG_C: u8 = 2;
 pub const FLAG_V: u8 = 3;
 
 /// 3-register Thumb-16 form (ADDS/SUBS reg3): Rd, Rn, Rm at bits
-/// [2:0], [5:3], [8:6].
+/// `[2:0]`, `[5:3]`, `[8:6]`.
 pub const REG3_FIELDS: &[OperandField] = &[
     OperandField {
         name: "Rd",
@@ -67,7 +67,7 @@ pub const REG3_OPERANDS: &[OperandDef] = &[
 ];
 
 /// 2-register read-modify-write Thumb-16 form (ANDS/EORS/ORRS/BICS/
-/// ADCS/SBCS/MULS): Rdn at bits [2:0], Rm at bits [5:3].
+/// ADCS/SBCS/MULS): Rdn at bits `[2:0]`, Rm at bits `[5:3]`.
 pub const REG2_RDN_FIELDS: &[OperandField] = &[
     OperandField {
         name: "Rdn",

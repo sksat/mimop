@@ -77,6 +77,13 @@ jobs:
           tool: probe-rs-tools@0.31.0
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
+      # Every crate is documented; the only carve-out is the `allow` on the
+      # RP2040 / RP2350 `mod cpu` declarations (doc fixes deferred until the
+      # CPU modules move into the shared Cortex-M crate).
+      - name: rustdoc (deny warnings)
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: cargo test --workspace
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware

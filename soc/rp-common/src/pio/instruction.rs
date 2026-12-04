@@ -1,9 +1,9 @@
 //! RP2040 PIO instruction decoder.
 //!
 //! PIO instructions are 16 bits wide:
-//! - bits[15:13] = opcode (9 instruction types)
-//! - bits[12:8]  = delay/side-set (shared, configurable split)
-//! - bits[7:0]   = instruction-specific operands
+//! - `bits[15:13]` = opcode (9 instruction types)
+//! - `bits[12:8]`  = delay/side-set (shared, configurable split)
+//! - `bits[7:0]`   = instruction-specific operands
 //!
 //! Reference: RP2040 Datasheet §3.4, pico-sdk pio_instructions.h
 
@@ -15,7 +15,7 @@ pub struct PioInstruction {
     pub side_set: Option<u8>,
 }
 
-/// Side-set configuration for decoding bits[12:8].
+/// Side-set configuration for decoding `bits[12:8]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideSetConfig {
     /// Number of side-set data bits (0-5).
@@ -32,7 +32,7 @@ impl SideSetConfig {
         }
     }
 
-    /// Total bits used by side-set in the delay/side-set field (bits[12:8]).
+    /// Total bits used by side-set in the delay/side-set field (`bits[12:8]`).
     pub fn total_bits(&self) -> u8 {
         self.count + if self.optional { 1 } else { 0 }
     }
@@ -195,7 +195,7 @@ pub enum SetDestination {
 
 /// Decode a 16-bit PIO instruction word.
 ///
-/// `sideset_config` determines how bits[12:8] are split between
+/// `sideset_config` determines how `bits[12:8]` are split between
 /// side-set and delay.
 ///
 /// Returns `None` if the instruction contains a reserved field value.

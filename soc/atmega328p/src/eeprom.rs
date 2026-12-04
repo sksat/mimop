@@ -1,7 +1,7 @@
 //! ATmega328P EEPROM (1 KiB nonvolatile data memory).
 //!
 //! Register addresses (data memory):
-//!   EECR  = 0x3F (control:  EERE, EEPE, EEMPE, EERIE, EEPM[5:4])
+//!   EECR  = 0x3F (control:  EERE, EEPE, EEMPE, EERIE, `EEPM[5:4]`)
 //!   EEDR  = 0x40 (data)
 //!   EEARL = 0x41 (address low)
 //!   EEARH = 0x42 (address high — only bits 1:0 are valid for 1 KiB)
@@ -24,7 +24,7 @@
 //!   holds the new value, EEPE auto-clears, and the EE_READY interrupt fires
 //!   (if EERIE is set).
 //!
-//!   EEPM[5:4] selects the program/erase mode:
+//!   `EEPM[5:4]` selects the program/erase mode:
 //!     00 — atomic erase + write (default; what `avr-libc eeprom_write_byte`
 //!          uses).
 //!     01 — erase only (cell → 0xFF).
@@ -81,7 +81,7 @@ pub const EEPROM_SIZE: usize = 1024;
 /// 10-bit address mask (1 KiB).
 const EE_ADDR_MASK: u16 = (EEPROM_SIZE as u16) - 1;
 
-/// EEPM[5:4] program mode.
+/// `EEPM[5:4]` program mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EepromMode {
     /// 00: erase-then-write (atomic, default).

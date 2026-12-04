@@ -3,9 +3,9 @@
 //! Register addresses (data memory):
 //!   ADCL   = 0x78 (result low byte)
 //!   ADCH   = 0x79 (result high byte)
-//!   ADCSRA = 0x7A (control/status A: ADEN, ADSC, ADATE, ADIF, ADIE, ADPS[2:0])
-//!   ADCSRB = 0x7B (control/status B: ADTS[2:0] trigger source)
-//!   ADMUX  = 0x7C (REFS[7:6], ADLAR[5], MUX[3:0])
+//!   ADCSRA = 0x7A (control/status A: ADEN, ADSC, ADATE, ADIF, ADIE, `ADPS[2:0]`)
+//!   ADCSRB = 0x7B (control/status B: `ADTS[2:0]` trigger source)
+//!   ADMUX  = 0x7C (`REFS[7:6]`, `ADLAR[5]`, `MUX[3:0]`)
 //!   DIDR0  = 0x7E (digital input disable)
 //!
 //! Conversion model (virtual time):
@@ -221,7 +221,7 @@ impl AvrAdc {
         }
     }
 
-    /// Physical input voltage (mV) currently selected by ADMUX.MUX[3:0]. For
+    /// Physical input voltage (mV) currently selected by `ADMUX.MUX[3:0]`. For
     /// ADC0-ADC5 the value comes from the injected per-channel mV. The internal
     /// 1.1V bandgap (0b1110) and GND (0b1111) sources resolve to fixed values.
     /// Other reserved encodings (e.g. the temperature sensor 0b1000) currently
@@ -248,7 +248,7 @@ impl AvrAdc {
         self.adcsra & (1 << ADEN) != 0
     }
 
-    /// Currently selected channel index from MUX[3:0]. Returns None for the
+    /// Currently selected channel index from `MUX[3:0]`. Returns None for the
     /// non-pin sources (temperature 0b1000, 1.1V bandgap 0b1110, GND 0b1111).
     pub fn selected_channel(&self) -> Option<usize> {
         let mux = (self.admux & MUX_MASK) as usize;

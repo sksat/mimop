@@ -19,14 +19,14 @@
 //! - RESULT (0x04): last conversion result (12-bit)
 //! - FCS    (0x08): FIFO control & status
 //! - FIFO   (0x0C): FIFO read port (pop on read)
-//! - DIV    (0x10): clock divider INT[23:8].FRAC[7:0] for free-running pacing
+//! - DIV    (0x10): clock divider `INT[23:8]``.FRAC[7:0]` for free-running pacing
 //! - INTR   (0x14): raw interrupt status (read-only)
 //! - INTE   (0x18): interrupt enable
 //! - INTF   (0x1C): interrupt force
 //! - INTS   (0x20): interrupt status after masking
 //!
 //! Notes:
-//! - DIV.FRAC (fractional clock divider, DIV[7:0]) is honored via dithering: a
+//! - DIV.FRAC (fractional clock divider, `DIV[7:0]`) is honored via dithering: a
 //!   fractional accumulator advances by FRAC each scheduled sample, and once it
 //!   reaches 256 an extra ADC clock cycle is inserted. The long-run average
 //!   sample period is therefore `(INT + FRAC/256 + 1)` ADC clock cycles, as on

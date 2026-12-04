@@ -2,7 +2,7 @@
 //!
 //! BL label (Thumb-2 T1, the Phase S-2 Step 2 spike, incl.
 //! `bl_offset_from_encoded` and its fixture tests), Step 68 (BX, BLX,
-//! B uncond, B<cond>) and Step 77 (CBZ / CBNZ). Shared helpers live in
+//! B uncond, B`<cond>`) and Step 77 (CBZ / CBNZ). Shared helpers live in
 //! the parent module (`use super::*`).
 
 use super::*;

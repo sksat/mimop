@@ -2,11 +2,11 @@
 //!
 //! Register addresses (data memory):
 //!   TWBR  = 0xB8 (bit rate generator)
-//!   TWSR  = 0xB9 (status: TWS[7:3] status code, TWPS[1:0] prescaler)
-//!   TWAR  = 0xBA (slave address: TWA[6:0], TWGCE bit 0)
+//!   TWSR  = 0xB9 (status: `TWS[7:3]` status code, `TWPS[1:0]` prescaler)
+//!   TWAR  = 0xBA (slave address: `TWA[6:0]`, TWGCE bit 0)
 //!   TWDR  = 0xBB (data / address shift register)
 //!   TWCR  = 0xBC (control: TWINT, TWEA, TWSTA, TWSTO, TWWC, TWEN, -, TWIE)
-//!   TWAMR = 0xBD (slave address mask: TWAM[6:1])
+//!   TWAMR = 0xBD (slave address mask: `TWAM[6:1]`)
 //!
 //! Master operation model (virtual time):
 //!   A TWI bus operation is started when firmware writes TWCR with TWINT=1
@@ -336,7 +336,7 @@ impl AvrTwi {
         self.action != PendingAction::None
     }
 
-    /// Current status code (TWS[7:3]).
+    /// Current status code (`TWS[7:3]`).
     pub fn status(&self) -> u8 {
         self.status
     }
