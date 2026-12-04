@@ -568,6 +568,13 @@ export function createHandler(
     } catch (error) {
       scenarioRunning = false;
       stopScheduling();
+      // The bridge refuses Run/Step/load while its run is active, so release
+      // it; a trapped wasm instance may throw again, which changes nothing.
+      try {
+        scenarioBridge.scenario_stop();
+      } catch {
+        // Best effort only.
+      }
       scenarioError(String(error));
       postPausedState();
     }
