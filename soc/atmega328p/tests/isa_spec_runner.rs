@@ -1,40 +1,11 @@
-//! Phase S-2 PoC: drive the ATmega328P AVR `ADD Rd, Rr`
-//! [`InstructionSpec`] through the proptest runner.
+//! Runs ATmega328P instruction specs against the AVR executor.
 //!
-//! Completes the 3-ISA proof for the Layer 1 runner (paired with
-//! `soc/rp2040/tests/isa_spec_runner.rs` and
-//! `soc/rp2350/tests/isa_spec_runner.rs`). AVR is the stress test:
-//!
-//! 1. Its execute ABI differs from Cortex-M (caller-side fetch + decode +
-//!    PC advance; the [`AvrTestState`] wrapper absorbs this in the
-//!    `ExecuteFn<S>` adapter).
-//! 2. Its encoding has a discontiguous split field for `r` (bit 9 +
-//!    bits [3:0]). The runner's MSB-first word assembly handles it
-//!    uniformly, verified by the `assemble_word_handles_split_field_msb_first`
-//!    unit test in `essiun-testkit`.
-//! 3. Its flag set includes the half-carry (H) and sign (S = N XOR V)
-//!    flags, so the property count for a single instruction is 8
-//!    (vs RP2040 ADDS's 6).
-//!
-//! The fact that a single [`InstructionSpec<S>`] IR expresses all three
-//! ISAs without any runner-side branch is the Phase S-0 paper-design
-//! claim that S-2 turns into a running test.
-//!
-//! # Note on the state.flash pre-assembled word
-//!
-//! The current [`AVR_ADD`] spec's setup adapter hand-assembles the
-//! instruction word into `state.flash[0..2]` (see
-//! `soc/atmega328p/src/isa_spec.rs::setup_avr_add`). The runner also
-//! assembles its own word and writes it to `MockBus` at `RUNNER_RAM_BASE`,
-//! but the AVR execute adapter reads from `state.flash` (Harvard
-//! memory) so the MockBus copy is ignored. The drift test below
-//! verifies that the two *formulae* stay in sync: if a future change
-//! to `AVR_ADD_ENCODING`'s bit ranges silently misaligned the runner's
-//! assembler and `setup_avr_add`'s hand formula, the 1024-combination
-//! sweep would fail loudly. This does **not** cover the separate
-//! failure mode "setup drops its hand-assembly entirely and expects the
-//! runner's MockBus copy to be read" — that scenario would make every
-//! iteration decode `0x0000` and is caught by the 256-case runner test.
+//! AVR fetches and decodes from `AvrTestState::flash`, while the generic
+//! runner writes its assembled word to `MockBus`. The AVR setup helpers
+//! therefore encode into flash independently. The ADD encoding sweep below
+//! guards against drift between the helper's split-field formula and the
+//! runner's MSB-first assembly; the runner test also catches a missing flash
+//! write. AVR's H and S flags need explicit coverage beyond Cortex-M flags.
 
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
@@ -64,16 +35,10 @@ fn avr_add_runner_256_cases() {
         .expect("AVR_ADD should pass 256 random iterations");
 }
 
-/// Drift guard for the duplicated word-assembly in `setup_avr_add`.
-///
-/// This mirrors the hand-encoding done inside `setup_avr_add`:
-///   `0x0C00 | (r[4] << 9) | (d[4:0] << 4) | r[3:0]`
-/// and compares it to the runner's `assemble_instruction_word` output
-/// by manually running the runner's MSB-first algorithm. If the two
-/// diverge (e.g., someone adjusts the `AVR_ADD_ENCODING` bit ranges
-/// without updating `setup_avr_add`), this test fails *loudly* with a
-/// specific mismatch diagnosis rather than surfacing as a mysterious
-/// property failure in `avr_add_runner_256_cases`.
+/// Guards against drift between `setup_avr_rd_rr::<0x0C00>` and the
+/// runner's ADD word assembly across every destination/source register pair.
+/// The helper writes flash because the AVR executor does not fetch from
+/// the runner's `MockBus`.
 #[test]
 fn avr_add_hand_encoded_word_matches_runner_assembly() {
     // Sweep every (d, r) pair — 32 × 32 = 1024 combinations — to catch
@@ -92,8 +57,7 @@ fn avr_add_hand_encoded_word_matches_runner_assembly() {
     }
 }
 
-/// Exact copy of the formula in `setup_avr_add` (see
-/// `soc/atmega328p/src/isa_spec.rs`).
+/// Mirrors the ADD encoding used by `setup_avr_rd_rr::<0x0C00>`.
 fn hand_encode_avr_add(d: u32, r: u32) -> u16 {
     0x0C00_u16
         | (((r as u16) & 0x10) << 5)  // r[4] → bit 9
@@ -102,12 +66,12 @@ fn hand_encode_avr_add(d: u32, r: u32) -> u16 {
 }
 
 /// Reproduce what `testkit::properties::assemble_instruction_word`
-/// would produce for `AVR_ADD_ENCODING`. Kept inline here rather than
+/// would produce for `AVR_ADD` encoding. Kept inline here rather than
 /// exposing the runner-internal function as `pub` so that the drift
 /// guard stays independent of runner internals.
 fn runner_style_assemble(d: u32, r: u32) -> u16 {
     let base: u32 = 0x0000_0C00;
-    // AVR_ADD_ENCODING fields, copied for the drift guard.
+    // Mirror the spec operand fields independently to catch encoding drift.
     let fields: &[OperandField] = &[
         OperandField {
             name: "d",
@@ -134,7 +98,7 @@ fn runner_style_assemble(d: u32, r: u32) -> u16 {
     word as u16
 }
 
-/// Sanity check: the hand-encoded word from `setup_avr_add` also round-
+/// The hand-encoded ADD word also round-
 /// trips through a MockBus write + read using the runner's convention
 /// (LE at `RUNNER_RAM_BASE`). This catches endianness accidents if the
 /// runner's `write_instruction_word` ever changes.
@@ -150,9 +114,7 @@ fn mockbus_roundtrip_matches_hand_encoding() {
     assert_eq!(read, word);
 }
 
-// ---------------------------------------------------------------------------
-// AVR SUB Rd, Rr (Phase S-2 Step 3) — borrow semantics opposite to ARM
-// ---------------------------------------------------------------------------
+// AVR subtraction uses the opposite carry/borrow convention from ARM.
 
 #[test]
 fn avr_sub_spec_validates() {
@@ -166,10 +128,7 @@ fn avr_sub_runner_256_cases() {
         .expect("AVR_SUB should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// AVR AND Rd, Rr (Phase S-2 Step 3) — first AVR spec with V-cleared
-// and C/H-unchanged properties
-// ---------------------------------------------------------------------------
+// AND clears V but preserves C and H; the polarity sweep checks both states.
 
 #[test]
 fn avr_and_spec_validates() {
@@ -205,10 +164,6 @@ fn avr_and_preserves_c_and_h_from_arbitrary_initial_flags() {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// AVR EOR / OR (Phase S-2 Step 5) — logic siblings of AND
-// ---------------------------------------------------------------------------
 
 #[test]
 fn avr_eor_spec_validates() {
@@ -258,10 +213,6 @@ fn avr_eor_or_preserve_c_and_h_from_arbitrary_initial_flags() {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// AVR MOV / CP (Phase S-2 Step 6)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn avr_mov_spec_validates() {
@@ -336,10 +287,6 @@ fn avr_cp_preserves_t_and_i_from_arbitrary_initial_flags() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 28 — AVR carry-aware variants (ADC / SBC / CPC)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn avr_adc_spec_validates() {
     let errors = spec_validator::validate(&AVR_ADC);
@@ -377,10 +324,6 @@ fn avr_cpc_runner_512_cases() {
     run_with(&AVR_CPC, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_CPC should pass 512 random iterations");
 }
-
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 29 — AVR system instructions (NOP / SLEEP / BREAK / WDR)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn avr_nop_spec_validates() {
@@ -430,11 +373,6 @@ fn avr_break_runner_256_cases() {
         .expect("AVR_BREAK should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 30 — AVR single-register family (COM/NEG/SWAP/INC/DEC/
-// ASR/LSR/ROR)
-// ---------------------------------------------------------------------------
-//
 // All eight share the `1001_010d_dddd_xxxx` encoding. The "unchanged"
 // flag properties default to passing trivially when pre.SREG = 0
 // (proptest's default state seeds zeros). Each spec gets:
@@ -609,11 +547,6 @@ fn avr_ror_runner_512_cases() {
         .expect("AVR_ROR should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 31 — AVR immediate-form Rd,K family (LDI/ANDI/ORI/CPI/
-// SUBI/SBCI)
-// ---------------------------------------------------------------------------
-//
 // All six restrict Rd to r16..r31 via 4-bit-encoded `d_raw` (=Rd-16).
 // SBCI gets 512 cases for the 4 init_CZ polarity sweep × 128 sample
 // pairs; the rest get 256.
@@ -761,16 +694,11 @@ fn avr_sbci_runner_512_cases() {
         .expect("AVR_SBCI should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 32 — AVR conditional-skip family (CPSE / SBRC / SBRS)
-// ---------------------------------------------------------------------------
-//
 // Skip specs are unique in that PC advance depends on the next
 // instruction's word count. The setup helper writes either a NOP
 // (1-word filler) or JMP (2-word filler) at flash[2..] based on the
 // `next_word_count` env operand, and the execute adapter
 // (`avr_execute_skip`) decodes that filler to derive the post-skip PC.
-//
 // Coverage rationale:
 // - 512 cases exercise the 2 (next_word_count) × random-pre polarities,
 //   giving substantial coverage of both 1-word and 2-word skip targets.
@@ -814,10 +742,6 @@ fn avr_sbrs_runner_512_cases() {
         .expect("AVR_SBRS should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 33 — AVR 16-bit word-pair arithmetic (ADIW / SBIW)
-// ---------------------------------------------------------------------------
-//
 // Both restrict the destination pair to {R25:R24, R27:R26, R29:R28,
 // R31:R30}, encoded via 2-bit `d_raw` (=actual_low_reg / 2 - 12). 6-bit
 // unsigned immediate K ∈ 0..63. 256 cases sweep all 4 pair selectors ×
@@ -886,10 +810,6 @@ fn avr_sbiw_preserves_h_t_i_from_arbitrary_initial_flags() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 34 — AVR conditional branches (BRBS / BRBC)
-// ---------------------------------------------------------------------------
-//
 // 512 cases sweep the full operand domain: 8 SREG bits × 128 signed
 // offsets × random init_sreg polarities. The named aliases (BREQ,
 // BRNE, BRCS, BRCC, BRMI, BRPL, BRVS, BRVC, BRGE, BRLT, BRSH, BRLO,
@@ -921,18 +841,13 @@ fn avr_brbc_runner_512_cases() {
         .expect("AVR_BRBC should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 35 — AVR pointer load/store, X-register family
-// ---------------------------------------------------------------------------
-//
-// First AVR specs that touch the data bus. The pointer-aware execute
+// The pointer-aware execute
 // adapter (`avr_execute_pointer`) seeds the SRAM window from the test
 // state pre-execute and reads it back post-execute, so properties can
 // observe memory in the `AvrTestState::sram_window` slice directly.
-//
 // 256 cases sweep d ∈ 0..25 × init_ptr_offset ∈ 0..62 × init_mem_seed ×
 // init_Rd. The encoded register operand is bound to 0..25 to keep it
-// disjoint from the X-pair (R26/R27); aliased forms are deferred.
+// disjoint from the X-pair (R26/R27); aliasing would change the property.
 
 #[test]
 fn avr_ld_x_spec_validates() {
@@ -1006,14 +921,10 @@ fn avr_st_x_dec_runner_256_cases() {
         .expect("AVR_ST_X_DEC should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 36 — AVR pointer load/store, Y/Z register families
-// ---------------------------------------------------------------------------
-//
 // 8 specs (LD/ST Y+/-Y, LD/ST Z+/-Z) reuse the SRAM window fixture
 // and pointer-aware execute adapter from the X family. AVR has no
 // basic LD Rd, Y / Z encodings in this form — those use LDD/STD with
-// q=0 and are deferred. 256 cases each.
+// q=0; q=0 is covered by LDD/STD. 256 cases each.
 
 #[test]
 fn avr_ld_y_inc_spec_validates() {
@@ -1111,18 +1022,12 @@ fn avr_st_z_dec_runner_256_cases() {
         .expect("AVR_ST_Z_DEC should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 37 — LDD / STD with displacement (4 specs)
-// ---------------------------------------------------------------------------
-//
-// Completes the AVR pointer LD/ST coverage by adding the `q`-displaced
-// variants. Encoding `10q0_qq_x_ddddd_y_qqq` with q split across 3
+// LDD/STD use a `q`-displaced encoding: `10q0_qq_x_ddddd_y_qqq` with q split across 3
 // bit ranges. q=0 also subsumes the basic `LD Rd, Y` / `LD Rd, Z` /
 // `ST Y, Rr` / `ST Z, Rr` mnemonics that the inc/dec encoding form
 // omits, so the LDD/STD specs effectively cover those forms too.
-//
 // 256 cases sweep d × q × init_ptr_offset × init_mem_seed × init_Rd
-// against the 128-byte sram_window enlarged this step.
+// against the 128-byte sram_window.
 
 #[test]
 fn avr_ldd_y_spec_validates() {
@@ -1172,11 +1077,7 @@ fn avr_std_z_runner_256_cases() {
         .expect("AVR_STD_Z should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 38 — LDS / STS (32-bit absolute address, 2-word)
-// ---------------------------------------------------------------------------
-//
-// First AVR specs with width=4. The encoding's u32 base packs both
+// The encoding's u32 base packs both
 // halves: word2 is the addr operand (high u16), word1 is the opcode +
 // d/r register (low u16). 256 cases sweep d × k × init_mem_seed ×
 // init_Rd. PC advances by 4 bytes (2 words).
@@ -1205,11 +1106,7 @@ fn avr_sts_runner_256_cases() {
         .expect("AVR_STS should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 39 — AVR PUSH / POP
-// ---------------------------------------------------------------------------
-//
-// First AVR specs to mutate SP. PUSH writes MEM[SP] then SP--. POP
+// PUSH writes MEM[SP] then SP--. POP
 // does SP++ then reads MEM[SP] (so the addressed byte is at pre.SP+1).
 // 256 cases sweep reg × sp_offset × init_mem_seed × init_Rd.
 
@@ -1237,10 +1134,6 @@ fn avr_pop_runner_256_cases() {
         .expect("AVR_POP should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 40 — AVR RJMP / RCALL (unconditional relative branch/call)
-// ---------------------------------------------------------------------------
-//
 // 12-bit signed PC-relative offset. RCALL additionally pushes the
 // 2-byte return address (high then low) to the stack before
 // branching. 256 cases sweep k × init_sreg × (RCALL: sp_offset +
@@ -1270,10 +1163,6 @@ fn avr_rcall_runner_256_cases() {
         .expect("AVR_RCALL should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 41 — AVR no-operand control flow (RET / RETI / IJMP / ICALL)
-// ---------------------------------------------------------------------------
-//
 // All four are 16-bit, no encoded operands. RET/RETI pop a return PC
 // from the stack; IJMP/ICALL jump to Z. ICALL additionally pushes the
 // return PC. RETI sets SREG.I = 1 in addition to the pop.
@@ -1328,10 +1217,6 @@ fn avr_icall_runner_256_cases() {
         .expect("AVR_ICALL should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 42 — AVR CALL / JMP (22-bit absolute, 2-word)
-// ---------------------------------------------------------------------------
-//
 // 22-bit absolute address split: word1[8:4] = k[21:17], word1[0] =
 // k[16], word2 = k[15:0]. CALL additionally pushes (PC + 2) before
 // branching. 256 cases each.
@@ -1360,17 +1245,11 @@ fn avr_call_runner_256_cases() {
         .expect("AVR_CALL should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 43 — AVR MOVW + bit-manipulation primitives (5 specs)
-// ---------------------------------------------------------------------------
-//
 // MOVW: 16-bit register-pair copy (encoding `0000 0001 dddd rrrr`,
 // d/r encoded as actual_reg/2). 256 cases sweep all 16 dst pairs ×
 // 16 src pairs × 16-bit init_dst × init_src.
-//
 // BSET/BCLR: SREG single-bit set/clear. 256 cases sweep s ∈ 0..7 ×
 // init_sreg ∈ 0..0xFF.
-//
 // BLD/BST: bit copy between SREG.T and Rd[b]. 256 cases sweep d × b
 // × init_Rd × init_sreg.
 
@@ -1434,10 +1313,6 @@ fn avr_bst_runner_256_cases() {
         .expect("AVR_BST should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 44 — AVR LPM family (3 specs)
-// ---------------------------------------------------------------------------
-//
 // Read from program memory (`state.flash`). LPM (no-arg) writes R0;
 // LPM Rd, Z writes Rd; LPM Rd, Z+ writes Rd and post-increments Z.
 // 256 cases sweep init_z ∈ 0..=15 × init_flash_seed × init_sreg
@@ -1479,11 +1354,7 @@ fn avr_lpmzinc_runner_256_cases() {
         .expect("AVR_LPMZINC should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 45 — AVR IN / OUT (2 specs)
-// ---------------------------------------------------------------------------
-//
-// First specs to use the new I/O register window. IN sweeps full A
+// IN sweeps full A
 // range 0..=63; OUT excludes A ∈ {3, 6, 9} (PINx) by restricting to
 // A ∈ 16..=63 — the bus's PINx interception path would defeat the
 // "io_window[a] = pre.Rr" property otherwise.
@@ -1512,10 +1383,6 @@ fn avr_out_runner_256_cases() {
         .expect("AVR_OUT should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 46 — AVR CBI / SBI (2 specs)
-// ---------------------------------------------------------------------------
-//
 // I/O register single-bit clear/set, lower I/O space (A 0..=31).
 // PINx excluded via A range 16..=31. SPL/SPH/SREG are at data
 // 0x5D..=0x5F, beyond CBI/SBI's reachable A range, so the IN/OUT
@@ -1545,12 +1412,7 @@ fn avr_sbi_runner_256_cases() {
         .expect("AVR_SBI should pass 256 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 47 — AVR SBIC / SBIS (skip if I/O bit clear/set)
-// ---------------------------------------------------------------------------
-//
-// Combines the skip framework (Step 32) with the I/O framework
-// (Step 45). 512 cases each — 2 (next_word_count) × 256 random
+// 512 cases each — 2 (next_word_count) × 256 random
 // (a, b, init_io_value, init_sreg) — exercising both 1-word and
 // 2-word skip filler widths and both taken and not-taken paths.
 
@@ -1578,11 +1440,7 @@ fn avr_sbis_runner_512_cases() {
         .expect("AVR_SBIS should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 57 — AVR MUL Rd, Rr (8x8 → 16-bit unsigned, R1:R0)
-// ---------------------------------------------------------------------------
-//
-// First AVR spec with an *implicit* destination pair (R1:R0). Rd and Rr
+// MUL has an *implicit* destination pair (R1:R0). Rd and Rr
 // are bound to 2..=31 to keep them disjoint from the result registers;
 // 256 cases × 30 d-values × 30 r-values × 256-byte init range covers
 // the multiplication table densely.
@@ -1601,10 +1459,6 @@ fn avr_mul_runner_512_cases() {
         .expect("AVR_MUL should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 58 — AVR MULS Rd, Rr (signed × signed → 16-bit, R1:R0)
-// ---------------------------------------------------------------------------
-//
 // Both Rd and Rr are constrained to R16..R31 by the encoding (4-bit
 // raw fields with implicit +16 offset). Signed semantics: both
 // operands sign-extended to i16 before multiplication.
@@ -1621,10 +1475,6 @@ fn avr_muls_runner_512_cases() {
         .expect("AVR_MULS should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 59 — AVR MULSU Rd, Rr (signed × unsigned → 16-bit, R1:R0)
-// ---------------------------------------------------------------------------
-//
 // Both Rd and Rr ∈ R16..R23 (3-bit fields). Rd is treated as i8,
 // Rr as u8. 256 cases sufficient given the smaller operand domain
 // (8 d-values × 8 r-values × 256 init-values).
@@ -1641,10 +1491,6 @@ fn avr_mulsu_runner_512_cases() {
         .expect("AVR_MULSU should pass 512 random iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 60 — AVR FMUL / FMULS / FMULSU (fractional × 3 variants)
-// ---------------------------------------------------------------------------
-//
 // Same operand domain as MULSU (R16..R23 × R16..R23) but with a 1-bit
 // left shift of the underlying multiplication result. C reflects the
 // pre-shift bit 15; Z reflects the post-shift result.

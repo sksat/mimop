@@ -1,17 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Properties
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// The spec
-// ---------------------------------------------------------------------------
-
-// ADD-specific encoding/operand layouts now share AVR_RD_RR_FIELDS /
-// AVR_RD_RR_OPERANDS (defined alongside the carry-aware variants). Only
-// the per-spec property list remains spec-specific.
-
 const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd + Rr (mod 256)",
@@ -98,16 +86,11 @@ const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `ADD Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_ADD, "AVR ADD (Rd, Rr)", 0x0C00, AVR_ADD_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// AVR `SUB Rd, Rr` — Phase S-2 Step 3 arithmetic sibling of ADD
-// ---------------------------------------------------------------------------
-//
+// AVR `SUB Rd, Rr` arithmetic sibling of ADD
 // Encoding: `0001 10rd dddd rrrr` → 0x1800 base. Same split-field for `r`
 // as ADD (`r[4]` at bit 9, `r[3:0]` at bits [3:0]).
-//
 // Per ATmega328P datasheet §6.4.101:
 //   Rd ← Rd - Rr
 //   H = !Rd3·Rr3 + Rr3·R3 + R3·!Rd3                (half-borrow)
@@ -116,7 +99,6 @@ avr_rd_rr_spec!(AVR_ADD, "AVR ADD (Rd, Rr)", 0x0C00, AVR_ADD_PROPERTIES);
 //   N = R7                                         (result MSB)
 //   Z = (R == 0)
 //   C = !Rd7·Rr7 + Rr7·R7 + R7·!Rd7                (unsigned borrow)
-//
 // Critical contrast with RP2040 SUBS: AVR `C = 1` on subtract means
 // *borrow happened*, opposite of ARM's "no borrow" convention. See
 // `core/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
@@ -208,10 +190,7 @@ const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `SUB Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_SUB, "AVR SUB (Rd, Rr)", 0x1800, AVR_SUB_PROPERTIES);
-
-// ===== ADC =====
 
 /// ADC `r[d] = pre.r[d] + pre.r[r] + pre.C` (mod 256). Custom because
 /// the carry-in is read from `pre.cpu.flag(SREG_C)`, not an encoded
@@ -347,8 +326,6 @@ const AVR_ADC_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_carry_rd_rr_spec!(AVR_ADC, "AVR ADC (Rd, Rr)", 0x1C00, AVR_ADC_PROPERTIES);
-
-// ===== SBC =====
 
 pub(super) fn prop_avr_sbc_result(
     pre: &AvrTestState,
@@ -497,25 +474,20 @@ const AVR_SBC_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_carry_rd_rr_spec!(AVR_SBC, "AVR SBC (Rd, Rr)", 0x0800, AVR_SBC_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 57 — AVR MUL Rd, Rr (8x8 → 16-bit unsigned, R1:R0)
-// ---------------------------------------------------------------------------
-//
+// AVR MUL Rd, Rr (8x8 → 16-bit unsigned, R1:R0)
 // Encoding `1001_11rd_dddd_rrrr` (0x9C00). Implicit destination pair
-// R1:R0 — the only AVR specs (so far) where the result lands in
+// R1:R0, where the result lands in
 // fixed registers rather than the encoded `d`. Rd and Rr are
 // restricted to 2..=31 to avoid aliasing with the result registers;
 // the aliased forms are valid AVR but the post-state `Rd unchanged`
 // invariant doesn't hold for d ∈ {0, 1}, so a separate spec would
 // be needed.
-//
 // Per ATmega328P datasheet §6.4.94:
 //   R1:R0 ← Rd × Rr (unsigned)
 //   C ← R1[7]   (= bit 15 of the 16-bit result)
 //   Z ← (R1:R0 == 0)
 //   N, V, S, H, T, I unchanged
 //   PC += 2
-//
 // Cycle count is 2 but the spec doesn't model cycles; it asserts
 // state.
 
@@ -648,15 +620,11 @@ pub const AVR_MUL: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_MUL_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 58 — AVR MULS Rd, Rr (signed × signed → 16-bit, R1:R0)
-// ---------------------------------------------------------------------------
-//
+// AVR MULS Rd, Rr (signed × signed → 16-bit, R1:R0)
 // Encoding `0000_0010_dddd_rrrr` (0x0200). Both Rd and Rr are
 // constrained to R16..R31 by the encoding (4-bit fields with an
 // implicit +16 offset). Same R1:R0 implicit destination as MUL,
 // but with signed semantics:
-//
 //   R1:R0 ← (i8(Rd) * i8(Rr)) as u16   (sign-extend each byte to i16
 //                                         before multiply, low/high
 //                                         bytes of the wrapping i16
@@ -665,10 +633,8 @@ pub const AVR_MUL: InstructionSpec<AvrTestState> = InstructionSpec {
 //   Z ← (result == 0)
 //   N, V, S, H, T, I unchanged
 //   PC += 2
-//
 // Aliasing with R0/R1 is impossible (Rd, Rr ∈ R16..R31), so the
 // "all GPRs except R0/R1 unchanged" property is straightforward.
-//
 // Operand convention: ops[0] = d_raw (encoded 0..=15), actual
 // register = 16 + d_raw. Property closures resolve the actual
 // register via [`muls_d_reg`] / [`muls_r_reg`].
@@ -809,18 +775,13 @@ pub const AVR_MULS: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_MULS_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 59 — AVR MULSU Rd, Rr (signed × unsigned → 16-bit, R1:R0)
-// ---------------------------------------------------------------------------
-//
+// AVR MULSU Rd, Rr (signed × unsigned → 16-bit, R1:R0)
 // Encoding `0000_0011_0ddd_0rrr` (0x0300). Both Rd and Rr are
 // constrained to R16..R23 by the encoding (3-bit fields with implicit
 // +16 offset). Mixed-sign multiplication: Rd treated as i8, Rr as u8.
-//
 // Result formula: `(i8(Rd) as i16) * (u8(Rr) as i16)` (= Rd
 // sign-extended × Rr zero-extended), wrapping to i16 then stored
 // to R1:R0 as u16.
-//
 // Same flag effects as MUL/MULS: C ← bit 15, Z ← (result == 0),
 // other 6 SREG bits unchanged.
 
@@ -958,25 +919,18 @@ pub const AVR_MULSU: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_MULSU_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 60 — AVR FMUL / FMULS / FMULSU (fractional × 3 variants)
-// ---------------------------------------------------------------------------
-//
+// AVR FMUL / FMULS / FMULSU (fractional × 3 variants)
 // Encodings (all share the 0x0300 family):
 //   FMUL    Rd, Rr  (0x0308)  unsigned fractional   (Q1.7 × Q1.7 → Q1.15)
 //   FMULS   Rd, Rr  (0x0380)  signed × signed fractional
 //   FMULSU  Rd, Rr  (0x0388)  signed × unsigned fractional
-//
 // Same operand layout as MULSU: 3-bit `d_raw`/`r_raw` mapping to
 // R16..R23. Result lands in R1:R0 after a 1-bit left shift of the
 // underlying multiplication. C is set to bit 15 of the *pre-shift*
 // product (= the bit that would have been bit 16 after the shift).
 // Z is computed on the *post-shift* result (= R1:R0).
-//
 // All three reuse `setup_avr_mulsu_family<BASE>` with their own base.
 
-// =============================== FMUL ===============================
-//
 // (u8 × u8) << 1, all in u16 arithmetic.
 
 fn fmul_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {
@@ -1082,8 +1036,6 @@ pub const AVR_FMUL: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_FMUL_PROPERTIES,
 };
 
-// =============================== FMULS ===============================
-//
 // (i8 × i8) << 1, signed-extended to i16 then back to u16 for storage.
 
 fn fmuls_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {
@@ -1189,8 +1141,6 @@ pub const AVR_FMULS: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_FMULS_PROPERTIES,
 };
 
-// =============================== FMULSU ===============================
-//
 // (i8 × u8) << 1, mixed-sign fractional.
 
 fn fmulsu_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {

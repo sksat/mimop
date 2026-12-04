@@ -27,7 +27,7 @@ pub const FLASH_SIZE: usize = 32768;
 /// CALL, RET and RETI take four cycles; a taken skip takes at most 1 + 2.
 const MAX_INSN_CYCLES: u64 = 4;
 
-// Peripheral-owned addresses, in the same ascending order as the old 0x20..=0xff scan.
+// Peripheral-owned addresses for the reference sync test, in ascending order.
 #[cfg(test)]
 const PERIPHERAL_IO_ADDRS: &[u32] = &[
     0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x35, 0x36, 0x37, 0x3b, 0x3c, 0x3d, 0x3f,
@@ -310,7 +310,6 @@ impl Atmega328pSystem {
             }
         };
 
-        // Decode
         let entry = self.decode_cache.get(pc, packed);
         let Decoded { insn, words } = entry.decoded;
         let fast = entry.always_eligible || decode_cache::eligible(entry.class, insn, &self.cpu);
@@ -318,7 +317,6 @@ impl Atmega328pSystem {
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
 
-        // Track SREG.I state before execute for IRQ inhibit detection
         let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
 
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
@@ -348,7 +346,6 @@ impl Atmega328pSystem {
                 // this instruction don't retroactively affect elapsed cycles.
                 let mut step_cycles = cycles as u64;
 
-                // Handle skip
                 if skip_next {
                     let skip_pc = self.cpu.pc as usize;
                     let skip_byte = skip_pc * 2;
@@ -375,7 +372,6 @@ impl Atmega328pSystem {
                 // the pin-change / external-interrupt sampler in the same step.
                 self.advance_peripherals(step_cycles);
 
-                // Now sync peripheral registers (including Timer0)
                 if !fast {
                     self.sync_bus_to_peripherals(true);
                 }
@@ -426,7 +422,6 @@ impl Atmega328pSystem {
             self.wdt_system_reset();
             irq_cycles = 0;
         } else {
-            // Check for pending interrupts (timer → CPU)
             let tick_before_irq = self.current_tick.0;
             if self.irq_inhibit {
                 self.irq_inhibit = false;
@@ -461,7 +456,6 @@ impl Atmega328pSystem {
         let pc = self.cpu.pc as usize;
         let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
 
-        // Fetch instruction word(s) from flash
         let word1 = if byte_addr + 1 < self.flash.len() {
             u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]])
         } else {
@@ -476,13 +470,11 @@ impl Atmega328pSystem {
             0
         };
 
-        // Decode
         let Decoded { insn, words } = decode::decode(word1, word2);
 
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
 
-        // Track SREG.I state before execute for IRQ inhibit detection
         let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
 
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
@@ -504,7 +496,6 @@ impl Atmega328pSystem {
                 // this instruction don't retroactively affect elapsed cycles.
                 let mut step_cycles = cycles as u64;
 
-                // Handle skip
                 if skip_next {
                     let skip_pc = self.cpu.pc as usize;
                     let skip_byte = skip_pc * 2;
@@ -532,7 +523,6 @@ impl Atmega328pSystem {
                 // the pin-change / external-interrupt sampler in the same step.
                 self.tick_peripherals_per_cycle(step_cycles);
 
-                // Now sync peripheral registers (including Timer0)
                 self.sync_bus_to_peripherals(false);
 
                 // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
@@ -560,7 +550,6 @@ impl Atmega328pSystem {
                     self.wdt_system_reset();
                     irq_cycles = 0;
                 } else {
-                    // Check for pending interrupts (timer → CPU)
                     let tick_before_irq = self.current_tick.0;
                     if self.irq_inhibit {
                         self.irq_inhibit = false;
@@ -1271,10 +1260,8 @@ impl Atmega328pSystem {
 
     /// Sync bus I/O register writes back to GPIO/USART after execution.
     fn sync_bus_to_peripherals(&mut self, bulk: bool) {
-        // Copy I/O register snapshot to avoid borrow conflicts
         let io = *self.bus.io_regs();
 
-        // CPU core I/O registers: sync back SPL/SPH/SREG if written
         if self.bus.is_io_dirty(0x5D) {
             self.cpu.sp = (self.cpu.sp & 0xFF00) | io[0x3D] as u16;
         }
@@ -1285,7 +1272,6 @@ impl Atmega328pSystem {
             self.cpu.sreg = io[0x3F];
         }
 
-        // GPIO DDR/PORT: always sync
         self.gpio.portb.ddr = io[0x04];
         self.gpio.portb.port = io[0x05];
         self.gpio.portc.ddr = io[0x07];
@@ -1293,10 +1279,8 @@ impl Atmega328pSystem {
         self.gpio.portd.ddr = io[0x0A];
         self.gpio.portd.port = io[0x0B];
 
-        // PINx write-1-to-toggle: SBI does read-modify-write producing
-        // `old | (1<<b)`, so the raw written value has extra bits. Bus layer
-        // intercepts PINx writes and stores the written value separately.
-        // pinx_toggle() computes `written & ~pre_read` = newly set bits only.
+        // PINx writes bypass the I/O mirror. The bus stores their write mask
+        // separately so write-1-to-toggle affects exactly the written bits.
         for (i, port) in [
             &mut self.gpio.portb,
             &mut self.gpio.portc,
@@ -1311,7 +1295,6 @@ impl Atmega328pSystem {
             }
         }
 
-        // USART0: forward all dirty register writes
         if self.bus.is_io_dirty(0xC0) {
             self.usart0.io_write(0xC0, io[0xA0]);
         }
@@ -1331,12 +1314,10 @@ impl Atmega328pSystem {
             self.usart0.io_write(0xC6, io[0xA6]);
         }
 
-        // USART0: if UDR0 was read, consume the next byte from RX buffer
         if self.bus.udr0_was_read() {
             self.usart0.consume_rx();
         }
 
-        // Timer0: forward dirty register writes
         for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
             if self.bus.is_io_dirty(addr) {
                 self.timer0
@@ -1357,7 +1338,6 @@ impl Atmega328pSystem {
             self.timer1.set_temp(self.timer1_icr_h_snap);
         }
 
-        // Timer1: forward dirty register writes
         for addr in [
             0x80u32, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x36, 0x6F,
         ] {
@@ -1366,7 +1346,6 @@ impl Atmega328pSystem {
             }
         }
 
-        // Timer2: forward dirty register writes
         for addr in [0xB0u32, 0xB1, 0xB2, 0xB3, 0xB4, 0x37, 0x70] {
             if self.bus.is_io_dirty(addr) {
                 self.timer2
@@ -1388,7 +1367,6 @@ impl Atmega328pSystem {
             self.adc.release_read_latch(); // ADCH: release latch
         }
 
-        // ADC: forward dirty register writes (ADCSRA may start a conversion).
         for addr in [0x7Au32, 0x7B, 0x7C, 0x7E] {
             if self.bus.is_io_dirty(addr) {
                 self.adc.io_write(addr, io[(addr - 0x20) as usize]);
@@ -1474,7 +1452,6 @@ impl Atmega328pSystem {
             }
         }
 
-        // Watchdog: forward dirty register writes (MCUSR, WDTCSR).
         for addr in [0x54u32, 0x60] {
             if self.bus.is_io_dirty(addr) {
                 self.wdt.io_write(addr, io[(addr - 0x20) as usize]);
@@ -1495,9 +1472,7 @@ impl Atmega328pSystem {
     /// only escape from the reset loop is for firmware to first clear
     /// MCUSR.WDRF and then disable WDE via the WDCE timed sequence.
     ///
-    /// All other peripheral state is intentionally preserved for now — a full
-    /// SoC reset of every peripheral is out of scope for the initial WDT
-    /// implementation (documented as a known limitation).
+    /// Other peripherals retain their state across this watchdog reset.
     pub fn wdt_system_reset(&mut self) {
         self.cpu.pc = 0;
         self.cpu.sreg = 0;
@@ -1523,7 +1498,6 @@ impl Atmega328pSystem {
         let header = elf.elf_header();
         let endian = LittleEndian;
 
-        // Validate architecture
         let machine = header.e_machine.get(endian);
         if machine != object::elf::EM_AVR {
             return Err(format!(
@@ -1560,7 +1534,6 @@ impl Atmega328pSystem {
             loaded_bytes += file_size;
         }
 
-        // Entry point: for AVR, reset vector is at flash 0x0000
         self.cpu.pc = 0;
 
         Ok((loaded_segments, loaded_bytes))
@@ -1948,7 +1921,6 @@ mod tests {
     #[test]
     fn empty_flash_halts() {
         let mut sys = Atmega328pSystem::new();
-        // Flash is all zeros = NOP, so should just execute NOPs
         sys.step_one();
         assert!(!sys.is_halted());
         assert!(sys.current_tick.0 > 0);
@@ -1957,13 +1929,6 @@ mod tests {
     #[test]
     fn ldi_and_out() {
         let mut sys = Atmega328pSystem::new();
-        // LDI R16, 0xFF → 0xEF0F
-        // OUT DDRB(0x04), R16 → 0xBB00 (OUT 0x04, R16)
-        // Actually: OUT A, Rr → 1011_1AAr_rrrr_AAAA
-        // A=0x04, Rr=R16(0x10): 1011_1000_0001_0000_0100 ... let me compute:
-        // A=0x04: bits 10:9 = 00, bits 3:0 = 0100
-        // Rr=16: bits 8:4 = 10000
-        // OUT = 1011_1_00_10000_0100 = 0xB804
         sys.load_flash(0, &0xEF0Fu16.to_le_bytes()); // LDI R16, 0xFF
         sys.load_flash(2, &0xB904u16.to_le_bytes()); // OUT 0x04, R16 (DDRB)
 
@@ -1977,13 +1942,10 @@ mod tests {
     #[test]
     fn rjmp_loop() {
         let mut sys = Atmega328pSystem::new();
-        // RJMP -1 (loop to self): PC advances by 1 (word), then RJMP k=-1 → PC = PC + (-1) = same
-        // RJMP k=-1 → 0xCFFF
-        sys.load_flash(0, &0xCFFFu16.to_le_bytes());
+        sys.load_flash(0, &0xCFFFu16.to_le_bytes()); // RJMP -1 (jump to self)
 
         let initial_pc = sys.cpu.pc;
         sys.step_one();
-        // After step: PC was advanced to 1, then RJMP -1 → PC = 1 + (-1) = 0
         assert_eq!(sys.cpu.pc, initial_pc);
         assert!(!sys.is_halted());
     }
@@ -1992,27 +1954,16 @@ mod tests {
     fn uart_tx() {
         let mut sys = Atmega328pSystem::new();
 
-        // Enable TXEN0: write 0x08 to UCSR0B (addr 0xC1)
-        // LDI R16, 0x08 → 0xE008
-        // Actually: LDI Rd, K → 1110_KKKK_dddd_KKKK, d=R16→0, K=0x08
-        // 1110_0000_0000_1000 = 0xE008
         sys.load_flash(0, &0xE008u16.to_le_bytes()); // LDI R16, 0x08
 
-        // STS 0x00C1, R16 → 32-bit: 1001_0011_0000_0000 0000_0000_1100_0001
-        // word1: 1001_001r_rrrr_0000, Rr=R16(10000) → 1001_0011_0000_0000 = 0x9300
-        // word2: 0x00C1
         sys.load_flash(2, &0x9300u16.to_le_bytes()); // STS word1
         sys.load_flash(4, &0x00C1u16.to_le_bytes()); // STS word2 = 0xC1
 
-        // LDI R16, 'H' (0x48)
-        // 1110_0100_0000_1000 = 0xE408
         sys.load_flash(6, &0xE408u16.to_le_bytes()); // LDI R16, 0x48 ('H')
 
-        // STS 0x00C6, R16 (UDR0)
         sys.load_flash(8, &0x9300u16.to_le_bytes()); // STS word1
         sys.load_flash(10, &0x00C6u16.to_le_bytes()); // STS word2 = 0xC6
 
-        // Execute all instructions
         for _ in 0..4 {
             sys.step_one();
         }
@@ -2132,8 +2083,6 @@ mod tests {
             sys.cpu.r[19]
         );
     }
-
-    // === ADC system integration ===
 
     /// Encode `STS k16, Rr` as (word1, word2). Rr in 0..32.
     fn encode_sts(addr: u16, rr: u8) -> (u16, u16) {
@@ -2344,8 +2293,6 @@ mod tests {
         assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
     }
 
-    // === SPI system integration ===
-
     #[test]
     fn spi_master_transfer_via_bus() {
         // Firmware: enable SPI master at /4, write SPDR to start a transfer,
@@ -2390,8 +2337,6 @@ mod tests {
             "received MISO byte readable via SPDR"
         );
     }
-
-    // === TWI system integration ===
 
     /// Drive a single TWI step from firmware: write a TWCR value and run enough
     /// steps for the action (default 9 cycles) to complete. Returns once TWINT
@@ -2700,8 +2645,6 @@ mod tests {
         assert!(!sys.twi.twint(), "TWINT cleared by ISR");
     }
 
-    // === EEPROM system integration ===
-
     #[test]
     fn eeprom_write_via_bus() {
         // Canonical avr-libc-style write sequence executed by firmware:
@@ -2898,8 +2841,6 @@ mod tests {
             "ISR cleared EERIE → no further IRQs pending"
         );
     }
-
-    // === Analog Comparator system integration ===
 
     #[test]
     fn ac_aco_reads_back_via_acsr() {
@@ -3126,8 +3067,6 @@ mod tests {
         );
     }
 
-    // === External / pin-change interrupt system integration ===
-
     /// Set the PD2 pin input level via the GPIO input register before any
     /// step has run. Used by ext-int tests to drive INT0 transitions.
     fn drive_pd_bit(sys: &mut Atmega328pSystem, bit: u8, high: bool) {
@@ -3280,7 +3219,7 @@ mod tests {
         // edge alone is ignored. Because PD2 is already high we cannot drive
         // "high" directly — instead we cleanly reset the previous-pin
         // snapshot so the next observe sees the same level and detects no
-        // edge, then drive a falling edge afterwards in phase B.
+        // edge, then drive a falling edge afterwards.
         //
         // Concretely: prime_pins resets the snapshot to PD2=high; we then
         // observe-via-step with PD2=high (no edge). Any rising-edge "stimulus"
@@ -3301,7 +3240,7 @@ mod tests {
         );
         assert_eq!(sys.cpu.pc, spin_pc);
 
-        // Phase B: drive a fresh falling edge — ISR must run.
+        // A fresh falling edge must invoke the ISR.
         drive_pd_bit(&mut sys, 2, false);
         let mut entered = false;
         for _ in 0..40 {
@@ -3313,9 +3252,9 @@ mod tests {
         assert!(entered, "falling edge fires INT0");
         assert_eq!(sys.bus.peek_u8(0x0251), Some(0xE0));
 
-        // Phase C: drive a rising edge — INTF0 must stay clear. Retarget the
+        // A rising edge must leave INTF0 clear. Retarget the
         // ISR sentinel to a fresh SRAM cell (0x0253) so we can tell whether
-        // the ISR runs in this phase without the residual 0xE0 from phase B
+        // the ISR runs without the residual 0xE0 from the falling edge
         // poisoning the assertion.
         let (w1, w2) = encode_sts(0x0253, 20);
         sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
@@ -3595,8 +3534,6 @@ mod tests {
         );
     }
 
-    // === Watchdog system integration ===
-
     /// Helper: enable a tiny WDT timeout (16 cycles) for fast tests.
     fn fast_wdt_timeouts(sys: &mut Atmega328pSystem) {
         for i in 0..16 {
@@ -3837,9 +3774,7 @@ mod tests {
         );
     }
 
-    // === Watchdog regression tests for code-review fixes ===
-
-    /// [P1] WDR executed in the same step as a WDT tick that would have timed
+    /// WDR executed in the same step as a WDT tick that would have timed
     /// out must NOT cause a system reset on this step. Real hardware feeds the
     /// dog inside the instruction's execution, so the timeout cannot occur on a
     /// cycle where WDR also runs. We model this by having `wdr_reset()` also
@@ -3914,7 +3849,7 @@ mod tests {
         );
     }
 
-    /// [P2] After a watchdog system reset, MCUSR.WDRF must remain set and WDE
+    /// After a watchdog system reset, MCUSR.WDRF must remain set and WDE
     /// must be forced ON until firmware clears WDRF and then clears WDE. WDIE
     /// must be cleared so the next timeout fires the reset path (reset loop).
     #[test]
@@ -3922,7 +3857,6 @@ mod tests {
         let mut sys = Atmega328pSystem::new();
         fast_wdt_timeouts(&mut sys);
         sys.cpu.pc = 0x100;
-        // Directly install a pending reset and apply it.
         sys.wdt.force_pending_reset_for_test();
         sys.wdt_system_reset();
 
@@ -3954,7 +3888,7 @@ mod tests {
         );
     }
 
-    /// [P2] If firmware does nothing after a WDT reset, the watchdog keeps
+    /// If firmware does nothing after a WDT reset, the watchdog keeps
     /// running with WDE=1 and times out again — the canonical "watchdog reset
     /// loop". Verify that a fresh timeout reaches `pending_reset` even after a
     /// reset, since the peripheral is no longer wiped to defaults.
@@ -4003,7 +3937,7 @@ mod tests {
         );
     }
 
-    /// [P2] When a watchdog reset is pending in the same step as another IRQ
+    /// When a watchdog reset is pending in the same step as another IRQ
     /// (e.g. Timer0 OVF), the reset must preempt the IRQ. We must NOT push a
     /// return address onto the stack nor clear the timer's interrupt flag.
     #[test]
@@ -4025,7 +3959,6 @@ mod tests {
         sys.timer0.tifr = 1 << 0; // TOV
         assert!(sys.timer0.pending_irq().is_some(), "timer0 IRQ pending");
 
-        // Force a watchdog pending reset latched at the same time.
         sys.wdt.force_pending_reset_for_test();
 
         // Put any instruction at the current PC so step_one() can run; we use a

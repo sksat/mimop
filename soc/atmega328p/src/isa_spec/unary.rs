@@ -1,12 +1,8 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 30 — AVR single-register (Rd-only) family
-// ---------------------------------------------------------------------------
-//
+// AVR single-register (Rd-only) family
 // All eight share encoding `1001_010d_dddd_xxxx`. The low nibble selects
 // the opcode:
-//
 // | xxxx | Mnemonic | Operation                  | Notable flags        |
 // |------|----------|----------------------------|----------------------|
 // | 0000 | COM Rd   | Rd ← NOT(Rd)               | C=1, V=0             |
@@ -17,14 +13,11 @@ use super::*;
 // | 0110 | LSR Rd   | Rd ← Rd >> 1               | N=0; C ← bit0(pre)   |
 // | 0111 | ROR Rd   | Rd ← (Rd>>1) | (C<<7)      | reads pre.C          |
 // | 1010 | DEC Rd   | Rd ← Rd − 1                | C, H unchanged       |
-//
 // Per ATmega328P datasheet §6.4 (per-mnemonic entries). Properties below
 // only assert the flags the datasheet says are affected; flags that the
 // datasheet leaves untouched are checked with `FlagUnchanged` so a buggy
 // emulator that accidentally clears them would fail loudly.
 
-// =============================== COM Rd ===============================
-//
 // One's complement. `Rd ← NOT(Rd); C ← 1; V ← 0; N, Z from result;
 // S ← N ⊕ V (= N here); H, T, I unchanged`.
 
@@ -97,8 +90,6 @@ const AVR_COM_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_COM, "AVR COM Rd", 0x9400, AVR_COM_PROPERTIES);
 
-// =============================== NEG Rd ===============================
-//
 // Two's complement. `Rd ← (0 − Rd); C ← (R != 0); V ← (R == 0x80);
 // H ← R3 | Rd3; N, Z from result; S ← N ⊕ V; T, I unchanged`.
 
@@ -185,8 +176,6 @@ const AVR_NEG_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_NEG, "AVR NEG Rd", 0x9401, AVR_NEG_PROPERTIES);
 
-// =============================== SWAP Rd ===============================
-//
 // Nibble swap. `Rd ← (Rd[3:0] << 4) | (Rd[7:4] >> 4)`. **No flag
 // updates** — every SREG bit is preserved.
 
@@ -241,8 +230,6 @@ const AVR_SWAP_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_SWAP, "AVR SWAP Rd", 0x9402, AVR_SWAP_PROPERTIES);
 
-// =============================== INC Rd ===============================
-//
 // Increment. `Rd ← Rd + 1; V ← (pre == 0x7F); N, Z from result;
 // S ← N ⊕ V; C, H, T, I unchanged`.
 
@@ -315,8 +302,6 @@ const AVR_INC_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_INC, "AVR INC Rd", 0x9403, AVR_INC_PROPERTIES);
 
-// =============================== DEC Rd ===============================
-//
 // Decrement. `Rd ← Rd − 1; V ← (pre == 0x80); N, Z from result;
 // S ← N ⊕ V; C, H, T, I unchanged`.
 
@@ -389,8 +374,6 @@ const AVR_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_DEC, "AVR DEC Rd", 0x940A, AVR_DEC_PROPERTIES);
 
-// =============================== ASR Rd ===============================
-//
 // Arithmetic shift right (sign-preserving). `Rd ← (Rd >> 1) | (Rd & 0x80);
 // C ← bit0(pre); N from result MSB; Z from result;
 // V ← N ⊕ C; S ← N ⊕ V; H, T, I unchanged`.
@@ -479,8 +462,6 @@ const AVR_ASR_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_ASR, "AVR ASR Rd", 0x9405, AVR_ASR_PROPERTIES);
 
-// =============================== LSR Rd ===============================
-//
 // Logical shift right. `Rd ← Rd >> 1; C ← bit0(pre); N ← 0; Z from result;
 // V ← N ⊕ C (= C since N=0); S ← N ⊕ V (= V); H, T, I unchanged`.
 
@@ -556,8 +537,6 @@ const AVR_LSR_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_rd_spec!(AVR_LSR, "AVR LSR Rd", 0x9406, AVR_LSR_PROPERTIES);
 
-// =============================== ROR Rd ===============================
-//
 // Rotate right through carry. `Rd ← (Rd >> 1) | (pre.C << 7);
 // C ← bit0(pre.Rd); N, Z from result; V ← N ⊕ C; S ← N ⊕ V;
 // H, T, I unchanged`. The pre-state C is fed in via `init_C` operand.

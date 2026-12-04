@@ -63,7 +63,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
     };
 
     match insn {
-        // --- Arithmetic ---
         DecodedInsn::Add { d, r } => {
             let rd = cpu.r[d as usize];
             let rr = cpu.r[r as usize];
@@ -324,7 +323,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(2)
         }
 
-        // --- Logic ---
         DecodedInsn::And { d, r } => {
             let result = cpu.r[d as usize] & cpu.r[r as usize];
             set_logic_flags(cpu, result);
@@ -403,7 +401,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(1)
         }
 
-        // --- Branch ---
         DecodedInsn::Rjmp { k } => {
             cpu.pc = (cpu.pc as i32 + k as i32) as u32;
             ok(2)
@@ -506,7 +503,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             if val & (1 << b) != 0 { skip(1) } else { ok(1) }
         }
 
-        // --- Data Transfer ---
         DecodedInsn::Mov { d, r } => {
             cpu.r[d as usize] = cpu.r[r as usize];
             ok(1)
@@ -680,7 +676,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(1)
         }
 
-        // --- Bit ---
         DecodedInsn::Sbi { a, b } => {
             // AVR SBI is NOT a bus-level read-modify-write. The hardware
             // performs an atomic bit-set on the I/O register. For PINx
@@ -693,7 +688,6 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             let addr = 0x20 + a as u32;
             let is_pinx = addr == 0x23 || addr == 0x26 || addr == 0x29;
             if is_pinx {
-                // Write only the target bit (toggle semantic)
                 bus.write8(ctx, addr, 1 << b)?;
             } else {
                 let val = bus.read8(ctx, addr)?;
@@ -741,17 +735,14 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(1)
         }
 
-        // --- Special ---
         DecodedInsn::Nop => ok(1),
         DecodedInsn::Sleep => ok(1), // Simplified: just 1 cycle, no sleep mode
         DecodedInsn::Wdr => {
-            // Signal the watchdog peripheral via the system layer.
             cpu.wdr_pending = true;
             ok(1)
         }
         DecodedInsn::Break => ok(1), // Simplified: no debug break
 
-        // --- 32-bit branch ---
         DecodedInsn::Jmp { k } => {
             cpu.pc = k;
             ok(3)

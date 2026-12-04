@@ -161,7 +161,6 @@ impl AvrExtInt {
             }
         };
 
-        // --- INT0/INT1 edge detection (PD2/PD3) ---
         for (idx, pin_bit) in [(0u8, 2u8), (1u8, 3u8)] {
             let mask = 1 << pin_bit;
             let was_high = prev[2] & mask != 0;
@@ -180,7 +179,6 @@ impl AvrExtInt {
         // Level-triggered sources track the current level continuously.
         self.update_level_flags(pind);
 
-        // --- PCINTx change detection (one vector per port) ---
         let masks = [self.pcmsk0, self.pcmsk1, self.pcmsk2];
         // PORTC only has 7 pins (PC0..PC6); PCINT15 (bit 7) is reserved.
         let port_masks = [0xFFu8, 0x7F, 0xFF];

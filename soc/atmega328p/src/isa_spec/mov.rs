@@ -1,12 +1,8 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// AVR `MOV Rd, Rr` — Phase S-2 Step 6 (register copy, no flag effect)
-// ---------------------------------------------------------------------------
-//
+// AVR `MOV Rd, Rr` (register copy, no flag effect)
 // Encoding: `0010 11rd dddd rrrr` → 0x2C00 base. Operation: `Rd ← Rr`.
-// **No SREG flag is touched** — this is the first AVR spec with a
-// whole-SREG "unchanged" property. The property shape is a single
+// **No SREG flag is touched**. The property uses a single
 // equality check on the entire SREG byte rather than 8 per-flag
 // properties, matching the datasheet's concise "flags: not affected"
 // specification.
@@ -46,13 +42,9 @@ const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `MOV Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_MOV, "AVR MOV (Rd, Rr)", 0x2C00, AVR_MOV_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 43 — AVR MOVW Rd+1:Rd, Rr+1:Rr
-// ---------------------------------------------------------------------------
-//
+// AVR MOVW Rd+1:Rd, Rr+1:Rr
 // Encoding `0000 0001 dddd rrrr`. Both d and r are 4-bit encoded
 // register-pair indices; actual register = 2 × encoded (so pairs are
 // always even-aligned). MOVW copies both bytes of the pair atomically.

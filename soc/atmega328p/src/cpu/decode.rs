@@ -6,7 +6,6 @@
 /// Decoded AVR instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodedInsn {
-    // --- Arithmetic / Logic ---
     /// ADD Rd, Rr (0000_11rd_dddd_rrrr)
     Add { d: u8, r: u8 },
     /// ADC Rd, Rr (0001_11rd_dddd_rrrr)
@@ -57,7 +56,6 @@ pub enum DecodedInsn {
     /// SBIW Rd, K (1001_0111_KKdd_KKKK) d=24,26,28,30
     Sbiw { d: u8, k: u8 },
 
-    // --- Logic ---
     /// AND Rd, Rr (0010_00rd_dddd_rrrr)
     And { d: u8, r: u8 },
     /// OR Rd, Rr (0010_10rd_dddd_rrrr)
@@ -73,7 +71,6 @@ pub enum DecodedInsn {
     /// SWAP Rd (1001_010d_dddd_0010)
     Swap { d: u8 },
 
-    // --- Branch ---
     /// RJMP k (1100_kkkk_kkkk_kkkk) 12-bit signed offset
     Rjmp { k: i16 },
     /// RCALL k (1101_kkkk_kkkk_kkkk) 12-bit signed offset
@@ -101,7 +98,6 @@ pub enum DecodedInsn {
     /// SBIS A, b (1001_1011_AAAA_Abbb)
     Sbis { a: u8, b: u8 },
 
-    // --- Data Transfer ---
     /// MOV Rd, Rr (0010_11rd_dddd_rrrr)
     Mov { d: u8, r: u8 },
     /// MOVW Rd, Rr (0000_0001_dddd_rrrr) d,r are even register pairs
@@ -163,7 +159,6 @@ pub enum DecodedInsn {
     /// OUT A, Rr (1011_1AAr_rrrr_AAAA) I/O address 0-63
     Out { a: u8, r: u8 },
 
-    // --- Bit ---
     /// SBI A, b (1001_1010_AAAA_Abbb) set bit in I/O register
     Sbi { a: u8, b: u8 },
     /// CBI A, b (1001_1000_AAAA_Abbb) clear bit in I/O register
@@ -177,7 +172,6 @@ pub enum DecodedInsn {
     /// BCLR s (1001_0100_1sss_1000) clear SREG bit
     Bclr { s: u8 },
 
-    // --- Special ---
     /// NOP (0000_0000_0000_0000)
     Nop,
     /// SLEEP (1001_0101_1000_1000)
@@ -187,7 +181,6 @@ pub enum DecodedInsn {
     /// BREAK (1001_0101_1001_1000)
     Break,
 
-    // --- 32-bit branch instructions ---
     /// JMP k (32-bit: 1001_010k_kkkk_110k kkkk_kkkk_kkkk_kkkk)
     Jmp { k: u32 },
     /// CALL k (32-bit: 1001_010k_kkkk_111k kkkk_kkkk_kkkk_kkkk)
@@ -432,7 +425,6 @@ fn disp6(w: u16) -> u8 {
 
 /// Decode one instruction. `word2` is the second word (only used for 32-bit instructions).
 pub fn decode(word1: u16, word2: u16) -> Decoded {
-    // NOP
     if word1 == 0x0000 {
         return Decoded {
             insn: DecodedInsn::Nop,
@@ -478,7 +470,6 @@ pub fn decode(word1: u16, word2: u16) -> Decoded {
         return Decoded { insn, words: 1 };
     }
 
-    // Decode by top 4 bits first, then refine
     match word1 >> 12 {
         0b0000 => {
             match (word1 >> 10) & 0x03 {
@@ -657,7 +648,6 @@ pub fn decode(word1: u16, word2: u16) -> Decoded {
         }
         0b1100 => {
             let k = (word1 & 0x0FFF) as i16;
-            // Sign-extend 12-bit
             let k = if k & 0x0800 != 0 { k | !0x0FFF } else { k };
             Decoded {
                 insn: DecodedInsn::Rjmp { k },
@@ -903,9 +893,8 @@ fn decode_1001(word1: u16, word2: u16) -> Decoded {
             }
 
             // BSET/BCLR (1001_0100_xsss_1000) — bit 7 distinguishes
-            // BSET(0)/BCLR(1); bit 8 must be 0 per ISA (mask 0xFF0F
-            // includes bit 8 in the fixed pattern, narrower than the
-            // previous 0xFE0F which left bit 8 as don't-care).
+            // BSET(0)/BCLR(1); bit 8 must be 0 per ISA. Mask 0xFF0F
+            // includes bit 8 in the fixed pattern.
             if word1 & 0xFF0F == 0x9408 {
                 let s = ((word1 >> 4) & 0x07) as u8;
                 return if (word1 >> 7) & 1 == 0 {
@@ -938,7 +927,6 @@ fn decode_1001(word1: u16, word2: u16) -> Decoded {
                 };
             }
 
-            // Single-register ops by low nibble
             return match low4 {
                 0x00 => Decoded {
                     insn: DecodedInsn::Com { d },
@@ -995,7 +983,6 @@ fn decode_1111(word1: u16) -> Decoded {
             // BRBS (1111_00kk_kkkk_ksss)
             let s = (word1 & 0x07) as u8;
             let k = ((word1 >> 3) & 0x7F) as i8;
-            // Sign-extend 7-bit
             let k = if k & 0x40 != 0 { k | !0x7F } else { k };
             Decoded {
                 insn: DecodedInsn::Brbs { s, k },
@@ -1014,8 +1001,7 @@ fn decode_1111(word1: u16) -> Decoded {
         }
         0b10 => {
             // BLD / BST (1111_10xd_dddd_0bbb) — bit 3 must be 0 per ISA;
-            // a 1 there is reserved/undefined so we treat it as Unknown
-            // (was previously decoded as BLD/BST regardless).
+            // a 1 there is reserved/undefined and decodes as Unknown.
             if (word1 >> 3) & 1 != 0 {
                 return Decoded {
                     insn: DecodedInsn::Unknown { opcode: word1 },
@@ -1075,9 +1061,7 @@ mod tests {
 
     #[test]
     fn kind_matches_variant_for_representative_decodes() {
-        // NOP (unit variant)
         assert_eq!(decode(0x0000, 0).insn.kind(), InsnKind::Nop);
-        // ADD R0, R1 (struct variant)
         assert_eq!(decode(0x0C01, 0).insn.kind(), InsnKind::Add);
     }
 

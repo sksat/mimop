@@ -1,4 +1,4 @@
-//! Phase S-5 (b): AVR firmware integration tests driven by TOML
+//! AVR firmware integration tests driven by TOML
 //! fixtures and the Layer 2 assertion DSL.
 //!
 //! These tests replace the multi-instruction sequence tests that used
@@ -27,10 +27,6 @@ use essiun_core::time::Tick;
 use essiun_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
 };
-
-// ---------------------------------------------------------------------------
-// BoardSystem shim
-// ---------------------------------------------------------------------------
 
 /// `BoardSystem` implementation for raw `Atmega328pSystem` so test
 /// bodies can reuse the testkit's fixture runner without pulling in
@@ -114,10 +110,6 @@ impl BoardSystem for RawAtmega328p {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Fixture loading helpers
-// ---------------------------------------------------------------------------
-
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -130,7 +122,7 @@ fn build_firmware(name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
-/// Drive a single fixture through the Phase S-3 runner:
+/// Run a fixture through the assertion runner:
 /// 1. Parse the TOML file.
 /// 2. Build the AVR firmware ELF (skip the test if clang `--target=avr`
 ///    or avr-ld is unavailable).
@@ -173,11 +165,7 @@ fn run_fixture(name: &str) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-/// Replaces `cpu_pbt::data_transfer::push_pop_roundtrip`. The firmware
+/// The firmware
 /// runs a subroutine that PUSHes r16/r17/r18, clobbers them, then POPs
 /// them in reverse order before RET — exercising PUSH/POP round-trip,
 /// RCALL/RET flow, and SP↔io_regs balance.
@@ -186,7 +174,7 @@ fn fixture_push_pop() {
     run_fixture("push_pop");
 }
 
-/// Replaces `cpu_pbt::arithmetic_sequences::inc_dec_roundtrip`. The
+/// The
 /// firmware exercises three representative bytes (0x00, 0x7F, 0xFF)
 /// through `inc; dec` and asserts the value round-trips — pinning the
 /// composition identity across two flag-modifying instructions.
@@ -195,7 +183,7 @@ fn fixture_inc_dec_roundtrip() {
     run_fixture("inc_dec_roundtrip");
 }
 
-/// Replaces `cpu_pbt::arithmetic_sequences::subi_matches_sub`. For four
+/// For four
 /// representative operand pairs the firmware runs SUBI on r16 and SUB
 /// on r0/r1 from the same operands, capturing result + SREG to SRAM;
 /// the fixture asserts byte-for-byte equivalence between the immediate
@@ -205,7 +193,7 @@ fn fixture_subi_matches_sub() {
     run_fixture("subi_matches_sub");
 }
 
-/// Replaces `cpu_pbt::arithmetic_sequences::cp_flags_match_sub`. For
+/// For
 /// four representative operand pairs the firmware runs CP and SUB on
 /// the same operands with a cleared SREG, captures the resulting SREG
 /// byte for each, and the fixture asserts they are equal — pinning
@@ -215,7 +203,7 @@ fn fixture_cp_flags_match_sub() {
     run_fixture("cp_flags_match_sub");
 }
 
-/// Replaces `cpu_pbt::logic_sequences::swap_involution`. The proptest
+/// The proptest
 /// asserted that two SWAPs on any byte return the original; this
 /// fixture pins five representative cases (asymmetric, palindromic,
 /// all-zero, all-ones, {0,F}) and witnesses both the round-trip and
@@ -226,7 +214,7 @@ fn fixture_swap_involution() {
     run_fixture("swap_involution");
 }
 
-/// Replaces `cpu_pbt::data_transfer::sts_lds_roundtrip`. The firmware
+/// The firmware
 /// stores two bytes to SRAM via `STS k, Rr` (2-word, 16-bit absolute
 /// address) and reads them back via `LDS Rd, k` — exercising the
 /// immediate-absolute-address bus path distinct from pointer LD/ST.
@@ -235,7 +223,7 @@ fn fixture_lds_sts() {
     run_fixture("lds_sts");
 }
 
-/// Replaces `cpu_pbt::data_transfer::out_in_roundtrip`. The firmware
+/// The firmware
 /// writes two bytes to PORTB / DDRB via `OUT a, Rr` and reads them
 /// back via `IN Rd, a`, then re-reads PORTB to confirm IN idempotence
 /// on the output latch — exercising the lower-I/O bus fabric path.
@@ -244,7 +232,7 @@ fn fixture_out_in() {
     run_fixture("out_in");
 }
 
-/// Replaces `cpu_pbt::bit_ops_sequences::bst_bld_roundtrip`. The firmware
+/// The firmware
 /// pins four representative (src bit, dst bit, init Rd) cases that together
 /// cover both T-flag polarities and verify BLD preserves the untouched
 /// bits of Rd whether T is 1 or 0.
@@ -253,7 +241,7 @@ fn fixture_bst_bld_roundtrip() {
     run_fixture("bst_bld_roundtrip");
 }
 
-/// Replaces `cpu_pbt::bit_ops_sequences::bset_bclr_roundtrip`. The firmware
+/// The firmware
 /// sweeps BSET 0..7 then BCLR 0..7, snapshotting SREG into r10..r17 and
 /// r20..r27 between steps to prove monotonic progression in both phases
 /// and a full round-trip identity (SREG: 0 → 0xFF → 0).
@@ -261,7 +249,7 @@ fn fixture_bst_bld_roundtrip() {
 fn fixture_bset_bclr_roundtrip() {
     run_fixture("bset_bclr_roundtrip");
 }
-/// Replaces `cpu_pbt::wide_arith_sequences::adiw_sbiw_roundtrip`. The
+/// The
 /// firmware drives two representative round-trips: r25:r24 with K=0x2A
 /// (canonical pair, exercises inter-byte carry/borrow) and r31:r30 with
 /// K=0x20 (covers the d∈{24,26,28,30} encoding axis the proptest never
@@ -272,7 +260,6 @@ fn fixture_adiw_sbiw_roundtrip() {
     run_fixture("adiw_sbiw_roundtrip");
 }
 
-/// Replaces `cpu_pbt::displacement_sequences::std_ldd_y_roundtrip`.
 /// The firmware sets Y = 0x0200, writes four distinct bytes via
 /// STD Y+q at q ∈ {0, 1, 31, 63} (boundary points of the 6-bit
 /// split-encoded displacement field), reads them back via LDD Y+q,
@@ -283,7 +270,6 @@ fn fixture_std_ldd_y_roundtrip() {
     run_fixture("std_ldd_y_roundtrip");
 }
 
-/// Replaces `cpu_pbt::displacement_sequences::std_ldd_z_roundtrip`.
 /// Same composition pattern as the Y variant but exercising the
 /// Z-pointer encoding path (STD/LDD have a dedicated opcode bit
 /// selecting Y vs Z). Y is intentionally not initialised so a
@@ -293,7 +279,7 @@ fn fixture_std_ldd_z_roundtrip() {
     run_fixture("std_ldd_z_roundtrip");
 }
 
-/// Replaces `cpu_pbt::pointer_ldst_sequences::st_y_inc`. The firmware
+/// The firmware
 /// stores r0 via `st Y+` at Y=0x0200 and reads it back through `ldd Z+0`,
 /// verifying that Y post-increments after the store and the byte lands
 /// at the original base address.
@@ -302,7 +288,7 @@ fn fixture_st_y_inc() {
     run_fixture("st_y_inc");
 }
 
-/// Replaces `cpu_pbt::pointer_ldst_sequences::ld_z_inc`. The firmware
+/// The firmware
 /// stores r0 via STS at SRAM[0x0200] and loads it back via `ld Z+`
 /// with Z=0x0200, verifying STS↔LD-Z+ visibility and Z post-increment.
 #[test]
@@ -310,7 +296,7 @@ fn fixture_ld_z_inc() {
     run_fixture("ld_z_inc");
 }
 
-/// Replaces `cpu_pbt::pointer_ldst_sequences::st_y_dec`. The firmware
+/// The firmware
 /// stores r0 via `st -Y` at Y=0x0201, verifying that Y pre-decrements
 /// before the store (byte lands at SRAM[0x0200], not SRAM[0x0201]).
 #[test]
@@ -318,7 +304,7 @@ fn fixture_st_y_dec() {
     run_fixture("st_y_dec");
 }
 
-/// Replaces `cpu_pbt::branch_sequences::ret_pops_pc`. The firmware
+/// The firmware
 /// PUSHes a manually-constructed return frame (the word address of a
 /// `landing` label, high byte first) and then executes a bare RET,
 /// verifying that RET picks up PCH from the higher SP slot and PCL
@@ -328,7 +314,7 @@ fn fixture_ret_pops_pc() {
     run_fixture("ret_pops_pc");
 }
 
-/// Replaces `cpu_pbt::branch_sequences::ijmp_jumps_to_z`. The firmware
+/// The firmware
 /// loads Z with the word address of a `target` label and executes
 /// IJMP, verifying PC ← Z and that IJMP does not touch the stack.
 #[test]
@@ -336,7 +322,6 @@ fn fixture_ijmp_to_z() {
     run_fixture("ijmp_to_z");
 }
 
-/// Replaces `cpu_pbt::branch_sequences::icall_pushes_and_jumps_to_z`.
 /// The firmware loads Z with a subroutine's word address and executes
 /// ICALL. The subroutine then POPs the two stack bytes into r18 (low)
 /// and r19 (high) so the assertions can pin the exact return address
@@ -346,7 +331,7 @@ fn fixture_icall_to_z() {
     run_fixture("icall_to_z");
 }
 
-/// Replaces `cpu_pbt::lpm_sequences::lpm_bare_reads_into_r0`. The
+/// The
 /// firmware sets Z to the address of a flash byte (0xAB) and executes
 /// the bare-form `LPM` (no operand). Bare LPM has an implicit-R0
 /// destination and does NOT post-increment Z — distinct from the

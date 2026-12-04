@@ -1,12 +1,8 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 35 — AVR pointer load/store, X-register family (6 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR pointer load/store, X-register family (6 specs)
 // All six share encoding `1001 00xd dddd hhhh` where `x` selects load
 // (0) vs store (1) and the low nibble selects the addressing mode:
-//
 // | Mnemonic    | Base   | Operation                                    |
 // |-------------|--------|----------------------------------------------|
 // | LD Rd, X    | 0x900C | Rd ← MEM[X];                                 |
@@ -15,22 +11,17 @@ use super::*;
 // | ST X, Rr    | 0x920C | MEM[X] ← Rr                                  |
 // | ST X+, Rr   | 0x920D | MEM[X] ← Rr; X ← X + 1                       |
 // | ST -X, Rr   | 0x920E | X ← X − 1; MEM[X] ← Rr                       |
-//
 // Per ATmega328P datasheet §6.4 (LD/ST entries): no SREG effects.
 // Encoded register operand `d`/`r` is bound to 0..25 in the spec to
 // keep it disjoint from R26/R27 (the X register pair); the aliased
 // forms are valid AVR but exercise different post-state arithmetic
-// and are deferred to a follow-up step.
-//
+// and need separate properties for the aliased cases.
 // # Why basic LD/ST is harder than reg-only specs
-//
 // Pointer ops touch the data bus. The pointer-aware execute adapter
 // [`avr_execute_pointer`] (in mod.rs) pre-loads the SRAM window from
 // [`AvrTestState::sram_window`] before `execute()` and reads it back
 // after, so this file can phrase memory invariants in terms of the
 // `sram_window` slice without worrying about bus plumbing.
-
-// =============================== Properties ===============================
 
 /// LD result: `post.r[d] == pre.sram_window[(addr_used - base)]` where
 /// `addr_used` differs per addressing mode.
@@ -90,8 +81,6 @@ pub(super) fn check_st_result(
     Ok(())
 }
 
-// ============================== LD Rd, X ==============================
-
 fn prop_ldx_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -136,8 +125,6 @@ const AVR_LD_X_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_ld_x_spec!(AVR_LD_X, "AVR LD Rd, X", 0x900C, AVR_LD_X_PROPERTIES);
-
-// ============================== LD Rd, X+ =============================
 
 fn prop_ldxinc_result(
     pre: &AvrTestState,
@@ -194,8 +181,6 @@ avr_ld_x_spec!(
     AVR_LD_X_INC_PROPERTIES
 );
 
-// ============================== LD Rd, -X =============================
-
 fn prop_ldxdec_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -251,8 +236,6 @@ avr_ld_x_spec!(
     0x900E,
     AVR_LD_X_DEC_PROPERTIES
 );
-
-// ============================== ST X, Rr ==============================
 
 fn prop_stx_result(
     pre: &AvrTestState,
@@ -316,8 +299,6 @@ const AVR_ST_X_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_ld_x_spec!(AVR_ST_X, "AVR ST X, Rr", 0x920C, AVR_ST_X_PROPERTIES);
 
-// ============================== ST X+, Rr =============================
-
 fn prop_stxinc_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -376,8 +357,6 @@ avr_ld_x_spec!(
     0x920D,
     AVR_ST_X_INC_PROPERTIES
 );
-
-// ============================== ST -X, Rr =============================
 
 fn prop_stxdec_result(
     pre: &AvrTestState,
@@ -439,23 +418,16 @@ avr_ld_x_spec!(
     AVR_ST_X_DEC_PROPERTIES
 );
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 36 — Y / Z pointer family (8 specs)
-// ---------------------------------------------------------------------------
-//
+// Y / Z pointer family (8 specs)
 // LD Rd, Y+ / -Y    (0x9009 / 0x900A)
 // LD Rd, Z+ / -Z    (0x9001 / 0x9002)
 // ST Y+ / -Y, Rr    (0x9209 / 0x920A)
 // ST Z+ / -Z, Rr    (0x9201 / 0x9202)
-//
 // AVR omits the basic (no inc/dec) `LD Rd, Y` and `LD Rd, Z` from this
-// encoding form — those fall under the LDD/STD with q=0 family, handled
-// in a separate follow-up. Reuses the [`AvrTestState::sram_window`]
+// encoding form — those are the LDD/STD q=0 encodings. Reuses the [`AvrTestState::sram_window`]
 // fixture and pointer-aware execute adapter introduced for the X
-// family in Step 35; the only family-level difference is which pointer
+// family; the only family-level difference is which pointer
 // register pair gets seeded by setup.
-
-// =========================== Y-family helpers ============================
 
 fn prop_ldyinc_result(
     pre: &AvrTestState,
@@ -559,8 +531,6 @@ fn prop_stydec_y_post(
     }
 }
 
-// ============================== LD Rd, Y+ =============================
-
 const AVR_LD_Y_INC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Y]",
@@ -591,8 +561,6 @@ avr_ld_y_spec!(
     AVR_LD_Y_INC_PROPERTIES
 );
 
-// ============================== LD Rd, -Y =============================
-
 const AVR_LD_Y_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Y - 1]",
@@ -622,8 +590,6 @@ avr_ld_y_spec!(
     0x900A,
     AVR_LD_Y_DEC_PROPERTIES
 );
-
-// ============================== ST Y+, Rr =============================
 
 const AVR_ST_Y_INC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -659,8 +625,6 @@ avr_ld_y_spec!(
     AVR_ST_Y_INC_PROPERTIES
 );
 
-// ============================== ST -Y, Rr =============================
-
 const AVR_ST_Y_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "MEM[pre.Y - 1] == pre.Rr (and other SRAM bytes unchanged)",
@@ -694,8 +658,6 @@ avr_ld_y_spec!(
     0x920A,
     AVR_ST_Y_DEC_PROPERTIES
 );
-
-// =========================== Z-family helpers ============================
 
 fn prop_ldzinc_result(
     pre: &AvrTestState,
@@ -799,8 +761,6 @@ fn prop_stzdec_z_post(
     }
 }
 
-// ============================== LD Rd, Z+ =============================
-
 const AVR_LD_Z_INC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Z]",
@@ -831,8 +791,6 @@ avr_ld_z_spec!(
     AVR_LD_Z_INC_PROPERTIES
 );
 
-// ============================== LD Rd, -Z =============================
-
 const AVR_LD_Z_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Z - 1]",
@@ -862,8 +820,6 @@ avr_ld_z_spec!(
     0x9002,
     AVR_LD_Z_DEC_PROPERTIES
 );
-
-// ============================== ST Z+, Rr =============================
 
 const AVR_ST_Z_INC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -899,8 +855,6 @@ avr_ld_z_spec!(
     AVR_ST_Z_INC_PROPERTIES
 );
 
-// ============================== ST -Z, Rr =============================
-
 const AVR_ST_Z_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "MEM[pre.Z - 1] == pre.Rr (and other SRAM bytes unchanged)",
@@ -935,21 +889,15 @@ avr_ld_z_spec!(
     AVR_ST_Z_DEC_PROPERTIES
 );
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 37 — LDD/STD with displacement (4 specs)
-// ---------------------------------------------------------------------------
-//
+// LDD/STD with displacement (4 specs)
 // LDD Rd, Y+q   (0x8008 base)
 // LDD Rd, Z+q   (0x8000 base)
 // STD Y+q, Rr   (0x8208 base)
 // STD Z+q, Rr   (0x8200 base)
-//
 // q ∈ 0..63 unsigned displacement. `q == 0` covers the basic
 // `LD Rd, Y` / `LD Rd, Z` / `ST Y, Rr` / `ST Z, Rr` mnemonics that
 // AVR's encoding form 0x900x/0x920x omits. The 128-byte sram_window
-// (bumped this step) accommodates `ptr_offset + q` up to 126.
-
-// =========================== LDD/STD helpers =============================
+// accommodates `ptr_offset + q` up to 126.
 
 fn prop_lddy_result(
     pre: &AvrTestState,
@@ -1035,8 +983,6 @@ fn prop_stdz_z_unchanged(
     }
 }
 
-// ============================ LDD Rd, Y+q ===============================
-
 const AVR_LDD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Y + q]",
@@ -1062,8 +1008,6 @@ const AVR_LDD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_ldd_y_spec!(AVR_LDD_Y, "AVR LDD Rd, Y+q", 0x8008, AVR_LDD_Y_PROPERTIES);
 
-// ============================ LDD Rd, Z+q ===============================
-
 const AVR_LDD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == MEM[pre.Z + q]",
@@ -1088,8 +1032,6 @@ const AVR_LDD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_ldd_z_spec!(AVR_LDD_Z, "AVR LDD Rd, Z+q", 0x8000, AVR_LDD_Z_PROPERTIES);
-
-// ============================ STD Y+q, Rr ===============================
 
 const AVR_STD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -1120,8 +1062,6 @@ const AVR_STD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_ldd_y_spec!(AVR_STD_Y, "AVR STD Y+q, Rr", 0x8208, AVR_STD_Y_PROPERTIES);
 
-// ============================ STD Z+q, Rr ===============================
-
 const AVR_STD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "MEM[pre.Z + q] == pre.Rr (and other SRAM bytes unchanged)",
@@ -1151,23 +1091,16 @@ const AVR_STD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_ldd_z_spec!(AVR_STD_Z, "AVR STD Z+q, Rr", 0x8200, AVR_STD_Z_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 38 — LDS / STS (32-bit absolute address, 2-word)
-// ---------------------------------------------------------------------------
-//
+// LDS / STS (32-bit absolute address, 2-word)
 // LDS Rd, k    word1=0x9000|(d<<4), word2=k   Rd ← MEM[k]
 // STS k, Rr    word1=0x9200|(r<<4), word2=k   MEM[k] ← Rr
-//
-// First AVR specs with `width: 4` (2-word instruction). The runner
-// assembles both halves; setup hand-writes the 4 LE bytes into
+// The runner assembles both halves of the 2-word `width: 4` encoding;
+// setup hand-writes the 4 LE bytes into
 // `state.flash[0..4]` for the Harvard fetch path. PC advances by 2
 // words = 4 bytes.
-//
 // Operand layout: `[d, k, init_mem_seed, init_Rd]`. `k` is constrained
 // to the 128-byte sram_window (0x0100..=0x017F) so the addressed byte
 // always lands in seeded memory.
-
-// =============================== LDS ===============================
 
 const AVR_LDS_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -1196,8 +1129,6 @@ const AVR_LDS_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_lds_spec!(AVR_LDS, "AVR LDS Rd, k", 0x9000, AVR_LDS_PROPERTIES);
-
-// =============================== STS ===============================
 
 fn prop_sts_result(
     pre: &AvrTestState,

@@ -225,7 +225,6 @@ impl AvrEeprom {
             }
         }
 
-        // Advance any in-progress program/erase.
         let mut completed = false;
         if let Some(ref mut pw) = self.pending {
             pw.cycles_remaining -= 1;
@@ -324,7 +323,6 @@ impl AvrEeprom {
         let writing_eepe = value & (1 << EEPE) != 0;
         let writing_eere = value & (1 << EERE) != 0;
 
-        // Apply non-special bits first.
         // Start from the current EECR but keep EEPE controlled by the engine.
         let mut new_eecr = (self.eecr & ((1 << EEPE) | (1 << EERE))) & !EEPM_MASK;
         new_eecr |= new_eepm;
@@ -492,7 +490,6 @@ mod tests {
         ee.set_write_cycles(10);
         ee.io_write(0x3F, 1 << EEMPE);
         assert!(ee.io_read_raw(0x3F).unwrap() & (1 << EEMPE) != 0);
-        // Advance the full window.
         tick_n(&mut ee, 4);
         assert_eq!(
             ee.io_read_raw(0x3F).unwrap() & (1 << EEMPE),

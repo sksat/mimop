@@ -47,8 +47,6 @@ impl AvrCpuState {
         Self::default()
     }
 
-    // --- SREG flag accessors ---
-
     #[inline]
     pub fn flag(&self, bit: u8) -> bool {
         (self.sreg >> bit) & 1 != 0
@@ -140,8 +138,6 @@ impl AvrCpuState {
         self.set_reg_pair(30, v);
     }
 }
-
-// --- board::Registers trait implementation ---
 
 const REG_NAMES: [&str; 32] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14",
@@ -250,8 +246,6 @@ mod tests {
         assert_eq!(cpu.y_reg(), 0x5678);
         assert_eq!(cpu.z_reg(), 0x9ABC);
     }
-
-    // --- board::Registers trait tests ---
 
     fn sample_cpu() -> AvrCpuState {
         let mut cpu = AvrCpuState::new();

@@ -1,22 +1,15 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 44 — AVR LPM (Load Program Memory) family (3 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR LPM (Load Program Memory) family (3 specs)
 // Three forms reading from the Harvard program-memory side
 // (`state.flash`):
-//
 //   LPM           (0x95C8)        R0 ← flash[Z]
 //   LPM Rd, Z     (0x9004 | d<<4) Rd ← flash[Z]
 //   LPM Rd, Z+    (0x9005 | d<<4) Rd ← flash[Z]; Z ← Z + 1
-//
 // The executor uses `flash.get(Z).copied().unwrap_or(0)`, so reads
 // past the end of `state.flash` (16 bytes) deliver 0. Our setup pins
 // `init_z ∈ 0..=15`, keeping every read in-bounds and verifying byte
 // accuracy across the whole flash buffer.
-
-// =============================== LPM (no-arg) ===============================
 
 fn prop_lpm_noarg_result(
     pre: &AvrTestState,
@@ -87,8 +80,6 @@ pub const AVR_LPM: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_LPM_PROPERTIES,
 };
 
-// =============================== LPM Rd, Z ===============================
-
 fn prop_lpmz_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -142,8 +133,6 @@ pub const AVR_LPMZ: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_LPMZ_PROPERTIES,
 };
-
-// =============================== LPM Rd, Z+ ===============================
 
 fn prop_lpmzinc_result(
     pre: &AvrTestState,

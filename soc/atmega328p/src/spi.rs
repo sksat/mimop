@@ -510,7 +510,6 @@ mod tests {
         let mut spi = master(3, false); // /128, long transfer
         spi.set_miso(0x77);
         spi.io_write(0x4E, 0xAB); // first byte
-        // Advance partway (not complete).
         for _ in 0..10 {
             assert!(!spi.tick());
         }

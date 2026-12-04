@@ -4,10 +4,7 @@ use super::arith::{
     prop_avr_sbc_c, prop_avr_sbc_h, prop_avr_sbc_n, prop_avr_sbc_v, prop_avr_sbc_z_preserve,
 };
 
-// ---------------------------------------------------------------------------
-// AVR `CP Rd, Rr` — Phase S-2 Step 6 (flag-only compare)
-// ---------------------------------------------------------------------------
-//
+// AVR `CP Rd, Rr` (flag-only compare)
 // Encoding: `0001 01rd dddd rrrr` → 0x1400 base. Operation: compute
 // `Rd - Rr` and update H/S/V/N/Z/C flags **without writing the
 // result**. Shares [`sub_with_borrow_u8`] + [`half_borrow_sub_u8`]
@@ -108,11 +105,8 @@ const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `CP Rd, Rr` (flag-only compare) specification.
 avr_rd_rr_spec!(AVR_CP, "AVR CP (Rd, Rr)", 0x1400, AVR_CP_PROPERTIES);
 
-// ===== CPC =====
-//
 // Like SBC but no register writeback. Reuses the SBC reference flag
 // computations (borrow + half-borrow + N/Z/V/S) and adds a Custom
 // property that Rd is unchanged.

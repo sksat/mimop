@@ -32,10 +32,8 @@ pub fn enter_interrupt<Ctx>(
     bus.write8(ctx, cpu.sp as u32, ret_pc as u8)?;
     cpu.sp = cpu.sp.wrapping_sub(1);
 
-    // Clear global interrupt enable
     cpu.set_flag(SREG_I, false);
 
-    // Jump to vector address (word address = vector_num * 2)
     cpu.pc = vector_num * 2;
 
     Ok(IRQ_LATENCY_CYCLES)
@@ -57,13 +55,9 @@ mod tests {
 
         let cycles = enter_interrupt(&mut cpu, &mut bus, &(), 14).unwrap(); // TIMER0_COMPA
 
-        // PC should jump to vector 14 * 2 = 28 (word address)
         assert_eq!(cpu.pc, 28);
-        // SP should have decremented by 2
         assert_eq!(cpu.sp, 0x08FD);
-        // SREG.I should be cleared
         assert!(!cpu.flag(SREG_I));
-        // Cycles = 4
         assert_eq!(cycles, 4);
 
         // Stack should contain return address (0x0042)

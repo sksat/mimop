@@ -1,38 +1,25 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 29 — AVR system instructions (NOP / SLEEP / BREAK / WDR)
-// ---------------------------------------------------------------------------
-//
-// Four single-word, no-operand instructions that the RP2040 emulator
-// treats as NOPs (no observable side effect):
-//
-// | Mnemonic | Word   | Architectural effect (deferred)        |
+// AVR system instructions (NOP / SLEEP / BREAK / WDR)
+// Four single-word, no-operand instructions. The spec adapter checks
+// register, flag, and PC effects; watchdog handling occurs in the system layer.
+// | Mnemonic | Word   | Emulator effect                        |
 // |----------|--------|----------------------------------------|
 // | NOP      | 0x0000 | none                                   |
 // | SLEEP    | 0x9588 | enter sleep mode (placeholder NOP)     |
-// | WDR      | 0x95A8 | reset watchdog (placeholder NOP)       |
+// | WDR      | 0x95A8 | signal watchdog reset via system layer |
 // | BREAK    | 0x9598 | debug break (placeholder NOP)          |
-//
-// Like the RP2040 system_hint module, these specs bless the *current*
-// implementation (single-cycle no-op) rather than the architectural
-// behavior. The expected RP2040-style "deferred until proper impl"
-// note doesn't apply here because none of the AVR sleep/watchdog/
-// debug paths affect register or flag state in any plausible
-// implementation — `r0..r31` and `SREG` are untouched in all forms.
-// What might change later is timing (sleep duration, watchdog
-// reset). The spec captures only register/flag/PC invariants, which
-// a future timing-aware implementation would still satisfy.
-//
+// WDR sets `wdr_pending` in the executor; `Atmega328pSystem` consumes it
+// to re-arm the watchdog. SLEEP and BREAK currently have no modeled side
+// effects. These specs assert register/flag/PC invariants, not peripheral
+// effects or timing.
 // ## Operand-driven coverage
-//
 // Without env operands, every test would start with the default
 // `AvrTestState` (all GPRs = 0, SREG = 0). That collapses the
 // "preserves *" properties into trivially-passing `false → false`
 // checks. Each spec carries:
 //   - `seed_salt` (u32): deterministically drives `r0..r31` per index
 //   - `init_sreg` (u8): seeds all 8 SREG bits
-//
 // 256 cases × random salt × random sreg gives full polarity coverage
 // for SREG (random over [0, 256)) and broad GPR coverage.
 

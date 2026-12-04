@@ -1,13 +1,8 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// AVR `AND Rd, Rr` — Phase S-2 Step 3 logic sibling, first "V cleared"
-// spec on AVR.
-// ---------------------------------------------------------------------------
-//
+// AVR `AND Rd, Rr` flag semantics.
 // Encoding: `0010 00rd dddd rrrr` → 0x2000 base. Split field for `r`
 // (same as ADD/SUB).
-//
 // Per ATmega328P datasheet §6.4.6:
 //   Rd ← Rd & Rr
 //   S = N XOR V    (with V = 0, so S = N)
@@ -16,12 +11,10 @@ use super::*;
 //   Z = (R == 0)
 //   C unchanged
 //   H unchanged
-//
 // The "V = 0 always" and "C / H unchanged" properties stress a
 // different predicate shape than the arithmetic specs (ADD/SUB): one
 // flag is forced to a constant, two are preserved from pre-state, and
-// two are derived from the result. First AVR spec with a `const 0`
-// property.
+// two are derived from the result.
 
 fn prop_and_flag_s(
     _pre: &AvrTestState,
@@ -102,13 +95,9 @@ const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `AND Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_AND, "AVR AND (Rd, Rr)", 0x2000, AVR_AND_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// AVR `EOR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
-// ---------------------------------------------------------------------------
-//
+// AVR `EOR Rd, Rr` (logic sibling of AND)
 // Encoding: `0010 01rd dddd rrrr` → 0x2400 base. Same split-field
 // layout and flag semantics as AND: N/Z from result, V=0, S=N^V,
 // C/H unchanged. The only difference is the operator (XOR) and base.
@@ -189,13 +178,9 @@ const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `EOR Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_EOR, "AVR EOR (Rd, Rr)", 0x2400, AVR_EOR_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// AVR `OR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
-// ---------------------------------------------------------------------------
-//
+// AVR `OR Rd, Rr` (logic sibling of AND)
 // Encoding: `0010 10rd dddd rrrr` → 0x2800 base. Same flag semantics
 // as AND/EOR.
 
@@ -275,5 +260,4 @@ const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-// ATmega328P `OR Rd, Rr` specification.
 avr_rd_rr_spec!(AVR_OR, "AVR OR (Rd, Rr)", 0x2800, AVR_OR_PROPERTIES);

@@ -1,19 +1,13 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 33 — AVR 16-bit word-pair arithmetic (ADIW / SBIW)
-// ---------------------------------------------------------------------------
-//
+// AVR 16-bit word-pair arithmetic (ADIW / SBIW)
 // Two specs sharing encoding `1001_011x_KKdd_KKKK`:
-//
 // | Mnemonic       | Base   | Operation                              |
 // |----------------|--------|----------------------------------------|
 // | ADIW Rd+1:Rd,K | 0x9600 | Rd+1:Rd ← Rd+1:Rd + K   (16-bit add)   |
 // | SBIW Rd+1:Rd,K | 0x9700 | Rd+1:Rd ← Rd+1:Rd − K   (16-bit sub)   |
-//
 // Pair register selector `d ∈ {24, 26, 28, 30}` (R25:R24, R27:R26,
 // R29:R28, R31:R30). 6-bit unsigned immediate K ∈ 0..63.
-//
 // Per ATmega328P datasheet §6.4 (ADIW / SBIW): C/Z/N/V/S updated; H, T,
 // I unchanged. The flag formulas are simpler than the byte-wise add/sub
 // because they operate on the 16-bit MSB only:
@@ -24,8 +18,6 @@ use super::*;
 //   N ← R15
 //   Z ← (R == 0) (full 16-bit)
 //   S ← N ⊕ V
-
-// =============================== ADIW ===============================
 
 fn prop_adiw_result(
     pre: &AvrTestState,
@@ -119,8 +111,6 @@ const AVR_ADIW_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_widearith_spec!(AVR_ADIW, "AVR ADIW Rd+1:Rd,K", 0x9600, AVR_ADIW_PROPERTIES);
-
-// =============================== SBIW ===============================
 
 fn prop_sbiw_result(
     pre: &AvrTestState,

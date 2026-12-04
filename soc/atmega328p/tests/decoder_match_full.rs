@@ -86,31 +86,24 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_SLEEP),
     match_entry(&AVR_WDR),
     match_entry(&AVR_BREAK),
-    // Arithmetic (register form)
     match_entry(&AVR_ADD),
     match_entry(&AVR_ADC),
     match_entry(&AVR_SUB),
     match_entry(&AVR_SBC),
-    // Logic (register form)
     match_entry(&AVR_AND),
     match_entry(&AVR_OR),
     match_entry(&AVR_EOR),
-    // Compare
     match_entry(&AVR_CP),
     match_entry(&AVR_CPC),
-    // Mov
     match_entry(&AVR_MOV),
-    // Immediate-form arithmetic / logic / compare
     match_entry(&AVR_SUBI),
     match_entry(&AVR_SBCI),
     match_entry(&AVR_ANDI),
     match_entry(&AVR_ORI),
     match_entry(&AVR_CPI),
     match_entry(&AVR_LDI),
-    // Word-arithmetic
     match_entry(&AVR_ADIW),
     match_entry(&AVR_SBIW),
-    // Unary (Rd-only)
     match_entry(&AVR_INC),
     match_entry(&AVR_DEC),
     match_entry(&AVR_NEG),
@@ -119,10 +112,8 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_ASR),
     match_entry(&AVR_LSR),
     match_entry(&AVR_ROR),
-    // Conditional branches
     match_entry(&AVR_BRBS),
     match_entry(&AVR_BRBC),
-    // Stack
     match_entry(&AVR_PUSH),
     match_entry(&AVR_POP),
     // Indirect load/store (single-word forms). All share `d` narrowed
@@ -192,7 +183,7 @@ fn full_match_set_is_unambiguous() {
     );
 }
 
-/// Phase S-6 (spec validator enhancement): every spec in the AVR match
+/// Every spec in the AVR match
 /// set must have a unique `name`. Catches copy-paste typos that the
 /// matcher itself cannot see (encoding may differ but the human-facing
 /// identity collides, making diagnostics ambiguous).
@@ -214,7 +205,7 @@ fn all_spec_names_are_unique() {
     );
 }
 
-/// Phase S-4 (a) follow-up: every entry's embedded `mask_pattern` must
+/// Every entry's embedded `mask_pattern` must
 /// agree with `EncodingMaskPattern::from_encoding(&spec.encoding)`.
 #[test]
 fn all_entries_have_consistent_mask_pattern() {
@@ -243,12 +234,9 @@ fn all_entries_have_consistent_mask_pattern() {
 /// they need a second word and are not in the matcher's 16-bit-only
 /// coverage. Skipped via `decoded.words == 2`.
 ///
-/// Most decoder-only entries are "AVR spec porting in progress": the
-/// hand-written PBT in `tests/cpu_pbt.rs` covers many instructions
-/// that haven't yet been ported to the `isa_spec` module. When a
-/// spec lands and closes a gap, this test fails — refresh the
-/// snapshot below and the failure becomes a clean record of
-/// porting progress.
+/// Remaining decoder-only words come from deliberate operand-domain
+/// restrictions recorded as `CoverageGapReason` values. A changed count
+/// requires reviewing the affected restriction before updating the snapshot.
 #[test]
 fn match_word_agrees_with_decoder_on_avr16() {
     let mut spec_only: Vec<u16> = Vec::new();
@@ -283,13 +271,8 @@ fn match_word_agrees_with_decoder_on_avr16() {
         );
     }
 
-    // Order matches the `InsnKind` enum declaration (= `BTreeMap`
-    // iteration order). Each entry carries a typed
-    // `CoverageGapReason` that names *why* the gap is intentional.
-    // The reason mirrors the annotations on the corresponding spec
-    // entries in `ALL_AVR_SPECS` above; only the `(kind, count)`
-    // pair is enforced by the snapshot, but the reason is part of
-    // the documentation.
+    // Only `(kind, count)` is enforced; each reason documents the matching
+    // spec's intentional operand-domain restriction.
     let reg_d_narrow = CoverageGapReason::RegisterDomainNarrowing { operand: "d" };
     let imm_a_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "a" };
     let imm_d_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "d" };

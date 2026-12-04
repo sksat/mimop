@@ -398,7 +398,6 @@ impl AvrAdc {
                     // Keep the existing ADIF (write of 0 does not clear it).
                     new = (new & !(1 << ADIF)) | old_adif;
                 } else {
-                    // Write-1-to-clear ADIF.
                     new &= !(1 << ADIF);
                 }
                 // On real hardware ADSC stays set for the whole conversion and is
@@ -599,7 +598,6 @@ mod tests {
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2);
         run_until_done(&mut adc, 1000); // first
 
-        // Start a second conversion.
         adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2);
         let cycles = run_until_done(&mut adc, 1000);
         assert_eq!(cycles, 13 * 4, "subsequent conversion = 13 ADC clocks * /4");
@@ -728,7 +726,6 @@ mod tests {
         assert!(adc.is_converting());
         assert!(adc.io_read(0x7A).unwrap() & (1 << ADSC) != 0, "ADSC set");
 
-        // Advance partway through the conversion (not complete).
         for _ in 0..100 {
             assert!(!adc.tick(), "conversion not done yet");
         }

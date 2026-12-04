@@ -1,12 +1,10 @@
-//! Phase S-0 hand-coded sample: ATmega328P AVR `ADD Rd, Rr` spec.
+//! ATmega328P AVR instruction semantics specs.
 //!
-//! This file is a Phase S-0 deliverable (DESIGN.md §13.7 / §17 B).
-//! AVR ADD is the *critical* sample: it stress-tests whether the
-//! `InstructionSpec<S>` IR can express an ISA whose execute contract is
-//! fundamentally different from Cortex-M (see DESIGN.md §13.7
-//! "Bus 抽象化と execute 規約差" for the full diff).
+//! AVR's execute contract differs fundamentally from Cortex-M (see
+//! DESIGN.md §13.7 "Bus 抽象化と execute 規約差"); `ADD Rd, Rr` shows how
+//! the `InstructionSpec<S>` IR still expresses it.
 //!
-//! # What this spec proves
+//! # Why the AVR specs use a SoC-local state
 //!
 //! 1. **Split encoded operand**: AVR ADD's second register `r` lives in
 //!    bit 9 and bits `[3:0]`, non-contiguous. The IR's `OperandField.bits:
@@ -20,7 +18,7 @@
 //! 3. **Flag-rich properties**: ADD updates H/C/N/Z/V/S (6 flags). The IR
 //!    handles arbitrarily many `Property<S>` entries.
 //!
-//! # What this spec does NOT cover (deferred to S-1 or later)
+//! # Limits of the ADD spec
 //!
 //! - The bus / flash sync dance (`reg_shadow`, `clear_dirty`, `reg_dirty`)
 //!   that `Atmega328pSystem::step_one` performs around `execute()`. For
@@ -75,9 +73,7 @@ pub use system::*;
 pub use unary::*;
 pub use widearith::*;
 
-// ---------------------------------------------------------------------------
 // AvrTestState: SoC-chosen `S` that wraps CpuState + flash + bus
-// ---------------------------------------------------------------------------
 
 /// AVR-side Layer 1 state: pairs [`AvrCpuState`] with a fixed-size flash
 /// buffer.
@@ -156,9 +152,7 @@ impl Default for AvrTestState {
     }
 }
 
-// ---------------------------------------------------------------------------
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
-// ---------------------------------------------------------------------------
 
 impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
     fn pc_byte_addr(&self) -> u64 {
@@ -182,31 +176,24 @@ impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Shared setup / execute helpers for the `<opcode> Rd, Rr` family
-// ---------------------------------------------------------------------------
-//
 // AVR ADD / SUB / AND / OR / EOR / MOV / CP / ... all share the same
 // instruction layout: `<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`. The only
 // difference across specs is the base word. The two helpers below
 // factor the common setup (encoding assembly + register file init) and
 // execute (fetch + decode + PC advance + execute + register writeback)
 // so each per-spec adapter shrinks to a 3-line wrapper.
-//
-// Per-spec setup wrappers were previously required because `SetupFn<S>`
-// is a 3-argument fn pointer. Const generics solve this: the
+// `SetupFn<S>` is a 3-argument fn pointer. Const generics let the
 // [`setup_avr_rd_rr`] / [`setup_avr_carry_rd_rr`] helpers below are
 // generic over `const BASE: u16`, so each spec instantiates them with
 // its own base (e.g. `setup_avr_rd_rr::<0x0C00>`) and the resulting
 // monomorphisation coerces directly to a `SetupFn<S>` fn pointer in
 // const context — no per-spec wrapper needed.
-//
 // Execute, on the other hand, takes no spec-specific parameters, so all
 // specs share a single [`avr_execute_rd_rr`] fn pointer.
-//
 // `operands` layout (matches every `<opcode> Rd, Rr` spec):
-//   `[0]` d: destination register index (5 bits, 0..32)
-//   `[1]` r: source register index (5 bits, 0..32)
+//   `[0]` d: destination register index (5 bits, 0..=31)
+//   `[1]` r: source register index (5 bits, 0..=31)
 //   `[2]` init_Rd: initial value of Rd (u8)
 //   `[3]` init_Rr: initial value of Rr (u8; ignored if d == r)
 
@@ -330,7 +317,7 @@ pub(super) const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-/// Encoded fields for `MULSU Rd, Rr` (Step 59). `d_raw` at bits[6:4]
+/// Encoded fields for `MULSU Rd, Rr`. `d_raw` at bits[6:4]
 /// and `r_raw` at bits[2:0] map to actual registers `16 + raw`, so
 /// both ∈ R16..R23 (3-bit fields, narrower than MULS's 4-bit). Bits
 /// 7 and 3 are fixed at 0 in the encoding base (those bits select
@@ -398,7 +385,7 @@ pub(super) fn setup_avr_mulsu_family<const BASE: u16>(
     }
 }
 
-/// Encoded fields for `MULS Rd, Rr` (Step 58). `d_raw` at bits[7:4]
+/// Encoded fields for `MULS Rd, Rr`. `d_raw` at bits[7:4]
 /// and `r_raw` at bits[3:0] map to actual registers `16 + raw`, so
 /// both ∈ R16..R31. The result lands in R1:R0 (implicit).
 pub(super) const AVR_MULS_FIELDS: &[OperandField] = &[
@@ -458,7 +445,7 @@ pub(super) fn setup_avr_muls(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     }
 }
 
-/// Operand layout for `MUL Rd, Rr` (Step 57). Restricts both Rd and
+/// Operand layout for `MUL Rd, Rr`. Restricts both Rd and
 /// Rr to 2..=31, excluding R0/R1 — the implicit destination pair —
 /// to avoid the aliasing case where the source register is also
 /// part of the result destination. The unaliased range still
@@ -568,10 +555,7 @@ pub(super) fn derive_avr_reg_byte(salt: u32, idx: u8) -> u8 {
         .rotate_left(idx as u32 & 0x1F) as u8
 }
 
-// ---------------------------------------------------------------------------
 // Family macros — eliminate boilerplate in spec const definitions
-// ---------------------------------------------------------------------------
-//
 // These mirror the precedent set by `ext_spec!` (extend_reverse.rs) and
 // `shift_spec!` (shift_reg.rs) on the RP2040 side. Each macro folds the
 // 10-line `InstructionSpec { ... }` boilerplate into a single line, with
@@ -643,10 +627,7 @@ macro_rules! avr_sys_spec {
 }
 pub(super) use avr_sys_spec;
 
-// ---------------------------------------------------------------------------
 // Single-register (Rd-only) family — encoding `1001_010d_dddd_xxxx`
-// ---------------------------------------------------------------------------
-//
 // COM/NEG/SWAP/INC/DEC/ASR/LSR/ROR all share this layout: a 5-bit `d`
 // at bits[8:4], with the low 4 bits selecting the opcode. ROR additionally
 // reads pre-state SREG.C, so it carries an extra `init_C` env operand.
@@ -756,16 +737,12 @@ macro_rules! avr_rd_with_c_spec {
 }
 pub(super) use avr_rd_with_c_spec;
 
-// ---------------------------------------------------------------------------
 // Immediate-form (Rd, K) family — encoding `oooo_KKKK_dddd_KKKK`
-// ---------------------------------------------------------------------------
-//
 // Six instructions share this layout: LDI, SUBI, SBCI, ORI, ANDI, CPI.
 // The destination register is restricted to r16..r31 (the ATmega328P's
 // "high" half), encoded as a 4-bit raw value `d_raw = d - 16` in
 // bits[7:4]. The 8-bit immediate K is split: K[7:4] in bits[11:8] and
 // K[3:0] in bits[3:0].
-//
 // Operand convention used here:
 //   `ops[0]` is the *encoded* `d_raw` value (0..15). The setup helper
 //   translates this to the actual register `r[d_raw + 16]`. Property
@@ -910,30 +887,22 @@ macro_rules! avr_imm_with_cz_spec {
 }
 pub(super) use avr_imm_with_cz_spec;
 
-// ---------------------------------------------------------------------------
 // Skip family (CPSE / SBRC / SBRS / SBIC / SBIS) infrastructure
-// ---------------------------------------------------------------------------
-//
 // AVR has five "conditionally skip the next instruction" instructions.
 // Their PC advance is *next-instruction-size-dependent*: taken means
 // `PC += 1 + next_words` (in word units), where next_words is 1 (most
 // 16-bit instructions) or 2 (JMP/CALL/LDS/STS — the long-form 32-bit
 // encodings). This requires:
-//
 //   1. A separate execute adapter that, after the skip instruction's
 //      normal `execute()` returns `skip_next = true`, fetches the next
 //      word(s) at the *new* PC, decodes them to learn the word count,
 //      and advances PC further. [`avr_execute_skip`] below.
-//
 //   2. Setup helpers that not only place the skip instruction at
 //      flash[0..2] but *also* place a "next instruction" filler at
 //      flash[2..]. The env operand `next_word_count` (1 or 2) chooses
 //      between NOP (1 word) and JMP-to-zero (2 words) so the test
 //      sweeps both skip-target widths.
-//
-// Currently implements CPSE/SBRC/SBRS. SBIC/SBIS are deferred because
-// they read I/O port memory and need MMIO-aware setup; the present
-// scaffolding can be extended for them later without redesign.
+// SBIC/SBIS use the I/O-aware skip adapter because they read port memory.
 
 /// Write a "next instruction" placeholder into `state.flash[2..]`. The
 /// content is selected purely by word count — both choices are valid
@@ -1158,16 +1127,12 @@ pub(super) fn setup_avr_sbr<const BASE: u16>(
     avr_setup_sbr_inner(state, ops, BASE);
 }
 
-// ---------------------------------------------------------------------------
 // 16-bit word-pair arithmetic (ADIW / SBIW) — encoding `1001_011x_KKdd_KKKK`
-// ---------------------------------------------------------------------------
-//
 // Two specs (ADIW=0x9600, SBIW=0x9700) sharing a 2-bit pair selector
 // `d_raw` ∈ 0..3 mapped to register pairs (R25:R24, R27:R26, R29:R28,
 // R31:R30) by `actual = 24 + 2*d_raw`. The 6-bit immediate K is split
 // into K[5:4] at bits[7:6] and K[3:0] at bits[3:0], with the pair
 // selector tucked between them at bits[5:4].
-//
 // As with the imm-form family (LDI/...), the encoded `d_raw` is *not*
 // the actual register index, so register-result properties use Custom.
 // Flag properties continue to use FlagEq with a closure that reads the
@@ -1261,22 +1226,17 @@ macro_rules! avr_widearith_spec {
 }
 pub(super) use avr_widearith_spec;
 
-// ---------------------------------------------------------------------------
 // Conditional branch family (BRBS / BRBC) — encoding `1111 0Bkk kkkk ksss`
-// ---------------------------------------------------------------------------
-//
 // Two specs (BRBS=0xF000, BRBC=0xF400) sharing a 3-bit SREG bit
 // selector `s ∈ 0..7` and a 7-bit signed offset `k ∈ -64..63`. The
 // numeric mnemonic aliases (BREQ = BRBS s=1, BRNE = BRBC s=1, BRCS =
 // BRBS s=0, ...) are sugar over the same bit pattern; the runner
 // sweeps every `s` and `k` value, so the alias forms are implicitly
 // covered without separate specs.
-//
 // Operand convention:
 //   ops[0] = s        (encoded, 0..7)
 //   ops[1] = k_raw    (encoded, 0..127; sign-extended to -64..63 by [`brb_signed_k`])
 //   ops[2] = init_sreg (env, 0..0xFF — seeds every SREG bit polarity)
-//
 // PC is word-addressed; the executor adds the signed k (in word units)
 // to the pre-execute-incremented PC. With `pre.pc = 0` set in setup,
 // negative offsets produce u32-wrapped post.pc values; the property
@@ -1366,19 +1326,13 @@ macro_rules! avr_brb_spec {
 }
 pub(super) use avr_brb_spec;
 
-// ---------------------------------------------------------------------------
 // Pointer load/store family — encoding `1001 00xd dddd hhhh` (LD/ST X/Y/Z)
-// ---------------------------------------------------------------------------
-//
 // LD Rd, X / X+ / -X / Y+ / -Y / Z+ / -Z
 // ST X / X+ / -X / Y+ / -Y / Z+ / -Z, Rr
-//
 // (The displacement-bearing forms LDD/STD with q != 0 use a different
 // encoding family and are handled separately.)
-//
 // Unlike all earlier AVR specs in this crate, pointer ops touch the
 // data bus, so the test fixture needs:
-//
 //   1. A pre-loaded SRAM window the executor can read from. The setup
 //      helper writes the test pattern into [`AvrTestState::sram_window`]
 //      and the pointer-aware execute adapter copies it into the bus
@@ -1386,13 +1340,10 @@ pub(super) use avr_brb_spec;
 //   2. A way to observe SRAM after execute. The adapter reads the
 //      window back post-execute so properties can compare it against
 //      the expected store value.
-//
 // [`avr_execute_pointer`] does both. It otherwise mirrors
 // [`avr_execute_rd_rr`]: fetch + decode + advance PC + execute +
 // register write-back.
-//
 // # Aliasing constraint
-//
 // We bound the encoded register operand to `0..=25`, excluding R26/R27
 // (X), R28/R29 (Y), and R30/R31 (Z). For the X-pointer family this
 // keeps the destination/source register disjoint from the X register
@@ -1607,24 +1558,18 @@ macro_rules! avr_ld_z_spec {
 }
 pub(super) use avr_ld_z_spec;
 
-// ---------------------------------------------------------------------------
 // LDD / STD with displacement (Y/Z + q)
-// ---------------------------------------------------------------------------
-//
 // Encoding `10q0 qq0d dddd Yqqq` (load) / `10q0 qq1d dddd Yqqq` (store)
 // where Y bit selects Y=1 / Z=0 and `q` is a 6-bit unsigned displacement
 // split into three encoding fields:
 //   q[5]   at bit 13
 //   q[4:3] at bits 11:10
 //   q[2:0] at bits 2:0
-//
 // q=0 forms also subsume the basic `LD Rd, Y` / `LD Rd, Z` /
 // `ST Y, Rr` / `ST Z, Rr` mnemonics that the inc/dec encoding family
-// (Steps 35/36) doesn't cover.
-//
+// doesn't cover.
 // addr_used = pre.PTR + q. With ptr_offset ∈ 0..=63 and q ∈ 0..=63,
-// max addr offset is 126, fitting the 128-byte sram_window bumped for
-// this step.
+// max addr offset is 126, fitting the 128-byte sram_window.
 
 /// Encoded fields for LDD/STD: `d` at bits[8:4] (5 bits) and the
 /// 3-piece-split `q` displacement.
@@ -1756,25 +1701,18 @@ macro_rules! avr_ldd_z_spec {
 }
 pub(super) use avr_ldd_z_spec;
 
-// ---------------------------------------------------------------------------
 // LDS / STS — 32-bit absolute-address load/store
-// ---------------------------------------------------------------------------
-//
-// First *2-word* AVR instructions in this crate. Encoding:
+// Two-word encoding:
 //   LDS Rd, k:  word1 = 0x9000 | (d << 4),  word2 = k    (16-bit address)
 //   STS k, Rr:  word1 = 0x9200 | (r << 4),  word2 = k
-//
 // `k` is a full 16-bit data-address (hard-bounded to the
 // `sram_window` range here, ATmega328P SRAM = 0x0100..0x08FF).
-//
 // # u32-encoding convention (matches RP2040 Thumb-32)
-//
 // `Encoding.base: u32` packs both halves: `(word2 << 16) | word1`. Bit
 // positions in `OperandField.bits` use u32 indexing — bits[15:0] are
 // word1, bits[31:16] are word2. The setup helper below hand-emits the
 // 4-byte little-endian sequence into `state.flash[0..4]` so the AVR
 // Harvard execute path can fetch both halves uniformly.
-//
 // `width: 4` is what tells the runner this is a 2-word instruction.
 
 /// Encoded fields for LDS/STS:
@@ -1865,15 +1803,10 @@ macro_rules! avr_lds_spec {
 }
 pub(super) use avr_lds_spec;
 
-// ---------------------------------------------------------------------------
 // PUSH / POP — stack manipulation with SP auto-update
-// ---------------------------------------------------------------------------
-//
 // PUSH Rr  (0x920F | r<<4):  MEM[SP] ← Rr; SP ← SP − 1
 // POP  Rd  (0x900F | d<<4):  SP ← SP + 1; Rd ← MEM[SP]
-//
-// First specs to mutate SP. The shared
-// [`prop_avr_skip_sp_unchanged`] property therefore *cannot* be reused
+// The shared [`prop_avr_skip_sp_unchanged`] property cannot be reused
 // — these specs verify SP changed by exactly ±1. Reuses the
 // `sram_window` fixture and pointer-aware execute adapter.
 
@@ -1945,20 +1878,14 @@ macro_rules! avr_stack_spec {
 }
 pub(super) use avr_stack_spec;
 
-// ---------------------------------------------------------------------------
 // Relative branch / call (RJMP / RCALL) — encoding `110X kkkk kkkk kkkk`
-// ---------------------------------------------------------------------------
-//
 // RJMP k   (0xC000 | k):  PC ← PC + 1 + signed(k)
 // RCALL k  (0xD000 | k):  push (PC+1) high then low; SP -= 2;
 //                          PC ← PC + 1 + signed(k)
-//
 // `k` is a 12-bit signed PC-relative offset (-2048..+2047 in word
 // units). The runner samples the encoded form (0..=0xFFF); the helper
 // [`rel12_signed_k`] sign-extends to i32 for property formulas.
-//
 // # Coverage limitation
-//
 // Setup pins `pre.PC = 0` in `state.cpu.pc`, so the pushed return
 // address (RCALL) is always 0x0001 — high byte = 0, low byte = 1.
 // This exercises the byte-split formula correctly (a swapped split
@@ -2038,13 +1965,9 @@ pub(super) fn setup_avr_rcall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
     }
 }
 
-// ---------------------------------------------------------------------------
 // No-operand control-flow primitives (RET / RETI / IJMP / ICALL)
-// ---------------------------------------------------------------------------
-//
 // Four 16-bit instructions with no encoded operands — the entire word
 // is the opcode:
-//
 // | Mnemonic | Word   | Operation                                          |
 // |----------|--------|----------------------------------------------------|
 // | RET      | 0x9508 | SP += 1; lo = MEM[SP]; SP += 1; hi = MEM[SP];      |
@@ -2052,11 +1975,9 @@ pub(super) fn setup_avr_rcall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
 // | RETI     | 0x9518 | as RET; SREG.I ← 1                                 |
 // | IJMP     | 0x9409 | PC ← Z (Z = R31:R30)                               |
 // | ICALL    | 0x9509 | push (PC + 1) high then low; SP -= 2; PC ← Z       |
-//
 // RET/RETI read 2 bytes from the stack; the addressed bytes
 // (pre.SP + 1 and pre.SP + 2) must land inside the 128-byte
 // sram_window. Setup pins pre.SP accordingly.
-//
 // IJMP/ICALL use Z (R31:R30) as the jump target; the env operand
 // `init_z` seeds it. ICALL additionally pushes the return PC, like
 // RCALL — same `pre.PC = 0` coverage limitation applies.
@@ -2191,18 +2112,13 @@ pub(super) fn setup_avr_icall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
     }
 }
 
-// ---------------------------------------------------------------------------
 // CALL / JMP — 22-bit absolute address (2-word)
-// ---------------------------------------------------------------------------
-//
 // Encoding `1001 010k_kkkk_11Xk  kkkk_kkkk_kkkk_kkkk` where X selects
 // JMP(0) / CALL(1):
 //   word1[8:4] = k[21:17]     (high 5 bits of address)
 //   word1[0]   = k[16]
 //   word2      = k[15:0]      (low 16 bits)
-//
 // Same u32 packing as LDS/STS: `(word2 << 16) | word1`.
-//
 // JMP k     (word1 = 0x940C):  PC ← k
 // CALL k    (word1 = 0x940E):  push (PC + 2) high then low; SP -= 2; PC ← k
 //   (PC + 2 because CALL is 2 words, and the executor pre-advances PC.)
@@ -2297,14 +2213,10 @@ pub(super) fn setup_avr_call(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     }
 }
 
-// ---------------------------------------------------------------------------
 // MOVW Rd+1:Rd, Rr+1:Rr — 16-bit register-pair copy
-// ---------------------------------------------------------------------------
-//
 // Encoding: `0000 0001 dddd rrrr` (0x0100). Both `d` and `r` are 4-bit
 // encoded register indices; the actual register pairs are even-aligned:
 // `actual = 2 * encoded`.
-//
 // `cpu.r[2*d]   <- cpu.r[2*r]`
 // `cpu.r[2*d+1] <- cpu.r[2*r+1]`
 
@@ -2380,10 +2292,7 @@ pub(super) fn setup_avr_movw(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     state.cpu.set_reg_pair(actual_r as u8, init_src);
 }
 
-// ---------------------------------------------------------------------------
 // BSET / BCLR — SREG single-bit set/clear
-// ---------------------------------------------------------------------------
-//
 // BSET s:  0x9408 | (s << 4)   SREG[s] ← 1
 // BCLR s:  0x9488 | (s << 4)   SREG[s] ← 0
 
@@ -2422,10 +2331,7 @@ pub(super) fn setup_avr_bclr(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     avr_setup_bset_inner(state, ops, 0x9488);
 }
 
-// ---------------------------------------------------------------------------
 // BLD / BST — bit copy between SREG.T and Rd[b]
-// ---------------------------------------------------------------------------
-//
 // BLD Rd, b:  0xF800 | (d << 4) | b   Rd[b] ← SREG.T
 // BST Rd, b:  0xFA00 | (d << 4) | b   SREG.T ← Rd[b]
 
@@ -2502,26 +2408,21 @@ pub(super) fn setup_avr_bst(state: &mut AvrTestState, _bus: &mut MockBus, ops: &
     avr_setup_bld_bst_inner(state, ops, 0xFA00);
 }
 
-// ---------------------------------------------------------------------------
 // LPM — Load Program Memory (Harvard read of `state.flash`)
-// ---------------------------------------------------------------------------
-//
 // Three forms:
 //   LPM           (0x95C8)              R0 ← flash[Z]
 //   LPM Rd, Z     (0x9004 | d<<4)       Rd ← flash[Z]
 //   LPM Rd, Z+    (0x9005 | d<<4)       Rd ← flash[Z]; Z ← Z + 1
-//
 // Reads come from `state.flash`, NOT `state.sram_window` — these are
 // the only specs in this crate that exercise the program-memory side
 // of AVR's Harvard architecture. Setup writes the LPM instruction
 // itself at flash[0..2] and seeds flash[2..16] with a deterministic
 // pattern; `init_z ∈ 0..=15` keeps reads in-bounds.
-//
 // `d` is restricted to 0..=29 for the LPM Rd / LPM Rd, Z+ forms to
 // avoid aliasing with R30/R31 (= Z's underlying register pair). Full
 // 0..=31 LPM Rd is valid AVR but the inc form's "post.Z = pre.Z + 1"
 // vs "post.r[d] = flash[pre.Z]" interaction with d ∈ {30, 31} is
-// deferred.
+// not covered.
 
 pub(super) const AVR_LPM_NOARG_OPERANDS: &[OperandDef] = &[
     OperandDef {
@@ -2562,7 +2463,7 @@ pub(super) const AVR_LPMZ_OPERANDS: &[OperandDef] = &[
 /// Operand layout for `LPM Rd, Z+` (post-increment). Restricted to
 /// `d ∈ 0..=29` — when d = 30 or 31, the register write and the
 /// `set_z_reg(addr + 1)` writeback race, requiring a different
-/// post-state property formula. Deferred to a follow-up.
+/// post-state property formula, which is not written yet.
 pub(super) const AVR_LPMZINC_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "d",
@@ -2635,19 +2536,13 @@ pub(super) fn setup_avr_lpm_reg<const BASE: u16>(
     state.cpu.set_z_reg(init_z);
 }
 
-// ---------------------------------------------------------------------------
 // IN / OUT — I/O port access (data-bus addresses 0x20..=0x5F)
-// ---------------------------------------------------------------------------
-//
 // IN  Rd, A     (0xB000 base)   Rd ← MEM[0x20 + A]
 // OUT A, Rr     (0xB800 base)   MEM[0x20 + A] ← Rr
-//
 // `A` is a 6-bit I/O port number split across two encoded slices:
 // A[5:4] at bits[10:9] and A[3:0] at bits[3:0]. `d` (or `r`) at
 // bits[8:4] is a full 0..=31 register.
-//
 // # Coverage / restriction
-//
 // The executor calls `bus.write8(0x20 + a, ...)` for OUT, and the
 // `Atmega328pBus` write path intercepts writes to PINB / PINC / PIND
 // (data 0x23 / 0x26 / 0x29 → A = 3 / 6 / 9) and routes them to a
@@ -2676,7 +2571,6 @@ pub(super) const AVR_IN_OUT_FIELDS: &[OperandField] = &[
 ];
 
 // # SPL / SPH / SREG exclusion (A 61..63)
-//
 // `Atmega328pSystem::step_one` mirrors `cpu.sp` / `cpu.sreg` ↔
 // `io_regs[0x3D..=0x3F]` around each instruction so that
 // `IN Rd, SPL/SPH/SREG` returns the live CPU core values and
@@ -2684,10 +2578,9 @@ pub(super) const AVR_IN_OUT_FIELDS: &[OperandField] = &[
 // reproduce that mirror, and the IN/OUT properties (notably the
 // `SP unchanged` / `all SREG bits unchanged` invariants for OUT)
 // would disagree with the architectural behavior at A=61..63.
-//
 // Both operand ranges therefore cap at 60. Modeling SPL/SPH/SREG
 // IN/OUT correctly would require reproducing the system-layer sync
-// inside `avr_execute_io`; deferred.
+// inside `avr_execute_io`, which is not done.
 
 pub(super) const AVR_IN_OPERANDS: &[OperandDef] = &[
     OperandDef {
@@ -2809,13 +2702,9 @@ pub(super) fn setup_avr_out(state: &mut AvrTestState, _bus: &mut MockBus, ops: &
     avr_setup_in_out_inner(state, ops, 0xB800);
 }
 
-// ---------------------------------------------------------------------------
 // CBI / SBI — single-bit clear/set on lower I/O register
-// ---------------------------------------------------------------------------
-//
 // CBI A, b   (0x9800 | a<<3 | b)   io[A] ← io[A] & ~(1<<b)
 // SBI A, b   (0x9A00 | a<<3 | b)   io[A] ← io[A] |  (1<<b)
-//
 // `A` is a 5-bit operand (0..=31, mapping to data 0x20..=0x3F),
 // strictly narrower than IN/OUT's 6-bit field. PINx (A=3/6/9)
 // excluded for the same reason as OUT — the executor's PINx handling
@@ -2895,16 +2784,11 @@ pub(super) fn is_pinx_a(a: u8) -> bool {
     matches!(a, 3 | 6 | 9)
 }
 
-// ---------------------------------------------------------------------------
 // SBIC / SBIS — skip if I/O bit clear/set
-// ---------------------------------------------------------------------------
-//
 // SBIC A, b   (0x9900 | a<<3 | b)   skip next if io[A][b] == 0
 // SBIS A, b   (0x9B00 | a<<3 | b)   skip next if io[A][b] == 1
-//
-// Combines the skip framework (Step 32: next-instruction-width
-// dependent PC advance) with the I/O framework (Step 45: io_window
-// pre-load into bus). The read path goes through `bus.read8(0x20+A)`
+// The adapter pre-loads `io_window` and accounts for the next
+// instruction's width. The read path goes through `bus.read8(0x20+A)`
 // which delivers `io_regs[A]` for *every* address (including PINx —
 // reads aren't intercepted, only writes are), so the full A range
 // 0..=31 is covered.

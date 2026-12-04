@@ -1,15 +1,10 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 39 — AVR PUSH / POP (2 specs)
-// ---------------------------------------------------------------------------
-//
-// First AVR specs to mutate SP. PUSH writes at pre.SP and decrements;
+// AVR PUSH / POP (2 specs)
+// PUSH writes at pre.SP and decrements;
 // POP increments and reads at the new SP. Setup places pre.SP inside
 // the 128-byte sram_window so the addressed byte is observable in the
 // `AvrTestState::sram_window` slice.
-
-// =============================== Helpers ===============================
 
 /// All GPRs except `r[ops[0]]` are unchanged. POP only writes one
 /// register; this property catches accidental clobbering of other
@@ -48,8 +43,6 @@ fn prop_sram_window_unchanged(
         ))
     }
 }
-
-// =============================== PUSH ===============================
 
 fn prop_push_mem_write(
     pre: &AvrTestState,
@@ -103,8 +96,6 @@ const AVR_PUSH_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_stack_spec!(AVR_PUSH, "AVR PUSH Rr", 0x920F, AVR_PUSH_PROPERTIES);
-
-// =============================== POP ===============================
 
 fn prop_pop_sp_increment(
     pre: &AvrTestState,

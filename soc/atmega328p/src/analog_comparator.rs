@@ -256,7 +256,6 @@ impl AvrAnalogComparator {
                     // Preserve the existing ACI.
                     new = (new & !(1 << ACI)) | old_aci;
                 } else {
-                    // Write-1-to-clear ACI.
                     new &= !(1 << ACI);
                 }
                 self.acsr = new;
@@ -468,7 +467,6 @@ mod tests {
             ac.tick(NO_ACME, NO_ADEN, None),
             "rising fires in toggle mode"
         );
-        // Clear.
         ac.io_write(0x50, 1 << 4); // ACIS=00 toggle, write-1-to-clear ACI
 
         // Falling.
@@ -545,7 +543,6 @@ mod tests {
         assert!(ac.acsr & (1 << 4) != 0, "ACI preserved");
         assert!(!ac.pending_irq(), "no IRQ without ACIE");
 
-        // Clear on entry.
         ac.acsr |= 1 << 3; // re-enable ACIE
         assert!(ac.pending_irq());
         ac.clear_irq();

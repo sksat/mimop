@@ -283,8 +283,6 @@ fn uart_hello_halts_in_loop() {
     assert_eq!(pc1, pc2, "PC should be stable in infinite loop");
 }
 
-// === Timer0 CTC interrupt tests ===
-
 #[test]
 fn timer0_irq_toggles_led() {
     let elf = require_elf!(TIMER0_IRQ_ELF);
@@ -319,8 +317,6 @@ fn timer0_irq_toggles_led() {
         sys.current_tick.0
     );
 }
-
-// === Timer1 CTC interrupt tests ===
 
 #[test]
 fn timer1_irq_toggles_led() {
@@ -372,8 +368,6 @@ fn timer1_irq_uses_correct_vector() {
     assert_eq!(sys.timer1.ocra, 10, "Timer1 OCR1A should be 10");
 }
 
-// === Timer2 CTC interrupt tests ===
-
 #[test]
 fn timer2_irq_toggles_led() {
     let elf = require_elf!(TIMER2_IRQ_ELF);
@@ -419,8 +413,6 @@ fn timer2_uses_vector_7() {
     assert_eq!(sys.timer2.tccrb & 0x07, 1, "Timer2 CS should be 1");
     assert_eq!(sys.timer2.ocra, 10, "Timer2 OCR2A should be 10");
 }
-
-// === UART echo (RX → TX) tests ===
 
 #[test]
 fn uart_echo_single_byte() {
@@ -474,8 +466,6 @@ fn uart_echo_multiple_bytes() {
     assert_eq!(tx, b"Hi", "Expected echo of 'Hi', got {:?}", tx);
 }
 
-// === Arduino (PlatformIO) sketch tests ===
-
 /// Load Intel HEX data into an Atmega328pSystem.
 fn load_hex(sys: &mut Atmega328pSystem, hex_data: &[u8]) {
     let text = std::str::from_utf8(hex_data).expect("HEX not UTF-8");
@@ -514,10 +504,6 @@ fn arduino_blink_sets_led() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// arduino_analog_serial — End-to-end Arduino-core analogRead + Serial.println
-// ---------------------------------------------------------------------------
-//
 // The .S-based `adc_uart_reads_and_prints_hex` test above proves the bare
 // peripherals (ADC + USART0) cooperate at the register level. This test
 // proves the same observable behavior reaches the user when written the way
@@ -569,10 +555,6 @@ fn arduino_analog_serial_prints_hex() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// arduino_eeprom_int — Arduino C++ equivalent of int0_eeprom_counter
-// ---------------------------------------------------------------------------
-//
 // Real Arduino sketch (PlatformIO build) that combines `EEPROM.read` /
 // `EEPROM.update` with `attachInterrupt(..., FALLING)` on INT0 (D2) to
 // persist a counter across "button" presses. The boot sequence prints the
@@ -595,7 +577,7 @@ fn arduino_eeprom_int_persistent_counter() {
 
     load_hex(&mut sys, hex);
 
-    // --- Phase A: boot — Arduino init + Serial.println("05") ---
+    // boot — Arduino init + Serial.println("05")
     //
     // Arduino's bootstrap (CRT, Timer0 millis setup, Serial.begin, EEPROM
     // read, hex-print via Stream::print) is substantially larger than the
@@ -614,7 +596,7 @@ fn arduino_eeprom_int_persistent_counter() {
         "expected boot to print persisted counter \"05\", got: {boot_str:?}"
     );
 
-    // --- Phase B: drive three falling edges on PD2 ---
+    // drive three falling edges on PD2
     //
     // Each cycle: hold PD2 high (no edge) → spin → drop PD2 low
     // (falling edge) → ISR bumps `counter` + sets `dirty` → loop() flushes
@@ -643,11 +625,8 @@ fn arduino_eeprom_int_persistent_counter() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// pointer_chain — E2E coverage for Phase S-2 Step 35-37 LD/ST instructions
-// ---------------------------------------------------------------------------
 //
-// Exercises ST X+ (Step 35), LDD Y+q (Step 37), and ST Z+ (Step 36)
+// Exercises ST X+, LDD Y+q, and ST Z+
 // in a real ASM program executed on the integrated system. The
 // instruction-level specs verify the executor behavior in isolation;
 // this test verifies they cooperate with each other and with the
@@ -728,10 +707,6 @@ fn pointer_chain_lds_sts_ldd_chain() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// call_chain — E2E coverage for Phase S-2 Step 39-41 RCALL/RET/SP
-// ---------------------------------------------------------------------------
-//
 // Exercises RCALL → RET round-trips with three nested-style subroutine
 // calls, plus the SP setup via OUT to SPL/SPH that the system layer
 // mirrors back to cpu.sp. Without that mirror, the RCALL push would
@@ -765,13 +740,9 @@ fn call_chain_rcall_ret_accumulator() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// multibyte_arith — E2E coverage for ADD/ADC and SUBI/SBCI carry chains
-// ---------------------------------------------------------------------------
-//
 // AVR is 8-bit; multi-byte arithmetic propagates the carry/borrow
 // through ADC and SBCI on the upper bytes. Each instruction is
-// individually spec'd (Steps 30-31), but this firmware verifies the
+// individually specified, but this firmware verifies the
 // flag plumbing across consecutive instructions on the integrated
 // system: the C bit set by ADD must survive into the next ADC, and
 // the borrow set by SUBI must survive into the next SBCI.
@@ -815,11 +786,7 @@ fn multibyte_arith_carry_chain() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// lpm_table — E2E coverage for LPM Rd, Z+ with DEC/BRNE loop
-// ---------------------------------------------------------------------------
-//
-// Exercises Step 44's `LPM Rd, Z+` in a real read-from-flash-table
+// Exercises `LPM Rd, Z+` in a real read-from-flash-table
 // idiom. The loop reads 4 bytes from a `.byte` table embedded in
 // .text via Z post-increment, accumulates the sum into r20, and
 // terminates via DEC + BRNE on the loop counter — a canonical AVR
@@ -856,14 +823,10 @@ fn lpm_table_reads_flash_via_z_post_inc() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// push_pop — E2E coverage for caller-save register pattern via PUSH/POP
-// ---------------------------------------------------------------------------
-//
 // Canonical AVR subroutine idiom: a callee PUSHes the registers it
 // will clobber, does its work, then POPs them in reverse order
-// before RET. Exercises Step 39's PUSH/POP in concert with Step
-// 40's RCALL/RET and the SP↔io_regs mirror used by the system
+// before RET. Exercises PUSH/POP with RCALL/RET and the
+// SP↔io_regs mirror used by the system
 // layer. This pattern fails if either PUSH/POP or RCALL/RET
 // double-counts the SP, since the LIFO stack overlaps the return
 // address.
@@ -905,11 +868,7 @@ fn push_pop_preserves_caller_registers() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// lds_sts — E2E coverage for STS / LDS (2-word absolute-address)
-// ---------------------------------------------------------------------------
-//
-// Step 38's STS / LDS are AVR's *only* 2-word data-bus instructions
+// STS / LDS are AVR's *only* 2-word data-bus instructions
 // in this crate's spec set, and they carry the address as an
 // immediate in word2 rather than via a pointer register. This
 // firmware drives a simple store-then-load round-trip to verify
@@ -950,12 +909,7 @@ fn lds_sts_round_trip() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// bit_ops — E2E coverage for SBI/CBI/BLD/BST bit-manipulation primitives
-// ---------------------------------------------------------------------------
-//
-// Drives Step 43's BLD/BST and Step 46's SBI/CBI in a single
-// program. These four instructions are constantly paired in real
+// BLD/BST and SBI/CBI are paired in real
 // AVR firmware (GPIO setup via SBI/CBI; inter-bit signaling via
 // BLD/BST through SREG.T). The spec runner verifies each in
 // isolation; this firmware verifies the integrated path —
@@ -1005,11 +959,7 @@ fn bit_ops_combined() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// pair_arith — E2E coverage for ADIW/SBIW on X pointer
-// ---------------------------------------------------------------------------
-//
-// Step 33's ADIW/SBIW operate on a 16-bit register pair (X/Y/Z or
+// ADIW/SBIW operate on a 16-bit register pair (X/Y/Z or
 // R25:R24) with a 6-bit immediate. The canonical real-firmware idiom
 // is "advance an X pointer by a constant stride between memory
 // operations" — exactly what this firmware does. Verifies that ADIW
@@ -1063,11 +1013,7 @@ fn pair_arith_adiw_sbiw_x_stride() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// reti_restore — E2E coverage for RETI's SREG.I-restoration path
-// ---------------------------------------------------------------------------
-//
-// Step 41's RETI spec asserts SREG.I ← 1 on RETI; the existing
+// RETI spec asserts SREG.I ← 1 on RETI; the existing
 // timer*_irq tests verify ISR delivery indirectly (an ISR that
 // returned via plain RET would leave I = 0 and subsequent IRQs
 // would never fire — but the tests would also fail on the first
@@ -1119,11 +1065,7 @@ fn reti_restores_sreg_interrupt_enable() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// mul_chain — E2E coverage for MUL Rd, Rr (8x8 → 16-bit, R1:R0)
-// ---------------------------------------------------------------------------
-//
-// Step 57's MUL spec verifies the implicit-destination machinery in
+// MUL spec verifies the implicit-destination machinery in
 // isolation; this firmware drives MUL twice in a real program. The
 // first MUL uses small operands (low byte only); the second uses
 // large operands so the high byte (r1) is non-zero and SREG.C is
@@ -1166,11 +1108,7 @@ fn mul_chain_basic_and_large() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// muls_chain — E2E coverage for MULS Rd, Rr (signed × signed)
-// ---------------------------------------------------------------------------
-//
-// Step 58's MULS is signed multiplication; this firmware drives it
+// MULS is signed multiplication; this firmware drives it
 // twice in patterns that cross the sign boundary:
 //   1. (-3) × 5 = -15 = 0xFFF1   (negative result, high byte = 0xFF)
 //   2. (-50) × (-2) = 100 = 0x0064 (positive result, high byte = 0x00)
@@ -1220,11 +1158,7 @@ fn muls_chain_signed_products() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// mulsu_chain — E2E coverage for MULSU (signed × unsigned)
-// ---------------------------------------------------------------------------
-//
-// Step 59's MULSU has mixed-sign semantics distinct from MUL/MULS.
+// MULSU has mixed-sign semantics distinct from MUL/MULS.
 // (-3 i8 × 200 u8 = -600 = 0xFDA8) demonstrates the asymmetry: a
 // pure unsigned MUL would give 0x32D8 = 13016; a pure signed MULS
 // would treat 200 as -56 and give 168. Only MULSU yields -600.
@@ -1261,10 +1195,6 @@ fn mulsu_chain_mixed_sign() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// adc_uart — analogRead() + Serial.println(val, HEX) pattern
-// ---------------------------------------------------------------------------
-//
 // Real Arduino firmware almost always reads an analog input and reports it
 // over UART. This firmware exercises the integration between three
 // peripherals (ADC, USART0, and SRAM-mapped extended I/O regs) by:
@@ -1314,10 +1244,6 @@ fn adc_uart_reads_and_prints_hex() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// twi_sensor — E2E coverage for TWI master sensor read + UART hex dump
-// ---------------------------------------------------------------------------
-//
 // Drives a complete I2C master transaction against an injected MemSlave at
 // address 0x68 (the address shared by the DS3231 RTC and MPU-6050 IMU): a
 // write transaction selects register 0x00, then a read transaction reads
@@ -1369,10 +1295,8 @@ fn twi_sensor_reads_and_dumps_hex() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
 // int0_eeprom_counter — E2E coverage for INT0 falling-edge ISR + EEPROM
 // persistence (canonical Arduino attachInterrupt + EEPROM.write idiom).
-// ---------------------------------------------------------------------------
 //
 // On boot, the firmware:
 //   1. Reads EEPROM[0x0000] and emits its value as ASCII hex + '\n' on USART0
@@ -1406,7 +1330,7 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
     // Hold PD2 high at boot so the very first falling edge is unambiguous.
     sys.gpio.portd.pin_input = 1 << 2;
 
-    // --- Phase A: boot — firmware sends the initial counter as ASCII hex ---
+    // boot — firmware sends the initial counter as ASCII hex
     //
     // Worst case: SP init + UCSR0B + EEPROM read (~4 cycles stall) + hex
     // formatting (RCALL × 2 + branches) + 3 UDR0 writes + INT0 config + SEI.
@@ -1424,7 +1348,7 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
         "expected boot to emit persisted counter \"05\\n\", got: {boot_str:?}"
     );
 
-    // --- Phase B: drive three falling edges on PD2 ---
+    // drive three falling edges on PD2
     //
     // Each cycle: PD2 high (no edge) → spin → PD2 low (falling edge) →
     // ISR fires, reads EEPROM, increments, writes back (waits for EEPE
@@ -1469,7 +1393,6 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
     assert!(!sys.is_halted());
 }
 
-// === WDT system-reset + recovery ===
 //
 // The `wdt_recovery` firmware exercises the canonical safe-recovery pattern:
 //
@@ -1584,10 +1507,6 @@ fn wdt_recovery_observes_wdrf_set_then_cleared() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// arduino_wire_sensor — E2E coverage for the real Arduino `Wire` library
-// driving an I2C transaction against an injected MemSlave.
-// ---------------------------------------------------------------------------
 //
 // The hand-rolled `twi_sensor_reads_and_dumps_hex` exercises the TWI
 // peripheral against a known-good assembler driver. This test instead
@@ -1635,10 +1554,6 @@ fn arduino_wire_sensor_reads_and_prints() {
     assert!(!sys.is_halted());
 }
 
-// ---------------------------------------------------------------------------
-// arduino_wdt_safety — Arduino-flavoured analogue of wdt_recovery
-// ---------------------------------------------------------------------------
-//
 // The hand-written wdt_recovery.S firmware (above) exercises the WDT
 // safe-recovery pattern at the bare-metal level. This test runs the *Arduino*
 // version of the same idiom: a sketch that uses <avr/wdt.h>'s wdt_disable() /

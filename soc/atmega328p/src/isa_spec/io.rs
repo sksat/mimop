@@ -1,17 +1,11 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 45 — AVR IN / OUT (2 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR IN / OUT (2 specs)
 // IN  Rd, A    (0xB000 base)   Rd ← MEM[0x20 + A]
 // OUT A, Rr    (0xB800 base)   MEM[0x20 + A] ← Rr
-//
-// First specs to use the I/O register space (`Atmega328pBus::io_regs`)
-// via the new `AvrTestState::io_window` mirror and `avr_execute_io`
-// adapter. See mod.rs section header for the PINx-exclusion rationale.
-
-// =============================== IN ===============================
+// `AvrTestState::io_window` mirrors the bus I/O registers for these specs.
+// SPL/SPH/SREG addresses are excluded because the adapter does not model
+// system-layer synchronization; see the operand bounds in mod.rs.
 
 fn prop_in_result(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let d = ops[0] as usize;
@@ -101,8 +95,6 @@ pub const AVR_IN: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_IN_PROPERTIES,
 };
 
-// =============================== OUT ===============================
-
 fn prop_out_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -185,18 +177,12 @@ pub const AVR_OUT: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_OUT_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 46 — AVR CBI / SBI (2 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR CBI / SBI (2 specs)
 // CBI A, b   (0x9800 | a<<3 | b)   io[A] ← io[A] & ~(1<<b)
 // SBI A, b   (0x9A00 | a<<3 | b)   io[A] ← io[A] |  (1<<b)
-//
 // Single-bit clear/set on the lower I/O register space (A 0..=31 →
 // data 0x20..=0x3F). PINx excluded; A range 16..=31. Reuses
-// `io_window` and `avr_execute_io` from Step 45.
-
-// =========================== CBI / SBI helpers ============================
+// `io_window` and `avr_execute_io`.
 
 /// Verify the result of CBI / SBI. Two address regimes:
 ///
@@ -280,8 +266,6 @@ fn check_cbi_sbi_result(
     Ok(())
 }
 
-// =============================== CBI ===============================
-
 fn prop_cbi_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -325,8 +309,6 @@ pub const AVR_CBI: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_io,
     properties: AVR_CBI_PROPERTIES,
 };
-
-// =============================== SBI ===============================
 
 fn prop_sbi_result(
     pre: &AvrTestState,

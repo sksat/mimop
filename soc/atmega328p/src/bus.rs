@@ -19,7 +19,7 @@ const SRAM_END: u32 = SRAM_BASE + SRAM_SIZE as u32; // 0x0900
 /// ATmega328P data bus.
 ///
 /// I/O register reads/writes are dispatched to peripheral handlers via callbacks
-/// set by the system. For simplicity in Phase 2, unhandled I/O registers return 0
+/// set by the system. Unhandled I/O registers return 0
 /// on read and silently ignore writes.
 pub struct Atmega328pBus {
     /// Register file shadow (0x00-0x1F).
@@ -109,7 +109,6 @@ impl Atmega328pBus {
 
     /// Get bits that were newly set in an I/O register during the last instruction.
     /// Returns `written_value & ~pre_snapshot_value` — only bits that went 0→1.
-    /// Used for PINx write-1-to-toggle: only toggle bits that the instruction set.
     pub fn io_newly_set_bits(&self, addr: u32) -> u8 {
         let idx = (addr - 0x20) as usize;
         if idx < self.io_regs.len() {
@@ -119,7 +118,8 @@ impl Atmega328pBus {
         }
     }
 
-    /// Check if an I/O register was written during the last instruction.
+    /// Whether the I/O register at data address `addr` (0x20..=0xFF) was
+    /// written during the last instruction.
     pub fn is_io_dirty(&self, addr: u32) -> bool {
         let idx = (addr - 0x20) as usize;
         self.io_dirty.get(idx).copied().unwrap_or(false)
@@ -209,7 +209,6 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
     fn read8(&mut self, _ctx: &AvrBusCtx, address: u32) -> Result<u8, BusError> {
         match address {
             0x0000..=0x001F => Ok(self.reg_shadow[address as usize]),
-            // I/O + extended I/O registers
             0x0020..=0x00FF => {
                 // Track Timer1 low-byte reads for TEMP latch
                 match address {
@@ -224,7 +223,6 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
                 }
                 Ok(self.io_read(address))
             }
-            // SRAM
             SRAM_BASE..SRAM_END => {
                 let offset = (address - SRAM_BASE) as usize;
                 Ok(self.sram[offset])
@@ -316,10 +314,8 @@ mod tests {
     fn sram_boundary() {
         let mut bus = Atmega328pBus::new();
         let ctx = AvrBusCtx;
-        // Last SRAM byte
         bus.write8(&ctx, 0x08FF, 0xAB).unwrap();
         assert_eq!(bus.read8(&ctx, 0x08FF).unwrap(), 0xAB);
-        // Beyond SRAM
         assert!(bus.read8(&ctx, 0x0900).is_err());
     }
 

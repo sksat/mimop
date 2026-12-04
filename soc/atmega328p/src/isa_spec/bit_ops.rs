@@ -1,15 +1,10 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 43 — AVR bit-manipulation primitives (4 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR bit-manipulation primitives (4 specs)
 // BSET s    (0x9408 | s<<4)   SREG[s] ← 1
 // BCLR s    (0x9488 | s<<4)   SREG[s] ← 0
 // BLD Rd, b (0xF800 | d<<4 | b)  Rd[b] ← SREG.T
 // BST Rd, b (0xFA00 | d<<4 | b)  SREG.T ← Rd[b]
-
-// =========================== BSET / BCLR helpers ============================
 
 /// SREG bit `s` matches the expected post-state value (true for BSET,
 /// false for BCLR), and the other 7 bits are preserved.
@@ -38,8 +33,6 @@ fn check_bset_or_bclr(
     }
     Ok(())
 }
-
-// =============================== BSET ===============================
 
 fn prop_bset(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     check_bset_or_bclr(pre, post, ops, true)
@@ -77,8 +70,6 @@ pub const AVR_BSET: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_BSET_PROPERTIES,
 };
 
-// =============================== BCLR ===============================
-
 fn prop_bclr(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     check_bset_or_bclr(pre, post, ops, false)
 }
@@ -115,8 +106,6 @@ pub const AVR_BCLR: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_BCLR_PROPERTIES,
 };
 
-// =============================== BLD ===============================
-//
 // `Rd[b] ← SREG.T`. All other bits of Rd are preserved; SREG entirely
 // preserved (including T itself).
 
@@ -200,8 +189,6 @@ pub const AVR_BLD: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_BLD_PROPERTIES,
 };
 
-// =============================== BST ===============================
-//
 // `SREG.T ← Rd[b]`. Rd entirely preserved; only SREG.T changes.
 
 fn prop_bst_t(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {

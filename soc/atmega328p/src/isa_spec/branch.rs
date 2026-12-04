@@ -1,12 +1,8 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 34 — AVR conditional branch family (BRBS / BRBC)
-// ---------------------------------------------------------------------------
-//
+// AVR conditional branch family (BRBS / BRBC)
 // Two specs cover all 16 named conditional branches via aliasing on
 // the 3-bit SREG bit selector `s`:
-//
 // | Mnemonic family | Base   | Predicate           | Aliases             |
 // |-----------------|--------|---------------------|---------------------|
 // | BRBS s, k       | 0xF000 | take if SREG[s] == 1| BREQ(1) BRCS(0)     |
@@ -19,18 +15,14 @@ use super::*;
 // |                 |        |                     | BRGE(4) BRHC(5)     |
 // |                 |        |                     | BRTC(6) BRID(7)     |
 // |                 |        |                     | BRSH(0)             |
-//
 // Sweeping `s ∈ 0..7` and the 7-bit signed `k` covers every alias
 // implicitly — they all share the BRBS/BRBC bit pattern with `s`
 // fixed by the assembler. No aliases need their own spec.
-//
 // Neither instruction modifies any GPR, SREG, or SP. The only
 // observable post-state change is PC; the property helper
 // [`brb_expected_pc`] mirrors the executor's signed-add-with-cast
 // formula for both taken and not-taken cases.
 
-// =============================== BRBS ===============================
-//
 // `cpu.pc += 1; if SREG[s] then cpu.pc += k`. After execute, post.pc =
 // pre.pc + 1 + (taken ? k_signed : 0).
 
@@ -73,8 +65,6 @@ const AVR_BRBS_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_brb_spec!(AVR_BRBS, "AVR BRBS s, k", 0xF000, AVR_BRBS_PROPERTIES);
 
-// =============================== BRBC ===============================
-//
 // Predicate inverted from BRBS: take iff `SREG[s] == 0`.
 
 fn prop_brbc_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -116,17 +106,11 @@ const AVR_BRBC_PROPERTIES: &[Property<AvrTestState>] = &[
 
 avr_brb_spec!(AVR_BRBC, "AVR BRBC s, k", 0xF400, AVR_BRBC_PROPERTIES);
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 40 — AVR unconditional relative branch / call (2 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR unconditional relative branch / call (2 specs)
 // RJMP k    (0xC000 | k):  PC ← PC + 1 + signed_k
 // RCALL k   (0xD000 | k):  push (PC + 1) high-byte-first; SP -= 2;
 //                            PC ← PC + 1 + signed_k
-//
 // `k` is a 12-bit signed offset.
-
-// =============================== RJMP ===============================
 
 fn prop_rjmp_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let signed_k = rel12_signed_k(ops);
@@ -172,8 +156,6 @@ pub const AVR_RJMP: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_RJMP_PROPERTIES,
 };
-
-// =============================== RCALL ===============================
 
 fn prop_rcall_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let signed_k = rel12_signed_k(ops);
@@ -282,13 +264,8 @@ pub const AVR_RCALL: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_RCALL_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 41 — AVR no-operand control flow (4 specs)
-// ---------------------------------------------------------------------------
-//
+// AVR no-operand control flow (4 specs)
 // RET / RETI / IJMP / ICALL — see mod.rs for encoding overview.
-
-// =============================== Helpers ===============================
 
 /// Verify SRAM window unchanged. Used by IJMP / RET / RETI which
 /// don't write memory.
@@ -305,8 +282,6 @@ fn prop_branch_sram_unchanged(
         ))
     }
 }
-
-// =============================== RET ===============================
 
 fn prop_ret_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
     let lo_offset = pre
@@ -380,8 +355,6 @@ pub const AVR_RET: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_RET_PROPERTIES,
 };
 
-// =============================== RETI ===============================
-//
 // Same as RET but additionally sets SREG.I = 1.
 
 fn prop_reti_sreg(
@@ -439,8 +412,6 @@ pub const AVR_RETI: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_RETI_PROPERTIES,
 };
 
-// =============================== IJMP ===============================
-//
 // PC ← Z (= R31:R30 little-endian pair). No flag, SP, GPR, or memory
 // changes. (Z's underlying registers R30/R31 are read but not written,
 // so "all GPRs unchanged" still holds.)
@@ -489,8 +460,6 @@ pub const AVR_IJMP: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_IJMP_PROPERTIES,
 };
 
-// =============================== ICALL ===============================
-//
 // Push (pre.PC + 1) high-byte-first to stack; SP -= 2; PC ← pre.Z.
 
 fn prop_icall_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
@@ -596,18 +565,12 @@ pub const AVR_ICALL: InstructionSpec<AvrTestState> = InstructionSpec {
     properties: AVR_ICALL_PROPERTIES,
 };
 
-// ---------------------------------------------------------------------------
-// Phase S-2 Step 42 — AVR CALL / JMP (22-bit absolute, 2-word)
-// ---------------------------------------------------------------------------
-//
+// AVR CALL / JMP (22-bit absolute, 2-word)
 // JMP k    (word1 = 0x940C, word2 = k[15:0])  PC ← k
 // CALL k   (word1 = 0x940E, word2 = k[15:0])  push (PC + 2); SP -= 2; PC ← k
-//
 // Same 2-word `width: 4` form as LDS/STS. PC advance verified by the
 // post-state PC equality (PcAdvanceBytes is not used — these instructions
 // jump to an arbitrary target, not advance linearly).
-
-// =============================== JMP ===============================
 
 fn prop_jmp_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let expected = ops[0] as u32 & 0x3F_FFFF;
@@ -652,8 +615,6 @@ pub const AVR_JMP: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_JMP_PROPERTIES,
 };
-
-// =============================== CALL ===============================
 
 fn prop_call_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
     let expected = ops[0] as u32 & 0x3F_FFFF;

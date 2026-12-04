@@ -52,8 +52,6 @@ const TWS_MASK: u8 = 0xF8;
 /// Mask for the prescaler bits (TWPS[1:0]) within TWSR.
 const TWPS_MASK: u8 = 0x03;
 
-// ---- TWSR status codes (master modes) ----
-
 /// Bus idle / no relevant state. Read when TWINT is not set.
 pub const TW_NO_INFO: u8 = 0xF8;
 /// A START condition has been transmitted.
@@ -760,7 +758,6 @@ mod tests {
         twi.io_write(TWCR_ADDR, (1 << TWINT) | (1 << TWSTA) | (1 << TWEN));
         assert!(!twi.twint(), "TWINT cleared by write-1");
         assert!(twi.is_busy());
-        // Tick partway: still not set.
         twi.tick(&mut bus);
         assert!(!twi.twint());
         // Run to completion.
@@ -831,7 +828,6 @@ mod tests {
         let mut bus = MemSlave::new(0x42, vec![]);
         do_start(&mut twi, &mut bus);
         assert_eq!(twi.status(), TW_START);
-        // Disable TWI: TWCR = 0.
         twi.io_write(TWCR_ADDR, 0);
         assert!(!twi.twint());
         assert!(!twi.is_busy());

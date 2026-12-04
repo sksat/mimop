@@ -211,8 +211,6 @@ impl AvrWatchdog {
         self.wdce_remaining = 0;
         self.pending_reset = false;
         self.mcusr |= 1 << MCUSR_WDRF;
-        // Reload the countdown for the new (default) period now that WDE is
-        // forced on. The dog is still running.
         self.countdown = self.current_period();
     }
 
@@ -347,7 +345,6 @@ impl AvrWatchdog {
                 true
             }
             (false, true) => {
-                // Reset mode: request a system reset.
                 self.pending_reset = true;
                 // Hardware behavior: WDT continues running after the reset
                 // request is latched; for the emulator we leave the countdown
@@ -599,7 +596,6 @@ mod tests {
         let mut w = fast_wdt();
         w.io_write(0x60, (1 << WDCE) | (1 << WDE));
         w.io_write(0x60, 1 << WDE);
-        // Advance 8 cycles, then WDR.
         for _ in 0..8 {
             w.tick();
         }
@@ -640,7 +636,6 @@ mod tests {
         w.io_write(0x60, (1 << WDCE) | (1 << WDE));
         assert!(w.wdtcsr() & (1 << WDCE) != 0, "WDCE bit reads back set");
         assert_eq!(w.wdce_remaining(), WDCE_WINDOW_CYCLES);
-        // Tick the window down.
         for _ in 0..WDCE_WINDOW_CYCLES {
             w.tick();
         }
@@ -756,7 +751,6 @@ mod tests {
         // Arm with WDP=0.
         w.io_write(0x60, (1 << WDCE) | (1 << WDE));
         w.io_write(0x60, 1 << WDE);
-        // Tick partway.
         for _ in 0..8 {
             w.tick();
         }
