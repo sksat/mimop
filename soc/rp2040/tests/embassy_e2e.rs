@@ -188,7 +188,7 @@ fn embassy_hello_e2e() {
         let (line, us) = &first.line_times_us[i];
         assert!(line.starts_with(format!("tick {i} ").as_bytes()));
         assert!(
-            (10_000 * i as u64..10_000 * i as u64 + 5_000).contains(us),
+            (10_000 * i as u64..10_000 * i as u64 + 15_000).contains(us),
             "tick {i} completed at {us} us"
         );
     }

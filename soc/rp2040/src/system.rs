@@ -73,6 +73,23 @@ const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
 const CPU_EFFECT_FIFO_CORE1: u32 = 1 << 2;
 const CPU_EFFECT_PSM_PROC1_RESET: u32 = 1 << 3;
 
+fn write_psm(
+    periph: &mut Peripherals,
+    effects: &mut StepEffects,
+    addr: u32,
+    value: u32,
+    write_kind: WriteKind,
+) {
+    let off = periph.psm.write(addr & 0xfff, value, write_kind);
+    if off & (1 << 14) != 0 {
+        periph.sio = Sio::new();
+        effects.gpio_dirty = true;
+    }
+    if off & (1 << 16) != 0 {
+        effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
+    }
+}
+
 /// Side effects of one subsystem step, propagated from the bus views back
 /// to the step loop. Grouped behind a single `&mut` for the same
 /// construction-cost reason as [`Peripherals`].
@@ -82,9 +99,8 @@ struct StepEffects {
     /// writes may have changed GPIO output or FUNCSEL configuration.
     /// When false, `resolve_gpio()` is skipped in `step_one()`.
     gpio_dirty: bool,
-    /// Per-CPU-step effect bits (`CPU_EFFECT_*`). Consumed-and-cleared by
-    /// the `step_cpu` tail (one load + branch on the hot path); never
-    /// reset at step start, so the invariant is "0 between steps".
+    /// Bus side effects (`CPU_EFFECT_*`), consumed after each CPU or DMA
+    /// step so a DMA PSM write resets core 1 in its transfer tick.
     cpu_flags: u32,
     /// Set by a core 0 read of a pollable PIO status register
     /// (`PioBlock::is_poll_register`), SIO FIFO_ST, or a TIMER time register
@@ -2156,6 +2172,7 @@ impl Rp2040System {
         // DMA: due when active channels exist
         if self.dma.has_active_channels() {
             self.step_dma();
+            self.consume_step_effects();
         }
         self.step_due_pio();
 
@@ -3407,22 +3424,17 @@ impl Rp2040System {
 
         // Consume per-step effect bits — one load + branch on the hot path.
         // Code writes are tracked by ArbitratedBus until the next fetch.
-        let flags = self.effects.cpu_flags;
-        if flags != 0 {
-            self.effects.cpu_flags = 0;
-            self.handle_cpu_step_effects(flags);
-        }
+        self.consume_step_effects();
 
         // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
         // after all peripherals (timer, etc.) have been stepped, so that all
         // pending bits are visible before the single arbitration point.
     }
 
-    /// Cold path for rare per-step SIO FIFO events.
-    /// Kept out of line so the hot step_cpu tail stays compact.
+    /// Cold path for core resets and SIO FIFO events.
     #[cold]
     #[inline(never)]
-    fn handle_cpu_step_effects(&mut self, flags: u32) {
+    fn handle_step_effects(&mut self, flags: u32) {
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
@@ -3433,6 +3445,13 @@ impl Rp2040System {
         }
         if flags & CPU_EFFECT_FIFO_CORE1 != 0 {
             self.handle_fifo_event(1);
+        }
+    }
+
+    fn consume_step_effects(&mut self) {
+        let flags = std::mem::take(&mut self.effects.cpu_flags);
+        if flags != 0 {
+            self.handle_step_effects(flags);
         }
     }
 
@@ -4849,11 +4868,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
             }
             MmioRegion::Other { addr, write_kind } => {
                 if Psm::contains(addr) {
-                    let off = self.periph.psm.write(addr & 0xfff, value, write_kind);
-                    if off & (1 << 14) != 0 {
-                        self.periph.sio = Sio::new();
-                        self.effects.gpio_dirty = true;
-                    }
+                    write_psm(self.periph, self.effects, addr, value, write_kind);
                     return true;
                 }
                 if Resets::contains(addr) {
@@ -5410,14 +5425,7 @@ impl<'a> SystemBus<'a> {
             }
             MmioRegion::Other { addr, write_kind } => {
                 if Psm::contains(addr) {
-                    let off = self.periph.psm.write(addr & 0xfff, value, write_kind);
-                    if off & (1 << 14) != 0 {
-                        self.periph.sio = Sio::new();
-                        self.effects.gpio_dirty = true;
-                    }
-                    if off & (1 << 16) != 0 {
-                        self.effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
-                    }
+                    write_psm(self.periph, self.effects, addr, value, write_kind);
                     return true;
                 }
                 if Resets::contains(addr) {
@@ -5817,6 +5825,7 @@ mod tests {
     #[test]
     fn uart_tx_fifo_progresses_without_host_drain() {
         let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
         let uart = &mut sys.periph.uart0;
         uart.write(0x024, 1);
         uart.write(0x02c, (3 << 5) | (1 << 4));
@@ -5827,6 +5836,10 @@ mod tests {
                 sys.periph.uart0.write(0, sent.into());
                 sent += 1;
             }
+            sys.step_one();
+            assert!(sys.current_tick.0 < 100_000);
+        }
+        while sys.periph.uart0.read(0x018) & 1 != 0 {
             sys.step_one();
             assert!(sys.current_tick.0 < 100_000);
         }
@@ -6367,6 +6380,25 @@ mod tests {
         assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
         assert!(!sys.core1.is_running());
         assert_eq!(sys.periph.psm.read(4), (1 << 14) | (1 << 16));
+    }
+
+    #[test]
+    fn dma_psm_force_off_returns_core1_to_rom_wait() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        sys.periph.psm.write(0, 1 << 15, WriteKind::Normal);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        assert!(sys.core1.is_running());
+        sys.bus
+            .sram_mut()
+            .load(0x2001_0000, &(1u32 << 16).to_le_bytes());
+        sys.dma.write_reg(0, 0x2001_0000, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x4001_0004, WriteKind::Normal);
+        sys.dma.write_reg(8, 1, WriteKind::Normal);
+        sys.dma.write_reg(12, 1 | (2 << 2), WriteKind::Normal);
+        sys.step_one();
+        assert_eq!(sys.periph.psm.read(4), 1 << 16);
+        assert!(!sys.core1.is_running());
     }
 
     #[test]

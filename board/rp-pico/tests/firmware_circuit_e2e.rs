@@ -157,7 +157,7 @@ fn button_press_visible_to_firmware_via_uart() {
     sys.press_button(0).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
-    sys.run_until(Tick(2000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(
         !sys.is_halted(),
@@ -198,7 +198,7 @@ fn button_not_pressed_firmware_sees_zero() {
     sys.load_circuit(&graph).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
-    sys.run_until(Tick(2000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(
         !sys.is_halted(),
@@ -239,7 +239,7 @@ fn button_and_led_circuit_with_firmware() {
     sys.press_button(0).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
-    sys.run_until(Tick(2000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(!sys.is_halted());
 

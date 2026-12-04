@@ -452,10 +452,18 @@ impl Uart {
         }
     }
 
-    /// Consume completed output, then the in-flight byte, then queued bytes.
-    /// This preserves legacy host drains before the UART is configured.
+    /// Consume completed output only while the timed transmitter can run.
+    /// If the wire is inactive, disabled, or unconfigured, also consume the
+    /// shift register and FIFO so pre-init host drains retain their behavior.
     pub fn drain_tx(&mut self) -> Vec<u8> {
         let mut bytes = std::mem::take(&mut self.tx_output);
+        if self.tx_wire_enabled
+            && self.is_enabled()
+            && self.is_tx_enabled()
+            && self.wire_ticks_ratio(self.rx_frame_bits()).is_some()
+        {
+            return bytes;
+        }
         if let Some((byte, _)) = self.tx_shift.take() {
             bytes.push(byte);
         }
@@ -811,8 +819,9 @@ mod tests {
         assert_eq!(uart.read(0x03c) & INT_TX, INT_TX);
         uart.write(0, 6);
         assert_eq!(uart.read(0x03c) & INT_TX, 0);
-        for n in 1..7 {
-            uart.commit_due_tx((n + 1) * FRAME_TICKS_115200);
+        for _ in 1..7 {
+            let due = uart.next_tx_due(0).unwrap();
+            uart.commit_due_tx(due);
         }
         assert_eq!(uart.drain_tx(), (0..7).collect::<Vec<_>>());
         assert_eq!(uart.read(0x018) & 1, 0);
@@ -899,8 +908,39 @@ mod tests {
         }
         uart.commit_due_tx(0);
         uart.commit_due_tx(FRAME_TICKS_115200);
-        assert_eq!(uart.drain_tx(), b"ABC");
-        assert_eq!(uart.next_tx_due(FRAME_TICKS_115200), None);
+        assert_eq!(uart.drain_tx(), b"A");
+        assert_ne!(uart.read(0x018) & FR_BUSY, 0);
+        for _ in 0..2 {
+            let due = uart.next_tx_due(0).unwrap();
+            uart.commit_due_tx(due);
+        }
+        assert_eq!(uart.drain_tx(), b"BC");
+        assert_eq!(uart.next_tx_due(3 * FRAME_TICKS_115200), None);
+    }
+
+    #[test]
+    fn drain_mid_frame_does_not_advance_tx_wire() {
+        let mut uart = uart_115200();
+        uart.write(0x02c, (3 << 5) | LCR_H_FEN);
+        uart.write(0x030, 0x101);
+        uart.write(0, b'A'.into());
+        uart.write(0, b'B'.into());
+        uart.commit_due_tx(0);
+        let first_due = uart.next_tx_due(1).unwrap();
+        assert!(uart.drain_tx().is_empty());
+        assert_ne!(uart.read(0x018) & FR_BUSY, 0);
+        assert_eq!(uart.next_tx_due(1), Some(first_due));
+        uart.commit_due_tx(first_due - 1);
+        assert!(uart.drain_tx().is_empty());
+        uart.commit_due_tx(first_due);
+        assert_eq!(uart.drain_tx(), b"A");
+        let second_due = uart.next_tx_due(first_due).unwrap();
+        assert_eq!(second_due, 2 * first_due + 1);
+        uart.commit_due_tx(second_due - 1);
+        assert!(uart.drain_tx().is_empty());
+        uart.commit_due_tx(second_due);
+        assert_eq!(uart.drain_tx(), b"B");
+        assert_eq!(uart.read(0x018) & FR_BUSY, 0);
     }
 
     #[test]

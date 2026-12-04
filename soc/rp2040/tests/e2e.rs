@@ -900,7 +900,7 @@ fn elf_rust_uart_hello() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(2000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(!sys.is_halted(), "uart_hello should not halt");
     let tx_data = sys.periph.uart0.drain_tx();
@@ -1008,7 +1008,6 @@ fn elf_rust_hw_divider() {
 #[test]
 fn elf_rust_uart_counter() {
     // Timer IRQ fires every 100us, increments counter, prints to UART, toggles LED.
-    // Run for 500us (62500 ticks) → expect ~5 IRQs.
     let elf_data = match build_firmware_rs("uart_counter") {
         Some(d) => d,
         None => {
@@ -1019,7 +1018,7 @@ fn elf_rust_uart_counter() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(62500));
+    sys.run_until(Tick(1_000_000));
 
     assert!(!sys.is_halted(), "uart_counter should not halt");
 
@@ -1034,7 +1033,8 @@ fn elf_rust_uart_counter() {
     );
 
     // Should have counter lines "1\r\n", "2\r\n", etc.
-    let lines: Vec<&str> = output.trim_end().split("\r\n").collect();
+    let mut lines: Vec<&str> = output.split("\r\n").collect();
+    lines.pop();
     assert!(
         lines.len() >= 4,
         "expected at least startup + 3 counter lines, got {} lines: {:?}",
@@ -1069,7 +1069,7 @@ fn elf_rust_gpio_uart_status() {
     sys.set_gpio_input(0b0011); // simulate external input
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(2000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(!sys.is_halted(), "gpio_uart_status should not halt");
     let tx_data = sys.periph.uart0.drain_tx();
@@ -1090,7 +1090,7 @@ fn elf_rust_gpio_uart_status() {
     sys2.set_gpio_input(0b1010); // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
     sys2.load_elf(&elf_data).unwrap();
 
-    sys2.run_until(Tick(2000));
+    sys2.run_until(Tick(1_000_000));
 
     assert!(!sys2.is_halted());
     let tx_data2 = sys2.periph.uart0.drain_tx();
@@ -1152,7 +1152,7 @@ fn elf_hal_uart_hello() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(50000));
+    sys.run_until(Tick(1_000_000));
 
     assert_not_halted(&sys, "hal_uart_hello");
     assert_uart_tx(&mut sys, b"Hello HAL\r\n", "hal_uart_hello");
@@ -1200,7 +1200,7 @@ fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8
     let mut sys = Rp2040System::new();
     sys.load_elf(elf_data).unwrap();
     sys.set_gpio_input(gpio_in);
-    sys.run_until(Tick(50000));
+    sys.run_until(Tick(1_000_000));
     assert_not_halted(
         &sys,
         &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in),
@@ -1305,7 +1305,7 @@ fn elf_hal_timer_read() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(50000));
+    sys.run_until(Tick(1_000_000));
 
     assert_not_halted(&sys, "hal_timer_read");
     // Firmware reads timer counter and writes "T:<us>\r\n" via UART.
@@ -1427,7 +1427,7 @@ fn elf_uart_dual_echo() {
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
-    sys.run_until(Tick(5000));
+    sys.run_until(Tick(1_000_000));
 
     assert!(
         !sys.is_halted(),
@@ -1458,7 +1458,7 @@ fn elf_uart_dual_echo() {
     // well as one that crossed them.
     sys.periph.uart0.inject_rx(b'A');
     sys.periph.uart1.inject_rx(b'B');
-    sys.run_until(Tick(10_000));
+    sys.run_until(Tick(1_200_000));
 
     let echo0 = String::from_utf8_lossy(&sys.periph.uart0.drain_tx()).into_owned();
     let echo1 = String::from_utf8_lossy(&sys.periph.uart1.drain_tx()).into_owned();

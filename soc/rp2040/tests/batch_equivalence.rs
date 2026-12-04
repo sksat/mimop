@@ -1317,7 +1317,7 @@ fn uart_tx_burst_irq_matches_single_step() {
         };
         check(make, 300);
         let mut probe = make();
-        probe.run_until(Tick(20_000));
+        probe.run_until(Tick(60_000));
         assert_eq!(probe.core0.cpu.r[2], 40);
         assert!(probe.bus.sram().read32(0x2001_0000).unwrap_or(0) > 0);
         let uart = if index == 0 {
@@ -1327,6 +1327,61 @@ fn uart_tx_burst_irq_matches_single_step() {
         };
         assert_eq!(uart.drain_tx(), (0..40).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn uart_tx_completion_is_independent_of_host_drain_cadence() {
+    let run = |drain_interval: u64| {
+        let mut sys = settled(parked_loop());
+        let uart = &mut sys.periph.uart0;
+        uart.write(0x024, 1);
+        uart.write(0x02c, (3 << 5) | (1 << 4));
+        uart.write(0x030, 0x101);
+        for byte in b"ABC" {
+            uart.write(0, u32::from(*byte));
+        }
+        sys.step_one();
+        let mut completions = Vec::new();
+        let mut output = Vec::new();
+        while sys.current_tick.0 < 4_000 {
+            let now = sys.current_tick.0;
+            if let Some(due) = sys.periph.uart0.next_tx_due(now)
+                && completions.last().copied() != Some(due)
+            {
+                completions.push(due);
+            }
+            sys.run_until(Tick(now + 1));
+            if sys.current_tick.0.is_multiple_of(drain_interval) {
+                output.extend(sys.periph.uart0.drain_tx());
+            }
+        }
+        output.extend(sys.periph.uart0.drain_tx());
+        (completions, output, sys.periph.uart0.read(0x018))
+    };
+    let frequent = run(8);
+    let end_only = run(4_000);
+    assert_eq!(frequent, end_only);
+    assert_eq!(frequent.0.len(), 3);
+    assert_eq!(frequent.1, b"ABC");
+}
+
+#[test]
+fn dma_psm_proc1_reset_matches_single_step() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        load(&[0xe7fe], 0x2000_0100, &mut sys);
+        sys.periph.psm.write(0, 1 << 15, WriteKind::Normal);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.bus
+            .sram_mut()
+            .load(0x2001_0000, &(1u32 << 16).to_le_bytes());
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4001_0004, 1, 2, 0x3f, 0);
+        sys
+    };
+    compare(make(), make(), &[2, 3, 4, 8]);
+    let mut sys = make();
+    sys.run_until(Tick(2));
+    assert!(!sys.core1.is_running());
 }
 
 #[test]
