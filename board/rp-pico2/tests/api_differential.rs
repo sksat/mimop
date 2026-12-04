@@ -264,6 +264,9 @@ fn uart_echo_immediate_and_paced() {
                 bytes: vec![b'B'],
             },
             Op::RunPastRxDue(200),
+            // Both echoed 8N1 frames need time to clear the PL011 shift
+            // register before the board's completed-byte drain sees them.
+            Op::Run(30_000),
         ],
     );
     let bytes: Vec<u8> = r.uart_tx[0]

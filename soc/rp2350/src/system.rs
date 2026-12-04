@@ -1280,8 +1280,8 @@ impl Rp2350System {
                 sysctrl: SysCtrl::default(),
                 sio: Sio::new(),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
-                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
-                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 timer0: Timer::new(),
                 timer1: Timer::new(),
                 pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
@@ -1457,6 +1457,7 @@ impl Rp2350System {
         Ok(result)
     }
 
+    /// Report model leniencies used while running this system.
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.sysctrl.leniency;
         let pads = &self.periph.sysctrl.bringup.pads_bank0;
@@ -1494,6 +1495,11 @@ impl Rp2350System {
             && (!self.periph.sysctrl.ticks.running(2) || !self.periph.sysctrl.ticks.running(3))
         {
             bits.record(Leniency::TimerWithoutTick);
+        }
+        if self.periph.uart0.host_drain_bypassed_wire()
+            || self.periph.uart1.host_drain_bypassed_wire()
+        {
+            bits.record(Leniency::HostDrainBypassedWire);
         }
         if self
             .periph
@@ -1755,16 +1761,16 @@ impl Rp2350System {
             self.periph.timer1.step(self.current_tick);
         }
 
-        // UART RX wire (WF-E): host-injected bytes become visible in the RX
-        // FIFO only once a full frame time at the programmed baud rate has
-        // elapsed. `has_pending_rx()` is a single emptiness check, so an
-        // idle UART stays free on the hot path. Placed right after the
-        // timers, matching the RP2040 sibling's ordering.
-        if self.periph.uart0.has_pending_rx() {
+        // PL011 wire transitions complete frames before IRQ lines are sampled.
+        if self.periph.uart0.next_wire_due() <= self.current_tick.0 {
             self.periph.uart0.commit_due_rx(self.current_tick.0);
+            self.periph.uart0.commit_due_tx(self.current_tick.0);
+            self.periph.uart0.commit_due_rt(self.current_tick.0);
         }
-        if self.periph.uart1.has_pending_rx() {
+        if self.periph.uart1.next_wire_due() <= self.current_tick.0 {
             self.periph.uart1.commit_due_rx(self.current_tick.0);
+            self.periph.uart1.commit_due_tx(self.current_tick.0);
+            self.periph.uart1.commit_due_rt(self.current_tick.0);
         }
 
         // SysTick (fault step F3): one compare per core per tick; the
@@ -3646,15 +3652,9 @@ impl Rp2350System {
                 due = due.min(pio_tick.0);
             }
         }
-        for rx_due in [
-            self.periph.uart0.next_rx_due(now),
-            self.periph.uart1.next_rx_due(now),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            due = due.min(rx_due);
-        }
+        due = due
+            .min(self.periph.uart0.next_wire_due())
+            .min(self.periph.uart1.next_wire_due());
         due = due.min(self.scs0.systick.next_fire());
         if core1 {
             due = due.min(self.scs1.systick.next_fire());

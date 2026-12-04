@@ -5,6 +5,7 @@
 pub enum Leniency {
     RomLookupIgnoresSecurity,
     UartFallbackClock,
+    HostDrainBypassedWire,
     ResetsAccessUngated,
     PllInstantLock,
     TimerWithoutTick,
@@ -22,6 +23,9 @@ impl Leniency {
                 "ROM NONSEC lookups use Arm-S entries without TrustZone"
             }
             Self::UartFallbackClock => "UART uses 48 MHz fallback while clk_peri is unavailable",
+            Self::HostDrainBypassedWire => {
+                "host drain returned pending UART bytes without wire timing"
+            }
             Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
             Self::PllInstantLock => "PLL locks immediately after valid programming and power-up",
             Self::TimerWithoutTick => {
@@ -50,6 +54,7 @@ impl LeniencyBits {
         [
             Leniency::RomLookupIgnoresSecurity,
             Leniency::UartFallbackClock,
+            Leniency::HostDrainBypassedWire,
             Leniency::ResetsAccessUngated,
             Leniency::PllInstantLock,
             Leniency::TimerWithoutTick,

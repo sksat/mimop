@@ -7,6 +7,7 @@
 //! placeholder that executes nothing (DESIGN.md §14.4, phases R-1.5 / R-3).
 //! See DESIGN.md §10.9 for the architecture overview.
 
+pub mod bootrom;
 // CPU docs are deferred while these modules move into a shared Cortex-M crate;
 // remove this allow when their doc comments are fixed.
 #[allow(
@@ -14,7 +15,6 @@
     rustdoc::invalid_html_tags,
     rustdoc::private_intra_doc_links
 )]
-pub mod bootrom;
 pub mod cpu;
 pub mod exclusive;
 pub mod hstx;
