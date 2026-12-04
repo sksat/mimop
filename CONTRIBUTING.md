@@ -45,6 +45,7 @@ are blocking; `continue-on-error` applies only to the gate step.
 ```sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 cargo test --workspace
 cargo deny check                                 # cargo install cargo-deny
 python3 -m unittest discover -s scripts/tests    # release tooling

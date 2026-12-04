@@ -95,6 +95,9 @@ cargo fmt
 
 # Check for lint warnings (fix what you can, document what you defer)
 cargo clippy
+
+# Rustdoc must be warning-free (CI denies warnings)
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 ```
 
 - `cargo fmt`: Must produce zero diff. Run it and include formatting changes in your commit.

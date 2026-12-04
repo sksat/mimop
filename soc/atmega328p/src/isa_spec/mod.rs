@@ -107,7 +107,7 @@ pub struct AvrTestState {
     /// window, so `ptr_offset + q` can reach 126. The X/Y/Z inc/dec
     /// specs only use the first 64 bytes.
     pub sram_window: [u8; 128],
-    /// Base address of `sram_window` in the AVR data address space.
+    /// Base address of [`Self::sram_window`] in the AVR data address space.
     /// Defaults to `0x0100` (start of ATmega328P SRAM). Setup helpers
     /// for pointer specs choose pointer values relative to this base.
     pub sram_window_base: u16,
@@ -126,7 +126,7 @@ pub struct AvrTestState {
     /// addresses (where writes are diverted away from `io_regs`).
     /// Index: 0 = PINB (data 0x23), 1 = PINC (0x26), 2 = PIND (0x29).
     pub pinx_window: [u8; 3],
-    /// Companion to `pinx_window`: tracks whether each PINx port
+    /// Companion to [`Self::pinx_window`]: tracks whether each PINx port
     /// was written during the instruction. Used by CBI/SBI properties
     /// to distinguish "no write happened" from "write of zero".
     pub pinx_dirty: [bool; 3],
