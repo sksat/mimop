@@ -54,7 +54,7 @@ fn config() -> Option<Config<ArduinoUnoSystem, Ext>> {
 #[test]
 fn public_api_sequences() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: AVR toolchain unavailable");
+        board_diff::require_firmware_or_skip("AVR toolchain unavailable");
         return;
     };
     let mut runner = proptest::test_runner::TestRunner::new(board_diff::proptest_config());
@@ -77,7 +77,10 @@ fn public_api_sequences() {
                 );
                 cases.fetch_add(1, Ordering::Relaxed);
                 let r = board_diff::replay(&cfg, start_fw, &ops);
-                covered.fetch_add(r.fast.soc().window_insns(), Ordering::Relaxed);
+                covered.fetch_add(
+                    u64::from(r.fast.soc().window_insns() > 0),
+                    Ordering::Relaxed,
+                );
                 Ok(())
             },
         )
@@ -86,13 +89,19 @@ fn public_api_sequences() {
         "mean requested ticks/case={}",
         ticks.load(Ordering::Relaxed) / cases.load(Ordering::Relaxed)
     );
-    assert!(covered.load(Ordering::Relaxed) > 0);
+    let hits = covered.load(Ordering::Relaxed);
+    let total = cases.load(Ordering::Relaxed);
+    eprintln!("fast-path cases={hits}/{total}");
+    assert!(
+        hits * 2 >= total,
+        "fast-path coverage {hits}/{total} below 50%"
+    );
 }
 
 #[test]
 fn fast_path_is_exercised() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: AVR toolchain unavailable");
+        board_diff::require_firmware_or_skip("AVR toolchain unavailable");
         return;
     };
     let r = board_diff::replay(&cfg, 0, &[Op::Run(10_000)]);
@@ -104,7 +113,7 @@ fn fast_path_is_exercised() {
 #[test]
 fn uart_and_timer_reload_sequence() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: AVR toolchain unavailable");
+        board_diff::require_firmware_or_skip("AVR toolchain unavailable");
         return;
     };
     board_diff::replay(
@@ -130,6 +139,7 @@ fn uart_and_timer_reload_sequence() {
 #[test]
 fn external_inputs_drive_firmware() {
     let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("arduino-uno firmware toolchain unavailable");
         return;
     };
     board_diff::replay(
@@ -158,6 +168,7 @@ fn external_inputs_drive_firmware() {
 #[test]
 fn every_firmware_starts_from_reset() {
     let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("arduino-uno firmware toolchain unavailable");
         return;
     };
     for start in 0..cfg.firmware.len() {

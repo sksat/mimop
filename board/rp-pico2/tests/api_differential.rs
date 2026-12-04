@@ -28,6 +28,10 @@ fn config() -> Option<Config<Pico2System, Ext>> {
         essiun_testkit::firmware::build_m33_asm(dir, "uart_hi")?,
         essiun_testkit::firmware::build_m33_c(dir, "pio_uart_tx")?,
         essiun_testkit::firmware::build_m33_asm(dir, "dualcore_idle")?,
+        essiun_testkit::firmware::build_m33_c(dir, "dma_memcpy_loop")?,
+        essiun_testkit::firmware::build_m33_c(dir, "dma_uart_tx_loop")?,
+        essiun_testkit::firmware::build_m33_asm(dir, "rtt_counter")?,
+        essiun_testkit::firmware::build_m33_asm(dir, "uart_echo")?,
     ];
     Some(Config {
         make: Pico2System::new,
@@ -46,7 +50,7 @@ fn config() -> Option<Config<Pico2System, Ext>> {
 #[test]
 fn public_api_sequences() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: M33 toolchain unavailable");
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
         return;
     };
     let mut runner = proptest::test_runner::TestRunner::new(board_diff::proptest_config());
@@ -70,7 +74,7 @@ fn public_api_sequences() {
                 cases.fetch_add(1, Ordering::Relaxed);
                 let r = board_diff::replay(&cfg, start_fw, &ops);
                 covered.fetch_add(
-                    r.fast.soc().batched_ticks() + r.fast.soc().fused_ticks(),
+                    u64::from(r.fast.soc().batched_ticks() + r.fast.soc().fused_ticks() > 0),
                     Ordering::Relaxed,
                 );
                 Ok(())
@@ -81,13 +85,19 @@ fn public_api_sequences() {
         "mean requested ticks/case={}",
         ticks.load(Ordering::Relaxed) / cases.load(Ordering::Relaxed)
     );
-    assert!(covered.load(Ordering::Relaxed) > 0);
+    let hits = covered.load(Ordering::Relaxed);
+    let total = cases.load(Ordering::Relaxed);
+    eprintln!("fast-path cases={hits}/{total}");
+    assert!(
+        hits * 2 >= total,
+        "fast-path coverage {hits}/{total} below 50%"
+    );
 }
 
 #[test]
 fn fast_path_is_exercised() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: M33 toolchain unavailable");
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
         return;
     };
     let r = board_diff::replay(&cfg, 0, &[Op::Run(10_000)]);
@@ -116,6 +126,7 @@ fn fast_path_is_exercised() {
 #[test]
 fn pio_and_dual_paths() {
     let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("rp-pico2 firmware toolchain unavailable");
         return;
     };
     for start in [3, 4] {
@@ -162,7 +173,7 @@ fn pio_and_dual_paths() {
 #[test]
 fn rtt_write_and_reload_sequence() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: M33 toolchain unavailable");
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
         return;
     };
     board_diff::replay(
@@ -180,8 +191,92 @@ fn rtt_write_and_reload_sequence() {
 }
 
 #[test]
+fn dma_active_paths() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
+        return;
+    };
+    let r = board_diff::replay(
+        &cfg,
+        5,
+        &[Op::RunSplit(300_000, vec![3_000, 10_000, 40_000])],
+    );
+    assert!(r.fast.soc().fused_ticks() > 100_000);
+    assert_eq!(
+        (
+            r.reference.soc().batched_ticks(),
+            r.reference.soc().fused_ticks(),
+            r.reference.soc().poll_ff_ticks(),
+            r.reference.soc().fused_dual_ticks(),
+        ),
+        (0, 0, 0, 0)
+    );
+    let dma: serde_json::Value =
+        serde_json::from_str(&essiun_core::board::BoardSystem::dma_snapshot_json(&r.fast)).unwrap();
+    assert_eq!(dma["channels"][0]["busy"], true);
+    // UART DR writes escape the inline-DMA window; there is no escape counter.
+    let uart = board_diff::replay(
+        &cfg,
+        6,
+        &[Op::RunSplit(60_000, vec![3_000, 10_000, 40_000])],
+    );
+    assert!(uart.uart_tx[0].iter().any(|(_, bytes)| !bytes.is_empty()));
+}
+
+#[test]
+fn rtt_polls_across_slices() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
+        return;
+    };
+    let r = board_diff::replay(
+        &cfg,
+        7,
+        &[
+            Op::RunSplit(4_000, vec![500, 1_500]),
+            Op::PollRtt,
+            Op::RunSplit(4_000, vec![200, 2_000]),
+            Op::PollRtt,
+        ],
+    );
+    assert!(r.rtt.iter().any(|(_, bytes, _)| !bytes.is_empty()));
+}
+
+#[test]
+fn uart_echo_immediate_and_paced() {
+    // Pico 2 exposes neither DebugTarget nor public GPIO input / BOOTSEL APIs.
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("M33 toolchain unavailable");
+        return;
+    };
+    let r = board_diff::replay(
+        &cfg,
+        8,
+        &[
+            Op::Run(1_000),
+            Op::PushUartRx {
+                port: 0,
+                byte: b'A',
+            },
+            Op::Run(100),
+            Op::PushUartRxPaced {
+                port: 0,
+                bytes: vec![b'B'],
+            },
+            Op::RunPastRxDue(200),
+        ],
+    );
+    let bytes: Vec<u8> = r.uart_tx[0]
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect();
+    assert!(bytes.contains(&b'A') && bytes.contains(&b'B'));
+}
+
+#[test]
 fn every_firmware_starts_from_reset() {
     let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("rp-pico2 firmware toolchain unavailable");
         return;
     };
     for start in 0..cfg.firmware.len() {

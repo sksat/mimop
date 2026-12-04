@@ -99,7 +99,7 @@ fn config() -> Option<Config<XiaoRp2040System, Ext>> {
 #[test]
 fn public_api_sequences() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        board_diff::require_firmware_or_skip("ARM toolchain unavailable");
         return;
     };
     let ext = prop_oneof![
@@ -128,7 +128,7 @@ fn public_api_sequences() {
             cases.fetch_add(1, Ordering::Relaxed);
             let r = board_diff::replay(&cfg, start_fw, &ops);
             covered.fetch_add(
-                r.fast.soc().batched_ticks() + r.fast.soc().fused_ticks(),
+                u64::from(r.fast.soc().batched_ticks() + r.fast.soc().fused_ticks() > 0),
                 Ordering::Relaxed,
             );
             Ok(())
@@ -138,13 +138,19 @@ fn public_api_sequences() {
         "mean requested ticks/case={}",
         ticks.load(Ordering::Relaxed) / cases.load(Ordering::Relaxed)
     );
-    assert!(covered.load(Ordering::Relaxed) > 0);
+    let hits = covered.load(Ordering::Relaxed);
+    let total = cases.load(Ordering::Relaxed);
+    eprintln!("fast-path cases={hits}/{total}");
+    assert!(
+        hits * 2 >= total,
+        "fast-path coverage {hits}/{total} below 50%"
+    );
 }
 
 #[test]
 fn fast_path_is_exercised() {
     let Some(cfg) = config() else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        board_diff::require_firmware_or_skip("ARM toolchain unavailable");
         return;
     };
     let r = board_diff::replay(
@@ -186,6 +192,7 @@ fn fast_path_is_exercised() {
 #[test]
 fn every_firmware_starts_from_reset() {
     let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("xiao-rp2040 firmware toolchain unavailable");
         return;
     };
     for start in 0..cfg.firmware.len() {

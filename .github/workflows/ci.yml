@@ -100,15 +100,16 @@ jobs:
   # job runs the fast-path-vs-reference suites in the release profile (thin
   # LTO, codegen-units = 1) with profile counters on, in ONE cargo invocation
   # so feature unification builds every crate once. See DESIGN.md §13.3.
-  # Local reference (16-thread Ryzen, deps already built): build 75-110 s,
-  # tests ~60 s (the RP2350 batch_equivalence binary alone ~27 s)
-  # at PROPTEST_CASES=256.
+  # Local reference (16-thread Ryzen, dependencies already built): build
+  # 75-110 s, tests ~60 s. The first hosted run must confirm wall time.
+  # PROPTEST_CASES=256 affects only the public-API differential tests.
   release-equivalence:
     name: Release fast-path equivalence
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     timeout-minutes: 30
     env:
       PROPTEST_CASES: "256"
+      ESSIUN_REQUIRE_FIRMWARE: "1"
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
@@ -124,8 +125,15 @@ jobs:
           key: release-equivalence
       # Firmware for the differential tests is built at test time; without
       # these toolchains the firmware-backed tests would silently skip.
-      - name: Install ARM toolchain + AVR binutils
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - name: Install ARM toolchain + AVR clang/binutils
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi clang binutils-avr
+      - name: Install uv (for PlatformIO-backed AVR firmware)
+        uses: astral-sh/setup-uv@v8.2.0
+        with:
+          version: "0.12.1"
+          python-version: "3.12"
+      - name: Sync PlatformIO environment
+        run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-
           cargo test --release --locked
@@ -134,7 +142,10 @@ jobs:
           --features essiun-rp2040/profile,essiun-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential
       - name: PIO step vs step_reference unit tests (release)
-        run: cargo test --release --locked -p essiun-rp-common --lib pio
+        # `essiun-core/profile` matches the step above for essiun-core, but a
+        # one-package build still unifies dependency features differently,
+        # so a few deps rebuild (~15 s locally); acceptable for this step.
+        run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
 
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
@@ -150,8 +161,9 @@ jobs:
     # runner CPUs vary (glibc memcpy IFUNC choice can shift Callgrind Ir).
     # That is why `continue-on-error` sits on the `gate` step, not on the job.
     # Path guards (did each workload take its intended fast path?) do not
-    # depend on the host CPU, so the `Path guards` step below makes them
-    # blocking now. Once several runs on different runner CPUs agree, replace
+    # depend on the host CPU, so the `Path guards` step is blocking. The
+    # Valgrind install, build, and build-firmware steps are blocking too.
+    # Once several runs on different runner CPUs agree, replace
     # the baseline with the `icount-report` artifact and drop the step-level
     # `continue-on-error` to make the whole gate blocking.
     steps:
@@ -185,7 +197,7 @@ jobs:
       # checked; that fails too. Exit code 1 without a path-guard line is an
       # Ir / baseline issue and stays non-blocking.
       - name: Path guards (blocking)
-        if: always()
+        if: ${{ !cancelled() && steps.gate.outcome != 'skipped' }}
         run: |
           log="$RUNNER_TEMP/icount-gate.log"
           if [ ! -s "$log" ]; then

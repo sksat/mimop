@@ -38,6 +38,10 @@ for the architecture and lists the remaining work per phase in §14.
 
 CI runs the following; please run them locally before opening a pull request:
 
+The `icount-gate` job keeps only the Callgrind Ir comparison non-blocking.
+Its Valgrind installation, build, `build-firmware`, and fast-path guards
+are blocking; `continue-on-error` applies only to the gate step.
+
 ```sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
@@ -115,8 +119,10 @@ It compares against `perf/icount-baseline.toml` with a 0.5% default tolerance
 (`meta.tolerance_pct`). Dense AVR timer IRQ workloads override this to 2%:
 roughly 1.65% of their Ir is in glibc `memcpy`, whose IFUNC selection depends
 on the host CPU. Repeated runs on one host give byte-identical counts.
-Regressions fail; improvements are reported so the lower baseline can be
-locked in. The previous `perf_event` counts in DESIGN.md are a different metric.
+Ir regressions currently warn while the hosted baseline is calibrated;
+improvements are reported so the lower baseline can be locked in. The
+Valgrind installation, crate build, firmware build, and path guards remain
+blocking. The previous `perf_event` counts in DESIGN.md are a different metric.
 
 Path guards also require the expected emulator fast path: single-core RP
 `run_until` workloads use fused quiet ticks, RP2040 and RP2350 `pio_uart_tx` and
