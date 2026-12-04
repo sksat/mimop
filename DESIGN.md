@@ -916,6 +916,8 @@ M33 (`mainline`) は移していない。移動の準備として、M33 の core
 
 **採否の判断 (2026-12-04)**: profile の generic 化に加え、`Apsr` / `Registers` / `CpuState` の `Clone` / `PartialEq` を元の concrete 型と同じフィールド単位の実装にした (generic 化で derive の形が変わり、timer の早送りが周回ごとに行う `CpuState` の複製と比較が重くなっていた)。この状態で、Callgrind の Ir/tick は移動前 (7d847a1) に対し最大 +1.55% (timer_busy_wait)、ほかは ±1.1% 以内で、基準値を更新した。Ir は crate の境界をまたぐ移動で LLVM のインライン展開の判断が変わるため、差を 0 にすることは目標にしなかった。代わりに実時間で判断した。ネイティブの CLI (ユーザー CPU 時間、変更前と後を交互に 9 回の中央値) は、Zen 2 (Ryzen 7 3700X) で dualcore_idle −13.7%、dualcore_compute −4.4% など同等か速い workload が多く、dma_memcpy_loop だけが +9〜13% (命令数は同じで、分岐予測ミスが +34%) だった。同じ binary を Zen 4 (Ryzen 7 7840U) で測ると dma_memcpy_loop は +2.5%、timer_busy_wait は +5.6%、arith_loop は +2.4% と、悪化する workload が CPU で入れ替わる。WASM (Node) は load の高いホストで ±10% 程度振れ、一貫した悪化は見えなかった。一貫した悪化がないので受け入れ、dma_memcpy_loop の分岐予測がコード配置に敏感であることをここに記録する。
 
+**M33 (mainline) の移動は見送った (2026-12-05)**: RP2350 の M33 を `essiun_cortex_m::mainline` に移す試み (worktree での実装、DCP / RCP / GPIOC は SoC 側の generic な hook) では、SoC 内で `MainlineProfile` について generic にする段階 (Callgrind Ir は全 workload で main と同一) までは悪化がなく、これだけを取り込んだ。crate を分ける段階では、RP2350 の `run_until` が Ir で +2.3〜7.8%、mold の `--shuffle-sections` で関数配置を 5 通りに変えた実時間 (Zen 2) で DMA / PIO / dual core の workload が +5〜23% 遅くなった。両方を `-Zinline-mir=no` でビルドすると Ir が一致するので、原因は rustc の MIR inliner が他 crate の関数を別に扱うことである (fused loop の入口を `pub` にすると `#[inline(never)]` の slow path が external linkage になる、という別の要因は fused driver を SoC 側に残して解消済み)。perf では dma_uart_tx_loop の hot loop が Zen 2 の micro-op cache から外れていた。inline のヒントで合わせ込むことはせず、次に進めるなら 1 tick ごとに実行するコードを小さくする (稀な処理を out of line にする) か、STM32 で 2 つ目の利用者ができた時点で改めて構造を決める。
+
 ## 11. CLI ツール
 
 ### 11.1 目的
