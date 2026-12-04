@@ -178,7 +178,7 @@ class PackageContentsTest(unittest.TestCase):
     def test_allowed_files(self):
         files = [
             "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json",
-            "README.md", "LICENSE", "src/lib.rs", "src/cpu/mod.rs",
+            "README.md", "LICENSE", "src/lib.rs", "src/cpu/mod.rs", "src/ts/prelude.js",
         ]
         self.assertEqual(release.check_package_files("essiun-x", files), [])
 
@@ -189,6 +189,7 @@ class PackageContentsTest(unittest.TestCase):
             "benches/step.rs",
             "THUMB32_COVERAGE.md",
             "proptest-regressions/cpu.txt",
+            "tests/fixtures/scenario.js",
         ]:
             with self.subTest(file=bad):
                 problems = release.check_package_files(

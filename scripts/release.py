@@ -57,7 +57,9 @@ KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,19}$")
 # a crates.io package.
 ALLOWED_PACKAGE_FILE = re.compile(
     r"^(Cargo\.toml|Cargo\.toml\.orig|Cargo\.lock|\.cargo_vcs_info\.json"
-    r"|README\.md|LICENSE|src/.+\.rs)$"
+    # src/**/*.js: JavaScript the embedded scenario engine loads with
+    # include_str! (essiun-scenario), so it is source, not a fixture.
+    r"|README\.md|LICENSE|src/.+\.(?:rs|js))$"
 )
 REQUIRED_PACKAGE_FILES = ("LICENSE", "README.md")
 

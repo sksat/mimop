@@ -7,9 +7,14 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-readme.workspace = true
+readme = "README.md"
 description = "Deterministic scenario executor (waits, inputs, monitors) for essiun boards, with an optional TypeScript front end"
-publish = false
+documentation = "https://docs.rs/essiun-scenario"
+keywords = ["emulator", "testing", "scenario", "microcontroller", "simulation"]
+categories = ["emulators", "simulation", "development-tools::testing"]
+# Ship the library sources only; tests and fixtures stay in the repository.
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/src/**/*.js", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [features]
 default = []
@@ -17,8 +22,8 @@ default = []
 ts = ["dep:oxc", "dep:rquickjs", "dep:oxc_sourcemap"]
 
 [dependencies]
-essiun-core = { path = "../core" }
-essiun-wave = { path = "../wave" }
+essiun-core = { path = "../core", version = "0.1.0" }
+essiun-wave = { path = "../wave", version = "0.1.0" }
 regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -29,6 +34,6 @@ oxc_sourcemap = { version = "=6.1.1", optional = true }
 rquickjs = { version = "=0.15.0", optional = true, features = ["loader"] }
 
 [dev-dependencies]
-essiun-rp-pico = { path = "../board/rp-pico" }
-essiun-arduino-uno = { path = "../board/arduino-uno" }
-essiun-rp-pico2 = { path = "../board/rp-pico2" }
+essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
+essiun-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
+essiun-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
