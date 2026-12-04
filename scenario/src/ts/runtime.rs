@@ -16,6 +16,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+#[path = "math.rs"]
+mod math;
+
 struct RejectModules;
 impl Resolver for RejectModules {
     fn resolve<'js>(
@@ -429,6 +432,13 @@ impl JsDriver {
     fn init(&mut self) -> Result<(), String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
         runtime.set_memory_limit(256 * 1024 * 1024);
+        // QuickJS disables its limit if it exceeds the wasm shadow-stack top.
+        // In Node, 64 KiB stops recursive JS at 236 calls; the old 1 MiB
+        // setting hit the host stack instead. This leaves a wide margin for
+        // the roughly 1 MiB native stack shared with wasm call frames.
+        #[cfg(target_arch = "wasm32")]
+        runtime.set_max_stack_size(64 * 1024);
+        #[cfg(not(target_arch = "wasm32"))]
         runtime.set_max_stack_size(1024 * 1024);
         runtime.set_loader(RejectModules, RejectModules);
         let rejections = self.rejections.clone();
@@ -514,6 +524,7 @@ impl JsDriver {
             ),
         )?;
         globals.set("__host", object)?;
+        math::install(&ctx)?;
         ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval; delete globalThis.performance; delete globalThis.WeakRef; delete globalThis.FinalizationRegistry;")?;
         ctx.eval::<(), _>(include_str!("prelude.js"))?;
         let mut options = rquickjs::context::EvalOptions::default();

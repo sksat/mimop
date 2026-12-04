@@ -1101,6 +1101,7 @@ dependencies = [
  "essiun-rp-pico",
  "essiun-rp-pico2",
  "essiun-wave",
+ "libm",
  "oxc",
  "oxc_sourcemap",
  "proptest",

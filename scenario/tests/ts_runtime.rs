@@ -19,6 +19,68 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
     .unwrap()
 }
 #[test]
+fn deep_recursion_is_a_script_error_with_source_site() {
+    let source = "export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }";
+    let outcome = run(source);
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::ScriptError);
+    assert_eq!(failure.message, "Maximum call stack size exceeded");
+    assert_eq!(failure.site.unwrap().line, 1);
+}
+
+#[test]
+fn math_intrinsics_use_software_bits_and_js_conversion_rules() {
+    let source = r#"export default async function(s) {
+      const bits = x => { const b = new ArrayBuffer(8); const d = new DataView(b); d.setFloat64(0,x); return d.getBigUint64(0).toString(16); };
+      const unary = ['sin','cos','tan','asin','acos','atan','sinh','cosh','tanh','asinh','acosh','atanh','exp','expm1','log','log1p','log10','log2','cbrt'];
+      s.log(...unary.map(name => bits(Math[name](name === 'acosh' ? 1.7 : 0.7))), bits(Math.atan2(0.7, 0.3)), bits(Math.pow(0.7, 1.5)), bits(Math.hypot(0.7, 0.3, 0.2)));
+      if (!Number.isNaN(Math.pow(1, NaN)) || !Number.isNaN(Math.pow(-1, Infinity)) || Math.pow(NaN, 0) !== 1) throw Error('pow edge case');
+      if (!Number.isNaN(Math.pow(-1, -Infinity)) || !Object.is(Math.pow(-0, 3), -0) || Math.pow(-0, -3) !== -Infinity || Math.pow(-Infinity, 3) !== -Infinity || Math.pow(-Infinity, 2) !== Infinity || Math.pow(2, Infinity) !== Infinity || Math.pow(0.5, -Infinity) !== Infinity) throw Error('pow signed edge');
+      if (Math.hypot() !== 0 || Math.hypot(3) !== 3 || Math.hypot(NaN, Infinity) !== Infinity) throw Error('hypot edge case');
+      if (!Object.is(Math.hypot(-0), 0)) throw Error('hypot negative zero');
+      if (!Object.is(Math.sin(-0), -0) || !Object.is(Math.atan2(-0, 1), -0)) throw Error('negative zero');
+      let order = ''; const a = { valueOf() { order += 'a'; return 3; } }, b = { valueOf() { order += 'b'; return 4; } };
+      if (Math.hypot(a, b) !== 5 || order !== 'ab') throw Error('coercion order');
+      Math.sin(0, b); Math.pow(2, 3, b);
+      if (order !== 'ab') throw Error('unused argument coerced');
+      try { Math.sin(1n); throw Error('accepted bigint'); } catch (e) { if (!(e instanceof TypeError)) throw e; }
+      for (const name of ['sin', 'atan2', 'hypot', 'pow']) {
+        const f = Math[name], d = Object.getOwnPropertyDescriptor(Math, name);
+        if (f.name !== name || f.length !== (name === 'sin' ? 1 : 2) || !d.writable || d.enumerable || !d.configurable || 'prototype' in f) throw Error('metadata ' + name);
+        let constructed = false; try { new f(1, 2); constructed = true; } catch (e) { if (!(e instanceof TypeError)) throw e; }
+        if (constructed) throw Error('constructible ' + name);
+      }
+    }"#;
+    let outcome = run(source);
+    assert!(outcome.passed, "{outcome}");
+    let bits = outcome.log[0].1.split_whitespace().collect::<Vec<_>>();
+    let expected = [
+        libm::sin(0.7),
+        libm::cos(0.7),
+        libm::tan(0.7),
+        libm::asin(0.7),
+        libm::acos(0.7),
+        libm::atan(0.7),
+        libm::sinh(0.7),
+        libm::cosh(0.7),
+        libm::tanh(0.7),
+        libm::asinh(0.7),
+        libm::acosh(1.7),
+        libm::atanh(0.7),
+        libm::exp(0.7),
+        libm::expm1(0.7),
+        libm::log(0.7),
+        libm::log1p(0.7),
+        libm::log10(0.7),
+        libm::log2(0.7),
+        libm::cbrt(0.7),
+        libm::atan2(0.7, 0.3),
+        libm::pow(0.7, 1.5),
+        libm::hypot(libm::hypot(libm::hypot(0.0, 0.7), 0.3), 0.2),
+    ];
+    assert_eq!(bits, expected.map(|x| format!("{:x}", x.to_bits())));
+}
+#[test]
 fn duration_helpers_format_and_reject_invalid_numbers() {
     let outcome = run(r#"export default async function(s) {
       s.log(s.ms(2), s.us(0.5), s.ns(3), s.sec(1.25));
