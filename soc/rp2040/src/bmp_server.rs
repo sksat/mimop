@@ -501,7 +501,12 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     fn read_debug_reg(&mut self, addr: u32) -> u32 {
         match addr {
             // VTOR (Vector Table Offset Register): 0xE000_ED08
-            0xE000_ED08 => self.sys.core0.nvic.read_reg(0xE000_ED08).unwrap_or(0),
+            0xE000_ED08 => self
+                .sys
+                .core0
+                .scs
+                .peek(0xE000_ED08, self.sys.current_tick().0)
+                .unwrap_or(0),
             // AIRCR (Application Interrupt and Reset Control): 0xE000_ED0C
             // Return ENDIANNESS=0 (little-endian), VECTKEY placeholder
             0xE000_ED0C => 0xFA05_0000,
@@ -544,7 +549,10 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         match addr {
             // VTOR: store via NVIC (which manages the vector table offset)
             0xE000_ED08 => {
-                self.sys.core0.nvic.write_reg(0xE000_ED08, value);
+                self.sys
+                    .core0
+                    .scs
+                    .write(0xE000_ED08, value, self.sys.current_tick().0);
             }
             // AIRCR: handle system reset request
             0xE000_ED0C => {

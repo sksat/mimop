@@ -14,11 +14,28 @@ pub enum CpuError {
     UndefinedInstruction {
         halfword: u16,
     },
+    InvalidState,
 }
 
 impl From<essiun_core::bus::BusError> for CpuError {
     fn from(e: essiun_core::bus::BusError) -> Self {
         CpuError::BusError(e)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultClass {
+    HardFault,
+    EmulatorStop,
+}
+
+pub fn classify(error: &CpuError) -> FaultClass {
+    use essiun_core::bus::BusError;
+    match error {
+        CpuError::UndefinedInstruction { .. }
+        | CpuError::InvalidState
+        | CpuError::BusError(BusError::Alignment { .. }) => FaultClass::HardFault,
+        _ => FaultClass::EmulatorStop,
     }
 }
 
@@ -57,13 +74,13 @@ fn eval_condition<P: V6mProfile>(cond: u8, apsr: &super::Apsr<P>) -> bool {
 /// Read special register by SYSm encoding (for MRS).
 fn read_special_reg<P: V6mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     match sysm {
-        0 => state.xpsr(),     // APSR
-        1 => state.xpsr(),     // IAPSR
-        2 => state.xpsr(),     // EAPSR
-        3 => state.xpsr(),     // xPSR
-        5 => state.xpsr(),     // IPSR (exception number not tracked yet)
-        6 => state.xpsr(),     // EPSR
-        7 => state.xpsr(),     // IEPSR
+        0 => state.xpsr() & 0xF000_0000,
+        1 => state.xpsr() & 0xF000_003F,
+        2 => state.xpsr() & 0xF100_0000,
+        3 => state.xpsr(),
+        5 => state.xpsr() & 0x3F,
+        6 => state.xpsr() & 0x0100_0000,
+        7 => state.xpsr() & 0x0100_003F,
         8 => state.sp_main,    // MSP
         9 => state.sp_process, // PSP
         16 => {
@@ -119,6 +136,9 @@ pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(DecodedInsn, u32), CpuError> {
+    if !state.epsr_t {
+        return Err(CpuError::InvalidState);
+    }
     let hw1 = bus.read16(ctx, state.pc)?;
     let hw2 = if decode::is_32bit_prefix(hw1) {
         Some(bus.read16(ctx, state.pc + 2)?)
@@ -139,6 +159,9 @@ pub fn execute_decoded<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
     width: u32,
 ) -> Result<(), CpuError> {
+    if !state.epsr_t {
+        return Err(CpuError::InvalidState);
+    }
     if execute_insn(state, bus, ctx, insn)? {
         state.pc = state.pc.wrapping_add(width);
     }
@@ -668,8 +691,13 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             }
             if pc {
                 let value = bus.read32(ctx, addr)?;
-                // Clear Thumb bit for PC
-                state.pc = value & !1;
+                if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(value) {
+                    state.exc_return_pc = state.pc;
+                    state.pc = value;
+                } else {
+                    state.pc = value & !1;
+                    state.epsr_t = value & 1 != 0;
+                }
                 addr = addr.wrapping_add(4);
             }
             state.set_sp(addr);
@@ -702,14 +730,16 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         }
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
-            if exc_return::is_exc_return(addr) {
+            if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(addr) {
                 // EXC_RETURN: mark for exception return processing by caller.
                 // Store the EXC_RETURN value in PC as a sentinel; the embedding
                 // SoC's step loop detects it and performs the unstacking.
+                state.exc_return_pc = state.pc;
                 state.pc = addr;
             } else {
                 // Clear Thumb bit for PC
                 state.pc = addr & !1;
+                state.epsr_t = addr & 1 != 0;
             }
             return Ok(false);
         }
@@ -717,15 +747,19 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             let next = state.pc.wrapping_add(2) | 1;
             let addr = state.read_reg(rm);
             state.lr = next;
-            state.pc = addr & !1;
+            if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(addr) {
+                state.exc_return_pc = state.pc;
+                state.pc = addr;
+            } else {
+                state.pc = addr & !1;
+                state.epsr_t = addr & 1 != 0;
+            }
             return Ok(false);
         }
 
         // === Misc ===
         DecodedInsn::Svc { .. } => {
-            // SVC: will be handled by exception logic in B8
-            // For now, just advance PC
-            return Err(CpuError::Unimplemented(insn.clone()));
+            state.svc_requested = true;
         }
         DecodedInsn::Cpsie => {
             state.primask = false;
@@ -746,9 +780,8 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         }
 
         // === Hints (NOP-like) ===
-        DecodedInsn::Nop | DecodedInsn::Yield | DecodedInsn::Wfi => {
-            // No operation (WFI wake-on-interrupt handled at system level)
-        }
+        DecodedInsn::Nop | DecodedInsn::Yield => {}
+        DecodedInsn::Wfi => state.wfi_requested = true,
         DecodedInsn::Wfe => {
             state.wfe_requested = true;
         }
@@ -776,6 +809,65 @@ mod tests {
     type CpuState = super::CpuState<CortexM0Plus>;
     type Registers = crate::v6m::state::Registers<CortexM0Plus>;
     use essiun_core::bus::MockBus;
+
+    #[test]
+    fn svc_and_wfi_are_retired_requests() {
+        let (mut state, mut bus) = setup(0x2000_0000, &[0xDF64, 0xBF30]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.svc_requested);
+        assert_eq!(state.pc, 0x2000_0002);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.wfi_requested);
+    }
+
+    #[test]
+    fn bx_even_faults_on_next_instruction() {
+        let (mut state, mut bus) = setup(0x2000_0000, &[0x4700]);
+        state.r[0] = 0x2000_0010;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.pc, 0x2000_0010);
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()),
+            Err(CpuError::InvalidState)
+        );
+    }
+
+    #[test]
+    fn fault_classification_keeps_emulator_stops_distinct() {
+        use essiun_core::bus::{AccessWidth, BusError};
+        assert_eq!(classify(&CpuError::InvalidState), FaultClass::HardFault);
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::Alignment {
+                address: 1,
+                width: AccessWidth::Word
+            })),
+            FaultClass::HardFault
+        );
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::Unmapped { address: 0 })),
+            FaultClass::EmulatorStop
+        );
+    }
+
+    #[test]
+    fn mrs_xpsr_views_mask_only_requested_fields() {
+        let state = CpuState {
+            reg: Registers {
+                apsr: super::super::Apsr {
+                    n: true,
+                    ..Default::default()
+                },
+                ipsr: 14,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(read_special_reg(&state, 0), 1 << 31);
+        assert_eq!(read_special_reg(&state, 5), 14);
+        assert_eq!(read_special_reg(&state, 6), 1 << 24);
+        assert_eq!(read_special_reg(&state, 1), (1 << 31) | 14);
+        assert_eq!(read_special_reg(&state, 7), (1 << 24) | 14);
+    }
 
     fn setup(pc: u32, instructions: &[u16]) -> (CpuState, MockBus) {
         let mut bus = MockBus::new(0x20000000, 0x10000);

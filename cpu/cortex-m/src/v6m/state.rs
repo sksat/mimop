@@ -95,6 +95,8 @@ pub struct Registers<P: V6mProfile> {
     pub primask: bool,
     pub control: u8, // bit 0: nPRIV, bit 1: SPSEL
     pub mode: ExecMode,
+    pub ipsr: u8,
+    pub epsr_t: bool,
 }
 
 impl<P: V6mProfile> Clone for Registers<P> {
@@ -109,6 +111,8 @@ impl<P: V6mProfile> Clone for Registers<P> {
             primask: self.primask,
             control: self.control,
             mode: self.mode,
+            ipsr: self.ipsr,
+            epsr_t: self.epsr_t,
         }
     }
 }
@@ -124,6 +128,8 @@ impl<P: V6mProfile> PartialEq for Registers<P> {
             && self.primask == other.primask
             && self.control == other.control
             && self.mode == other.mode
+            && self.ipsr == other.ipsr
+            && self.epsr_t == other.epsr_t
     }
 }
 
@@ -139,6 +145,8 @@ impl<P: V6mProfile> Default for Registers<P> {
             primask: false,
             control: 0,
             mode: ExecMode::Thread,
+            ipsr: 0,
+            epsr_t: true,
         }
     }
 }
@@ -197,12 +205,19 @@ impl<P: V6mProfile> Registers<P> {
 
     /// Pack xPSR for exception stacking.
     pub fn xpsr(&self) -> u32 {
-        self.apsr.to_xpsr_bits() | (1 << 24) // T bit always set
+        self.apsr.to_xpsr_bits() | ((self.epsr_t as u32) << 24) | self.ipsr as u32
     }
 
     /// Restore APSR from xPSR value (exception unstacking).
     pub fn restore_xpsr(&mut self, xpsr: u32) {
         self.apsr = Apsr::from_xpsr_bits(xpsr);
+        self.ipsr = (xpsr & 0x3f) as u8;
+        self.epsr_t = xpsr & (1 << 24) != 0;
+        self.mode = if self.ipsr == 0 {
+            ExecMode::Thread
+        } else {
+            ExecMode::Handler
+        };
     }
 }
 
@@ -278,6 +293,9 @@ pub struct CpuState<P: V6mProfile> {
     pub reg: Registers<P>,
     /// Set by WFE instruction, consumed by system-level handler.
     pub wfe_requested: bool,
+    pub wfi_requested: bool,
+    pub svc_requested: bool,
+    pub exc_return_pc: u32,
     /// Set by SEV instruction, consumed by system-level handler.
     pub sev_requested: bool,
 }
@@ -287,6 +305,9 @@ impl<P: V6mProfile> Clone for CpuState<P> {
         Self {
             reg: self.reg.clone(),
             wfe_requested: self.wfe_requested,
+            wfi_requested: self.wfi_requested,
+            svc_requested: self.svc_requested,
+            exc_return_pc: self.exc_return_pc,
             sev_requested: self.sev_requested,
         }
     }
@@ -296,6 +317,9 @@ impl<P: V6mProfile> PartialEq for CpuState<P> {
     fn eq(&self, other: &Self) -> bool {
         self.reg == other.reg
             && self.wfe_requested == other.wfe_requested
+            && self.wfi_requested == other.wfi_requested
+            && self.svc_requested == other.svc_requested
+            && self.exc_return_pc == other.exc_return_pc
             && self.sev_requested == other.sev_requested
     }
 }

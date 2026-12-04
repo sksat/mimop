@@ -14,6 +14,7 @@ use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
 use crate::clocks::Clocks;
 use crate::core::Core;
+use crate::core::RpScs;
 use crate::cpu::decode::DecodedInsn;
 use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute;
@@ -23,7 +24,6 @@ use crate::errata::{ErrataSet, Erratum, RP2040_E1};
 use crate::i2c::{I2C_SIZE, I2C0_BASE, I2C1_BASE, I2c, IC_DATA_CMD};
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::multicore::{BootAction, Core1BootProtocol};
-use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
 use crate::pll::Pll;
 use crate::pwm::Pwm;
@@ -2111,6 +2111,16 @@ impl Rp2040System {
         self.periph
             .watchdog
             .set_debug_halted(self.debug_halted, self.current_tick.0);
+        for (core, halted) in [
+            (&mut self.core0, self.debug_halted[0]),
+            (&mut self.core1, self.debug_halted[1]),
+        ] {
+            if halted {
+                core.scs.systick.pause(self.current_tick.0);
+            } else {
+                core.scs.systick.resume(self.current_tick.0);
+            }
+        }
     }
 
     pub fn errata(&self) -> &ErrataSet {
@@ -2162,7 +2172,9 @@ impl Rp2040System {
         let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
         self.core0.cpu.pc = result.entry_point;
         self.core0.cpu.sp_main = result.initial_sp;
-        self.core0.nvic.write_reg(0xE000ED08, result.vtor); // Set VTOR
+        self.core0
+            .scs
+            .write(0xE000ED08, result.vtor, self.current_tick.0);
         self.boot_params = Some(BootParams {
             entry_point: result.entry_point,
             initial_sp: result.initial_sp,
@@ -2192,8 +2204,8 @@ impl Rp2040System {
         self.core1.cpu = crate::cpu::state::CpuState::default();
         self.core1.cpu.pc = entry & !1; // Clear Thumb bit (PC stores instruction address)
         self.core1.cpu.sp_main = sp;
-        self.core1.nvic = crate::nvic::Nvic::new();
-        self.core1.nvic.write_reg(0xE000ED08, vtor);
+        self.core1.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+        self.core1.scs.write(0xE000ED08, vtor, self.current_tick.0);
         // Reset WFE/event state and active exception stack for clean startup
         self.core1.clear_event();
         self.core1.wake();
@@ -3213,7 +3225,7 @@ impl Rp2040System {
     ///   with an enabled pending IRQ). A pending-but-disabled bit is inert,
     ///   which matters for dual core: a shared line pends on both NVICs
     ///   and stays latched on a core that never enables it (this relies on
-    ///   SCR.SEVONPEND being unmodelled: SCR is a RAZ/WI stub, so a
+    ///   SCR.SEVONPEND having no behavior in this milestone, so a
     ///   disabled pending IRQ never becomes a WFE wake event. Modelling
     ///   SEVONPEND requires refusing the window on any new pending bit);
     /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
@@ -3237,11 +3249,15 @@ impl Rp2040System {
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
-            || nvic_busy(&self.core0.nvic)
+            || nvic_busy(&self.core0.scs.nvic)
+            || self.core0.scs.scb.pending() != 0
+            || self.core0.scs.systick.next_fire() != u64::MAX
             || (self.core1.is_running()
                 && (self.debug_halted[1]
                     || self.pending_exception_entry[1]
-                    || nvic_busy(&self.core1.nvic)))
+                    || nvic_busy(&self.core1.scs.nvic)
+                    || self.core1.scs.scb.pending() != 0
+                    || self.core1.scs.systick.next_fire() != u64::MAX))
             || self.effects.gpio_dirty
             || self.periph.pwm.has_any_enabled()
         {
@@ -3423,47 +3439,83 @@ impl Rp2040System {
             MasterId::Cpu1
         };
         // Re-borrow the correct per-core state
-        let (cpu, nvic) = if core_id == 0 {
-            (&mut self.core0.cpu, &mut self.core0.nvic)
+        let (cpu, scs) = if core_id == 0 {
+            (&mut self.core0.cpu, &mut self.core0.scs)
         } else {
-            (&mut self.core1.cpu, &mut self.core1.nvic)
+            (&mut self.core1.cpu, &mut self.core1.scs)
         };
 
         match result {
             Ok(()) => {}
             Err(e) => {
-                self.halt_reason = Some(format!(
-                    "{:?} at core {} PC={:#010x}, tick={}",
-                    e, core_id, cpu.pc, self.current_tick.0
-                ));
-                self.halted = true;
+                if execute::classify(&e) == execute::FaultClass::HardFault
+                    && scs.execution_priority(false) <= -1
+                {
+                    self.halt_reason = Some(
+                        crate::cpu::exception::Lockup::new(core_id, cpu.pc, format!("{e:?}"))
+                            .to_string(),
+                    );
+                    self.halted = true;
+                } else if execute::classify(&e) == execute::FaultClass::HardFault
+                    && !matches!(e, execute::CpuError::UndefinedInstruction { .. })
+                {
+                    scs.scb
+                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                } else {
+                    self.halt_reason = Some(format!(
+                        "{:?} at core {} PC={:#010x}, tick={}",
+                        e, core_id, cpu.pc, self.current_tick.0
+                    ));
+                    self.halted = true;
+                }
                 self.effects.batch_break = true;
             }
         }
 
         // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
-        let did_exception_return = if crate::cpu::exception::is_exc_return(cpu.pc) {
+        let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
+            && crate::cpu::exception::is_exc_return(cpu.pc)
+        {
             // Exception return changes the execution priority (and may
             // fault): settle this tick through the full step_one tail.
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
-            match crate::cpu::exception::exception_return(
+            match crate::cpu::exception::return_exception(
                 cpu,
                 &mut self.bus,
                 &master_id,
-                nvic,
+                scs,
                 exc_return,
             ) {
                 Ok(returned) => returned,
                 Err(e) => {
-                    // Bus error during exception return unstacking.
-                    // On real Cortex-M0+, this escalates to HardFault (ARMv6-M B1.5.14).
-                    // Registers may be partially restored — halt to avoid silent corruption.
-                    self.halt_reason = Some(format!(
-                        "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
-                        e, core_id, cpu.pc, self.current_tick.0
-                    ));
-                    self.halted = true;
+                    if matches!(
+                        e,
+                        crate::cpu::exception::ExceptionError::InvalidReturn
+                            | crate::cpu::exception::ExceptionError::InvalidState
+                    ) {
+                        cpu.pc = cpu.exc_return_pc;
+                        if scs.execution_priority(false) <= -1 {
+                            self.halt_reason = Some(
+                                crate::cpu::exception::Lockup::new(
+                                    core_id,
+                                    cpu.pc,
+                                    format!("{e:?}"),
+                                )
+                                .to_string(),
+                            );
+                            self.halted = true;
+                        } else {
+                            scs.scb
+                                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                        }
+                    } else {
+                        self.halt_reason = Some(format!(
+                            "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
+                            e, core_id, cpu.pc, self.current_tick.0
+                        ));
+                        self.halted = true;
+                    }
                     false
                 }
             }
@@ -3479,12 +3531,7 @@ impl Rp2040System {
                 &mut self.core1
             };
             // Pop the returning exception and clear its active bit
-            if let Some(exception_number) = core.pop_active_exception()
-                && exception_number >= 16
-            {
-                let irq = exception_number - 16;
-                core.nvic.clear_active(irq);
-            }
+            core.pop_active_exception();
             core.signal_event();
         }
 
@@ -3497,8 +3544,31 @@ impl Rp2040System {
         };
         let sev_requested = core.cpu.sev_requested;
         let wfe_requested = core.cpu.wfe_requested;
+        let svc_requested = core.cpu.svc_requested;
         core.cpu.sev_requested = false;
         core.cpu.wfe_requested = false;
+        core.cpu.svc_requested = false;
+        if svc_requested {
+            let svc = essiun_cortex_m::v6m::scs::Exception::SvCall;
+            if core.scs.execution_priority(false) <= -1 {
+                self.halt_reason = Some(
+                    crate::cpu::exception::Lockup::new(
+                        core_id,
+                        core.cpu.pc,
+                        "SVC in NMI or HardFault",
+                    )
+                    .to_string(),
+                );
+                self.halted = true;
+            } else if core.scs.priority(svc) >= core.scs.execution_priority(core.cpu.primask) {
+                core.scs
+                    .scb
+                    .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+            } else {
+                core.scs.scb.set_pending(svc);
+            }
+            self.effects.batch_break = true;
+        }
 
         if sev_requested {
             // A sleeping core 1 woken here must still execute on this tick.
@@ -3661,12 +3731,13 @@ impl Rp2040System {
     }
 
     fn check_pending_irqs_for_core(&mut self, core_id: usize) {
-        let nvic = if core_id == 0 {
-            &self.core0.nvic
+        let scs = if core_id == 0 {
+            &mut self.core0.scs
         } else {
-            &self.core1.nvic
+            &mut self.core1.scs
         };
-        if nvic.pending() == 0 {
+        scs.advance(self.current_tick.0);
+        if scs.nvic.pending() | scs.scb.pending() == 0 {
             return;
         }
         // Pending IRQs exist — delegate to cold path for exception entry.
@@ -3687,16 +3758,15 @@ impl Rp2040System {
             self.core1.is_wfe_sleeping()
         };
 
-        let (cpu, nvic) = if core_id == 0 {
-            (&mut self.core0.cpu, &mut self.core0.nvic)
+        let (cpu, scs) = if core_id == 0 {
+            (&mut self.core0.cpu, &mut self.core0.scs)
         } else {
-            (&mut self.core1.cpu, &mut self.core1.nvic)
+            (&mut self.core1.cpu, &mut self.core1.scs)
         };
-        let current_priority = nvic.execution_priority();
         let primask = cpu.primask;
 
         // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
-        let should_wake_wfe = was_wfe_sleeping && nvic.has_actionable_irq(current_priority);
+        let should_wake_wfe = was_wfe_sleeping && scs.highest_pending_for_wake(primask).is_some();
 
         // ARMv6-M B1-226 ReturnAddress(): for IRQ, the stacked PC must be
         // "Address of Next Instruction to be executed after an interrupt".
@@ -3712,7 +3782,7 @@ impl Rp2040System {
         } else {
             MasterId::Cpu1
         };
-        let pending_irq = nvic.highest_pending_irq(primask, current_priority);
+        let pending_irq = scs.highest_pending(primask);
         // Phase F-3: pre-check stack-frame bank availability. If another
         // master (typically the other core that just stacked) already owns
         // any of the 8 banks the exception frame would touch, defer this
@@ -3750,13 +3820,20 @@ impl Rp2040System {
         // halts the core via bus error, `halted` will be set and step_one's
         // top-level guard short-circuits anyway.
         self.pending_exception_entry[core_id] = false;
-        let entered_exception = if let Some((irq, _prio)) = pending_irq {
+        let entered_exception = if let Some(exception) = pending_irq {
             self.profile.inc_irq_entries();
-            match crate::cpu::exception::exception_entry(cpu, &mut self.bus, &master_id, nvic, irq)
-            {
+            let return_address = cpu.pc;
+            match crate::cpu::exception::take_exception(
+                cpu,
+                &mut self.bus,
+                &master_id,
+                scs,
+                exception,
+                return_address,
+            ) {
                 Ok(()) => {
                     // Track the active exception for correct return handling
-                    let exception_number = crate::cpu::exception::irq_to_exception_number(irq);
+                    let exception_number = exception.number();
                     let core = if core_id == 0 {
                         &mut self.core0
                     } else {
@@ -3766,13 +3843,25 @@ impl Rp2040System {
                     true
                 }
                 Err(e) => {
-                    // Bus error during exception entry (stacking or vector fetch).
-                    // On real hardware this would escalate to HardFault → lockup.
-                    // We halt the emulator with a descriptive message.
-                    self.halt_reason = Some(format!(
-                        "exception_entry bus error: {:?} at core {} PC={:#010x}, IRQ={}, tick={}",
-                        e, core_id, cpu.pc, irq, self.current_tick.0
-                    ));
+                    self.halt_reason = Some(
+                        if e == crate::cpu::exception::ExceptionError::Lockup {
+                            crate::cpu::exception::Lockup::new(
+                                core_id,
+                                cpu.pc,
+                                "invalid HardFault vector",
+                            )
+                            .to_string()
+                        } else {
+                            format!(
+                                "exception_entry bus error: {:?} at core {} PC={:#010x}, exception={}, tick={}",
+                                e,
+                                core_id,
+                                cpu.pc,
+                                exception.number(),
+                                self.current_tick.0
+                            )
+                        },
+                    );
                     self.halted = true;
                     false
                 }
@@ -3908,11 +3997,11 @@ impl Rp2040System {
         for i in 0..4u8 {
             if ints & (1 << i) != 0 {
                 // Set pending on both NVICs (shared IRQ line)
-                if !self.core0.nvic.is_active(i) {
-                    self.core0.nvic.set_pending(i);
+                if !self.core0.scs.nvic.is_active(i) {
+                    self.core0.scs.nvic.set_pending(i);
                 }
-                if self.core1.is_running() && !self.core1.nvic.is_active(i) {
-                    self.core1.nvic.set_pending(i);
+                if self.core1.is_running() && !self.core1.scs.nvic.is_active(i) {
+                    self.core1.scs.nvic.set_pending(i);
                 }
             }
         }
@@ -3927,19 +4016,19 @@ impl Rp2040System {
             return;
         }
         if self.dma.ints0() != 0 {
-            if !self.core0.nvic.is_active(11) {
-                self.core0.nvic.set_pending(11);
+            if !self.core0.scs.nvic.is_active(11) {
+                self.core0.scs.nvic.set_pending(11);
             }
-            if self.core1.is_running() && !self.core1.nvic.is_active(11) {
-                self.core1.nvic.set_pending(11);
+            if self.core1.is_running() && !self.core1.scs.nvic.is_active(11) {
+                self.core1.scs.nvic.set_pending(11);
             }
         }
         if self.dma.ints1() != 0 {
-            if !self.core0.nvic.is_active(12) {
-                self.core0.nvic.set_pending(12);
+            if !self.core0.scs.nvic.is_active(12) {
+                self.core0.scs.nvic.set_pending(12);
             }
-            if self.core1.is_running() && !self.core1.nvic.is_active(12) {
-                self.core1.nvic.set_pending(12);
+            if self.core1.is_running() && !self.core1.scs.nvic.is_active(12) {
+                self.core1.scs.nvic.set_pending(12);
             }
         }
     }
@@ -4058,11 +4147,11 @@ impl Rp2040System {
 
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
-        if !self.core0.nvic.is_active(irq) {
-            self.core0.nvic.set_pending(irq);
+        if !self.core0.scs.nvic.is_active(irq) {
+            self.core0.scs.nvic.set_pending(irq);
         }
-        if self.core1.is_running() && !self.core1.nvic.is_active(irq) {
-            self.core1.nvic.set_pending(irq);
+        if self.core1.is_running() && !self.core1.scs.nvic.is_active(irq) {
+            self.core1.scs.nvic.set_pending(irq);
         }
     }
 
@@ -4276,7 +4365,7 @@ impl Rp2040System {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
-            MmioRegion::Ppb => self.core0.nvic.read_reg(address),
+            MmioRegion::Ppb => self.core0.scs.peek(address, self.current_tick.0),
             // debug_read_reg peeks the RX FIFO instead of popping it.
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
@@ -4459,7 +4548,9 @@ impl DebugTarget for Rp2040System {
         if let Some(params) = &boot_params {
             self.core0.cpu.pc = params.entry_point;
             self.core0.cpu.sp_main = params.initial_sp;
-            self.core0.nvic.write_reg(0xE000ED08, params.vtor);
+            self.core0
+                .scs
+                .write(0xE000ED08, params.vtor, self.current_tick.0);
         }
         self.boot_params = boot_params;
 
@@ -4523,6 +4614,13 @@ impl DebugTarget for Rp2040System {
             20 | 21 => {} // BASEPRI/FAULTMASK: ignore writes on M0+
             22 => cpu.control = (value & 0x03) as u8,
             _ => return false,
+        }
+        if reg == 16 {
+            if core == 0 {
+                self.core0.scs.ipsr = self.core0.cpu.ipsr;
+            } else {
+                self.core1.scs.ipsr = self.core1.cpu.ipsr;
+            }
         }
         true
     }
@@ -5144,7 +5242,7 @@ fn fill_decode_entry(
 /// all memory and peripherals.
 struct SystemBus<'a> {
     bus: &'a mut ArbitratedBus,
-    nvic: &'a mut Nvic,
+    nvic: &'a mut RpScs,
     core_id: u32,
     periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
@@ -5294,7 +5392,7 @@ impl<'a> SystemBus<'a> {
         }
         match region {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
-            MmioRegion::Ppb => self.nvic.read_reg(address),
+            MmioRegion::Ppb => self.nvic.read(address, self.current_tick.0),
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
                     &mut self.periph.pio0
@@ -5392,7 +5490,7 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
-            MmioRegion::Ppb => self.nvic.write_reg(address, value),
+            MmioRegion::Ppb => self.nvic.write(address, value, self.current_tick.0),
             MmioRegion::Pio {
                 index,
                 offset,
@@ -5669,7 +5767,7 @@ enum MmioRegion {
     /// SIO (0xD0000000..0xD0000200): register offset. CPU-only; SIO has
     /// its own SET/CLR/XOR *register offsets*, not address aliases.
     Sio { offset: u32 },
-    /// PPB / NVIC (>= 0xE0000000). `Nvic::read_reg` decodes the full
+    /// PPB / SCS (>= 0xE0000000). The per-core SCS decodes the full
     /// address, so no offset is extracted. CPU-only.
     Ppb,
     /// PIO0/PIO1 (4KB register blocks with their own atomic-alias scheme).
@@ -5870,7 +5968,7 @@ mod tests {
                 if index == 0 { 21 } else { 23 }
             ));
             sys.step_one();
-            assert_ne!(sys.core0.nvic.pending() & (1 << irq), 0);
+            assert_ne!(sys.core0.scs.nvic.pending() & (1 << irq), 0);
             let uart = if index == 0 {
                 &mut sys.periph.uart0
             } else {
@@ -6551,7 +6649,7 @@ mod tests {
         sys.run_until(Tick(400));
 
         assert!(
-            sys.core0.nvic.pending() & (1 << 22) != 0,
+            sys.core0.scs.nvic.pending() & (1 << 22) != 0,
             "ADC_IRQ_FIFO (22) should be pending after FIFO threshold reached"
         );
     }
@@ -6601,7 +6699,7 @@ mod tests {
         );
 
         assert!(
-            sys.core0.nvic.pending() & (1 << 22) != 0,
+            sys.core0.scs.nvic.pending() & (1 << 22) != 0,
             "ADC_IRQ_FIFO (22) should be pending after STR-configured free-run \
              crosses the FIFO threshold"
         );
@@ -6756,7 +6854,7 @@ mod tests {
         sys.periph.pwm.write(0x00, 0x1); // CH0_CSR: EN
         // Enable NVIC IRQ 4 (ISER bit 4) but mask exception entry so the
         // pending bit is observable rather than immediately taken.
-        sys.core0.nvic.write_reg(0xE000E100, 1 << 4);
+        sys.core0.scs.nvic.write_reg(0xE000E100, 1 << 4);
         sys.core0.cpu.primask = true;
 
         // 3 ticks: counter 1,2,3, no wrap yet.
@@ -6765,7 +6863,7 @@ mod tests {
         }
         assert_eq!(sys.periph.pwm.counter(0), 3, "counter at TOP before wrap");
         assert_eq!(
-            sys.core0.nvic.pending() & (1 << 4),
+            sys.core0.scs.nvic.pending() & (1 << 4),
             0,
             "no PWM IRQ before wrap"
         );
@@ -6779,7 +6877,7 @@ mod tests {
             "raw wrap interrupt latched"
         );
         assert_ne!(
-            sys.core0.nvic.pending() & (1 << 4),
+            sys.core0.scs.nvic.pending() & (1 << 4),
             0,
             "PWM_IRQ_WRAP (IRQ 4) pending in NVIC"
         );
@@ -7021,7 +7119,7 @@ mod tests {
         sys.periph.rtc.write(sys.current_tick, 0x20, 1);
         sys.periph.rtc.write(sys.current_tick, 0x24, 1);
         // Enable NVIC IRQ 25 (ISER bit 25).
-        sys.core0.nvic.write_reg(0xE000E100, 1 << 25);
+        sys.core0.scs.nvic.write_reg(0xE000E100, 1 << 25);
 
         // Step enough ticks to reach sec=2; settle should mark IRQ 25 pending.
         for _ in 0..3 {
@@ -7033,7 +7131,7 @@ mod tests {
             "RTC INTS asserted after alarm match"
         );
         assert_ne!(
-            sys.core0.nvic.pending() & (1 << 25),
+            sys.core0.scs.nvic.pending() & (1 << 25),
             0,
             "RTC_IRQ (NVIC IRQ 25) pending"
         );
@@ -7983,12 +8081,12 @@ mod tests {
         assert!(!sys.periph.i2c1.is_enabled());
         sys.settle_i2c_irqs();
         assert_eq!(
-            sys.core0.nvic.pending() & (1 << 23),
+            sys.core0.scs.nvic.pending() & (1 << 23),
             0,
             "disabled I2C0 must not pend NVIC IRQ 23"
         );
         assert_eq!(
-            sys.core0.nvic.pending() & (1 << 24),
+            sys.core0.scs.nvic.pending() & (1 << 24),
             0,
             "disabled I2C1 must not pend NVIC IRQ 24"
         );
@@ -7999,7 +8097,7 @@ mod tests {
         assert!(sys.periph.i2c0.has_pending_interrupt());
         sys.settle_i2c_irqs();
         assert_ne!(
-            sys.core0.nvic.pending() & (1 << 23),
+            sys.core0.scs.nvic.pending() & (1 << 23),
             0,
             "enabled I2C0 with TX_EMPTY must pend NVIC IRQ 23"
         );

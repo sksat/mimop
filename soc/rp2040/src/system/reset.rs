@@ -166,7 +166,7 @@ impl Rp2040System {
             } else if let Some(params) = &self.boot_params {
                 self.core0.cpu.pc = params.entry_point;
                 self.core0.cpu.sp_main = params.initial_sp;
-                self.core0.nvic.write_reg(0xE000_ED08, params.vtor);
+                self.core0.scs.write(0xE000_ED08, params.vtor, now.0);
             }
         }
         if domains & (1 << 16) != 0 {
@@ -274,19 +274,19 @@ mod tests {
         sys.bus
             .write32(&MasterId::Cpu0, 0x2000_0100, 0x1234_5678)
             .unwrap();
-        sys.core0.nvic.set_pending(0);
+        sys.core0.scs.nvic.set_pending(0);
         sys.pending_exception_entry[0] = true;
         sys.core1.set_running(true);
-        sys.core1.nvic.set_pending(1);
+        sys.core1.scs.nvic.set_pending(1);
         sys.periph.timer.write(sys.current_tick, 0x10, 10);
         sys.current_tick = Tick(375);
         sys.run_pin_reset();
         assert_eq!(sys.current_tick, Tick(375));
         assert_eq!(sys.bus.peek_read32(0x2000_0100), Some(0x1234_5678));
-        assert_eq!(sys.core0.nvic.pending(), 0);
+        assert_eq!(sys.core0.scs.nvic.pending(), 0);
         assert!(!sys.pending_exception_entry[0]);
         assert!(!sys.core1.is_running());
-        assert_eq!(sys.core1.nvic.pending(), 0);
+        assert_eq!(sys.core1.scs.nvic.pending(), 0);
         assert!(!sys.periph.timer.has_armed_alarms());
         assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x28), 0);
         assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
@@ -323,11 +323,11 @@ mod tests {
         let mut sys = Rp2040System::new();
         sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
         sys.periph.timer.write(sys.current_tick, 0x38, 1);
-        sys.core0.nvic.set_pending(0);
+        sys.core0.scs.nvic.set_pending(0);
         sys.pending_exception_entry[0] = true;
         sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
         sys.watchdog_reset();
-        assert_eq!(sys.core0.nvic.pending(), 0);
+        assert_eq!(sys.core0.scs.nvic.pending(), 0);
         assert!(!sys.pending_exception_entry[0]);
         assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x38), 1);
     }

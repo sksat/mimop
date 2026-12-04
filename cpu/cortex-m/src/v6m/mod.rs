@@ -1,6 +1,6 @@
 //! ARMv6-M (Cortex-M0 / M0+) core: register state, Thumb decoder, PC-tagged
-//! decode cache, executor, exception entry / return and NVIC. SysTick and the
-//! fused loops belong to the embedding SoC (DESIGN.md §10.13).
+//! decode cache, executor, exception entry / return, and per-core SCS.
+//! Fused loops belong to the embedding SoC (DESIGN.md §10.13).
 
 pub mod decode;
 pub mod decode_cache;
@@ -8,7 +8,9 @@ pub mod exc_return;
 pub mod exception;
 pub mod execute;
 pub mod nvic;
+pub mod scs;
 pub mod state;
+pub mod systick;
 
 /// Static ARMv6-M implementation profile. Cortex-M0 and M0+ differ in
 /// optional features (unprivileged Thread mode, VTOR, MPU); STM32 M0 parts

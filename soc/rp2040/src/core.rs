@@ -2,7 +2,7 @@
 //!
 //! Groups per-core state that belongs together architecturally:
 //! - CPU register file (CpuState)
-//! - NVIC (part of the Cortex-M0+ processor, not an external peripheral)
+//! - SCS, including NVIC, SCB, and SysTick
 //! - Event register (ARM WFE/SEV mechanism)
 //!
 //! Also includes emulator-specific per-core state:
@@ -12,7 +12,9 @@
 
 use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::state::CpuState;
-use crate::nvic::Nvic;
+use essiun_cortex_m::v6m::scs::Scs;
+
+pub type RpScs = Scs<26>;
 
 /// Maximum nesting depth for active exceptions.
 /// Cortex-M0+ has 4 priority levels for external IRQs, plus system exceptions.
@@ -20,7 +22,7 @@ const MAX_EXCEPTION_DEPTH: usize = 8;
 
 pub struct Core {
     pub cpu: CpuState,
-    pub nvic: Nvic,
+    pub scs: RpScs,
     decode_cache: DecodeCache,
     event_register: bool,
     wfe_sleeping: bool,
@@ -31,11 +33,25 @@ pub struct Core {
     active_exception_stack: Vec<u8>,
 }
 
+impl std::ops::Deref for Core {
+    type Target = RpScs;
+    fn deref(&self) -> &Self::Target {
+        &self.scs
+    }
+}
+
+impl std::ops::DerefMut for Core {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.scs
+    }
+}
+
 impl Core {
     pub fn new(running: bool) -> Self {
         Self {
             cpu: CpuState::default(),
-            nvic: Nvic::new(),
+            // RP2040's watchdog TICK generator is approximated by a fixed 1 us reference grid.
+            scs: RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0),
             decode_cache: DecodeCache::new(),
             event_register: false,
             wfe_sleeping: false,
@@ -85,17 +101,17 @@ impl Core {
 
     /// Destructure into mutable references to CPU, NVIC, and decode cache.
     /// Enables the borrow checker to see disjoint borrows.
-    pub(crate) fn as_parts_mut(&mut self) -> (&mut CpuState, &mut Nvic, &mut DecodeCache) {
-        (&mut self.cpu, &mut self.nvic, &mut self.decode_cache)
+    pub(crate) fn as_parts_mut(&mut self) -> (&mut CpuState, &mut RpScs, &mut DecodeCache) {
+        (&mut self.cpu, &mut self.scs, &mut self.decode_cache)
     }
 
     /// Disjoint execution state plus the exception stack for contention rollback.
     pub(crate) fn as_dual_parts_mut(
         &mut self,
-    ) -> (&mut CpuState, &mut Nvic, &mut DecodeCache, &mut Vec<u8>) {
+    ) -> (&mut CpuState, &mut RpScs, &mut DecodeCache, &mut Vec<u8>) {
         (
             &mut self.cpu,
-            &mut self.nvic,
+            &mut self.scs,
             &mut self.decode_cache,
             &mut self.active_exception_stack,
         )

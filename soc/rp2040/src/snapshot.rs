@@ -38,7 +38,7 @@ pub struct Snapshot {
     pub gpio: GpioState,
     pub halted: bool,
     pub halt_reason: Option<String>,
-    /// Kept for backwards compatibility — same as core0.nvic fields.
+    /// Kept for backwards compatibility — same as core0.scs.nvic fields.
     pub nvic_enabled: u32,
     pub nvic_pending: u32,
     pub nvic_active: u32,
@@ -125,9 +125,9 @@ impl SnapshotRecorder {
         let core0 = CoreSnapshot {
             cpu: CpuSnapshot::from(&sys.core0.cpu),
             nvic: NvicSnapshot {
-                enabled: sys.core0.nvic.enabled(),
-                pending: sys.core0.nvic.pending(),
-                active: sys.core0.nvic.active(),
+                enabled: sys.core0.scs.nvic.enabled(),
+                pending: sys.core0.scs.nvic.pending(),
+                active: sys.core0.scs.nvic.active(),
                 active_exception_depth: sys.core0.active_exception_depth(),
             },
             running: sys.core0.is_running(),
@@ -137,9 +137,9 @@ impl SnapshotRecorder {
         let core1 = CoreSnapshot {
             cpu: CpuSnapshot::from(&sys.core1.cpu),
             nvic: NvicSnapshot {
-                enabled: sys.core1.nvic.enabled(),
-                pending: sys.core1.nvic.pending(),
-                active: sys.core1.nvic.active(),
+                enabled: sys.core1.scs.nvic.enabled(),
+                pending: sys.core1.scs.nvic.pending(),
+                active: sys.core1.scs.nvic.active(),
                 active_exception_depth: sys.core1.active_exception_depth(),
             },
             running: sys.core1.is_running(),
@@ -419,8 +419,8 @@ mod tests {
     #[test]
     fn nvic_state_captured() {
         let mut sys = Rp2040System::new();
-        sys.core0.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2
-        sys.core0.nvic.set_pending(1);
+        sys.core0.scs.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2
+        sys.core0.scs.nvic.set_pending(1);
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "nvic");
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn dump_shows_nvic_when_only_enabled() {
         let mut sys = Rp2040System::new();
-        sys.core0.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2, none pending/active
+        sys.core0.scs.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2, none pending/active
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "enabled_only");
