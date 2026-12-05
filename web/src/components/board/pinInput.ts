@@ -10,6 +10,7 @@ export interface BoardInputProps {
   analogByPin?: Map<number, number>;
   onAnalog?: (channel: number, millivolts: number) => void;
   pending?: Map<number, DriveLevel>;
+  pendingAnalog?: Map<number, number>;
   disabledReason?: string;
   onDrive: (pin: number, level: DriveLevel) => void;
   caps?: InputCapabilities;

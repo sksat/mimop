@@ -30,18 +30,22 @@ describe("useApplySharedState", () => {
   it("applies supported analog inputs once after the shared firmware loads", async () => {
     const sendBoardInput = vi.fn();
     const emu = { wasmReady: true, loaded: false, fileName: null as string | null, loadError: null, sampleError: null,
+      recording: { analog: {} as Record<number, number> },
       uiState: "no-firmware", setTargetSpeed: vi.fn(), sendBoardInput,
       inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 1, uartPorts: 0, reset: true } };
     const loader = { loadFile: vi.fn(), loadSampleById: vi.fn() };
     const hook = renderHook(() => useApplySharedState({ v: 1, board: "pico", elf: { name: "x.elf", bytes: new Uint8Array() },
-      adc: [{ channel: 0, millivolts: 1650 }, { channel: 5, millivolts: 500 }] }, emu, loader));
+      adc: [{ channel: 0, millivolts: 4000 }, { channel: 5, millivolts: 500 }] }, emu, loader));
     expect(sendBoardInput).not.toHaveBeenCalled();
     emu.loaded = true;
     emu.fileName = "x.elf";
     hook.rerender();
-    await waitFor(() => expect(sendBoardInput).toHaveBeenCalledExactlyOnceWith({ kind: "adc", channel: 0, millivolts: 1650 }));
+    await waitFor(() => expect(sendBoardInput).toHaveBeenCalledExactlyOnceWith({ kind: "adc", channel: 0, millivolts: 3300 }));
     await waitFor(() => expect(hook.result.current.notice?.kind).toBe("info"));
-    expect(hook.result.current.notice?.message).toContain("Analog inputs applied: ADC0 1.650 V.");
+    expect(hook.result.current.notice?.message).not.toContain("Analog inputs applied");
+    emu.recording.analog = { 0: 3300 };
+    hook.rerender();
+    expect(hook.result.current.notice?.message).toContain("Analog inputs applied: ADC0 (GP26) 3.300 V (clamped to board ADC reference).");
     expect(hook.result.current.notice?.message).toContain("ADC5 is not available");
     hook.rerender();
     expect(sendBoardInput).toHaveBeenCalledTimes(1);

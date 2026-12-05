@@ -5,7 +5,7 @@ import type { SharedState } from "../share/link";
 import type { SpeedTarget } from "../worker/protocol";
 import type { BoardInputAction } from "../worker/protocol";
 import type { InputCapabilities } from "../recording/types";
-import { formatMillivolts } from "../components/board/adcInput";
+import { adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts } from "../components/board/adcInput";
 
 interface Loader {
   loadSampleById: (id: string) => Promise<Sample | false>;
@@ -22,6 +22,7 @@ interface Emulator {
   setTargetSpeed: (speed: SpeedTarget) => void;
   sendBoardInput?: (action: BoardInputAction) => void;
   inputCaps?: InputCapabilities | null;
+  recording?: { analog: Readonly<Record<number, number>> };
 }
 
 interface Notice {
@@ -82,7 +83,7 @@ export function useApplySharedState(
     if (!firmwareReady || !state?.adc || !inputCaps || !sendBoardInput || adcApplied.current) return;
     adcApplied.current = true;
     for (const { channel, millivolts } of state.adc) {
-      if (((inputCaps.adcChannels >>> channel) & 1) !== 0) sendBoardInput({ kind: "adc", channel, millivolts });
+      if (((inputCaps.adcChannels >>> channel) & 1) !== 0) sendBoardInput({ kind: "adc", channel, millivolts: clampMillivolts(millivolts, adcFullScaleMillivolts(state.board)) });
     }
   }, [firmwareReady, state, inputCaps, sendBoardInput]);
 
@@ -104,7 +105,11 @@ export function useApplySharedState(
           : `sample "${sample?.title}"`;
         const supported = state.adc?.filter(({ channel }) => emu.inputCaps && ((emu.inputCaps.adcChannels >>> channel) & 1) !== 0) ?? [];
         const unavailable = state.adc?.filter(({ channel }) => emu.inputCaps && ((emu.inputCaps.adcChannels >>> channel) & 1) === 0) ?? [];
-        const analogNotice = `${supported.length ? ` Analog inputs applied: ${supported.map(({ channel, millivolts }) => `ADC${channel} ${formatMillivolts(millivolts)}`).join(", ")}.` : ""}${unavailable.map(({ channel }) => ` Analog input ADC${channel} is not available on this board; it was ignored.`).join("")}`;
+        const acknowledged = supported.filter(({ channel, millivolts }) => emu.recording?.analog[channel] === clampMillivolts(millivolts, adcFullScaleMillivolts(state.board)));
+        const analogNotice = `${acknowledged.length ? ` Analog inputs applied: ${acknowledged.map(({ channel, millivolts }) => {
+          const clamped = clampMillivolts(millivolts, adcFullScaleMillivolts(state.board));
+          return `${adcChannelLabel(state.board, channel)} ${formatMillivolts(clamped)}${clamped !== millivolts ? " (clamped to board ADC reference)" : ""}`;
+        }).join(", ")}.` : ""}${unavailable.map(({ channel }) => ` Analog input ${adcChannelLabel(state.board, channel)} is not available on this board; it was ignored.`).join("")}`;
         notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${analogNotice}${scenario}${ignored}` };
       }
     } else {

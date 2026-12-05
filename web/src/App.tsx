@@ -144,6 +144,7 @@ function Workbench({
     analog,
     analogByPin: appliedAnalogByPin,
     pending: emu.pendingDrives,
+    pendingAnalog: emu.pendingAnalog,
     caps: emu.inputCaps,
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),

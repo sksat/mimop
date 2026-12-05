@@ -49,6 +49,8 @@ new recording.
 Use **Analog inputs** below the board to set ADC channels in integer millivolts.
 Release the slider or commit the number field to send one input; the applied
 voltage appears beside the pin and is included in recording exports and firmware share links.
+Pico 2 and XIAO RP2350 hide this panel because the RP2350 SoC has no ADC model yet.
+Shared-link ADC values are clamped to the board's ADC reference before application.
 
 On a phone the pins on the drawing are too small to tap, so use
 **Drive pins** below the board: it lists every drivable pin as a full-size

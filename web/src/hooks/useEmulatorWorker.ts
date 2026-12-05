@@ -21,9 +21,13 @@ export function useEmulatorWorker(board: Board) {
   const [recording, dispatchRecording] = useState(initialRecording);
   const [pendingDrives, setPendingDrives] = useState<Map<number, DriveLevel>>(() => new Map());
   const pendingDrivesRef = useRef(new Map<number, DriveLevel>());
+  const [pendingAnalog, setPendingAnalog] = useState<Map<number, number>>(() => new Map());
+  const pendingAnalogRef = useRef(new Map<number, number>());
   const clearPendingDrives = () => {
     pendingDrivesRef.current.clear();
+    pendingAnalogRef.current.clear();
     setPendingDrives(new Map());
+    setPendingAnalog(new Map());
   };
   const [recordingBoard, setRecordingBoard] = useState(board);
   const record = (event: Parameters<typeof recordingReducer>[1]) => dispatchRecording((state) => recordingReducer(state, event));
@@ -249,6 +253,7 @@ export function useEmulatorWorker(board: Board) {
     loadKindRef.current = null;
     recoveringRef.current = false;
     pendingDrivesRef.current.clear();
+    pendingAnalogRef.current.clear();
   }, [board]);
 
   function send(cmd: WorkerCommand) {
@@ -386,6 +391,10 @@ export function useEmulatorWorker(board: Board) {
           if (event.entry.action.kind === "gpio" && pendingDrivesRef.current.get(event.entry.action.pin) === event.entry.action.level) {
             pendingDrivesRef.current.delete(event.entry.action.pin);
             setPendingDrives(new Map(pendingDrivesRef.current));
+          }
+          if (event.entry.action.kind === "adc" && pendingAnalogRef.current.get(event.entry.action.channel) === event.entry.action.millivolts) {
+            pendingAnalogRef.current.delete(event.entry.action.channel);
+            setPendingAnalog(new Map(pendingAnalogRef.current));
           }
           record({ type: "applied", entry: event.entry });
           break;
@@ -666,6 +675,11 @@ export function useEmulatorWorker(board: Board) {
       pendingDrivesRef.current.set(action.pin, action.level);
       setPendingDrives(new Map(pendingDrivesRef.current));
     }
+    if (action.kind === "adc") {
+      if (pendingAnalogRef.current.has(action.channel)) return;
+      pendingAnalogRef.current.set(action.channel, action.millivolts);
+      setPendingAnalog(new Map(pendingAnalogRef.current));
+    }
     send({ type: "board_input", action });
   }, []);
 
@@ -717,6 +731,7 @@ export function useEmulatorWorker(board: Board) {
     recording: recordingBoard === board ? recording : initialRecording(),
     sendBoardInput,
     pendingDrives: recordingBoard === board ? pendingDrives : new Map<number, DriveLevel>(),
+    pendingAnalog: recordingBoard === board ? pendingAnalog : new Map<number, number>(),
     scenario: scenarioState,
     runScenario,
     stopScenario,

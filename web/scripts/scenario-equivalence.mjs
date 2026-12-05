@@ -153,7 +153,7 @@ function inputEvents(toml) {
     const match = /^(\w+)\s*=\s*(.*)$/.exec(line);
     assert.ok(match && event, `unexpected input TOML line: ${line}`);
     const [, key, value] = match;
-    assert.ok(['tick', 'gpio', 'level', 'button', 'pressed', 'uart', 'bytes', 'text', 'reset'].includes(key), line);
+    assert.ok(['tick', 'gpio', 'level', 'button', 'pressed', 'uart', 'bytes', 'text', 'reset', 'adc', 'volts'].includes(key), line);
     if (key === 'text' && value === '"""') {
       const body = [];
       while (++i < lines.length) {
@@ -168,9 +168,10 @@ function inputEvents(toml) {
         ? JSON.parse(value) : Number(value);
     }
   }
-  return events.map(({ tick, gpio, level, button, pressed, uart, bytes, text, reset }) => ({
+  return events.map(({ tick, gpio, level, button, pressed, uart, bytes, text, reset, adc, volts }) => ({
     tick,
-    action: gpio !== undefined ? { kind: 'gpio', pin: gpio, level }
+    action: adc !== undefined ? { kind: 'adc', channel: adc, millivolts: (() => { const mv = volts * 1000; assert.ok(Number.isSafeInteger(mv), `non-millivolt ADC value: ${volts}`); return mv; })() }
+      : gpio !== undefined ? { kind: 'gpio', pin: gpio, level }
       : button !== undefined ? { kind: 'button', name: button, pressed }
         : uart !== undefined ? { kind: 'uart', port: uart, bytes: bytes ?? Array.from(new TextEncoder().encode(text)) }
           : reset === true ? { kind: 'reset' } : assert.fail('unknown input action'),
@@ -197,6 +198,7 @@ function interactiveRun(elf, board, plan, seed) {
   const apply = (action) => {
     const tick = bridge.current_tick();
     if (action.kind === 'gpio') bridge.drive_gpio(action.pin, { high: 1, low: 0, release: -1 }[action.level]);
+    else if (action.kind === 'adc') bridge.set_adc_millivolts(action.channel, action.millivolts);
     else if (action.kind === 'reset') bridge.board_reset();
     else if (action.kind === 'uart') { pending.push(...action.bytes); return; }
     else assert.fail(`unsupported plan action: ${action.kind}`);
@@ -259,10 +261,12 @@ function recordedActions(name, seed) {
     }
     case 's3': {
       afterReady = true; endTick = 9_000_000;
-      const a = gap(), b = a + gap();
+      const a = gap(), b = a + gap(), c = b + gap();
       const bytes = Array.from(new TextEncoder().encode('READ\n'.repeat(125)));
-      steps = [[a, { kind: 'uart', port: 0, bytes: [82, 69, 65, 68, 10] }],
-        [a, gpio(2, 'high')], [b, { kind: 'uart', port: 0, bytes }]];
+      steps = [[a, { kind: 'adc', channel: 0, millivolts: 2500 }],
+        [a, { kind: 'uart', port: 0, bytes: [82, 69, 65, 68, 10] }],
+        [a, gpio(2, 'high')], [b, { kind: 'adc', channel: 0, millivolts: 500 }],
+        [c, { kind: 'uart', port: 0, bytes }]];
       break;
     }
     case 'uno': {
@@ -285,6 +289,8 @@ function recordedActions(name, seed) {
 
 function inputAction(action) {
   switch (action.kind) {
+    // Rust's Debug for f64 always prints a fractional part.
+    case 'adc': return `Adc { channel: ${action.channel}, volts: ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000} }`;
     case 'gpio': return `Gpio { pin: Number(${action.pin}), level: ${action.level[0].toUpperCase()}${action.level.slice(1)} }`;
     case 'reset': return 'Reset';
     case 'uart': return `Uart { port: ${action.port}, bytes: [${action.bytes.join(', ')}], baud: None }`;
@@ -302,6 +308,10 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
   }
   const label = `recorded ${name}`;
   const interactive = interactiveRun(elf, board, recordedActions(name, seed), seed);
+  if (name === 's3') {
+    assert.ok(interactive.uart.includes('TEMP OK'), 's3 must observe high ADC input');
+    assert.ok(interactive.uart.includes('TEMP LOW'), 's3 must observe low ADC input');
+  }
   writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board, endTick: interactive.endTick, sysClkHz: interactive.sysClkHz }));
   const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose']);
   assert.equal(replay.status, 0, `${label} CLI replay: ${replay.error ?? replay.stderr}`);

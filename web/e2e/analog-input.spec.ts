@@ -36,6 +36,34 @@ test("Pico analog input drives firmware and exports recorded scenario", async ({
   await expect(page.locator(".monaco-editor")).toContainText("s.adc(0).setMillivolts(2500)");
 });
 
+test("range slider commits pointer and keyboard gestures", async ({ page }) => {
+  await loadS3(page);
+  await page.getByText("Analog inputs", { exact: true }).click();
+  const slider = page.getByRole("slider", { name: "ADC0 (GP26) voltage" });
+  // page.mouse uses viewport coordinates, so the panel below the board must be on screen.
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.3, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.75, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText(/2\.\d\dV/);
+  await expect(page.locator(".analog-input-row .analog-applied").first()).toHaveText(/2\.\d{3} V/);
+  await expect(page.getByText(/Recorded inputs \(1\)/)).toBeVisible();
+  await slider.focus();
+  await slider.press("End");
+  await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("3.30V");
+  await expect(page.locator(".analog-input-row .analog-applied").first()).toHaveText("3.300 V");
+  await slider.press("Home");
+  await expect(page.locator(".analog-input-row .analog-applied").first()).toHaveText("0.000 V");
+  await slider.press("ArrowRight");
+  await expect(page.locator(".analog-input-row .analog-applied").first()).toHaveText("0.001 V");
+  await expect(page.getByText(/Recorded inputs \(4\)/)).toBeVisible();
+});
+
 test("shared sample restores analog level at tick zero", async ({ page, context, browser }) => {
   await loadS3(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
@@ -48,10 +76,14 @@ test("shared sample restores analog level at tick zero", async ({ page, context,
   try {
     const opened = await openedContext.newPage();
     await opened.goto(url);
-    await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toContainText("Analog inputs applied: ADC0 2.500 V");
+    await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toContainText("Analog inputs applied: ADC0 (GP26) 2.500 V");
     await expect(opened.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.50V");
     await opened.getByText("Analog inputs (1 set)").click();
     await expect(opened.getByRole("spinbutton", { name: "ADC0 (GP26) mV" })).toHaveValue("2500");
+    await opened.getByText(/Recorded inputs \(1\)/).click();
+    const first = opened.getByRole("table").locator("tbody tr").first();
+    await expect(first.locator("td").first()).toHaveText("0");
+    await expect(first.locator("td").nth(2)).toHaveText("ADC0 (GP26) 2.500 V");
   } finally {
     await openedContext.close();
   }
