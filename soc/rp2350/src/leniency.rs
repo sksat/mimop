@@ -10,6 +10,7 @@ pub enum Leniency {
     PllInstantLock,
     TimerWithoutTick,
     FixedSysClock,
+    TickRateFixed,
     XoscDormantIgnored,
     PadIsolationIgnored,
     UsbNotModelled,
@@ -32,6 +33,9 @@ impl Leniency {
                 "TIMER and SysTick advance without configured TICKS generators"
             }
             Self::FixedSysClock => "CPU and timers use fixed 150 MHz clk_sys",
+            Self::TickRateFixed => {
+                "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
+            }
             Self::XoscDormantIgnored => "XOSC dormant entry is ignored",
             Self::PadIsolationIgnored => "GPIO pad ISO, OD, and IE do not gate pin resolution",
             Self::UsbNotModelled => "USB controller registers do not drive a USB bus",
@@ -59,6 +63,7 @@ impl LeniencyBits {
             Leniency::PllInstantLock,
             Leniency::TimerWithoutTick,
             Leniency::FixedSysClock,
+            Leniency::TickRateFixed,
             Leniency::XoscDormantIgnored,
             Leniency::PadIsolationIgnored,
             Leniency::UsbNotModelled,
@@ -78,7 +83,11 @@ mod tests {
         let mut bits = LeniencyBits::default();
         bits.record(Leniency::PllInstantLock);
         bits.record(Leniency::PllInstantLock);
-        assert_eq!(bits.list(), vec![Leniency::PllInstantLock]);
+        bits.record(Leniency::TickRateFixed);
+        assert_eq!(
+            bits.list(),
+            vec![Leniency::PllInstantLock, Leniency::TickRateFixed]
+        );
         assert!(bits.has(Leniency::PllInstantLock));
     }
 }

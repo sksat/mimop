@@ -26,8 +26,6 @@ fn assert_leniencies(sys: &Rp2350System) {
             Leniency::RomLookupIgnoresSecurity,
             Leniency::ResetsAccessUngated,
             Leniency::PllInstantLock,
-            Leniency::TimerWithoutTick,
-            Leniency::FixedSysClock,
         ]
     );
 }
@@ -302,8 +300,6 @@ fn sdk_hello_timer_full() {
             Leniency::HostDrainBypassedWire,
             Leniency::ResetsAccessUngated,
             Leniency::PllInstantLock,
-            Leniency::TimerWithoutTick,
-            Leniency::FixedSysClock,
         ]
     );
     eprintln!(

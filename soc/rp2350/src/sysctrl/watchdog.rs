@@ -3,11 +3,11 @@
 //! The watchdog counter decrements on the TICKS watchdog generator grid, so
 //! reads and writes rebase the remaining count against the current tick.
 
+use crate::timer::SYS_CLK_HZ;
 use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x400d_8000;
 const WATCHDOG_MASK: u32 = 0x00ff_ffff;
-const TICKS_PER_US: u64 = 150;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watchdog {
@@ -18,6 +18,8 @@ pub struct Watchdog {
     scratch: [u32; 8],
     triggered: bool,
     deadline: u64,
+    period_num: u128,
+    period_den: u128,
 }
 
 impl Default for Watchdog {
@@ -30,6 +32,8 @@ impl Default for Watchdog {
             scratch: [0; 8],
             triggered: false,
             deadline: u64::MAX,
+            period_num: 150,
+            period_den: 1,
         }
     }
 }
@@ -39,8 +43,9 @@ impl Watchdog {
         if self.ctrl & (1 << 30) == 0 || !self.tick_running {
             self.remaining
         } else {
-            let elapsed =
-                (now.saturating_sub(self.set_at) / TICKS_PER_US).min(u64::from(u32::MAX)) as u32;
+            let elapsed = (u128::from(now.saturating_sub(self.set_at)) * self.period_den
+                / self.period_num)
+                .min(u128::from(u32::MAX)) as u32;
             self.remaining.saturating_sub(elapsed)
         }
     }
@@ -49,11 +54,18 @@ impl Watchdog {
         self.deadline = if self.triggered {
             self.set_at
         } else if self.ctrl & (1 << 30) != 0 && self.tick_running {
-            self.set_at
-                .saturating_add(u64::from(self.remaining) * TICKS_PER_US)
+            let ticks = (u128::from(self.remaining) * self.period_num)
+                .div_ceil(self.period_den)
+                .min(u128::from(u64::MAX)) as u64;
+            self.set_at.saturating_add(ticks)
         } else {
             u64::MAX
         };
+    }
+
+    fn rebase(&mut self, now: u64) {
+        self.remaining = self.time(now);
+        self.set_at = now;
     }
 
     #[inline]
@@ -62,9 +74,29 @@ impl Watchdog {
     }
 
     pub fn set_watchdog_tick_running(&mut self, running: bool, now: u64) {
-        self.remaining = self.time(now);
-        self.set_at = now;
+        self.rebase(now);
         self.tick_running = running;
+        self.refresh_deadline();
+    }
+
+    /// One watchdog decrement every CYCLES[4] cycles of clk_ref (datasheet
+    /// §8.5); an unknown rate falls back to the emulator's 1 µs tick.
+    pub fn set_watchdog_tick_rate(
+        &mut self,
+        running: bool,
+        clk_ref_hz: Option<u64>,
+        cycles: u32,
+        now: u64,
+    ) {
+        self.rebase(now);
+        self.tick_running = running;
+        if let (Some(hz), true) = (clk_ref_hz, cycles != 0) {
+            self.period_num = u128::from(SYS_CLK_HZ) * u128::from(cycles);
+            self.period_den = u128::from(hz);
+        } else {
+            self.period_num = 150;
+            self.period_den = 1;
+        }
         self.refresh_deadline();
     }
 
@@ -100,5 +132,47 @@ impl Watchdog {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_tick_rate_scales_the_deadline() {
+        let mut w = Watchdog::default();
+        w.write(4, 10, WriteKind::Normal, 0);
+        w.write(0, 1 << 30, WriteKind::Set, 0);
+        w.set_watchdog_tick_running(true, 0);
+        assert_eq!(w.watchdog_deadline(), 1500);
+        w.set_watchdog_tick_rate(true, Some(12_000_000), 24, 0);
+        assert_eq!(w.watchdog_deadline(), 3000);
+        assert_eq!(w.read(0, 1500) & WATCHDOG_MASK, 5);
+        assert_eq!(w.read(0, 2999) & WATCHDOG_MASK, 1);
+    }
+
+    #[test]
+    fn rate_change_rebases_the_remaining_count() {
+        let mut w = Watchdog::default();
+        w.write(4, 10, WriteKind::Normal, 0);
+        w.write(0, 1 << 30, WriteKind::Set, 0);
+        w.set_watchdog_tick_running(true, 0);
+        assert_eq!(w.read(0, 750) & WATCHDOG_MASK, 5);
+        w.set_watchdog_tick_rate(true, Some(12_000_000), 24, 750);
+        assert_eq!(w.watchdog_deadline(), 2250);
+        assert_eq!(w.read(0, 2250) & WATCHDOG_MASK, 0);
+    }
+
+    #[test]
+    fn unknown_clock_or_zero_cycles_falls_back_to_one_us() {
+        let mut w = Watchdog::default();
+        w.write(4, 10, WriteKind::Normal, 0);
+        w.write(0, 1 << 30, WriteKind::Set, 0);
+        w.set_watchdog_tick_running(true, 0);
+        w.set_watchdog_tick_rate(true, None, 12, 0);
+        assert_eq!(w.watchdog_deadline(), 1500);
+        w.set_watchdog_tick_rate(true, Some(12_000_000), 0, 0);
+        assert_eq!(w.watchdog_deadline(), 1500);
     }
 }

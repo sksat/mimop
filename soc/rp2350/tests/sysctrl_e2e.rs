@@ -1,5 +1,8 @@
 use essiun_core::assert_dsl::MemWidth;
+use essiun_core::time::Tick;
+use essiun_rp_common::write_kind::WriteKind;
 use essiun_rp2350::leniency::Leniency;
+use essiun_rp2350::sysctrl;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const BASE: u32 = 0x2000_0000;
@@ -26,6 +29,80 @@ fn write(sys: &mut Rp2350System, addr: u32, value: u32) {
 
 fn read(sys: &mut Rp2350System, addr: u32) -> u32 {
     instruction(sys, 0x6801, addr, 0) // LDR r1, [r0]
+}
+
+fn half_speed_clk_ref(sys: &mut Rp2350System, now: u64) {
+    sysctrl::write(&mut sys.periph, 0x4001_0030, 2, WriteKind::Normal, now);
+    sysctrl::write(
+        &mut sys.periph,
+        0x4001_0034,
+        2 << 16,
+        WriteKind::Normal,
+        now,
+    );
+}
+
+#[test]
+fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
+    let mut sys = Rp2350System::new();
+    sys.bus.sram_mut().load(BASE, &0xe7feu16.to_le_bytes());
+    let CpuCore::Arm(cpu) = &mut sys.core0 else {
+        unreachable!()
+    };
+    cpu.reg.pc = BASE;
+    cpu.reg.sp_main = 0x2008_0000;
+    let armed_at = 100;
+    half_speed_clk_ref(&mut sys, armed_at);
+    sysctrl::write(
+        &mut sys.periph,
+        0x4010_8034,
+        12,
+        WriteKind::Normal,
+        armed_at,
+    );
+    sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, armed_at);
+    sysctrl::write(
+        &mut sys.periph,
+        0x400d_8004,
+        10,
+        WriteKind::Normal,
+        armed_at,
+    );
+    sysctrl::write(
+        &mut sys.periph,
+        0x400d_8000,
+        1 << 30,
+        WriteKind::Set,
+        armed_at,
+    );
+    assert_eq!(
+        sys.periph.sysctrl.watchdog.watchdog_deadline(),
+        armed_at + 3000
+    );
+    assert!(!sys.leniencies().contains(&Leniency::TickRateFixed));
+    sys.run_until(Tick(armed_at + 2999));
+    assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+    sys.run_until(Tick(armed_at + 3100));
+    assert_eq!(sys.current_tick, Tick(armed_at + 3000));
+    assert_eq!(
+        sys.halt_reason(),
+        Some("watchdog reset is not modelled on RP2350")
+    );
+}
+
+#[test]
+fn tick_rate_leniency_tracks_timer_generator_rate() {
+    let mut slow = Rp2350System::new();
+    half_speed_clk_ref(&mut slow, 0);
+    sysctrl::write(&mut slow.periph, 0x4010_801c, 12, WriteKind::Normal, 0);
+    sysctrl::write(&mut slow.periph, 0x4010_8018, 1, WriteKind::Normal, 0);
+    assert!(slow.leniencies().contains(&Leniency::TickRateFixed));
+
+    let mut nominal = Rp2350System::new();
+    half_speed_clk_ref(&mut nominal, 0);
+    sysctrl::write(&mut nominal.periph, 0x4010_801c, 6, WriteKind::Normal, 0);
+    sysctrl::write(&mut nominal.periph, 0x4010_8018, 1, WriteKind::Normal, 0);
+    assert!(!nominal.leniencies().contains(&Leniency::TickRateFixed));
 }
 
 #[test]

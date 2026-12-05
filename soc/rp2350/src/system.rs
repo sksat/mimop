@@ -1491,10 +1491,13 @@ impl Rp2350System {
         {
             bits.record(Leniency::UartFallbackClock);
         }
-        if self.current_tick.0 != 0
-            && (!self.periph.sysctrl.ticks.running(2) || !self.periph.sysctrl.ticks.running(3))
+        for item in self
+            .periph
+            .sysctrl
+            .clock_config_leniencies(self.current_tick.0)
+            .list()
         {
-            bits.record(Leniency::TimerWithoutTick);
+            bits.record(item);
         }
         if self.periph.uart0.host_drain_bypassed_wire()
             || self.periph.uart1.host_drain_bypassed_wire()
@@ -4585,6 +4588,12 @@ impl<'a> SystemBus<'a> {
                 }
             }
             MmioRegion::Timer { index, offset, .. } => {
+                if !self.periph.sysctrl.ticks.running(2 + index) {
+                    self.periph
+                        .sysctrl
+                        .leniency
+                        .record(Leniency::TimerWithoutTick);
+                }
                 let timer = if index == 0 {
                     &mut self.periph.timer0
                 } else {
@@ -11170,6 +11179,35 @@ mod host_input_contract_tests {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
         }
         assert_eq!(sys.periph.sysctrl.bootram.read((lock - 4) & 0xfff), 0xff);
+    }
+
+    fn read_timer(system: &mut Rp2350System) {
+        let mut effects = BusEffects::default();
+        let mut bus = SystemBus {
+            bus: &mut system.bus,
+            periph: &mut system.periph,
+            dma: &mut system.dma,
+            nvic: &mut system.nvic0,
+            scs: &mut system.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            monitor: &mut system.global_monitor,
+            tick: Tick(0),
+            core_id: 0,
+            effects: &mut effects,
+        };
+        bus.read32(&(), TIMER0_BASE + 0x0c).unwrap();
+    }
+
+    #[test]
+    fn timer_reads_record_tick_leniency_only_when_generator_stopped() {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::TimerWithoutTick));
+        read_timer(&mut sys);
+        assert!(sys.leniencies().contains(&Leniency::TimerWithoutTick));
+        let mut running = Rp2350System::new();
+        sysctrl::write(&mut running.periph, 0x4010_8018, 1, WriteKind::Set, 0);
+        read_timer(&mut running);
+        assert!(!running.leniencies().contains(&Leniency::TimerWithoutTick));
     }
 
     #[test]

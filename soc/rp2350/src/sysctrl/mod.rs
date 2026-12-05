@@ -16,12 +16,23 @@ mod xosc;
 
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::system::Peripherals;
+use crate::timer::SYS_CLK_HZ;
 use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::write_kind::WriteKind;
 
 pub use self::{
-    bootram::Bootram, clocks::Clocks, io_qspi::IoQspi, pads::Pads, pll::Pll, psm::Psm,
-    resets::Resets, syscfg::Syscfg, sysinfo::Sysinfo, ticks::Ticks, usb::Usb, watchdog::Watchdog,
+    bootram::Bootram,
+    clocks::{Clock, Clocks, FC0_DONE, FC0_FAIL, FC0_FAST, FC0_PASS, FC0_RUNNING, FC0_SLOW},
+    io_qspi::IoQspi,
+    pads::Pads,
+    pll::Pll,
+    psm::Psm,
+    resets::Resets,
+    syscfg::Syscfg,
+    sysinfo::Sysinfo,
+    ticks::Ticks,
+    usb::Usb,
+    watchdog::Watchdog,
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
@@ -44,12 +55,52 @@ pub struct SysCtrl {
     pub psm: Psm,
     pub usb: Usb,
     pub leniency: LeniencyBits,
+    clock_config_pending: bool,
+    // Boot-time writes to unrelated blocks precede any clk_sys programming.
+    clk_sys_programmed: bool,
     uart_clock_refresh_at: Option<u64>,
 }
 impl SysCtrl {
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {
         self.clocks
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
+    }
+
+    /// Judge the settled clock tree, never the transient states passed through
+    /// while firmware reprograms the PLL feeding clk_sys.
+    pub fn clock_config_leniencies(&self, now: u64) -> LeniencyBits {
+        let mut bits = LeniencyBits::default();
+        if !self.clock_config_pending {
+            return bits;
+        }
+        let sys =
+            self.clocks
+                .frequency_hz(Clock::Sys, &self.pll_sys, &self.pll_usb, &self.xosc, now);
+        if self.clk_sys_programmed && sys != Some(SYS_CLK_HZ) {
+            bits.record(Leniency::FixedSysClock);
+        }
+        let clk_ref =
+            self.clocks
+                .frequency_hz(Clock::Ref, &self.pll_sys, &self.pll_usb, &self.xosc, now);
+        for index in 0..=3 {
+            if self.ticks.running(index) {
+                let cycles = u64::from(self.ticks.cycles(index));
+                if clk_ref.is_none() || cycles == 0 || clk_ref != Some(cycles * 1_000_000) {
+                    bits.record(Leniency::TickRateFixed);
+                }
+            }
+        }
+        if self.ticks.running(4) && (clk_ref.is_none() || self.ticks.cycles(4) == 0) {
+            bits.record(Leniency::TickRateFixed);
+        }
+        bits
+    }
+
+    fn settle_clock_config(&mut self, now: u64) {
+        for item in self.clock_config_leniencies(now).list() {
+            self.leniency.record(item);
+        }
+        self.clock_config_pending = false;
     }
     pub fn update_uart_clock(
         &mut self,
@@ -114,7 +165,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         psm::BASE => s.psm.read(off),
         usb::REGS_BASE => s.usb.read_regs(off),
         usb::DPRAM_BASE => s.usb.read_dpram(off),
-        clocks::BASE => s.clocks.read(off),
+        clocks::BASE => s.clocks.read(off, now),
         resets::BASE => s.resets.read(off),
         xosc::BASE => s.xosc.read(off, now),
         pll::SYS_BASE => {
@@ -131,7 +182,12 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
                 s.pll_usb.read(off, s.xosc.stable(now))
             }
         }
-        ticks::BASE => s.ticks.read(off),
+        ticks::BASE => s.ticks.read(
+            off,
+            now,
+            s.clocks
+                .frequency_hz(Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now),
+        ),
         _ => unreachable!(),
     })
 }
@@ -147,6 +203,19 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     }
     let base = addr & !0xfff;
     let off = addr & 0xfff;
+    if matches!(
+        base,
+        clocks::BASE | resets::BASE | xosc::BASE | pll::SYS_BASE | pll::USB_BASE | ticks::BASE
+    ) {
+        periph.sysctrl.clock_config_pending = true;
+        if (base == clocks::BASE && matches!(off, 0x3c | 0x40))
+            || matches!(base, pll::SYS_BASE | pll::USB_BASE)
+        {
+            periph.sysctrl.clk_sys_programmed = true;
+        }
+    } else {
+        periph.sysctrl.settle_clock_config(now);
+    }
     if matches!(
         base,
         pads::BANK0_BASE
@@ -185,9 +254,29 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     let s = &mut periph.sysctrl;
     let refresh = match base {
         clocks::BASE => {
-            s.clocks.write(off, value, kind);
-            if off == 0x3c || off == 0x40 {
-                s.leniency.record(Leniency::FixedSysClock);
+            let fc0_src = (off == 0xa0).then(|| s.clocks.fc0_source_after(value, kind));
+            let fc0_hz = fc0_src.and_then(|src| {
+                s.clocks
+                    .fc0_source_hz(src, &s.pll_sys, &s.pll_usb, &s.xosc, now)
+            });
+            if fc0_src.is_some_and(|src| src != 0) && fc0_hz.is_none() {
+                return false;
+            }
+            s.clocks.write(off, value, kind, now);
+            if let Some(hz) = fc0_hz {
+                s.clocks.start_fc0(hz, now);
+            }
+            if off == 0x30 || off == 0x34 {
+                s.ticks.rebase_all(now);
+                let clk_ref =
+                    s.clocks
+                        .frequency_hz(Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now);
+                s.watchdog.set_watchdog_tick_rate(
+                    s.ticks.running(4),
+                    clk_ref,
+                    s.ticks.cycles(4),
+                    now,
+                );
             }
             true
         }
@@ -197,6 +286,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             if off == 0 {
                 s.leniency.record(Leniency::ResetsAccessUngated);
             }
+            // RESETS clears every PLL register, LOCK_N included (reset value 0).
             if (old ^ s.resets.reset) & s.resets.reset & (1 << 14) != 0 {
                 s.pll_sys = Pll::default();
             }
@@ -222,7 +312,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             } else {
                 &mut s.pll_usb
             };
-            pll.write(off, value, kind);
+            pll.write(off, value, kind, s.xosc.stable(now));
             if pll.locked(s.xosc.stable(now)) {
                 s.leniency.record(Leniency::PllInstantLock);
             }
@@ -230,14 +320,20 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         }
         ticks::BASE => {
             let watchdog_running = s.ticks.running(4);
-            s.ticks.write(off, value, kind);
-            let next_watchdog_running = s.ticks.running(4);
-            if watchdog_running != next_watchdog_running {
+            s.ticks.write(off, value, kind, now);
+            if off == 0x30 || off == 0x34 {
+                let clk_ref =
+                    s.clocks
+                        .frequency_hz(Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now);
+                s.watchdog.set_watchdog_tick_rate(
+                    s.ticks.running(4),
+                    clk_ref,
+                    s.ticks.cycles(4),
+                    now,
+                );
+            } else if watchdog_running != s.ticks.running(4) {
                 s.watchdog
-                    .set_watchdog_tick_running(next_watchdog_running, now);
-            }
-            if !s.ticks.running(2) || !s.ticks.running(3) {
-                s.leniency.record(Leniency::TimerWithoutTick);
+                    .set_watchdog_tick_running(s.ticks.running(4), now);
             }
             false
         }
@@ -473,6 +569,126 @@ mod tests {
         write(&mut sys.periph, 0x4001_8004, 1 << 20, WriteKind::Set, 0);
         assert!(sys.leniencies().contains(&Leniency::UsbNotModelled));
         assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
+    }
+
+    fn stock_setup(p: &mut crate::system::Peripherals, now: u64) {
+        write(p, resets::BASE, (1 << 14) | (1 << 15), WriteKind::Clr, now);
+        write(p, xosc::BASE + 12, 1, WriteKind::Normal, now);
+        write(p, xosc::BASE, 0xaa0, WriteKind::Normal, now);
+        write(p, xosc::BASE, 0x00fa_baa0, WriteKind::Normal, now);
+        let stable_at = now + 3210;
+        for (base, fbdiv, p1, p2) in [(pll::SYS_BASE, 125, 5, 2), (pll::USB_BASE, 100, 5, 5)] {
+            write(p, base + 8, fbdiv, WriteKind::Normal, stable_at);
+            write(p, base + 4, 0, WriteKind::Normal, stable_at);
+            write(
+                p,
+                base + 12,
+                (p1 << 16) | (p2 << 12),
+                WriteKind::Normal,
+                stable_at,
+            );
+        }
+        write(p, clocks::BASE + 0x30, 2, WriteKind::Normal, stable_at);
+        write(p, clocks::BASE + 0x3c, 1, WriteKind::Normal, stable_at);
+        write(
+            p,
+            clocks::BASE + 0x48,
+            (1 << 11) | (1 << 5),
+            WriteKind::Normal,
+            stable_at,
+        );
+    }
+
+    #[test]
+    fn frequency_counter_replays_sdk_register_sequence() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        stock_setup(p, 0);
+        let now = 4000;
+        assert_eq!(read(p, clocks::BASE + 0xa4, now), Some(0));
+        write(p, clocks::BASE + 0x8c, 12_000, WriteKind::Normal, now);
+        write(p, clocks::BASE + 0x9c, 10, WriteKind::Normal, now);
+        write(p, clocks::BASE + 0x90, 0, WriteKind::Normal, now);
+        write(p, clocks::BASE + 0x94, u32::MAX, WriteKind::Normal, now);
+        write(p, clocks::BASE + 0xa0, 9, WriteKind::Normal, now);
+        assert_ne!(read(p, clocks::BASE + 0xa4, now).unwrap() & FC0_RUNNING, 0);
+        assert_eq!(
+            read(p, clocks::BASE + 0xa4, now + 153612).unwrap() & FC0_DONE,
+            0
+        );
+        let done = read(p, clocks::BASE + 0xa4, now + 153613).unwrap();
+        assert_ne!(done & FC0_DONE, 0);
+        assert_ne!(done & FC0_PASS, 0);
+        assert_eq!(
+            read(p, clocks::BASE + 0xa8, now + 153613).unwrap() >> 5,
+            150_000
+        );
+        write(p, clocks::BASE + 0xa0, 0, WriteKind::Normal, now + 153613);
+        assert_eq!(read(p, clocks::BASE + 0xa4, now + 200_000), Some(0));
+        assert!(!write(p, clocks::BASE + 0xa0, 3, WriteKind::Normal, now));
+    }
+
+    #[test]
+    fn clock_leniencies_are_deferred_to_settled_configuration() {
+        let mut sys = Rp2350System::new();
+        assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
+        stock_setup(&mut sys.periph, 0);
+        sys.current_tick = essiun_core::time::Tick(4000);
+        assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
+        write(&mut sys.periph, 0x4003_8000, 0, WriteKind::Normal, 4000);
+        assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
+        write(
+            &mut sys.periph,
+            clocks::BASE + 0x40,
+            2 << 16,
+            WriteKind::Normal,
+            4000,
+        );
+        assert!(sys.leniencies().contains(&Leniency::FixedSysClock));
+        write(&mut sys.periph, 0x4003_8000, 0, WriteKind::Normal, 4000);
+        assert!(!sys.periph.sysctrl.clock_config_pending);
+    }
+
+    #[test]
+    fn tick_rate_lenient_only_for_non_microsecond_generators() {
+        let mut sys = Rp2350System::new();
+        stock_setup(&mut sys.periph, 0);
+        sys.current_tick = essiun_core::time::Tick(4000);
+        {
+            let p = &mut sys.periph;
+            for i in 0..6 {
+                let base = ticks::BASE + i as u32 * 12;
+                write(p, base + 4, 12, WriteKind::Normal, 4000);
+                write(p, base, 1, WriteKind::Normal, 4000);
+            }
+        }
+        assert!(!sys.leniencies().contains(&Leniency::TickRateFixed));
+        {
+            let p = &mut sys.periph;
+            write(p, ticks::BASE + 0x18, 1, WriteKind::Clr, 4000);
+            write(p, ticks::BASE + 0x1c, 24, WriteKind::Normal, 4000);
+            write(p, ticks::BASE + 0x18, 1, WriteKind::Set, 4000);
+        }
+        assert!(sys.leniencies().contains(&Leniency::TickRateFixed));
+    }
+
+    #[test]
+    fn ticks_count_rebases_on_clk_ref_change() {
+        let mut sys = Rp2350System::new();
+        let p = &mut sys.periph;
+        write(p, clocks::BASE + 0x30, 2, WriteKind::Normal, 0);
+        write(p, ticks::BASE + 4, 12, WriteKind::Normal, 0);
+        write(p, ticks::BASE, 1, WriteKind::Normal, 0);
+        assert_eq!(read(p, ticks::BASE + 8, 75).unwrap() & 0x1ff, 6);
+        write(p, clocks::BASE + 0x34, 2 << 16, WriteKind::Normal, 75);
+        assert_eq!(read(p, ticks::BASE + 8, 125).unwrap() & 0x1ff, 10);
+    }
+
+    #[test]
+    fn ticks_writes_do_not_record_timer_without_tick() {
+        let mut sys = Rp2350System::new();
+        write(&mut sys.periph, ticks::BASE, 1, WriteKind::Set, 0);
+        assert!(!sys.leniencies().contains(&Leniency::TimerWithoutTick));
     }
 
     #[test]

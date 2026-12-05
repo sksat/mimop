@@ -119,17 +119,42 @@ const RESET: [u32; 53] = [
     0,
     0,
 ];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    Ref,
+    Sys,
+    Peri,
+    Usb,
+    Adc,
+    Hstx,
+}
+
+pub const FC0_RUNNING: u32 = 1 << 8;
+pub const FC0_DONE: u32 = 1 << 4;
+pub const FC0_PASS: u32 = 1;
+pub const FC0_FAIL: u32 = 1 << 16;
+pub const FC0_FAST: u32 = 1 << 24;
+pub const FC0_SLOW: u32 = 1 << 20;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clocks {
     regs: [u32; 53],
+    fc0_started_at: Option<u64>,
+    fc0_result: u32,
+    fc0_flags: u32,
 }
 impl Default for Clocks {
     fn default() -> Self {
-        Self { regs: RESET }
+        Self {
+            regs: RESET,
+            fc0_started_at: None,
+            fc0_result: 0,
+            fc0_flags: 0,
+        }
     }
 }
 impl Clocks {
-    pub fn read(&self, offset: u32) -> u32 {
+    pub fn read(&self, offset: u32, now: u64) -> u32 {
         if offset > 0xd0 || offset & 3 != 0 {
             return 0;
         }
@@ -138,7 +163,13 @@ impl Clocks {
             0x44 => 1 << (self.regs[15] & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
             0xbc | 0xc0 => 0, // ENABLED fanout is not modelled.
-            0xd0 => (self.regs[49] & self.regs[50]) | self.regs[51],
+            0xa4 => match self.fc0_started_at {
+                None => 0,
+                Some(start) if now < start + self.fc0_duration() => FC0_RUNNING,
+                Some(_) => self.fc0_flags | FC0_DONE,
+            },
+            0xa8 => self.fc0_result,
+            0xd0 => (self.regs[49] | self.regs[51]) & self.regs[50],
             o if o <= 0x74 && o % 12 == 0 && o != 0x30 && o != 0x3c => {
                 let v = self.regs[(o / 4) as usize];
                 v | (u32::from(v & (1 << 11) != 0 && v & (1 << 10) == 0) << 28)
@@ -146,30 +177,200 @@ impl Clocks {
             _ => self.regs[(offset / 4) as usize],
         }
     }
-    pub fn write(&mut self, offset: u32, value: u32, kind: WriteKind) {
+    pub fn write(&mut self, offset: u32, value: u32, kind: WriteKind, now: u64) {
         if offset > 0xd0 || offset & 3 != 0 {
             return;
         }
         let i = (offset / 4) as usize;
         self.regs[i] = (self.regs[i] & !MASKS[i]) | (kind.apply(self.regs[i], value) & MASKS[i]);
-    }
-    /// CPU/timers stay at the emulator's fixed 150 MHz; PL011 follows clk_peri.
-    pub fn clk_peri_hz(&self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
-        let ctrl = self.read(0x48);
-        if ctrl & (1 << 11) == 0 || ctrl & (1 << 10) != 0 {
-            return None;
+        if offset == 0xa0 {
+            self.fc0_started_at = (self.fc0_src() != 0).then_some(now);
+            self.fc0_result = 0;
+            self.fc0_flags = 0;
         }
+    }
+
+    fn fc0_src(&self) -> u8 {
+        (self.regs[40] & 0xff) as u8
+    }
+
+    pub fn fc0_source_after(&self, value: u32, kind: WriteKind) -> u8 {
+        (kind.apply(self.regs[40], value) & 0xff) as u8
+    }
+
+    /// The interval is 2**INTERVAL microseconds (datasheet §8.1.4 table 574),
+    /// plus DELAY reference-clock periods (§8.1.6.2 FC0_DELAY).
+    fn fc0_duration(&self) -> u64 {
+        let ref_khz = u64::from(self.regs[35] & 0x000f_ffff);
+        let delay = u64::from(self.regs[38] & 7);
+        let delay_ticks = if ref_khz == 0 {
+            0
+        } else {
+            (SYS_CLK_HZ * delay).div_ceil(ref_khz * 1000)
+        };
+        delay_ticks + ((SYS_CLK_HZ / 1_000_000) << (self.regs[39] & 0xf))
+    }
+
+    pub fn fc0_source_hz(
+        &self,
+        src: u8,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> Option<u64> {
         let stable = xosc.stable(now);
-        let source = match (ctrl >> 5) & 7 {
-            0 => Some(SYS_CLK_HZ),
+        match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
-            4 if stable => Some(XOSC_HZ),
+            5 => stable.then_some(XOSC_HZ),
+            8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
+            9 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
+            10 => self.frequency_hz(Clock::Peri, sys, usb, xosc, now),
+            11 => self.frequency_hz(Clock::Usb, sys, usb, xosc, now),
+            12 => self.frequency_hz(Clock::Adc, sys, usb, xosc, now),
+            13 => self.frequency_hz(Clock::Hstx, sys, usb, xosc, now),
             _ => None,
-        }?;
-        let div = (self.read(0x4c) >> 16) & 3;
-        Some(source / u64::from(if div == 0 { 4 } else { div }))
+        }
     }
+
+    pub fn start_fc0(&mut self, hz: u64, now: u64) {
+        let khz = hz / 1000;
+        let frac = (hz % 1000) * 32 / 1000;
+        self.fc0_result = ((khz as u32) << 5) | frac as u32;
+        let min = u64::from(self.regs[36] & 0x01ff_ffff);
+        let max = u64::from(self.regs[37] & 0x01ff_ffff);
+        self.fc0_flags = if khz < min {
+            FC0_SLOW | FC0_FAIL
+        } else if khz > max {
+            FC0_FAST | FC0_FAIL
+        } else {
+            FC0_PASS
+        };
+        self.fc0_started_at = Some(now);
+    }
+
+    /// Configured clock frequency; sources the emulator cannot observe give None.
+    pub fn frequency_hz(
+        &self,
+        clock: Clock,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> Option<u64> {
+        let stable = xosc.stable(now);
+        match clock {
+            Clock::Ref => {
+                let ctrl = self.read(0x30, now);
+                let source = match ctrl & 3 {
+                    2 => Some(XOSC_HZ), // the SDK waits for XOSC STABLE before switching
+                    1 => match (ctrl >> 5) & 3 {
+                        0 => usb.output_hz(stable),
+                        _ => None, // GPIN, pll_usb primary ref OPCG
+                    },
+                    _ => None, // ROSC, LPOSC
+                }?;
+                Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))
+            }
+            Clock::Sys => {
+                let ctrl = self.read(0x3c, now);
+                let source = if ctrl & 1 == 0 {
+                    self.frequency_hz(Clock::Ref, sys, usb, xosc, now)
+                } else {
+                    match (ctrl >> 5) & 7 {
+                        0 => sys.output_hz(stable),
+                        1 => usb.output_hz(stable),
+                        3 if stable => Some(XOSC_HZ),
+                        _ => None, // ROSC, GPIN
+                    }
+                }?;
+                Some(div_frac16(source, self.read(0x40, now)))
+            }
+            Clock::Peri => {
+                let (ctrl, div_off) = (self.read(0x48, now), 0x4c);
+                if !clock_enabled(ctrl) {
+                    return None;
+                }
+                let source = match (ctrl >> 5) & 7 {
+                    0 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
+                    1 => sys.output_hz(stable),
+                    2 => usb.output_hz(stable),
+                    4 if stable => Some(XOSC_HZ),
+                    _ => None, // ROSC, GPIN
+                }?;
+                Some(div_int(source, (self.read(div_off, now) >> 16) & 3, 4))
+            }
+            Clock::Hstx => {
+                let (ctrl, div_off) = (self.read(0x54, now), 0x58);
+                if !clock_enabled(ctrl) {
+                    return None;
+                }
+                let source = match (ctrl >> 5) & 7 {
+                    0 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
+                    1 => sys.output_hz(stable),
+                    2 => usb.output_hz(stable),
+                    _ => None, // GPIN
+                }?;
+                Some(div_int(source, (self.read(div_off, now) >> 16) & 3, 4))
+            }
+            Clock::Usb => {
+                let (ctrl, div_off) = (self.read(0x60, now), 0x64);
+                if !clock_enabled(ctrl) {
+                    return None;
+                }
+                let source = match (ctrl >> 5) & 7 {
+                    0 => usb.output_hz(stable),
+                    1 => sys.output_hz(stable),
+                    3 if stable => Some(XOSC_HZ),
+                    _ => None, // ROSC, GPIN
+                }?;
+                Some(div_int(source, (self.read(div_off, now) >> 16) & 0xf, 16))
+            }
+            Clock::Adc => {
+                let (ctrl, div_off) = (self.read(0x6c, now), 0x70);
+                if !clock_enabled(ctrl) {
+                    return None;
+                }
+                let source = match (ctrl >> 5) & 7 {
+                    0 => usb.output_hz(stable),
+                    1 => sys.output_hz(stable),
+                    3 if stable => Some(XOSC_HZ),
+                    _ => None, // ROSC, GPIN
+                }?;
+                Some(div_int(source, (self.read(div_off, now) >> 16) & 0xf, 16))
+            }
+        }
+    }
+
+    /// CPU/timers stay at the emulator's fixed 150 MHz; PL011 follows clk_peri.
+    pub fn clk_peri_hz(&self, sys: &Pll, usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
+        let ctrl = self.read(0x48, now);
+        if !clock_enabled(ctrl) {
+            return None;
+        }
+        // Legacy: a clk_peri sourced from clk_sys follows the emulated CPU
+        // clock rather than the reconfigured clk_sys divider.
+        if (ctrl >> 5) & 7 == 0 {
+            return Some(div_int(SYS_CLK_HZ, (self.read(0x4c, now) >> 16) & 3, 4));
+        }
+        self.frequency_hz(Clock::Peri, sys, usb, xosc, now)
+    }
+}
+
+fn clock_enabled(ctrl: u32) -> bool {
+    ctrl & (1 << 11) != 0 && ctrl & (1 << 10) == 0
+}
+
+fn div_int(source: u64, int: u32, max_plus_one: u32) -> u64 {
+    source / u64::from(if int == 0 { max_plus_one } else { int })
+}
+
+fn div_frac16(source: u64, div: u32) -> u64 {
+    let int = div >> 16;
+    let frac = div & 0xffff;
+    let denominator = if int == 0 { 1u32 << 16 } else { int } as u128 * 65536 + u128::from(frac);
+    (u128::from(source) * 65536 / denominator) as u64
 }
 #[cfg(test)]
 mod tests {
@@ -177,29 +378,141 @@ mod tests {
     #[test]
     fn resets_masks_selected_and_divider() {
         let mut c = Clocks::default();
-        assert_eq!(c.read(0x3c), 0x41);
-        assert_eq!(c.read(0x84), 0xff);
-        assert_eq!(c.read(0xac), u32::MAX);
-        assert_eq!(c.read(0xb0), 0x7fff_ffff);
-        c.write(0x3c, u32::MAX, WriteKind::Normal);
-        assert_eq!(c.read(0x3c), 0xe1);
-        assert_eq!(c.read(0x44), 2);
-        c.write(0x44, 0, WriteKind::Normal);
-        assert_eq!(c.read(0x44), 2);
-        c.write(0x3c, 1, WriteKind::Clr);
-        assert_eq!(c.read(0x44), 1);
-        c.write(0x30, 2, WriteKind::Normal);
-        assert_eq!(c.read(0x38), 4);
-        c.write(0x48, 1 << 11, WriteKind::Normal);
+        assert_eq!(c.read(0x3c, 0), 0x41);
+        assert_eq!(c.read(0x84, 0), 0xff);
+        assert_eq!(c.read(0xac, 0), u32::MAX);
+        assert_eq!(c.read(0xb0, 0), 0x7fff_ffff);
+        c.write(0x3c, u32::MAX, WriteKind::Normal, 0);
+        assert_eq!(c.read(0x3c, 0), 0xe1);
+        assert_eq!(c.read(0x44, 0), 2);
+        c.write(0x44, 0, WriteKind::Normal, 0);
+        assert_eq!(c.read(0x44, 0), 2);
+        c.write(0x3c, 1, WriteKind::Clr, 0);
+        assert_eq!(c.read(0x44, 0), 1);
+        c.write(0x30, 2, WriteKind::Normal, 0);
+        assert_eq!(c.read(0x38, 0), 4);
+        c.write(0x48, 1 << 11, WriteKind::Normal, 0);
         assert_eq!(
             c.clk_peri_hz(&Pll::default(), &Pll::default(), &Xosc::default(), 0),
             Some(SYS_CLK_HZ)
         );
-        c.write(0x4c, 2 << 16, WriteKind::Normal);
+        c.write(0x4c, 2 << 16, WriteKind::Normal, 0);
         assert_eq!(
             c.clk_peri_hz(&Pll::default(), &Pll::default(), &Xosc::default(), 0),
             Some(SYS_CLK_HZ / 2)
         );
+    }
+
+    #[test]
+    fn configured_clock_tree_uses_each_slices_layout() {
+        let now = 3210;
+        let mut c = Clocks::default();
+        let mut sys = Pll::default();
+        let mut usb = Pll::default();
+        let mut xosc = Xosc::default();
+        xosc.write(12, 1, WriteKind::Normal, 0);
+        xosc.write(0, 0x00fa_baa0, WriteKind::Normal, 0);
+        sys.write(8, 125, WriteKind::Normal, true);
+        sys.write(4, 0, WriteKind::Normal, true);
+        sys.write(12, (5 << 16) | (2 << 12), WriteKind::Normal, true);
+        usb.write(8, 100, WriteKind::Normal, true);
+        usb.write(4, 0, WriteKind::Normal, true);
+        usb.write(12, (5 << 16) | (5 << 12), WriteKind::Normal, true);
+        c.write(0x30, 2, WriteKind::Normal, now);
+        c.write(0x34, 2 << 16, WriteKind::Normal, now);
+        c.write(0x3c, 1, WriteKind::Normal, now);
+        c.write(0x48, (1 << 11) | (1 << 5), WriteKind::Normal, now);
+        c.write(0x54, (1 << 11) | (1 << 5), WriteKind::Normal, now);
+        c.write(0x60, 1 << 11, WriteKind::Normal, now);
+        c.write(0x6c, 1 << 11, WriteKind::Normal, now);
+        assert_eq!(
+            c.frequency_hz(Clock::Ref, &sys, &usb, &xosc, now),
+            Some(6_000_000)
+        );
+        assert_eq!(
+            c.frequency_hz(Clock::Sys, &sys, &usb, &xosc, now),
+            Some(150_000_000)
+        );
+        assert_eq!(
+            c.frequency_hz(Clock::Peri, &sys, &usb, &xosc, now),
+            Some(150_000_000)
+        );
+        assert_eq!(
+            c.frequency_hz(Clock::Hstx, &sys, &usb, &xosc, now),
+            Some(150_000_000)
+        );
+        assert_eq!(
+            c.frequency_hz(Clock::Usb, &sys, &usb, &xosc, now),
+            Some(48_000_000)
+        );
+        assert_eq!(
+            c.frequency_hz(Clock::Adc, &sys, &usb, &xosc, now),
+            Some(48_000_000)
+        );
+        c.write(0x4c, 3 << 16, WriteKind::Normal, now);
+        assert_eq!(
+            c.frequency_hz(Clock::Peri, &sys, &usb, &xosc, now),
+            Some(50_000_000)
+        );
+        c.write(0x64, 2 << 16, WriteKind::Normal, now);
+        assert_eq!(
+            c.frequency_hz(Clock::Usb, &sys, &usb, &xosc, now),
+            Some(24_000_000)
+        );
+        c.write(0x40, (1 << 16) | 32768, WriteKind::Normal, now);
+        assert_eq!(
+            c.frequency_hz(Clock::Sys, &sys, &usb, &xosc, now),
+            Some(100_000_000)
+        );
+    }
+
+    #[test]
+    fn clk_ref_xosc_does_not_wait_for_stability() {
+        let mut c = Clocks::default();
+        c.write(0x30, 2, WriteKind::Normal, 0);
+        let xosc = Xosc::default();
+        assert!(!xosc.stable(0));
+        assert_eq!(
+            c.frequency_hz(Clock::Ref, &Pll::default(), &Pll::default(), &xosc, 0),
+            Some(XOSC_HZ)
+        );
+    }
+
+    #[test]
+    fn unknown_sources_have_no_frequency() {
+        let mut c = Clocks::default();
+        c.write(0x30, 0, WriteKind::Normal, 0);
+        assert_eq!(
+            c.frequency_hz(
+                Clock::Ref,
+                &Pll::default(),
+                &Pll::default(),
+                &Xosc::default(),
+                0
+            ),
+            None
+        );
+        c.write(0x30, 1, WriteKind::Normal, 0);
+        c.write(0x34, 0, WriteKind::Normal, 0);
+        assert_eq!(
+            c.frequency_hz(
+                Clock::Ref,
+                &Pll::default(),
+                &Pll::default(),
+                &Xosc::default(),
+                0
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn ints_masks_forced_interrupts() {
+        let mut c = Clocks::default();
+        c.write(0xcc, 1, WriteKind::Normal, 0);
+        assert_eq!(c.read(0xd0, 0), 0);
+        c.write(0xc8, 1, WriteKind::Normal, 0);
+        assert_eq!(c.read(0xd0, 0), 1);
     }
     #[test]
     fn every_register_reset_and_writable_mask() {
@@ -209,14 +522,14 @@ mod tests {
             // literal describes an earlier mux state than CTRL's reset SRC.
             let expected = if i * 4 == 0x44 { 2 } else { expected };
             assert_eq!(
-                c.read((i * 4) as u32),
+                c.read((i * 4) as u32, 0),
                 expected,
                 "reset offset {:#x}",
                 i * 4
             );
         }
         for (i, &mask) in MASKS.iter().enumerate() {
-            c.write((i * 4) as u32, u32::MAX, WriteKind::Normal);
+            c.write((i * 4) as u32, u32::MAX, WriteKind::Normal, 0);
             assert_eq!(
                 c.regs[i],
                 (RESET[i] & !mask) | mask,
