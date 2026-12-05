@@ -4055,19 +4055,17 @@ impl Rp2040System {
         } else {
             &mut self.core1.scs
         };
+        // A pending-but-disabled IRQ can neither be taken nor wake the core
+        // (SEVONPEND is inert). Shared lines stay latched on a core that
+        // never enables them, and the boot ROM's power-on 0 keeps SIO line
+        // 15 latched on firmware that never drains it, so the exit tests
+        // only actionable state first. A deferred entry whose IRQ is still
+        // pending (even disabled) takes the slow path, which clears its
+        // stall flag.
         let pending = scs.nvic.pending();
         let system_pending = scs.scb.pending();
-        if pending | system_pending == 0 {
-            return;
-        }
-        // A pending-but-disabled IRQ can neither be taken nor wake the core
-        // (SEVONPEND is inert), and a shared line stays latched on a core
-        // that never enables it, so it must not send every tick down the
-        // arbitration path. A deferred entry still takes that path, which
-        // clears its stall flag. Tested after the common nothing-pending
-        // exit so that exit stays as cheap as before.
         if (pending & scs.nvic.enabled()) | system_pending == 0
-            && !self.pending_exception_entry[core_id]
+            && (pending | system_pending == 0 || !self.pending_exception_entry[core_id])
         {
             return;
         }
