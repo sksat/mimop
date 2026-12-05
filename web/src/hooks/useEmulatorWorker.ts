@@ -392,7 +392,7 @@ export function useEmulatorWorker(board: Board) {
         case "host_drives":
           if (event.epoch < uartEpochRef.current) break;
           clearPendingDrives();
-          record({ type: "host_drives", driven: event.driven });
+          record({ type: "host_drives", driven: event.driven, analog: event.analog });
           break;
         case "error":
           clearPendingDrives();

@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { RecordedInputs } from "./RecordedInputs";
 import type { RecordingState } from "../recording/log";
 
-const recording: RecordingState = { status: "recording", truncated: false, driven: {}, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }, { tick: 2000, action: { kind: "reset" } }] };
+const recording: RecordingState = { status: "recording", truncated: false, driven: {}, analog: {}, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }, { tick: 2000, action: { kind: "reset" } }] };
 it("shows acknowledged entries and opens generated scenario", () => {
   const onOpen = vi.fn();
   render(<RecordedInputs board="pico" recording={recording} sysClkHz={1000000} endTick={3000} buttons={[]} enabled onButton={vi.fn()} onOpenScenario={onOpen} />);

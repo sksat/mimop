@@ -30,6 +30,7 @@ interface MockBridge {
   drive_gpio: ReturnType<typeof vi.fn>;
   host_gpio_drives_json: ReturnType<typeof vi.fn>;
   set_button: ReturnType<typeof vi.fn>;
+  set_adc_millivolts: ReturnType<typeof vi.fn>;
   board_reset: ReturnType<typeof vi.fn>;
 }
 
@@ -86,6 +87,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     drive_gpio: vi.fn(),
     host_gpio_drives_json: vi.fn(() => "{}"),
     set_button: vi.fn(),
+    set_adc_millivolts: vi.fn(),
     board_reset: vi.fn(),
     ...overrides,
   };
@@ -97,6 +99,20 @@ import { createHandler } from "./emulator.worker";
 import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
 
 describe("recorded board inputs", () => {
+  it("applies valid ADC input and rejects invalid, unavailable, and unloaded input", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":[],"adcChannels":5,"uartPorts":0,"reset":true}') });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "board_input", action: { kind: "adc", channel: 0, millivolts: 1 } });
+    expect(bridge.set_adc_millivolts).not.toHaveBeenCalled();
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "board_input", action: { kind: "adc", channel: 2, millivolts: 1650 } });
+    expect(bridge.set_adc_millivolts).toHaveBeenCalledWith(2, 1650);
+    expect(events).toContainEqual({ type: "input_applied", epoch: 1, entry: { tick: 0, action: { kind: "adc", channel: 2, millivolts: 1650 } } });
+    for (const [channel, millivolts] of [[1, 1], [32, 1], [-1, 1], [0.5, 1], [0, -1], [0, 4294968], [0, 1.5]]) handle({ type: "board_input", action: { kind: "adc", channel, millivolts } });
+    expect(bridge.set_adc_millivolts).toHaveBeenCalledTimes(1);
+  });
   it("acknowledges applied actions at the pre-apply tick and rejects malformed or throwing actions", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ current_tick: vi.fn(() => 7) });

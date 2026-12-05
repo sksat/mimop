@@ -1,5 +1,6 @@
 export type RecordedAction =
   | { kind: "gpio"; pin: number; level: "high" | "low" | "release" }
+  | { kind: "adc"; channel: number; millivolts: number }
   | { kind: "button"; name: string; pressed: boolean }
   | { kind: "reset" }
   | { kind: "uart"; port: number; bytes: number[] };

@@ -666,11 +666,11 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
   localStorage.setItem(STORAGE_KEY, "pico");
   hookState.loaded = true;
   hookState.inputCaps = { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true };
-  hookState.recording = { status: "recording", truncated: false, driven: {}, entries: [] };
+  hookState.recording = { status: "recording", truncated: false, driven: {}, analog: {}, entries: [] };
   const { rerender } = render(<App />);
   fireEvent.click(screen.getAllByRole("button", { name: "GP3: released. Activate to drive high" })[0]);
   expect(hookState.sendBoardInput).toHaveBeenCalledWith({ kind: "gpio", pin: 3, level: "high" });
-  hookState.recording = { status: "recording", truncated: false, driven: { 3: "high" }, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
+  hookState.recording = { status: "recording", truncated: false, driven: { 3: "high" }, analog: {}, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
   rerender(<App />);
   expect(screen.getAllByRole("button", { name: "GP3: driven high. Activate to drive low" })[0].querySelector(".board-pin-badge")?.textContent).toBe("H");
   fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
@@ -683,7 +683,7 @@ it("opens a recorded scenario at the paused tick without persisting the board dr
   hookState.loaded = true;
   hookState.scenarioAvailable = true;
   hookState.tick = 4000;
-  hookState.recording = { status: "recording", truncated: false, driven: {}, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }] };
+  hookState.recording = { status: "recording", truncated: false, driven: {}, analog: {}, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }] };
   render(<App />);
   fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
   fireEvent.click(screen.getByRole("button", { name: "Open as scenario" }));

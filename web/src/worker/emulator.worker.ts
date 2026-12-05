@@ -12,6 +12,7 @@ export interface EmulatorBridgeLike {
   input_capabilities_json(): string;
   drive_gpio(pin: number, level: number): void;
   set_button(name: string, pressed: boolean): void;
+  set_adc_millivolts(channel: number, mv: number): void;
   board_reset(): void;
   step_one(): boolean;
   step_batch(n: number): number;
@@ -42,6 +43,7 @@ export interface EmulatorBridgeLike {
   /** UI-6: GPIO output snapshot (JSON string, split-word). */
   gpio_snapshot_json(): string;
   host_gpio_drives_json(): string;
+  host_adc_inputs_json?(): string;
   /**
    * WF-E: hand a chunk of RX bytes to the UART's virtual wire. The
    * emulator spreads their arrival over virtual time at the baud rate
@@ -679,6 +681,7 @@ export function createHandler(
     }
   }
 
+  let inputCapabilities: ReturnType<typeof parseInputCapabilities> | null = null;
   return function handle(cmd: WorkerCommand) {
     if (scenario.gate(cmd)) return;
     switch (cmd.type) {
@@ -701,6 +704,7 @@ export function createHandler(
           cachedSysClkHz = emu.sys_clk_hz();
           let inputs = EMPTY_INPUT_CAPABILITIES;
           if (typeof emu.input_capabilities_json === "function") inputs = parseInputCapabilities(emu.input_capabilities_json());
+          inputCapabilities = inputs;
           post({ type: "init_done", sysClkHz: cachedSysClkHz, inputs });
         } catch (e) {
           post({ type: "error", message: String(e) });
@@ -720,14 +724,16 @@ export function createHandler(
         const action = cmd.action;
         if (!action || typeof action !== "object" ||
           (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 63 || !["high", "low", "release"].includes(action.level))) ||
+          (action.kind === "adc" && (!Number.isInteger(action.channel) || action.channel < 0 || action.channel > 31 || !Number.isInteger(action.millivolts) || action.millivolts < 0 || action.millivolts > 4294967 || (inputCapabilities !== null && ((inputCapabilities.adcChannels >>> action.channel) & 1) === 0))) ||
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
-          !["gpio", "button", "reset"].includes(action.kind)) {
+          !["gpio", "button", "reset", "adc"].includes(action.kind)) {
           post({ type: "warning", epoch: uartEpoch, message: "board_input: invalid action" });
           break;
         }
         try {
           const appliedTick = emu.current_tick();
           if (action.kind === "gpio") emu.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
+          else if (action.kind === "adc") emu.set_adc_millivolts(action.channel, action.millivolts);
           else if (action.kind === "button") emu.set_button(action.name, action.pressed);
           else emu.board_reset();
           post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action } });

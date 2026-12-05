@@ -1,6 +1,6 @@
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
-export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" }>;
+export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" | "adc" }>;
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
@@ -127,7 +127,7 @@ export type WorkerEvent =
   | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }
-  | { type: "host_drives"; epoch: number; driven: Record<number, "high" | "low"> }
+  | { type: "host_drives"; epoch: number; driven: Record<number, "high" | "low">; analog: Record<number, number> }
   | { type: "recording"; epoch: number; state: "fresh" }
   | { type: "recording"; epoch: number; state: "invalid"; reason: string }
   /**

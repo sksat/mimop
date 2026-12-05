@@ -50,6 +50,17 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "warning", epoch: 0, message: "board_input: unsupported" });
     expect(result.current.pendingDrives.size).toBe(0);
   });
+  it("records ADC acknowledgments and scenario host levels", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { ...emptyInputs, adcChannels: 1 } });
+    act(() => result.current.sendBoardInput({ kind: "adc", channel: 0, millivolts: 1650 }));
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "board_input", action: { kind: "adc", channel: 0, millivolts: 1650 } });
+    simulateEvent({ type: "recording", epoch: 0, state: "fresh" });
+    simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 3, action: { kind: "adc", channel: 0, millivolts: 1650 } } });
+    expect(result.current.recording.analog[0]).toBe(1650);
+    simulateEvent({ type: "host_drives", epoch: 0, driven: {}, analog: { 0: 3300 } });
+    expect(result.current.recording.analog[0]).toBe(3300);
+  });
   it("tracks recording acknowledgments and filters stale epochs", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 1, reset: true } });

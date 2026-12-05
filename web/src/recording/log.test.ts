@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drivenPins, exportBlockReason, initialRecording, recordingReducer, RECORDING_MAX_ENTRIES } from "./log";
+import { analogLevels, drivenPins, exportBlockReason, initialRecording, recordingReducer, RECORDING_MAX_ENTRIES } from "./log";
 
 describe("recording reducer", () => {
   it("shows host drives retained after a scenario without validating its old log", () => {
@@ -7,6 +7,16 @@ describe("recording reducer", () => {
     const state = recordingReducer(invalid, { type: "host_drives", driven: { 2: "high", 3: "low" } });
     expect([...drivenPins(state)]).toEqual([[2, "high"], [3, "low"]]);
     expect(exportBlockReason(state)).toBe("scenario ran");
+  });
+  it("tracks ADC inputs through reset and replaces them after scenario", () => {
+    let state = recordingReducer(initialRecording(), { type: "fresh" });
+    state = recordingReducer(state, { type: "applied", entry: { tick: 1, action: { kind: "adc", channel: 0, millivolts: 1650 } } });
+    state = recordingReducer(state, { type: "applied", entry: { tick: 2, action: { kind: "reset" } } });
+    expect(analogLevels(state).get(0)).toBe(1650);
+    state = recordingReducer(state, { type: "invalid", reason: "scenario ran" });
+    expect(analogLevels(state).size).toBe(0);
+    state = recordingReducer(state, { type: "host_drives", driven: {}, analog: { 2: 3300 } });
+    expect([...analogLevels(state)]).toEqual([[2, 3300]]);
   });
   it("starts fresh, keeps applied inputs after invalidation, and tracks physical drives", () => {
     let state = recordingReducer(initialRecording(), { type: "fresh" });
@@ -23,7 +33,7 @@ describe("recording reducer", () => {
     expect([...drivenPins(state)]).toEqual([[4, "high"]]);
     expect(state.entries).toHaveLength(5);
     expect(exportBlockReason(state)).toBe("scenario ran");
-    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false, driven: {} });
+    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false, driven: {}, analog: {} });
   });
 
   it("caps entries and blocks truncated export", () => {

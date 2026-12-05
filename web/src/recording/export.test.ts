@@ -11,6 +11,13 @@ const entries: RecordedInput[] = [
 ];
 
 describe("recording export", () => {
+  it("exports ADC values as TOML floats and integer millivolt scenario calls", () => {
+    const adc: RecordedInput[] = [0, 1, 1650, 3000, 3300, 5000].map((millivolts) => ({ tick: 0, action: { kind: "adc", channel: 2, millivolts } }));
+    const toml = toInputScriptToml(adc, { board: "pico" });
+    for (const volts of ["0.0", "0.001", "1.65", "3.0", "3.3", "5.0"]) expect(toml).toContain(`volts = ${volts}\n`);
+    expect(toml.match(/adc = 2/g)).toHaveLength(6);
+    expect(toScenarioTs(adc, { board: "pico", sysClkHz: 125000000, endTick: 0 })).toContain("s.adc(2).setMillivolts(1650);");
+  });
   it("includes the exact recording end tick in TOML guidance", () => {
     expect(toInputScriptToml([], { board: "pico", endTick: 250000, sysClkHz: 125000000 })).toContain("--input <file> --timeout 250000\n# Recording ended at tick 250000 (2ms)");
   });
