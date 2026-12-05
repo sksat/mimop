@@ -87,8 +87,7 @@ fn sdk_macro_encodings_match_the_assembler() {
         };
         src += &format!("{name}{args}\n");
     }
-    let dir = std::env::temp_dir().join(format!("essiun-dcp-enc-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = essiun_testkit::scratch::ScratchDir::new("dcp-enc");
     let (s, o, bin) = (dir.join("t.S"), dir.join("t.o"), dir.join("t.bin"));
     std::fs::write(&s, src).unwrap();
     let ok = Command::new("arm-none-eabi-as")
@@ -110,7 +109,6 @@ fn sdk_macro_encodings_match_the_assembler() {
         .success();
     assert!(ok);
     let bytes = std::fs::read(&bin).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let hws: Vec<u16> = bytes
         .chunks(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))

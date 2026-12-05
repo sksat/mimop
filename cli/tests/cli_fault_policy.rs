@@ -56,12 +56,11 @@ fn udf_elf() -> Vec<u8> {
     elf
 }
 
-fn write_elf(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("essiun-cli-fault-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn write_elf(name: &str) -> (essiun_testkit::scratch::ScratchDir, PathBuf) {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-fault");
     let path = dir.join(name);
     std::fs::write(&path, udf_elf()).unwrap();
-    path
+    (dir, path)
 }
 
 fn run(args: &[&str]) -> (i32, String) {
@@ -77,7 +76,7 @@ fn run(args: &[&str]) -> (i32, String) {
 
 #[test]
 fn deliver_is_the_default_and_prints_the_lockup_report() {
-    let elf = write_elf("default.elf");
+    let (_dir, elf) = write_elf("default.elf");
     let elf = elf.to_str().unwrap();
     for extra in [&[][..], &["--fault-policy", "deliver"][..]] {
         let mut args = vec!["run", elf, "--board", "pico2", "--timeout", "100"];
@@ -102,7 +101,7 @@ fn deliver_is_the_default_and_prints_the_lockup_report() {
 
 #[test]
 fn halt_policy_stops_before_delivery_without_a_lockup() {
-    let elf = write_elf("halt.elf");
+    let (_dir, elf) = write_elf("halt.elf");
     let (code, stderr) = run(&[
         "run",
         elf.to_str().unwrap(),
@@ -123,7 +122,7 @@ fn halt_policy_stops_before_delivery_without_a_lockup() {
 
 #[test]
 fn check_prints_the_lockup_report_on_failure() {
-    let elf = write_elf("check.elf");
+    let (_dir, elf) = write_elf("check.elf");
     let (code, stderr) = run(&[
         "check",
         elf.to_str().unwrap(),
@@ -140,7 +139,7 @@ fn check_prints_the_lockup_report_on_failure() {
 
 #[test]
 fn rp2040_boards_deliver_and_halt() {
-    let elf = write_elf("rp2040.elf");
+    let (_dir, elf) = write_elf("rp2040.elf");
     for board in ["pico", "xiao-rp2040"] {
         let base = [
             "run",
@@ -172,7 +171,7 @@ fn rp2040_boards_deliver_and_halt() {
 
 #[test]
 fn invalid_policy_value_is_a_usage_error() {
-    let elf = write_elf("bad.elf");
+    let (_dir, elf) = write_elf("bad.elf");
     let (code, stderr) = run(&["run", elf.to_str().unwrap(), "--fault-policy", "ignore"]);
     assert_eq!(code, 2, "{stderr}");
     assert!(

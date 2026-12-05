@@ -5,5 +5,6 @@ pub mod firmware;
 pub mod firmware_fixture;
 pub mod peripheral;
 pub mod properties;
+pub mod scratch;
 pub mod spec_doc;
 pub mod toolchain;

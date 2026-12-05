@@ -307,23 +307,7 @@ fn zero_width_mtval_uses_zero_in_trap_expectations() {
     let output = results("d3a91f6c\n03000353\n00000007\n800015a8\n80005008\n");
     assert!(output.contains(".word 0x800015a8\nsig_end_canary:\n.word 0x00000000\n"));
 }
-struct Temp(PathBuf);
-impl Temp {
-    fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "essiun-act-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        fs::create_dir_all(&p).unwrap();
-        Self(p)
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+
 fn build(case: &Case, out: &Path, signature: bool, result: Option<&Path>) -> Result<(), String> {
     let source = checkout().join("tests").join(&case.relative);
     let name = case.relative.file_name().unwrap().to_string_lossy();
@@ -509,18 +493,18 @@ impl BusAccessor<()> for Bus {
     }
 }
 fn run(case: &Case) -> Result<(), String> {
-    let temp = Temp::new();
+    let temp = essiun_testkit::scratch::ScratchDir::new("act");
     let reference = config_dir()
         .join("refs")
         .join(&case.relative)
         .with_extension("sig");
-    let result = temp.0.join("case.results");
+    let result = temp.join("case.results");
     if case.needs_signature {
         let sig = fs::read_to_string(&reference)
             .map_err(|_| format!("missing reference: {}", reference.display()))?;
         fs::write(&result, results(&sig)).map_err(|e| e.to_string())?;
     }
-    let elf = temp.0.join("case.elf");
+    let elf = temp.join("case.elf");
     build(
         case,
         &elf,
@@ -628,15 +612,15 @@ fn signature_and_selfcheck_layout_match() {
         .iter()
         .find(|c| c.relative.to_string_lossy() == "rv32i/Zaamo/Zaamo-amoadd.w-00.S")
         .unwrap();
-    let temp = Temp::new();
+    let temp = essiun_testkit::scratch::ScratchDir::new("act");
     let reference = config_dir()
         .join("refs")
         .join(&case.relative)
         .with_extension("sig");
-    let result = temp.0.join("case.results");
+    let result = temp.join("case.results");
     fs::write(&result, results(&fs::read_to_string(reference).unwrap())).unwrap();
-    let signature = temp.0.join("signature.elf");
-    let selfcheck = temp.0.join("selfcheck.elf");
+    let signature = temp.join("signature.elf");
+    let selfcheck = temp.join("selfcheck.elf");
     build(case, &signature, true, None).unwrap();
     build(case, &selfcheck, false, Some(&result)).unwrap();
     let symbols = |path: &Path| {
@@ -664,8 +648,8 @@ fn validate_arch_test_build() {
     assert!(available());
     let (cases, _) = selected();
     for case in cases {
-        let temp = Temp::new();
-        let sig_elf = temp.0.join("case.sig.elf");
+        let temp = essiun_testkit::scratch::ScratchDir::new("act");
+        let sig_elf = temp.join("case.sig.elf");
         build(&case, &sig_elf, true, None).unwrap();
         let bytes = fs::read(sig_elf).unwrap();
         let elf = object::File::parse(&*bytes).unwrap();
@@ -690,9 +674,9 @@ fn validate_arch_test_build() {
                 u32::from_le_bytes(word.try_into().unwrap())
             ));
         }
-        let result = temp.0.join("case.results");
+        let result = temp.join("case.results");
         fs::write(&result, results(&sig)).unwrap();
-        build(&case, &temp.0.join("case.elf"), false, Some(&result)).unwrap();
+        build(&case, &temp.join("case.elf"), false, Some(&result)).unwrap();
     }
 }
 
@@ -732,12 +716,12 @@ fn regenerate_arch_test_references() {
         if !case.needs_signature {
             continue;
         }
-        let temp = Temp::new();
-        let elf = temp.0.join("case.sig.elf");
+        let temp = essiun_testkit::scratch::ScratchDir::new("act");
+        let elf = temp.join("case.sig.elf");
         build(&case, &elf, true, None).unwrap();
         // QEMU sends semihosting console output to stderr when stdin is not a
         // terminal, so route it to a dedicated chardev file instead.
-        let semihost = temp.0.join("semihost.out");
+        let semihost = temp.join("semihost.out");
         let chardev = format!("file,id=semi,path={}", semihost.display());
         let args = [
             "-machine",
@@ -762,8 +746,8 @@ fn regenerate_arch_test_references() {
             );
         }
         provenance.push_str(&format!("{}\n", case.relative.display()));
-        let stdout = temp.0.join("qemu.stdout");
-        let stderr = temp.0.join("qemu.stderr");
+        let stdout = temp.join("qemu.stdout");
+        let stderr = temp.join("qemu.stderr");
         let mut child = Command::new(&qemu)
             .args(args)
             .stdout(fs::File::create(&stdout).unwrap())

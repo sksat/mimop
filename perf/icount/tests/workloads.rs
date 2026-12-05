@@ -1,14 +1,7 @@
-struct Cleanup(std::path::PathBuf);
-impl Drop for Cleanup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 #[test]
 fn tiny_native_runs() {
-    let out = std::env::temp_dir().join(format!("essiun-icount-test-{}", std::process::id()));
-    let _cleanup = Cleanup(out.clone());
-    if let Err(e) = essiun_icount::workloads::build_all(&out) {
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-test");
+    if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
         if e.contains("missing toolchain") || e.contains("missing FreeRTOS-Kernel submodule") {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -34,7 +27,7 @@ fn tiny_native_runs() {
         } else {
             1000
         };
-        let result = essiun_icount::workloads::run(&id, &out, amount, warmup).unwrap();
+        let result = essiun_icount::workloads::run(&id, out.path(), amount, warmup).unwrap();
         if id.contains("dma_uart_tx_loop")
             || id == "rp2350/dma_memcpy_loop/run_until"
             || matches!(

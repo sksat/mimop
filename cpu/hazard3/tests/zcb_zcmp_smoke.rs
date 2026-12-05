@@ -20,8 +20,7 @@ fn clang_assembled_zcb_zcmp() {
         );
         return;
     }
-    let dir = std::env::temp_dir().join(format!("essiun-zcmp-smoke-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = essiun_testkit::scratch::ScratchDir::new("zcmp-smoke");
     let source = dir.join("smoke.S");
     let elf = dir.join("smoke.elf");
     std::fs::write(
@@ -84,5 +83,4 @@ tohost: .word 0
     assert_eq!(hart.reg(10), 27);
     assert_eq!(hart.reg(8), 42);
     assert_eq!(hart.reg(2), 1024);
-    std::fs::remove_dir_all(dir).unwrap();
 }

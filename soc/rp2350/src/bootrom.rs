@@ -376,10 +376,7 @@ mod tests {
 
     #[test]
     fn hand_encodings_match_arm_assembler_when_available() {
-        let dir = std::env::temp_dir().join(format!("essiun-bootrom-{}", std::process::id()));
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            panic!("temp dir: {e}");
-        }
+        let dir = essiun_testkit::scratch::ScratchDir::new("bootrom");
         let src = dir.join("rom.s");
         let obj = dir.join("rom.o");
         let bin = dir.join("rom.bin");
@@ -430,6 +427,5 @@ mod tests {
         let bytes = std::fs::read(bin).expect("assembled binary");
         let end = STUB_OFFSET + ARM_FUNCTIONS.len() * 2;
         assert_eq!(&ROM_IMAGE[..end], &bytes[..end]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

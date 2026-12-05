@@ -54,7 +54,8 @@ use std::time::Duration;
 /// two locks taken by [`serialize`]; see the module doc).
 static TEST_MUTEX: Mutex<()> = Mutex::new(());
 
-/// Path of the cross-process lock file taken by [`serialize`].
+/// Path of the intentionally persistent cross-process lock file taken by
+/// [`serialize`]; test binaries must share the same file.
 fn bmp_e2e_lock_path() -> PathBuf {
     std::env::temp_dir().join("essiun-bmp_e2e.lock")
 }

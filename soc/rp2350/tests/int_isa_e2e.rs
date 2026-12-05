@@ -161,13 +161,13 @@ fn codegen_coverage_is_tolerant_of_objdump_spelling() {
 }
 
 fn report_codegen_coverage(elf: &[u8]) {
-    let path = std::env::temp_dir().join(format!("essiun-int-isa-{}.elf", std::process::id()));
+    let dir = essiun_testkit::scratch::ScratchDir::new("int-isa");
+    let path = dir.join("firmware.elf");
     std::fs::write(&path, elf).expect("write temp ELF");
     let out = std::process::Command::new("arm-none-eabi-objdump")
         .arg("-d")
         .arg(&path)
         .output();
-    let _ = std::fs::remove_file(&path);
     let Ok(out) = out else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi-objdump unavailable for codegen coverage report",

@@ -32,12 +32,6 @@ fn rtl_compatible_source(name: &str, source: &str) -> String {
         source.to_owned()
     }
 }
-struct TempDir(std::path::PathBuf);
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 #[test]
 fn riscv_tests() {
     let override_root = std::env::var("ESSIUN_RISCV_TESTS_DIR").ok();
@@ -95,9 +89,7 @@ fn riscv_tests() {
         );
         return;
     }
-    let temp = std::env::temp_dir().join(format!("essiun-riscv-{}", std::process::id()));
-    std::fs::create_dir_all(&temp).unwrap();
-    let _cleanup = TempDir(temp.clone());
+    let temp = essiun_testkit::scratch::ScratchDir::new("riscv");
     let mut passed = 0;
     let mut skipped = 0;
     let mut failed = Vec::new();

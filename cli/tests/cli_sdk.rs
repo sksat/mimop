@@ -8,11 +8,8 @@ use essiun_testkit::firmware::{
 static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
 
 fn run_image(image: &[u8], board: &str, timeout: &str, verbose: bool) -> std::process::Output {
-    let path = std::env::temp_dir().join(format!(
-        "essiun-sdk-cli-{}-{:?}.elf",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-cli");
+    let path = dir.join("firmware.elf");
     std::fs::write(&path, image).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_essiun"));
     command.args([
@@ -27,7 +24,6 @@ fn run_image(image: &[u8], board: &str, timeout: &str, verbose: bool) -> std::pr
         command.arg("--verbose");
     }
     let output = command.output().unwrap();
-    std::fs::remove_file(path).unwrap();
     assert!(
         output.status.success(),
         "{board}: {}",
@@ -85,7 +81,8 @@ fn rp2350_sdk_trace_pc() {
     else {
         return;
     };
-    let path = std::env::temp_dir().join(format!("essiun-sdk-trace-{}.elf", std::process::id()));
+    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-trace");
+    let path = dir.join("firmware.elf");
     std::fs::write(&path, &fw.hello_serial).unwrap();
     for board in ["pico2", "xiao-rp2350"] {
         let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
@@ -104,5 +101,4 @@ fn rp2350_sdk_trace_pc() {
         assert!(trace.status.success(), "{board}: {stderr}");
         assert!(stderr.contains("PC=0x"), "{board}: {stderr}");
     }
-    std::fs::remove_file(path).unwrap();
 }

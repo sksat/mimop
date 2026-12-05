@@ -6,10 +6,8 @@ use essiun_wave::signal::{SignalKind, Value};
 use essiun_wave::uart_line::UartLineDecoder;
 use essiun_wave::vcd::reader::VcdCapture;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("essiun-wave-cli-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> essiun_testkit::scratch::ScratchDir {
+    essiun_testkit::scratch::ScratchDir::new(&format!("wave-cli-{name}"))
 }
 fn firmware(dir: &Path, avr: bool) -> PathBuf {
     let file = dir.join(if avr { "idle-avr.bin" } else { "idle-arm.bin" });
@@ -33,10 +31,7 @@ fn run(args: &[&str]) -> Output {
 fn tick(capture: &VcdCapture, time: u64) -> u64 {
     (u128::from(time) * capture.timescale_fs * 125_000_000 / 1_000_000_000_000_000) as u64
 }
-fn build_fixture(name: &str) -> Option<PathBuf> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+fn build_fixture(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
     if Command::new("arm-none-eabi-as")
         .arg("--version")
         .output()
@@ -49,10 +44,7 @@ fn build_fixture(name: &str) -> Option<PathBuf> {
         essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return None;
     }
-    let dir = scratch(&format!(
-        "{name}-{}",
-        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = scratch(name);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("tests/fixtures").join(format!("{name}.s"));
     let obj = dir.join(format!("{name}.o"));
@@ -82,12 +74,12 @@ fn build_fixture(name: &str) -> Option<PathBuf> {
         "{}",
         String::from_utf8_lossy(&ld_out.stderr)
     );
-    Some(elf)
+    Some((dir, elf))
 }
 
 #[test]
 fn pico_blink_recording_preserves_state_and_period() {
-    let Some(fw) = build_fixture("blink_fast") else {
+    let Some((_fw_dir, fw)) = build_fixture("blink_fast") else {
         return;
     };
     let dir = scratch("blink_fast");
@@ -128,7 +120,7 @@ fn pico_blink_recording_preserves_state_and_period() {
 
 #[test]
 fn input_observing_firmware_edges_follow_events_and_replay() {
-    let Some(fw) = build_fixture("input_observer") else {
+    let Some((_fw_dir, fw)) = build_fixture("input_observer") else {
         return;
     };
     let dir = scratch("input_observer");
@@ -205,7 +197,7 @@ fn input_observing_firmware_edges_follow_events_and_replay() {
 #[test]
 fn input_recording_replays_byte_identical_vcd() {
     let dir = scratch("replay");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let script = dir.join("input.toml");
     let recorded = dir.join("recorded.json");
     let first = dir.join("first.vcd");
@@ -260,7 +252,7 @@ fn input_recording_replays_byte_identical_vcd() {
 #[test]
 fn mapped_stimulus_matches_input_script() {
     let dir = scratch("stimulus");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let script = dir.join("input.toml");
     let direct = dir.join("direct.vcd");
     let mapped = dir.join("mapped.vcd");
@@ -314,7 +306,7 @@ fn mapped_stimulus_matches_input_script() {
 #[test]
 fn arduino_d_label_and_adc_are_accepted() {
     let dir = scratch("avr");
-    let fw = firmware(&dir, true);
+    let fw = firmware(dir.path(), true);
     let script = dir.join("input.toml");
     let vcd = dir.join("avr.vcd");
     std::fs::write(&script, "version = 1\n[[event]]\ntick = 0\ngpio = 'D13'\nlevel = 'high'\n[[event]]\ntick = 1\nadc = 0\nvolts = 1.0\n").unwrap();
@@ -352,7 +344,7 @@ fn debugger_rejects_wave_options_before_starting() {
 #[test]
 fn check_accepts_wave_inputs_before_assertions() {
     let dir = scratch("check");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let script = dir.join("events.toml");
     let vcd = dir.join("check.vcd");
     std::fs::write(
@@ -385,7 +377,7 @@ fn check_accepts_wave_inputs_before_assertions() {
 #[test]
 fn unsupported_and_unknown_actions_fail_before_run() {
     let dir = scratch("errors");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let script = dir.join("event.toml");
     for (event, needle) in [
         ("gpio = 'NO_SUCH_PIN'\nlevel = 'high'", "unknown pin"),
@@ -415,7 +407,7 @@ fn unsupported_and_unknown_actions_fail_before_run() {
 
 #[test]
 fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
-    let Some(fw) = build_fixture("reset_banner") else {
+    let Some((_fw_dir, fw)) = build_fixture("reset_banner") else {
         return;
     };
     let dir = scratch("reset-event");
@@ -487,7 +479,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
 #[test]
 fn gpio_in_is_recorded_after_firmware_load() {
     let dir = scratch("gpio-in");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let vcd = dir.join("gpio.vcd");
     let script = dir.join("applied.toml");
     let out = run(&[
@@ -522,7 +514,7 @@ fn gpio_in_is_recorded_after_firmware_load() {
 #[test]
 fn startup_button_label_is_in_applied_log() {
     let dir = scratch("button");
-    let fw = firmware(&dir, false);
+    let fw = firmware(dir.path(), false);
     let circuit = dir.join("circuit.json");
     let script = dir.join("applied.toml");
     std::fs::write(&circuit, r#"{"devices":[{"device_type":"PushButton","label":"SW"}],"connections":[{"gpio":0,"device_index":0,"port":"out"}]}"#).unwrap();
@@ -739,7 +731,7 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
             std::fs::write(&path, elf).unwrap();
             path
         } else {
-            firmware(&dir, false)
+            firmware(dir.path(), false)
         };
         let script = dir.join("events.toml");
         let first = dir.join("first.vcd");
@@ -859,9 +851,10 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
             "pico2",
             essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio").map(
                 |bytes| {
-                    let path = scratch("fast_pico2").join("fw.elf");
+                    let dir = scratch("fast_pico2");
+                    let path = dir.join("fw.elf");
                     std::fs::write(&path, bytes).unwrap();
-                    path
+                    (dir, path)
                 },
             ),
         ),
@@ -872,14 +865,15 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
                 "int0_eeprom_counter",
             )
             .map(|bytes| {
-                let path = scratch("fast_uno").join("fw.elf");
+                let dir = scratch("fast_uno");
+                let path = dir.join("fw.elf");
                 std::fs::write(&path, bytes).unwrap();
-                path
+                (dir, path)
             }),
         ),
     ];
     for (board, fw) in configs {
-        let Some(fw) = fw else {
+        let Some((_fw_dir, fw)) = fw else {
             essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{board}: toolchain unavailable"
             ));
@@ -939,7 +933,7 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
 
 #[test]
 fn steps_without_vcd_applies_tick_zero_before_first_step() {
-    let Some(fw) = build_fixture("input_observer") else {
+    let Some((_fw_dir, fw)) = build_fixture("input_observer") else {
         return;
     };
     let dir = scratch("steps_tick_zero");
@@ -1029,7 +1023,7 @@ fn session_split_limits_match_step_mode_with_real_firmware() {
         assert_eq!(fast.0[1].0, fast.0[2].0);
     }
 
-    if let Some(fw) = build_fixture("input_observer") {
+    if let Some((_fw_dir, fw)) = build_fixture("input_observer") {
         check(
             essiun_rp_pico::PicoSystem::new,
             &std::fs::read(fw).unwrap(),

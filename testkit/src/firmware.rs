@@ -61,7 +61,8 @@ pub const PICO_SDK_HELLO_SERIAL_LINE: &[u8] = b"Hello, world!\r\n";
 pub const PICO_SDK_HELLO_TIMER_PREFIX: &[u8] = b"Hello Timer!\r\n";
 
 /// Build pico-sdk 2.3.1 examples in a persistent CMake tree keyed by the
-/// canonical SDK and source paths. Builds are locked across test processes;
+/// canonical SDK and source paths. This cache intentionally persists so
+/// later test binaries can reuse it. Builds are locked across test processes;
 /// later calls reuse CMake's incremental build. Missing or incompatible SDK
 /// or toolchain returns `None` locally, or panics with
 /// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
@@ -303,18 +304,9 @@ fn read_elf(elf: &Path) -> Vec<u8> {
 /// which races when multiple test *binaries* build the same firmware
 /// concurrently under one `cargo test` run (observed as flaky E2E
 /// failures: one binary reads a half-written ELF). A unique
-/// pid + sequence scratch dir makes every build independent.
-fn build_scratch_dir() -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "essiun-fw-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir)
-        .unwrap_or_else(|e| panic!("failed to create build scratch dir {dir:?}: {e}"));
-    dir
+/// scratch dir makes every build independent.
+fn build_scratch_dir() -> crate::scratch::ScratchDir {
+    crate::scratch::ScratchDir::new("fw")
 }
 
 /// Build a Cortex-M33 C firmware ELF with a separate startup assembly.
@@ -976,8 +968,9 @@ mod tests {
     /// A throwaway "crate" whose `tests/firmware/` holds the given files
     /// plus the real RP2350 linker script (both firmware-dir resolvers
     /// accept any directory containing `minimal.ld`).
-    fn fake_manifest(files: &[(&str, &str)]) -> String {
-        let root = build_scratch_dir().join("manifest");
+    fn fake_manifest(files: &[(&str, &str)]) -> (crate::scratch::ScratchDir, String) {
+        let scratch = build_scratch_dir();
+        let root = scratch.join("manifest");
         let fw = root.join("tests/firmware");
         std::fs::create_dir_all(&fw).unwrap();
         let ld = m33_firmware_dir(env!("CARGO_MANIFEST_DIR")).join("minimal.ld");
@@ -985,7 +978,7 @@ mod tests {
         for (name, body) in files {
             std::fs::write(fw.join(name), body).unwrap();
         }
-        root.to_str().unwrap().to_string()
+        (scratch, root.to_str().unwrap().to_string())
     }
 
     /// Run `build`, expecting a panic whose message contains `needle`.
@@ -1034,7 +1027,7 @@ mod tests {
 
     #[test]
     fn asm_assemble_failure_panics_with_stderr() {
-        let m = fake_manifest(&[("bad.s", BAD_ASM)]);
+        let (_scratch, m) = fake_manifest(&[("bad.s", BAD_ASM)]);
         if !has_tools(&ARM_ASM) {
             assert!(!has_tools(&ARM_ASM));
             return;
@@ -1050,7 +1043,7 @@ mod tests {
         if !has_tools(&ARM_ASM) {
             return;
         }
-        let m = fake_manifest(&[("linkfail.s", LINK_FAIL_ASM)]);
+        let (_scratch, m) = fake_manifest(&[("linkfail.s", LINK_FAIL_ASM)]);
         expect_build_panic("build_m33_asm", "no_such_symbol", || {
             build_m33_asm(&m, "linkfail")
         });
@@ -1059,7 +1052,7 @@ mod tests {
 
     #[test]
     fn c_compile_failure_panics_with_stderr() {
-        let m = fake_manifest(&[("bad.c", BAD_C), ("bad_startup.s", GOOD_ASM)]);
+        let (_scratch, m) = fake_manifest(&[("bad.c", BAD_C), ("bad_startup.s", GOOD_ASM)]);
         if has_tools(&ARM_C) {
             expect_build_panic("build_m33_c", "this_is_not_declared", || {
                 build_m33_c(&m, "bad")
@@ -1079,7 +1072,7 @@ mod tests {
 
     #[test]
     fn c_startup_failure_panics_with_stderr() {
-        let m = fake_manifest(&[("ok.c", GOOD_C), ("ok_startup.s", BAD_ASM)]);
+        let (_scratch, m) = fake_manifest(&[("ok.c", GOOD_C), ("ok_startup.s", BAD_ASM)]);
         if has_tools(&ARM_C) {
             expect_build_panic("build_m33_c", "this_is_not_an_insn", || {
                 build_m33_c(&m, "ok")
@@ -1095,7 +1088,7 @@ mod tests {
 
     #[test]
     fn good_sources_still_build() {
-        let m = fake_manifest(&[
+        let (_scratch, m) = fake_manifest(&[
             ("good.s", GOOD_ASM),
             ("good.c", GOOD_C),
             ("good_startup.s", GOOD_ASM),

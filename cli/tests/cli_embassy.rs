@@ -7,7 +7,8 @@ fn run_embassy_hello_prints_first_line() {
     let Some(fw) = essiun_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let path = std::env::temp_dir().join(format!("essiun-embassy-{}.elf", std::process::id()));
+    let dir = essiun_testkit::scratch::ScratchDir::new("embassy");
+    let path = dir.join("firmware.elf");
     std::fs::write(&path, fw.hello).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
         .args([
@@ -20,7 +21,6 @@ fn run_embassy_hello_prints_first_line() {
         ])
         .output()
         .unwrap();
-    std::fs::remove_file(path).unwrap();
     assert!(
         output.status.success(),
         "{}",

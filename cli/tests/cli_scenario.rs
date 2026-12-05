@@ -1,7 +1,6 @@
 #![cfg(feature = "scenario")]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use essiun_wave::signal::{SignalKind, Value};
@@ -18,15 +17,8 @@ fn example(name: &str) -> PathBuf {
 }
 /// Unique per call: tests run in parallel and several build the same
 /// firmware, so a shared directory lets one test read a half-written ELF.
-fn scratch(name: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "essiun-scenario-{}-{}-{name}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).unwrap();
-    path
+fn scratch(name: &str) -> essiun_testkit::scratch::ScratchDir {
+    essiun_testkit::scratch::ScratchDir::new(&format!("scenario-{name}"))
 }
 fn tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
@@ -39,7 +31,7 @@ fn checked(command: &mut Command) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-fn build(name: &str) -> Option<PathBuf> {
+fn build(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
     let dir = scratch(name);
     let elf = dir.join(format!("{name}.elf"));
     if name == "uno" {
@@ -118,7 +110,7 @@ fn build(name: &str) -> Option<PathBuf> {
                 .arg(&elf),
         );
     }
-    Some(elf)
+    Some((dir, elf))
 }
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_essiun"))
@@ -178,7 +170,7 @@ fn examples_pass() {
         ("s6", "s6_mirror_monitor.ts"),
         ("uno", "uno_button_led.ts"),
     ] {
-        let Some(fw) = build(name) else {
+        let Some((_fw_dir, fw)) = build(name) else {
             continue;
         };
         let output = run_example(&fw, &example(script), &[]);
@@ -187,11 +179,12 @@ fn examples_pass() {
 }
 #[test]
 fn failure_and_input_errors() {
-    let Some(fw) = build("s6") else {
+    let Some((_fw_dir, fw)) = build("s6") else {
         return;
     };
     let script = fixture("s6_too_tight.ts");
-    let report = scratch("negative").join("report.json");
+    let report_dir = scratch("negative");
+    let report = report_dir.join("report.json");
     let output = run_example(
         &fw,
         &script,
@@ -224,7 +217,8 @@ fn failure_and_input_errors() {
     let bad = run_example(&fw, &script, &["--steps", "10"]);
     assert_eq!(bad.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("--steps"));
-    let compile = scratch("bad-ts").join("bad.ts");
+    let compile_dir = scratch("bad-ts");
+    let compile = compile_dir.join("bad.ts");
     std::fs::write(&compile, "export default async function(s) { const = ; }\n").unwrap();
     let output = run_example(&fw, &compile, &[]);
     assert_eq!(output.status.code(), Some(2));
@@ -232,7 +226,7 @@ fn failure_and_input_errors() {
 }
 #[test]
 fn explicit_zero_timeout_stops_scenario_at_initial_boundary() {
-    let Some(fw) = build("s6") else {
+    let Some((_fw_dir, fw)) = build("s6") else {
         return;
     };
     let output = run_example(&fw, &fixture("s6_too_tight.ts"), &["--timeout", "0"]);
@@ -243,7 +237,7 @@ fn explicit_zero_timeout_stops_scenario_at_initial_boundary() {
 }
 #[test]
 fn unbounded_wait_reports_source_and_no_deadline() {
-    let Some(fw) = build("s6") else {
+    let Some((_fw_dir, fw)) = build("s6") else {
         return;
     };
     let dir = scratch("unbounded_wait");
@@ -263,7 +257,7 @@ fn unbounded_wait_reports_source_and_no_deadline() {
 }
 #[test]
 fn determinism_vcd_and_replay() {
-    let Some(s2) = build("s2") else {
+    let Some((_s2_dir, s2)) = build("s2") else {
         return;
     };
     let dir = scratch("determinism");
@@ -283,7 +277,7 @@ fn determinism_vcd_and_replay() {
     );
     assert_eq!(json(&third)["passed"], true);
     assert_ne!(json(&first)["inputs"], json(&third)["inputs"]);
-    let Some(s1) = build("s1") else {
+    let Some((_s1_dir, s1)) = build("s1") else {
         return;
     };
     let vcd = dir.join("s1.vcd");
@@ -338,7 +332,7 @@ fn determinism_vcd_and_replay() {
 }
 #[test]
 fn check_scenario_and_assert() {
-    let Some(fw) = build("s1") else {
+    let Some((_fw_dir, fw)) = build("s1") else {
         return;
     };
     let output = run(&[
