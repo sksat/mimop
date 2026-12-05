@@ -417,7 +417,10 @@ pub fn enter_tail_chained<P: MainlineProfile>(
 /// MVP supports Thread+MSP, Thread+PSP, and Handler+MSP returns. The
 /// active-exception bookkeeping is performed by the system layer on the
 /// per-core active-exception stack held in [`Scs`] — see
-/// `Rp2350System::step_core`.
+/// `Rp2350System::step_core`. For Armv7-M, the SoC must call
+/// [`super::mainline::exc_return::exc_return_integrity`] before this helper;
+/// an invalid value must leave the frame and CPU untouched. Checks involving
+/// CCR.NONBASETHRDENA, other active exceptions, and IPSR are SoC-level.
 pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut GenericCpuState<P>,
     bus: &mut B,

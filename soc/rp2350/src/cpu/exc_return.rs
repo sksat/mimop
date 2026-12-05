@@ -1,3 +1,6 @@
+use super::MainlineArch;
+use super::profile::MainlineProfile;
+
 /// EXC_RETURN magic values (ARMv8-M, no Security Extensions, FType=1).
 ///
 /// FType (bit 4) == 1 means the stacked frame is the *basic* 8-word integer
@@ -33,4 +36,33 @@ pub const EXC_RETURN_FTYPE_BIT: u32 = 1 << 4;
 /// performs the unstacking.
 pub fn is_exc_return(value: u32) -> bool {
     value & 0xFFFF_FFE0 == 0xFFFF_FFE0
+}
+
+/// Invalid architectural EXC_RETURN value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidExcReturn;
+
+/// Check the CPU-only Armv7-M EXC_RETURN value before any frame read or state
+/// mutation (DDI 0403E B1.5.8). A system must separately check
+/// CCR.NONBASETHRDENA, return to Thread with other active exceptions, and
+/// IPSR consistency against its own exception controller.
+///
+/// Armv8-M has additional DCRS/ES/S integrity rules that this profile does
+/// not yet model; its existing acceptance behavior is preserved.
+pub fn exc_return_integrity<P: MainlineProfile>(value: u32) -> Result<(), InvalidExcReturn> {
+    if P::ARCH == MainlineArch::V7EM
+        && !matches!(
+            value,
+            EXC_RETURN_HANDLER_MSP_FP
+                | EXC_RETURN_THREAD_MSP_FP
+                | EXC_RETURN_THREAD_PSP_FP
+                | EXC_RETURN_HANDLER_MSP
+                | EXC_RETURN_THREAD_MSP
+                | EXC_RETURN_THREAD_PSP
+        )
+    {
+        Err(InvalidExcReturn)
+    } else {
+        Ok(())
+    }
 }
