@@ -110,6 +110,13 @@ pub struct XiaoRp2350System {
     host_drive: essiun_core::board_io::GpioDrive,
 }
 
+/// Default XIAO RP2350 silicon: RP2350A QFN60, stepping A4.
+/// Both boards use RP2350A (RP2350B is QFN80). RP2350 datasheet Appendix C
+/// lists A4 ROM and CHIP_ID revision 3; 2024 launch units shipped A2 and can
+/// be selected with `--stepping a2`. Vendors do not publish per-unit stepping.
+pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
+    essiun_rp_common::errata::ChipVariant::rp2350_default();
+
 impl XiaoRp2350System {
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
@@ -121,14 +128,21 @@ impl XiaoRp2350System {
     }
     pub fn new() -> Self {
         Self {
-            system: Rp2350System::new(),
+            system: Rp2350System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+                DEFAULT_VARIANT,
+            ))
+            .expect("board default variant"),
             host_drive: essiun_core::board_io::GpioDrive::default(),
         }
     }
 
     pub fn with_arch(arch: ArchSel) -> Self {
         Self {
-            system: Rp2350System::with_arch(arch),
+            system: Rp2350System::with_arch_and_errata(
+                arch,
+                essiun_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
+            )
+            .expect("board default variant"),
             host_drive: essiun_core::board_io::GpioDrive::default(),
         }
     }
@@ -326,6 +340,27 @@ impl BoardControl for XiaoRp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_reset_preserves_variant_and_override() {
+        use essiun_rp_common::errata::{
+            ChipVariant, ErrataConfig, Override, Package, Rp2350Stepping, Stepping,
+        };
+        let variant =
+            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
+        let mut board = XiaoRp2350System::with_errata(
+            ErrataConfig::new(variant).with_override("RP2350-E8", Override::ForceOff),
+        )
+        .unwrap();
+        board.system.step_one();
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        // Tick 0 proves the SoC was rebuilt rather than kept as constructed.
+        assert_eq!(board.system.current_tick(), Tick(0));
+        assert_eq!(board.system.periph.sysctrl.sysinfo.read(0), 0x2000_4927);
+        assert_eq!(board.system.bus.rom().read8(0x13), Some(2));
+        assert!(!board.system.errata().has(essiun_rp2350::errata::RP2350_E8));
+        assert_eq!(board.system.errata_config().variant, variant);
+    }
 
     #[test]
     fn default_state() {

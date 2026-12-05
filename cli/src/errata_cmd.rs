@@ -9,7 +9,7 @@ use crate::run::Board;
 #[derive(Args, Clone, Default)]
 pub struct VariantArgs {
     /// Silicon stepping: B0, B1, B2 (RP2040) or A2, A3, A4 (RP2350)
-    #[arg(long)]
+    #[arg(long, alias = "chip-rev")]
     pub stepping: Option<Stepping>,
     /// Chip package: qfn56, qfn60, or qfn80
     #[arg(long)]
@@ -48,8 +48,10 @@ pub fn resolve(
         };
     };
     let default = match board {
-        Board::Pico | Board::XiaoRp2040 => ChipVariant::rp2040_default(),
-        Board::Pico2 | Board::XiaoRp2350 => ChipVariant::rp2350_default(),
+        Board::Pico => essiun_rp_pico::DEFAULT_VARIANT,
+        Board::XiaoRp2040 => essiun_xiao_rp2040::DEFAULT_VARIANT,
+        Board::Pico2 => essiun_rp_pico2::DEFAULT_VARIANT,
+        Board::XiaoRp2350 => essiun_xiao_rp2350::DEFAULT_VARIANT,
         Board::ArduinoUno => unreachable!(),
     };
     let stepping = args.stepping.unwrap_or(default.stepping);

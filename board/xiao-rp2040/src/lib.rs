@@ -138,6 +138,12 @@ pub struct XiaoRp2040System {
     button_labels: Vec<(String, usize)>,
 }
 
+/// Default XIAO RP2040 silicon: RP2040 B2 in its sole QFN56 package.
+/// B2 has been the production stepping since 2021; early RP2040 boards shipped
+/// B0/B1, selectable with `--stepping`. Vendors do not publish per-unit stepping.
+pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
+    essiun_rp_common::errata::ChipVariant::rp2040_default();
+
 impl XiaoRp2040System {
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
@@ -149,7 +155,10 @@ impl XiaoRp2040System {
     }
     pub fn new() -> Self {
         Self {
-            system: Rp2040System::new(),
+            system: Rp2040System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+                DEFAULT_VARIANT,
+            ))
+            .expect("board default variant"),
             bootsel_pressed: false,
             circuit: None,
             host_drive: essiun_core::board_io::GpioDrive::default(),

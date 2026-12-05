@@ -86,6 +86,24 @@ fn run_and_check_accept_variant_flags_and_print_resolved_state() {
     std::fs::write(&path, 0xe7feu16.to_le_bytes()).unwrap();
     let path = path.to_str().unwrap();
     for command in ["run", "check"] {
+        let base = [
+            command,
+            path,
+            "--board",
+            "pico",
+            "--load-addr",
+            "0x20000000",
+            "--steps",
+            "1",
+            "--chip-rev",
+            "B0",
+            "--package",
+            "qfn56",
+            "--verbose",
+        ];
+        let (status, output) = cli(&base);
+        assert_eq!(status, 0, "{command}: {output}");
+        assert!(output.contains("RP2040-E1 [modelled]"), "{output}");
         let (status, output) = cli(&[
             command,
             path,
@@ -107,6 +125,7 @@ fn run_and_check_accept_variant_flags_and_print_resolved_state() {
         assert!(output.contains("RP2040 B0"), "{output}");
         assert!(output.contains("QFN56"), "{output}");
         assert!(output.contains("active errata"), "{output}");
+        assert!(!output.contains("RP2040-E1 [modelled]"), "{output}");
     }
     std::fs::remove_file(path).unwrap();
 }

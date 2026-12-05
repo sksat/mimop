@@ -235,6 +235,12 @@ pub struct PicoSystem {
     button_labels: Vec<(String, usize)>,
 }
 
+/// Default Pico silicon: RP2040 B2 in its sole QFN56 package.
+/// B2 has been the production stepping since 2021; early Pico units shipped
+/// B0/B1, selectable with `--stepping`. Vendors do not publish per-unit stepping.
+pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
+    essiun_rp_common::errata::ChipVariant::rp2040_default();
+
 impl PicoSystem {
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
@@ -246,7 +252,10 @@ impl PicoSystem {
     }
     pub fn new() -> Self {
         Self {
-            system: Rp2040System::new(),
+            system: Rp2040System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+                DEFAULT_VARIANT,
+            ))
+            .expect("board default variant"),
             bootsel_pressed: false,
             usb_attached: false,
             circuit: None,
@@ -975,5 +984,34 @@ mod semihosting_tests {
             SemihostStop::Call(0)
         );
         assert_eq!(board.current_tick(), Tick(1));
+    }
+}
+
+#[cfg(test)]
+mod variant_reset_tests {
+    use super::*;
+    use essiun_core::board_io::BoardInput;
+    use essiun_rp_common::errata::{
+        ChipVariant, ErrataConfig, Override, Package, Rp2040Stepping, Stepping,
+    };
+
+    #[test]
+    fn run_pin_reset_preserves_variant_and_override() {
+        let variant =
+            ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+        let mut board = PicoSystem::with_errata(
+            ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
+        )
+        .unwrap();
+        board.reset().unwrap();
+        assert_eq!(
+            board
+                .system
+                .read_memory_u64(0x4000_0000, essiun_core::assert_dsl::MemWidth::U32,),
+            Some(0x1000_2927)
+        );
+        assert_eq!(board.system.bus.rom().read8(0x13), Some(1));
+        assert!(!board.system.errata().has(essiun_rp2040::errata::RP2040_E1));
+        assert_eq!(board.system.errata_config().variant, variant);
     }
 }
