@@ -33,6 +33,12 @@ jobs:
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
+      # Test inputs pinned as submodules. FreeRTOS-Kernel's own nested
+      # submodules (partner/community ports) are not needed.
+      - name: Fetch test submodules
+        run: |
+          git submodule update --init third_party/freertos-kernel
+          git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

@@ -20,6 +20,13 @@ fn firmware() -> Option<&'static Vec<u8>> {
             let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             let dir = crate_dir.join("tests/firmware-freertos");
             let kernel = crate_dir.join("../../third_party/freertos-kernel");
+            if !kernel.join("tasks.c").exists() {
+                essiun_testkit::toolchain::require_toolchain_or_skip(
+                    "FreeRTOS-Kernel submodule not initialised; run \
+                     `git submodule update --init third_party/freertos-kernel`",
+                );
+                return None;
+            }
             let sources = [
                 dir.join("startup.s"),
                 dir.join("main.c"),

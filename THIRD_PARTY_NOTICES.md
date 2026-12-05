@@ -23,8 +23,10 @@ in its wasm module and its npm packages (linked as "Licenses" in its header).
 
 ## FreeRTOS-Kernel (MIT)
 
-`third_party/freertos-kernel/` contains upstream FreeRTOS-Kernel V11.3.3
-(commit `89592801dd8b73329a7583719b7e3567b50910e5`). It is built only
+`third_party/freertos-kernel/` is a git submodule of
+<https://github.com/FreeRTOS/FreeRTOS-Kernel> pinned to V11.3.3
+(commit `89592801dd8b73329a7583719b7e3567b50910e5`); essiun does not copy or
+modify its files. It is built only
 into the RP2040 end-to-end test firmware to exercise scheduling, exceptions,
 and deterministic virtual time. The sources in
 `soc/rp2040/tests/firmware-freertos/` are written for essiun under MPL-2.0;
@@ -112,11 +114,11 @@ courtesy.
 
 ## RISC-V riscv-tests (BSD-3-Clause)
 
-The Hazard3 test suite vendors selected ISA sources, scalar macros and physical
-environment files from `riscv-tests` commit
-`9117a35d5a906a1380d50d4d6b87be5e6d29be82`, with `env` at
-`6de71edb142be36319e380ce782c3d1830c65d68`, under
-`cpu/hazard3/tests/riscv-tests/`. The complete license texts are at
-`cpu/hazard3/tests/riscv-tests/LICENSE` and `env/LICENSE` there. See its README
-for the selected files and test adaptations. These files are excluded from the
-published crate by `cpu/hazard3/Cargo.toml`'s `include` allow-list.
+`cpu/hazard3/tests/riscv-tests/` is a git submodule of
+<https://github.com/riscv-software-src/riscv-tests> pinned to commit
+`9117a35d5a906a1380d50d4d6b87be5e6d29be82` (its own `env` submodule at
+`6de71edb142be36319e380ce782c3d1830c65d68`); essiun does not copy or modify
+its files. The Hazard3 test harness (`cpu/hazard3/tests/riscv_tests.rs`)
+applies its few source adaptations at build time. The complete license texts
+are `LICENSE` and `env/LICENSE` in the submodule. The submodule is not part of
+the published crate (`cpu/hazard3/Cargo.toml`'s `include` allow-list).

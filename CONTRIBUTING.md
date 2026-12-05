@@ -38,6 +38,14 @@ for the architecture and lists the remaining work per phase in §14.
 
 CI runs the following; please run them locally before opening a pull request:
 
+Some tests use third-party sources pinned as git submodules (FreeRTOS-Kernel,
+riscv-tests). Fetch them once after cloning; without them those tests skip:
+
+```sh
+git submodule update --init third_party/freertos-kernel
+git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+```
+
 The `icount-gate` job keeps only the Callgrind Ir comparison non-blocking.
 Its Valgrind installation, build, `build-firmware`, and fast-path guards
 are blocking; `continue-on-error` applies only to the gate step.

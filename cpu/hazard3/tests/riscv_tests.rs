@@ -50,10 +50,14 @@ fn riscv_tests() {
             .as_deref()
             .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/riscv-tests")),
     );
-    assert!(
-        root.join("isa/rv32ui/add.S").exists() && root.join("env/p/riscv_test.h").exists(),
-        "invalid riscv-tests checkout (expected {RISCV_TESTS_COMMIT})"
-    );
+    if !(root.join("isa/rv32ui/add.S").exists() && root.join("env/p/riscv_test.h").exists()) {
+        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "riscv-tests checkout missing at {} (expected {RISCV_TESTS_COMMIT}); \
+             run `git submodule update --init --recursive cpu/hazard3/tests/riscv-tests`",
+            root.display()
+        ));
+        return;
+    }
     if root.join(".git").exists() {
         let env = root.join("env");
         for (directory, expected) in [
