@@ -35,6 +35,12 @@ pub struct CoreSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    /// Construction-time silicon and errata selection affect later behaviour.
+    pub variant: essiun_rp_common::errata::ChipVariant,
+    pub errata: essiun_rp_common::errata::ErrataSet,
+    /// DMA state used by CHAIN_TO, CHAN_ABORT, and zero-count completion.
+    pub dma: essiun_rp_common::dma::DmaSettleState,
+    pub dma_last_writer: Option<u8>,
     pub cpu: CpuSnapshot,
     pub core0: CoreSnapshot,
     pub core1: CoreSnapshot,
@@ -165,6 +171,10 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick,
+            variant: sys.variant(),
+            errata: *sys.errata(),
+            dma: sys.dma.settle_state(),
+            dma_last_writer: sys.dma.last_writer(),
             cpu: core0.cpu.clone(),
             nvic_enabled: core0.nvic.enabled,
             nvic_pending: core0.nvic.pending,

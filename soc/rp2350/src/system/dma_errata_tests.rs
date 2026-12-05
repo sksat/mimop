@@ -140,13 +140,21 @@ fn e8_system_table() {
 #[test]
 fn e5_last_writer_abort_chains_to_idle_channel() {
     for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
-        for (off, starts) in [(false, true), (true, false)] {
+        for (off, disable, starts) in [
+            (false, false, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
             let setup = || {
                 let mut sys = system(step, "RP2350-E5", off);
                 configure(&mut sys, 1, 2, 1);
                 configure(&mut sys, 0, 4, 1);
                 mmio_write(&mut sys, 0xc, ctrl(1));
                 assert!(sys.step_one());
+                if disable {
+                    mmio_write(&mut sys, 0x10, ctrl(1) & !1);
+                    mmio_write(&mut sys, 0x50, ctrl(1) & !1);
+                }
                 mmio_write(&mut sys, 0x464, 1);
                 sys
             };
@@ -156,7 +164,10 @@ fn e5_last_writer_abort_chains_to_idle_channel() {
             assert!(!first.busy[1]);
             let second = advance_equal(&mut stepped, &mut batched);
             assert_eq!(second.abort, 0);
-            assert_eq!(second.busy[1], starts, "{step:?} off={off}");
+            assert_eq!(
+                second.busy[1], starts,
+                "{step:?} off={off} disable={disable}"
+            );
             assert_eq!(second.intr & 1, 0);
         }
     }

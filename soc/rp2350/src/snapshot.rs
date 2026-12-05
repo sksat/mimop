@@ -201,6 +201,10 @@ pub struct DmaSnapshot {
     pub intr: u32,
     /// Masked status for IRQ 0..3 (`[INTS0, INTS1, INTS2, INTS3]`).
     pub ints: [u32; 4],
+    /// The last completed bus write affects E5 abort and E8 zero-count chains.
+    pub last_writer: Option<u8>,
+    /// Pending DMA phases affect completion and retrigger timing.
+    pub settle: essiun_rp_common::dma::DmaSettleState,
 }
 
 /// Per-PIO-block snapshot used inside [`PioSnapshot`].
@@ -382,6 +386,10 @@ impl SysTickSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    /// Construction-time silicon selection affects SYSINFO and ROM reads.
+    pub variant: crate::errata::ChipVariant,
+    /// Resolved errata affect later peripheral behaviour.
+    pub errata: crate::errata::ErrataSet,
     /// Complete APB system-control state, including oscillator timing and leniency bits.
     pub sysctrl: crate::sysctrl::SysCtrl,
     pub core0: CoreSnapshot,
@@ -443,6 +451,8 @@ fn capture_dma(sys: &Rp2350System) -> DmaSnapshot {
         channels,
         intr: dma.intr_raw(),
         ints: [dma.ints0(), dma.ints1(), dma.ints2(), dma.ints3()],
+        last_writer: dma.last_writer(),
+        settle: dma.settle_state(),
     }
 }
 
@@ -557,6 +567,8 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick(),
+            variant: sys.variant(),
+            errata: *sys.errata(),
             sysctrl: sys.periph.sysctrl.clone(),
             core0: CoreSnapshot::capture(&sys.core0),
             core1: CoreSnapshot::capture(&sys.core1),
@@ -1252,6 +1264,30 @@ mod tests {
     }
 
     // ---- DMA snapshot ----
+
+    #[test]
+    fn snapshot_captures_variant_errata_and_pending_dma_state() {
+        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let variant =
+            crate::errata::ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60)
+                .unwrap();
+        let mut sys = Rp2350System::with_errata(
+            crate::errata::ErrataConfig::new(variant)
+                .with_override("RP2350-E8", crate::errata::Override::ForceOff),
+        )
+        .unwrap();
+        sys.dma.write_reg(8, 0, WriteKind::Normal);
+        sys.dma.write_reg(12, 1 | (0x3f << 17), WriteKind::Normal);
+        let mut recorder = SnapshotRecorder::new();
+        recorder.capture(&sys, "pending");
+        assert_eq!(recorder[0].variant, variant);
+        assert_eq!(recorder[0].errata, *sys.errata());
+        assert!(!recorder[0].errata.has(crate::errata::RP2350_E8));
+        assert_eq!(recorder[0].dma.settle.zero_new, 1);
+        assert_eq!(recorder[0].dma.last_writer, None);
+    }
 
     #[test]
     fn dma_snapshot_defaults_to_zero() {

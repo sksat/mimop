@@ -283,6 +283,20 @@ impl DmaChannel {
 // DMA Controller
 // ---------------------------------------------------------------------------
 
+/// Pending DMA settle phases that can change future channel behaviour.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DmaSettleState {
+    pub busy_mask: u32,
+    pub zero_new: u32,
+    pub zero_ready: u32,
+    pub abort_new: u32,
+    pub abort_ready: u32,
+    pub abort_retiring: u32,
+    pub abort_retrigger: u32,
+    pub retrigger_completion: u32,
+    pub settle_pending: u32,
+}
+
 /// DMA controller with `N` channels.
 ///
 /// Phase R-4 follow-up: parameterised over the channel count so the same
@@ -400,6 +414,21 @@ impl<const N: usize> DmaControllerN<N> {
     /// The most recent channel whose real bus write completed.
     pub fn last_writer(&self) -> Option<u8> {
         self.last_writer
+    }
+
+    /// Hidden state whose settle timing can affect later DMA transfers.
+    pub fn settle_state(&self) -> DmaSettleState {
+        DmaSettleState {
+            busy_mask: self.busy_mask,
+            zero_new: self.zero_new,
+            zero_ready: self.zero_ready,
+            abort_new: self.abort_new,
+            abort_ready: self.abort_ready,
+            abort_retiring: self.abort_retiring,
+            abort_retrigger: self.abort_retrigger,
+            retrigger_completion: self.retrigger_completion,
+            settle_pending: self.settle_pending,
+        }
     }
 
     /// A completion that can change scheduling or IRQ state leaves an inline window.
