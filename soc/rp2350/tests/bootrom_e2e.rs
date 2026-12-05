@@ -38,7 +38,7 @@ fn run_lookup(code: u16, mask: u16, entry: bool) -> u32 {
     state.reg.pc = 0x2000_0000;
     state.reg.sp_main = 0x2008_0000;
 
-    for _ in 0..100 {
+    for _ in 0..500 {
         if !sys.step_one() {
             break;
         }
@@ -85,4 +85,21 @@ fn lookup_entry_returns_the_value_field_address() {
     let addr = run_lookup(0x5253, 4, true);
     assert_eq!(addr, bootrom::ROM_TABLE_ADDR as u32 + 4);
     assert_eq!(run_lookup(0x9999, 4, true), 0);
+}
+
+#[test]
+fn get_sys_info_stub_halts_with_function_name() {
+    let addr = run_lookup(
+        u16::from_le_bytes(*b"GS"),
+        bootrom::RT_FLAG_FUNC_ARM_NONSEC,
+        false,
+    );
+    assert_ne!(addr, 0);
+    let mut sys = Rp2350System::new();
+    let CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!()
+    };
+    state.reg.pc = addr & !1;
+    assert!(!sys.step_one());
+    assert!(sys.halt_reason().unwrap().contains("'GS' (get_sys_info)"));
 }

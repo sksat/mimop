@@ -21,7 +21,8 @@ impl Default for Pads {
         bank0[50] = 0x5a;
         Self {
             bank0,
-            qspi: [0, 0x156, 0x156, 0x156, 0x15a, 0x15a, 0x15a],
+            // §5.2.2 removes QSPI pad isolation before image boot.
+            qspi: [0, 0x56, 0x56, 0x56, 0x5a, 0x5a, 0x5a],
             input_read_lo: false,
             input_read_hi: false,
         }

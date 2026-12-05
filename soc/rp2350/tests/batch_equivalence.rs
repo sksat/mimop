@@ -2095,6 +2095,70 @@ fn paced_uart_arrival_interrupts_cpu_only_window() {
     compare(a, b);
 }
 
+fn paced_uart_tx(port: usize, poll: bool) -> Rp2350System {
+    let mut sys = parked_loop();
+    let uart = if port == 0 {
+        &mut sys.periph.uart0
+    } else {
+        &mut sys.periph.uart1
+    };
+    uart.write(0x024, 1);
+    uart.write(0x028, 0);
+    uart.write(0x02c, (3 << 5) | if poll { 0 } else { 1 << 4 });
+    uart.write(0x030, 0x101);
+    uart.write(0, b'X' as u32);
+    if !poll {
+        uart.write(0, b'Y' as u32);
+    }
+    if poll {
+        let base = if port == 0 {
+            0x4007_0000u32
+        } else {
+            0x4007_8000u32
+        };
+        let code = [0x4802u16, 0x6981, 0x2201, 0x4211, 0xD1FB, 0xBE00];
+        let mut bytes = Vec::new();
+        for halfword in code {
+            bytes.extend_from_slice(&halfword.to_le_bytes());
+        }
+        bytes.extend_from_slice(&base.to_le_bytes());
+        sys.bus.sram_mut().load(0x2000_0000, &bytes);
+    }
+    sys
+}
+
+#[test]
+fn uart_tx_wire_deadline_interrupts_quiet_window_on_both_ports() {
+    for port in 0..2 {
+        let a = paced_uart_tx(port, false);
+        let fr = if port == 0 {
+            a.periph.uart0.read(0x18)
+        } else {
+            a.periph.uart1.read(0x18)
+        };
+        assert_ne!(fr & 1, 0);
+        compare(a, paced_uart_tx(port, false));
+    }
+}
+
+#[test]
+fn uart_tx_busy_poll_observes_frame_completion_on_both_ports() {
+    for port in 0..2 {
+        let a = paced_uart_tx(port, true);
+        compare(a, paced_uart_tx(port, true));
+        let mut polled = paced_uart_tx(port, true);
+        polled.run_until(Tick(3000));
+        assert!(polled.is_halted());
+        let fr = if port == 0 {
+            polled.periph.uart0.read(0x18)
+        } else {
+            polled.periph.uart1.read(0x18)
+        };
+        assert_eq!(fr & 1, 0);
+        assert_ne!(fr & (1 << 7), 0);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Lockstep dual core (DESIGN.md §12 "バッチ実行"): with core 1 running, a
 // batched tick still runs core 0's instruction, then core 1's, and handles

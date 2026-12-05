@@ -2146,6 +2146,16 @@ impl Rp2350System {
             return self.deliver_rcp_fault(core_id, pc_before, kind);
         }
         let Some(cause) = cause else {
+            if matches!(e, crate::cpu::execute::CpuError::Breakpoint { .. })
+                && let Some((code, name)) = crate::bootrom::unimplemented_function_at(pc_before)
+            {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "unimplemented RP2350 boot ROM function '{}' ({name})",
+                    String::from_utf8_lossy(&code)
+                ));
+                return false;
+            }
             let context = self.fault_context_suffix(core_id);
             self.halted = true;
             self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
@@ -3662,7 +3672,7 @@ impl Rp2350System {
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
-        (now.saturating_add(1) < due).then_some((Tick(due - 1), inline_pio, inline_dma))
+        (now.saturating_add(1) < due).then(|| (Tick(due - 1), inline_pio, inline_dma))
     }
 
     /// PIO IRQ outputs are not yet connected to the RP2350 settle/NVIC path.
@@ -4535,11 +4545,6 @@ impl<'a> SystemBus<'a> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
-                if offset & !3 == 0x004 {
-                    self.periph.sysctrl.pads.input_read_lo = true;
-                } else if offset & !3 == 0x008 {
-                    self.periph.sysctrl.pads.input_read_hi = true;
-                }
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
@@ -4547,10 +4552,20 @@ impl<'a> SystemBus<'a> {
                 if offset == 0x058 && self.periph.sio.fifo.has_rx(self.core_id) {
                     self.effects.fifo_drained = true;
                 }
-                Some(
-                    sio_pad_input(self.periph, offset)
-                        .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset)),
-                )
+                let value = match offset & !3 {
+                    0x004 => {
+                        self.periph.sysctrl.pads.input_read_lo = true;
+                        sio_pad_input(self.periph, offset)
+                            .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset))
+                    }
+                    0x008 => {
+                        self.periph.sysctrl.pads.input_read_hi = true;
+                        sio_pad_input(self.periph, offset)
+                            .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset))
+                    }
+                    _ => self.periph.sio.read(self.core_id, offset),
+                };
+                Some(value)
             }
             // SysTick: reads advance the counter to the current tick and
             // SYST_CSR clears COUNTFLAG.
@@ -11120,8 +11135,8 @@ mod host_input_contract_tests {
         let mut bus = test_bus(&mut sys, &mut effects);
         for (base, offset, reset, mask) in [
             (0x4003_8000, 4, 0x116, 0x1ff),
-            (0x4004_0000, 4, 0x156, 0x1ff),
-            (0x4003_0000, 0x14, 0x1f, 0x3003_f01f),
+            (0x4004_0000, 4, 0x56, 0x1ff),
+            (0x4003_0000, 0x14, 0, 0x3003_f01f),
             (0x4000_8000, 0xc, 6, 0xe),
             (0x4001_8000, 8, 0, 0x01ff_ffff),
             (0x5011_0000, 0x4c, 0x8000, 0xff0f_8f4e),

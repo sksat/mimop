@@ -1633,7 +1633,7 @@ mod tests {
             })
         );
         // Silicon answers there; the emulator just has no model: halt.
-        for addr in [0x400a_0000, 0x1040_0000, 0xD002_0000, 0x5010_0000] {
+        for addr in [0x400a_0000, 0x1040_0000, 0xD002_0000, 0x4008_0000] {
             assert_eq!(
                 classify(&CpuError::BusError(unmapped(addr))),
                 None,

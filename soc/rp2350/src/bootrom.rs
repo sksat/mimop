@@ -17,15 +17,54 @@
 //!   ARM_NONSEC on that entry so runtime init can proceed. This is an
 //!   explicit leniency, not a claim about the real table.
 //!
-//! Only the table headers and the two lookup helpers are real code. Other
-//! ROM functions remain absent and correctly return NULL.
+//! Unimplemented Arm functions resolve to distinct BKPT stubs for diagnostics.
 
 use essiun_rp_common::bus::SimpleBus;
 
 /// Size of the RP2350 boot ROM window (datasheet §10.9).
 pub const ROM_SIZE: usize = 32 * 1024;
 /// Address of the ROM function table.
-pub const ROM_TABLE_ADDR: u16 = 0x0040;
+pub const ROM_TABLE_ADDR: u16 = 0x0200;
+const STUB_OFFSET: usize = 0x0400;
+
+// SDK bootrom_constants.h function codes; datasheet §5.4.6 Arm availability.
+const ARM_FUNCTIONS: &[([u8; 2], &str)] = &[
+    (*b"SR", "bootrom_state_reset"),
+    (*b"CX", "flash_enter_cmd_xip"),
+    (*b"EX", "flash_exit_xip"),
+    (*b"FC", "flash_flush_cache"),
+    (*b"IF", "connect_internal_flash"),
+    (*b"RE", "flash_range_erase"),
+    (*b"RP", "flash_range_program"),
+    (*b"AB", "pick_ab_partition"),
+    (*b"CI", "chain_image"),
+    (*b"EB", "explicit_buy"),
+    (*b"FA", "flash_runtime_to_storage_addr"),
+    (*b"FO", "flash_op"),
+    (*b"GB", "get_b_partition"),
+    (*b"GP", "get_partition_table_info"),
+    (*b"GS", "get_sys_info"),
+    (*b"GU", "get_uf2_target_partition"),
+    (*b"LP", "load_partition_table"),
+    (*b"OA", "otp_access"),
+    (*b"RA", "flash_reset_address_trans"),
+    (*b"RB", "reboot"),
+    (*b"RC", "set_rom_callback"),
+    (*b"SC", "secure_call"),
+    (*b"SP", "set_ns_api_permission"),
+    (*b"XM", "flash_select_xip_read_mode"),
+    (*b"VB", "validate_ns_buffer"),
+];
+
+/// Identify a ROM BKPT stub by its fetch address.
+pub fn unimplemented_function_at(pc: u32) -> Option<([u8; 2], &'static str)> {
+    ARM_FUNCTIONS
+        .iter()
+        .enumerate()
+        .find_map(|(index, &(code, name))| {
+            (index != 0 && pc == (STUB_OFFSET + index * 2) as u32).then_some((code, name))
+        })
+}
 /// Thumb pointer stored at 0x16 for `rom_table_lookup_val`.
 pub const LOOKUP_VAL_ADDR: u16 = 0x0081;
 /// Thumb pointer stored at 0x18 for `rom_table_lookup_entry`.
@@ -53,8 +92,8 @@ const STATE_RESET_OFFSET: usize = (STATE_RESET_ADDR & !1) as usize;
 const LOOKUP_VAL_CODE: &[u16] = &[
     0x4A00, // ldr  r2, [pc, #0]      ; r2 = table
     0xE006, // b.n  check
-    0x0040, // .word 0x0040 (low half)
-    0x0000, // .word 0x0040 (high half)
+    0x0200, // table address (low half)
+    0x0000, // table address (high half)
     0x6850, // ldr  r0, [r2, #4]      ; found: value
     0x4770, // bx   lr
     0x2000, // movs r0, #0            ; not found: NULL
@@ -75,8 +114,8 @@ const LOOKUP_VAL_CODE: &[u16] = &[
 const LOOKUP_ENTRY_CODE: &[u16] = &[
     0x4A00, // ldr  r2, [pc, #0]      ; r2 = table
     0xE006, // b.n  check
-    0x0040, // .word 0x0040 (low half)
-    0x0000, // .word 0x0040 (high half)
+    0x0200, // table address (low half)
+    0x0000, // table address (high half)
     0x1D10, // adds r0, r2, #4        ; found: &entry.value
     0x4770, // bx   lr
     0x2000, // movs r0, #0            ; not found: NULL
@@ -139,20 +178,32 @@ const fn build_rom() -> [u8; ROM_SIZE] {
     rom[0x10] = b'M';
     rom[0x11] = b'u';
     rom[0x12] = 0x02;
-    rom[0x13] = 2; // bootrom version
+    rom[0x13] = 4; // Appendix C.3 identifies A4 by this byte.
     put_u16(&mut rom, 0x14, ROM_TABLE_ADDR);
     put_u16(&mut rom, 0x16, LOOKUP_VAL_ADDR);
     put_u16(&mut rom, 0x18, LOOKUP_ENTRY_ADDR);
 
-    // Table entries are {code: u16, flags: u16, value: u32}, code 0 ends
-    // the table. Only 'SR' is implemented by this HLE image.
-    put_u16(&mut rom, TABLE_OFFSET, ROM_FUNC_BOOTROM_STATE_RESET);
-    put_u16(
-        &mut rom,
-        TABLE_OFFSET + 2,
-        RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC,
-    );
-    put_u32(&mut rom, TABLE_OFFSET + 4, STATE_RESET_ADDR);
+    let mut index = 0;
+    while index < ARM_FUNCTIONS.len() {
+        let code = ARM_FUNCTIONS[index].0;
+        let off = TABLE_OFFSET + index * 8;
+        put_u16(&mut rom, off, u16::from_le_bytes(code));
+        put_u16(
+            &mut rom,
+            off + 2,
+            RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC,
+        );
+        let ptr = if index == 0 {
+            STATE_RESET_ADDR
+        } else {
+            (STUB_OFFSET + index * 2) as u32 | 1
+        };
+        put_u32(&mut rom, off + 4, ptr);
+        if index != 0 {
+            put_u16(&mut rom, STUB_OFFSET + index * 2, 0xbe00 | index as u16);
+        }
+        index += 1;
+    }
 
     put_code(&mut rom, LOOKUP_VAL_OFFSET, LOOKUP_VAL_CODE);
     put_code(&mut rom, LOOKUP_ENTRY_OFFSET, LOOKUP_ENTRY_CODE);
@@ -183,7 +234,7 @@ mod tests {
     #[test]
     fn well_known_pointers_and_zero_vectors() {
         assert_eq!(&ROM_IMAGE[0..16], &[0; 16]);
-        assert_eq!(&ROM_IMAGE[0x10..0x14], b"Mu\x02\x02");
+        assert_eq!(&ROM_IMAGE[0x10..0x14], b"Mu\x02\x04");
         assert_eq!(u16_at(&ROM_IMAGE, 0x14), ROM_TABLE_ADDR);
         assert_eq!(u16_at(&ROM_IMAGE, 0x16), LOOKUP_VAL_ADDR);
         assert_eq!(u16_at(&ROM_IMAGE, 0x18), LOOKUP_ENTRY_ADDR);
@@ -193,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn table_has_one_lenient_arm_entry_and_a_terminator() {
+    fn table_has_arm_functions_and_a_terminator() {
         assert_eq!(
             u16_at(&ROM_IMAGE, TABLE_OFFSET),
             ROM_FUNC_BOOTROM_STATE_RESET
@@ -210,7 +261,37 @@ mod tests {
             ),
             STATE_RESET_ADDR
         );
-        assert_eq!(u16_at(&ROM_IMAGE, TABLE_OFFSET + 8), 0);
+        let expected = [
+            "CX", "EX", "FC", "IF", "RE", "RP", "AB", "CI", "EB", "FA", "FO", "GB", "GP", "GS",
+            "GU", "LP", "OA", "RA", "RB", "RC", "SC", "SP", "SR", "XM", "VB",
+        ];
+        let mut found = Vec::new();
+        for off in (TABLE_OFFSET..).step_by(8) {
+            let code = u16_at(&ROM_IMAGE, off);
+            if code == 0 {
+                break;
+            }
+            found.push(String::from_utf8(code.to_le_bytes().to_vec()).unwrap());
+            assert_eq!(
+                u16_at(&ROM_IMAGE, off + 2),
+                RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC
+            );
+            let ptr = u32::from_le_bytes(ROM_IMAGE[off + 4..off + 8].try_into().unwrap());
+            assert_eq!(ptr & 1, 1);
+            assert!((ptr as usize) < ROM_SIZE);
+        }
+        found.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(found, expected);
+        for data_code in ["GR", "FD", "PT", "XF"] {
+            let code = u16::from_le_bytes(data_code.as_bytes().try_into().unwrap());
+            assert!(
+                !(TABLE_OFFSET..TABLE_OFFSET + found.len() * 8)
+                    .step_by(8)
+                    .any(|off| u16_at(&ROM_IMAGE, off) == code)
+            );
+        }
     }
 
     const ASM: &str = r#"
@@ -219,22 +300,15 @@ mod tests {
         .thumb
         .section .text
         .org 0x10
-        .byte 'M', 'u', 0x02, 0x02
-        .short 0x0040
+        .byte 'M', 'u', 0x02, 0x04
+        .short 0x0200
         .short 0x0081
         .short 0x00c1
-        .org 0x40
-        .short 0x5253
-        .short 0x0014
-        .word 0x0101
-        .short 0
-        .short 0
-        .word 0
         .org 0x80
     lookup_val:
         ldr  r2, [pc, #0]
         b    check_val
-        .word 0x0040
+        .word 0x0200
     found_val:
         ldr  r0, [r2, #4]
         bx   lr
@@ -258,7 +332,7 @@ mod tests {
     lookup_entry:
         ldr  r2, [pc, #0]
         b    check_entry
-        .word 0x0040
+        .word 0x0200
     found_entry:
         adds r0, r2, #4
         bx   lr
@@ -309,7 +383,27 @@ mod tests {
         let src = dir.join("rom.s");
         let obj = dir.join("rom.o");
         let bin = dir.join("rom.bin");
-        if let Err(e) = std::fs::write(&src, ASM) {
+        let mut asm = ASM.to_string();
+        asm.push_str("\n.org 0x200\n");
+        for (index, &(code, _)) in ARM_FUNCTIONS.iter().enumerate() {
+            let ptr = if index == 0 {
+                STATE_RESET_ADDR
+            } else {
+                (STUB_OFFSET + index * 2) as u32 | 1
+            };
+            asm.push_str(&format!(
+                ".short {}\n.short 0x14\n.word {ptr}\n",
+                u16::from_le_bytes(code)
+            ));
+        }
+        asm.push_str(".org 0x400\n");
+        for index in 1..ARM_FUNCTIONS.len() {
+            asm.push_str(&format!(
+                ".org {}\nbkpt #{index}\n",
+                STUB_OFFSET + index * 2
+            ));
+        }
+        if let Err(e) = std::fs::write(&src, asm) {
             panic!("write asm: {e}");
         }
         let run = |program: &str, args: &[&str]| -> Result<bool, std::io::Error> {
@@ -334,7 +428,8 @@ mod tests {
             }
         }
         let bytes = std::fs::read(bin).expect("assembled binary");
-        assert_eq!(&ROM_IMAGE[..bytes.len()], &bytes[..]);
+        let end = STUB_OFFSET + ARM_FUNCTIONS.len() * 2;
+        assert_eq!(&ROM_IMAGE[..end], &bytes[..end]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

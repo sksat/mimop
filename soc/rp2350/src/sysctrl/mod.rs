@@ -424,9 +424,9 @@ mod tests {
         let cases = [
             (0x4003_8004, 0x116, 0x1ff),
             (0x4003_80c4, 0x5a, 0x1ff),
-            (0x4004_0004, 0x156, 0x1ff),
-            (0x4003_0014, 0x1f, 0x3003_f01f),
-            (0x4000_0000, 0x2000_4927, 0),
+            (0x4004_0004, 0x56, 0x1ff),
+            (0x4003_0014, 0, 0x3003_f01f),
+            (0x4000_0000, 0x3000_4927, 0),
             (0x4000_0004, 1, 0),
             (0x4000_0008, 2, 0),
             (0x4000_800c, 6, 0xe),
@@ -459,6 +459,18 @@ mod tests {
         assert_eq!(read(p, base + 0x800, 0), Some(0x31));
         write(p, base + 0x800, 0x30, WriteKind::Xor, 0);
         assert_eq!(read(p, base + 0x800, 0), Some(0x31));
+        assert_eq!(read(p, base + 0x808, 0), Some(0xff));
+        // BOOTLOCK_STAT is RW (Table 447, 1 = unclaimed): writes set lock
+        // state directly, through the APB aliases like any RW field.
+        write(p, base + 0x808, 0x0f, WriteKind::Normal, 0);
+        assert_eq!(read(p, base + 0x808, 0), Some(0x0f));
+        assert_eq!(read_mut(p, base + 0x828, 0), Some(0));
+        write(p, base + 0x808, 0x80, WriteKind::Set, 0);
+        write(p, base + 0x808, 0x01, WriteKind::Clr, 0);
+        assert_eq!(read(p, base + 0x808, 0), Some(0x8e));
+        write(p, base + 0x808, 0x81, WriteKind::Xor, 0);
+        assert_eq!(read(p, base + 0x808, 0), Some(0x0f));
+        write(p, base + 0x808, u32::MAX, WriteKind::Normal, 0);
         assert_eq!(read(p, base + 0x808, 0), Some(0xff));
         assert_eq!(read_mut(p, base + 0x80c, 0), Some(1));
         assert_eq!(read(p, base + 0x808, 0), Some(0xfe));
@@ -513,10 +525,7 @@ mod tests {
         for off in [0xc4, 0xc8] {
             assert_eq!(read(p, 0x4003_8000 + off, 0), Some(0x5a));
         }
-        for (index, reset) in [0x156, 0x156, 0x156, 0x15a, 0x15a, 0x15a]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, reset) in [0x56, 0x56, 0x56, 0x5a, 0x5a, 0x5a].into_iter().enumerate() {
             assert_eq!(read(p, 0x4004_0004 + index as u32 * 4, 0), Some(reset));
         }
         for base in [0x4003_8000, 0x4004_0000] {
@@ -533,7 +542,7 @@ mod tests {
         let p = &mut sys.periph;
         for off in (0x10..0x40).step_by(8) {
             assert_eq!(read(p, 0x4003_0000 + off, 0), Some(0));
-            assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0x1f));
+            assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0));
             write(p, 0x4003_0000 + off + 4, u32::MAX, WriteKind::Normal, 0);
             assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0x3003_f01f));
         }

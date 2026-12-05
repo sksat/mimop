@@ -5,7 +5,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4003_0000;
 
-// Values and persistent RW masks from pico-sdk 2.3.1 RP2350 register headers.
+// Writable masks from pico-sdk 2.3.1; §5.2.2 sets the image-boot pad state.
 const IO_QSPI_SPECS: &[RegSpec] = &[
     RegSpec {
         offset: 0x00000000,
@@ -34,7 +34,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SCLK_STATUS
     RegSpec {
         offset: 0x00000014,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SCLK_CTRL
     RegSpec {
@@ -44,7 +44,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SS_STATUS
     RegSpec {
         offset: 0x0000001c,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SS_CTRL
     RegSpec {
@@ -54,7 +54,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SD0_STATUS
     RegSpec {
         offset: 0x00000024,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SD0_CTRL
     RegSpec {
@@ -64,7 +64,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SD1_STATUS
     RegSpec {
         offset: 0x0000002c,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SD1_CTRL
     RegSpec {
@@ -74,7 +74,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SD2_STATUS
     RegSpec {
         offset: 0x00000034,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SD2_CTRL
     RegSpec {
@@ -84,7 +84,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_GPIO_QSPI_SD3_STATUS
     RegSpec {
         offset: 0x0000003c,
-        reset: 0x0000001f,
+        reset: 0x00000000,
         writable: 0x3003f01f,
     }, // IO_QSPI_GPIO_QSPI_SD3_CTRL
     RegSpec {
@@ -177,6 +177,7 @@ pub struct IoQspi {
 impl Default for IoQspi {
     fn default() -> Self {
         let mut regs = [0; 0x240 / 4];
+        // §5.2.2 prepares QSPI pads for flash image boot; QMI is FUNCSEL 0.
         for spec in IO_QSPI_SPECS {
             regs[(spec.offset / 4) as usize] = spec.reset;
         }

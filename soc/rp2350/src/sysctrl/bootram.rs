@@ -53,6 +53,11 @@ impl Bootram {
                 let r = &mut self.write_once[((off - 0x800) / 4) as usize];
                 *r |= kind.apply(*r, val);
             }
+            // Table 447: BOOTLOCK_STAT is RW, 1 = unclaimed.
+            0x808 => {
+                let stat = kind.apply(u32::from(!self.bootlock_claimed), val);
+                self.bootlock_claimed = !(stat as u8);
+            }
             0x80c..=0x828 => self.bootlock_claimed &= !(1 << ((off - 0x80c) / 4)),
             _ => {}
         }

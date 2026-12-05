@@ -21,7 +21,7 @@ impl Leniency {
     pub fn description(self) -> &'static str {
         match self {
             Self::RomLookupIgnoresSecurity => {
-                "ROM NONSEC lookups use Arm-S entries without TrustZone"
+                "Secure image runs without TrustZone: TT reports Non-secure, so ROM lookups use NONSEC flags and resolve Secure-only entries"
             }
             Self::UartFallbackClock => "UART uses 48 MHz fallback while clk_peri is unavailable",
             Self::HostDrainBypassedWire => {
