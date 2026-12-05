@@ -150,6 +150,17 @@ impl InterCoreFifo {
         self.refresh_irq_lines();
     }
 
+    /// Pop the oldest value from the given core's RX FIFO without the ROE
+    /// side effect of a FIFO_RD read.
+    pub fn pop_front_rx(&mut self, core_id: u32) -> Option<u32> {
+        let value = match core_id {
+            0 => self.fifo_1to0.pop_front(),
+            _ => self.fifo_0to1.pop_front(),
+        };
+        self.refresh_irq_lines();
+        value
+    }
+
     /// Pop the last-pushed value from the given core's RX FIFO (reverse of push).
     /// Used by boot protocol to intercept values before Core 1 is running.
     pub fn pop_back_rx(&mut self, core_id: u32) -> Option<u32> {

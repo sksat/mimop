@@ -4602,20 +4602,7 @@ impl Rp2040System {
         if target_core == 1 && !self.core1.is_running() {
             // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
             if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
-                // The ROM reply (echo, or 0 on a restart) goes to Core 0's
-                // RX FIFO with a SEV so WFE-based SDK code wakes up. ENTRY
-                // is echoed too, then Core 1 runs.
-                match self.boot_protocol.process(value) {
-                    BootAction::Reply(reply) => {
-                        self.periph.sio.fifo.push_rx(0, reply);
-                        self.core0.signal_event();
-                    }
-                    BootAction::Launch { entry, sp, vtor } => {
-                        self.periph.sio.fifo.push_rx(0, entry);
-                        self.launch_core1(entry, sp, vtor);
-                        self.core0.signal_event();
-                    }
-                }
+                self.run_boot_rom_word(value);
             }
         } else {
             let target = if target_core == 0 {
@@ -4624,6 +4611,23 @@ impl Rp2040System {
                 &mut self.core1
             };
             target.signal_event();
+        }
+    }
+
+    /// The ROM reply (echo, or 0 on a restart) goes to Core 0's RX FIFO
+    /// with a SEV so WFE-based SDK code wakes up. ENTRY is echoed too, then
+    /// Core 1 runs.
+    fn run_boot_rom_word(&mut self, value: u32) {
+        match self.boot_protocol.process(value) {
+            BootAction::Reply(reply) => {
+                self.periph.sio.fifo.push_rx(0, reply);
+                self.core0.signal_event();
+            }
+            BootAction::Launch { entry, sp, vtor } => {
+                self.periph.sio.fifo.push_rx(0, entry);
+                self.launch_core1(entry, sp, vtor);
+                self.core0.signal_event();
+            }
         }
     }
 
@@ -4641,9 +4645,12 @@ impl Rp2040System {
             self.periph.sio.fifo.push_rx(0, 0);
             self.core0.signal_event();
             self.rom_ready_zero_pending = false;
-            // A word may have arrived while the ROM was blocked on this push.
-            if self.periph.sio.fifo.peek_rd(1).is_some() {
-                self.handle_fifo_event(1);
+            // Words core 0 sent while the ROM was blocked on this push are
+            // handled in arrival order, as the ROM reads them.
+            while !self.core1.is_running()
+                && let Some(value) = self.periph.sio.fifo.pop_front_rx(1)
+            {
+                self.run_boot_rom_word(value);
             }
         }
     }
@@ -7578,6 +7585,35 @@ mod tests {
         }
         assert_eq!(sys.periph.sio.read(0, 0x058), 0);
         assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+    }
+
+    #[test]
+    fn words_queued_behind_blocked_rom_zero_run_in_order() {
+        let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0);
+        for i in 0..8 {
+            sys.periph.sio.fifo.push_rx(0, i + 1);
+        }
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 16));
+        sys.consume_step_effects();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
+        sys.consume_step_effects();
+        for word in [0, 0, 1] {
+            sys.write_sio_core(0, 0x054, word);
+        }
+        for i in 0..4 {
+            assert_eq!(sys.periph.sio.read(0, 0x058), i + 1);
+        }
+        sys.step_one();
+        for i in 4..8 {
+            assert_eq!(sys.periph.sio.read(0, 0x058), i + 1);
+        }
+        // Ready zero, then the replies to 0, 0, 1 in arrival order.
+        for word in [0, 0, 0, 1] {
+            assert_eq!(sys.periph.sio.read(0, 0x058), word);
+        }
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(1), None);
     }
 
     #[test]
