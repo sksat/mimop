@@ -117,6 +117,12 @@ impl Timer {
         Self::default()
     }
 
+    /// The counter restarts in the current global microsecond cell.
+    pub fn reset_at(&mut self, now: Tick) {
+        *self = Self::new();
+        self.offset = -(Self::tick_to_us(now) as i64);
+    }
+
     fn tick_to_us(tick: Tick) -> u64 {
         tick.0 / TICKS_PER_US
     }

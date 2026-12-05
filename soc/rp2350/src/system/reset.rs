@@ -1,0 +1,526 @@
+//! RP2350 watchdog system and subsystem reset (datasheet §§5.2.4, 7.4, 12.9).
+
+use super::*;
+use crate::sysctrl::WatchdogCause;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetCause {
+    WatchdogTimer,
+    WatchdogForce,
+}
+
+impl Rp2350System {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn watchdog_reset(&mut self) {
+        let cause = self.periph.sysctrl.watchdog.fire(self.current_tick.0);
+        self.reset_with_cause(match cause {
+            WatchdogCause::Timer => ResetCause::WatchdogTimer,
+            WatchdogCause::Force => ResetCause::WatchdogForce,
+        });
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reset_with_cause(&mut self, _cause: ResetCause) {
+        let domains = self.periph.sysctrl.psm.read(8);
+        let peripherals = if domains & (1 << 4) != 0 {
+            sysctrl::RESETS_MASK
+        } else {
+            self.periph.sysctrl.resets.read(4)
+        };
+        self.apply_reset_domains(domains, peripherals);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
+        let peripherals = if domains & (1 << 4) != 0 {
+            sysctrl::RESETS_MASK
+        } else {
+            peripherals
+        };
+        let now = self.current_tick;
+        let p = &mut self.periph;
+        let s = &mut p.sysctrl;
+        // PSM WDSEL selects individual domains. FRCE_ON has no effect in
+        // production silicon (§7.4.2), so neither cascades into later stages.
+        let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;
+        let proc1 = domains & ((1 << 0) | (1 << 24)) != 0;
+        if domains & (1 << 3) != 0 {
+            s.xosc = Default::default();
+        }
+        if domains & (1 << 5) != 0 {
+            s.clocks = Default::default();
+        }
+        if domains & (1 << 4) != 0 {
+            s.resets = Default::default();
+        }
+        if domains & (1 << 9) != 0 {
+            // BOOTRAM is distinct from SRAM: its 1 KB remains, but ROM
+            // scratch locks and WRITE_ONCE latches re-arm on domain reset.
+            s.bootram.reset_registers_keep_ram();
+        }
+        if domains & (1 << 21) != 0 {
+            let host_active = p.sio.host_input_active();
+            let host_levels =
+                u64::from(p.sio.gpio.input()) | (u64::from(p.sio.gpio_hi.input()) << 32);
+            p.sio = Sio::with_e2(self.errata.has(crate::errata::RP2350_E2));
+            if host_active {
+                p.sio.set_host_input(host_levels);
+            }
+        }
+        if peripherals & (1 << 2) != 0 {
+            self.dma = DmaControllerN::new().with_errata(
+                self.errata.has(crate::errata::RP2350_E5),
+                self.errata.has(crate::errata::RP2350_E8),
+            );
+        }
+        if peripherals & (1 << 6) != 0 {
+            p.io_bank0 = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
+        }
+        if peripherals & (1 << 7) != 0 {
+            s.io_qspi = Default::default();
+        }
+        if peripherals & ((1 << 9) | (1 << 10)) != 0 {
+            // PADS is one register model; preserve the unselected bank.
+            s.pads
+                .reset_selected(peripherals & (1 << 9) != 0, peripherals & (1 << 10) != 0);
+        }
+        if peripherals & (1 << 11) != 0 {
+            p.pio0 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        }
+        if peripherals & (1 << 12) != 0 {
+            p.pio1 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        }
+        if peripherals & (1 << 13) != 0 {
+            p.pio2 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        }
+        if peripherals & (1 << 14) != 0 {
+            s.pll_sys = Default::default();
+        }
+        if peripherals & (1 << 15) != 0 {
+            s.pll_usb = Default::default();
+        }
+        if peripherals & (1 << 20) != 0 {
+            s.syscfg = Default::default();
+        }
+        if peripherals & (1 << 21) != 0 {
+            s.sysinfo = sysctrl::Sysinfo::new(self.variant);
+        }
+        if peripherals & (1 << 3) != 0 {
+            p.hstx = Hstx::new();
+        }
+        if peripherals & (1 << 23) != 0 {
+            p.timer0.reset_at(now);
+        }
+        if peripherals & (1 << 24) != 0 {
+            p.timer1.reset_at(now);
+        }
+        if peripherals & (1 << 26) != 0 {
+            p.uart0.reset_keep_host_state();
+        }
+        if peripherals & (1 << 27) != 0 {
+            p.uart1.reset_keep_host_state();
+        }
+        if peripherals & (1 << 28) != 0 {
+            s.usb.reset_registers_keep_dpram();
+        }
+        if domains & ((1 << 3) | (1 << 5)) != 0
+            || peripherals & ((1 << 14) | (1 << 15) | (1 << 26) | (1 << 27)) != 0
+        {
+            s.update_uart_clock(&mut p.uart0, &mut p.uart1, now.0);
+        }
+        if domains & ((1 << 3) | (1 << 5)) != 0 || peripherals & ((1 << 14) | (1 << 15)) != 0 {
+            s.ticks.rebase_all(now.0);
+            let clk_ref =
+                s.clocks
+                    .frequency_hz(sysctrl::Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now.0);
+            s.watchdog.set_watchdog_tick_rate(
+                s.ticks.running(4),
+                clk_ref,
+                s.ticks.cycles(4),
+                now.0,
+            );
+        }
+        if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
+            *core = CpuState::default();
+            self.nvic0 = Nvic::new();
+            self.mpu0 = Mpu::new();
+            self.scs0 = Scs::new();
+            self.event_register[0] = false;
+            self.wfe_sleeping[0] = false;
+            self.wfi_sleeping[0] = false;
+            self.halted = false;
+            self.halt_reason = None;
+            self.lockup = None;
+            let watchdog = &mut p.sysctrl.watchdog;
+            let magic = watchdog.scratch(4) == 0xb007_c0d3;
+            if magic {
+                watchdog.set_scratch(4, 0);
+            }
+            let valid = magic && watchdog.scratch(5) == watchdog.scratch(7) ^ 0x4ff8_3f2d;
+            if valid && watchdog.scratch(7) != 0xb007_c0d3 {
+                if watchdog.scratch(7) & 1 == 0 {
+                    // The ROM hangs this Arm core on a RISC-V-style PC.
+                    self.halted = true;
+                    self.halt_reason = Some("watchdog boot vector lacks Thumb bit".into());
+                } else {
+                    // The ROM resumes flash boot if this vector returns;
+                    // this HLE entry does not model that return path.
+                    core.reg.sp_main = watchdog.scratch(6);
+                    core.reg.pc = watchdog.scratch(7) & !1;
+                }
+            } else {
+                if valid {
+                    match watchdog.scratch(6) {
+                        4 => {} // FLASH_UPDATE continues through flash boot.
+                        2 => {
+                            self.halted = true;
+                            self.halt_reason = Some("watchdog BOOTSEL boot is not modelled".into());
+                        }
+                        3 => {
+                            self.halted = true;
+                            self.halt_reason =
+                                Some("watchdog RAM_IMAGE boot is not modelled".into());
+                        }
+                        _ => {
+                            self.halted = true;
+                            self.halt_reason = Some("unknown watchdog boot type".into());
+                        }
+                    }
+                }
+                if let Some(target) = self.boot_target {
+                    core.reg.pc = target.pc;
+                    core.reg.sp_main = target.sp;
+                    core.reg.msplim = target.msplim.unwrap_or(0);
+                    self.scs0.write(0xD08, target.vtor);
+                }
+            }
+        }
+        if proc1 && let CpuCore::Arm(core) = &mut self.core1 {
+            *core = CpuState::default();
+            self.nvic1 = Nvic::new();
+            self.mpu1 = Mpu::new();
+            self.scs1 = Scs::new();
+            self.core1_running = false;
+            self.boot_protocol = Core1BootProtocol::new();
+            self.event_register[1] = false;
+            self.wfe_sleeping[1] = false;
+            self.wfi_sleeping[1] = false;
+        }
+        if proc0 || proc1 {
+            // §3.6.3 holds the RCP fault NMI until warm reset. A
+            // watchdog reset of PROC0 is warm; PROC1-only is a subsystem
+            // reset, like launch_core1(), and keeps the shared latch.
+            if proc0 {
+                self.rcp.fault = None;
+                self.rcp.cores[0] = Default::default();
+                self.global_monitor.clear_core(0);
+            }
+            if proc1 {
+                self.rcp.cores[1] = Default::default();
+                self.global_monitor.clear_core(1);
+            }
+            self.decode_cache = DecodeCache::new();
+        }
+        // OTP, ROSC, PSM_READY, BUSFABRIC, ROM, SRAM0-9, XIP and
+        // ACCESSCTRL have no resettable model state; memory is retained.
+        self.irq_lines = [0; 2];
+        self.batch_break = false;
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff::default();
+        self.poll_lap_cache = None;
+        self.gpio_dirty = true;
+        resolve_gpio_with(
+            &self.periph,
+            &mut self.resolved_gpio,
+            &mut self.resolved_gpio_hi,
+            &mut self.profile,
+        );
+        self.gpio_dirty = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arm(sys: &Rp2350System, core: usize) -> &CpuState {
+        match if core == 0 { &sys.core0 } else { &sys.core1 } {
+            CpuCore::Arm(state) => state,
+            CpuCore::RiscV => panic!("test requires Arm"),
+        }
+    }
+
+    #[test]
+    fn psm_selects_each_processor_without_cascade() {
+        let mut sys = Rp2350System::new();
+        sys.boot_target = Some(image_def::BootTarget {
+            pc: 0x2000_0100,
+            sp: 0x2008_0000,
+            vtor: 0x2000_0000,
+            msplim: Some(0x2007_0000),
+        });
+        sys.launch_core1(0x2000_0201, 0x2008_1000, 0x2000_0000);
+        let CpuCore::Arm(c0) = &mut sys.core0 else {
+            unreachable!()
+        };
+        c0.reg.pc = 0x2000_0300;
+        sys.apply_reset_domains(1 << 23, 0);
+        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0100);
+        assert_eq!(arm(&sys, 0).reg.msplim, 0x2007_0000);
+        assert_eq!(sys.scs0.read(0xD08), 0x2000_0000);
+        assert!(sys.core1_is_running());
+        assert_eq!(arm(&sys, 1).reg.pc, 0x2000_0200);
+        sys.apply_reset_domains(1 << 24, 0);
+        assert!(!sys.core1_is_running());
+        assert_eq!(arm(&sys, 1).reg.pc, 0);
+    }
+
+    #[test]
+    fn sio_and_resets_selection_are_independent() {
+        let mut sys = Rp2350System::new();
+        sys.periph.sio.gpio.set_out(7);
+        sys.periph.uart0.write(0x30, 0x301);
+        sys.apply_reset_domains(1 << 21, 0);
+        assert_eq!(sys.periph.sio.gpio.out(), 0);
+        assert_eq!(sys.periph.uart0.read(0x30), 0x301);
+        sys.apply_reset_domains(0, 1 << 26);
+        assert_eq!(sys.periph.uart0.read(0x30), 0);
+        sys.periph.uart1.write(0x30, 0x301);
+        sys.apply_reset_domains(1 << 4, 0);
+        assert_eq!(sys.periph.uart1.read(0x30), 0);
+        assert_eq!(sys.periph.sysctrl.resets.read(4), 0);
+    }
+
+    #[test]
+    fn scratch_vector_and_special_types() {
+        let mut sys = Rp2350System::new();
+        sys.boot_target = Some(image_def::BootTarget {
+            pc: 0x1000_0100,
+            sp: 0x2008_0000,
+            vtor: 0x1000_0000,
+            msplim: Some(0x2007_0000),
+        });
+        let w = &mut sys.periph.sysctrl.watchdog;
+        w.set_scratch(4, 0xb007_c0d3);
+        w.set_scratch(7, 0x2000_0101);
+        w.set_scratch(5, 0x2000_0101 ^ 0x4ff8_3f2d);
+        w.set_scratch(6, 0x2008_1000);
+        sys.apply_reset_domains(1 << 23, 0);
+        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0100);
+        assert_eq!(arm(&sys, 0).reg.sp_main, 0x2008_1000);
+        assert_eq!(sys.periph.sysctrl.watchdog.scratch(4), 0);
+        sys.periph.sysctrl.watchdog.set_scratch(4, 0xb007_c0d3);
+        sys.periph.sysctrl.watchdog.set_scratch(5, 0);
+        sys.apply_reset_domains(1 << 23, 0);
+        assert_eq!(arm(&sys, 0).reg.pc, 0x1000_0100);
+        assert_eq!(arm(&sys, 0).reg.msplim, 0x2007_0000);
+        assert_eq!(sys.scs0.read(0xD08), 0x1000_0000);
+        for (pc, sp, expected) in [
+            (
+                0x2000_0100,
+                0x2008_1000,
+                Some("watchdog boot vector lacks Thumb bit"),
+            ),
+            (
+                0xb007_c0d3,
+                2,
+                Some("watchdog BOOTSEL boot is not modelled"),
+            ),
+            (
+                0xb007_c0d3,
+                3,
+                Some("watchdog RAM_IMAGE boot is not modelled"),
+            ),
+            (0xb007_c0d3, 4, None),
+        ] {
+            let w = &mut sys.periph.sysctrl.watchdog;
+            w.set_scratch(4, 0xb007_c0d3);
+            w.set_scratch(7, pc);
+            w.set_scratch(5, pc ^ 0x4ff8_3f2d);
+            w.set_scratch(6, sp);
+            sys.apply_reset_domains(1 << 23, 0);
+            assert_eq!(sys.halt_reason(), expected);
+            assert_eq!(w_scratch4(&sys), 0);
+        }
+    }
+
+    fn w_scratch4(sys: &Rp2350System) -> u32 {
+        sys.periph.sysctrl.watchdog.scratch(4)
+    }
+
+    #[test]
+    fn timer_reset_uses_current_global_cell() {
+        let mut sys = Rp2350System::new();
+        sys.current_tick = Tick(150_000);
+        assert_eq!(sys.periph.timer0.debug_read(sys.current_tick, 0x28), 1000);
+        sys.apply_reset_domains(0, 1 << 23);
+        assert_eq!(sys.current_tick, Tick(150_000));
+        assert_eq!(sys.periph.timer0.debug_read(sys.current_tick, 0x28), 0);
+    }
+
+    #[test]
+    fn uart_host_state_survives_selected_reset() {
+        let mut sys = Rp2350System::new();
+        let uart = &mut sys.periph.uart0;
+        uart.set_rx_baud_override(Some(9_600));
+        uart.write(0x24, 26);
+        uart.write(0x30, 0x301);
+        uart.write(0, b'A' as u32);
+        uart.commit_due_tx(0);
+        uart.commit_due_tx(1_000_000);
+        uart.inject_rx(b'B');
+        let _ = uart.enqueue_rx_paced(b'C', 1_000_000);
+        assert!(uart.rx_available());
+        assert!(uart.has_pending_rx());
+        sys.current_tick = Tick(1_000_000);
+        sys.apply_reset_domains(0, 1 << 26);
+        let uart = &mut sys.periph.uart0;
+        assert_eq!(uart.rx_baud_override(), Some(9_600));
+        assert_eq!(uart.drain_tx(), b"A");
+        assert!(!uart.rx_available());
+        assert!(!uart.has_pending_rx());
+        assert_eq!(uart.read(0x30), 0);
+    }
+
+    #[test]
+    fn clocks_reset_refreshes_uart_reference_and_keeps_ticks() {
+        let mut sys = Rp2350System::new();
+        sys.periph
+            .sysctrl
+            .ticks
+            .write(0x34, 12, WriteKind::Normal, 0);
+        sys.periph
+            .sysctrl
+            .ticks
+            .write(0x30, 1, WriteKind::Normal, 0);
+        sys.periph
+            .sysctrl
+            .clocks
+            .write(0x30, 2, WriteKind::Normal, 0);
+        sys.periph.uart0.set_ref_clk_hz(12_000_000);
+        sys.periph.uart0.write(0x24, 26);
+        sys.periph.uart0.write(0x30, 0x301);
+        let before = sys.periph.uart0.rx_frame_ticks();
+        sys.apply_reset_domains((1 << 3) | (1 << 5), 0);
+        assert!(sys.periph.sysctrl.ticks.running(4));
+        assert_eq!(sys.periph.sysctrl.ticks.cycles(4), 12);
+        assert_eq!(sys.periph.sysctrl.clocks.read(0x30, 0), 0);
+        assert_eq!(sys.periph.sysctrl.xosc.read(0, 0), 0);
+        assert_ne!(sys.periph.uart0.rx_frame_ticks(), before);
+    }
+
+    #[test]
+    fn pll_usb_reset_refreshes_watchdog_tick_rate() {
+        let mut sys = Rp2350System::new();
+        let s = &mut sys.periph.sysctrl;
+        s.xosc.write(12, 1, WriteKind::Normal, 0);
+        s.xosc.write(0, 0x00fa_baa0, WriteKind::Normal, 0);
+        let armed_at = 4000;
+        assert!(s.xosc.stable(armed_at));
+        s.pll_usb.write(8, 100, WriteKind::Normal, true);
+        s.pll_usb.write(4, 0, WriteKind::Normal, true);
+        s.pll_usb
+            .write(12, (5 << 16) | (5 << 12), WriteKind::Normal, true);
+        assert!(s.pll_usb.locked(true));
+        s.clocks.write(0x30, 1, WriteKind::Normal, armed_at);
+        assert_eq!(
+            s.clocks.frequency_hz(
+                sysctrl::Clock::Ref,
+                &s.pll_sys,
+                &s.pll_usb,
+                &s.xosc,
+                armed_at
+            ),
+            Some(48_000_000)
+        );
+        sysctrl::write(
+            &mut sys.periph,
+            0x4010_8034,
+            12,
+            WriteKind::Normal,
+            armed_at,
+        );
+        sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Normal, armed_at);
+        sysctrl::write(
+            &mut sys.periph,
+            0x400d_8004,
+            10,
+            WriteKind::Normal,
+            armed_at,
+        );
+        sysctrl::write(
+            &mut sys.periph,
+            0x400d_8000,
+            1 << 30,
+            WriteKind::Set,
+            armed_at,
+        );
+        assert_eq!(sys.periph.sysctrl.watchdog.watchdog_deadline(), 4375);
+
+        sys.current_tick = Tick(4150);
+        sys.apply_reset_domains(0, 1 << 15);
+        assert!(sys.periph.sysctrl.ticks.running(4));
+        assert_eq!(sys.periph.sysctrl.watchdog.watchdog_deadline(), 5050);
+    }
+
+    #[test]
+    fn bootram_and_usb_memories_survive_register_reset() {
+        let mut sys = Rp2350System::new();
+        sys.periph
+            .sysctrl
+            .bootram
+            .write(0, 0xfeed, WriteKind::Normal);
+        sys.periph
+            .sysctrl
+            .bootram
+            .write(0x800, 0xbeef, WriteKind::Normal);
+        assert_eq!(sys.periph.sysctrl.bootram.read_mut(0x80c), 1);
+        sys.periph
+            .sysctrl
+            .usb
+            .write_dpram(0, 0xcafe, WriteKind::Normal);
+        sys.periph
+            .sysctrl
+            .usb
+            .write_regs(0x40, 1, WriteKind::Normal);
+        sys.apply_reset_domains(1 << 9, 1 << 28);
+        assert_eq!(sys.periph.sysctrl.bootram.read(0), 0xfeed);
+        assert_eq!(sys.periph.sysctrl.bootram.read(0x800), 0);
+        assert_eq!(sys.periph.sysctrl.bootram.read_mut(0x80c), 1);
+        assert_eq!(sys.periph.sysctrl.usb.read_dpram(0), 0xcafe);
+        assert_eq!(sys.periph.sysctrl.usb.read_regs(0x40), 4);
+    }
+
+    #[test]
+    fn core1_boot_fifo_protocol_restarts_after_watchdog_reset() {
+        let mut sys = Rp2350System::new();
+        let sequence = [0, 0, 1, 0x2000_2000, 0x2008_0000, 0x2000_3001];
+        for pass in 0..2 {
+            for word in sequence {
+                sys.periph.sio.fifo.push_rx(1, word);
+                sys.handle_fifo_event(0, 1);
+                assert_eq!(sys.periph.sio.read(0, 0x058), word);
+            }
+            assert!(sys.core1_is_running());
+            if pass == 0 {
+                sys.apply_reset_domains((1 << 21) | (1 << 24), 0);
+                assert!(!sys.core1_is_running());
+                assert!(!sys.periph.sio.fifo.has_rx(0));
+                assert!(!sys.periph.sio.fifo.has_rx(1));
+            }
+        }
+    }
+
+    #[test]
+    fn rcp_fault_latch_clears_only_on_warm_processor_reset() {
+        let mut sys = Rp2350System::new();
+        sys.rcp.fault = Some(crate::cpu::rcp::RcpFaultKind::Panic);
+        sys.apply_reset_domains(1 << 24, 0);
+        assert!(sys.rcp.fault.is_some());
+        sys.apply_reset_domains(1 << 23, 0);
+        assert_eq!(sys.rcp.fault, None);
+    }
+}

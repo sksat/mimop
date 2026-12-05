@@ -102,3 +102,34 @@ fn rp2350_sdk_trace_pc() {
         assert!(stderr.contains("PC=0x"), "{board}: {stderr}");
     }
 }
+
+#[test]
+fn pico2_watchdog_example_reboots_without_model_halt() {
+    let Some(fw) = FIRMWARE
+        .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
+        .as_ref()
+    else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-watchdog-cli");
+    let path = dir.join("hello_watchdog.elf");
+    std::fs::write(&path, &fw.hello_watchdog).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "pico2",
+            "--timeout",
+            "20000000",
+            "--verbose",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("watchdog reset is not modelled on RP2350"),
+        "{stderr}"
+    );
+    assert!(output.stdout.starts_with(b"Clean boot\r\n"));
+}

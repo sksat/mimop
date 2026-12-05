@@ -49,6 +49,9 @@ use crate::sysexc::Lockup;
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
+#[path = "system/reset.rs"]
+mod reset;
+
 type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
 
 /// Negative cache for polling fast-forward attempts (performance only).
@@ -652,6 +655,7 @@ pub struct Rp2350System {
     irq_lines: [u64; 2],
     /// Multicore boot protocol state machine (drives Core 1 launch).
     boot_protocol: Core1BootProtocol,
+    boot_target: Option<image_def::BootTarget>,
     /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
     /// Step 2). Owned here rather than in each `CpuState` because core 0's
     /// coprocessor port writes both cores' salts; the executing core gets
@@ -1342,6 +1346,7 @@ impl Rp2350System {
             wfi_sleeping: [false; 2],
             irq_lines: [0; 2],
             boot_protocol: Core1BootProtocol::new(),
+            boot_target: None,
             rcp: Rcp::default(),
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
@@ -1495,6 +1500,12 @@ impl Rp2350System {
             msplim = target.msplim;
         }
         self.scs0.write(0xD08, result.vtor);
+        self.boot_target = Some(image_def::BootTarget {
+            pc: result.entry_point,
+            sp: result.initial_sp,
+            vtor: result.vtor,
+            msplim,
+        });
         match &mut self.core0 {
             CpuCore::Arm(state) => {
                 state.reg.pc = result.entry_point;
@@ -1721,9 +1732,7 @@ impl Rp2350System {
         // RP2350 settles peripherals at the incremented tick. Check here so
         // TRIGGER ends the writing tick without advancing virtual time.
         if self.current_tick.0 >= self.periph.sysctrl.watchdog.watchdog_deadline() {
-            self.halted = true;
-            self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
-            return false;
+            self.watchdog_reset();
         }
 
         self.current_tick = Tick(self.current_tick.0 + 1);
@@ -1741,12 +1750,11 @@ impl Rp2350System {
     fn finish_break_tick(&mut self) -> bool {
         if self.current_tick.0 > self.periph.sysctrl.watchdog.watchdog_deadline() {
             self.current_tick = Tick(self.current_tick.0 - 1);
-            self.halted = true;
-            self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
-            return false;
+            self.watchdog_reset();
+            self.current_tick = Tick(self.current_tick.0 + 1);
         }
         self.settle_tick();
-        true
+        !self.halted
     }
 
     /// Post-CPU work for one virtual tick. The batch path calls this at the
@@ -11310,7 +11318,7 @@ mod host_input_contract_tests {
     }
 
     #[test]
-    fn watchdog_deadline_halts_run_until_at_expiry() {
+    fn watchdog_deadline_resets_at_expiry() {
         let mut sys = Rp2350System::new();
         sys.bus
             .sram_mut()
@@ -11323,27 +11331,28 @@ mod host_input_contract_tests {
         sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
         sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
         sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
+        sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
+        sys.boot_target = Some(image_def::BootTarget {
+            pc: 0x2000_0000,
+            sp: 0x2008_0000,
+            vtor: 0,
+            msplim: None,
+        });
         sys.run_until(Tick(1499));
         assert!(!sys.is_halted());
         sys.run_until(Tick(1600));
-        assert!(sys.is_halted());
-        assert_eq!(sys.current_tick, Tick(1500));
-        assert_eq!(
-            sys.halt_reason(),
-            Some("watchdog reset is not modelled on RP2350")
-        );
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick, Tick(1600));
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, 1600), 1);
     }
 
     #[test]
-    fn watchdog_trigger_halts_without_advancing_time() {
+    fn watchdog_trigger_resets_at_end_of_writing_tick() {
         let mut sys = Rp2350System::new();
         sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 31, WriteKind::Set, 0);
-        assert!(!sys.step_one());
-        assert_eq!(sys.current_tick, Tick(0));
-        assert_eq!(
-            sys.halt_reason(),
-            Some("watchdog reset is not modelled on RP2350")
-        );
+        assert!(sys.step_one());
+        assert_eq!(sys.current_tick, Tick(1));
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, 1), 2);
     }
 
     #[test]

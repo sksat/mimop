@@ -27,12 +27,12 @@ pub use self::{
     pads::Pads,
     pll::Pll,
     psm::Psm,
-    resets::Resets,
+    resets::{MASK as RESETS_MASK, Resets},
     syscfg::Syscfg,
     sysinfo::Sysinfo,
     ticks::Ticks,
     usb::Usb,
-    watchdog::Watchdog,
+    watchdog::{Watchdog, WatchdogCause},
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;

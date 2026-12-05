@@ -54,6 +54,56 @@ fn advance(sys: &mut Rp2350System, tick: u64) {
     assert_eq!(sys.current_tick().0, tick);
 }
 
+#[test]
+fn sdk_hello_watchdog_reboots_and_matches_batch() {
+    let Some(fw) = firmware() else { return };
+    let expected = b"Clean boot\r\nUpdating watchdog 0\r\nUpdating watchdog 1\r\nUpdating watchdog 2\r\nUpdating watchdog 3\r\nUpdating watchdog 4\r\nWaiting to be rebooted by watchdog\r\nRebooted by Watchdog!\r\n";
+    let mut outcomes = Vec::new();
+    for batched in [false, true] {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&fw.hello_watchdog).unwrap();
+        let mut transcript = Vec::new();
+        let mut reset_tick = None;
+        while transcript.len() < expected.len() && sys.current_tick().0 < 30_000_000 {
+            let now = sys.current_tick().0;
+            let deadline = sys.periph.sysctrl.watchdog.watchdog_deadline();
+            if batched {
+                let next = (now + 10_000).min(deadline.saturating_add(1));
+                sys.run_until(Tick(next));
+            } else {
+                sys.step_one();
+            }
+            if reset_tick.is_none()
+                && sys.periph.sysctrl.watchdog.read(8, sys.current_tick().0) == 1
+            {
+                reset_tick = Some(deadline);
+            }
+            if sys.current_tick().0.is_multiple_of(10_000) || reset_tick.is_some() {
+                transcript.extend(sys.periph.uart0.drain_tx());
+            }
+            if sys.is_halted() {
+                assert_eq!(
+                    sys.halt_reason(),
+                    Some("core0 cpu error: Breakpoint { imm8: 0 }")
+                );
+                break;
+            }
+        }
+        if sys.is_halted() {
+            // The SDK's exit BKPT stops CPU time before the final UART
+            // frames finish; host drain observes their queued bytes.
+            sys.periph.uart0.write(0x30, 0);
+        }
+        transcript.extend(sys.periph.uart0.drain_tx());
+        assert_eq!(transcript, expected);
+        let reset_tick = reset_tick.expect("watchdog reset");
+        assert!((16_000_000..18_000_000).contains(&reset_tick));
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, sys.current_tick().0), 1);
+        outcomes.push((transcript, reset_tick));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
 fn frame_ticks(sys: &Rp2350System) -> u64 {
     let uart = &sys.periph.uart0;
     let (ibrd, fbrd) = (uart.read(0x24), uart.read(0x28));

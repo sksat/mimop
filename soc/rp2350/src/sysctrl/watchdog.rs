@@ -9,6 +9,12 @@ use essiun_rp_common::write_kind::WriteKind;
 pub const BASE: u32 = 0x400d_8000;
 const WATCHDOG_MASK: u32 = 0x00ff_ffff;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchdogCause {
+    Timer,
+    Force,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watchdog {
     ctrl: u32,
@@ -17,6 +23,7 @@ pub struct Watchdog {
     tick_running: bool,
     scratch: [u32; 8],
     triggered: bool,
+    reason: u32,
     deadline: u64,
     period_num: u128,
     period_den: u128,
@@ -31,6 +38,7 @@ impl Default for Watchdog {
             tick_running: false,
             scratch: [0; 8],
             triggered: false,
+            reason: 0,
             deadline: u64::MAX,
             period_num: 150,
             period_den: 1,
@@ -73,6 +81,29 @@ impl Watchdog {
         self.deadline
     }
 
+    pub fn scratch(&self, index: usize) -> u32 {
+        self.scratch[index]
+    }
+
+    pub fn set_scratch(&mut self, index: usize, value: u32) {
+        self.scratch[index] = value;
+    }
+
+    pub fn fire(&mut self, now: u64) -> WatchdogCause {
+        let cause = if self.triggered {
+            WatchdogCause::Force
+        } else {
+            WatchdogCause::Timer
+        };
+        self.reason = if cause == WatchdogCause::Force { 2 } else { 1 };
+        self.ctrl &= !(1 << 30);
+        self.triggered = false;
+        self.remaining = 0;
+        self.set_at = now;
+        self.deadline = u64::MAX;
+        cause
+    }
+
     pub fn set_watchdog_tick_running(&mut self, running: bool, now: u64) {
         self.rebase(now);
         self.tick_running = running;
@@ -103,7 +134,7 @@ impl Watchdog {
     pub fn read(&self, off: u32, now: u64) -> u32 {
         match off {
             0 => self.ctrl | self.time(now),
-            8 => 0,
+            8 => self.reason,
             0xc..=0x28 => self.scratch[((off - 0xc) / 4) as usize],
             _ => 0,
         }
@@ -138,6 +169,25 @@ impl Watchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fire_records_timer_or_force_and_keeps_scratch() {
+        let mut w = Watchdog::default();
+        w.write(0xc + 7 * 4, 0x1234, WriteKind::Normal, 0);
+        w.write(4, 3, WriteKind::Normal, 0);
+        w.write(0, 1 << 30, WriteKind::Set, 0);
+        w.set_watchdog_tick_running(true, 0);
+        assert_eq!(w.fire(450), WatchdogCause::Timer);
+        assert_eq!(w.read(8, 450), 1);
+        assert_eq!(w.read(0, 450) & ((1 << 30) | WATCHDOG_MASK), 0);
+        assert_eq!(w.watchdog_deadline(), u64::MAX);
+        assert_eq!(w.read(0xc + 7 * 4, 450), 0x1234);
+        w.write(0, 1 << 31, WriteKind::Set, 451);
+        assert_eq!(w.fire(451), WatchdogCause::Force);
+        assert_eq!(w.read(8, 451), 2);
+        w.write(8, u32::MAX, WriteKind::Normal, 451);
+        assert_eq!(w.read(8, 451), 2);
+    }
 
     #[test]
     fn watchdog_tick_rate_scales_the_deadline() {

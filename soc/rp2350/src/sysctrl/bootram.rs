@@ -22,6 +22,10 @@ impl Default for Bootram {
 }
 
 impl Bootram {
+    pub fn reset_registers_keep_ram(&mut self) {
+        self.write_once = [0; 2];
+        self.bootlock_claimed = 0;
+    }
     pub fn read(&self, off: u32) -> u32 {
         match off {
             0..=0x3ff => self.ram[(off / 4) as usize],

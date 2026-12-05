@@ -30,6 +30,20 @@ impl Default for Pads {
 }
 
 impl Pads {
+    pub fn reset_selected(&mut self, bank0: bool, qspi: bool) {
+        let reset = Self::default();
+        if bank0 {
+            self.bank0 = reset.bank0;
+            self.input_read_lo = false;
+            self.input_read_hi = false;
+        }
+        if qspi {
+            self.qspi = reset.qspi;
+        }
+    }
+}
+
+impl Pads {
     pub fn read_bank0(&self, off: u32) -> u32 {
         self.bank0.get((off / 4) as usize).copied().unwrap_or(0)
     }

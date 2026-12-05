@@ -257,6 +257,11 @@ impl Default for Usb {
 }
 
 impl Usb {
+    pub fn reset_registers_keep_dpram(&mut self) {
+        let dpram = self.dpram;
+        *self = Self::default();
+        self.dpram = dpram;
+    }
     pub fn read_regs(&self, off: u32) -> u32 {
         match off {
             0x98 => (self.regs[0x8c / 4] | self.regs[0x94 / 4]) & self.regs[0x90 / 4],

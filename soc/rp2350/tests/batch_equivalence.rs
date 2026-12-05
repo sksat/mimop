@@ -4954,12 +4954,9 @@ fn watchdog_expiry_bounds_quiet_windows() {
         compare_far_targets(&make, DEADLINE);
         let mut sys = make();
         sys.run_until(Tick(DEADLINE + 1));
-        assert!(sys.is_halted());
-        assert_eq!(sys.current_tick(), Tick(DEADLINE));
-        assert_eq!(
-            sys.halt_reason(),
-            Some("watchdog reset is not modelled on RP2350")
-        );
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), Tick(DEADLINE + 1));
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, DEADLINE + 1), 1);
     }
 }
 
@@ -4972,11 +4969,30 @@ fn watchdog_trigger_write_matches_step_one() {
         })
     };
     let mut reference = make();
-    assert!(!reference.step_one());
-    assert_eq!(reference.current_tick(), Tick(0));
+    assert!(reference.step_one());
+    assert_eq!(reference.current_tick(), Tick(1));
     let mut candidate = make();
     candidate.run_until(Tick(1));
     assert_same(&reference, &candidate, "watchdog TRIGGER write");
+}
+
+#[test]
+fn watchdog_reset_restarts_core1_identically_in_batch() {
+    const DEADLINE: u64 = 1500;
+    let make = || {
+        dual(&COUNTER, &COUNTER, |sys| {
+            use essiun_rp2350::sysctrl;
+            sysctrl::write(&mut sys.periph, 0x4001_8008, 1 << 24, WriteKind::Normal, 0);
+            sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+            sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
+            sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
+        })
+    };
+    compare_far_targets(make, DEADLINE);
+    let mut sys = make();
+    sys.run_until(Tick(DEADLINE + 1));
+    assert!(!sys.core1_is_running());
+    assert_eq!(sys.periph.sysctrl.watchdog.read(8, DEADLINE + 1), 1);
 }
 
 /// WFI with TIMER0 alarm 0's IRQ enabled; the handler clears INTR and counts

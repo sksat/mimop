@@ -117,6 +117,10 @@ impl GlobalMonitor {
         self.reservations[core as usize & 1]
     }
 
+    pub fn clear_core(&mut self, core: u32) {
+        self.reservations[core as usize & 1] = None;
+    }
+
     /// An exclusive read by `core`. Returns `true` when the monitor granted
     /// a reservation (the read was on SRAM).
     pub fn exclusive_read(&mut self, core: u32, addr: u32, size: u8) -> bool {

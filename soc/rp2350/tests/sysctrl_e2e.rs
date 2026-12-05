@@ -83,11 +83,9 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
     sys.run_until(Tick(armed_at + 2999));
     assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
     sys.run_until(Tick(armed_at + 3100));
-    assert_eq!(sys.current_tick, Tick(armed_at + 3000));
-    assert_eq!(
-        sys.halt_reason(),
-        Some("watchdog reset is not modelled on RP2350")
-    );
+    assert_eq!(sys.current_tick, Tick(armed_at + 3100));
+    assert!(!sys.is_halted());
+    assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3100), 1);
 }
 
 #[test]
