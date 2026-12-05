@@ -4,5 +4,5 @@ export function AdcBadge({ millivolts, x, y, textAnchor = "end", fontSize = 8 }:
 }) {
   if (millivolts === undefined) return null;
   return <text className="board-pin-badge board-adc-badge" x={x} y={y} textAnchor={textAnchor}
-    dominantBaseline="middle" fontSize={fontSize} pointerEvents="none">{(millivolts / 1000).toFixed(2)}V</text>;
+    dominantBaseline="middle" fontSize={fontSize} pointerEvents="none">{(millivolts / 1000).toFixed(3)}V</text>;
 }

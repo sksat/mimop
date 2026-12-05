@@ -7,7 +7,7 @@ it("shows an applied analog level at A0", () => {
   const input = { enabled: true, driven: new Map(), analogByPin: new Map([[8, 2500]]), onDrive: () => {},
     caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 1 } };
   const { container } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
-  expect(container.querySelector(".board-adc-badge")?.textContent).toBe("2.50V");
+  expect(container.querySelector(".board-adc-badge")?.textContent).toBe("2.500V");
 });
 
 describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {

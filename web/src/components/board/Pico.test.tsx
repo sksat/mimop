@@ -16,7 +16,7 @@ describe("PicoBoard", () => {
       caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: 1 << 26, adcChannels: 1 } };
     const { container } = render(<PicoBoard ledOn={false} input={input} />);
     const pin = container.querySelector('[data-pin-label="GP26"]')!;
-    expect(pin.querySelector(".board-adc-badge")?.textContent).toBe("1.65V");
+    expect(pin.querySelector(".board-adc-badge")?.textContent).toBe("1.650V");
     fireEvent.click(pin);
     expect(onDrive).toHaveBeenCalledExactlyOnceWith(26, "high");
   });
