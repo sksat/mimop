@@ -173,7 +173,7 @@ impl Rp2040System {
         if domains & (1 << 16) != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
-            self.rom_ready_zero_pending = false;
+            self.rom_send = None;
             if !watchdog {
                 self.core_debug[1] = crate::core_debug::CoreDebugRegs::new();
                 self.debug_halted[1] = false;
