@@ -161,7 +161,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
 ticks = 500000
-ir = 229997542
+ir = 225997539
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
@@ -171,7 +171,7 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
 ticks = 500000
-ir = 214925689
+ir = 210925686
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
@@ -216,7 +216,7 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
 ticks = 500000
-ir = 267249974
+ir = 263249971
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
