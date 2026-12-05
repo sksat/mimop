@@ -8,11 +8,17 @@ pub mod rcp;
 pub mod rp2350_profile;
 
 pub use mainline::state::ExecMode;
-pub use mainline::{decode, decode_cache, dsp, fp, softfp, unmodelled};
+pub use mainline::{decode, dsp, fp, softfp, unmodelled};
 pub use rp2350_profile::Rp2350M33;
 pub type Apsr = mainline::state::Apsr<Rp2350M33>;
 pub type Registers = mainline::state::Registers<Rp2350M33>;
 pub type CpuState = mainline::state::CpuState<Rp2350M33>;
+
+pub mod decode_cache {
+    pub use super::mainline::decode_cache::ENTRIES;
+    pub(crate) use super::mainline::decode_cache::InsnFlags;
+    pub type DecodeCache = super::mainline::decode_cache::DecodeCache<super::Rp2350M33>;
+}
 
 pub mod state {
     pub use super::mainline::state::ExclusiveTag;

@@ -855,7 +855,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         bus,
         ctx,
         ports,
-        &mut NoCache::new(),
+        &mut NoCache::<P>::new(),
         &mut DirectFetch,
     )
     .map(|_| ())
@@ -871,7 +871,7 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut P::Ports<'_>,
-    cache: &mut DecodeCache,
+    cache: &mut DecodeCache<P>,
 ) -> Result<(), CpuError<P>> {
     execute_one_decoded_by(state, bus, ctx, ports, cache, &mut DirectFetch).map(|_| ())
 }
@@ -975,7 +975,7 @@ pub(crate) fn execute_one_cached_classified<
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut P::Ports<'_>,
-    cache: &mut DecodeCache,
+    cache: &mut DecodeCache<P>,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
     fused: &mut FusedState<P>,
 ) -> FusedOutcome {
@@ -1302,7 +1302,7 @@ fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: Mainli
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut P::Ports<'_>,
-    decoder: &mut DecodeCache,
+    decoder: &mut DecodeCache<P>,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
     fused: &mut FusedState<P>,
 ) -> FusedOutcome {
@@ -3347,6 +3347,8 @@ fn execute_data_proc_imm<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
+    use crate::cpu::decode_cache::DecodeCache;
+
     fn execute_one_cached_classified_result<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
         state: &mut CpuState,
         bus: &mut B,

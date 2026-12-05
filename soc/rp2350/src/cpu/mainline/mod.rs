@@ -30,3 +30,19 @@ pub mod state;
 pub mod unmodelled;
 
 pub use profile::MainlineProfile;
+
+/// Mainline architecture selection for instruction admission (Arm ARM
+/// DDI 0403 for Armv7E-M; DDI 0553 for Armv8-M Mainline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainlineArch {
+    V7EM,
+    V8MMainline,
+}
+
+/// Single-precision FP instruction set selection (Arm FP architecture
+/// DDI 0403 for FPv4-SP-D16; DDI 0553 for FPv5-SP-D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FpExtension {
+    FPv4Sp,
+    FPv5Sp,
+}

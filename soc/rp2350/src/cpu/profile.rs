@@ -1,6 +1,7 @@
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
 use super::state::CpuState;
+use super::{FpExtension, MainlineArch};
 use essiun_core::bus::BusAccessor;
 use std::fmt::Debug;
 
@@ -10,6 +11,8 @@ use std::fmt::Debug;
 /// Generic code is monomorphized in the SoC crate; non-generic dependency
 /// code only reaches its fused loops through thin-LTO import (DESIGN.md §10.13).
 pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {
+    const ARCH: MainlineArch;
+    const FPU: FpExtension;
     type CoprocState: Clone + Debug + PartialEq + Eq + Default;
     type CoprocFaultKind: Copy + Debug + PartialEq + Eq;
     type Ports<'a>: Default;

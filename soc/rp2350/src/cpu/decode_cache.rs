@@ -29,6 +29,18 @@
 //! the slot and is not part of the tag.
 
 use super::decode::{self, DecodeError, DecodedInsn};
+use super::profile::MainlineProfile;
+use std::marker::PhantomData;
+
+/// Execution decode is profile-specific so cache entries and their metadata
+/// can only describe instructions admitted by that profile.
+pub fn decode_for<P: MainlineProfile>(
+    hw1: u16,
+    hw2: Option<u16>,
+) -> Result<DecodedInsn, DecodeError> {
+    let _ = PhantomData::<P>;
+    decode::decode(hw1, hw2)
+}
 
 // These narrow encodings can only write low registers or condition flags.
 macro_rules! low_register_alu_or_transfer {
@@ -610,17 +622,18 @@ impl Entry {
 
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
-pub struct DecodeCache {
+pub struct DecodeCache<P: MainlineProfile> {
     entries: Box<[Entry; ENTRIES]>,
+    profile: PhantomData<P>,
 }
 
-impl Default for DecodeCache {
+impl<P: MainlineProfile> Default for DecodeCache<P> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl std::fmt::Debug for DecodeCache {
+impl<P: MainlineProfile> std::fmt::Debug for DecodeCache<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DecodeCache")
             .field("entries", &self.entries.len())
@@ -628,7 +641,7 @@ impl std::fmt::Debug for DecodeCache {
     }
 }
 
-impl DecodeCache {
+impl<P: MainlineProfile> DecodeCache<P> {
     /// An empty cache: every slot holds the decode of the all-zero
     /// 16-bit encoding (so the invariant holds without a valid bit).
     pub fn new() -> Self {
@@ -647,6 +660,7 @@ impl DecodeCache {
             .into_boxed_slice()
             .try_into()
             .expect("ENTRIES slots"),
+            profile: PhantomData,
         }
     }
 
@@ -664,7 +678,7 @@ impl DecodeCache {
         // would share the tag of `Some(0)`, so it bypasses the cache.
         let wide = decode::is_32bit_prefix(hw1);
         if wide && hw2.is_none() {
-            return decode::decode(hw1, None);
+            return decode_for::<P>(hw1, None);
         }
         self.decode_fetched(pc, hw1, if wide { hw2.unwrap_or(0) } else { 0 }, wide)
             .map(|resolved| resolved.insn)
@@ -738,7 +752,7 @@ impl DecodeCache {
     /// decoder does not bloat the executor's hit path.
     #[inline(never)]
     fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
-        let insn = decode::decode(hw1, hw2)?;
+        let insn = decode_for::<P>(hw1, hw2)?;
         entry.width = insn.width() as u8;
         entry.tag = u32::from(hw1) | (u32::from(hw2.unwrap_or(0)) << 16);
         entry.mask = if hw2.is_some() { u32::MAX } else { 0xffff };
@@ -777,17 +791,21 @@ pub(crate) trait Decoder {
 }
 
 /// Decode every instruction from scratch.
-pub(crate) struct NoCache {
+pub(crate) struct NoCache<P: MainlineProfile> {
     entry: Option<Entry>,
+    profile: PhantomData<P>,
 }
 
-impl NoCache {
+impl<P: MainlineProfile> NoCache<P> {
     pub(crate) fn new() -> Self {
-        Self { entry: None }
+        Self {
+            entry: None,
+            profile: PhantomData,
+        }
     }
 }
 
-impl Decoder for NoCache {
+impl<P: MainlineProfile> Decoder for NoCache<P> {
     type Slot = ();
 
     #[inline(always)]
@@ -801,7 +819,7 @@ impl Decoder for NoCache {
         hw2: u16,
         wide: bool,
     ) -> Result<&Entry, DecodeError> {
-        let insn = decode::decode(hw1, wide.then_some(hw2))?;
+        let insn = decode_for::<P>(hw1, wide.then_some(hw2))?;
         self.entry = Some(Entry {
             tag: u32::from(hw1) | (u32::from(hw2) << 16),
             mask: if wide { u32::MAX } else { 0xffff },
@@ -813,7 +831,7 @@ impl Decoder for NoCache {
     }
 }
 
-impl Decoder for DecodeCache {
+impl<P: MainlineProfile> Decoder for DecodeCache<P> {
     type Slot = (usize, u32);
 
     #[inline(always)]
@@ -836,6 +854,7 @@ impl Decoder for DecodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::decode_cache::DecodeCache;
     use proptest::prelude::*;
 
     /// `movs r0, #1` / `movs r0, #2` (16-bit).

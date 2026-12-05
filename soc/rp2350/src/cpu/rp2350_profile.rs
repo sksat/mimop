@@ -4,6 +4,7 @@ use super::mainline::decode::DecodedInsn;
 use super::mainline::execute::CpuError;
 use super::mainline::profile::MainlineProfile;
 use super::mainline::state::CpuState;
+use super::mainline::{FpExtension, MainlineArch};
 use super::rcp;
 use essiun_core::bus::BusAccessor;
 
@@ -20,6 +21,8 @@ pub struct Rp2350CoprocState {
 }
 
 impl MainlineProfile for Rp2350M33 {
+    const ARCH: MainlineArch = MainlineArch::V8MMainline;
+    const FPU: FpExtension = FpExtension::FPv5Sp;
     type CoprocState = Rp2350CoprocState;
     type CoprocFaultKind = rcp::RcpFaultKind;
     type Ports<'a> = CoprocPorts<'a>;
