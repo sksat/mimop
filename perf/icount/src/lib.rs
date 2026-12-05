@@ -6,7 +6,6 @@
 
 pub mod baseline;
 pub mod callgrind;
-pub mod fingerprint;
 pub mod gate;
 pub mod workloads;
 /// Compiler version embedded when the gate is built.

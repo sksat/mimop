@@ -1,6 +1,7 @@
 pub mod board_diff;
 pub mod cli_bin;
 pub mod cpu_fixture;
+pub mod elf_fingerprint;
 pub mod firmware;
 pub mod firmware_fixture;
 pub mod peripheral;

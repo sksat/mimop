@@ -1,11 +1,11 @@
 //! Firmware workloads and their emulated drivers. Each run warms up before
 //! entering the symbol that bounds Callgrind collection.
 
-use crate::fingerprint;
 use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
+use essiun_testkit::elf_fingerprint as fingerprint;
 use essiun_testkit::firmware;
 use serde::{Deserialize, Serialize};
 use std::path::Path as FilePath;
