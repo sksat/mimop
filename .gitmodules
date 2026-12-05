@@ -14,3 +14,6 @@
 	path = cpu/hazard3/tests/riscv-arch-test
 	url = https://github.com/riscv-non-isa/riscv-arch-test.git
 	shallow = true
+[submodule "third_party/cmsis-svd-stm32"]
+	path = third_party/cmsis-svd-stm32
+	url = https://github.com/modm-io/cmsis-svd-stm32.git

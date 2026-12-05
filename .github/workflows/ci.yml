@@ -39,6 +39,7 @@ jobs:
         run: |
           git submodule update --init third_party/freertos-kernel
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+          git submodule update --init third_party/cmsis-svd-stm32
       # riscv-arch-test checks out to ~700 MB, nearly all of it F/D/Zfh/RV64
       # suites Hazard3 does not run; fetch only the pinned commit's
       # directories that cpu/hazard3/tests/arch_test.rs selects from.
