@@ -68,30 +68,14 @@ pub const PICO_SDK_HELLO_TIMER_PREFIX: &[u8] = b"Hello Timer!\r\n";
 /// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
 pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let sdk = std::env::var_os("PICO_SDK_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace.join("third_party/pico-sdk"));
+    let sdk = pico_sdk_path();
     let examples = workspace.join("third_party/pico-examples");
-    if !sdk.join("pico_sdk_version.cmake").exists()
-        || !examples.join("hello_world/serial/hello_serial.c").exists()
-    {
+    let sdk = require_pico_sdk(&sdk)?;
+    if !examples.join("hello_world/serial/hello_serial.c").exists() {
         require_toolchain_or_skip(
-            "RP2350 SDK submodules not initialised; run \
-             `git submodule update --init third_party/pico-sdk third_party/pico-examples`",
+            "pico-examples submodule not initialised; run \
+             `git submodule update --init third_party/pico-examples`",
         );
-        return None;
-    }
-    let sdk = std::fs::canonicalize(&sdk).unwrap();
-    let version_file = sdk.join("pico_sdk_version.cmake");
-    let version_text = std::fs::read_to_string(&version_file).unwrap_or_default();
-    let version = pico_sdk_version(&version_text);
-    if version.as_deref() != Some("2.3.1") {
-        require_toolchain_or_skip(&format!(
-            "pico-sdk version {} found at {}; need 2.3.1 (run {})",
-            version.as_deref().unwrap_or("unknown"),
-            sdk.display(),
-            "git submodule update --init third_party/pico-sdk third_party/pico-examples"
-        ));
         return None;
     }
     if !require_tools(&["cmake", "arm-none-eabi-gcc"]) {
@@ -172,6 +156,45 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     Some(elfs)
 }
 
+fn pico_sdk_path() -> PathBuf {
+    std::env::var_os("PICO_SDK_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("third_party/pico-sdk")
+        })
+}
+
+fn pico_sdk_version_error(sdk: &Path) -> Option<String> {
+    let version_file = sdk.join("pico_sdk_version.cmake");
+    let Ok(version_text) = std::fs::read_to_string(&version_file) else {
+        return Some(format!(
+            "pico-sdk submodule not initialised at {} (run \
+             `git submodule update --init third_party/pico-sdk`)",
+            sdk.display()
+        ));
+    };
+    let version = pico_sdk_version(&version_text);
+    if version.as_deref() != Some("2.3.1") {
+        return Some(format!(
+            "pico-sdk version {} found at {}; need 2.3.1",
+            version.as_deref().unwrap_or("unknown"),
+            sdk.display()
+        ));
+    }
+    None
+}
+
+fn require_pico_sdk(sdk: &Path) -> Option<PathBuf> {
+    if let Some(reason) = pico_sdk_version_error(sdk) {
+        require_toolchain_or_skip(&reason);
+        return None;
+    }
+    Some(canonical(sdk))
+}
+
 fn pico_sdk_version(text: &str) -> Option<String> {
     let mut parts = [None, None, None, None];
     for line in text.lines() {
@@ -203,7 +226,13 @@ fn pico_sdk_version(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod sdk_version_tests {
-    use super::pico_sdk_version;
+    use super::{pico_sdk_version, pico_sdk_version_error};
+    use std::path::Path;
+
+    #[test]
+    fn missing_sdk_is_unavailable() {
+        assert!(pico_sdk_version_error(Path::new("/nonexistent/essiun-pico-sdk")).is_some());
+    }
 
     #[test]
     fn parses_release_and_ignores_commented_prerelease() {
@@ -545,6 +574,151 @@ pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
             .arg(&elf),
     );
     Some(read_elf(&elf))
+}
+
+/// RP platform for a freestanding build against the pinned pico-sdk.
+#[derive(Clone, Copy)]
+pub enum PicoSdkPlatform {
+    Rp2040,
+    Rp2350,
+}
+
+/// Sources are compiled independently; `.S` files are preprocessed by GCC.
+/// SDK headers, platform defines, and the CMake-generated header shims are
+/// supplied by the builder. The caller supplies its own startup and linker script.
+pub struct PicoSdkProject<'a> {
+    pub platform: PicoSdkPlatform,
+    pub sources: &'a [&'a Path],
+    pub linker_script: &'a Path,
+    /// Symbol retaining the vector table under section garbage collection.
+    pub root_symbol: &'a str,
+}
+
+const PICO_SDK_COMMON_INCLUDES: &[&str] = &[
+    "src/common/hardware_claim/include",
+    "src/common/pico_base_headers/include",
+    "src/common/pico_sync/include",
+    "src/common/pico_time/include",
+    "src/rp2_common/hardware_base/include",
+    "src/rp2_common/hardware_dcp/include",
+    "src/rp2_common/hardware_gpio/include",
+    "src/rp2_common/hardware_irq/include",
+    "src/rp2_common/hardware_rcp/include",
+    "src/rp2_common/hardware_sync/include",
+    "src/rp2_common/hardware_sync_spin_lock/include",
+    "src/rp2_common/hardware_timer/include",
+    "src/rp2_common/pico_multicore/include",
+    "src/rp2_common/pico_platform_common/include",
+    "src/rp2_common/pico_platform_compiler/include",
+    "src/rp2_common/pico_platform_panic/include",
+    "src/rp2_common/pico_platform_sections/include",
+    "src/rp2_common/pico_runtime/include",
+    "src/rp2_common/pico_runtime_init/include",
+];
+
+/// Build SDK C or preprocessed assembly without the SDK runtime or CMake.
+/// Missing SDK or toolchain skips locally and panics when firmware is required.
+/// Compilation and link failures always panic.
+pub fn build_pico_sdk_freestanding(project: &PicoSdkProject<'_>) -> Option<Vec<u8>> {
+    let sdk = require_pico_sdk(&pico_sdk_path())?;
+    if !require_tools(&["arm-none-eabi-gcc"]) {
+        return None;
+    }
+    assert!(
+        !project.sources.is_empty(),
+        "firmware project has no sources"
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let shim = root.join("soc/rp-common/tests/firmware/pico-sdk-shim");
+    let (cpu, platform_dir, defines, optimize) = match project.platform {
+        PicoSdkPlatform::Rp2040 => (
+            "-mcpu=cortex-m0plus",
+            "rp2040",
+            ["PICO_RP2040=1", "PICO_RP2350=0", "PICO_ARM=1"],
+            "-Os",
+        ),
+        PicoSdkPlatform::Rp2350 => (
+            "-mcpu=cortex-m33",
+            "rp2350",
+            ["PICO_RP2040=0", "PICO_RP2350=1", "PICO_ARM=1"],
+            "-O2",
+        ),
+    };
+    let out = build_scratch_dir();
+    let mut objects = Vec::new();
+    for (index, source) in project.sources.iter().enumerate() {
+        let object = out.join(format!("source-{index}.o"));
+        let mut cmd = Command::new("arm-none-eabi-gcc");
+        cmd.args([
+            cpu,
+            "-mthumb",
+            "-mfloat-abi=soft",
+            optimize,
+            "-nostdlib",
+            "-ffreestanding",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-c",
+        ])
+        .arg(repo_prefix_map())
+        .arg("-I")
+        .arg(&shim);
+        for part in ["hardware_regs", "hardware_structs", "pico_platform"] {
+            cmd.arg("-I")
+                .arg(sdk.join(format!("src/{platform_dir}/{part}/include")));
+        }
+        for part in PICO_SDK_COMMON_INCLUDES {
+            cmd.arg("-I").arg(sdk.join(part));
+        }
+        for define in defines
+            .iter()
+            .chain(["PICO_ON_DEVICE=1", "PICO_BUILD=1", "LIB_PICO_MULTICORE=1"].iter())
+        {
+            cmd.arg(format!("-D{define}"));
+        }
+        cmd.arg(source).arg("-o").arg(&object);
+        run_step(&mut cmd);
+        objects.push(object);
+    }
+    let elf = out.join("firmware.elf");
+    let mut link = Command::new("arm-none-eabi-gcc");
+    link.args([
+        cpu,
+        "-mthumb",
+        "-mfloat-abi=soft",
+        "-nostdlib",
+        "-Wl,--gc-sections",
+        "-T",
+    ])
+    .arg(project.linker_script)
+    .arg(format!("-Wl,--undefined={}", project.root_symbol));
+    for object in &objects {
+        link.arg(object);
+    }
+    link.args(["-lgcc", "-o"]).arg(&elf);
+    run_step(&mut link);
+    Some(read_elf(&elf))
+}
+
+/// Build the shared SDK multicore handshake firmware for either RP platform.
+pub fn build_pico_sdk_mc_launch(manifest_dir: &str, platform: PicoSdkPlatform) -> Option<Vec<u8>> {
+    let dir = match platform {
+        PicoSdkPlatform::Rp2040 => firmware_dir(manifest_dir),
+        PicoSdkPlatform::Rp2350 => m33_firmware_dir(manifest_dir),
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let sources = [
+        dir.join("sdk_mc_launch_startup.s"),
+        dir.join("sdk_mc_launch.c"),
+        root.join("soc/rp-common/tests/firmware/sdk_mc_launch_environment.c"),
+        pico_sdk_path().join("src/rp2_common/pico_multicore/multicore.c"),
+    ];
+    build_pico_sdk_freestanding(&PicoSdkProject {
+        platform,
+        sources: &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        linker_script: &dir.join("minimal.ld"),
+        root_symbol: "sdk_mc_vectors",
+    })
 }
 
 /// Sources and options for a freestanding Cortex-M0+ firmware project.

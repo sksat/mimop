@@ -927,7 +927,14 @@ fn c_firmware() {
         "dualcore_fifo_wait",
         "dma_pio_uart",
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+        let Some(elf) = (if name == "sdk_mc_launch" {
+            essiun_testkit::firmware::build_pico_sdk_mc_launch(
+                env!("CARGO_MANIFEST_DIR"),
+                essiun_testkit::firmware::PicoSdkPlatform::Rp2040,
+            )
+        } else {
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+        }) else {
             essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));

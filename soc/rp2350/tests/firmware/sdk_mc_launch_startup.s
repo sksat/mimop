@@ -7,6 +7,8 @@
 .thumb
 
 .section .vectors, "ax"
+.global sdk_mc_vectors
+sdk_mc_vectors:
 .align 2
     .word 0x20040000
     .word reset_handler + 1

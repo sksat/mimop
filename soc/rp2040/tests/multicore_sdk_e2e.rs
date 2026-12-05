@@ -1,7 +1,5 @@
-//! Core 1 launch through pico-sdk's `multicore_launch_core1_raw` (copied
-//! verbatim into `soc/rp-common/tests/firmware/sdk_mc_launch.c`, which
-//! `tests/firmware/sdk_mc_launch.c` `#include`s) on the full
-//! `Rp2040System`.
+//! Core 1 launch through the pinned pico-sdk 2.3.1 `multicore_launch_core1_raw`
+//! on the full emulator. The firmware links the SDK source and headers directly.
 //!
 //! The SDK pops a reply after every word of `0, 0, 1, VTOR, SP, ENTRY` and
 //! advances only when the reply equals the word, ENTRY included, so core 0
@@ -21,8 +19,10 @@ fn mem(sys: &Rp2040System, addr: u32) -> u32 {
 
 #[test]
 fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "sdk_mc_launch")
-    else {
+    let Some(elf) = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+        env!("CARGO_MANIFEST_DIR"),
+        essiun_testkit::firmware::PicoSdkPlatform::Rp2040,
+    ) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
