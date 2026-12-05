@@ -33,7 +33,7 @@ It resets the chip without reloading the firmware, and the tick keeps
 counting.
 
 **Recorded inputs** lists every input the emulator received since the
-firmware was loaded or Reset: pin drives, resets, and the UART bytes you sent.
+firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART bytes you sent.
 Each entry shows the tick at which it was applied. Pause the emulator to
 export: the export ends at the paused tick. **Copy TOML** and
 **Download .toml** export the list for
@@ -45,6 +45,10 @@ tick and then applies the same input, so running it replays the session
 exactly. Running a scenario reloads the board, so the
 list can no longer be exported after a scenario run; press Reset to start a
 new recording.
+
+Use **Analog inputs** below the board to set ADC channels in integer millivolts.
+Release the slider or commit the number field to send one input; the applied
+voltage appears beside the pin and is included in recording exports and firmware share links.
 
 On a phone the pins on the drawing are too small to tap, so use
 **Drive pins** below the board: it lists every drivable pin as a full-size
