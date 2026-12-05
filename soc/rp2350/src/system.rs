@@ -2331,6 +2331,11 @@ impl Rp2350System {
 
     /// RP2350 UARTINTR is PL011 MIS on IRQ 33/34, wired to both cores.
     fn settle_uart_irqs(&mut self) {
+        // With both masks clear, neither PL011 can drive a line. Direct IMSC
+        // writes remain visible; the idle cost is two mask reads and a branch.
+        if !self.periph.uart0.has_irq_enabled() && !self.periph.uart1.has_irq_enabled() {
+            return;
+        }
         for (irq, asserted) in [
             (33u8, self.periph.uart0.has_pending_interrupt()),
             (34u8, self.periph.uart1.has_pending_interrupt()),
@@ -2796,6 +2801,16 @@ impl Rp2350System {
     /// `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
+        // Direct host writes can assert MIS before the first settle. Run that
+        // tick normally so IRQ delivery keeps its step_one timing.
+        if self.current_tick < limit
+            && !self.halted
+            && self.irq_lines[0] == 0
+            && (self.periph.uart0.has_pending_interrupt()
+                || self.periph.uart1.has_pending_interrupt())
+        {
+            self.step_one();
+        }
         // Window-retry backoff, purely a performance knob (step_one is
         // always a correct substitute for a batched tick). After a refused
         // window, or after `SHORT_BATCH_STREAK` consecutive batches that
@@ -3699,10 +3714,6 @@ impl Rp2350System {
         let core1 = self.core1_running;
         if self.gpio_dirty
             || self.irq_lines[0] != 0
-            // A host write or restored state can assert MIS before the first
-            // settle has populated irq_lines; CPU MMIO writes already break.
-            || self.periph.uart0.has_pending_interrupt()
-            || self.periph.uart1.has_pending_interrupt()
             || self.rcp.fault.is_some()
             || nvic_busy(&self.nvic0)
             || self.scs0.any_system_exception_pending()

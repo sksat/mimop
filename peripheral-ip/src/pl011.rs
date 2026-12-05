@@ -557,6 +557,11 @@ impl Uart {
         }
     }
 
+    /// Whether any UART interrupt source is unmasked.
+    pub fn has_irq_enabled(&self) -> bool {
+        self.imsc != 0
+    }
+
     /// Check if there are masked interrupts pending.
     pub fn has_pending_interrupt(&self) -> bool {
         (self.ris & self.imsc) != 0
