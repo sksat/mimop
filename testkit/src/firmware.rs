@@ -573,13 +573,17 @@ fn m0_compile_command(project: &M0Project<'_>, source: &Path, object: &Path) -> 
         "-nostdlib",
         "-c",
     ]);
+    // __FILE__ strings (FreeRTOS configASSERT) land in .rodata, so an
+    // absolute checkout path would move later sections and SRAM bank
+    // placement, changing exact virtual-time results between checkouts.
+    cmd.arg(repo_prefix_map());
     for include in project.includes {
         cmd.arg("-I").arg(include);
     }
     for define in project.defines {
         cmd.arg(format!("-D{define}"));
     }
-    cmd.arg(source).arg("-o").arg(object);
+    cmd.arg(canonical(source)).arg("-o").arg(object);
     cmd
 }
 
