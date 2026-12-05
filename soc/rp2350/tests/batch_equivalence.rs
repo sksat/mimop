@@ -62,10 +62,42 @@ fn dma_chain_zero_and_abort_match_step_one() {
         if case == 2 {
             assert_eq!(probe.bus.sram().read32(0x2000_0200), Some(0));
             assert_eq!(probe.dma.read_reg(0x464), 0);
+        } else if case == 1 {
+            assert_eq!(probe.bus.sram().read32(0x2000_0210), Some(0));
+            assert_eq!(probe.dma.last_writer(), None);
         } else {
             assert_eq!(probe.bus.sram().read32(0x2000_0210), Some(0x8765_4321));
             assert_eq!(probe.dma.last_writer(), Some(1));
         }
+    }
+}
+
+#[test]
+fn dma_e5_retrigger_completion_matches_step_one() {
+    let make = || {
+        let mut sys = parked_loop();
+        let ctrl_a = 1 | (2 << 2) | (1 << 13) | (0x3f << 17);
+        let ctrl_b = 1 | (2 << 2) | (0x3f << 17);
+        sys.bus.sram_mut().load(0x2000_0100, &42u32.to_le_bytes());
+        sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(8, 2, WriteKind::Normal);
+        sys.dma.write_reg(0x50, ctrl_b, WriteKind::Normal);
+        sys.dma.write_reg(0x48, 1, WriteKind::Normal);
+        sys.dma.write_reg(12, ctrl_a, WriteKind::Normal);
+        sys.step_one();
+        sys.dma.write_reg(0x464, 1, WriteKind::Normal);
+        sys.step_one();
+        sys.dma.write_reg(0x1c, 1, WriteKind::Normal);
+        sys
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    for target in 3..=8 {
+        while reference.current_tick().0 < target {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("E5 tick {target}"));
     }
 }
 

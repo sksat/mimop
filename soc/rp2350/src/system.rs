@@ -1324,7 +1324,10 @@ impl Rp2350System {
                 pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
                 hstx: Hstx::new(),
             },
-            dma: DmaControllerN::new(),
+            dma: DmaControllerN::new().with_errata(
+                errata.has(crate::errata::RP2350_E5),
+                errata.has(crate::errata::RP2350_E8),
+            ),
             nvic0: Nvic::new(),
             nvic1: Nvic::new(),
             scs0: Scs::new(),
@@ -5217,6 +5220,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
         Ok(verdict == ExclusiveWrite::Pass)
     }
 }
+
+#[cfg(test)]
+#[path = "system/dma_errata_tests.rs"]
+mod dma_errata_tests;
 
 #[cfg(test)]
 mod tests {

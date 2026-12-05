@@ -275,6 +275,8 @@ debugger reset (`DebugTarget::reset`) は ROM、XIP、SRAM、boot params、外�
 
 RP2040 と RP2350 の errata は共通の `ChipVariant` (stepping と package) と SoC ごとの定数レジストリで管理する。各項目には影響する silicon/bootrom、修正方法、モデル化範囲を記録する。SoC 構築時に既定の影響集合へ override を適用し、以後は固定 bitset のみを参照する。リセット後も選択した variant と errata を保つ。再現する症状は資料にある発火条件で決定し、乱数では発生させない。
 
+RP2350-E8 はゼロ長 DMA の CHAIN_TO を最後の書き込みチャネルに限り、RP2350-E5 は ABORT 完了時の CHAIN_TO と最終サイクル中の再トリガを再現する。転送中アクセスの遅延は扱わないため ABORT 窓は DMA の 1 サイクルである。再トリガ後の完了チェインは E8 の制限を受けない。
+
 ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WATCHDOG である。brown-out は未モデル化。データシート §11 は、リセット中にすべての I/O register を初期値に戻し、reset vector から実行を始めると定める。SRAM と r0〜r31 は初期化しない。各 cause の保持状態は次の通り。
 
 | 状態 | power-on | RESET pin | WATCHDOG |

@@ -305,6 +305,11 @@ pub struct DmaControllerN<const N: usize> {
     /// Union of the four settle masks, maintained at each mutation point.
     settle_pending: u32,
     last_writer: Option<u8>,
+    e5: bool,
+    e8: bool,
+    abort_retrigger: u32,
+    abort_retiring: u32,
+    retrigger_completion: u32,
     /// Raw interrupt status (W1C). Bit n = channel n completed.
     intr: u32,
     /// IRQ0 enable mask.
@@ -350,6 +355,11 @@ impl<const N: usize> DmaControllerN<N> {
             abort_ready: 0,
             settle_pending: 0,
             last_writer: None,
+            e5: false,
+            e8: false,
+            abort_retrigger: 0,
+            abort_retiring: 0,
+            retrigger_completion: 0,
             intr: 0,
             inte0: 0,
             intf0: 0,
@@ -361,6 +371,13 @@ impl<const N: usize> DmaControllerN<N> {
             intf3: 0,
             irq_any_enabled: false,
         }
+    }
+
+    /// Resolve RP2350 DMA errata once when the SoC is constructed.
+    pub fn with_errata(mut self, e5: bool, e8: bool) -> Self {
+        self.e5 = e5;
+        self.e8 = e8;
+        self
     }
 
     /// Returns `Some(current_tick)` while transfers or settle work are pending.
@@ -398,7 +415,15 @@ impl<const N: usize> DmaControllerN<N> {
     fn start_channel(&mut self, ch_idx: usize) {
         let bit = 1u32 << ch_idx;
         let ch = &mut self.channels[ch_idx];
-        if !ch.enabled() || ch.busy || self.abort_new & bit != 0 || self.abort_ready & bit != 0 {
+        if !ch.enabled() {
+            return;
+        }
+        // Only the final abort cycle accepts a trigger; the count stays zero.
+        if self.e5 && (self.abort_ready | self.abort_retiring) & bit != 0 {
+            self.abort_retrigger |= bit;
+            return;
+        }
+        if ch.busy || self.abort_new & bit != 0 || self.abort_ready & bit != 0 {
             return;
         }
         if ch.trigger(reg_map::<N>().count_mask) {
@@ -416,7 +441,7 @@ impl<const N: usize> DmaControllerN<N> {
     // stops inlining `commit_transfer`. This is a codegen-sensitive hint.
     #[cold]
     #[inline(never)]
-    fn finish_channel(&mut self, ch_idx: usize) {
+    fn finish_channel(&mut self, ch_idx: usize, chain_allowed: bool) {
         let bit = 1u32 << ch_idx;
         let ch = &mut self.channels[ch_idx];
         ch.busy = false;
@@ -425,7 +450,7 @@ impl<const N: usize> DmaControllerN<N> {
             self.intr |= bit;
         }
         let target = usize::from(ch.decoded.chain_to);
-        if target != ch_idx && target < N {
+        if chain_allowed && target != ch_idx && target < N {
             self.start_channel(target);
         }
     }
@@ -453,6 +478,8 @@ impl<const N: usize> DmaControllerN<N> {
         self.abort_new &= !idle_aborts;
         let mut aborts = self.abort_ready;
         self.abort_ready = 0;
+        self.abort_retiring = aborts;
+        let mut chains = 0u32;
         while aborts != 0 {
             let ch_idx = aborts.trailing_zeros() as usize;
             let bit = 1u32 << ch_idx;
@@ -462,6 +489,20 @@ impl<const N: usize> DmaControllerN<N> {
             self.busy_mask &= !bit;
             self.zero_new &= !bit;
             self.zero_ready &= !bit;
+            self.retrigger_completion &= !bit;
+            if self.e5 && self.last_writer == Some(ch_idx as u8) {
+                let target = usize::from(self.channels[ch_idx].decoded.chain_to);
+                if target != ch_idx && target < N {
+                    chains |= 1 << target;
+                }
+            }
+        }
+        // Retirement is ordered by channel index. Collected chains arrive in
+        // the same final abort cycle, even when their target just retired.
+        while chains != 0 {
+            let target = chains.trailing_zeros() as usize;
+            chains &= chains - 1;
+            self.start_channel(target);
         }
         let mut zeros = self.zero_ready;
         self.zero_ready = 0;
@@ -470,9 +511,27 @@ impl<const N: usize> DmaControllerN<N> {
             let bit = 1u32 << ch_idx;
             zeros &= !bit;
             if self.channels[ch_idx].busy {
-                self.finish_channel(ch_idx);
+                let retrigger = self.retrigger_completion & bit != 0;
+                self.retrigger_completion &= !bit;
+                // E5's abort re-trigger completion chains independently of E8.
+                self.finish_channel(
+                    ch_idx,
+                    retrigger || !self.e8 || self.last_writer == Some(ch_idx as u8),
+                );
             }
         }
+        let mut retriggers = self.abort_retrigger & self.abort_retiring;
+        self.abort_retrigger &= !self.abort_retiring;
+        while retriggers != 0 {
+            let ch_idx = retriggers.trailing_zeros() as usize;
+            let bit = 1 << ch_idx;
+            retriggers &= !bit;
+            self.channels[ch_idx].busy = true;
+            self.channels[ch_idx].remaining = 0;
+            self.zero_new |= bit;
+            self.retrigger_completion |= bit;
+        }
+        self.abort_retiring = 0;
         self.abort_ready |= self.abort_new;
         self.abort_new = 0;
         self.zero_ready |= self.zero_new;
@@ -539,7 +598,7 @@ impl<const N: usize> DmaControllerN<N> {
         self.last_writer = Some(ch_idx as u8);
 
         if ch.remaining == 0 {
-            self.finish_channel(ch_idx);
+            self.finish_channel(ch_idx, true);
         }
     }
 
@@ -1113,6 +1172,87 @@ mod tests {
     fn idle_abort_retires_at_first_settle() {
         idle_abort::<12>();
         idle_abort::<16>();
+    }
+
+    #[test]
+    fn rp2350_e8_zero_chain_depends_on_last_writer() {
+        for (e8, prior_writer, expected) in [
+            (true, None, false),
+            (true, Some(0), true),
+            (false, None, true),
+        ] {
+            let mut dma = DmaControllerN::<16>::new().with_errata(false, e8);
+            dma.last_writer = prior_writer;
+            dma.write_reg(CH_STRIDE + CH_AL1_CTRL, CTRL_EN, WriteKind::Normal);
+            dma.write_reg(CH_CTRL_TRIG, CTRL_EN | (1 << 13), WriteKind::Normal);
+            dma.settle();
+            dma.settle();
+            assert_eq!(dma.channel_snapshot(1).busy, expected);
+            assert_eq!(dma.intr_raw() & 1, 1);
+        }
+    }
+
+    #[test]
+    fn rp2350_e5_abort_retrigger_precedes_e8_gate() {
+        for (e5, e8, expected) in [
+            (true, true, true),
+            (true, false, true),
+            (false, true, false),
+        ] {
+            let mut dma = DmaControllerN::<16>::new().with_errata(e5, e8);
+            dma.write_reg(CH_STRIDE + CH_AL1_CTRL, CTRL_EN, WriteKind::Normal);
+            dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+            dma.write_reg(CH_CTRL_TRIG, CTRL_EN | (1 << 13), WriteKind::Normal);
+            dma.write_reg(0x464, 1, WriteKind::Normal);
+            dma.settle();
+            dma.write_reg(CH_AL1_TRANS_COUNT_TRIG, 1, WriteKind::Normal);
+            dma.settle();
+            assert_eq!(dma.intr_raw() & 1, 0);
+            dma.settle();
+            assert_eq!(dma.intr_raw() & 1 != 0, expected);
+            assert_eq!(dma.channel_snapshot(1).busy, expected);
+        }
+    }
+
+    #[test]
+    fn rp2350_e5_two_channel_abort_and_en_workaround() {
+        for (e5, disable, restarts) in [
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let mut dma = DmaControllerN::<16>::new().with_errata(e5, true);
+            let ctrl = |target: u32| CTRL_EN | (TREQ_UNPACED as u32) << 17 | target << 13;
+            for (ch, target) in [(0, 1), (1, 0)] {
+                dma.write_reg(ch * CH_STRIDE + CH_TRANS_COUNT, 3, WriteKind::Normal);
+                dma.write_reg(
+                    ch * CH_STRIDE + CH_CTRL_TRIG,
+                    ctrl(target),
+                    WriteKind::Normal,
+                );
+            }
+            dma.commit_transfer(1);
+            dma.commit_transfer(0);
+            assert_eq!(dma.last_writer(), Some(0));
+            if disable {
+                for (ch, target) in [(0, 1), (1, 0)] {
+                    dma.write_reg(
+                        ch * CH_STRIDE + CH_AL1_CTRL,
+                        ctrl(target) & !CTRL_EN,
+                        WriteKind::Normal,
+                    );
+                }
+            }
+            dma.write_reg(0x464, 0b11, WriteKind::Normal);
+            dma.settle();
+            assert_eq!(dma.read_reg(0x464), 0b11);
+            dma.settle();
+            assert_eq!(dma.read_reg(0x464), 0);
+            assert_eq!(dma.intr_raw() & 0b11, 0);
+            dma.settle();
+            assert_eq!(dma.intr_raw() & 0b10 != 0, restarts);
+            assert_eq!(dma.channel_snapshot(0).busy, restarts);
+        }
     }
 
     fn control_block_chain<const N: usize>() {

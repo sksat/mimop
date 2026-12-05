@@ -117,7 +117,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.4.1",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("RP2350-E5 abort/chain timing not modelled"),
+        model: ModelStatus::Partial(
+            "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E6",
@@ -167,7 +169,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.4.2",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("RP2350-E8 zero-count chain suppression not modelled"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E9",
@@ -549,7 +551,15 @@ mod tests {
             assert!(entry.id.starts_with("RP2350-"));
             assert!(!entry.affects.steppings.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
-                assert_eq!(entry.id, "RP2350-E2");
+                assert!(matches!(entry.id, "RP2350-E2" | "RP2350-E8"));
+            }
+            if entry.id == "RP2350-E5" {
+                assert_eq!(
+                    entry.model,
+                    ModelStatus::Partial(
+                        "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2"
+                    )
+                );
             }
         }
         for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
@@ -567,6 +577,20 @@ mod tests {
                 assert_eq!(set.has(RP2350_E10), step == Rp2350Stepping::A2);
                 assert_eq!(set.has(RP2350_E18), step != Rp2350Stepping::A4);
                 assert!(set.has(RP2350_E2));
+                assert!(set.has(RP2350_E5));
+                assert!(set.has(RP2350_E8));
+                let e5_off = ErrataSet::resolve(
+                    &ErrataConfig::new(variant).with_override("RP2350-E5", Override::ForceOff),
+                    ERRATA,
+                )
+                .unwrap();
+                assert!(!e5_off.has(RP2350_E5));
+                let e5_on = ErrataSet::resolve(
+                    &ErrataConfig::new(variant).with_override("RP2350-E5", Override::ForceOn),
+                    ERRATA,
+                )
+                .unwrap();
+                assert!(e5_on.has(RP2350_E5));
                 assert!(!hazard3_config(0, &set).pmp_standard_permissions);
                 let off = ErrataSet::resolve(
                     &ErrataConfig::new(variant).with_override("RP2350-E6", Override::ForceOff),
