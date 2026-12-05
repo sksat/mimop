@@ -82,7 +82,8 @@ fn test_runner_rejects_variant_mismatch_before_loading_firmware() {
 
 #[test]
 fn run_and_check_accept_variant_flags_and_print_resolved_state() {
-    let path = std::env::temp_dir().join(format!("essiun-errata-{}.bin", std::process::id()));
+    let dir = essiun_testkit::scratch::ScratchDir::new("errata");
+    let path = dir.join("firmware.bin");
     std::fs::write(&path, 0xe7feu16.to_le_bytes()).unwrap();
     let path = path.to_str().unwrap();
     for command in ["run", "check"] {
@@ -127,7 +128,6 @@ fn run_and_check_accept_variant_flags_and_print_resolved_state() {
         assert!(output.contains("active errata"), "{output}");
         assert!(!output.contains("RP2040-E1 [modelled]"), "{output}");
     }
-    std::fs::remove_file(path).unwrap();
 }
 
 fn tiny_rp2350_elf() -> Vec<u8> {
@@ -170,7 +170,8 @@ fn tiny_rp2350_elf() -> Vec<u8> {
 
 #[test]
 fn stepping_changes_sysinfo_chip_id_in_check() {
-    let path = std::env::temp_dir().join(format!("essiun-errata-{}.elf", std::process::id()));
+    let dir = essiun_testkit::scratch::ScratchDir::new("errata");
+    let path = dir.join("firmware.elf");
     std::fs::write(&path, tiny_rp2350_elf()).unwrap();
     let path = path.to_str().unwrap();
     for (stepping, chip_id) in [("A2", "0x20004927"), ("A4", "0x30004927")] {
@@ -189,5 +190,4 @@ fn stepping_changes_sysinfo_chip_id_in_check() {
         ]);
         assert_eq!(status, 0, "{stepping}: {output}");
     }
-    std::fs::remove_file(path).unwrap();
 }
