@@ -5,7 +5,7 @@ use super::{FpExtension, MainlineArch};
 use essiun_core::bus::BusAccessor;
 use std::fmt::Debug;
 
-/// Static ARMv8-M Mainline implementation profile. ISA options (FPU, DSP,
+/// Static Mainline implementation profile. ISA options (FPU, DSP,
 /// Security Extension) and SoC coprocessors plug in here without `dyn`.
 /// Future STM32 M3/M4F/M7/M33 profiles can select their own options.
 /// Generic code is monomorphized in the SoC crate; non-generic dependency

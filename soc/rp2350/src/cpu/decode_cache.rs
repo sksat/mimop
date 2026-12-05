@@ -1,6 +1,6 @@
-//! Decode memo for the Cortex-M33 executor.
+//! Profile-typed decode memo for the Mainline executor.
 //!
-//! [`decode::decode`] is a pure function of the fetched halfwords, so the
+//! [`decode_for`] is a pure function of the fetched halfwords, so the
 //! cache memoises *that function* instead of mapping an address to an
 //! instruction: an entry is tagged with the raw encoding it decoded
 //! (`hw1`, and `hw2` for a 32-bit instruction) and is used only when the
@@ -17,9 +17,9 @@
 //! - **Shareable.** The cached value does not depend on the core, its
 //!   state or the address, so both cores can use one cache.
 //! - **Exactness by construction.** Every entry satisfies
-//!   `entry.insn == decode(hw1, hw2)` for the halfwords its tag holds (the
+//!   `entry.insn == decode_for::<P>(hw1, hw2)` for the halfwords its tag holds (the
 //!   initial entries included), and its flags are a pure function of that
-//!   instruction. A hit returns what `decode` would
+//!   instruction. A hit returns what `decode_for::<P>` would
 //!   return, for any input. Encodings that fail to decode are never
 //!   inserted. The only bus-visible change is the fetch fast path of
 //!   `SystemBus::fetch16`, which returns what `read16` would.
@@ -30,6 +30,7 @@
 
 use super::decode::{self, DecodeError, DecodedInsn};
 use super::profile::MainlineProfile;
+use super::{FpExtension, MainlineArch};
 use std::marker::PhantomData;
 
 /// Execution decode is profile-specific so cache entries and their metadata
@@ -38,8 +39,52 @@ pub fn decode_for<P: MainlineProfile>(
     hw1: u16,
     hw2: Option<u16>,
 ) -> Result<DecodedInsn, DecodeError> {
-    let _ = PhantomData::<P>;
-    decode::decode(hw1, hw2)
+    let insn = decode::decode(hw1, hw2)?;
+    if (P::ARCH == MainlineArch::V7EM || P::FPU == FpExtension::FPv4Sp)
+        && rejected_by_profile::<P>(&insn)
+    {
+        Ok(DecodedInsn::Undefined { halfword: hw1 })
+    } else {
+        Ok(insn)
+    }
+}
+
+fn rejected_by_profile<P: MainlineProfile>(insn: &DecodedInsn) -> bool {
+    if P::ARCH == MainlineArch::V7EM
+        && (matches!(
+            insn,
+            DecodedInsn::LoadAcquire { .. }
+                | DecodedInsn::StoreRelease { .. }
+                | DecodedInsn::LoadExclusive { acquire: true, .. }
+                | DecodedInsn::StoreExclusive { release: true, .. }
+                | DecodedInsn::Tt { .. }
+                | DecodedInsn::Mrs {
+                    sysm: 0x80..=0xff,
+                    ..
+                }
+                | DecodedInsn::Msr {
+                    sysm: 0x80..=0xff,
+                    ..
+                }
+        ))
+    {
+        return true;
+    }
+    P::FPU == FpExtension::FPv4Sp
+        && matches!(
+            insn,
+            DecodedInsn::VselF32 { .. }
+                | DecodedInsn::VmaxnmF32 { .. }
+                | DecodedInsn::VminnmF32 { .. }
+                | DecodedInsn::VrintF32 { .. }
+                | DecodedInsn::VcvtF32ToIntRm {
+                    rmode: decode::FpRounding::TiesAway
+                        | decode::FpRounding::TiesEven
+                        | decode::FpRounding::PlusInf
+                        | decode::FpRounding::MinusInf,
+                    ..
+                }
+        )
 }
 
 // These narrow encodings can only write low registers or condition flags.
@@ -753,7 +798,13 @@ impl<P: MainlineProfile> DecodeCache<P> {
     #[inline(never)]
     fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
         let insn = decode_for::<P>(hw1, hw2)?;
-        entry.width = insn.width() as u8;
+        // IT skip must advance by fetched width even after admission rejects
+        // the instruction.
+        entry.width = if P::ARCH == MainlineArch::V7EM && hw2.is_some() {
+            4
+        } else {
+            insn.width() as u8
+        };
         entry.tag = u32::from(hw1) | (u32::from(hw2.unwrap_or(0)) << 16);
         entry.mask = if hw2.is_some() { u32::MAX } else { 0xffff };
         entry.insn = insn;
@@ -823,7 +874,11 @@ impl<P: MainlineProfile> Decoder for NoCache<P> {
         self.entry = Some(Entry {
             tag: u32::from(hw1) | (u32::from(hw2) << 16),
             mask: if wide { u32::MAX } else { 0xffff },
-            width: insn.width() as u8,
+            width: if P::ARCH == MainlineArch::V7EM && wide {
+                4
+            } else {
+                insn.width() as u8
+            },
             insn,
             flags: InsnFlags::of(&insn),
         });

@@ -1,5 +1,6 @@
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
+use super::MainlineArch;
 use super::coproc_access;
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
@@ -533,13 +534,32 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         7 => epsr_bits | ipsr_bits,             // IEPSR
         8 => state.sp_main,                     // MSP
         9 => state.sp_process,                  // PSP
-        10 => state.msplim,                     // MSPLIM
-        11 => state.psplim,                     // PSPLIM
-        16 => u32::from(state.primask),         // PRIMASK
+        10 => {
+            if P::ARCH == MainlineArch::V7EM {
+                0
+            } else {
+                state.msplim
+            }
+        }
+        11 => {
+            if P::ARCH == MainlineArch::V7EM {
+                0
+            } else {
+                state.psplim
+            }
+        }
+        16 => u32::from(state.primask), // PRIMASK
         // BASEPRI (17) and BASEPRI_MAX (18) read the same value.
         17 | 18 => state.basepri as u32,
         19 => u32::from(state.faultmask), // FAULTMASK
-        20 => state.control as u32,       // CONTROL
+        20 => {
+            (state.control
+                & if P::ARCH == MainlineArch::V7EM {
+                    0x07
+                } else {
+                    0x0f
+                }) as u32
+        }
         _ => 0,
     }
 }
@@ -573,8 +593,10 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
         9 => state.sp_process = value & !0x3, // PSP
         // MSPLIM / PSPLIM: bits [2:0] RES0. Writing a limit never faults,
         // even when the current SP is already below it (ARMv8-M).
-        10 => state.msplim = value & !0x7,
-        11 => state.psplim = value & !0x7,
+        // Armv7E-M has no stack-limit registers: RAZ/WI keeps the limit
+        // checks inert for Cortex-M4F.
+        10 if P::ARCH != MainlineArch::V7EM => state.msplim = value & !0x7,
+        11 if P::ARCH != MainlineArch::V7EM => state.psplim = value & !0x7,
         16 => state.primask = value & 1 != 0, // PRIMASK
         17 => {
             // BASEPRI: full 8-bit write, lower nibble RES0 on RP2350.
@@ -611,6 +633,9 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
             } else {
                 // Thread mode: write nPRIV/SPSEL/FPCA (bits 0-2), keep SFPA.
                 state.control = (state.control & 0x08) | (value as u8 & 0x07);
+            }
+            if P::ARCH == MainlineArch::V7EM {
+                state.control &= 0x07;
             }
         }
         _ => {}
@@ -862,7 +887,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// [`execute_one_with_coproc`] with the fetched halfwords decoded through
-/// `cache` ([`DecodeCache`]: a memo of `decode::decode` tagged by the raw
+/// `cache` ([`DecodeCache`]: a memo of profile admission tagged by the raw
 /// encoding). The fetch, and with it every fetch-permission check and
 /// fetch fault, is performed exactly as in the uncached executor; only
 /// the pure decode step is memoised, so the two are equivalent.
@@ -1532,9 +1557,16 @@ fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         // delivering UNDEFINSTR (`super::unmodelled`).
         if let DecodedInsn::Undefined { .. } = insn {
             let (hw1, hw2) = resolved.halfwords();
-            // Undefined encodings report a narrow decoded width even when
-            // their fetched encoding was Thumb-32.
-            if decode::is_32bit_prefix(hw1) && super::unmodelled::is_unmodelled_defined(hw1, hw2) {
+            // RP2350 Undefined encodings report a narrow decoded width even
+            // when their fetched encoding was Thumb-32.
+            if decode::is_32bit_prefix(hw1)
+                && super::unmodelled::is_unmodelled_defined(hw1, hw2)
+                && (P::ARCH != MainlineArch::V7EM
+                    || matches!(
+                        decode::decode(hw1, Some(hw2)),
+                        Ok(DecodedInsn::Undefined { .. })
+                    ))
+            {
                 return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
             }
         }
@@ -3001,6 +3033,9 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
 
         DecodedInsn::CoprocStub { rt, rt2 } => {
+            if P::ARCH == MainlineArch::V7EM {
+                return Err(CpuError::NoCoprocessor);
+            }
             // RP2350 coprocessor stub: silent no-op. Any ARM destination
             // register listed by the decoder gets zero. We refuse to
             // touch r15 (PC) so a stray decode never branches the CPU.

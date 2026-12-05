@@ -1,4 +1,5 @@
 pub mod coproc;
+pub mod cortex_m4f;
 pub mod dcp;
 pub mod exception;
 pub(crate) mod fetch_window;
@@ -7,6 +8,7 @@ pub mod mainline;
 pub mod rcp;
 pub mod rp2350_profile;
 
+pub use cortex_m4f::CortexM4F;
 pub use mainline::state::ExecMode;
 pub use mainline::{decode, dsp, fp, softfp, unmodelled};
 pub use rp2350_profile::Rp2350M33;

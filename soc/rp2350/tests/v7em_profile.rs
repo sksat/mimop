@@ -1,0 +1,458 @@
+use essiun_core::bus::{BusAccessor, BusError, MockBus};
+use essiun_rp2350::cpu::CortexM4F;
+use essiun_rp2350::cpu::Rp2350M33;
+use essiun_rp2350::cpu::decode::{DecodedInsn, decode};
+use essiun_rp2350::cpu::mainline::decode_cache::{DecodeCache, decode_for};
+use essiun_rp2350::cpu::mainline::execute::{CpuError, execute_one, execute_one_cached};
+use essiun_rp2350::cpu::mainline::state::{CpuState, Registers};
+
+const BASE: u32 = 0x2000_0000;
+
+struct TestBus {
+    ram: MockBus,
+    cpacr: u32,
+}
+
+impl<Ctx> BusAccessor<Ctx> for TestBus {
+    fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
+        self.ram.read8(ctx, address)
+    }
+    fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
+        self.ram.read16(ctx, address)
+    }
+    fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        self.ram.read32(ctx, address)
+    }
+    fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
+        self.ram.write8(ctx, address, value)
+    }
+    fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
+        self.ram.write16(ctx, address, value)
+    }
+    fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
+        self.ram.write32(ctx, address, value)
+    }
+    fn read_sysreg32(&mut self, _ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        Ok(if address == 0xE000_ED88 {
+            self.cpacr
+        } else {
+            0
+        })
+    }
+}
+
+fn setup<P: essiun_rp2350::cpu::mainline::MainlineProfile>(
+    words: &[u16],
+) -> (CpuState<P>, MockBus) {
+    let mut bus = MockBus::new(BASE, 0x1000);
+    for (i, hw) in words.iter().enumerate() {
+        bus.load(BASE + i as u32 * 2, &hw.to_le_bytes());
+    }
+    let state = CpuState::<P> {
+        reg: Registers {
+            pc: BASE,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    (state, bus)
+}
+
+fn step<P: essiun_rp2350::cpu::mainline::MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut TestBus,
+    cached: bool,
+    cache: &mut DecodeCache<P>,
+) -> Result<(), CpuError<P>> {
+    if cached {
+        execute_one_cached(state, bus, &(), &mut P::Ports::default(), cache)
+    } else {
+        execute_one(state, bus, &())
+    }
+}
+
+fn with_bus<P: essiun_rp2350::cpu::mainline::MainlineProfile>(
+    words: &[u16],
+    cpacr: u32,
+) -> (CpuState<P>, TestBus) {
+    let (state, ram) = setup::<P>(words);
+    (state, TestBus { ram, cpacr })
+}
+
+#[test]
+fn admission_rejects_v8_and_fpv5_only() {
+    let reject = [
+        (0xE8D1, 0x0F8F), // LDA
+        (0xE8C1, 0x0FAF), // STL
+        (0xE8D0, 0x1FEF), // LDAEX
+        (0xE8C0, 0x1FE2), // STLEX
+        (0xE840, 0xF100), // TT
+        (0xFE00, 0x0A81), // VSEL
+        (0xFE80, 0x0A81), // VMAXNM
+        (0xFECF, 0xFA6E), // VMINNM
+        (0xEEB6, 0x0A60), // VRINTR
+        (0xEEB6, 0x1AE1), // VRINTZ
+        (0xEEB7, 0x2A62), // VRINTX
+        (0xFEBC, 0x0AE0), // VCVTA
+    ];
+    for (hw1, hw2) in reject {
+        assert_ne!(
+            decode(hw1, Some(hw2)).unwrap(),
+            DecodedInsn::Undefined { halfword: hw1 }
+        );
+        assert_eq!(
+            decode_for::<CortexM4F>(hw1, Some(hw2)).unwrap(),
+            DecodedInsn::Undefined { halfword: hw1 }
+        );
+        assert_eq!(
+            decode_for::<Rp2350M33>(hw1, Some(hw2)),
+            decode(hw1, Some(hw2))
+        );
+        for cached in [false, true] {
+            let (mut state, mut bus) = setup::<CortexM4F>(&[hw1, hw2]);
+            if cached {
+                let mut cache = DecodeCache::<CortexM4F>::new();
+                for _ in 0..2 {
+                    assert_eq!(
+                        execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache),
+                        Err(CpuError::UndefinedInstruction { halfword: hw1 })
+                    );
+                }
+            } else {
+                assert_eq!(
+                    execute_one(&mut state, &mut bus, &()),
+                    Err(CpuError::UndefinedInstruction { halfword: hw1 })
+                );
+            }
+            assert_eq!(state.pc, BASE);
+            let (mut m33, mut m33_bus) = with_bus::<Rp2350M33>(&[hw1, hw2], 0x00F0_0000);
+            let mut m33_cache = DecodeCache::<Rp2350M33>::new();
+            m33.r[0] = BASE + 0x200;
+            m33.r[1] = BASE + 0x200;
+            m33.s[0] = 1.0f32.to_bits();
+            m33.s[1] = 2.0f32.to_bits();
+            m33.s[2] = 3.0f32.to_bits();
+            m33_bus.ram.load(BASE + 0x200, &7u32.to_le_bytes());
+            step(&mut m33, &mut m33_bus, cached, &mut m33_cache).unwrap();
+            assert_eq!(m33.pc, BASE + 4);
+        }
+    }
+}
+
+#[test]
+fn admitted_fp_and_fpv5_fault_priority() {
+    for cached in [false, true] {
+        for (words, expected) in [
+            (
+                [0xFE80, 0x0A81],
+                CpuError::UndefinedInstruction { halfword: 0xFE80 },
+            ),
+            ([0xEE30, 0x0A00], CpuError::NoCoprocessor),
+        ] {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&words, 0);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            assert_eq!(
+                step(&mut state, &mut bus, cached, &mut cache),
+                Err(expected)
+            );
+        }
+        let (mut state, mut bus) = with_bus::<Rp2350M33>(&[0xFE80, 0x0A81], 0x00F0_0000);
+        let mut cache = DecodeCache::<Rp2350M33>::new();
+        state.s[1] = 1.0f32.to_bits();
+        state.s[2] = 2.0f32.to_bits();
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        assert_eq!(state.pc, BASE + 4);
+    }
+}
+
+#[test]
+fn absent_coprocessors_fault_without_writeback() {
+    for cached in [false, true] {
+        for (cp, hw2) in [
+            (0, 0x3018),
+            (7, 0x3718),
+            (8, 0x3818),
+            (9, 0x3918),
+            (12, 0x3C18),
+            (15, 0x3F18),
+        ] {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&[0xEE10, hw2], u32::MAX);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            state.r[3] = 0xDEAD_BEEF;
+            for _ in 0..2 {
+                assert_eq!(
+                    step(&mut state, &mut bus, cached, &mut cache),
+                    Err(CpuError::NoCoprocessor),
+                    "CP{cp}"
+                );
+                assert_eq!(state.r[3], 0xDEAD_BEEF);
+                assert_eq!(state.pc, BASE);
+            }
+        }
+        for words in [
+            [0xEE00, 0x3010], // MCR
+            [0xFE22, 0x5093], // MCR2
+            [0xFE11, 0x6772], // MRC2
+            [0xEC42, 0x1040], // MCRR
+            [0xEC54, 0x2008], // MRRC
+            [0xFC48, 0x7426], // MCRR2
+            [0xFC5A, 0x9537], // MRRC2
+            [0xEE32, 0x1483], // CDP
+            [0xFE13, 0x25A4], // CDP2
+            [0xED81, 0x0404], // STC
+            [0xED11, 0x0404], // LDC
+            [0xFD81, 0x0404], // STC2
+            [0xFD11, 0x0404], // LDC2
+        ] {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&words, u32::MAX);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            let before = state.r;
+            assert_eq!(
+                step(&mut state, &mut bus, cached, &mut cache),
+                Err(CpuError::NoCoprocessor),
+                "{words:04X?}"
+            );
+            assert_eq!(state.r, before);
+            assert_eq!(state.pc, BASE);
+        }
+    }
+}
+
+#[test]
+fn v7_special_registers_are_raz_wi() {
+    for cached in [false, true] {
+        for (sysm, field) in [(10u16, 0), (11, 1), (20, 2)] {
+            let words = [0xF380, 0x8800 | sysm, 0xF3EF, 0x8100 | sysm];
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&words, 0);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            state.r[0] = 0xFFFF_FFFF;
+            step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            match field {
+                0 => assert_eq!((state.msplim, state.r[1]), (0, 0)),
+                1 => assert_eq!((state.psplim, state.r[1]), (0, 0)),
+                _ => assert_eq!(state.r[1], 0x7),
+            }
+        }
+        let (mut state, mut bus) = with_bus::<Rp2350M33>(&[0xF380, 0x880A, 0xF3EF, 0x810A], 0);
+        let mut cache = DecodeCache::<Rp2350M33>::new();
+        state.r[0] = 0x2000_0100;
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        assert_eq!((state.msplim, state.r[1]), (0x2000_0100, 0x2000_0100));
+        let (mut state, mut bus) = with_bus::<Rp2350M33>(&[0xF380, 0x8814, 0xF3EF, 0x8114], 0);
+        let mut cache = DecodeCache::<Rp2350M33>::new();
+        state.control = 0x08;
+        state.r[0] = 0x07;
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        assert_eq!(state.r[1], 0x0f);
+    }
+}
+
+#[test]
+fn v7_stack_limit_check_is_inert_and_nonsecure_sysm_is_undefined() {
+    for cached in [false, true] {
+        let (mut state, mut bus) = with_bus::<CortexM4F>(&[0xB401], 0);
+        let mut cache = DecodeCache::<CortexM4F>::new();
+        state.sp_main = BASE + 0x400;
+        state.msplim = BASE + 0x400;
+        state.r[0] = 0x1234_5678;
+        assert_eq!(state.sp_limit(true), 0);
+        step(&mut state, &mut bus, cached, &mut cache).unwrap();
+        assert_eq!(bus.ram.peek_u32(BASE + 0x3FC), 0x1234_5678);
+        let (mut state, mut bus) = with_bus::<CortexM4F>(&[0xF3EF, 0x808A], 0);
+        let mut cache = DecodeCache::<CortexM4F>::new();
+        assert_eq!(
+            step(&mut state, &mut bus, cached, &mut cache),
+            Err(CpuError::UndefinedInstruction { halfword: 0xF3EF })
+        );
+        assert_eq!(
+            decode_for::<Rp2350M33>(0xF3EF, Some(0x808A)),
+            decode(0xF3EF, Some(0x808A))
+        );
+    }
+}
+
+#[test]
+fn it_skip_keeps_rejected_thumb32_width() {
+    for cached in [false, true] {
+        let (mut state, mut bus) = setup::<CortexM4F>(&[0xBF08, 0xFE80, 0x0A81, 0xBF00]);
+        state.apsr.z = false;
+        let mut cache = DecodeCache::<CortexM4F>::new();
+        for _ in 0..2 {
+            state.pc = BASE;
+            state.it_state = 0;
+            if cached {
+                execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache).unwrap();
+                execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache).unwrap();
+            } else {
+                execute_one(&mut state, &mut bus, &()).unwrap();
+                execute_one(&mut state, &mut bus, &()).unwrap();
+            }
+            assert_eq!(state.pc, BASE + 6);
+        }
+        let (mut state, mut bus) = setup::<CortexM4F>(&[0xBF08, 0xFA91, 0xF012]);
+        state.apsr.z = false;
+        if cached {
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache).unwrap();
+            execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache).unwrap();
+        } else {
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            execute_one(&mut state, &mut bus, &()).unwrap();
+        }
+        assert_eq!(state.pc, BASE + 6);
+    }
+}
+
+#[test]
+fn sampled_decode_difference_is_only_profile_admission() {
+    use essiun_rp2350::cpu::decode::FpRounding;
+    let mut seed = 0x4F41_3646u32;
+    let mut rejected = 0usize;
+    for i in 0..40_000u32 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let hw1 = if i % 4 == 0 {
+            (seed >> 16) as u16
+        } else {
+            0xE800 | ((seed >> 16) as u16 & 0x17ff)
+        };
+        let hw2 = if essiun_rp2350::cpu::decode::is_32bit_prefix(hw1) {
+            Some(seed as u16)
+        } else {
+            None
+        };
+        let neutral = decode(hw1, hw2).unwrap();
+        assert_eq!(decode_for::<Rp2350M33>(hw1, hw2).unwrap(), neutral);
+        let expected_reject = matches!(
+            neutral,
+            DecodedInsn::LoadAcquire { .. }
+                | DecodedInsn::StoreRelease { .. }
+                | DecodedInsn::LoadExclusive { acquire: true, .. }
+                | DecodedInsn::StoreExclusive { release: true, .. }
+                | DecodedInsn::Tt { .. }
+                | DecodedInsn::Mrs {
+                    sysm: 0x80..=0xff,
+                    ..
+                }
+                | DecodedInsn::Msr {
+                    sysm: 0x80..=0xff,
+                    ..
+                }
+                | DecodedInsn::VselF32 { .. }
+                | DecodedInsn::VmaxnmF32 { .. }
+                | DecodedInsn::VminnmF32 { .. }
+                | DecodedInsn::VrintF32 { .. }
+                | DecodedInsn::VcvtF32ToIntRm {
+                    rmode: FpRounding::TiesAway
+                        | FpRounding::TiesEven
+                        | FpRounding::PlusInf
+                        | FpRounding::MinusInf,
+                    ..
+                }
+        );
+        let expected = if expected_reject {
+            DecodedInsn::Undefined { halfword: hw1 }
+        } else {
+            neutral
+        };
+        assert_eq!(
+            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
+            expected,
+            "{hw1:04X} {hw2:?}"
+        );
+        rejected += usize::from(expected_reject);
+    }
+    assert!(rejected > 0);
+}
+
+#[test]
+fn ordinary_v7_integer_dsp_and_exclusive_program_agrees() {
+    let words = [
+        0x2003, // MOVS r0, #3
+        0x3001, // ADDS r0, #1
+        0xFB21, 0x3002, // SMLAD r0, r1, r2, r3
+        0xE854, 0x5F00, // LDREX r5, [r4]
+        0xE844, 0x5600, // STREX r6, r5, [r4]
+    ];
+    for cached in [false, true] {
+        let run_m4 = || {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&words, 0);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            state.r[1] = 0x0002_0003;
+            state.r[2] = 0x0004_0005;
+            state.r[3] = 7;
+            state.r[4] = BASE + 0x200;
+            bus.ram.load(BASE + 0x200, &0x1234_5678u32.to_le_bytes());
+            for _ in 0..5 {
+                step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            }
+            (
+                state.r,
+                state.pc,
+                state.apsr.q,
+                bus.ram.peek_u32(BASE + 0x200),
+            )
+        };
+        let run_m33 = || {
+            let (mut state, mut bus) = with_bus::<Rp2350M33>(&words, 0);
+            let mut cache = DecodeCache::<Rp2350M33>::new();
+            state.r[1] = 0x0002_0003;
+            state.r[2] = 0x0004_0005;
+            state.r[3] = 7;
+            state.r[4] = BASE + 0x200;
+            bus.ram.load(BASE + 0x200, &0x1234_5678u32.to_le_bytes());
+            for _ in 0..5 {
+                step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            }
+            (
+                state.r,
+                state.pc,
+                state.apsr.q,
+                bus.ram.peek_u32(BASE + 0x200),
+            )
+        };
+        assert_eq!(run_m4(), run_m33());
+    }
+}
+
+#[test]
+fn ordinary_fpv4_program_agrees() {
+    let words = [
+        0xEE30, 0x0A20, // VADD.F32 S0, S0, S1
+        0xEE00, 0x0A20, // VMLA.F32 S0, S0, S1
+        0xEEA0, 0x0A20, // VFMA.F32 S0, S0, S1
+        0xEEBD, 0x0A60, // VCVTR.S32.F32 S0, S1
+        0xEEB2, 0x0A60, // VCVTB.F32.F16 S0, S1
+    ];
+    for chunk in words.chunks_exact(2) {
+        assert_ne!(
+            decode_for::<CortexM4F>(chunk[0], Some(chunk[1])).unwrap(),
+            DecodedInsn::Undefined { halfword: chunk[0] }
+        );
+    }
+    for cached in [false, true] {
+        let run_m4 = || {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&words, 0x00F0_0000);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            state.s[0] = 1.0f32.to_bits();
+            state.s[1] = 2.0f32.to_bits();
+            for _ in 0..5 {
+                step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            }
+            (state.s, state.fpscr, state.pc)
+        };
+        let run_m33 = || {
+            let (mut state, mut bus) = with_bus::<Rp2350M33>(&words, 0x00F0_0000);
+            let mut cache = DecodeCache::<Rp2350M33>::new();
+            state.s[0] = 1.0f32.to_bits();
+            state.s[1] = 2.0f32.to_bits();
+            for _ in 0..5 {
+                step(&mut state, &mut bus, cached, &mut cache).unwrap();
+            }
+            (state.s, state.fpscr, state.pc)
+        };
+        assert_eq!(run_m4(), run_m33());
+    }
+}

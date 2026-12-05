@@ -1,3 +1,4 @@
+use super::MainlineArch;
 use super::profile::MainlineProfile;
 use std::marker::PhantomData;
 
@@ -252,7 +253,13 @@ impl<P: MainlineProfile> Registers<P> {
 
     /// Stack limit guarding the MSP (`main`) or the PSP.
     pub fn sp_limit(&self, main: bool) -> u32 {
-        if main { self.msplim } else { self.psplim }
+        if P::ARCH == MainlineArch::V7EM {
+            0
+        } else if main {
+            self.msplim
+        } else {
+            self.psplim
+        }
     }
 
     /// Set the active stack pointer value.
