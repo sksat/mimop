@@ -7777,6 +7777,39 @@ mod tests {
     }
 
     #[test]
+    fn psm_sio_reset_clears_held_spinlock() {
+        let mut sys = Rp2040System::new();
+        assert_eq!(sys.periph.sio.read(0, 0x100 + 4 * 7), 1 << 7);
+        assert_eq!(sys.periph.sio.read(0, 0x05c), 1 << 7);
+        load_instructions(&mut sys, 0x2000_0000, &[0x6008, 0x6008]);
+        sys.core0.cpu.r[1] = 0x4001_0004;
+        sys.core0.cpu.r[0] = 1 << 14;
+        sys.step_one();
+        assert_eq!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
+        sys.core0.cpu.r[0] = 0;
+        sys.step_one();
+        assert_ne!(sys.periph.psm.read(0x0c) & (1 << 14), 0);
+        // RP2040 SIO reset clears all hardware spinlocks.
+        assert_eq!(sys.periph.sio.read(0, 0x05c), 0);
+    }
+
+    #[test]
+    fn psm_proc1_reset_preserves_held_spinlock() {
+        let mut sys = Rp2040System::new();
+        assert_eq!(sys.periph.sio.read(1, 0x100 + 4 * 7), 1 << 7);
+        load_instructions(&mut sys, 0x2000_0000, &[0x6008, 0x6008]);
+        sys.core0.cpu.r[1] = 0x4001_0004;
+        sys.core0.cpu.r[0] = 1 << 16;
+        sys.step_one();
+        assert_eq!(sys.periph.psm.read(0x0c) & (1 << 16), 0);
+        sys.core0.cpu.r[0] = 0;
+        sys.step_one();
+        assert_ne!(sys.periph.psm.read(0x0c) & (1 << 16), 0);
+        // RP2040 spinlocks belong to SIO, outside the PROC1 reset domain.
+        assert_eq!(sys.periph.sio.read(0, 0x05c), 1 << 7);
+    }
+
+    #[test]
     fn sio_fifo_vld_latches_irq16_on_both_nvics() {
         let mut sys = Rp2040System::new();
         sys.periph.sio.fifo.drain_rx(0); // Consume the ROM's power-on ready zero.
