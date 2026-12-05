@@ -6,6 +6,9 @@ export type DriveLevel = "high" | "low" | "release";
 export interface BoardInputProps {
   enabled: boolean;
   driven: Map<number, "high" | "low">;
+  analog?: Map<number, number>;
+  analogByPin?: Map<number, number>;
+  onAnalog?: (channel: number, millivolts: number) => void;
   pending?: Map<number, DriveLevel>;
   disabledReason?: string;
   onDrive: (pin: number, level: DriveLevel) => void;

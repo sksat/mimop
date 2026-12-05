@@ -32,6 +32,17 @@ beforeEach(() => {
 });
 
 describe("useShareLink", () => {
+  it("includes applied analog inputs only with firmware", async () => {
+    const source: FirmwareSource = { kind: "sample", sample };
+    const analog = new Map([[0, 1650]]);
+    const hook = renderHook(() => useShareLink({ board: "pico", source, loaded: true,
+      fileName: "blink.elf", targetSpeed: "unlimited", scenarioSource: "", scenarioTouched: false, analog }));
+    await act(async () => hook.result.current.share());
+    expect((await copiedState()).adc).toEqual([{ channel: 0, millivolts: 1650 }]);
+    expect(hook.result.current.status).toMatchObject({ description: expect.stringContaining(", analog inputs") });
+    await act(async () => hook.result.current.shareWithoutFirmware());
+    expect((await copiedState()).adc).toBeUndefined();
+  });
   it("excludes an untouched stored draft", async () => {
     const hook = setup(null, true, null, "unlimited", "old draft", false);
     expect(hook.result.current.includeScenario).toBe(false);

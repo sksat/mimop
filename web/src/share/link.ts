@@ -18,6 +18,7 @@ export interface SharedState {
   elf?: { name: string; bytes: Uint8Array };
   speed?: SpeedTarget;
   scn?: string;
+  adc?: Array<{ channel: number; millivolts: number }>;
   ignored?: string[];
 }
 
@@ -66,6 +67,10 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     if (encoded.length > MAX_SCENARIO_PARAM_CHARS) throw new ShareTooLargeError(encoded.length, "encoded", "scenario");
     params.set("scn", encoded);
   }
+  if (state.adc?.length) {
+    validateAdc(state.adc);
+    params.set("adc", [...state.adc].sort((a, b) => a.channel - b.channel).map(({ channel, millivolts }) => `${channel}:${millivolts}`).join(","));
+  }
   params.set("speed", String(speed));
   const fragment = `#${params}`;
   if (fragment.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareTooLargeError(fragment.length, "encoded", "fragment");
@@ -80,7 +85,7 @@ export function isShareFragment(hash: string): boolean {
 export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn"]);
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc"]);
   for (const key of known) {
     if (params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
@@ -109,6 +114,18 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   // Unknown fields are reported rather than rejected so that later fields
   // (such as a scenario) keep v1 links openable on older builds.
   const state: SharedState = { v: 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key)))] };
+  const adcText = params.get("adc");
+  if (adcText !== null) {
+    const entries = adcText.split(",");
+    if (entries.length > 32) throw new ShareLinkError("Too many analog inputs in shared link.");
+    const adc = entries.map((entry) => {
+      if (!/^(0|[1-9]\d*):(0|[1-9]\d*)$/.test(entry)) throw new ShareLinkError("Invalid analog input in shared link.");
+      const [channel, millivolts] = entry.split(":").map(Number);
+      return { channel, millivolts };
+    });
+    validateAdc(adc);
+    state.adc = adc;
+  }
   const scenarioText = params.get("scn");
   if (scenarioText !== null) {
     if (scenarioText.length > MAX_SCENARIO_PARAM_CHARS) throw new ShareLinkError("Embedded scenario is too large.");
@@ -153,6 +170,18 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
     state.speed = speed === "unlimited" ? "unlimited" : Number(speed);
   }
   return state;
+}
+
+function validateAdc(adc: SharedState["adc"]): void {
+  if (!adc || adc.length > 32) throw new ShareLinkError("Too many analog inputs in shared link.");
+  const seen = new Set<number>();
+  for (const { channel, millivolts } of adc) {
+    if (!Number.isInteger(channel) || channel < 0 || channel > 31 || seen.has(channel) ||
+      !Number.isInteger(millivolts) || millivolts < 0 || millivolts > 4294967) {
+      throw new ShareLinkError("Invalid analog input in shared link.");
+    }
+    seen.add(channel);
+  }
 }
 
 export function buildShareUrl(base: string, fragment: string): string {

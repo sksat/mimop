@@ -11,8 +11,9 @@ import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { RecordedInputs } from "./components/RecordedInputs";
-import { drivenPins, initialRecording } from "./recording/log";
+import { analogLevels, drivenPins, initialRecording } from "./recording/log";
 import type { BoardInputProps } from "./components/board/pinInput";
+import { analogByPin } from "./components/board/adcInput";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { StatusBar } from "./components/StatusBar";
@@ -24,6 +25,7 @@ import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { PinInputList } from "./components/board/PinInputList";
+import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
 import { useShareLink } from "./hooks/useShareLink";
@@ -132,13 +134,19 @@ function Workbench({
     busy: scenarioBusy,
   } = useScenarioDraft(board, emu.scenario?.status);
   const loadBusy = emu.loadInProgress || readingFile;
+  const recordingAnalog = emu.recording?.analog;
+  const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
+  const appliedAnalogByPin = useMemo(() => analogByPin(board, emu.inputCaps, analog), [board, emu.inputCaps, analog]);
   const boardInput: BoardInputProps = {
     enabled: emu.loaded && emu.wasmReady && !scenarioBusy,
     disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : !emu.loaded ? "Load firmware to drive pins" : undefined,
     driven: drivenPins(emu.recording ?? initialRecording()),
+    analog,
+    analogByPin: appliedAnalogByPin,
     pending: emu.pendingDrives,
     caps: emu.inputCaps,
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
+    onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
   };
   const openRecordedScenario = useCallback((source: string) => {
@@ -161,6 +169,7 @@ function Workbench({
     targetSpeed: emu.targetSpeed,
     scenarioSource,
     scenarioTouched,
+    analog: boardInput.analog,
   });
   const shared = useApplySharedState(incomingShare, emu, sampleLoader, showShared);
   useEffect(() => {
@@ -385,6 +394,7 @@ function Workbench({
           <div className="workbench-sidebar">
             <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
+            <AnalogInputPanel board={board} input={emu.inputCaps ? boardInput : undefined} />
           </div>
           <div className="uart-container">
             <h2 className="output-heading">Output</h2>

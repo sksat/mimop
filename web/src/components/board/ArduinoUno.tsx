@@ -1,6 +1,7 @@
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS } from "./pinTables";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
+import { AdcBadge } from "./AdcBadge";
 import type { GpioSnapshot } from "../../worker/protocol";
 
 interface ArduinoUnoBoardProps {
@@ -142,6 +143,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                       fontSize={6}
                   />
                   )}
+                  <AdcBadge millivolts={input?.analogByPin?.get(A_PINS[i])} x={136} y={140 + i * 16 + 7} textAnchor="end" fontSize={6} />
                 </g>
               );
             })}

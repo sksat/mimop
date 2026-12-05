@@ -4,6 +4,7 @@ import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import type { PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
+import { AdcBadge } from "./AdcBadge";
 
 interface PinDef {
   pin: number;
@@ -196,6 +197,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                       fontSize={layout.fontSize * 0.7}
                     />
                   )}
+                  <AdcBadge millivolts={p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio)} x={layout.left.x + 5} y={y + 1} textAnchor="start" fontSize={layout.fontSize * 0.65} />
                   {layout.showPinNumbers && p.pin > 0 && (
                     <text
                       x={layout.left.x + layout.left.width + 4}
@@ -272,6 +274,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                       fontSize={layout.fontSize * 0.7}
                     />
                   )}
+                  <AdcBadge millivolts={p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio)} x={layout.right.x + 5} y={y + 1} textAnchor="start" fontSize={layout.fontSize * 0.65} />
                   {layout.showPinNumbers && p.pin > 0 && (
                     <text
                       x={layout.right.x - 4}

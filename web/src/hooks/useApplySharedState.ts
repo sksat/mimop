@@ -3,6 +3,9 @@ import { getBoardInfo } from "../boards";
 import type { Sample } from "../samples";
 import type { SharedState } from "../share/link";
 import type { SpeedTarget } from "../worker/protocol";
+import type { BoardInputAction } from "../worker/protocol";
+import type { InputCapabilities } from "../recording/types";
+import { formatMillivolts } from "../components/board/adcInput";
 
 interface Loader {
   loadSampleById: (id: string) => Promise<Sample | false>;
@@ -17,6 +20,8 @@ interface Emulator {
   sampleError: string | null;
   uiState: string;
   setTargetSpeed: (speed: SpeedTarget) => void;
+  sendBoardInput?: (action: BoardInputAction) => void;
+  inputCaps?: InputCapabilities | null;
 }
 
 interface Notice {
@@ -31,6 +36,7 @@ export function useApplySharedState(
   setScenarioSource: (source: string) => void = () => {},
 ) {
   const applied = useRef(false);
+  const adcApplied = useRef(false);
   const mounted = useRef(true);
   const [asyncError, setAsyncError] = useState<string | null>(null);
   const [sample, setSample] = useState<Sample | null>(null);
@@ -69,6 +75,17 @@ export function useApplySharedState(
     }
   }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource]);
 
+  const expectedName = state?.elf?.name ?? sample?.file;
+  const firmwareReady = !!expectedName && emu.loaded && emu.fileName === expectedName;
+  const { inputCaps, sendBoardInput } = emu;
+  useEffect(() => {
+    if (!firmwareReady || !state?.adc || !inputCaps || !sendBoardInput || adcApplied.current) return;
+    adcApplied.current = true;
+    for (const { channel, millivolts } of state.adc) {
+      if (((inputCaps.adcChannels >>> channel) & 1) !== 0) sendBoardInput({ kind: "adc", channel, millivolts });
+    }
+  }, [firmwareReady, state, inputCaps, sendBoardInput]);
+
   let notice: Notice | null = null;
   if (state && wasmReady && appliedReady && !dismissed) {
     const error = asyncError || emu.sampleError || emu.loadError;
@@ -81,12 +98,14 @@ export function useApplySharedState(
     if (error) {
       notice = { kind: "error", message: error };
     } else if (state.elf || state.sample) {
-      const expectedName = state.elf?.name ?? sample?.file;
       if (expectedName && emu.loaded && emu.fileName === expectedName) {
         const content = state.elf
           ? `firmware ${state.elf.name} (embedded in the link, ${(state.elf.bytes.length / 1024).toFixed(1)} KB)`
           : `sample "${sample?.title}"`;
-        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${scenario}${ignored}` };
+        const supported = state.adc?.filter(({ channel }) => emu.inputCaps && ((emu.inputCaps.adcChannels >>> channel) & 1) !== 0) ?? [];
+        const unavailable = state.adc?.filter(({ channel }) => emu.inputCaps && ((emu.inputCaps.adcChannels >>> channel) & 1) === 0) ?? [];
+        const analogNotice = `${supported.length ? ` Analog inputs applied: ${supported.map(({ channel, millivolts }) => `ADC${channel} ${formatMillivolts(millivolts)}`).join(", ")}.` : ""}${unavailable.map(({ channel }) => ` Analog input ADC${channel} is not available on this board; it was ignored.`).join("")}`;
+        notice = { kind: "info", message: `Opened from a shared link: ${board}, ${content}${speed}. Press Run to start.${analogNotice}${scenario}${ignored}` };
       }
     } else {
       notice = { kind: "info", message: `Opened from a shared link: ${board}${speed}. Load firmware to start.${scenario}${ignored}` };

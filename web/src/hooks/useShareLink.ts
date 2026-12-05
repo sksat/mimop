@@ -31,9 +31,10 @@ interface Options {
   targetSpeed: SpeedTarget;
   scenarioSource: string;
   scenarioTouched: boolean;
+  analog?: Map<number, number>;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched }: Options) {
+export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
@@ -61,12 +62,13 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         firmware = `firmware ${source.name}`;
       }
     }
+    if ((state.sample || state.elf) && analog?.size) state.adc = [...analog].map(([channel, millivolts]) => ({ channel, millivolts }));
     try {
       const url = buildShareUrl(location.href, await encodeShareFragment(state));
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${state.scn ? ", scenario" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }
@@ -80,7 +82,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         });
       }
     }
-  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario]);
+  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog]);
 
   return {
     status,

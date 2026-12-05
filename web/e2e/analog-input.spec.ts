@@ -1,0 +1,79 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function loadS3(page: Page) {
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByRole("button", { name: /ADC and UART/i }).click();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+}
+
+async function setAdc0(page: Page, millivolts: string) {
+  const field = page.getByRole("spinbutton", { name: "ADC0 (GP26) mV" });
+  await field.fill(millivolts);
+  await field.press("Tab");
+}
+
+test("Pico analog input drives firmware and exports recorded scenario", async ({ page }) => {
+  await loadS3(page);
+  await page.getByText("Analog inputs", { exact: true }).click();
+  await setAdc0(page, "2500");
+  await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.50V");
+  await page.getByText(/Recorded inputs \(1\)/).click();
+  await expect(page.getByText("ADC0 (GP26) 2.500 V")).toBeVisible();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const rx = page.getByRole("textbox", { name: "Send to UART0" });
+  const output = page.getByRole("textbox", { name: "UART0 Output (output)" });
+  await rx.fill("READ");
+  await rx.press("Enter");
+  await expect(output).toHaveValue(/TEMP OK/);
+  await setAdc0(page, "500");
+  await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("0.50V");
+  await rx.fill("READ");
+  await rx.press("Enter");
+  await expect(output).toHaveValue(/TEMP OK[\s\S]*TEMP LOW/);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "Open as scenario" }).click();
+  await expect(page.locator(".monaco-editor")).toContainText("s.adc(0).setMillivolts(2500)");
+});
+
+test("shared sample restores analog level at tick zero", async ({ page, context, browser }) => {
+  await loadS3(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await page.getByText("Analog inputs", { exact: true }).click();
+  await setAdc0(page, "2500");
+  await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.50V");
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  const openedContext = await browser.newContext();
+  try {
+    const opened = await openedContext.newPage();
+    await opened.goto(url);
+    await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toContainText("Analog inputs applied: ADC0 2.500 V");
+    await expect(opened.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.50V");
+    await opened.getByText("Analog inputs (1 set)").click();
+    await expect(opened.getByRole("spinbutton", { name: "ADC0 (GP26) mV" })).toHaveValue("2500");
+  } finally {
+    await openedContext.close();
+  }
+});
+
+test("UNO exposes six analog channels and Pico 2 exposes none", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Board" }).selectOption("arduino-uno");
+  await page.getByText("Analog inputs", { exact: true }).click();
+  for (let channel = 0; channel < 6; channel++) {
+    await expect(page.getByRole("spinbutton", { name: `A${channel} mV` })).toBeVisible();
+  }
+  await page.getByRole("combobox", { name: "Board" }).selectOption("pico2");
+  await expect(page.getByText("Analog inputs", { exact: true })).toHaveCount(0);
+});
+
+test.describe("phone viewport", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("analog controls fit without horizontal scrolling", async ({ page }) => {
+    await loadS3(page);
+    await page.getByText("Analog inputs", { exact: true }).click();
+    await expect(page.getByRole("spinbutton", { name: "ADC0 (GP26) mV" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+});

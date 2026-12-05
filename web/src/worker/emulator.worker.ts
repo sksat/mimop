@@ -692,6 +692,7 @@ export function createHandler(
         scenario.handle(cmd);
         break;
       case "init": {
+        inputCapabilities = null;
         try {
           board = cmd.board;
           emu = createEmulator(cmd.board);

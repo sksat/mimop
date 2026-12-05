@@ -54,6 +54,6 @@ export function drivenPins(s: RecordingState): Map<number, "high" | "low"> {
   return new Map(Object.entries(s.driven).map(([pin, level]) => [Number(pin), level]));
 }
 
-export function analogLevels(s: RecordingState): Map<number, number> {
+export function analogLevels(s: Pick<RecordingState, "analog">): Map<number, number> {
   return new Map(Object.entries(s.analog).map(([channel, millivolts]) => [Number(channel), millivolts]));
 }

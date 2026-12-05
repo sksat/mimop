@@ -1,13 +1,14 @@
 import type { Board } from "../wasm";
 import type { RecordedAction } from "./types";
 import { pinLabel } from "../components/board/pinLabel";
+import { adcChannelLabel, formatMillivolts } from "../components/board/adcInput";
 
 export function describeAction(action: RecordedAction, board: Board): string {
   switch (action.kind) {
     case "gpio":
       return `${pinLabel(board, action.pin) ?? `GPIO${action.pin}`} ${action.level}`;
     case "adc":
-      return `ADC${action.channel} ${(action.millivolts / 1000).toFixed(3)} V`;
+      return `${adcChannelLabel(board, action.channel)} ${formatMillivolts(action.millivolts)}`;
     case "reset":
       return "RESET";
     case "button":

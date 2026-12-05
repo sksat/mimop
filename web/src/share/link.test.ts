@@ -18,6 +18,16 @@ import { toBase64Url } from "./base64url";
 const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
 
 describe("share fragment", () => {
+  it("round trips sorted analog inputs and accepts old links", async () => {
+    const hash = await encodeShareFragment({ v: 1, board: "pico", adc: [{ channel: 2, millivolts: 3300 }, { channel: 0, millivolts: 1650 }] });
+    expect(hash).toContain("adc=0%3A1650%2C2%3A3300");
+    expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 0, millivolts: 1650 }, { channel: 2, millivolts: 3300 }]);
+    expect((await decodeShareFragment("#v=1&board=pico")).adc).toBeUndefined();
+  });
+
+  it.each(["", "0", "0:", ":1", "0:1,", "0:1,0:2", "32:1", "-1:1", "1.5:1", "0:-1", "0:1.5", "0:4294968", "0:1:2", Array.from({ length: 33 }, (_, n) => `${n}:1`).join(",")])("rejects invalid analog data %s", async (adc) => {
+    await expect(decodeShareFragment(`#v=1&board=pico&adc=${encodeURIComponent(adc)}`)).rejects.toBeInstanceOf(ShareLinkError);
+  });
   it("round trips ASCII and multibyte scenarios and omits empty source", async () => {
     for (const scn of ["export default async function () {}", "// 日本語 🌸\nexport default async function () {}"] ) {
       const hash = await encodeShareFragment({ v: 1, board: "pico", scn });
@@ -53,7 +63,7 @@ describe("share fragment", () => {
   });
 
   it("rejects duplicate known keys and corrupt scenario data", async () => {
-    for (const key of ["v", "board", "sample", "elf", "name", "speed", "scn"]) {
+    for (const key of ["v", "board", "sample", "elf", "name", "speed", "scn", "adc"]) {
       await expect(decodeShareFragment(`#v=1&board=pico&${key}=x&${key}=x`)).rejects.toThrow(/duplicate/i);
     }
     for (const scn of ["!", "AA", toBase64Url(await deflateRaw(new Uint8Array([0xff])))]) {
