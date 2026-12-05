@@ -117,7 +117,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.4.1",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("DMA CHAIN_TO/CHAN_ABORT not modelled yet"),
+        model: ModelStatus::NotModelled("RP2350-E5 abort/chain timing not modelled"),
     },
     ErratumInfo {
         id: "RP2350-E6",
@@ -167,7 +167,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.4.2",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("DMA CHAIN_TO/CHAN_ABORT not modelled yet"),
+        model: ModelStatus::NotModelled("RP2350-E8 zero-count chain suppression not modelled"),
     },
     ErratumInfo {
         id: "RP2350-E9",

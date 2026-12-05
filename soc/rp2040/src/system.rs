@@ -252,7 +252,7 @@ fn dma_transfer_stays_local(
     } else {
         access(write & !3, 4, false) && access(write & !3, 4, true)
     };
-    read_local && write_local && !dma.completion_would_raise_irq(channel)
+    read_local && write_local && !dma.completion_escapes_inline(channel)
 }
 
 /// Execute the reference DMA step with borrows also available inside the fused loops.
@@ -264,14 +264,22 @@ fn step_dma_with<const INLINE: bool>(
     profile: &mut ProfileCounters,
     current_tick: Tick,
 ) -> DmaStepOutcome {
+    if INLINE && dma.has_pending_settle() {
+        return DmaStepOutcome {
+            escape: true,
+            ..DmaStepOutcome::default()
+        };
+    }
     let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
     else {
+        dma.settle();
         return DmaStepOutcome::default();
     };
     let read_ok = bus.is_bank_available(transfer.read_addr, &MasterId::Dma);
     let write_ok = bus.is_bank_available(transfer.write_addr, &MasterId::Dma);
     if !read_ok || !write_ok {
         profile.inc_dma_stalls();
+        dma.settle();
         return DmaStepOutcome {
             stalled: true,
             ..DmaStepOutcome::default()
@@ -309,6 +317,7 @@ fn step_dma_with<const INLINE: bool>(
     let dma_escape = dma_bus.dma_escape;
     debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
+    dma.settle();
     let escape = if INLINE {
         debug_assert_eq!(dma.ints0() | dma.ints1(), 0);
         false
@@ -340,6 +349,9 @@ fn step_dual_dma_slot(
     if outcome.escape {
         return true;
     }
+    // An inline slot never leaves settle work behind (pending work escapes
+    // before the slot runs), so an idle outcome means nothing is ready.
+    debug_assert!(!dma.has_pending_settle());
     *batch_dma_next = if outcome.transferred || outcome.stalled {
         tick.0 + 1
     } else {

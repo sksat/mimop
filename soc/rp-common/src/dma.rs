@@ -6,7 +6,8 @@
 /// (reads/writes memory and other peripherals via DmaBus).
 ///
 /// EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET and BUSY are
-/// modelled. CHAIN_TO is decoded for a later step. RING_SIZE, BSWAP and
+/// modelled. Trigger aliases, CHAIN_TO and CHAN_ABORT follow the documented
+/// controller behaviour. RING_SIZE, BSWAP and
 /// INCR_READ_REV/INCR_WRITE_REV read back but do not affect data movement yet;
 /// HIGH_PRIORITY, RING_SEL and SNIFF_EN are also unmodelled. RP2350
 /// TRANS_COUNT.MODE is readable but only its low 28 COUNT bits execute.
@@ -78,9 +79,8 @@ const INTS3: u32 = 0x43C;
 ///
 /// - `has_irq23`: RP2350 adds DMA_IRQ_2/3 (INTE2..INTS3 @ 0x424..0x43C);
 ///   RP2040 reuses those byte offsets for TIMER/SNIFF (unimplemented here).
-/// - `n_channels_offset`: RP2040 reports N_CHANNELS at 0x448, RP2350 at 0x468
-///   (the intervening 0x440..0x468 holds TIMER0-3 / MULTI_CHAN_TRIGGER /
-///   SNIFF_CTRL/DATA on RP2350, all unimplemented).
+/// - `n_channels_offset`: RP2040 reports N_CHANNELS at 0x448, RP2350 at 0x468.
+/// - `abort_offset`: CHAN_ABORT is at 0x444 / 0x464 respectively.
 ///
 /// In this codebase the const-generic channel count `N` uniquely identifies
 /// the SoC (12 = RP2040, 16 = RP2350), so [`reg_map`] keys the full offset map
@@ -92,6 +92,7 @@ struct DmaRegMap {
     has_irq23: bool,
     /// Byte offset of the read-only N_CHANNELS register.
     n_channels_offset: u32,
+    abort_offset: u32,
     ctrl_writable: u32,
     incr_write_bit: u32,
     treq_shift: u32,
@@ -104,6 +105,7 @@ struct DmaRegMap {
 const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: false,
     n_channels_offset: 0x448,
+    abort_offset: 0x444,
     ctrl_writable: 0x00ff_ffff,
     incr_write_bit: 1 << 5,
     treq_shift: 15,
@@ -115,6 +117,7 @@ const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
 const RP2350_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: true,
     n_channels_offset: 0x468,
+    abort_offset: 0x464,
     ctrl_writable: 0x03ff_ffff,
     incr_write_bit: 1 << 6,
     treq_shift: 17,
@@ -165,7 +168,6 @@ struct DecodedCtrl {
     incr_write: bool,
     treq_sel: u8,
     irq_quiet: bool,
-    #[allow(dead_code)]
     chain_to: u8,
 }
 
@@ -235,14 +237,9 @@ impl DmaChannel {
     /// Returns `true` if COUNT is zero, including an RP2350 MODE-only write.
     fn trigger(&mut self, count_mask: u32) -> bool {
         let count = self.trans_count_reload & count_mask;
-        if count == 0 {
-            // Null trigger: channel completes immediately without transferring.
-            // BUSY is not set.
-            return true;
-        }
         self.remaining = count;
         self.busy = true;
-        false
+        count == 0
     }
 
     /// Read the CTRL register value (with BUSY reflected).
@@ -299,6 +296,15 @@ pub struct DmaControllerN<const N: usize> {
     channels: [DmaChannel; N],
     /// Busy channels; channel number is the bit index.
     busy_mask: u32,
+    /// Zero-count sequences wait through the trigger tick before completion.
+    zero_new: u32,
+    zero_ready: u32,
+    /// Abort remains visible until the following DMA settle point.
+    abort_new: u32,
+    abort_ready: u32,
+    /// Union of the four settle masks, maintained at each mutation point.
+    settle_pending: u32,
+    last_writer: Option<u8>,
     /// Raw interrupt status (W1C). Bit n = channel n completed.
     intr: u32,
     /// IRQ0 enable mask.
@@ -338,6 +344,12 @@ impl<const N: usize> DmaControllerN<N> {
         Self {
             channels: std::array::from_fn(|_| DmaChannel::new()),
             busy_mask: 0,
+            zero_new: 0,
+            zero_ready: 0,
+            abort_new: 0,
+            abort_ready: 0,
+            settle_pending: 0,
+            last_writer: None,
             intr: 0,
             inte0: 0,
             intf0: 0,
@@ -351,10 +363,10 @@ impl<const N: usize> DmaControllerN<N> {
         }
     }
 
-    /// Returns `Some(current_tick)` if any channel is busy, `None` otherwise.
+    /// Returns `Some(current_tick)` while transfers or settle work are pending.
     /// The caller provides `current_tick` because DMA doesn't track its own tick.
     pub fn next_due(&self, current_tick: Tick) -> Option<Tick> {
-        if self.busy_mask != 0 {
+        if self.has_active_channels() {
             Some(current_tick)
         } else {
             None
@@ -362,10 +374,115 @@ impl<const N: usize> DmaControllerN<N> {
     }
 
     /// Check if DMA needs to be stepped at the given tick.
-    /// Returns true if any channel is busy.
+    /// Returns true while transfers or settle work are pending.
     #[inline]
     pub fn has_active_channels(&self) -> bool {
-        self.busy_mask != 0
+        self.busy_mask | self.settle_pending != 0
+    }
+
+    /// The most recent channel whose real bus write completed.
+    pub fn last_writer(&self) -> Option<u8> {
+        self.last_writer
+    }
+
+    /// A completion that can change scheduling or IRQ state leaves an inline window.
+    pub fn completion_escapes_inline(&self, ch_idx: usize) -> bool {
+        let ch = &self.channels[ch_idx];
+        if ch.remaining != 1 {
+            return false;
+        }
+        let target = usize::from(ch.decoded.chain_to);
+        (target != ch_idx && target < N) || self.completion_would_raise_irq(ch_idx)
+    }
+
+    fn start_channel(&mut self, ch_idx: usize) {
+        let bit = 1u32 << ch_idx;
+        let ch = &mut self.channels[ch_idx];
+        if !ch.enabled() || ch.busy || self.abort_new & bit != 0 || self.abort_ready & bit != 0 {
+            return;
+        }
+        if ch.trigger(reg_map::<N>().count_mask) {
+            self.zero_new |= bit;
+            self.settle_pending |= bit;
+        } else {
+            self.busy_mask |= bit;
+        }
+    }
+
+    // Sequence completion (IRQ, CHAIN_TO) happens once per sequence; keeping it
+    // out of line lets the per-transfer `commit_transfer` inline into the SoC
+    // DMA fast paths. Measured with the icount gate: without the split,
+    // rp2350/dma_memcpy_loop costs ~14 more host Ir per tick because LLVM
+    // stops inlining `commit_transfer`. This is a codegen-sensitive hint.
+    #[cold]
+    #[inline(never)]
+    fn finish_channel(&mut self, ch_idx: usize) {
+        let bit = 1u32 << ch_idx;
+        let ch = &mut self.channels[ch_idx];
+        ch.busy = false;
+        self.busy_mask &= !bit;
+        if !ch.irq_quiet() {
+            self.intr |= bit;
+        }
+        let target = usize::from(ch.decoded.chain_to);
+        if target != ch_idx && target < N {
+            self.start_channel(target);
+        }
+    }
+
+    /// Called after the DMA bus slot on every active tick. Channel order is
+    /// fixed from low to high, including simultaneous zero-length completions.
+    pub fn settle(&mut self) {
+        if self.settle_pending == 0 {
+            return;
+        }
+        self.settle_pending_work();
+    }
+
+    fn settle_pending_work(&mut self) {
+        // An idle channel has no in-flight work to drain.
+        let mut idle_aborts = 0;
+        let mut pending = self.abort_new;
+        while pending != 0 {
+            let ch_idx = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            if !self.channels[ch_idx].busy {
+                idle_aborts |= 1 << ch_idx;
+            }
+        }
+        self.abort_new &= !idle_aborts;
+        let mut aborts = self.abort_ready;
+        self.abort_ready = 0;
+        while aborts != 0 {
+            let ch_idx = aborts.trailing_zeros() as usize;
+            let bit = 1u32 << ch_idx;
+            aborts &= !bit;
+            self.channels[ch_idx].busy = false;
+            self.channels[ch_idx].remaining = 0;
+            self.busy_mask &= !bit;
+            self.zero_new &= !bit;
+            self.zero_ready &= !bit;
+        }
+        let mut zeros = self.zero_ready;
+        self.zero_ready = 0;
+        while zeros != 0 {
+            let ch_idx = zeros.trailing_zeros() as usize;
+            let bit = 1u32 << ch_idx;
+            zeros &= !bit;
+            if self.channels[ch_idx].busy {
+                self.finish_channel(ch_idx);
+            }
+        }
+        self.abort_ready |= self.abort_new;
+        self.abort_new = 0;
+        self.zero_ready |= self.zero_new;
+        self.zero_new = 0;
+        self.settle_pending = self.zero_new | self.zero_ready | self.abort_new | self.abort_ready;
+    }
+
+    /// Pending settle work may assert IRQ or start another channel.
+    pub fn has_pending_settle(&self) -> bool {
+        self.settle_pending != 0
     }
 
     /// Returns the next ready transfer WITHOUT modifying channel state.
@@ -408,6 +525,7 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// Apply state changes for a previously peeked transfer.
     /// Increments addresses, decrements remaining, handles completion/IRQ.
+    #[inline]
     pub fn commit_transfer(&mut self, ch_idx: usize) {
         let ch = &mut self.channels[ch_idx];
         let size = ch.data_size();
@@ -418,13 +536,10 @@ impl<const N: usize> DmaControllerN<N> {
             ch.write_addr = ch.write_addr.wrapping_add(size);
         }
         ch.remaining -= 1;
+        self.last_writer = Some(ch_idx as u8);
 
         if ch.remaining == 0 {
-            ch.busy = false;
-            self.busy_mask &= !(1 << ch_idx);
-            if !ch.irq_quiet() {
-                self.intr |= 1 << ch_idx;
-            }
+            self.finish_channel(ch_idx);
         }
     }
 
@@ -436,9 +551,12 @@ impl<const N: usize> DmaControllerN<N> {
     /// Returns `Some(DmaTransfer)` describing the transfer that should be
     /// performed by the caller (via DmaBus). Returns None if no channel is ready.
     pub fn step(&mut self, dreq_state: u64) -> Option<DmaTransfer> {
-        let (ch_idx, transfer) = self.peek_transfer(dreq_state)?;
-        self.commit_transfer(ch_idx);
-        Some(transfer)
+        let transfer = self.peek_transfer(dreq_state).map(|(ch_idx, transfer)| {
+            self.commit_transfer(ch_idx);
+            transfer
+        });
+        self.settle();
+        transfer
     }
 
     /// Returns true if any DMA interrupt enable or force bits are set.
@@ -566,6 +684,7 @@ impl<const N: usize> DmaControllerN<N> {
             // N_CHANNELS lives at a SoC-specific offset (RP2040 0x448,
             // RP2350 0x468); match it by value rather than a const arm.
             _ if offset == map.n_channels_offset => N as u32,
+            _ if offset == map.abort_offset => self.abort_new | self.abort_ready,
             _ => 0, // unimplemented registers read as 0
         }
     }
@@ -588,6 +707,16 @@ impl<const N: usize> DmaControllerN<N> {
         }
 
         let map = reg_map::<N>();
+        if offset == map.abort_offset {
+            let bits = value & ((1u32 << N) - 1);
+            self.abort_new |= bits;
+            self.settle_pending |= bits;
+            // busy_mask is the set of channels still issuing transfers; an
+            // aborting channel stays BUSY (ch.busy) until it retires but must
+            // not be offered to the transfer scan, which stays a single load.
+            self.busy_mask &= !bits;
+            return;
+        }
         match offset {
             INTR => {
                 // W1C: writing 1 bits clears corresponding INTR bits.
@@ -702,14 +831,12 @@ impl<const N: usize> DmaControllerN<N> {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
                 ch.write_ctrl(effective, map);
-                if ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger(map.count_mask);
-                    if null_trigger {
-                        // Null trigger always raises IRQ (even with IRQ_QUIET).
+                if value == 0 {
+                    if ch.irq_quiet() {
                         self.intr |= 1 << ch_idx;
-                    } else {
-                        self.busy_mask |= 1 << ch_idx;
                     }
+                } else {
+                    self.start_channel(ch_idx);
                 }
             }
             // --- TRANS_COUNT + TRIGGER ---
@@ -717,12 +844,12 @@ impl<const N: usize> DmaControllerN<N> {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.trans_count_reload, value, write_kind);
                 ch.trans_count_reload = effective;
-                // "Writing a nonzero value will reload the channel counter and start the channel."
-                if effective & map.count_mask != 0 && ch.enabled() {
-                    let null_trigger = ch.trigger(map.count_mask);
-                    if !null_trigger {
-                        self.busy_mask |= 1 << ch_idx;
+                if value == 0 {
+                    if ch.irq_quiet() {
+                        self.intr |= 1 << ch_idx;
                     }
+                } else {
+                    self.start_channel(ch_idx);
                 }
             }
             // --- WRITE_ADDR + TRIGGER ---
@@ -730,15 +857,12 @@ impl<const N: usize> DmaControllerN<N> {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.write_addr, value, write_kind);
                 ch.write_addr = effective;
-                // SVD: "Writing a nonzero value will reload the channel counter
-                // and start the channel."
-                if effective != 0 && ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger(map.count_mask);
-                    if null_trigger {
+                if value == 0 {
+                    if ch.irq_quiet() {
                         self.intr |= 1 << ch_idx;
-                    } else {
-                        self.busy_mask |= 1 << ch_idx;
                     }
+                } else {
+                    self.start_channel(ch_idx);
                 }
             }
             // --- READ_ADDR + TRIGGER ---
@@ -746,15 +870,12 @@ impl<const N: usize> DmaControllerN<N> {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.read_addr, value, write_kind);
                 ch.read_addr = effective;
-                // SVD: "Writing a nonzero value will reload the channel counter
-                // and start the channel."
-                if effective != 0 && ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger(map.count_mask);
-                    if null_trigger {
+                if value == 0 {
+                    if ch.irq_quiet() {
                         self.intr |= 1 << ch_idx;
-                    } else {
-                        self.busy_mask |= 1 << ch_idx;
                     }
+                } else {
+                    self.start_channel(ch_idx);
                 }
             }
             _ => {} // ignore writes to undefined offsets
@@ -822,6 +943,216 @@ pub struct DmaChannelSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trigger_contract<const N: usize>() {
+        let map = reg_map::<N>();
+        for alias in [
+            CH_CTRL_TRIG,
+            CH_AL1_TRANS_COUNT_TRIG,
+            CH_AL2_WRITE_ADDR_TRIG,
+            CH_AL3_READ_ADDR_TRIG,
+        ] {
+            for quiet in [false, true] {
+                let ctrl = CTRL_EN
+                    | (TREQ_UNPACED as u32) << map.treq_shift
+                    | if quiet { map.irq_quiet_bit } else { 0 };
+                let mut dma = DmaControllerN::<N>::new();
+                dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+                dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+                dma.write_reg(alias, 0, WriteKind::Normal);
+                assert!(!dma.channel_snapshot(0).busy, "N={N} alias={alias:#x}");
+                assert_eq!(
+                    dma.intr_raw() & 1 != 0,
+                    quiet && alias != CH_CTRL_TRIG,
+                    "N={N} alias={alias:#x}"
+                );
+
+                let mut dma = DmaControllerN::<N>::new();
+                dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+                dma.write_reg(
+                    CH_TRANS_COUNT,
+                    u32::from(alias == CH_AL1_TRANS_COUNT_TRIG && N == 12),
+                    WriteKind::Normal,
+                );
+                dma.write_reg(CH_STRIDE + CH_AL1_CTRL, ctrl, WriteKind::Normal);
+                dma.write_reg(CH_STRIDE + CH_TRANS_COUNT, 1, WriteKind::Normal);
+                dma.write_reg(
+                    alias,
+                    if alias == CH_CTRL_TRIG {
+                        ctrl | (1 << map.chain_shift)
+                    } else if alias == CH_AL1_TRANS_COUNT_TRIG {
+                        if N == 12 { 1 } else { 0x1000_0000 }
+                    } else {
+                        0x2000_0100
+                    },
+                    if alias == CH_AL1_TRANS_COUNT_TRIG && N == 12 {
+                        WriteKind::Xor
+                    } else {
+                        WriteKind::Normal
+                    },
+                );
+                assert!(dma.channel_snapshot(0).busy, "N={N} alias={alias:#x}");
+                assert!(dma.peek_transfer(0).is_none());
+                dma.settle();
+                assert!(dma.channel_snapshot(0).busy);
+                dma.settle();
+                assert!(!dma.channel_snapshot(0).busy);
+                assert_eq!(dma.intr_raw() & 1 != 0, !quiet);
+            }
+        }
+    }
+
+    #[test]
+    fn trigger_alias_contract_both_socs() {
+        trigger_contract::<12>();
+        trigger_contract::<16>();
+    }
+
+    fn abort_contract<const N: usize>() {
+        let mut dma = DmaControllerN::<N>::new();
+        let map = reg_map::<N>();
+        let abort = map.abort_offset;
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        dma.write_reg(
+            CH_CTRL_TRIG,
+            CTRL_EN | (TREQ_UNPACED as u32) << map.treq_shift,
+            WriteKind::Normal,
+        );
+        dma.commit_transfer(0);
+        assert_eq!(dma.last_writer(), Some(0));
+        dma.write_reg(abort, 1, WriteKind::Normal);
+        assert_eq!(dma.read_reg(abort), 1);
+        assert!(dma.peek_transfer(0).is_none());
+        dma.settle();
+        assert!(dma.channel_snapshot(0).busy);
+        dma.settle();
+        assert!(!dma.channel_snapshot(0).busy);
+        assert_eq!(dma.read_reg(abort), 0);
+        assert_eq!(dma.intr_raw(), 0);
+        assert_eq!(dma.last_writer(), Some(0));
+    }
+
+    #[test]
+    fn abort_and_last_writer_contract() {
+        abort_contract::<12>();
+        abort_contract::<16>();
+    }
+
+    fn chain_contract<const N: usize>() {
+        let map = reg_map::<N>();
+        let ctrl = |target: u32| {
+            CTRL_EN | (TREQ_UNPACED as u32) << map.treq_shift | target << map.chain_shift
+        };
+        let mut dma = DmaControllerN::<N>::new();
+        dma.write_reg(CH_STRIDE + CH_AL1_CTRL, ctrl(1), WriteKind::Normal);
+        dma.write_reg(CH_STRIDE + CH_TRANS_COUNT, 3, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        dma.write_reg(CH_CTRL_TRIG, ctrl(1), WriteKind::Normal);
+        dma.commit_transfer(0);
+        assert!(dma.channel_snapshot(1).busy);
+        assert_eq!(dma.channel_snapshot(1).remaining, 3);
+        assert_eq!(dma.last_writer(), Some(0));
+        dma.commit_transfer(1);
+        assert_eq!(dma.channel_snapshot(1).remaining, 2);
+        dma.write_reg(CH_STRIDE + CH_AL1_TRANS_COUNT_TRIG, 7, WriteKind::Normal);
+        assert_eq!(
+            dma.channel_snapshot(1).remaining,
+            2,
+            "busy target ignores trigger"
+        );
+        dma.commit_transfer(1);
+        dma.commit_transfer(1);
+        assert!(!dma.channel_snapshot(1).busy, "self chain is disabled");
+
+        let mut disabled = DmaControllerN::<N>::new();
+        disabled.write_reg(CH_STRIDE + CH_TRANS_COUNT, 2, WriteKind::Normal);
+        disabled.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        disabled.write_reg(CH_CTRL_TRIG, ctrl(1), WriteKind::Normal);
+        disabled.commit_transfer(0);
+        assert!(!disabled.channel_snapshot(1).busy);
+
+        let mut ping_pong = DmaControllerN::<N>::new();
+        ping_pong.write_reg(CH_STRIDE + CH_AL1_CTRL, ctrl(0), WriteKind::Normal);
+        ping_pong.write_reg(CH_STRIDE + CH_TRANS_COUNT, 1, WriteKind::Normal);
+        ping_pong.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        ping_pong.write_reg(CH_CTRL_TRIG, ctrl(1), WriteKind::Normal);
+        for ch in [0, 1, 0, 1] {
+            assert_eq!(ping_pong.peek_transfer(0).unwrap().0, ch);
+            ping_pong.commit_transfer(ch);
+            assert!(ping_pong.channel_snapshot(1 - ch).busy);
+        }
+        assert_eq!(ping_pong.last_writer(), Some(1));
+
+        let mut zero = DmaControllerN::<N>::new();
+        zero.write_reg(CH_STRIDE + CH_AL1_CTRL, ctrl(1), WriteKind::Normal);
+        zero.write_reg(CH_STRIDE + CH_TRANS_COUNT, 2, WriteKind::Normal);
+        zero.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal);
+        zero.write_reg(CH_CTRL_TRIG, ctrl(1), WriteKind::Normal);
+        zero.settle();
+        zero.settle();
+        assert!(zero.channel_snapshot(1).busy);
+        assert_eq!(zero.last_writer(), None);
+    }
+
+    #[test]
+    fn chain_contract_both_socs() {
+        chain_contract::<12>();
+        chain_contract::<16>();
+    }
+
+    fn idle_abort<const N: usize>() {
+        let mut dma = DmaControllerN::<N>::new();
+        let abort = reg_map::<N>().abort_offset;
+        dma.write_reg(abort, 1, WriteKind::Normal);
+        assert_eq!(dma.read_reg(abort), 1);
+        dma.settle();
+        assert_eq!(dma.read_reg(abort), 0);
+    }
+
+    #[test]
+    fn idle_abort_retires_at_first_settle() {
+        idle_abort::<12>();
+        idle_abort::<16>();
+    }
+
+    fn control_block_chain<const N: usize>() {
+        let map = reg_map::<N>();
+        let ctrl_a = CTRL_EN
+            | (2 << 2)
+            | CTRL_INCR_READ
+            | map.incr_write_bit
+            | (TREQ_UNPACED as u32) << map.treq_shift;
+        let ctrl_b =
+            CTRL_EN | (2 << 2) | map.irq_quiet_bit | (TREQ_UNPACED as u32) << map.treq_shift;
+        let blocks = [ctrl_b, 0x5000_0004, 1, 0x2000_0300, ctrl_b, 0, 0, 0];
+        let mut dma = DmaControllerN::<N>::new();
+        dma.write_reg(CH_READ_ADDR, 0x2000_0100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x5000_0070, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
+        dma.write_reg(CH_CTRL_TRIG, ctrl_a, WriteKind::Normal);
+        for _ in 0..9 {
+            let (ch, transfer) = dma.peek_transfer(0).expect("control block sequence");
+            let data = if transfer.read_addr == 0x2000_0300 {
+                0x5000_0070
+            } else {
+                blocks[((transfer.read_addr - 0x2000_0100) / 4) as usize]
+            };
+            assert!(transfer.write_addr >= 0x5000_0000);
+            dma.write_reg(transfer.write_addr - 0x5000_0000, data, WriteKind::Normal);
+            dma.commit_transfer(ch);
+            dma.settle();
+        }
+        assert!(!dma.has_active_channels());
+        assert_eq!(dma.intr_raw() & 0b10, 0b10);
+        assert_eq!(dma.last_writer(), Some(0));
+        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0120);
+    }
+
+    #[test]
+    fn control_block_chain_ends_with_quiet_null_trigger() {
+        control_block_chain::<12>();
+        control_block_chain::<16>();
+    }
 
     #[test]
     fn soc_ctrl_layouts_roundtrip_and_busy() {
@@ -1211,38 +1542,37 @@ mod tests {
     }
 
     #[test]
-    fn null_trigger_immediate_completion() {
+    fn zero_length_trigger_completes_on_next_settle() {
         let mut dma = make_dma();
         dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
-        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal); // null trigger
+        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal);
 
         let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
-        // Channel should not be busy (null trigger completes immediately)
+        assert!(dma.channels[0].busy);
+        dma.settle();
+        assert!(dma.channels[0].busy);
+        dma.settle();
         assert!(!dma.channels[0].busy);
-        // INTR should be set (not IRQ_QUIET)
         assert_eq!(dma.intr & 1, 1);
     }
 
     #[test]
-    fn null_trigger_with_irq_quiet_still_raises_irq() {
+    fn zero_length_with_irq_quiet_suppresses_irq() {
         let mut dma = make_dma();
         dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
-        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal); // null trigger
+        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal);
 
         let ctrl = CTRL_EN | CTRL_IRQ_QUIET | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
+        dma.settle();
+        dma.settle();
         assert!(!dma.channels[0].busy);
-        // Null trigger raises IRQ even with IRQ_QUIET
-        assert_eq!(
-            dma.intr & 1,
-            1,
-            "null trigger should raise IRQ despite IRQ_QUIET"
-        );
+        assert_eq!(dma.intr & 1, 0);
     }
 
     #[test]
@@ -1693,8 +2023,7 @@ mod tests {
 
     // --- has_active_channels ---
 
-    // CHAIN_TO and ring wrap are not modelled; these lifecycle tests cover
-    // explicit triggers and linear address advancement only.
+    // These lifecycle tests keep the transfer-candidate bitmap consistent.
 
     #[test]
     fn has_active_channels_tracks_busy() {
@@ -1813,7 +2142,7 @@ mod tests {
         dma.write_reg(ch1 + CH_READ_ADDR, 0x300, WriteKind::Normal);
         dma.write_reg(ch1 + CH_WRITE_ADDR, 0x400, WriteKind::Normal);
         dma.write_reg(ch1 + CH_TRANS_COUNT, 1, WriteKind::Normal);
-        dma.write_reg(ch1 + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        dma.write_reg(ch1 + CH_CTRL_TRIG, ctrl | (1 << 11), WriteKind::Normal);
         assert!(dma.has_active_channels(), "ch0 + ch1 active");
 
         // Step: ch0 does one transfer (lower channel wins), ch1 still waiting

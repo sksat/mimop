@@ -218,7 +218,7 @@ fn dma_transfer_stays_local(
             || write_memory
             || native
             || access(write & !3, 4, false) && access(write & !3, 4, true))
-        && !dma.completion_would_raise_irq(channel)
+        && !dma.completion_escapes_inline(channel)
 }
 
 /// Advance the DMA engine by one transfer unit at `tick` (the incremented
@@ -247,8 +247,15 @@ fn step_dma_with<const INLINE: bool>(
     monitor: &mut GlobalMonitor,
     tick: Tick,
 ) -> DmaStepOutcome {
+    if INLINE && dma.has_pending_settle() {
+        return DmaStepOutcome {
+            escape: true,
+            ..DmaStepOutcome::default()
+        };
+    }
     let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
     else {
+        dma.settle();
         return DmaStepOutcome::default();
     };
     if INLINE && !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
@@ -283,6 +290,7 @@ fn step_dma_with<const INLINE: bool>(
     let dma_escape = dma_bus.dma_escape;
     debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
+    dma.settle();
     let escape = if INLINE {
         debug_assert_eq!(dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3(), 0);
         false
@@ -299,6 +307,9 @@ fn step_dma_with<const INLINE: bool>(
 #[inline(never)]
 fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick, batch_dma_next: &mut u64) -> bool {
     let outcome = step_dma_with::<true>(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
+    // An inline slot never leaves settle work behind (pending work escapes
+    // before the slot runs), so an idle outcome means nothing is ready.
+    debug_assert!(outcome.escape || !inner.dma.has_pending_settle());
     *batch_dma_next = if outcome.transferred {
         tick.0 + 1
     } else {

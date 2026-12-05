@@ -19,6 +19,56 @@ fn parked_loop() -> Rp2350System {
     sys
 }
 
+#[test]
+fn dma_chain_zero_and_abort_match_step_one() {
+    for case in 0..3 {
+        let make = || {
+            let mut sys = parked_loop();
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0110, &0x8765_4321u32.to_le_bytes());
+            let ctrl = 1 | (2 << 2) | (0x3f << 17);
+            sys.dma.write_reg(0x40, 0x2000_0110, WriteKind::Normal);
+            sys.dma.write_reg(0x44, 0x2000_0210, WriteKind::Normal);
+            sys.dma.write_reg(0x48, 1, WriteKind::Normal);
+            sys.dma.write_reg(0x50, ctrl | (1 << 13), WriteKind::Normal);
+            sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+            sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+            sys.dma
+                .write_reg(8, if case == 1 { 0 } else { 1 }, WriteKind::Normal);
+            sys.dma.write_reg(12, ctrl | (1 << 13), WriteKind::Normal);
+            if case == 2 {
+                sys.dma.write_reg(0x464, 1, WriteKind::Normal);
+            }
+            sys
+        };
+        let (mut reference, mut candidate) = (make(), make());
+        for target in [1, 2, 3, 4, 5, 8, 16] {
+            while reference.current_tick().0 < target {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(target));
+            assert_same(
+                &reference,
+                &candidate,
+                &format!("case {case} tick {target}"),
+            );
+        }
+        let mut probe = make();
+        probe.run_until(Tick(8));
+        if case == 2 {
+            assert_eq!(probe.bus.sram().read32(0x2000_0200), Some(0));
+            assert_eq!(probe.dma.read_reg(0x464), 0);
+        } else {
+            assert_eq!(probe.bus.sram().read32(0x2000_0210), Some(0x8765_4321));
+            assert_eq!(probe.dma.last_writer(), Some(1));
+        }
+    }
+}
+
 fn compare(mut reference: Rp2350System, mut candidate: Rp2350System) {
     for target in [
         1, 2, 3, 7, 31, 64, 65, 127, 128, 255, 512, 1024, 3000, 6000, 10_000, 15_000,
