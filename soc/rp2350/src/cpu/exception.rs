@@ -1,4 +1,4 @@
-//! ARMv8-M exception entry / return for the RP2350 Cortex-M33.
+//! Mainline CPU exception frames for Cortex-M33 and Cortex-M4F.
 //!
 //! Scope: the stack-frame mechanics shared by every exception — external
 //! IRQs and (fault step F1) the synchronous system exceptions HardFault /
@@ -13,6 +13,8 @@
 //! CCR.STKALIGN (RAO/WI on ARMv8-M Mainline) is honoured: if the pre-entry
 //! SP is not 8-byte aligned an extra padding word is pushed and the stacked
 //! xPSR[9] is set so the matching return pops it back (ARMv8-M ARM B3.3.1).
+//! Cortex-M4F reset STKALIGN is 1 (r0p1); an SoC that permits STKALIGN=0
+//! must pass that setting into these helpers in a later extension.
 //!
 //! FP context stacking: if CONTROL.FPCA is set at entry (a VFP instruction
 //! was executed in the interrupted context with FPCCR.ASPEN = 1, or software
@@ -62,6 +64,8 @@
 use essiun_core::bus::{BusAccessKind, BusAccessor, BusError};
 
 use super::execute::preflight_words;
+use super::mainline::profile::MainlineProfile;
+use super::mainline::state::CpuState as GenericCpuState;
 use super::state::{CpuState, ExecMode};
 use crate::nvic::Nvic;
 use crate::scs::{Scs, fpccr};
@@ -78,6 +82,22 @@ const CONTROL_FPCA_BIT: u8 = 0x04;
 /// xPSR bit 9 — stack alignment flag inserted by exception entry when the
 /// pre-entry SP was not 8-byte aligned. ARMv8-M ARM B3.3.1 / CCR.STKALIGN.
 const XPSR_STKALIGN_BIT: u32 = 1 << 9;
+
+/// FP lazy-save state needed by the CPU-only return path.
+pub trait LazyFpContext {
+    fn lspact(&self) -> bool;
+    fn set_lspact(&mut self, active: bool);
+}
+
+impl LazyFpContext for Scs {
+    fn lspact(&self) -> bool {
+        self.fpccr() & fpccr::LSPACT != 0
+    }
+
+    fn set_lspact(&mut self, active: bool) {
+        Scs::set_lspact(self, active);
+    }
+}
 
 /// External IRQ N → ARM exception number N + 16.
 pub fn irq_to_exception_number(irq: u8) -> u16 {
@@ -160,7 +180,7 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 
 /// EXC_RETURN for an exception taken from the current context: Handler
 /// or Thread (+ MSP / PSP), basic or extended (CONTROL.FPCA) frame.
-pub fn exc_return_for(state: &CpuState) -> u32 {
+pub fn exc_return_for<P: MainlineProfile>(state: &GenericCpuState<P>) -> u32 {
     let fp_active = state.control & CONTROL_FPCA_BIT != 0;
     match (state.mode, state.control & 0x02 != 0, fp_active) {
         (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
@@ -196,8 +216,8 @@ pub fn exc_return_for(state: &CpuState) -> u32 {
 /// (`Ok(Some(fpcar))`, also in [`StackingFailure::lazy_fp`]) for the caller
 /// to record as the outstanding lazy save. `Ok(None)`: basic or eager
 /// frame, nothing to record.
-pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     exception_number: u16,
@@ -319,7 +339,12 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
 /// CPU-side half of exception entry (everything but the frame and SP):
 /// LR = EXC_RETURN, Handler mode on MSP, IPSR, EPSR.T from the vector,
 /// EPSR.IT = 0, CONTROL.FPCA = 0, local monitor cleared, PC = handler.
-fn commit_handler_entry(state: &mut CpuState, exception_number: u16, vector: u32, exc_return: u32) {
+fn commit_handler_entry<P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
+    exception_number: u16,
+    vector: u32,
+    exc_return: u32,
+) {
     // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
     // LDREX/STREX sequence must fail its store-exclusive and retry.
     state.local_monitor = None;
@@ -352,8 +377,8 @@ fn commit_handler_entry(state: &mut CpuState, exception_number: u16, vector: u32
 /// and the handler state, writing no memory. The interrupted context's
 /// EXC_RETURN is kept, so the stacked frame is the (UNKNOWN) one that
 /// failed — returning from such a handler is not expected to work.
-pub fn enter_after_failed_stacking(
-    state: &mut CpuState,
+pub fn enter_after_failed_stacking<P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
     failure: &StackingFailure,
     exception_number: u16,
     vector: u32,
@@ -370,8 +395,8 @@ pub fn enter_after_failed_stacking(
 /// (UNSTKERR, fault step F2): no frame is pushed or popped — the frame the
 /// return could not read stays where it is and the handler's LR is the
 /// same `exc_return`, so a later return retries the same unstacking.
-pub fn enter_tail_chained(
-    state: &mut CpuState,
+pub fn enter_tail_chained<P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
     exception_number: u16,
     vector: u32,
     exc_return: u32,
@@ -384,7 +409,7 @@ pub fn enter_tail_chained(
 /// (i.e. `exc_return` matched a known pattern). On `Ok(false)` the caller
 /// can treat `exc_return` as a normal branch target.
 ///
-/// An extended-frame return with FPCCR.LSPACT = 1 (`scs`) finds the lazy
+/// An extended-frame return with FPCCR.LSPACT = 1 (`lazy_fp`) finds the lazy
 /// save never happened: LSPACT is cleared and the live S0-S15 / FPSCR —
 /// still the returned-to context's — are kept; the FP area is neither read
 /// nor restored (ARMv8-M `PopStack`). The whole frame is still popped.
@@ -393,11 +418,11 @@ pub fn enter_tail_chained(
 /// active-exception bookkeeping is performed by the system layer on the
 /// per-core active-exception stack held in [`Scs`] — see
 /// `Rp2350System::step_core`.
-pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
-    state: &mut CpuState,
+pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs,
+    lazy_fp: &mut impl LazyFpContext,
     exc_return: u32,
 ) -> Result<bool, BusError> {
     if !is_exc_return(exc_return) {
@@ -413,7 +438,7 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     let extended = exc_return & EXC_RETURN_FTYPE_BIT == 0;
     // Lazy save still outstanding: the FP registers were never stored nor
     // clobbered, so the FP area is skipped.
-    let lazy_pending = extended && scs.fpccr() & fpccr::LSPACT != 0;
+    let lazy_pending = extended && lazy_fp.lspact();
     let restore_fp = extended && !lazy_pending;
     let frame_sp = if use_psp {
         state.sp_process
@@ -448,7 +473,7 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     state.restore_xpsr(xpsr);
 
     if lazy_pending {
-        scs.set_lspact(false);
+        lazy_fp.set_lspact(false);
     }
     if restore_fp {
         // Restore S0-S15 from SP+0x20..+0x5C and FPSCR from SP+0x60. S16-S31
