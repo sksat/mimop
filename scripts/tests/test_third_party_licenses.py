@@ -74,6 +74,24 @@ class RenderNpmTest(unittest.TestCase):
                 tpl.render_npm(listing)
 
 
+    def test_disjunction_takes_an_allowed_alternative(self):
+        # dompurify is "(MPL-2.0 OR Apache-2.0)": take the permissive alternative and name it.
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = npm_pkg(pathlib.Path(tmp), "dompurify", {"LICENSE": "Apache License"})
+            listing = {"(MPL-2.0 OR Apache-2.0)": [{"name": "dompurify", "versions": ["3.2.7"],
+                                                    "paths": [pkg], "license": "(MPL-2.0 OR Apache-2.0)"}]}
+            text = tpl.render_npm(listing)
+        self.assertIn("License: Apache-2.0", text)
+
+    def test_conjunction_or_unlisted_alternatives_are_errors(self):
+        for expression in ["(MIT AND GPL-3.0)", "(GPL-3.0 OR SSPL-1.0)"]:
+            with tempfile.TemporaryDirectory() as tmp:
+                pkg = npm_pkg(pathlib.Path(tmp), "x", {"LICENSE": "x"})
+                listing = {expression: [{"name": "x", "versions": ["1.0.0"], "paths": [pkg],
+                                         "license": expression}]}
+                with self.assertRaises(tpl.LicenseError, msg=expression):
+                    tpl.render_npm(listing)
+
 class AllowListTest(unittest.TestCase):
     def test_matches_deny_toml_and_about_toml(self):
         # The npm check, cargo-deny and cargo-about must accept the same set.

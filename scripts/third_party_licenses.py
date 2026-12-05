@@ -76,13 +76,27 @@ def read_allow_list(path: pathlib.Path, key: str) -> set[str]:
     raise LicenseError(f"{path}: no `{key}` list")
 
 
+def license_choice(expression: str) -> str | None:
+    """The allowed license to take from an SPDX id or a disjunctive `(A OR B)` expression."""
+    if expression in ALLOWED_LICENSES:
+        return expression
+    inner = expression[1:-1] if expression.startswith("(") and expression.endswith(")") else expression
+    if " AND " in inner or "(" in inner:
+        return None
+    allowed = [a.strip() for a in inner.split(" OR ") if a.strip() in ALLOWED_LICENSES]
+    # Prefer a permissive alternative over MPL-2.0, whose notice must also point at the source.
+    allowed.sort(key=lambda a: a == "MPL-2.0")
+    return allowed[0] if allowed else None
+
+
 def render_npm(listing: dict) -> str:
     """Render `pnpm licenses list --json` output with full license texts."""
     entries = []
-    for license_id, packages in listing.items():
-        if license_id not in ALLOWED_LICENSES:
+    for expression, packages in listing.items():
+        license_id = license_choice(expression)
+        if license_id is None:
             names = ", ".join(p["name"] for p in packages)
-            raise LicenseError(f"npm license {license_id!r} is not allowed ({names})")
+            raise LicenseError(f"npm license {expression!r} is not allowed ({names})")
         for p in packages:
             for version, path in zip(p["versions"], p["paths"]):
                 entries.append((p["name"], version, license_id, p.get("homepage"), path))
