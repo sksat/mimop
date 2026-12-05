@@ -316,7 +316,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.6",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NotModelled("boot ROM reboot API is HLE"),
+        model: ModelStatus::Partial(
+            "watchdog reboot of core 0 is modelled; POWMAN boot and core0-only debugger reset are not modelled",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E20",

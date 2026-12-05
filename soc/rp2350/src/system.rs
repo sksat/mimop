@@ -596,6 +596,7 @@ impl Peripherals {
 pub struct Rp2350System {
     variant: crate::errata::ChipVariant,
     errata: crate::errata::ErrataSet,
+    e19_watchdog_hang: bool,
     pub core0: CpuCore,
     pub core1: CpuCore,
     pub bus: SimpleBus,
@@ -1312,6 +1313,7 @@ impl Rp2350System {
         Ok(Self {
             variant: config.variant,
             errata,
+            e19_watchdog_hang: errata.has(crate::errata::RP2350_E19),
             core0,
             core1,
             bus,

@@ -24,12 +24,19 @@ impl Rp2350System {
     #[inline(never)]
     fn reset_with_cause(&mut self, _cause: ResetCause) {
         let domains = self.periph.sysctrl.psm.read(8);
+        let e19_hang = self.e19_watchdog_hang
+            && domains & ((1 << 0) | (1 << 23)) != 0
+            && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0;
         let peripherals = if domains & (1 << 4) != 0 {
             sysctrl::RESETS_MASK
         } else {
             self.periph.sysctrl.resets.read(4)
         };
         self.apply_reset_domains(domains, peripherals);
+        if e19_hang {
+            self.halted = true;
+            self.halt_reason = Some("RP2350-E19 boot ROM hang".into());
+        }
     }
 
     #[cold]
@@ -245,6 +252,56 @@ impl Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errata::{ChipVariant, ErrataConfig, Override};
+    use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
+    #[test]
+    fn e19_watchdog_boot_hang_and_workarounds() {
+        for (step, override_off, frce_off, domains, hangs) in [
+            (Rp2350Stepping::A2, false, 1 << 21, 1 << 23, true),
+            (Rp2350Stepping::A2, false, 1 << 21, 1, true),
+            (Rp2350Stepping::A2, false, 1 << 24, 1 << 23, false),
+            (Rp2350Stepping::A2, false, 0, 1 << 23, false),
+            (Rp2350Stepping::A2, false, 1 << 21, 1 << 24, false),
+            (Rp2350Stepping::A2, true, 1 << 21, 1 << 23, false),
+            (Rp2350Stepping::A4, false, 1 << 21, 1 << 23, false),
+        ] {
+            for batched in [false, true] {
+                let variant = ChipVariant::new(Stepping::Rp2350(step), Package::Qfn80).unwrap();
+                let mut config = ErrataConfig::new(variant);
+                if override_off {
+                    config = config.with_override("RP2350-E19", Override::ForceOff);
+                }
+                let mut sys = Rp2350System::with_errata(config).unwrap();
+                sys.boot_target = Some(image_def::BootTarget {
+                    pc: 0x2000_0100,
+                    sp: 0x2008_0000,
+                    vtor: 0,
+                    msplim: None,
+                });
+                sys.periph.sysctrl.psm.write(4, frce_off, WriteKind::Normal);
+                sys.periph.sysctrl.psm.write(8, domains, WriteKind::Normal);
+                sys.periph
+                    .sysctrl
+                    .watchdog
+                    .write(0, 1 << 31, WriteKind::Set, 0);
+                if batched {
+                    sys.run_until(Tick(1));
+                } else {
+                    sys.step_one();
+                }
+                assert_eq!(sys.periph.sysctrl.psm.read(4), frce_off);
+                assert_eq!(
+                    sys.is_halted(),
+                    hangs,
+                    "{step:?} {frce_off:#x} {domains:#x}"
+                );
+                if hangs {
+                    assert_eq!(sys.halt_reason(), Some("RP2350-E19 boot ROM hang"));
+                }
+            }
+        }
+    }
 
     fn arm(sys: &Rp2350System, core: usize) -> &CpuState {
         match if core == 0 { &sys.core0 } else { &sys.core1 } {
