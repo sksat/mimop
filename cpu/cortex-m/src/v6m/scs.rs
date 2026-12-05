@@ -174,6 +174,14 @@ impl<const N: usize> Scs<N> {
         self.scb.active.count_ones() + self.nvic.active().count_ones()
     }
 
+    /// Active state required for Handler return validation (ARMv6-M B1.5.8).
+    pub fn is_active(&self, exception: Exception) -> bool {
+        match exception {
+            Exception::Irq(irq) => self.nvic.is_active(irq),
+            _ => self.scb.active & (1 << exception.number()) != 0,
+        }
+    }
+
     fn pending_candidate(&self) -> Option<Exception> {
         let mut best = None;
         let mut pending = self.scb.pending;

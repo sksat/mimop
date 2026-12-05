@@ -163,6 +163,14 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     {
         return Err(ExceptionError::InvalidReturn);
     }
+    if exc_return == EXC_RETURN_HANDLER_MSP {
+        let Some(stacked_exception) = Exception::from_number(stacked_ipsr) else {
+            return Err(ExceptionError::InvalidReturn);
+        };
+        if stacked_ipsr == state.ipsr || !scs.is_active(stacked_exception) {
+            return Err(ExceptionError::InvalidReturn);
+        }
+    }
     if let Some(active) = Exception::from_number(state.ipsr) {
         match active {
             Exception::Irq(irq) => scs.nvic.clear_active(irq),
@@ -315,6 +323,53 @@ mod tests {
         );
         assert_eq!(state.ipsr, 14);
         assert_eq!(state.sp_main, 0x2004_0000);
+    }
+
+    fn assert_rejected_nested_handler_return(stacked_ipsr: u8) {
+        let mut bus = MockBus::new(0x2000_0000, 0x42000);
+        let mut scs = Scs::<26>::new(125, 0);
+        let mut state = CpuState {
+            reg: Registers {
+                mode: ExecMode::Handler,
+                ipsr: 17,
+                sp_main: 0x2003_0000,
+                sp_process: 0x2002_0000,
+                pc: 0x2000_1000,
+                r: [0x55; 13],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        scs.scb.set_active(Exception::PendSv);
+        scs.nvic.set_active(1);
+        bus.load(
+            state.sp_main + 28,
+            &((1u32 << 24) | u32::from(stacked_ipsr)).to_le_bytes(),
+        );
+        let original_state = state.clone();
+
+        assert_eq!(
+            return_exception(&mut state, &mut bus, &(), &mut scs, EXC_RETURN_HANDLER_MSP),
+            Err(ExceptionError::InvalidReturn)
+        );
+        assert_eq!(state, original_state);
+        assert_eq!(scs.active_exception_count(), 2);
+        assert!(scs.nvic.is_active(1));
+    }
+
+    #[test]
+    fn nested_return_rejects_inactive_stacked_irq_without_unstacking() {
+        assert_rejected_nested_handler_return(16);
+    }
+
+    #[test]
+    fn nested_return_rejects_returning_exception_in_stacked_ipsr() {
+        assert_rejected_nested_handler_return(17);
+    }
+
+    #[test]
+    fn nested_return_rejects_reserved_stacked_ipsr() {
+        assert_rejected_nested_handler_return(4);
     }
 
     #[test]
