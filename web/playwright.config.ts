@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-const E2E_PORT = 5199;
+const E2E_PORT = Number(process.env.ESSIUN_E2E_PORT ?? 5199);
 
 export default defineConfig({
   testDir: "./e2e",
