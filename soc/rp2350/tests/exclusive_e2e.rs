@@ -368,3 +368,94 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     // The unlocked control loses exactly half the updates in lockstep.
     assert_eq!(mem(&mut sys, addr("plain_counter")), ITERS, "control");
 }
+
+/// `spinlock_mc.s` writes the SDK lock/unlock sequences out so it can count
+/// each retry cause; this keeps that reproduction tied to the pinned SDK
+/// header, so an SDK bump that changes the sequence fails here.
+#[test]
+fn instrumented_spin_lock_sequence_matches_sdk() {
+    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+        "src/rp2_common/hardware_sync_spin_lock/include/hardware/sync/spin_lock.h",
+    ) else {
+        return;
+    };
+    let sdk = std::fs::read_to_string(path).expect("read pinned SDK spin lock header");
+    let ours = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/firmware/spinlock_mc.s"
+    ))
+    .expect("read instrumented spin lock firmware");
+    let normalize = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lock = sdk
+        .split_once("#define SW_SPIN_LOCK_LOCK(lock)")
+        .expect("SDK software lock macro")
+        .1
+        .split_once("#elif")
+        .expect("SDK ARM software lock branch")
+        .0;
+    let mut instructions: Vec<String> = lock
+        .lines()
+        .filter_map(|line| {
+            if !line.trim_start().starts_with('"') {
+                return None;
+            }
+            let (_, tail) = line.split_once('"')?;
+            let (instruction, _) = tail.split_once('"')?;
+            let instruction = instruction.trim_end_matches("\\n");
+            (instruction != "1:").then(|| normalize(instruction))
+        })
+        .collect();
+    assert_eq!(instructions.len(), 7);
+    for instruction in &mut instructions {
+        *instruction = instruction
+            .replace("%0", "r0")
+            .replace("%1", "r1")
+            .replace("%2", "r5");
+    }
+    instructions[3] = instructions[3].replace("1b", "p0_retry");
+    instructions[6] = instructions[6].replace("1b", "p0_strex_failed");
+    let phase0 = ours
+        .split_once("1:  ldaexb")
+        .expect("phase 0 claim loop")
+        .1
+        .split_once("@ critical section")
+        .expect("phase 0 critical section")
+        .0;
+    let actual: Vec<String> = std::iter::once("ldaexb  r1, [r5]")
+        .chain(phase0.lines().skip(1))
+        .map(|line| normalize(line.split('@').next().unwrap().trim()))
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(actual, [instructions, vec!["dmb".into()]].concat());
+
+    let unlock = sdk
+        .split_once("#define SW_SPIN_LOCK_UNLOCK(lock)")
+        .expect("SDK software unlock macro")
+        .1
+        .split_once("#elif")
+        .expect("SDK ARM software unlock branch")
+        .0;
+    assert!(unlock.contains("\"stlb %0, [%1]\\n\""));
+    assert!(ours.contains("movs    r0, #0\n    stlb    r0, [r5]"));
+
+    let blocking = sdk
+        .split_once("static void spin_lock_unsafe_blocking")
+        .expect("SDK unsafe blocking lock")
+        .1
+        .split_once("static bool spin_try_lock_unsafe")
+        .expect("SDK unsafe blocking lock end")
+        .0;
+    assert!(blocking.contains("while (__builtin_expect(!*lock, 0))"));
+    assert!(blocking.contains("__mem_fence_acquire();"));
+    assert!(ours.contains("1:  ldr     r0, [r5]\n    cmp     r0, #0\n    beq     1b\n    dmb"));
+    let release = sdk
+        .split_once("static void spin_unlock_unsafe")
+        .expect("SDK unsafe unlock")
+        .1
+        .split_once("static uint32_t spin_lock_blocking")
+        .expect("SDK unsafe unlock end")
+        .0;
+    assert!(release.contains("__mem_fence_release();"));
+    assert!(release.contains("*lock = 0;"));
+    assert!(ours.contains("dmb\n    movs    r0, #0\n    str     r0, [r5]"));
+}

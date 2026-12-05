@@ -4,10 +4,11 @@
 @ core0 launches core1 through the SIO FIFO boot handshake (0, 0, 1, VTOR,
 @ SP, ENTRY), then both cores run `run_all` with the same code:
 @
-@   phase 0  pico-sdk software spin lock (PICO_USE_SW_SPIN_LOCKS=1, the
-@            RP2350 default): SW_SPIN_LOCK_LOCK / SW_SPIN_LOCK_UNLOCK from
-@            hardware/sync/spin_lock.h, verbatim (ldaexb/strexb claim loop,
-@            dmb, stlb release) around a widened non-atomic ++sw_counter.
+@   phase 0  pico-sdk 2.3.1 software spin lock (PICO_USE_SW_SPIN_LOCKS=1,
+@            the RP2350 default): hardware/sync/spin_lock.h's
+@            SW_SPIN_LOCK_LOCK / SW_SPIN_LOCK_UNLOCK sequence around a widened
+@            non-atomic ++sw_counter. The two retry branches are instrumented
+@            separately, so the SDK's opaque inline macro cannot be called.
 @   phase 1  pico-sdk hardware spin lock (PICO_USE_SW_SPIN_LOCKS=0):
 @            spin_lock_unsafe_blocking / spin_unlock_unsafe on SPINLOCK31
 @            (one of the locks RP2350-E2 leaves usable) around ++hw_counter.

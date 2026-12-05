@@ -707,6 +707,27 @@ pub fn pico_sdk_source(relative: &str) -> Option<PathBuf> {
     Some(require_pico_sdk(&pico_sdk_path())?.join(relative))
 }
 
+/// Build an RP2350 firmware fixture whose coprocessor operations use SDK headers.
+pub fn build_pico_sdk_rp2350_firmware(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    let dir = m33_firmware_dir(manifest_dir);
+    let sources = match name {
+        "rcp_ops" => vec![dir.join("rcp_ops.S")],
+        "gpioc_ops" => vec![dir.join("gpioc_ops_startup.s"), dir.join("gpioc_ops.c")],
+        _ => panic!("unknown SDK RP2350 firmware fixture: {name}"),
+    };
+    let root_symbol = match name {
+        "rcp_ops" => "rcp_vectors",
+        "gpioc_ops" => "gpioc_vectors",
+        _ => unreachable!(),
+    };
+    build_pico_sdk_freestanding(&PicoSdkProject {
+        platform: PicoSdkPlatform::Rp2350,
+        sources: &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        linker_script: &dir.join("minimal.ld"),
+        root_symbol,
+    })
+}
+
 /// Build the RP2350 DCP harness with the pinned SDK wrapper implementations.
 /// The harness calls `__wrap_` names directly, matching WRAPPER_FUNC_NAME in
 /// pico-sdk without requiring linker --wrap rules for every AEABI function.

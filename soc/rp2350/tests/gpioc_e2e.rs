@@ -5,7 +5,7 @@
 //! `SioWriteEffect::GpioDirty` and join the FUNCSEL-merging GPIO resolve).
 //! Two kinds of fixture:
 //!
-//! * `gpioc_ops.s` / `gpioc_ops_sio.s` — a firmware pair doing the same GPIO
+//! * `gpioc_ops.c` / `gpioc_ops_sio.s` — a firmware pair doing the same GPIO
 //!   sequence through GPIOC and through SIO MMIO stores (built at test time,
 //!   skipped when the arm-none-eabi toolchain is missing);
 //! * short instruction streams loaded straight into SRAM (always run). Their
@@ -21,7 +21,11 @@ const FUNCSEL_SIO: u32 = 5;
 const DONE: u32 = 0x600D_600D;
 
 fn build(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    if name == "gpioc_ops" {
+        essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
+    } else {
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    }
 }
 
 fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
@@ -94,7 +98,7 @@ fn gpioc_firmware_matches_its_sio_mmio_twin() {
     assert_eq!(gpio_view(&via_gpioc), gpio_view(&via_sio));
     assert_eq!(readbacks(&via_gpioc), readbacks(&via_sio));
 
-    // Absolute values (worked out from the sequence in gpioc_ops.s), so a
+    // Absolute values (worked out from the sequence in gpioc_ops.c), so a
     // shared misunderstanding cannot make both sides agree on garbage.
     // FUNCSEL = SIO only on GPIO0-7, 25, 32-35: resolved = SIO & that mask.
     let (out_lo, out_hi, oe_lo, oe_hi) = (0x0200_0184, 0x1B, 0x0200_00B7, 0x0F);

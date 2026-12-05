@@ -322,8 +322,14 @@ fn cpu_only_and_mmio_firmware() {
     compare(parked_loop(), parked_loop());
     compare_every_tick(parked_loop);
     for name in ["blink_sio", "blink_sio_mpu", "gpioc_ops", "fault_f3"] {
-        let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
-        else {
+        let Some(elf) = (if name == "gpioc_ops" {
+            essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(
+                env!("CARGO_MANIFEST_DIR"),
+                name,
+            )
+        } else {
+            essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+        }) else {
             continue;
         };
         let mut a = Rp2350System::new();

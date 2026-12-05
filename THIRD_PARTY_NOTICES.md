@@ -65,21 +65,39 @@ SOFTWARE.
 
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
-`third_party/pico-sdk/` is a git submodule of <https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit `079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause. Its nested submodules are not needed. The RP2350 SDK tests build the pico-examples below with the SDK's CMake. The RP2040 and RP2350 `multicore_sdk_e2e` firmware compiles `src/rp2_common/pico_multicore/multicore.c` and its headers straight from the submodule, freestanding (`essiun_testkit::firmware::build_pico_sdk_freestanding`), and the RP2350 DCP firmware (`dcp_ops.S`, `dcp_ops_b.S`) assembles `hardware/dcp_instr.inc.S`, `hardware/dcp_canned.inc.S`, `pico_double/double_aeabi_dcp.S` and `pico_float/float_aeabi_dcp.S` the same way; `soc/rp-common/tests/firmware/pico-sdk-shim/` only stands in for the two headers the SDK's CMake would generate. The separately listed excerpts below predate this test integration.
+`third_party/pico-sdk/` is a git submodule of
+<https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit
+`079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause; essiun
+does not copy or modify its files, and its nested submodules are not needed.
+It is used only by test firmware:
+
+- The RP2350 SDK tests build the pico-examples below with the SDK's CMake.
+- Freestanding test firmware (`essiun_testkit::firmware::build_pico_sdk_freestanding`)
+  compiles SDK sources and headers straight from the submodule, without the
+  SDK's CMake or runtime: `multicore.c` and `pico/multicore.h` for the
+  RP2040 and RP2350 `multicore_sdk_e2e` firmware; `hardware/dcp_instr.inc.S`,
+  `hardware/dcp_canned.inc.S`, `pico_double/double_aeabi_dcp.S` and
+  `pico_float/float_aeabi_dcp.S` for the RP2350 DCP firmware
+  (`dcp_ops.S`, `dcp_ops_b.S`); the assembler macros of `hardware/rcp.h`
+  for `rcp_ops.S`; and `hardware/gpio_coproc.h` for `gpioc_ops.c`.
+  `soc/rp-common/tests/firmware/pico-sdk-shim/` stands in only for the two
+  headers the SDK's CMake would generate (`pico/config_autogen.h`,
+  `pico/version.h`).
+
+Two test fixtures still spell out short SDK instruction sequences, because
+they interleave instrumentation that the SDK's macros cannot carry:
 
 | File | Contents |
 |---|---|
-| `soc/rp2350/tests/firmware/spinlock_mc.s` | The `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` instruction sequence from the pico-sdk header `hardware/sync/spin_lock.h`, reproduced to exercise the exclusive monitor. |
-| `soc/rp2350/tests/firmware/rcp_ops.s` | The crt0 RCP bring-up sequence and the inline-asm templates of `hardware/rcp.h` (one or two instructions each), reproduced to exercise the redundancy coprocessor. |
-| `soc/rp2350/tests/firmware/gpioc_ops.s` | The inline-asm templates of `hardware/gpio_coproc.h` (one instruction each), reproduced to exercise the GPIO coprocessor. |
+| `soc/rp2350/tests/firmware/spinlock_mc.s` | The ARMv8-M `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` sequence and `spin_lock_unsafe_blocking` / `spin_unlock_unsafe` of `hardware/sync/spin_lock.h`, with the two retry branches redirected to per-core retry counters. `soc/rp2350/tests/exclusive_e2e.rs` checks the sequence against the submodule's header. |
+| `soc/rp2350/tests/firmware/dcp_ops.S`, `soc/rp2350/tests/firmware/dcp_ops_b.S` | `interrupted_dsub` / `interrupted_dmul` expand the `dcp_dsub_m` / `dcp_dmul_m` canned macros of `hardware/dcp_canned.inc.S` (built from the SDK's own instruction macros) with a pre-empting call after a chosen instruction. |
 
-The entries above reproduce short instruction
-sequences from pico-sdk headers and name their source in comments; they are
-listed so the inventory is complete. Test firmware that only performs the
-same register writes as a pico-sdk function (for example `bare_blink.c`,
-`blink_simple.s`, `gpioc_ops_sio.s`) is written independently and is not
-listed. The pico-sdk license covering every listed file is reproduced below
-verbatim from the upstream `LICENSE.TXT`:
+Test firmware that only performs the same register or coprocessor writes as
+a pico-sdk function (for example `bare_blink.c`, `blink_simple.s`,
+`gpioc_ops_sio.s`, and the crt0 RCP bring-up instructions in `rcp_ops.S`)
+is written independently and is not listed. The pico-sdk license, which
+covers the listed sequences, is reproduced below verbatim from the
+submodule's `LICENSE.TXT`:
 
 ```
 Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.

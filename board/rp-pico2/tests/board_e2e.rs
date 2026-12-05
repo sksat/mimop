@@ -8,7 +8,11 @@ use essiun_core::board::{BoardSystem, LedStates};
 use essiun_rp_pico2::Pico2System;
 
 fn build(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    if name == "gpioc_ops" {
+        essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
+    } else {
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    }
 }
 
 macro_rules! require_elf {
@@ -138,7 +142,7 @@ fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
     };
     assert_eq!(via_gpioc.output, via_sio.output);
     assert_eq!(via_gpioc.output_enable, via_sio.output_enable);
-    // FUNCSEL = SIO on GPIO0-7, 25 and 32-35 (see gpioc_ops.s).
+    // FUNCSEL = SIO on GPIO0-7, 25 and 32-35 (see gpioc_ops_startup.s).
     assert_eq!(via_gpioc.output, 0x0200_0084 | 0xB << 32);
     assert_eq!(via_gpioc.output_enable, 0x0200_00B7 | 0xF << 32);
     assert_eq!(via_gpioc.pin_count, 48);

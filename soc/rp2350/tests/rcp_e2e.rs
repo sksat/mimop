@@ -4,7 +4,7 @@
 //! * short instruction streams loaded straight into SRAM (always run). Their
 //!   halfwords come from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` on the
 //!   mnemonic in the adjacent comment;
-//! * `rcp_ops.s` — crt0 bring-up plus every non-faulting RCP assertion
+//! * `rcp_ops.S` — crt0 bring-up plus every non-faulting RCP assertion
 //!   (built at test time, skipped when the toolchain is missing).
 
 use essiun_rp2350::cpu::CpuState;
@@ -510,8 +510,10 @@ fn rcp_nmi_ignores_primask_and_faultmask() {
 
 #[test]
 fn rcp_firmware_runs_clean() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "rcp_ops")
-    else {
+    let Some(elf) = essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(
+        env!("CARGO_MANIFEST_DIR"),
+        "rcp_ops",
+    ) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
