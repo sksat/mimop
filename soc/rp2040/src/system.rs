@@ -2795,7 +2795,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
-                ipsr: cpu.ipsr,
+                ipsr: [cpu.ipsr; 2],
                 core_id: 0,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -3083,7 +3083,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic: nvic1,
-                ipsr: cpu1.ipsr,
+                ipsr: [cpu0.ipsr, cpu1.ipsr],
                 core_id: 1,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -3212,12 +3212,10 @@ impl Rp2040System {
                     };
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                sys_bus.ipsr = cpu0.ipsr;
                 if awake0 {
                     step_core!(0, MasterId::Cpu0, cpu0, cache0);
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                sys_bus.ipsr = cpu1.ipsr;
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
                 }
@@ -3290,6 +3288,8 @@ impl Rp2040System {
                     break;
                 }
             }
+            debug_assert_eq!(cpu0.ipsr, sys_bus.ipsr[0]);
+            debug_assert_eq!(cpu1.ipsr, sys_bus.ipsr[1]);
             (tick, slow, dma_escaped)
         };
         self.current_tick = tick;
@@ -3523,7 +3523,7 @@ impl Rp2040System {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
-                ipsr: cpu.ipsr,
+                ipsr: [cpu.ipsr; 2],
                 core_id: core_id as u32,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
@@ -3741,14 +3741,34 @@ impl Rp2040System {
 
     #[inline(always)]
     fn finish_cpu_step(&mut self, core_id: usize, result: Result<(), execute::CpuError>) {
+        if let Err(e) = result {
+            self.handle_cpu_error(core_id, e);
+        }
+        let requests = if core_id == 0 {
+            self.core0.cpu.requests
+        } else {
+            self.core1.cpu.requests
+        };
+        if requests != 0 {
+            self.finish_cpu_requests(core_id);
+        }
+
+        // Consume per-step effect bits — one load + branch on the hot path.
+        // Code writes are tracked by ArbitratedBus until the next fetch.
+        self.consume_step_effects();
+
+        // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
+        // after all peripherals (timer, etc.) have been stepped, so that all
+        // pending bits are visible before the single arbitration point.
+    }
+
+    #[inline(never)]
+    fn finish_cpu_requests(&mut self, core_id: usize) {
         let master_id = if core_id == 0 {
             MasterId::Cpu0
         } else {
             MasterId::Cpu1
         };
-        if let Err(e) = result {
-            self.handle_cpu_error(core_id, e);
-        }
         let (cpu, scs) = if core_id == 0 {
             (&mut self.core0.cpu, &mut self.core0.scs)
         } else {
@@ -3828,14 +3848,6 @@ impl Rp2040System {
         if has_requests {
             self.handle_cpu_requests(core_id);
         }
-
-        // Consume per-step effect bits — one load + branch on the hot path.
-        // Code writes are tracked by ArbitratedBus until the next fetch.
-        self.consume_step_effects();
-
-        // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
-        // after all peripherals (timer, etc.) have been stepped, so that all
-        // pending bits are visible before the single arbitration point.
     }
 
     /// Cold path for core resets and SIO FIFO events.
@@ -5517,7 +5529,10 @@ fn fill_decode_entry(
 struct SystemBus<'a> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut RpScs,
-    ipsr: u8,
+    /// Per-core IPSR for ICSR.VECTACTIVE, captured when the bus is built. It
+    /// is constant within a fused window: exception entry happens in the tick
+    /// tail and an exception return leaves the window before the next fetch.
+    ipsr: [u8; 2],
     core_id: u32,
     periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
@@ -5669,8 +5684,11 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => {
                 self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
-                self.nvic
-                    .read_with_ipsr(address, self.current_tick.0, self.ipsr)
+                self.nvic.read_with_ipsr(
+                    address,
+                    self.current_tick.0,
+                    self.ipsr[self.core_id as usize],
+                )
             }
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
@@ -7006,7 +7024,7 @@ mod tests {
             let mut bus = SystemBus {
                 bus: &mut sys.bus,
                 nvic,
-                ipsr: 0,
+                ipsr: [0; 2],
                 core_id: 0,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
@@ -7084,7 +7102,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
-            ipsr: 0,
+            ipsr: [0; 2],
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -7142,7 +7160,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
-            ipsr: 0,
+            ipsr: [0; 2],
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -7224,7 +7242,7 @@ mod tests {
             let mut bus = SystemBus {
                 bus: &mut sys.bus,
                 nvic,
-                ipsr: 0,
+                ipsr: [0; 2],
                 core_id: 0,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
@@ -8824,7 +8842,7 @@ mod tests {
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
-            ipsr: 0,
+            ipsr: [0; 2],
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -8849,7 +8867,7 @@ mod tests {
         let mut bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
-            ipsr: 0,
+            ipsr: [0; 2],
             core_id: 0,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
