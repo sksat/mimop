@@ -37,8 +37,8 @@ impl MainlineProfile for CortexM4F {
                 | DecodedInsn::Mrrc { .. }
                 | DecodedInsn::Cdp { .. }
         ));
-        // DDI 0403E A2.6: absent or disabled CP0-15 raises NOCP. CP8-15
-        // are reserved by Arm; CP10-11 FP instructions use the FP path.
+        // DDI 0403E B3.2.20: CPACR controls access and NOCP. CP8, CP9,
+        // CP12-CP15 are Arm-reserved; CP10/CP11 use the FP path.
         Err(CpuError::NoCoprocessor)
     }
 }

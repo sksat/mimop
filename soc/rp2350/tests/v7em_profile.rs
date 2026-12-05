@@ -8,6 +8,63 @@ use essiun_rp2350::cpu::mainline::state::{CpuState, Registers};
 
 const BASE: u32 = 0x2000_0000;
 
+#[test]
+fn profile_admission_fixture() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/profile/mainline_admission.toml");
+    let contents = std::fs::read_to_string(&path).unwrap();
+    let fixture: toml::Value = toml::from_str(&contents).unwrap();
+    for case in fixture["test"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let words: Vec<u16> = case["halfwords"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|word| u16::try_from(word.as_integer().unwrap()).unwrap())
+            .collect();
+        let hw1 = words[0];
+        let hw2 = words.get(1).copied();
+        let neutral = decode(hw1, hw2).unwrap();
+        assert_ne!(
+            neutral,
+            DecodedInsn::Undefined { halfword: hw1 },
+            "{name}: bad fixture encoding"
+        );
+        assert_eq!(case["m33"].as_str(), Some("accept"), "{name}");
+        assert_eq!(
+            decode_for::<Rp2350M33>(hw1, hw2).unwrap(),
+            neutral,
+            "{name}"
+        );
+        let expected = match case["m4f"].as_str().unwrap() {
+            "accept" => neutral,
+            "undefined" => DecodedInsn::Undefined { halfword: hw1 },
+            other => panic!("{name}: invalid expectation {other}"),
+        };
+        assert_eq!(
+            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
+            expected,
+            "{name}"
+        );
+        if case["m4f"].as_str() == Some("undefined") {
+            let (mut state, mut bus) = setup::<CortexM4F>(&words);
+            assert_eq!(
+                execute_one(&mut state, &mut bus, &()),
+                Err(CpuError::UndefinedInstruction { halfword: hw1 }),
+                "{name}: uncached"
+            );
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            for pass in 0..2 {
+                assert_eq!(
+                    execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache),
+                    Err(CpuError::UndefinedInstruction { halfword: hw1 }),
+                    "{name}: cache pass {pass}"
+                );
+            }
+        }
+    }
+}
+
 struct TestBus {
     ram: MockBus,
     cpacr: u32,
@@ -304,67 +361,6 @@ fn it_skip_keeps_rejected_thumb32_width() {
         }
         assert_eq!(state.pc, BASE + 6);
     }
-}
-
-#[test]
-fn sampled_decode_difference_is_only_profile_admission() {
-    use essiun_rp2350::cpu::decode::FpRounding;
-    let mut seed = 0x4F41_3646u32;
-    let mut rejected = 0usize;
-    for i in 0..40_000u32 {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let hw1 = if i % 4 == 0 {
-            (seed >> 16) as u16
-        } else {
-            0xE800 | ((seed >> 16) as u16 & 0x17ff)
-        };
-        let hw2 = if essiun_rp2350::cpu::decode::is_32bit_prefix(hw1) {
-            Some(seed as u16)
-        } else {
-            None
-        };
-        let neutral = decode(hw1, hw2).unwrap();
-        assert_eq!(decode_for::<Rp2350M33>(hw1, hw2).unwrap(), neutral);
-        let expected_reject = matches!(
-            neutral,
-            DecodedInsn::LoadAcquire { .. }
-                | DecodedInsn::StoreRelease { .. }
-                | DecodedInsn::LoadExclusive { acquire: true, .. }
-                | DecodedInsn::StoreExclusive { release: true, .. }
-                | DecodedInsn::Tt { .. }
-                | DecodedInsn::Mrs {
-                    sysm: 0x80..=0xff,
-                    ..
-                }
-                | DecodedInsn::Msr {
-                    sysm: 0x80..=0xff,
-                    ..
-                }
-                | DecodedInsn::VselF32 { .. }
-                | DecodedInsn::VmaxnmF32 { .. }
-                | DecodedInsn::VminnmF32 { .. }
-                | DecodedInsn::VrintF32 { .. }
-                | DecodedInsn::VcvtF32ToIntRm {
-                    rmode: FpRounding::TiesAway
-                        | FpRounding::TiesEven
-                        | FpRounding::PlusInf
-                        | FpRounding::MinusInf,
-                    ..
-                }
-        );
-        let expected = if expected_reject {
-            DecodedInsn::Undefined { halfword: hw1 }
-        } else {
-            neutral
-        };
-        assert_eq!(
-            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
-            expected,
-            "{hw1:04X} {hw2:?}"
-        );
-        rejected += usize::from(expected_reject);
-    }
-    assert!(rejected > 0);
 }
 
 #[test]

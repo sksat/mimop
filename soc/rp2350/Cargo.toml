@@ -37,3 +37,4 @@ serde_json = { workspace = true }
 essiun-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 num-bigint = "0.5"
+toml = { workspace = true }

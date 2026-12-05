@@ -1102,6 +1102,7 @@ dependencies = [
  "object 0.38.1",
  "proptest",
  "serde_json",
+ "toml 1.0.6+spec-1.1.0",
 ]
 
 [[package]]

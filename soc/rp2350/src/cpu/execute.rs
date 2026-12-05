@@ -553,12 +553,11 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         17 | 18 => state.basepri as u32,
         19 => u32::from(state.faultmask), // FAULTMASK
         20 => {
-            (state.control
-                & if P::ARCH == MainlineArch::V7EM {
-                    0x07
-                } else {
-                    0x0f
-                }) as u32
+            if P::ARCH == MainlineArch::V7EM {
+                (state.control & 0x07) as u32
+            } else {
+                state.control as u32
+            }
         }
         _ => 0,
     }

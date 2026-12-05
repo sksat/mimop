@@ -1,0 +1,563 @@
+# DDI 0553B.g C2.2.1/C2.2.2/C2.3: Armv8-M T32 load/store,
+# coprocessor/FP, branch, and special-register encoding tables.
+# DDI 0403E.e A5.2/A5.3.6 and A7: Armv7-M Thumb and FPv4-SP neighbours.
+
+[[test]]
+name = "LDAB"
+halfwords = [0xe8d1, 0xf8f]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDAH"
+halfwords = [0xe8d1, 0xf9f]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDA"
+halfwords = [0xe8d1, 0xfaf]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDAEXB"
+halfwords = [0xe8d1, 0xfcf]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDAEXH"
+halfwords = [0xe8d1, 0xfdf]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDAEX"
+halfwords = [0xe8d1, 0xfef]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STLB"
+halfwords = [0xe8c1, 0xf8f]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STLH"
+halfwords = [0xe8c1, 0xf9f]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STL"
+halfwords = [0xe8c1, 0xfaf]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STLEXB"
+halfwords = [0xe8c1, 0xfc2]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STLEXH"
+halfwords = [0xe8c1, 0xfd2]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "STLEX"
+halfwords = [0xe8c1, 0xfe2]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "TT"
+halfwords = [0xe841, 0xf000]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "TTT"
+halfwords = [0xe841, 0xf040]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "TTA"
+halfwords = [0xe841, 0xf080]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "TTAT"
+halfwords = [0xe841, 0xf0c0]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "SG"
+halfwords = [0xe97f, 0xe97f]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "BXNS r3"
+halfwords = [0x471c]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "BLXNS r3"
+halfwords = [0x479c]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "MRS MSP_NS"
+halfwords = [0xf3ef, 0x8088]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "MSR MSP_NS"
+halfwords = [0xf380, 0x8888]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "MRS CONTROL_NS"
+halfwords = [0xf3ef, 0x8094]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "MSR CONTROL_NS"
+halfwords = [0xf380, 0x8894]
+class = "v8m-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VSEL EQ"
+halfwords = [0xfe00, 0xa81]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VSEL VS"
+halfwords = [0xfe10, 0xa81]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VSEL GE"
+halfwords = [0xfe20, 0xa81]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VSEL GT"
+halfwords = [0xfe30, 0xa81]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VMAXNM"
+halfwords = [0xfe80, 0xa81]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VMINNM"
+halfwords = [0xfe80, 0xac1]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTA"
+halfwords = [0xfeb8, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTN"
+halfwords = [0xfeb9, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTP"
+halfwords = [0xfeba, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTM"
+halfwords = [0xfebb, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTR"
+halfwords = [0xeeb6, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTZ"
+halfwords = [0xeeb6, 0xae0]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VRINTX"
+halfwords = [0xeeb7, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTA.S"
+halfwords = [0xfebc, 0xae0]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTA.U"
+halfwords = [0xfebc, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTN.S"
+halfwords = [0xfebd, 0xae0]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTN.U"
+halfwords = [0xfebd, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTP.S"
+halfwords = [0xfebe, 0xae0]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTP.U"
+halfwords = [0xfebe, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTM.S"
+halfwords = [0xfebf, 0xae0]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "VCVTM.U"
+halfwords = [0xfebf, 0xa60]
+class = "fpv5-only"
+m33 = "accept"
+m4f = "undefined"
+
+[[test]]
+name = "LDREX"
+halfwords = [0xe851, 0xf00]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "LDREXB"
+halfwords = [0xe8d1, 0xf4f]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "LDREXH"
+halfwords = [0xe8d1, 0xf5f]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "STREX"
+halfwords = [0xe841, 0x200]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "STREXB"
+halfwords = [0xe8c1, 0xf42]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "STREXH"
+halfwords = [0xe8c1, 0xf52]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "LDRD"
+halfwords = [0xe9d1, 0x200]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "STRD"
+halfwords = [0xe9c1, 0x200]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "NOP.W"
+halfwords = [0xf3af, 0x8000]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "BX lr"
+halfwords = [0x4770]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "BLX r3"
+halfwords = [0x4798]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVTR"
+halfwords = [0xeebd, 0xa60]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVT RTZ"
+halfwords = [0xeebd, 0xae0]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVT.F32.S32"
+halfwords = [0xeeb8, 0xac0]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVT.F32.U32"
+halfwords = [0xeeb8, 0xa40]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVTB"
+halfwords = [0xeeb2, 0xa60]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVTT"
+halfwords = [0xeeb2, 0xae0]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VCVT fixed"
+halfwords = [0xeeba, 0xa60]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VFMA"
+halfwords = [0xeea0, 0xa81]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VFMS"
+halfwords = [0xeea0, 0xac1]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VFNMA"
+halfwords = [0xee90, 0xac1]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VFNMS"
+halfwords = [0xee90, 0xa81]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VSQRT"
+halfwords = [0xeeb1, 0xac0]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "VMOV imm"
+halfwords = [0xeeb0, 0xa00]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "SMLAD"
+halfwords = [0xfb21, 0x3002]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "UDIV"
+halfwords = [0xfbb1, 0xf0f2]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MRS MSP"
+halfwords = [0xf3ef, 0x8008]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MSR MSP"
+halfwords = [0xf380, 0x8808]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MRS PSP"
+halfwords = [0xf3ef, 0x8009]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MSR PSP"
+halfwords = [0xf380, 0x8809]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MRS PRIMASK"
+halfwords = [0xf3ef, 0x8010]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MSR PRIMASK"
+halfwords = [0xf380, 0x8810]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MRS BASEPRI"
+halfwords = [0xf3ef, 0x8011]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MSR BASEPRI"
+halfwords = [0xf380, 0x8811]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MRS CONTROL"
+halfwords = [0xf3ef, 0x8014]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"
+
+[[test]]
+name = "MSR CONTROL"
+halfwords = [0xf380, 0x8814]
+class = "v7em"
+m33 = "accept"
+m4f = "accept"

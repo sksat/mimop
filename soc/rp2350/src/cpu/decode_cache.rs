@@ -40,8 +40,11 @@ pub fn decode_for<P: MainlineProfile>(
     hw2: Option<u16>,
 ) -> Result<DecodedInsn, DecodeError> {
     let insn = decode::decode(hw1, hw2)?;
-    if (P::ARCH == MainlineArch::V7EM || P::FPU == FpExtension::FPv4Sp)
-        && rejected_by_profile::<P>(&insn)
+    if (P::ARCH == MainlineArch::V7EM
+        && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
+            || (hw2.is_none() && (hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0)))
+        || ((P::ARCH == MainlineArch::V7EM || P::FPU == FpExtension::FPv4Sp)
+            && rejected_by_profile::<P>(&insn))
     {
         Ok(DecodedInsn::Undefined { halfword: hw1 })
     } else {

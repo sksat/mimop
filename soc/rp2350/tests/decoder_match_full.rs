@@ -16,8 +16,118 @@ use essiun_core::isa_spec::matcher::{
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::dsp::DspInsn;
+use essiun_rp2350::cpu::mainline::decode_cache::decode_for;
 use essiun_rp2350::cpu::state::CpuState;
+use essiun_rp2350::cpu::{CortexM4F, Rp2350M33};
 use essiun_rp2350::isa_spec::*;
+
+/// Encoding classes from DDI 0553B.g C2.2.1/C2.2.2/C2.3 (load
+/// acquire/store release, TT, SG, BXNS/BLXNS, special-register moves,
+/// FPv5) and DDI 0403E.e A5.2/A5.3.6/A7 (shared v7-M neighbours).
+/// Classification depends only on encoding bits, never on decoder variants.
+fn profile_only_class(hw1: u16, hw2: Option<u16>) -> Option<&'static str> {
+    let Some(hw2) = hw2 else {
+        return ((hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0).then_some("BXNS/BLXNS");
+    };
+    if hw1 == 0xe97f && hw2 == 0xe97f {
+        return Some("SG");
+    }
+    if (hw1 & 0xffe0) == 0xe8c0 && (hw2 & 0x0f00) == 0x0f00 {
+        let op3 = (hw2 >> 4) & 15;
+        if matches!(op3, 8..=10 | 12..=14) {
+            return Some("acquire/release");
+        }
+    }
+    if (hw1 & 0xfff0) == 0xe840 && (hw2 & 0xf03f) == 0xf000 {
+        return Some("TT");
+    }
+    if ((hw1 & 0xfff0) == 0xf3e0 && hw2 & 0xf000 == 0x8000
+        || (hw1 & 0xfff0) == 0xf380 && hw2 & 0xf300 == 0x8000)
+        && hw2 & 0x80 != 0
+    {
+        return Some("SYSm_NS");
+    }
+    if (hw1 & 0xff00) == 0xfe00 && hw2 & 0x0f10 == 0x0a00 {
+        if hw1 & 0x80 == 0 {
+            return Some("VSEL");
+        }
+        if hw1 & 0x30 == 0 {
+            return Some("VMAXNM/VMINNM");
+        }
+        if hw1 & 0x3c == 0x38 || hw1 & 0x3c == 0x3c {
+            return Some("VRINT/VCVT directed");
+        }
+    }
+    // VRINTX has op (hw2 bit 7) == 0; with op == 1 that slot is the
+    // double/single VCVT, which is not an FPv5 addition.
+    if (hw1 & 0xffbe) == 0xeeb6 && hw2 & 0x0f50 == 0x0a40 && (hw1 & 1 == 0 || hw2 & 0x80 == 0) {
+        return Some("VRINTR/Z/X");
+    }
+    None
+}
+
+#[test]
+#[ignore = "exhaustive profile admission sweep; run in release"]
+fn exhaustive_profile_admission_oracle() {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+    let start = Instant::now();
+    let check = |hw1, hw2: Option<u16>, counts: &mut BTreeMap<&'static str, u64>| {
+        let neutral = decode(hw1, hw2).unwrap();
+        assert_eq!(
+            decode_for::<Rp2350M33>(hw1, hw2).unwrap(),
+            neutral,
+            "M33 {hw1:04x} {hw2:?}"
+        );
+        let class = profile_only_class(hw1, hw2);
+        let expected = match class {
+            Some(class) if !matches!(neutral, DecodedInsn::Undefined { .. }) => {
+                *counts.entry(class).or_default() += 1;
+                DecodedInsn::Undefined { halfword: hw1 }
+            }
+            _ => neutral,
+        };
+        assert_eq!(
+            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
+            expected,
+            "M4F {hw1:04x} {hw2:?} class={class:?}"
+        );
+    };
+    let mut totals = BTreeMap::new();
+    for hw1 in 0u16..=u16::MAX {
+        if !is_32bit_prefix(hw1) {
+            check(hw1, None, &mut totals);
+        }
+    }
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|worker| {
+                let check = &check;
+                scope.spawn(move || {
+                    let mut counts = BTreeMap::new();
+                    for hw1 in (0u16..=u16::MAX).filter(|&hw| is_32bit_prefix(hw)) {
+                        if usize::from(hw1) % 4 != worker {
+                            continue;
+                        }
+                        for hw2 in 0u16..=u16::MAX {
+                            check(hw1, Some(hw2), &mut counts);
+                        }
+                    }
+                    counts
+                })
+            })
+            .collect();
+        for worker in workers {
+            for (class, count) in worker.join().unwrap() {
+                *totals.entry(class).or_default() += count;
+            }
+        }
+    });
+    for (class, count) in totals {
+        println!("{class}: {count}");
+    }
+    println!("profile admission sweep: {:.2?}", start.elapsed());
+}
 
 /// The full RP2350 match set, flattened from the per-family
 /// `*_MATCH_ENTRIES` consts that live in `src/isa_spec/` next to their
