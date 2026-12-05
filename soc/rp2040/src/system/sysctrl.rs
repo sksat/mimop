@@ -11,7 +11,8 @@ use crate::xosc::Xosc;
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     if (0x4000_0000..0x4000_1000).contains(&addr) {
         return Some(match addr & 0xfff {
-            0 => ((periph.sysinfo_variant.chip_revision() as u32) << 28) | 0x2926,
+            // RP2040 SYSINFO CHIP_ID table: PART=2 and PLATFORM=ASIC; pico-sdk platform.c includes the JEP-106 stop bit (manufacturer 0x927).
+            0 => ((periph.sysinfo_variant.chip_revision() as u32) << 28) | 0x2927,
             4 => 2,
             _ => 0,
         });

@@ -9743,7 +9743,7 @@ mod tests {
             let sys = Rp2040System::with_errata(ErrataConfig::new(variant)).unwrap();
             assert_eq!(
                 sys.debug_read_peripheral(0x4000_0000),
-                Some((revision << 28) | 0x2926)
+                Some((revision << 28) | 0x2927)
             );
             assert_eq!(sys.debug_read_peripheral(0x4000_0004), Some(2));
             assert_eq!(sys.bus.rom().read8(0x13), Some(rom_byte));
