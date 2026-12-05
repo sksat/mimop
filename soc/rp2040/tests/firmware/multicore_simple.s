@@ -46,6 +46,10 @@ core0_main:
     @ Prepare FIFO_WR address in R6
     ldr  r6, =FIFO_WR
 
+    @ Consume the ROM power-on ready zero, then send the boot sequence.
+    @ On hardware the ROM pushes this before it waits for our first word.
+    ldr  r1, [r6, #4]
+
     @ Send boot protocol sequence: 0, 0, 1, VTOR, SP, ENTRY
     @ Value 1: 0
     movs r0, #0

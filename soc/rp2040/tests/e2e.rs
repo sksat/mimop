@@ -1882,6 +1882,7 @@ fn sio_cpuid_per_core() {
 #[test]
 fn boot_protocol_launches_core1() {
     let mut sys = Rp2040System::new();
+    sys.periph.sio.fifo.drain_rx(0); // Consume the ROM power-on ready zero.
 
     let vtor = 0x10000000u32;
     let sp = 0x20041000u32;
@@ -2065,6 +2066,7 @@ fn fifo_wr_wakes_wfe_sleeping_core() {
 #[test]
 fn fifo_works_after_boot() {
     let mut sys = Rp2040System::new();
+    sys.periph.sio.fifo.drain_rx(0); // Consume the ROM power-on ready zero.
 
     // Core 0: infinite loop
     let core0_base = 0x20000000u32;
@@ -2107,6 +2109,7 @@ fn fifo_works_after_boot() {
 #[test]
 fn fifo_cross_push_same_tick() {
     let mut sys = Rp2040System::new();
+    sys.periph.sio.fifo.drain_rx(0); // Consume the ROM power-on ready zero.
 
     // Core 0 code: STR R0, [R6, #0] (push to FIFO_WR); then B .
     // R0 = 0xAAAA, R6 = 0xD0000054
@@ -2369,6 +2372,7 @@ fn wfe_with_pending_event_continues() {
 #[test]
 fn wfe_sleep_then_sev_wake() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Core 0: WFE; MOVS R5, #42; B .
     let core0_base = 0x20000000u32;
@@ -2399,6 +2403,7 @@ fn wfe_sleep_then_sev_wake() {
             .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
     }
     sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.clear_event();
 
     // Step 1: Core 0 executes WFE → sleeps; Core 1 executes NOP
     sys.step_one();
@@ -2705,6 +2710,7 @@ fn double_sev_does_not_double_consume() {
 #[test]
 fn boot_protocol_incomplete_then_retry() {
     let mut sys = Rp2040System::new();
+    sys.periph.sio.fifo.drain_rx(0); // Consume the ROM power-on ready zero.
 
     // Core 0: infinite loop
     let core0_base = 0x20000000u32;
@@ -2764,6 +2770,7 @@ fn boot_protocol_incomplete_then_retry() {
 #[test]
 fn wfe_sleeping_core_wakes_on_irq() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Set up vector table in SRAM for Core 0
     let vtor = 0x20010000u32;
@@ -2840,6 +2847,7 @@ fn wfe_sleeping_core_wakes_on_irq() {
 #[test]
 fn wfe_primask_wakes_without_exception_entry() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Main code: NOP; WFE; MOVS R6, #42; B .
     let main_base = 0x20000000u32;
@@ -2974,6 +2982,7 @@ fn wfe_sleeping_core1_wakes_on_irq() {
 #[test]
 fn wfe_irq_handler_then_continues_past_wfe() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Vector table for Core 0
     let vtor = 0x20010000u32;
@@ -3191,6 +3200,7 @@ fn wfe_in_handler_passes_through_due_to_exception_entry_event() {
 #[test]
 fn wfe_irq_wake_exception_return_advances_past_wfe() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Vector table
     let vtor = 0x20010000u32;
@@ -3268,6 +3278,7 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
 #[test]
 fn wfe_primask_wake_then_cpsie_enters_handler() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Vector table
     let vtor = 0x20010000u32;
@@ -3338,6 +3349,7 @@ fn wfe_primask_wake_then_cpsie_enters_handler() {
 #[test]
 fn timer_irq_wakes_wfe_sleeping_core() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Vector table
     let vtor = 0x20010000u32;
@@ -3451,6 +3463,7 @@ fn fifo_wr_echo_sets_core0_event() {
 #[test]
 fn wfe_both_cores_sleeping_timer_wakes_both() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Core 0 vector table + handler
     let vtor0 = 0x20010000u32;
@@ -3510,6 +3523,7 @@ fn wfe_both_cores_sleeping_timer_wakes_both() {
             .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
     }
     sys.launch_core1(core1_base, 0x20041000, vtor1);
+    sys.core1.clear_event();
     sys.core1.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: Both cores execute WFE → both sleeping
@@ -3993,6 +4007,7 @@ fn exception_return_bus_error_halts() {
 #[test]
 fn irq_only_wakes_core_with_nvic_enabled() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
     // Core 0 vector table + handler
     let vtor0 = 0x20010000u32;
@@ -4040,6 +4055,7 @@ fn irq_only_wakes_core_with_nvic_enabled() {
     }
     let vtor1 = 0x20014000u32;
     sys.launch_core1(core1_base, 0x20041000, vtor1);
+    sys.core1.clear_event();
     // Core 1 NVIC: IRQ 0 NOT enabled (default)
 
     // Step 1: Both cores execute WFE → both sleeping

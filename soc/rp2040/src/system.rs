@@ -114,6 +114,8 @@ const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
 const CPU_EFFECT_FIFO_CORE1: u32 = 1 << 2;
 const CPU_EFFECT_PSM_PROC1_RESET: u32 = 1 << 3;
 const CPU_EFFECT_SYSTEM_DEADLINE_DIRTY: u32 = 1 << 4;
+const CPU_EFFECT_PSM_PROC1_RELEASE: u32 = 1 << 5;
+const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 
 fn write_psm(
     periph: &mut Peripherals,
@@ -122,13 +124,18 @@ fn write_psm(
     value: u32,
     write_kind: WriteKind,
 ) {
+    let was_done = periph.psm.done(16);
     let off = periph.psm.write(addr & 0xfff, value, write_kind);
     if off & (1 << 14) != 0 {
         periph.sio = Sio::new();
         effects.gpio_dirty = true;
+        effects.cpu_flags |= CPU_EFFECT_SIO_RESET;
     }
     if off & (1 << 16) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
+    }
+    if !was_done && periph.psm.done(16) {
+        effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RELEASE;
     }
 }
 
@@ -1968,6 +1975,8 @@ pub struct Rp2040System {
     halt_reason: Option<String>,
     /// SDK multicore boot protocol handler (active when Core 1 is not running).
     boot_protocol: Core1BootProtocol,
+    /// ROM is waiting for space in core 0's RX FIFO to send its ready zero.
+    rom_ready_zero_pending: bool,
     /// Per-core debugger halt flags (separate from error `halted`).
     /// When set, the corresponding core skips execution in `step_one()`.
     debug_halted: [bool; 2],
@@ -2026,7 +2035,7 @@ impl Rp2040System {
         let errata = ErrataSet::default();
         let mut watchdog = Watchdog::new();
         watchdog.set_decrement(if errata.is_enabled(&RP2040_E1) { 2 } else { 1 }, 0);
-        Self {
+        let mut system = Self {
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
             bus: ArbitratedBus::new(),
@@ -2075,6 +2084,7 @@ impl Rp2040System {
             next_system_deadline: u64::MAX,
             halt_reason: None,
             boot_protocol: Core1BootProtocol::new(),
+            rom_ready_zero_pending: false,
             debug_halted: [false; 2],
             skip_bp_once: [false; 2],
             pending_exception_entry: [false; 2],
@@ -2100,7 +2110,9 @@ impl Rp2040System {
             batch_exits: 0,
             code_cache_flushes: 0,
             errata,
-        }
+        };
+        system.enter_core1_rom_wait();
+        system
     }
 
     /// Select architectural fault delivery for both RP2040 cores.
@@ -2492,6 +2504,10 @@ impl Rp2040System {
         self.assert_system_deadline();
         #[cfg(debug_assertions)]
         self.periph.sio.fifo.assert_irq_lines_consistent();
+        debug_assert!(
+            !self.rom_ready_zero_pending || self.periph.sio.fifo.irq_lines() & 1 != 0,
+            "a blocked ROM ready zero needs line 15 high to be retried"
+        );
         let watchdog_due =
             self.current_tick.0 >= self.next_system_deadline && self.dispatch_system_deadline();
         self.check_pending_irqs();
@@ -3462,7 +3478,8 @@ impl Rp2040System {
     /// already pending on every running NVIC remain level-stable in a batch.
     fn any_irq_line_asserted(&self) -> bool {
         let p = &self.periph;
-        self.sio_fifo_needs_settle()
+        self.rom_ready_zero_pending
+            || self.sio_fifo_needs_settle()
             || (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
             || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
             || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
@@ -3863,9 +3880,18 @@ impl Rp2040System {
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
+            self.rom_ready_zero_pending = false;
             // A deferred entry would outlive the reset and stall the
             // relaunched core: its fresh NVIC never retries the entry.
             self.pending_exception_entry[1] = false;
+        }
+        if flags & CPU_EFFECT_PSM_PROC1_RELEASE != 0 && self.periph.psm.done(16) {
+            self.enter_core1_rom_wait();
+        }
+        // An emptied core 0 RX FIFO unblocks the ROM's ready zero; the
+        // settle path only retries it while line 15 is high.
+        if flags & CPU_EFFECT_SIO_RESET != 0 {
+            self.flush_rom_ready_zero();
         }
         // FIFO WR triggers SEV-like event on the receiving core
         if flags & CPU_EFFECT_FIFO_CORE0 != 0 {
@@ -4280,6 +4306,11 @@ impl Rp2040System {
     /// RP2040 §2.3.1.4 and §2.3.2: both FIFO lines reach both NVICs.
     #[inline(never)]
     fn settle_sio_fifo_irqs(&mut self) {
+        // A blocked ROM push implies a full core 0 RX FIFO, so line 15 is
+        // high whenever it is pending: retrying it here costs no tick test.
+        if self.rom_ready_zero_pending {
+            self.flush_rom_ready_zero();
+        }
         #[cfg(debug_assertions)]
         self.periph.sio.fifo.assert_irq_lines_consistent();
         let lines = self.periph.sio.fifo.irq_lines();
@@ -4565,6 +4596,9 @@ impl Rp2040System {
         if target_core == 1 && !self.periph.psm.done(16) {
             return;
         }
+        if target_core == 1 && self.rom_ready_zero_pending {
+            return;
+        }
         if target_core == 1 && !self.core1.is_running() {
             // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
             if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
@@ -4590,6 +4624,27 @@ impl Rp2040System {
                 &mut self.core1
             };
             target.signal_event();
+        }
+    }
+
+    fn enter_core1_rom_wait(&mut self) {
+        // The real ROM takes several cycles to drain RX and send its ready
+        // zero. Model those cycles as instantaneous, but retain its blocking
+        // FIFO write when core 0's RX is full.
+        self.periph.sio.fifo.drain_rx(1);
+        self.rom_ready_zero_pending = true;
+        self.flush_rom_ready_zero();
+    }
+
+    fn flush_rom_ready_zero(&mut self) {
+        if self.rom_ready_zero_pending && self.periph.sio.read(1, 0x050) & 2 != 0 {
+            self.periph.sio.fifo.push_rx(0, 0);
+            self.core0.signal_event();
+            self.rom_ready_zero_pending = false;
+            // A word may have arrived while the ROM was blocked on this push.
+            if self.periph.sio.fifo.peek_rd(1).is_some() {
+                self.handle_fifo_event(1);
+            }
         }
     }
 
@@ -7375,6 +7430,7 @@ mod tests {
     #[test]
     fn mmio_fetch_miss_ends_fused_batch() {
         let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0); // Consume the ROM's power-on ready zero.
         load_instructions(&mut sys, 0x2000_0000, &[0xE7FE]);
         sys.step_one(); // Settle the initial GPIO state before the batch.
         sys.periph.sio.write(1, 0x054, 0xBF00_BF00); // CPU0 FIFO_RD fetches NOP.
@@ -7480,6 +7536,97 @@ mod tests {
     }
 
     #[test]
+    fn rom_wait_sends_zero_at_power_on() {
+        let mut sys = Rp2040System::new();
+        assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 1);
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+        assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 0);
+    }
+
+    #[test]
+    fn rom_wait_sends_one_zero_on_proc1_release_and_wakes_core0() {
+        let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0);
+        sys.core0.set_wfe_sleeping(true);
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 16));
+        sys.consume_step_effects();
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        assert!(sys.core0.is_wfe_sleeping());
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
+        sys.consume_step_effects();
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        assert!(!sys.core0.is_sleeping());
+    }
+
+    #[test]
+    fn rom_wait_retries_zero_when_core0_fifo_was_full() {
+        let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0);
+        for i in 0..8 {
+            sys.periph.sio.fifo.push_rx(0, i);
+        }
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 16));
+        sys.consume_step_effects();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
+        sys.consume_step_effects();
+        // Core 0 frees one slot; the blocked ROM write lands in that tick.
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+        sys.step_one();
+        for i in 1..8 {
+            assert_eq!(sys.periph.sio.read(0, 0x058), i);
+        }
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+    }
+
+    #[test]
+    fn sio_reset_unblocks_pending_rom_zero() {
+        let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0);
+        for i in 0..8 {
+            sys.periph.sio.fifo.push_rx(0, i + 1);
+        }
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 16));
+        sys.consume_step_effects();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
+        sys.consume_step_effects();
+        assert!(sys.rom_ready_zero_pending);
+        // FRCE_OFF.SIO empties both FIFOs, so the ROM's blocked write completes.
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
+        sys.consume_step_effects();
+        assert!(sys.make_dma_bus().write32(0x4001_0004, 0));
+        sys.consume_step_effects();
+        assert!(!sys.rom_ready_zero_pending);
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
+        sys.step_one();
+    }
+
+    #[test]
+    fn sdk_reset_pop_zero_then_launch_raw_sequence() {
+        let mut sys = Rp2040System::new();
+        // SDK reset reads FRCE_OFF back, releases PROC1, then blocks for 0.
+        assert!(sys.make_dma_bus().write32(0x4001_2004, 1 << 16));
+        sys.consume_step_effects();
+        assert_eq!(sys.periph.psm.read(4) & (1 << 16), 1 << 16);
+        assert!(sys.make_dma_bus().write32(0x4001_3004, 1 << 16));
+        sys.consume_step_effects();
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0);
+
+        let words = [0, 0, 1, 0x2000_0000, 0x2004_0000, 0x2000_0101];
+        for word in words {
+            if word == 0 {
+                sys.periph.sio.fifo.drain_rx(0);
+            }
+            sys.write_sio_core(0, 0x054, word);
+            assert_eq!(sys.periph.sio.read(0, 0x058), word);
+        }
+        assert!(sys.core1.is_running());
+        assert_eq!(sys.core1.cpu.pc, 0x2000_0100);
+    }
+
+    #[test]
     fn psm_force_off_resets_sio_and_returns_core1_to_rom_wait() {
         let mut sys = Rp2040System::new();
         assert_eq!(sys.periph.sio.read(0, 0x17c), 1 << 31);
@@ -7499,6 +7646,7 @@ mod tests {
     #[test]
     fn sio_fifo_vld_latches_irq16_on_both_nvics() {
         let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0); // Consume the ROM's power-on ready zero.
         load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
         load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
         sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
@@ -7528,6 +7676,7 @@ mod tests {
     #[test]
     fn sio_fifo_roe_and_wof_assert_own_irq_line() {
         let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0); // The first read below must underflow.
         load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
         load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
         sys.core0.cpu.pc = 0x2000_0000;
@@ -7602,6 +7751,7 @@ mod tests {
     #[test]
     fn sio_fifo_irq15_uses_vector31() {
         let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0); // The read below must underflow.
         load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
         load_instructions(&mut sys, 0x2000_0300, &[0x4770]);
         sys.core0.cpu.pc = 0x2000_0100;
@@ -8642,6 +8792,7 @@ mod tests {
     #[test]
     fn wfe_without_event_sleeps() {
         let mut sys = Rp2040System::new();
+        sys.core0.clear_event(); // ROM's power-on SEV would satisfy the first WFE.
         // WFE (0xBF20), NOP (0xBF00), infinite loop (0xE7FE)
         load_instructions(&mut sys, 0x20000000, &[0xBF20, 0xBF00, 0xE7FE]);
         sys.step_one(); // WFE — no event, should sleep
@@ -9061,6 +9212,7 @@ mod tests {
     #[test]
     fn debug_read_does_not_pop_sio_fifo() {
         let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0); // Isolate the injected word from ROM's zero.
         // core1 FIFO_WR (0x054) pushes into core0's RX FIFO.
         let _ = sys.periph.sio.write(1, 0x054, 0x1234_5678);
         // Debug peek at core0 FIFO_RD (0x058) must not pop.

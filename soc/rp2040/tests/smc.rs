@@ -128,6 +128,7 @@ fn exception_stack_rewrites_cached_code() {
                     0x47a8,
                     0xe7fe,
                 ]);
+                sys.core0.clear_event(); // ROM's power-on zero set the first WFE event.
                 load(&mut sys, 0x2000_0100, &[0x2401, 0x4770]); // MOVS r4,#1; BX LR
                 load(&mut sys, 0x2000_2100, &[0xbf00, 0x4770]); // same cache index
                 load(&mut sys, 0x2000_0300, &[0x6011, 0x4770]); // acknowledge; BX LR

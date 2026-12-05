@@ -118,6 +118,12 @@ void reset_handler(void) {
     const uint32_t boot[] = {0, 0, 1, 0x20000000u, 0x20041000u,
                             (uint32_t)core1_main | 1u};
     for (unsigned i = 0; i < 6;) {
+        // The ROM sends a ready zero at power-on. Match the SDK launch loop:
+        // drain it before each zero command, then wake a ROM FIFO-space wait.
+        if (boot[i] == 0) {
+            while (FIFO_ST & 1u) (void)FIFO_RD;
+            __asm volatile("sev" ::: "memory");
+        }
         push_blocking(boot[i]);
         if (pop_blocking() == boot[i]) ++i;
         else i = 0;

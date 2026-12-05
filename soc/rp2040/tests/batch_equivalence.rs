@@ -2007,12 +2007,16 @@ const CORE1_CODE: u32 = 0x2000_0400;
 /// 0x2000_1000); `setup` then adjusts registers or peripherals.
 fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2040System)) -> Rp2040System {
     let mut sys = Rp2040System::new();
+    // Direct host launch bypasses the SDK's FIFO drain of the ROM ready zero.
+    sys.periph.sio.fifo.drain_rx(0);
     load(core0, 0x2000_0000, &mut sys);
     load(core1, CORE1_CODE, &mut sys);
     sys.core0.cpu.pc = 0x2000_0000;
     sys.core0.cpu.sp_main = 0x2004_0000;
     sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
     sys.launch_core1(CORE1_CODE | 1, 0x2003_0000, 0x2000_1000);
+    sys.core0.clear_event();
+    sys.core1.clear_event();
     setup(&mut sys);
     sys
 }
@@ -3819,6 +3823,7 @@ fn poll_ff_fifo_st_awake_core1_matches_step_one() {
 fn poll_ff_fifo_st_wof_roe_clear_matches_step_one_and_skips() {
     let make = || {
         let mut sys = fifo_st_single(&CLEAR_WOF_THEN_POLL, &[(2, FIFO_ST), (3, 0xC), (4, 2)]);
+        sys.periph.sio.fifo.drain_rx(0); // The read below must underflow.
         for _ in 0..9 {
             sys.periph.sio.write(0, 0x054, 0); // 9th push sets WOF
         }
