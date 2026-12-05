@@ -13,9 +13,10 @@ env:
 # `ubuntu-latest` is a moving label — GitHub repoints it at the next LTS image
 # (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
 # toolchain underneath this workflow at once: the apt packages the `rust` job
-# installs (binutils-arm-none-eabi, gcc-arm-none-eabi, gdb-multiarch,
-# binutils-avr, clang, lld, clang-20, lld-20, lldb) feed the firmware ELF
-# builds and the gdb/lldb-backed tests, and the
+# installs (binutils-arm-none-eabi, gcc-arm-none-eabi,
+# libstdc++-arm-none-eabi-newlib, gdb-multiarch, binutils-avr, clang, lld,
+# lldb, clang-20, lld-20) feed the firmware ELF builds and the
+# gdb/lldb-backed tests, and the
 # system CPython that `uv sync` picks up moves with the image too. Pinning turns
 # "CI broke this morning and nothing in the repo changed" into an explicit,
 # reviewable bump. Same reasoning as the `uses:` pins below.
@@ -94,8 +95,13 @@ jobs:
             soc/rp2040/tests/firmware-rtt -> target
             soc/rp2040/tests/firmware-defmt -> target
             soc/rp2040/tests/firmware-embassy -> target
+      # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
+      # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
+      # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs
+      # Zaamo and CSR names that the default clang 18 rejects (see
+      # ESSIUN_ACT_CLANG below); `clang` stays 18 for every other build.
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr clang lld clang-20 lld-20 lldb
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr clang lld lldb clang-20 lld-20
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
@@ -212,8 +218,9 @@ jobs:
           key: release-equivalence
       # Firmware for the differential tests is built at test time; without
       # these toolchains the firmware-backed tests would silently skip.
+      # libstdc++-arm-none-eabi-newlib: the RP2350 sdk_e2e firmware (see the rust job).
       - name: Install ARM toolchain + AVR clang/binutils
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi clang binutils-avr
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang binutils-avr
       - name: Install uv (for PlatformIO-backed AVR firmware)
         uses: astral-sh/setup-uv@v8.2.0
         with:
