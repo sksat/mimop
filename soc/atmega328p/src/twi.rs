@@ -276,6 +276,12 @@ impl Default for AvrTwi {
 }
 
 impl AvrTwi {
+    pub fn reset(&mut self) {
+        *self = Self {
+            action_cycles: self.action_cycles,
+            ..Self::new()
+        };
+    }
     /// An active action sets TWINT on its completion cycle.
     pub fn next_event_in(&self) -> u64 {
         if self.tick_idle() {

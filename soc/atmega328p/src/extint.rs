@@ -109,6 +109,12 @@ impl Default for AvrExtInt {
 }
 
 impl AvrExtInt {
+    pub fn reset(&mut self, pinb: u8, pinc: u8, pind: u8) {
+        *self = Self {
+            prev_pins: Some([pinb, pinc, pind]),
+            ..Self::new()
+        };
+    }
     /// Side-effect-free check of everything observe_ports can change,
     /// including the previous-pin snapshot and low-level INT flags.
     pub fn observation_would_change(&self, pinb: u8, pinc: u8, pind: u8) -> bool {

@@ -97,6 +97,15 @@ impl Default for AvrAdc {
 }
 
 impl AvrAdc {
+    pub fn reset(&mut self) {
+        *self = Self {
+            channel_inputs: self.channel_inputs,
+            channel_inputs_mv: self.channel_inputs_mv,
+            voltage_channels: self.voltage_channels,
+            ..Self::new()
+        };
+        self.refresh_voltage_codes();
+    }
     /// Conversion completion is the only timed scheduler event.
     pub fn next_event_in(&self) -> u64 {
         if self.convert_countdown == 0 {

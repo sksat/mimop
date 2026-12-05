@@ -87,6 +87,15 @@ impl Default for AvrAnalogComparator {
 }
 
 impl AvrAnalogComparator {
+    pub fn reset(&mut self) {
+        *self = Self {
+            ain0_mv: self.ain0_mv,
+            ain1_mv: self.ain1_mv,
+            adc_mux_mv: self.adc_mux_mv,
+            ..Self::new()
+        };
+        self.last_aco = self.compute_aco(false, false, None);
+    }
     /// A changed output updates last_aco and may set ACI on the next tick.
     pub fn observation_would_change(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
         self.compute_aco(acme, aden, adc_mv) != self.last_aco

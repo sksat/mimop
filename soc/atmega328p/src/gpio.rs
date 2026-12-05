@@ -37,6 +37,14 @@ impl Default for GpioPort {
 }
 
 impl GpioPort {
+    pub fn reset(&mut self) {
+        *self = Self {
+            pin_input: self.pin_input,
+            host_drive: self.host_drive,
+            ..Self::default()
+        };
+        self.refresh_input();
+    }
     /// Read PINx: for output pins returns PORTx value, for input pins returns pin_input.
     ///
     /// Released input pins sample the PORT pull-up; a driven input overrides it.
@@ -88,6 +96,11 @@ pub struct AvrGpio {
 }
 
 impl AvrGpio {
+    pub fn reset(&mut self) {
+        self.portb.reset();
+        self.portc.reset();
+        self.portd.reset();
+    }
     /// Handle I/O register read (data address 0x23-0x2B).
     pub fn io_read(&self, addr: u32) -> Option<u8> {
         match addr {

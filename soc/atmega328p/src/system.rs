@@ -178,28 +178,28 @@ pub struct Atmega328pSystem {
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn TwiBusModel>,
     pub current_tick: Tick,
-    halted: bool,
-    halt_reason: Option<String>,
+    pub(crate) halted: bool,
+    pub(crate) halt_reason: Option<String>,
     /// AVR spec: interrupts are not taken until after the instruction following
     /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
-    irq_inhibit: bool,
+    pub(crate) irq_inhibit: bool,
     /// CPU cycles not yet applied to peripherals. Zero at every public boundary.
-    periph_lag: u64,
+    pub(crate) periph_lag: u64,
     /// Instructions executed inside run_until windows (diagnostic only).
     window_insns: u64,
     window_io_accesses: u64,
     /// Snapshot of TCNT1H/ICR1H before instruction execution.
     /// Used for TEMP latch when firmware reads the low byte.
-    timer1_tcnt_h_snap: u8,
-    timer1_icr_h_snap: u8,
+    pub(crate) timer1_tcnt_h_snap: u8,
+    pub(crate) timer1_icr_h_snap: u8,
     /// Snapshot of the ADC 10-bit result before instruction execution.
     /// Used to arm the ADCL/ADCH atomic-read latch with the value the CPU
     /// actually observed, even if a conversion completes during the same step.
-    adc_result_snap: u16,
+    pub(crate) adc_result_snap: u16,
     /// Snapshot of SPSR before instruction execution. Used to arm the
     /// SPIF/WCOL clear latch with the status the CPU actually read, even if a
     /// transfer completes during the same step's ticks.
-    spi_spsr_snap: u8,
+    pub(crate) spi_spsr_snap: u8,
 }
 
 impl Atmega328pSystem {
@@ -416,7 +416,7 @@ impl Atmega328pSystem {
         // an ISR entry on a cycle where the WDT also fires reset, so
         // we must NOT push a return PC onto the stack nor clear any
         // peripheral's interrupt flag in this step.
-        let irq_cycles: u32;
+        let mut irq_cycles: u32;
         if self.wdt.reset_pending() {
             self.wdt.take_pending_reset();
             self.wdt_system_reset();
@@ -439,6 +439,7 @@ impl Atmega328pSystem {
             // reset vector this step.
             if self.wdt.take_pending_reset() {
                 self.wdt_system_reset();
+                irq_cycles = 0;
             }
         }
         if irq_cycles > 0 {
@@ -843,6 +844,9 @@ impl Atmega328pSystem {
             let budget = self.apply_window_effect(io, snapshot);
             *due = limit.0.min(self.current_tick.0.saturating_add(budget));
             if budget == 0 {
+                // finish_step can reset the chip. Returning false ends the
+                // window, so the stale `due` only admits one self-contained
+                // step_one before run_until recomputes the budget.
                 self.finish_step(i_before);
                 return false;
             }
@@ -1473,24 +1477,9 @@ impl Atmega328pSystem {
         }
     }
 
-    /// Perform a watchdog system reset: re-initialise the CPU state so the
-    /// reset vector runs, set MCUSR.WDRF, and keep the watchdog ACTIVE with
-    /// `WDE` forced on. Real hardware leaves WDE set after a WDT reset; the
-    /// only escape from the reset loop is for firmware to first clear
-    /// MCUSR.WDRF and then disable WDE via the WDCE timed sequence.
-    ///
-    /// Other peripherals retain their state across this watchdog reset.
+    /// Watchdog system reset: the full warm reset with MCUSR.WDRF latched.
     pub fn wdt_system_reset(&mut self) {
-        self.cpu.pc = 0;
-        self.cpu.sreg = 0;
-        self.cpu.sp = 0x08FF; // RAMEND for ATmega328P
-        self.cpu.wdr_pending = false;
-        // Keep the WDT peripheral instance — preserves `timeout_cycles`
-        // overrides (test fixtures) — but force the post-reset register state.
-        self.wdt.apply_system_reset();
-        self.halted = false;
-        self.halt_reason = None;
-        self.irq_inhibit = false;
+        self.reset_with_cause(crate::reset::AvrResetCause::Watchdog);
     }
 
     /// Load an AVR ELF binary. Parses ELF segments and writes them into flash.
@@ -4002,9 +3991,9 @@ mod tests {
             Some(0xBB),
             "stack sentinel preserved — no IRQ push happened"
         );
-        assert!(
-            sys.timer0.tifr & 1 != 0,
-            "Timer0 TOV must NOT be cleared (IRQ was not entered)"
+        assert_eq!(
+            sys.timer0.tifr, 0,
+            "reset clears timer flags without entering an ISR"
         );
         assert!(
             sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0,

@@ -183,6 +183,14 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    pub fn reset(&mut self) {
+        *self = Self {
+            tx_buffer: std::mem::take(&mut self.tx_buffer),
+            tx_bit9_buffer: std::mem::take(&mut self.tx_bit9_buffer),
+            rx_baud_override: self.rx_baud_override,
+            ..Self::new()
+        };
+    }
     /// A queued receive frame commits when its front countdown reaches zero.
     /// TX is immediate in this model and has no timed state.
     pub fn next_event_in(&self) -> u64 {

@@ -84,6 +84,12 @@ impl Default for Timer8 {
 }
 
 impl Timer8 {
+    pub fn reset(&mut self) {
+        *self = Self {
+            prescaler_table: self.prescaler_table,
+            ..Self::new()
+        };
+    }
     /// First cycle that can set an enabled, currently clear flag. In the
     /// simplified normal/PWM model every edge increments modulo 256.
     pub fn next_irq_event_in(&self) -> u64 {
@@ -403,6 +409,9 @@ pub struct Timer16 {
 }
 
 impl Timer16 {
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
     /// First cycle that sets an enabled, currently clear flag.
     pub fn next_irq_event_in(&self) -> u64 {
         let divisor = PRESCALER_01[(self.tccrb & 7) as usize];

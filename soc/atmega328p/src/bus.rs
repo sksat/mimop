@@ -62,6 +62,13 @@ pub struct Atmega328pBus {
 }
 
 impl Atmega328pBus {
+    pub fn reset(&mut self, registers: &[u8; 32]) {
+        *self = Self {
+            sram: self.sram,
+            reg_shadow: *registers,
+            ..Self::new()
+        };
+    }
     /// Architectural SRAM, excluding the per-instruction I/O mirror.
     pub(crate) fn debug_sram(&self) -> &[u8; SRAM_SIZE] {
         &self.sram

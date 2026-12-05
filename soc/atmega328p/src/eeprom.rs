@@ -146,6 +146,19 @@ impl Default for AvrEeprom {
 }
 
 impl AvrEeprom {
+    pub fn reset(&mut self) {
+        let pending = self.pending;
+        *self = Self {
+            cells: std::mem::take(&mut self.cells),
+            eear: self.eear,
+            pending,
+            write_cycles: self.write_cycles,
+            ..Self::new()
+        };
+        if let Some(write) = pending {
+            self.eecr = (1 << EEPE) | ((write.mode as u8) << EEPM_SHIFT);
+        }
+    }
     /// Write completion can make EE_READY pending. EEMPE aging is visible
     /// only to a subsequent I/O instruction, which ends the CPU window.
     pub fn next_event_in(&self) -> u64 {

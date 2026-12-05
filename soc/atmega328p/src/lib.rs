@@ -7,6 +7,7 @@ pub mod extint;
 pub mod gpio;
 pub mod interrupt;
 pub mod isa_spec;
+pub mod reset;
 pub mod spi;
 pub mod system;
 pub mod timer;

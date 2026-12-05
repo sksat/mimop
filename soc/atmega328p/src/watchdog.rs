@@ -155,7 +155,7 @@ impl AvrWatchdog {
     pub fn new() -> Self {
         Self {
             wdtcsr: 0,
-            mcusr: 0,
+            mcusr: 1 << MCUSR_PORF,
             wdce_remaining: 0,
             countdown: 0,
             timeout_cycles: WDT_TIMEOUT_CYCLES,
@@ -207,11 +207,23 @@ impl AvrWatchdog {
     ///   - The `timeout_cycles` override table is preserved so test fixtures
     ///     keep working across a reset.
     pub fn apply_system_reset(&mut self) {
-        self.wdtcsr = 1 << WDE;
-        self.wdce_remaining = 0;
-        self.pending_reset = false;
-        self.mcusr |= 1 << MCUSR_WDRF;
-        self.countdown = self.current_period();
+        self.reset(MCUSR_WDRF);
+    }
+
+    /// Warm reset latching MCUSR bit `cause_bit`. MCUSR flags accumulate
+    /// until power-on or a firmware write, and WDE is forced while WDRF is
+    /// set (datasheet, WDTCSR bit WDE), so a sticky WDRF keeps the dog biting.
+    pub fn reset(&mut self, cause_bit: u8) {
+        let mcusr = self.mcusr | (1 << cause_bit);
+        *self = Self {
+            mcusr,
+            timeout_cycles: self.timeout_cycles,
+            ..Self::new()
+        };
+        if mcusr & (1 << MCUSR_WDRF) != 0 {
+            self.wdtcsr = 1 << WDE;
+            self.countdown = self.current_period();
+        }
     }
 
     /// Force a specific reset-cause bit set. Used by the system layer to
@@ -705,10 +717,14 @@ mod tests {
         // Hardware sets MCUSR bits only on reset events. Firmware writing 1
         // to a currently-0 bit must NOT synthesize a reset cause.
         let mut w = AvrWatchdog::new();
-        assert_eq!(w.mcusr(), 0);
+        assert_eq!(w.mcusr(), 1 << MCUSR_PORF);
         // Firmware writes 0xFF: no bit should turn on.
         w.io_write(0x54, 0xFF);
-        assert_eq!(w.mcusr(), 0, "writing 1 to MCUSR must not set flags");
+        assert_eq!(
+            w.mcusr(),
+            1 << MCUSR_PORF,
+            "writing 1 to MCUSR must not set flags"
+        );
     }
 
     #[test]
@@ -719,7 +735,7 @@ mod tests {
         assert!(w.mcusr() & (1 << MCUSR_WDRF) != 0);
         // Write 0xFF: WDRF stays set (write-1-to-keep), other (already 0) stay 0.
         w.io_write(0x54, 0xFF);
-        assert_eq!(w.mcusr(), 1 << MCUSR_WDRF);
+        assert_eq!(w.mcusr(), (1 << MCUSR_PORF) | (1 << MCUSR_WDRF));
     }
 
     #[test]

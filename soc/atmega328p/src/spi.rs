@@ -99,6 +99,13 @@ impl Default for AvrSpi {
 }
 
 impl AvrSpi {
+    pub fn reset(&mut self) {
+        *self = Self {
+            wire_in: self.wire_in,
+            loopback: self.loopback,
+            ..Self::new()
+        };
+    }
     /// The transfer completion sets SPIF.
     pub fn next_event_in(&self) -> u64 {
         if self.transfer_countdown == 0 {
