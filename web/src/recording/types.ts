@@ -1,0 +1,28 @@
+export type RecordedAction =
+  | { kind: "gpio"; pin: number; level: "high" | "low" | "release" }
+  | { kind: "button"; name: string; pressed: boolean }
+  | { kind: "reset" }
+  | { kind: "uart"; port: number; bytes: number[] };
+export interface RecordedInput { tick: number; action: RecordedAction }
+export interface InputCapabilities { gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; reset: boolean }
+
+export const EMPTY_INPUT_CAPABILITIES: InputCapabilities = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: false };
+
+export function parseInputCapabilities(json: string): InputCapabilities {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (!value || typeof value !== "object") return { ...EMPTY_INPUT_CAPABILITIES, buttons: [] };
+    const v = value as Record<string, unknown>;
+    const word = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 0xffffffff ? x : 0;
+    return {
+      gpioDriveLo: word(v.gpioDriveLo), gpioDriveHi: word(v.gpioDriveHi),
+      buttons: Array.isArray(v.buttons) ? v.buttons.filter((x): x is string => typeof x === "string") : [],
+      adcChannels: word(v.adcChannels), uartPorts: word(v.uartPorts), reset: v.reset === true,
+    };
+  } catch { return { ...EMPTY_INPUT_CAPABILITIES, buttons: [] }; }
+}
+
+export function canDriveGpio(caps: InputCapabilities, pin: number): boolean {
+  return Number.isInteger(pin) && pin >= 0 && pin < 64 &&
+    (((pin < 32 ? caps.gpioDriveLo : caps.gpioDriveHi) >>> (pin % 32)) & 1) !== 0;
+}

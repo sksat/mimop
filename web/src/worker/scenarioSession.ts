@@ -201,6 +201,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       }
       // scenario_start reloads firmware; the transition begins a fresh UART generation.
       ctx.uartEpoch += 1;
+      ctx.post({ type: "recording", epoch: ctx.uartEpoch, state: "invalid", reason: "a scenario ran; press Reset to record again" });
       ctx.discardAllUartTx();
       ctx.emu.drain_rtt_string();
       const result = JSON.parse(
@@ -253,7 +254,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
   function gate(cmd: WorkerCommand): boolean {
     if (fatal) return true;
     if (scenarioRunning && [
-      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "scenario_run",
+      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "board_input", "scenario_run",
     ].includes(cmd.type)) {
       ctx.post({ type: "warning", epoch: ctx.uartEpoch,
         message: `${cmd.type}: scenario owns the emulator until Stop` });

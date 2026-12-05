@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "../worker/protocol";
 import type { Board } from "../wasm";
 import { MAX_UART_PORTS } from "../boards";
+const emptyInputs = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: false };
 
 // Mock the Worker constructor
 let mockWorker: {
@@ -37,6 +38,33 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("tracks recording acknowledgments and filters stale epochs", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 1, reset: true } });
+    expect(result.current.inputCaps?.reset).toBe(true);
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "recording", epoch: 1, state: "fresh" });
+    simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 0, action: { kind: "reset" } } });
+    expect(result.current.recording.entries).toHaveLength(0);
+    simulateEvent({ type: "input_applied", epoch: 1, entry: { tick: 3, action: { kind: "reset" } } });
+    expect(result.current.recording.entries).toHaveLength(1);
+    simulateEvent({ type: "recording", epoch: 1, state: "invalid", reason: "scenario ran" });
+    expect(result.current.recording.status).toBe("invalid");
+    act(() => result.current.sendBoardInput({ kind: "reset" }));
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "board_input", action: { kind: "reset" } });
+  });
+
+  it("clears recording and capabilities on a board switch", () => {
+    const { result, rerender } = renderHook(({ board }: { board: Board }) => useEmulatorWorker(board), { initialProps: { board: "pico" as Board } });
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { ...emptyInputs, reset: true } });
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "recording", epoch: 1, state: "fresh" });
+    expect(result.current.recording.status).toBe("recording");
+    rerender({ board: "arduino-uno" });
+    expect(result.current.recording.status).toBe("idle");
+    expect(result.current.inputCaps).toBeUndefined();
+  });
   it("tracks scenario events by epoch and hard stops after an unanswered Stop", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
@@ -55,7 +83,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.scenario.status).toBe("error");
     expect(result.current.scenario.error).toMatch(/state was reset/);
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: new Uint8Array([1]) });
   });
 
@@ -68,7 +96,7 @@ describe("useEmulatorWorker", () => {
     act(() => result.current.stopScenario());
     act(() => vi.advanceTimersByTime(2000));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     simulateEvent({ type: "error", message: "bad ELF" });
     expect(result.current.uiState).toBe("load-failed");
     expect(result.current.loadError).toMatch(/bad ELF/);
@@ -87,7 +115,7 @@ describe("useEmulatorWorker", () => {
     expect(mockWorker).not.toBe(oldWorker);
     expect(result.current.scenario).toMatchObject({ status: "error", error: "Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset." });
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: firmware });
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.loaded).toBe(true);
@@ -293,7 +321,7 @@ describe("useEmulatorWorker", () => {
       board: "pico",
     });
 
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     expect(result.current.wasmReady).toBe(true);
     expect(result.current.sysClkHz).toBe(125_000_000);
   });
@@ -301,7 +329,7 @@ describe("useEmulatorWorker", () => {
   it("sends load_elf command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     const data = new Uint8Array([1, 2, 3]);
     act(() => result.current.loadElf(data));
@@ -315,7 +343,7 @@ describe("useEmulatorWorker", () => {
   it("updates loaded on load_done", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     expect(result.current.loaded).toBe(false);
     simulateEvent({ type: "load_done", rtt: false });
@@ -414,7 +442,7 @@ describe("useEmulatorWorker", () => {
   it("sends run command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.run());
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "run" });
@@ -423,7 +451,7 @@ describe("useEmulatorWorker", () => {
   it("sends pause command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.pause());
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "pause" });
@@ -432,7 +460,7 @@ describe("useEmulatorWorker", () => {
   it("sends step command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.step());
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "step" });
@@ -441,7 +469,7 @@ describe("useEmulatorWorker", () => {
   it("updates state on state event", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({
       type: "state",
@@ -463,7 +491,7 @@ describe("useEmulatorWorker", () => {
   it("accumulates UART output", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "hello", epoch: 0 });
     expect(result.current.uartOutputs[0]).toBe("hello");
@@ -488,7 +516,7 @@ describe("useEmulatorWorker", () => {
   it("accumulates UART1 output in its own slot", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
     simulateEvent({ type: "uart", port: 1, data: "-two", epoch: 0 });
@@ -499,7 +527,7 @@ describe("useEmulatorWorker", () => {
   it("keeps ports isolated — UART1 traffic never lands in UART0", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "zero", epoch: 0 });
     simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
@@ -516,7 +544,7 @@ describe("useEmulatorWorker", () => {
     // supposed to avoid.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "stable", epoch: 0 });
     const port0Before = result.current.uartOutputs[0];
@@ -534,7 +562,7 @@ describe("useEmulatorWorker", () => {
     try {
       const { result } = renderHook(() => useEmulatorWorker("pico"));
       simulateEvent({ type: "ready" });
-      simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+      simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
       simulateEvent({ type: "uart", port: 7, data: "nowhere", epoch: 0 });
 
@@ -550,7 +578,7 @@ describe("useEmulatorWorker", () => {
   it("updates state on step_done", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({
       type: "step_done",
@@ -567,7 +595,7 @@ describe("useEmulatorWorker", () => {
   it("sets error on error event", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "error", message: "something broke" });
     expect(result.current.error).toBe("something broke");
@@ -576,7 +604,7 @@ describe("useEmulatorWorker", () => {
   it("sends set_speed command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.setTargetSpeed(1.0));
     expect(mockWorker.postMessage).toHaveBeenCalledWith({
@@ -588,7 +616,7 @@ describe("useEmulatorWorker", () => {
   it("resets state on loadElf (new firmware load)", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     // Simulate some state
     simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
@@ -624,7 +652,7 @@ describe("useEmulatorWorker", () => {
     // firmware's first output.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
 
@@ -648,7 +676,7 @@ describe("useEmulatorWorker", () => {
     // load's events must not be judged against the first load's number.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.loadElf(new Uint8Array([1])));
     simulateEvent({ type: "load_done", rtt: false });
@@ -670,12 +698,12 @@ describe("useEmulatorWorker", () => {
       { initialProps: { board: "pico" as Board } },
     );
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     act(() => result.current.loadElf(new Uint8Array([1])));
 
     rerender({ board: "arduino-uno" as Board });
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 16_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 16_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "new board", epoch: 0 });
     expect(result.current.uartOutputs[0]).toBe("new board");
@@ -692,14 +720,14 @@ describe("useEmulatorWorker", () => {
       { initialProps: { board: "pico" as Board } },
     );
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     const oldWorker = mockWorker;
 
     rerender({ board: "arduino-uno" as Board });
     expect(mockWorker).not.toBe(oldWorker);
     expect(oldWorker.terminate).toHaveBeenCalled();
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 16_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 16_000_000, inputs: emptyInputs });
     mockWorker.postMessage.mockClear();
 
     // Late deliveries from the retired worker.
@@ -740,7 +768,7 @@ describe("useEmulatorWorker", () => {
   it("subscribeDebugSnapshot forwards intervalMs to the worker", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.subscribeDebugSnapshot(500));
 
@@ -753,7 +781,7 @@ describe("useEmulatorWorker", () => {
   it("subscribeDebugSnapshot with no arg omits intervalMs", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.subscribeDebugSnapshot());
 
@@ -769,7 +797,7 @@ describe("useEmulatorWorker", () => {
   it("unsubscribeDebugSnapshot sends the corresponding command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.unsubscribeDebugSnapshot());
 
@@ -781,7 +809,7 @@ describe("useEmulatorWorker", () => {
   it("requestDebugSnapshot sends the one-shot command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     act(() => result.current.requestDebugSnapshot());
 
@@ -797,7 +825,7 @@ describe("useEmulatorWorker", () => {
     // register / DMA state during the load window.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     const payload = JSON.stringify({
       schema_version: 1,
@@ -815,7 +843,7 @@ describe("useEmulatorWorker", () => {
   it("updates gpio state from state event", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     expect(result.current.gpio).toBeUndefined();
 
@@ -841,7 +869,7 @@ describe("useEmulatorWorker", () => {
   it("updates gpio state from step_done event", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico2"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 150_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 150_000_000, inputs: emptyInputs });
 
     simulateEvent({
       type: "step_done",
@@ -870,7 +898,7 @@ describe("useEmulatorWorker", () => {
   it("resets gpio to undefined on loadElf (stale snapshot guard)", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({
       type: "step_done",
@@ -891,7 +919,7 @@ describe("useEmulatorWorker", () => {
     // the hook must not overwrite the last known snapshot with undefined.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({
       type: "state",
@@ -927,7 +955,7 @@ describe("useEmulatorWorker", () => {
   it("pushUartRx encodes strings as UTF-8 bytes", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     mockWorker.postMessage.mockClear();
 
     act(() => result.current.pushUartRx(0, "hi\n"));
@@ -942,7 +970,7 @@ describe("useEmulatorWorker", () => {
   it("pushUartRx accepts a Uint8Array directly and forwards to the worker", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     mockWorker.postMessage.mockClear();
 
     const raw = new Uint8Array([0x00, 0xff, 0x42]);
@@ -956,7 +984,7 @@ describe("useEmulatorWorker", () => {
   it("pushUartRx with empty string is a no-op", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     mockWorker.postMessage.mockClear();
 
     act(() => result.current.pushUartRx(0, ""));
@@ -968,7 +996,7 @@ describe("useEmulatorWorker", () => {
   it("pushUartRx after unmount is silently dropped (stale worker guard)", () => {
     const { result, unmount } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     const pushUartRx = result.current.pushUartRx;
     unmount();
@@ -984,7 +1012,7 @@ describe("useEmulatorWorker", () => {
   it("warning auto-clears after 5 seconds", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "warning", epoch: 0, message: "queue overflow" });
     expect(result.current.warning).toBe("queue overflow");
@@ -1003,7 +1031,7 @@ describe("useEmulatorWorker", () => {
   it("a new warning resets the auto-clear timer", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "warning", epoch: 0, message: "first" });
     act(() => {
@@ -1029,7 +1057,7 @@ describe("useEmulatorWorker", () => {
   it("dismissWarning clears the warning immediately", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "warning", epoch: 0, message: "port out of range" });
     expect(result.current.warning).toBe("port out of range");
@@ -1044,7 +1072,7 @@ describe("useEmulatorWorker", () => {
     // component (React 18 will warn / 19 will silently drop it).
     const { result, unmount } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "warning", epoch: 0, message: "x" });
     expect(result.current.warning).toBe("x");
@@ -1062,7 +1090,7 @@ describe("useEmulatorWorker", () => {
   it("stores the raw envelope from debug_snapshot events", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
-    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     expect(result.current.debugSnapshotRaw).toBeNull();
 

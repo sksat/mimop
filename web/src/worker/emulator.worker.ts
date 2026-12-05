@@ -4,10 +4,15 @@ import { createScenarioSession } from "./scenarioSession";
 import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
+import { EMPTY_INPUT_CAPABILITIES, parseInputCapabilities } from "../recording/types";
 
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
   load_elf(data: Uint8Array): void;
+  input_capabilities_json(): string;
+  drive_gpio(pin: number, level: number): void;
+  set_button(name: string, pressed: boolean): void;
+  board_reset(): void;
   step_one(): boolean;
   step_batch(n: number): number;
   run_slice(max_ticks: number): number;
@@ -160,6 +165,7 @@ export function createHandler(
   let uartEpoch = 0;
   // Last successfully loaded firmware bytes for reset; init clears them.
   let lastGoodElf: Uint8Array | null = null;
+  let firmwareLoaded = false;
   const scenario = createScenarioSession({
     post, loadScenarioModule, now: () => performance.now(),
     get emu() { return emu; }, set emu(value) { emu = value; },
@@ -329,11 +335,13 @@ export function createHandler(
     for (const port of Array.from(pendingUartRx.keys())) {
       const chunk = peekPendingUartRx(port, UART_RX_WIRE_CHUNK_BYTES);
       if (!chunk || chunk.length === 0) continue;
+      const appliedTick = emu.current_tick();
       const summary = parseUartRxSummary(
         emu.push_uart_rx_bytes(port, chunk),
         chunk.length,
       );
       consumePendingUartRx(port, summary.accepted);
+      if (summary.accepted > 0) post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action: { kind: "uart", port, bytes: Array.from(chunk.subarray(0, summary.accepted)) } } });
       if (summary.rejected > 0 && !summary.retryable) {
         const dropped = pendingUartRxSize.get(port) ?? 0;
         dropPendingUartRx(port);
@@ -643,7 +651,9 @@ export function createHandler(
     clearPendingUartRx();
     try {
       emu.load_elf(data);
+      firmwareLoaded = true;
       lastGoodElf = new Uint8Array(data);
+      post({ type: "recording", epoch: uartEpoch, state: "fresh" });
       post({
         type: "load_done",
         rtt: emu.is_rp2040() ? emu.has_rtt() : null,
@@ -662,6 +672,8 @@ export function createHandler(
       // next interval tick or the first run/step.
       if (debugSnapshotSubscribed) emitDebugSnapshotNow();
     } catch (e) {
+      firmwareLoaded = false;
+      post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "firmware load failed" });
       post({ type: "error", message: String(e) });
     }
   }
@@ -680,12 +692,15 @@ export function createHandler(
           board = cmd.board;
           emu = createEmulator(cmd.board);
           lastGoodElf = null;
+          firmwareLoaded = false;
           // WF-D: resolve the board's UART port list before anything can
           // drain. Only reached when construction succeeded, so a bogus
           // board id never installs a port list.
           uartPorts = uartPortsForBoard(cmd.board);
           cachedSysClkHz = emu.sys_clk_hz();
-          post({ type: "init_done", sysClkHz: cachedSysClkHz });
+          let inputs = EMPTY_INPUT_CAPABILITIES;
+          if (typeof emu.input_capabilities_json === "function") inputs = parseInputCapabilities(emu.input_capabilities_json());
+          post({ type: "init_done", sysClkHz: cachedSysClkHz, inputs });
         } catch (e) {
           post({ type: "error", message: String(e) });
         }
@@ -694,6 +709,31 @@ export function createHandler(
 
       case "load_elf": {
         loadElf(cmd.data);
+        break;
+      }
+      case "board_input": {
+        if (!emu || !firmwareLoaded) {
+          post({ type: "warning", epoch: uartEpoch, message: "board_input: no firmware loaded" });
+          break;
+        }
+        const action = cmd.action;
+        if (!action || typeof action !== "object" ||
+          (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 63 || !["high", "low", "release"].includes(action.level))) ||
+          (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
+          !["gpio", "button", "reset"].includes(action.kind)) {
+          post({ type: "warning", epoch: uartEpoch, message: "board_input: invalid action" });
+          break;
+        }
+        try {
+          const appliedTick = emu.current_tick();
+          if (action.kind === "gpio") emu.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
+          else if (action.kind === "button") emu.set_button(action.name, action.pressed);
+          else emu.board_reset();
+          post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action } });
+          if (!running) postPausedState();
+        } catch (error) {
+          post({ type: "warning", epoch: uartEpoch, message: `board_input: ${String(error)}` });
+        }
         break;
       }
       case "reset": {

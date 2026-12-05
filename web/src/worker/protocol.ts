@@ -1,4 +1,6 @@
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
+import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
+export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" }>;
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
@@ -6,6 +8,7 @@ export type WorkerCommand =
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array }
   | { type: "reset" }
+  | { type: "board_input"; action: BoardInputAction }
   | { type: "scenario_run"; source: string; seed: string; limitTicks?: number }
   | { type: "scenario_stop" }
   | { type: "scenario_compile"; source: string; requestId?: number }
@@ -122,7 +125,10 @@ export type WorkerEvent =
   | { type: "scenario_types"; epoch: number; dts: string }
   | { type: "scenario_error"; epoch: number; message: string }
   | { type: "scenario_fatal"; message: string }
-  | { type: "init_done"; sysClkHz: number }
+  | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
+  | { type: "input_applied"; epoch: number; entry: RecordedInput }
+  | { type: "recording"; epoch: number; state: "fresh" }
+  | { type: "recording"; epoch: number; state: "invalid"; reason: string }
   /**
    * Successful load. `rtt` is true when the ELF contains an RTT control
    * block, false when it does not, and null when the board cannot read

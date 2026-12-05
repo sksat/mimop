@@ -26,6 +26,10 @@ interface MockBridge {
   snapshot_all_json: ReturnType<typeof vi.fn>;
   gpio_snapshot_json: ReturnType<typeof vi.fn>;
   push_uart_rx_bytes: ReturnType<typeof vi.fn>;
+  input_capabilities_json: ReturnType<typeof vi.fn>;
+  drive_gpio: ReturnType<typeof vi.fn>;
+  set_button: ReturnType<typeof vi.fn>;
+  board_reset: ReturnType<typeof vi.fn>;
 }
 
 /** Build the JSON summary shape `push_uart_rx_bytes` returns. */
@@ -77,6 +81,10 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     push_uart_rx_bytes: vi.fn((_port: number, data: Uint8Array) =>
       rxSummary({ accepted: data.length }),
     ),
+    input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":["key"],"adcChannels":0,"uartPorts":1,"reset":true}'),
+    drive_gpio: vi.fn(),
+    set_button: vi.fn(),
+    board_reset: vi.fn(),
     ...overrides,
   };
 }
@@ -85,6 +93,95 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
 // The worker exports a createHandler function for testability
 import { createHandler } from "./emulator.worker";
 import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
+
+describe("recorded board inputs", () => {
+  it("acknowledges applied actions at the pre-apply tick and rejects malformed or throwing actions", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ current_tick: vi.fn(() => 7) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    expect(events).toContainEqual({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, reset: true } });
+    handle({ type: "board_input", action: { kind: "reset" } });
+    expect(events.some((event) => event.type === "input_applied")).toBe(false);
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    expect(events).toContainEqual({ type: "recording", epoch: 1, state: "fresh" });
+    handle({ type: "board_input", action: { kind: "gpio", pin: 2, level: "high" } });
+    handle({ type: "board_input", action: { kind: "button", name: "key", pressed: true } });
+    handle({ type: "board_input", action: { kind: "reset" } });
+    expect(events.filter((event) => event.type === "input_applied")).toEqual([
+      { type: "input_applied", epoch: 1, entry: { tick: 7, action: { kind: "gpio", pin: 2, level: "high" } } },
+      { type: "input_applied", epoch: 1, entry: { tick: 7, action: { kind: "button", name: "key", pressed: true } } },
+      { type: "input_applied", epoch: 1, entry: { tick: 7, action: { kind: "reset" } } },
+    ]);
+    expect(bridge.drive_gpio).toHaveBeenCalledWith(2, 1);
+    expect(bridge.board_reset).toHaveBeenCalledTimes(1);
+    handle({ type: "board_input", action: { kind: "gpio", pin: Number.NaN, level: "high" } });
+    bridge.drive_gpio.mockImplementationOnce(() => { throw new Error("unsupported"); });
+    handle({ type: "board_input", action: { kind: "gpio", pin: 2, level: "low" } });
+    expect(events.filter((event) => event.type === "input_applied")).toHaveLength(3);
+    expect(events.some((event) => event.type === "warning")).toBe(true);
+  });
+
+  it("records only accepted UART prefixes across chunks", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge();
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "push_uart_rx", port: 0, data: new Uint8Array(513).fill(42) });
+    handle({ type: "step" });
+    handle({ type: "step" });
+    const applied = events.filter((event) => event.type === "input_applied");
+    expect(applied).toHaveLength(2);
+    expect(applied.map((event) => event.type === "input_applied" && event.entry.action.kind === "uart" ? event.entry.action.bytes.length : 0)).toEqual([512, 1]);
+  });
+
+  it("retries a refused tail and never records permanently rejected bytes", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ push_uart_rx_bytes: vi.fn()
+      .mockReturnValueOnce(rxSummary({ accepted: 2, retryable: true, reason: "full" }))
+      .mockReturnValueOnce(rxSummary({ accepted: 1, retryable: false, reason: "off" })) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "push_uart_rx", port: 0, data: new Uint8Array([1, 2, 3, 4]) });
+    handle({ type: "step" });
+    handle({ type: "step" });
+    expect(events.filter((event) => event.type === "input_applied").map((event) => event.type === "input_applied" && event.entry.action.kind === "uart" ? event.entry.action.bytes : [])).toEqual([[1, 2], [3]]);
+    expect(events.some((event) => event.type === "warning" && event.message.includes("rejected"))).toBe(true);
+  });
+
+  it("invalidates a failed load and blocks board inputs until a successful reload", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ load_elf: vi.fn().mockImplementationOnce(() => { throw Error("bad ELF"); }) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    expect(events).toContainEqual({ type: "recording", epoch: 1, state: "invalid", reason: "firmware load failed" });
+    handle({ type: "board_input", action: { kind: "reset" } });
+    expect(bridge.board_reset).not.toHaveBeenCalled();
+    handle({ type: "load_elf", data: new Uint8Array([2]) });
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "fresh" });
+    expect(events.findIndex((event) => event.type === "recording" && event.state === "fresh")).toBeLessThan(events.findIndex((event) => event.type === "load_done"));
+  });
+
+  it("invalidates recording and gates board input while a scenario owns the bridge", async () => {
+    const events: WorkerEvent[] = [];
+    const ordinary = createMockBridge();
+    const scenario = { ...createMockBridge(), scenario_start: vi.fn(() => JSON.stringify({ status: "running", tick: 0 })), scenario_resume: vi.fn(() => JSON.stringify({ status: "running", tick: 1 })), scenario_stop: vi.fn(() => JSON.stringify({ status: "stopped", tick: 0 })) };
+    const handle = createHandler((event) => events.push(event), () => ordinary as unknown as ScenarioBridgeLike,
+      async () => ({ create: () => scenario as unknown as ScenarioBridgeLike, compile: () => '{"ok":true}', types: () => "" }));
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "scenario_run", source: "export default {}", seed: "0" });
+    await vi.waitFor(() => expect(events.some((event) => event.type === "scenario_started")).toBe(true));
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "a scenario ran; press Reset to record again" });
+    handle({ type: "board_input", action: { kind: "reset" } });
+    expect(scenario.board_reset).not.toHaveBeenCalled();
+    expect(events).toContainEqual({ type: "warning", epoch: 2, message: "board_input: scenario owns the emulator until Stop" });
+    handle({ type: "scenario_stop" });
+  });
+});
 
 describe("scenario worker", () => {
   it("reports compile diagnostics without resetting or starting execution", async () => {
@@ -389,6 +486,7 @@ describe("emulator worker message handler", () => {
       expect(posted).toContainEqual({
         type: "init_done",
         sysClkHz: 125_000_000,
+        inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, reset: true },
       });
     });
 

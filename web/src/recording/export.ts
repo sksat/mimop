@@ -1,0 +1,78 @@
+import type { RecordedInput } from "./types";
+
+const printable = (bytes: number[]) => bytes.every((b) => (b >= 32 && b <= 126) || b === 10 || b === 13 || b === 9);
+const text = (bytes: number[]) => String.fromCharCode(...bytes);
+// JSON escapes are valid in both TS and TOML basic strings; TOML additionally
+// forbids a raw DEL, and U+2028/2029 are escaped for readability.
+const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+export function toInputScriptToml(entries: RecordedInput[], opts: { board: string }): string {
+  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>`, "version = 1"];
+  for (const { tick, action } of entries) {
+    lines.push("");
+    if (action.kind === "uart" && printable(action.bytes)) lines.push(`# ${quoted(text(action.bytes))}`);
+    lines.push("[[event]]", `tick = ${tick}`);
+    switch (action.kind) {
+      case "gpio": lines.push(`gpio = ${action.pin}`, `level = ${quoted(action.level)}`); break;
+      case "button": lines.push(`button = ${quoted(action.name)}`, `pressed = ${action.pressed}`); break;
+      case "uart": lines.push(`uart = ${action.port}`, `bytes = [${action.bytes.join(", ")}]`); break;
+      case "reset": lines.push("reset = true"); break;
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+function formatTick(tick: number, hz: number): string {
+  const ns = BigInt(tick) * 1000000000n;
+  const rate = BigInt(hz);
+  const [den, unit] = ns >= rate * 1000000n ? [rate * 1000000n, "ms"] : ns >= rate * 1000n ? [rate * 1000n, "us"] : [rate, "ns"];
+  const whole = ns / den;
+  let rem = ns % den;
+  if (rem === 0n) return `${whole}${unit}`;
+  let fraction = "";
+  for (let i = 0; i < 18; i++) {
+    rem *= 10n;
+    fraction += String(rem / den);
+    rem %= den;
+    if (rem === 0n) break;
+  }
+  if (rem === 0n) return `${whole}.${fraction}${unit}`;
+  const gcd = (a: bigint, b: bigint): bigint => b === 0n ? a : gcd(b, a % b);
+  const divisor = gcd(ns, den);
+  return `${ns / divisor}/${den / divisor}${unit}`;
+}
+
+export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sysClkHz: number; endTick: number; pinLabel?: (pin: number) => string | undefined }): string {
+  const lines = [
+    `// Recorded in the essiun web UI on ${opts.board} (${opts.sysClkHz} Hz). Replays each input at its recorded tick.`,
+    'import type { Scenario } from "essiun-scenario";',
+    `export default async function (s: Scenario<${quoted(opts.board)}>) {`,
+    `  const HZ = ${opts.sysClkHz}n;`,
+    "  // Inputs land on the first step boundary at or after the tick (DESIGN.md §13.5).",
+    "  const at = async (tick: bigint) => {",
+    "    const now = s.now().tick;",
+    // hz < 1e15 makes ceil(floor(deltaTicks * 1e15 / hz) * hz / 1e15) equal deltaTicks.
+    "    if (tick > now) await s.sleep(`${((tick - now) * 1000000000000000n) / HZ}fs`);",
+    "  };",
+  ];
+  let lastTick = -1;
+  for (const { tick, action } of entries) {
+    if (tick !== lastTick && tick > 0) lines.push(`  await at(${tick}n); // ${formatTick(tick, opts.sysClkHz)}`);
+    lastTick = tick;
+    switch (action.kind) {
+      case "gpio": {
+        const call = action.level === "release" ? "release()" : `set(${action.level === "high"})`;
+        const label = opts.pinLabel?.(action.pin);
+        lines.push(`  s.gpio(${action.pin}).${call};${label ? ` // ${label}` : ""}`);
+        break;
+      }
+      case "button": lines.push(`  s.button(${quoted(action.name)}).${action.pressed ? "press" : "release"}();`); break;
+      case "reset": lines.push("  s.reset();"); break;
+      case "uart": lines.push(`  s.uart(${action.port}).send(${printable(action.bytes) ? quoted(text(action.bytes)) : `[${action.bytes.join(", ")}]`});`); break;
+    }
+  }
+  if (opts.endTick > lastTick && opts.endTick > 0) lines.push(`  await at(${opts.endTick}n); // ${formatTick(opts.endTick, opts.sysClkHz)} (end of recording)`);
+  lines.push("}");
+  return lines.join("\n") + "\n";
+}
+

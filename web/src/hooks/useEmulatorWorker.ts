@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../wasm";
+import type { InputCapabilities } from "../recording/types";
+import { initialRecording, recordingReducer } from "../recording/log";
+import type { BoardInputAction } from "../worker/protocol";
 import type {
   GpioSnapshot,
   LedRgb,
@@ -13,6 +16,10 @@ import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scen
 
 export function useEmulatorWorker(board: Board) {
   const [workerGeneration, setWorkerGeneration] = useState(0);
+  const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
+  const [recording, dispatchRecording] = useState(initialRecording);
+  const [recordingBoard, setRecordingBoard] = useState(board);
+  const record = (event: Parameters<typeof recordingReducer>[1]) => dispatchRecording((state) => recordingReducer(state, event));
   const [scenarioState, setScenarioState] = useState(initialScenarioClientState);
   const scenarioStateRef = useRef(initialScenarioClientState);
   const dispatchScenario = (action: ScenarioClientAction) => {
@@ -216,6 +223,8 @@ export function useEmulatorWorker(board: Board) {
       ? { type: "message", event: fatalEvent, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current }
       : { type: "force_stop" });
     setLoaded(false);
+    setInputCaps(undefined);
+    dispatchRecording(initialRecording());
     setLoading(true);
     setRunning(false);
     setTick(0);
@@ -256,9 +265,13 @@ export function useEmulatorWorker(board: Board) {
       const event = e.data;
       switch (event.type) {
         case "ready":
+          setRecordingBoard(board);
+          setInputCaps(undefined);
+          dispatchRecording(initialRecording());
           send({ type: "init", board });
           break;
         case "init_done":
+          setInputCaps(event.inputs);
           if (!recoveringRef.current) {
             dispatchScenario({ type: "init" });
           }
@@ -351,6 +364,15 @@ export function useEmulatorWorker(board: Board) {
             event.epoch < uartEpochRef.current
           ) break;
           setWarning(event.message);
+          break;
+        case "recording":
+          if (event.epoch < uartEpochRef.current) break;
+          if (event.state === "fresh") record({ type: "fresh" });
+          else record({ type: "invalid", reason: event.reason });
+          break;
+        case "input_applied":
+          if (event.epoch < uartEpochRef.current) break;
+          record({ type: "applied", entry: event.entry });
           break;
         case "error":
           if (loadingRef.current) {
@@ -617,6 +639,10 @@ export function useEmulatorWorker(board: Board) {
     [],
   );
 
+  const sendBoardInput = useCallback((action: BoardInputAction) => {
+    send({ type: "board_input", action });
+  }, []);
+
   const runScenario = useCallback(
     (source: string, options: { seed: string; limitTicks?: number }) => {
       if (!loaded || loadInProgressRef.current || scenarioBusy()) return;
@@ -661,6 +687,9 @@ export function useEmulatorWorker(board: Board) {
   });
 
   return {
+    inputCaps: recordingBoard === board ? inputCaps : undefined,
+    recording: recordingBoard === board ? recording : initialRecording(),
+    sendBoardInput,
     scenario: scenarioState,
     runScenario,
     stopScenario,
