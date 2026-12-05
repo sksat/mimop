@@ -27,7 +27,8 @@ fn checked(command: &mut Command) {
     let output = command.output().unwrap();
     assert!(
         output.status.success(),
-        "build failed: {}",
+        "build failed:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 }
@@ -356,10 +357,15 @@ fn check_scenario_and_assert() {
 }
 #[test]
 fn typecheck_examples_if_available() {
-    // The Rust CI job has no Node; the frontend job type-checks these examples.
-    let tsc = std::env::var("ESSIUN_TSC").unwrap_or_else(|_| "tsc".into());
+    // Opt-in: the frontend CI job type-checks these examples with the web
+    // workspace's TypeScript; a global `tsc` (present on CI runners) lacks
+    // the example's type packages.
+    let Ok(tsc) = std::env::var("ESSIUN_TSC") else {
+        eprintln!("skipping: set ESSIUN_TSC to type-check the scenario examples");
+        return;
+    };
     if !tool(&tsc) {
-        eprintln!("skipping: tsc unavailable");
+        eprintln!("skipping: {tsc} unavailable");
         return;
     }
     checked(Command::new(tsc).arg("-p").arg(example("tsconfig.json")));

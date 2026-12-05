@@ -389,9 +389,10 @@ jobs:
           path: web/bindings
       - run: pnpm lint
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
-      - run: pnpm test
+      # samples.manifest.test.ts requires the built samples under CI.
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
       - run: pnpm build:samples
+      - run: pnpm test
       # Same build as .github/workflows/pages.yml, so a change that breaks the
       # GitHub Pages deployment fails here first.
       - run: pnpm build:pages
