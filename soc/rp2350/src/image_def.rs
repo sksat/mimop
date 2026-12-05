@@ -162,11 +162,16 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
     let mut cursor = first;
     let mut seen = Vec::new();
     let mut image: Option<ImageDefBoot> = None;
+    let mut closed = false;
     for _ in 0..MAX_ITEMS {
         if cursor == first && !seen.is_empty() {
+            closed = true;
             break;
         }
-        if seen.contains(&cursor) || cursor & 3 != 0 || cursor + 12 > xip.len() {
+        if seen.contains(&cursor)
+            || cursor & 3 != 0
+            || cursor.checked_add(12).is_none_or(|end| end > xip.len())
+        {
             return None;
         }
         seen.push(cursor);
@@ -193,7 +198,12 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
                 });
             image = Some(ImageDefBoot { vector, entry });
         }
-        cursor = (cursor as i32).wrapping_add(link) as usize;
+        // A link that leaves the image (including below its start) is a
+        // broken loop, not an address to wrap around to.
+        cursor = usize::try_from(i64::try_from(cursor).ok()? + i64::from(link)).ok()?;
+    }
+    if !closed {
+        return None;
     }
     let image = image?;
     let vtor = image.vector.unwrap_or(XIP_BASE);
@@ -382,6 +392,27 @@ mod tests {
         block(&mut img, 0x138, &[&image_type(ARM_RP2350_EXE)], end - 0x138);
         block(&mut img, end as usize, &[&[0xFE, 1, 0, 0]], 0x138 - end);
         assert_eq!(boot_target(&img).map(|t| t.pc), Some(0x1000_015A));
+    }
+
+    #[test]
+    fn link_before_the_image_start_is_rejected_without_panicking() {
+        let mut img = image();
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], -0x44);
+        assert_eq!(boot_target(&img), None);
+    }
+
+    #[test]
+    fn chain_that_never_returns_to_the_first_block_is_rejected() {
+        // Each block links forward to the next, never back: the walk runs
+        // out of its block budget without closing the loop.
+        let mut img = vec![0; 2 * SEARCH_WINDOW + 0x100 * MAX_ITEMS];
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0x40);
+        for i in 1..=MAX_ITEMS {
+            block(&mut img, 0x40 + 0x40 * i, &[&[0xFE, 1, 0, 0]], 0x40);
+        }
+        assert_eq!(boot_target(&img), None);
     }
 
     #[test]
