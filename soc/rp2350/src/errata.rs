@@ -118,7 +118,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         source: "RP2350 datasheet D.4.1",
         fixed_by: "Documentation",
         model: ModelStatus::Partial(
-            "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2",
+            "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2; aborting an IDLE channel does not chain (D.4.1 scopes active channels)",
         ),
     },
     ErratumInfo {
@@ -496,6 +496,8 @@ pub const ERRATA: &[ErratumInfo] = &[
     },
 ];
 
+const _: () = assert!(ERRATA.len() <= 64);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,7 +559,7 @@ mod tests {
                 assert_eq!(
                     entry.model,
                     ModelStatus::Partial(
-                        "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2"
+                        "in-flight transfers are not modelled, so the abort window is exactly one DMA cycle; triggers in that cycle reproduce behaviour 2; aborting an IDLE channel does not chain (D.4.1 scopes active channels)"
                     )
                 );
             }
@@ -666,5 +668,38 @@ mod tests {
             ErrataSet::resolve(&c.with_override("RP2350-E3", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
+    }
+
+    #[test]
+    fn resolved_set_round_trips_through_config() {
+        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        for (stepping, overrides) in [
+            (Rp2350Stepping::A4, vec![]),
+            (
+                Rp2350Stepping::A2,
+                vec![
+                    ("RP2350-E5", Override::ForceOff),
+                    ("RP2350-E8", Override::ForceOff),
+                ],
+            ),
+            (
+                Rp2350Stepping::A4,
+                vec![
+                    ("RP2350-E3", Override::ForceOff),
+                    ("RP2350-E2", Override::ForceOn),
+                ],
+            ),
+        ] {
+            let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+            let mut config = ErrataConfig::new(variant);
+            for (id, action) in overrides {
+                config = config.with_override(id, action);
+            }
+            let set = ErrataSet::resolve(&config, ERRATA).unwrap();
+            assert_eq!(
+                ErrataSet::resolve(&set.config(variant, ERRATA), ERRATA).unwrap(),
+                set
+            );
+        }
     }
 }

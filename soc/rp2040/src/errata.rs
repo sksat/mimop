@@ -227,7 +227,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.3.2",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("DMA abort has no in-flight read/write pipeline"),
+        model: ModelStatus::NotModelled(
+            "CHAN_ABORT has a one-cycle window, but premature ABORT clear and spurious IRQ are not reproduced",
+        ),
     },
     ErratumInfo {
         id: "RP2040-E14",
@@ -278,6 +280,8 @@ pub const ERRATA: &[ErratumInfo] = &[
         model: ModelStatus::NotModelled("USB controller is a stub"),
     },
 ];
+
+const _: () = assert!(ERRATA.len() <= 64);
 
 #[cfg(test)]
 mod tests {
@@ -363,5 +367,24 @@ mod tests {
             ErrataSet::resolve(&c.with_override("RP2040-E2", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
+    }
+
+    #[test]
+    fn resolved_set_round_trips_through_config() {
+        for (stepping, overrides) in [
+            (Rp2040Stepping::B2, vec![]),
+            (Rp2040Stepping::B0, vec![("RP2040-E1", Override::ForceOff)]),
+        ] {
+            let variant = ChipVariant::new(Stepping::Rp2040(stepping), Package::Qfn56).unwrap();
+            let mut config = ErrataConfig::new(variant);
+            for (id, action) in overrides {
+                config = config.with_override(id, action);
+            }
+            let set = ErrataSet::resolve(&config, ERRATA).unwrap();
+            assert_eq!(
+                ErrataSet::resolve(&set.config(variant, ERRATA), ERRATA).unwrap(),
+                set
+            );
+        }
     }
 }

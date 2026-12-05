@@ -1367,17 +1367,20 @@ impl Rp2350System {
         })
     }
 
-    /// The architecture selection this system was constructed with.
+    /// The silicon stepping and package selected at construction.
     pub fn variant(&self) -> crate::errata::ChipVariant {
         self.variant
     }
+    /// The resolved errata set used by this system.
     pub fn errata(&self) -> &crate::errata::ErrataSet {
         &self.errata
     }
+    /// Reconstructs the selected variant and effective errata overrides.
     pub fn errata_config(&self) -> crate::errata::ErrataConfig {
         self.errata.config(self.variant, crate::errata::ERRATA)
     }
 
+    /// The architecture selection this system was constructed with.
     pub fn arch_sel(&self) -> ArchSel {
         let of = |core: &CpuCore| match core {
             CpuCore::Arm(_) => Arch::Arm,

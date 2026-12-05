@@ -70,8 +70,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   yields over the SIO FIFO IRQs, SMP spinlock critical sections and per-core
   idle `WFI`, with `step_one` and `run_until` replays compared bit for bit.
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
-  TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
-  machines).
+  TIMER, PWM, ADC, RTC, DMA (DREQ pacing, CHAIN_TO, CHAN_ABORT and
+  zero-length transfers), PIO (both blocks, all state machines).
 - WATCHDOG: timeout and forced reset, persistent scratch registers, and the
   RP2040-E1 double decrement. Host `reset` input on Pico and XIAO RP2040
   drives the RUN pin and restarts firmware.
@@ -95,9 +95,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   (HardFault/UsageFault/BusFault/MemManage, NMI, SysTick, PendSV, BASEPRI /
   FAULTMASK, WFI/WFE), dual core, global exclusive monitor.
 - Peripherals: SIO (48 GPIOs, FIFO, spinlocks), IO_BANK0, UART0/1, TIMER0/1,
-  DMA (16 channels), PIO (three blocks; partial, see below), HSTX raw path,
-  and the GPIO / redundancy (RCP) / double precision (DCP, a subset of
-  operations) coprocessors.
+  DMA (16 channels, CHAIN_TO, CHAN_ABORT and zero-length transfers), PIO
+  (three blocks; partial, see below), HSTX raw path, and the GPIO /
+  redundancy (RCP) / double precision (DCP, a subset of operations)
+  coprocessors.
 - PIO: the state machines run the RP2040 instruction set with FIFOs,
   side-set, pin output through the GPIO function select, and DMA DREQ
   pacing. The RP2350 additions (the new instructions and their encodings,
@@ -201,6 +202,10 @@ More firmware, used by the test suites, lives under `soc/*/tests/firmware/`.
 For example, `make -C soc/rp2040/tests/firmware` (needs `arm-none-eabi-gcc`)
 builds GPIO blink, UART, PIO and DMA programs for the Pico.
 
+RP2040-E1 and RP2350-E2/E5/E6/E8 have modelled behaviour (some RP2350
+entries are partial; see DESIGN.md). The default silicon is RP2040 B2 on Pico
+and XIAO RP2040, and RP2350A A4 on Pico 2 and XIAO RP2350.
+
 ## CLI usage
 
 ```sh
@@ -212,6 +217,12 @@ essiun run firmware.elf --trace --steps 100
 
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
+
+# Select silicon and override an erratum (--chip-rev is an alias for --stepping)
+essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
+
+# Inspect the board's errata registry
+essiun errata --board pico2
 
 # Debug with GDB / LLDB, or read RTT / defmt logs (RP2040 boards only)
 essiun run firmware.elf --gdb 1234
