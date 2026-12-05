@@ -168,6 +168,31 @@ impl EmulatorBridge {
         self.system.input_capabilities_json()
     }
 
+    #[cfg(feature = "scenario")]
+    pub fn host_gpio_drives_json(&self) -> String {
+        let drives = self.system.scenario_board_ref().external_gpio_drive();
+        let mut result = String::from("{");
+        for pin in 0..64 {
+            let bit = 1u64 << pin;
+            if drives.drive & bit == 0 {
+                continue;
+            }
+            if result.len() > 1 {
+                result.push(',');
+            }
+            result.push_str(&format!(
+                "\"{pin}\":\"{}\"",
+                if drives.level & bit != 0 {
+                    "high"
+                } else {
+                    "low"
+                }
+            ));
+        }
+        result.push('}');
+        result
+    }
+
     pub fn drive_gpio(&mut self, pin: u32, level: i32) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
@@ -558,6 +583,20 @@ mod tests {
         assert!(bridge.drive_gpio(2, 2).is_err());
         assert!(bridge.drive_gpio(256, 1).is_err());
         assert!(bridge.set_button("bootsel", true).is_err());
+    }
+
+    #[cfg(feature = "scenario")]
+    #[test]
+    fn host_gpio_drives_follow_drive_and_release() {
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        bridge.drive_gpio(2, 1).unwrap();
+        bridge.drive_gpio(3, 0).unwrap();
+        assert_eq!(
+            bridge.host_gpio_drives_json(),
+            "{\"2\":\"high\",\"3\":\"low\"}"
+        );
+        bridge.drive_gpio(2, -1).unwrap();
+        assert_eq!(bridge.host_gpio_drives_json(), "{\"3\":\"low\"}");
     }
 
     #[cfg(feature = "scenario")]

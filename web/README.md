@@ -28,20 +28,27 @@ Once firmware is loaded, the GPIO pin labels on the board drawing are
 buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
-**RUN (reset)** on the Pico and XIAO RP2040, **RESET** on the Arduino UNO.
+**RUN (reset)** on the Pico boards, **RESET** on the XIAO boards and the Arduino UNO.
 It resets the chip without reloading the firmware, and the tick keeps
 counting.
 
 **Recorded inputs** lists every input the emulator received since the
 firmware was loaded or Reset: pin drives, resets, and the UART bytes you sent.
-Each entry shows the tick at which it was applied. **Copy TOML** and
+Each entry shows the tick at which it was applied. Pause the emulator to
+export: the export ends at the paused tick. **Copy TOML** and
 **Download .toml** export the list for
-`essiun run firmware.elf --board <board> --input inputs.toml`. **Open as
-scenario** puts a TypeScript scenario in the scenario editor. The scenario
-waits until each recorded tick and then applies the same input, so running it
-replays the session exactly. Running a scenario reloads the board, so the
+`essiun run firmware.elf --board <board> --input inputs.toml --timeout <tick>`
+(the file header gives the tick). **Open as scenario** puts a TypeScript
+scenario in the scenario editor without replacing your saved scenario draft
+(Ctrl+Z restores the previous text). The scenario waits until each recorded
+tick and then applies the same input, so running it replays the session
+exactly. Running a scenario reloads the board, so the
 list can no longer be exported after a scenario run; press Reset to start a
 new recording.
+
+On a phone the pins on the drawing are too small to tap, so use
+**Drive pins** below the board: it lists every drivable pin as a full-size
+button with its current level.
 
 ## Sharing links
 

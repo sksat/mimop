@@ -30,7 +30,10 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
   let library: { dispose(): void } | undefined;
   return {
     setValue(next) {
-      if (model.getValue() !== next) model.setValue(next);
+      if (model.getValue() !== next) {
+        editor.executeEdits("essiun", [{ range: model.getFullModelRange(), text: next }]);
+        editor.pushUndoStop();
+      }
     },
     getValue: () => model.getValue(),
     onChange(callback) {

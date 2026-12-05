@@ -35,7 +35,7 @@ async function loadDualUartFirmware(page: Page) {
   await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(DUAL_UART_ELF);
-  await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 }
 
 test.describe("WF-D: per-port UART panes", () => {
@@ -61,7 +61,7 @@ test.describe("WF-D: per-port UART panes", () => {
     page,
   }) => {
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     await expect(outputPane(page, 0)).toHaveValue(/port0 ready/, {
       timeout: 5000,
@@ -80,7 +80,7 @@ test.describe("WF-D: per-port UART panes", () => {
 
   test("keeps both panes visible and focus in UART1 while UART0 is collapsed", async ({ page }) => {
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(outputPane(page, 0)).toHaveValue(/port0 ready/);
     await expect(outputPane(page, 1)).toHaveValue(/port1 ready/);
     await page.getByRole("button", { name: /^UART0\b/ }).click();
@@ -95,7 +95,7 @@ test.describe("WF-D: per-port UART panes", () => {
 
   test("delivers UART1 keystrokes to UART1's RX FIFO", async ({ page }) => {
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(outputPane(page, 1)).toHaveValue(/port1 ready/, {
       timeout: 5000,
     });
@@ -116,7 +116,7 @@ test.describe("WF-D: per-port UART panes", () => {
 
   test("delivers UART0 keystrokes to UART0's RX FIFO", async ({ page }) => {
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(outputPane(page, 0)).toHaveValue(/port0 ready/, {
       timeout: 5000,
     });
@@ -136,7 +136,7 @@ test.describe("WF-D: per-port UART panes", () => {
     // The end-to-end shape of the feature: two ports transmitting and
     // receiving at the same time, each staying in its own lane.
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(outputPane(page, 0)).toHaveValue(/port0 ready/, {
       timeout: 5000,
     });
@@ -159,7 +159,7 @@ test.describe("WF-D: per-port UART panes", () => {
     page,
   }) => {
     await loadDualUartFirmware(page);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(outputPane(page, 1)).toHaveValue(/port1 ready/, {
       timeout: 5000,
     });

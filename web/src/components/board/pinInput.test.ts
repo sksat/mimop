@@ -53,4 +53,14 @@ describe("pin input", () => {
     key("a", false);
     expect(onDrive).toHaveBeenCalledTimes(1);
   });
+  it("ignores a second click while a drive is pending", () => {
+    const onDrive = vi.fn();
+    const pending = new Map<number, "high" | "low" | "release">();
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), pending, onDrive };
+    const { onClick } = pinHandlers(input, 3);
+    onClick();
+    pending.set(3, "high");
+    onClick();
+    expect(onDrive).toHaveBeenCalledTimes(1);
+  });
 });

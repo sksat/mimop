@@ -25,6 +25,7 @@ interface PicoBoardProps {
 const PICO_CONFIG: BoardConfig = {
   svgRaw: picoBoardSvgRaw,
   artId: "rp-pico",
+  resetLabel: "RUN (reset)",
   ledLabel: "GPIO25 LED",
   ledSvgTransform: picoLedTransform,
   pinLayout: { ...PICO_PIN_LAYOUT, bottom: PICO_DEBUG_PAD_LAYOUT },

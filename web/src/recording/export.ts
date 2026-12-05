@@ -6,8 +6,12 @@ const text = (bytes: number[]) => String.fromCharCode(...bytes);
 // forbids a raw DEL, and U+2028/2029 are escaped for readability.
 const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-export function toInputScriptToml(entries: RecordedInput[], opts: { board: string }): string {
-  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>`, "version = 1"];
+export function toInputScriptToml(entries: RecordedInput[], opts: { board: string; endTick?: number; sysClkHz?: number }): string {
+  const endTick = opts.endTick ?? 0;
+  const timed = endTick > 0;
+  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>${timed ? ` --timeout ${endTick}` : ""}`];
+  if (timed && opts.sysClkHz && opts.sysClkHz > 0) lines.push(`# Recording ended at tick ${endTick} (${formatTick(endTick, opts.sysClkHz)})`);
+  lines.push("version = 1");
   for (const { tick, action } of entries) {
     lines.push("");
     if (action.kind === "uart" && printable(action.bytes)) lines.push(`# ${quoted(text(action.bytes))}`);

@@ -6,6 +6,8 @@ export type DriveLevel = "high" | "low" | "release";
 export interface BoardInputProps {
   enabled: boolean;
   driven: Map<number, "high" | "low">;
+  pending?: Map<number, DriveLevel>;
+  disabledReason?: string;
   onDrive: (pin: number, level: DriveLevel) => void;
   caps?: InputCapabilities;
   onReset?: () => void;
@@ -19,8 +21,12 @@ export function pinAriaLabel(label: string, level: "high" | "low" | undefined): 
 export function pinEnabled(input: BoardInputProps | undefined, pin: number | undefined): boolean {
   return !!input && pin !== undefined && (!input.caps || canDriveGpio(input.caps, pin));
 }
+export function pinTitle(input: BoardInputProps | undefined, pin: number | undefined, label: string): string | undefined {
+  if (!pinEnabled(input, pin) || !input || pin === undefined) return undefined;
+  return input.enabled ? pinAriaLabel(label, input.driven.get(pin)) : input.disabledReason ?? pinAriaLabel(label, input.driven.get(pin));
+}
 export function pinHandlers(input: BoardInputProps, pin: number) {
-  const activate = () => { if (input.enabled) input.onDrive(pin, nextDrive(input.driven.get(pin))); };
+  const activate = () => { if (input.enabled && !input.pending?.has(pin)) input.onDrive(pin, nextDrive(input.driven.get(pin))); };
   return {
     onClick: activate,
     onKeyDown: (event: KeyboardEvent<SVGGElement>) => {

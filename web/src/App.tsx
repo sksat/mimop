@@ -23,6 +23,7 @@ import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
+import { PinInputList } from "./components/board/PinInputList";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
 import { useShareLink } from "./hooks/useShareLink";
@@ -133,17 +134,17 @@ function Workbench({
   const loadBusy = emu.loadInProgress || readingFile;
   const boardInput: BoardInputProps = {
     enabled: emu.loaded && emu.wasmReady && !scenarioBusy,
+    disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : !emu.loaded ? "Load firmware to drive pins" : undefined,
     driven: drivenPins(emu.recording ?? initialRecording()),
+    pending: emu.pendingDrives,
     caps: emu.inputCaps,
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
   };
-  const { running, pause } = emu;
   const openRecordedScenario = useCallback((source: string) => {
-    if (running) pause();
-    setScenarioSource(source);
+    showShared(source);
     setScenarioOpenRequest((n) => n + 1);
-  }, [running, pause, setScenarioSource]);
+  }, [showShared]);
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);
@@ -383,6 +384,7 @@ function Workbench({
           )}
           <div className="workbench-sidebar">
             <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
+            <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
           </div>
           <div className="uart-container">
             <h2 className="output-heading">Output</h2>
@@ -429,6 +431,7 @@ function Workbench({
               endTick={emu.tick}
               buttons={emu.inputCaps?.buttons ?? []}
               enabled={boardInput.enabled}
+              running={emu.running}
               onButton={(name, pressed) => emu.sendBoardInput({ kind: "button", name, pressed })}
               onOpenScenario={emu.scenario ? openRecordedScenario : undefined}
             />

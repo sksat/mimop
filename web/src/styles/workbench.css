@@ -206,6 +206,13 @@ body {
   gap: 6px;
 }
 
+.pico-board-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
 .pico-label-toggle {
   font-size: 10px;
   padding: 3px 10px;
@@ -1087,12 +1094,14 @@ body {
   pointer-events: all;
   cursor: pointer;
 }
+.uno-board-art [role="button"] { cursor: pointer; pointer-events: all; }
+.uno-board-art [role="button"][aria-disabled="true"] { cursor: default; }
 
 .pico-board-labels [role="button"][aria-disabled="true"] {
   cursor: default;
 }
 
-.pico-board-labels [role="button"]:focus-visible > rect:first-child,
+.pico-board-labels [role="button"]:focus-visible > rect:first-of-type,
 .uno-board-art [role="button"]:focus-visible > rect {
   stroke: var(--text-primary);
   stroke-width: 3px;
@@ -1108,10 +1117,6 @@ body {
 }
 
 .board-reset {
-  position: absolute;
-  top: 47%;
-  left: 43%;
-  z-index: 1;
   font-size: 10px;
 }
 
@@ -1119,9 +1124,10 @@ body {
   position: relative;
 }
 
-.uno-board-art .board-reset {
-  position: absolute;
-  left: 42%;
-  top: 28%;
-  font-size: 10px;
+.pin-input-list { margin-top: 8px; }
+.pin-input-list summary { cursor: pointer; min-height: 24px; min-width: 24px; }
+.pin-input-list-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.pin-input-list button { min-height: 24px; min-width: 24px; }
+@media (max-width: 719px) {
+  .pin-input-list button, .pin-input-list summary, .board-reset { min-height: 44px; min-width: 44px; }
 }

@@ -3,6 +3,7 @@ import type { Board } from "../wasm";
 import type { InputCapabilities } from "../recording/types";
 import { initialRecording, recordingReducer } from "../recording/log";
 import type { BoardInputAction } from "../worker/protocol";
+import type { DriveLevel } from "../components/board/pinInput";
 import type {
   GpioSnapshot,
   LedRgb,
@@ -18,6 +19,12 @@ export function useEmulatorWorker(board: Board) {
   const [workerGeneration, setWorkerGeneration] = useState(0);
   const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
   const [recording, dispatchRecording] = useState(initialRecording);
+  const [pendingDrives, setPendingDrives] = useState<Map<number, DriveLevel>>(() => new Map());
+  const pendingDrivesRef = useRef(new Map<number, DriveLevel>());
+  const clearPendingDrives = () => {
+    pendingDrivesRef.current.clear();
+    setPendingDrives(new Map());
+  };
   const [recordingBoard, setRecordingBoard] = useState(board);
   const record = (event: Parameters<typeof recordingReducer>[1]) => dispatchRecording((state) => recordingReducer(state, event));
   const [scenarioState, setScenarioState] = useState(initialScenarioClientState);
@@ -225,6 +232,7 @@ export function useEmulatorWorker(board: Board) {
     setLoaded(false);
     setInputCaps(undefined);
     dispatchRecording(initialRecording());
+    clearPendingDrives();
     setLoading(true);
     setRunning(false);
     setTick(0);
@@ -240,6 +248,7 @@ export function useEmulatorWorker(board: Board) {
     lastGoodLoadRef.current = null;
     loadKindRef.current = null;
     recoveringRef.current = false;
+    pendingDrivesRef.current.clear();
   }, [board]);
 
   function send(cmd: WorkerCommand) {
@@ -363,18 +372,30 @@ export function useEmulatorWorker(board: Board) {
             typeof event.epoch !== "number" ||
             event.epoch < uartEpochRef.current
           ) break;
+          if (event.message.startsWith("board_input:")) clearPendingDrives();
           setWarning(event.message);
           break;
         case "recording":
           if (event.epoch < uartEpochRef.current) break;
+          clearPendingDrives();
           if (event.state === "fresh") record({ type: "fresh" });
           else record({ type: "invalid", reason: event.reason });
           break;
         case "input_applied":
           if (event.epoch < uartEpochRef.current) break;
+          if (event.entry.action.kind === "gpio" && pendingDrivesRef.current.get(event.entry.action.pin) === event.entry.action.level) {
+            pendingDrivesRef.current.delete(event.entry.action.pin);
+            setPendingDrives(new Map(pendingDrivesRef.current));
+          }
           record({ type: "applied", entry: event.entry });
           break;
+        case "host_drives":
+          if (event.epoch < uartEpochRef.current) break;
+          clearPendingDrives();
+          record({ type: "host_drives", driven: event.driven });
+          break;
         case "error":
+          clearPendingDrives();
           if (loadingRef.current) {
             setLoadBusy(false);
             loadingRef.current = false;
@@ -640,6 +661,11 @@ export function useEmulatorWorker(board: Board) {
   );
 
   const sendBoardInput = useCallback((action: BoardInputAction) => {
+    if (action.kind === "gpio") {
+      if (pendingDrivesRef.current.has(action.pin)) return;
+      pendingDrivesRef.current.set(action.pin, action.level);
+      setPendingDrives(new Map(pendingDrivesRef.current));
+    }
     send({ type: "board_input", action });
   }, []);
 
@@ -690,6 +716,7 @@ export function useEmulatorWorker(board: Board) {
     inputCaps: recordingBoard === board ? inputCaps : undefined,
     recording: recordingBoard === board ? recording : initialRecording(),
     sendBoardInput,
+    pendingDrives: recordingBoard === board ? pendingDrives : new Map<number, DriveLevel>(),
     scenario: scenarioState,
     runScenario,
     stopScenario,

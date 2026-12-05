@@ -28,6 +28,7 @@ interface MockBridge {
   push_uart_rx_bytes: ReturnType<typeof vi.fn>;
   input_capabilities_json: ReturnType<typeof vi.fn>;
   drive_gpio: ReturnType<typeof vi.fn>;
+  host_gpio_drives_json: ReturnType<typeof vi.fn>;
   set_button: ReturnType<typeof vi.fn>;
   board_reset: ReturnType<typeof vi.fn>;
 }
@@ -83,6 +84,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     ),
     input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":["key"],"adcChannels":0,"uartPorts":1,"reset":true}'),
     drive_gpio: vi.fn(),
+    host_gpio_drives_json: vi.fn(() => "{}"),
     set_button: vi.fn(),
     board_reset: vi.fn(),
     ...overrides,

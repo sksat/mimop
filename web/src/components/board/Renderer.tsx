@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import type { PinColor } from "./pinColors";
-import { pinButtonProps, pinEnabled, type BoardInputProps } from "./pinInput";
+import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 
 interface PinDef {
@@ -47,6 +47,7 @@ export interface BoardConfig {
    * on SVG internals. Optional so ad-hoc configs (tests) can omit it.
    */
   artId?: string;
+  resetLabel?: string;
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
@@ -149,6 +150,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                   data-gpio-active={active || undefined}
                   {...pinButtonProps(input, p.gpio, p.label)}
                 >
+                  {pinTitle(input, p.gpio, p.label) && <title>{pinTitle(input, p.gpio, p.label)}</title>}
                   <rect
                     x={layout.left.x}
                     y={y - halfLabelH}
@@ -224,6 +226,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                   data-gpio-active={active || undefined}
                   {...pinButtonProps(input, p.gpio, p.label)}
                 >
+                  {pinTitle(input, p.gpio, p.label) && <title>{pinTitle(input, p.gpio, p.label)}</title>}
                   <rect
                     x={layout.right.x}
                     y={y - halfLabelH}
@@ -318,11 +321,6 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             })}
           </svg>
         )}
-        {input?.caps?.reset && (
-          <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>
-            RUN (reset)
-          </button>
-        )}
       </div>
       <div className="pico-board-footer">
         {config.boardBadge}
@@ -336,14 +334,18 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           </div>
         )}
 
-        <button
-          className="btn pico-label-toggle"
-          onClick={toggleLabels}
-          type="button"
-          aria-label={showLabels ? "Hide pin labels" : "Show pin labels"}
-        >
-          {showLabels ? "Hide Pinout" : "Show Pinout"}
-        </button>
+        {/* One row, so the reset control does not add height to the bounded mobile board. */}
+        <div className="pico-board-footer-actions">
+          {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>{config.resetLabel ?? "Reset"}</button>}
+          <button
+            className="btn pico-label-toggle"
+            onClick={toggleLabels}
+            type="button"
+            aria-label={showLabels ? "Hide pin labels" : "Show pin labels"}
+          >
+            {showLabels ? "Hide Pinout" : "Show Pinout"}
+          </button>
+        </div>
       </div>
     </div>
   );

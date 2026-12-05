@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { RecordingState } from "../recording/log";
 import { exportBlockReason } from "../recording/log";
@@ -13,6 +13,7 @@ interface Props {
   endTick: number;
   buttons: string[];
   enabled: boolean;
+  running?: boolean;
   onButton: (name: string, pressed: boolean) => void;
   onOpenScenario?: (source: string) => void;
 }
@@ -30,6 +31,12 @@ function MomentaryButton({ name, enabled, onButton }: {
   onButton: Props["onButton"];
 }) {
   const down = useRef(false);
+  useEffect(() => {
+    if (!enabled && down.current) {
+      down.current = false;
+      onButton(name, false);
+    }
+  }, [enabled, name, onButton]);
   const set = (pressed: boolean) => {
     if (pressed && (!enabled || down.current)) return;
     if (!pressed && !down.current) return;
@@ -60,11 +67,11 @@ function MomentaryButton({ name, enabled, onButton }: {
 }
 
 export function RecordedInputs({
-  board, recording, sysClkHz, endTick, buttons, enabled, onButton, onOpenScenario,
+  board, recording, sysClkHz, endTick, buttons, enabled, running = false, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
-  const reason = exportBlockReason(recording);
-  const toml = () => toInputScriptToml(recording.entries, { board });
+  const reason = running ? "Pause to export the recording" : exportBlockReason(recording);
+  const toml = () => toInputScriptToml(recording.entries, { board, endTick, sysClkHz });
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(toml());
@@ -91,7 +98,7 @@ export function RecordedInputs({
   return (
     <section className="recorded-inputs" aria-label="Recorded inputs">
       <details>
-        <summary>Recorded inputs ({recording.entries.length})</summary>
+        <summary>Recorded inputs ({recording.entries.length}){recording.truncated ? " · truncated" : recording.status === "recording" ? " · recording" : recording.status === "invalid" ? " · invalid" : ""}</summary>
         <div className="recorded-inputs-body">
           <p>{statusText(recording)}</p>
           {recording.entries.length > 200 && (
@@ -111,7 +118,7 @@ export function RecordedInputs({
               ))}
             </tbody>
           </table>
-          {reason && recording.status !== "invalid" && <p>{reason}</p>}
+          {reason && (running || recording.status !== "invalid") && <p>{reason}</p>}
           <div className="recorded-inputs-actions">
             <button type="button" disabled={!!reason} onClick={() => void copy()}>
               Copy TOML

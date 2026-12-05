@@ -127,6 +127,7 @@ export type WorkerEvent =
   | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }
+  | { type: "host_drives"; epoch: number; driven: Record<number, "high" | "low"> }
   | { type: "recording"; epoch: number; state: "fresh" }
   | { type: "recording"; epoch: number; state: "invalid"; reason: string }
   /**

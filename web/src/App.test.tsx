@@ -4,6 +4,7 @@ import App from "./App";
 import { BOARDS, BOARD_UART_PORTS } from "./boards";
 import type { Board } from "./wasm";
 import type { RecordingState } from "./recording/log";
+import { initialScenarioClientState } from "./hooks/scenarioClient";
 
 /**
  * WF-D: the emulator hook is stubbed, but tests need to reach into the
@@ -15,6 +16,8 @@ const hookState = {
   loaded: false,
   inputCaps: undefined as { gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; reset: boolean } | undefined,
   recording: undefined as RecordingState | undefined,
+  scenarioAvailable: false,
+  tick: 0,
   sendBoardInput: vi.fn(),
   uiState: null as string | null,
   uartEpoch: 0,
@@ -59,7 +62,13 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     loaded: hookState.loaded,
     inputCaps: hookState.inputCaps,
     recording: hookState.recording,
+    scenario: hookState.scenarioAvailable ? initialScenarioClientState : undefined,
     sendBoardInput: hookState.sendBoardInput,
+    pendingDrives: new Map(),
+    runScenario: vi.fn(),
+    stopScenario: vi.fn(),
+    compileScenario: vi.fn(),
+    requestScenarioTypes: vi.fn(),
     uiState: hookState.uiState ?? (hookState.loaded ? "ready" : "no-firmware"),
     fileName: hookState.loaded ? "blink.elf" : null,
     loadError: null,
@@ -67,7 +76,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     running: false,
     halted: false,
     haltReason: undefined,
-    tick: 0,
+    tick: hookState.tick,
     sysClkHz: 125_000_000,
     speed: undefined,
     targetSpeed: "unlimited" as const,
@@ -116,6 +125,8 @@ beforeEach(() => {
   hookState.loaded = false;
   hookState.inputCaps = undefined;
   hookState.recording = undefined;
+  hookState.scenarioAvailable = false;
+  hookState.tick = 0;
   hookState.sendBoardInput = vi.fn();
   hookState.uiState = null;
   hookState.uartEpoch = 0;
@@ -657,11 +668,25 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
   hookState.inputCaps = { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true };
   hookState.recording = { status: "recording", truncated: false, driven: {}, entries: [] };
   const { rerender } = render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "GP3: released. Activate to drive high" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "GP3: released. Activate to drive high" })[0]);
   expect(hookState.sendBoardInput).toHaveBeenCalledWith({ kind: "gpio", pin: 3, level: "high" });
   hookState.recording = { status: "recording", truncated: false, driven: { 3: "high" }, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
   rerender(<App />);
-  expect(screen.getByRole("button", { name: "GP3: driven high. Activate to drive low" }).querySelector(".board-pin-badge")?.textContent).toBe("H");
-  fireEvent.click(screen.getByText("Recorded inputs (1)"));
+  expect(screen.getAllByRole("button", { name: "GP3: driven high. Activate to drive low" })[0].querySelector(".board-pin-badge")?.textContent).toBe("H");
+  fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
   expect(screen.getByText("GP3 high")).toBeTruthy();
+});
+
+it("opens a recorded scenario at the paused tick without persisting the board draft", () => {
+  localStorage.setItem(STORAGE_KEY, "pico");
+  localStorage.setItem("essiun-scenario:pico", "saved draft");
+  hookState.loaded = true;
+  hookState.scenarioAvailable = true;
+  hookState.tick = 4000;
+  hookState.recording = { status: "recording", truncated: false, driven: {}, entries: [{ tick: 1000, action: { kind: "gpio", pin: 3, level: "high" } }] };
+  render(<App />);
+  fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
+  fireEvent.click(screen.getByRole("button", { name: "Open as scenario" }));
+  expect(localStorage.getItem("essiun-scenario:pico")).toBe("saved draft");
+  expect((screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement).value).toContain("await at(4000n)");
 });

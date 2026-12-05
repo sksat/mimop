@@ -78,7 +78,7 @@ test.describe("RTT/defmt browser integration", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(DEFMT_FIRMWARE);
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // defmt Output panel should appear with decoded messages
     await expect(page.getByRole("button", { name: /^defmt$/ })).toBeVisible({
@@ -97,7 +97,7 @@ test.describe("RTT/defmt browser integration", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(RTT_FIRMWARE);
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // RTT Output panel should appear with raw text
     await expect(page.getByRole("button", { name: /^RTT$/ })).toBeVisible({ timeout: 10000 });
@@ -113,7 +113,7 @@ test.describe("RTT/defmt browser integration", () => {
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(DEFMT_FIRMWARE);
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByRole("button", { name: /^defmt$/ })).toBeVisible({
       timeout: 10000,
     });

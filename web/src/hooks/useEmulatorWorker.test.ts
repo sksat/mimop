@@ -38,6 +38,18 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("keeps a GPIO drive pending until its matching acknowledgment or rejection", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "high" }));
+    expect(result.current.pendingDrives.get(3)).toBe("high");
+    act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "high" }));
+    expect(mockWorker.postMessage.mock.calls.filter(([cmd]) => cmd.type === "board_input")).toHaveLength(1);
+    simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 2, action: { kind: "gpio", pin: 3, level: "high" } } });
+    expect(result.current.pendingDrives.size).toBe(0);
+    act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "low" }));
+    simulateEvent({ type: "warning", epoch: 0, message: "board_input: unsupported" });
+    expect(result.current.pendingDrives.size).toBe(0);
+  });
   it("tracks recording acknowledgments and filters stale epochs", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 1, reset: true } });

@@ -74,11 +74,15 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.stopScheduling();
     ctx.post({ type: "scenario_fatal", message: String(error) });
   }
+  function postHostDrives() {
+    if (scenarioBridge) ctx.post({ type: "host_drives", epoch: ctx.uartEpoch, driven: JSON.parse(scenarioBridge.host_gpio_drives_json()) });
+  }
   function finishScenario(result: Record<string, unknown>) {
     scenarioRunning = false;
     ctx.stopScheduling();
     ctx.drainUart();
     ctx.drainRtt();
+    postHostDrives();
     ctx.post({
       type: "scenario_done",
       epoch: ctx.uartEpoch,
@@ -280,6 +284,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
             ctx.stopScheduling();
             ctx.drainUart();
             ctx.drainRtt();
+            postHostDrives();
             ctx.post({
               type: "scenario_stopped",
               epoch: ctx.uartEpoch,

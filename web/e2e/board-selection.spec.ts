@@ -29,7 +29,7 @@ test.describe("Board Selection", () => {
 
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
     // XIAO pin labels should be visible
-    await expect(page.getByText("D0/A0")).toBeVisible();
+    await expect(page.getByText("D0/A0", { exact: true })).toBeVisible();
     await expect(page.getByText("D10/MOSI")).toBeVisible();
   });
 
@@ -50,10 +50,10 @@ test.describe("Board Selection", () => {
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
-    await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 
     // Run briefly
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
     await page.getByRole("button", { name: "Pause" }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
@@ -64,7 +64,7 @@ test.describe("Board Selection", () => {
 
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
   });
 
   test("selector remains enabled while running (key remount pattern)", async ({ page }) => {
@@ -73,7 +73,7 @@ test.describe("Board Selection", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
 
     // Selector stays enabled — switching boards cleanly remounts the workbench
@@ -93,7 +93,7 @@ test.describe("Board Selection", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // UART output should appear.
     // UI-7 added an RX input textbox — target the output textarea by its accessible name.

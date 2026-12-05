@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { drivenPins, exportBlockReason, initialRecording, recordingReducer, RECORDING_MAX_ENTRIES } from "./log";
 
 describe("recording reducer", () => {
+  it("shows host drives retained after a scenario without validating its old log", () => {
+    const invalid = recordingReducer(initialRecording(), { type: "invalid", reason: "scenario ran" });
+    const state = recordingReducer(invalid, { type: "host_drives", driven: { 2: "high", 3: "low" } });
+    expect([...drivenPins(state)]).toEqual([[2, "high"], [3, "low"]]);
+    expect(exportBlockReason(state)).toBe("scenario ran");
+  });
   it("starts fresh, keeps applied inputs after invalidation, and tracks physical drives", () => {
     let state = recordingReducer(initialRecording(), { type: "fresh" });
     state = recordingReducer(state, { type: "applied", entry: { tick: 2, action: { kind: "gpio", pin: 3, level: "high" } } });

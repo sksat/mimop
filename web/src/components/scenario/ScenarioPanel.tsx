@@ -72,7 +72,7 @@ export function ScenarioPanel(props: Props) {
 
   useEffect(() => {
     sourceRef.current = source;
-    editorRef.current?.setValue(source);
+    if (editorRef.current?.getValue() !== source) editorRef.current?.setValue(source);
   }, [source]);
 
   useEffect(() => { if (props.openRequest) { setOpen(true); setEdited(true); } }, [props.openRequest]);

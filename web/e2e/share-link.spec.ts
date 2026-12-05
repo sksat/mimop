@@ -17,7 +17,7 @@ if (sample && board) {
   test("opens a sample link without running", async ({ page }) => {
     await page.goto(`/#v=1&board=${board}&sample=${sample.id}&speed=0.5`);
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
-    await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
     await expect(page.getByLabel("Speed")).toHaveValue("0.5");
@@ -44,7 +44,7 @@ if (sample && board) {
         await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
         await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
         await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
-        await expect(opened.getByRole("button", { name: "Run" })).toBeEnabled();
+        await expect(opened.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
         await expect(opened.getByRole("button", { name: "Pause" })).toHaveCount(0);
       } finally {
         await ctx.close();
@@ -56,7 +56,7 @@ if (sample && board) {
 test("invalid shared board leaves empty state usable", async ({ page }) => {
   await page.goto("/#v=1&board=nope");
   await expect(page.getByRole("alert")).toContainText("Unknown board");
-  await expect(page.getByText("Load firmware to start")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Load firmware to start" })).toBeVisible();
 });
 
 test("shares a scenario without starting it on open", async ({ page, context, browser }) => {

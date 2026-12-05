@@ -20,7 +20,7 @@ test.describe("Browser benchmark", () => {
     await select.selectOption("unlimited");
 
     // Run
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // Wait for speed indicator to stabilize (3 measurement intervals)
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 5000 });

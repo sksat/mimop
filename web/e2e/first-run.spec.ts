@@ -53,7 +53,7 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByLabel("Firmware file").setInputFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
   const toggle = page.getByRole("button", { name: "Debug" });
   await toggle.click();
@@ -67,7 +67,7 @@ test("first run and persistent invalid file error", async ({ page }) => {
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "No firmware",
   );
-  await expect(page.getByText("Load firmware to start")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Load firmware to start" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
@@ -80,7 +80,7 @@ test("first run and persistent invalid file error", async ({ page }) => {
     "Ready",
   );
   await expect(page.getByText("blink_simple.elf")).toBeVisible();
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Running",
   );
@@ -123,7 +123,7 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
   const chooser = await chooserPromise;
   await chooser.setFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-  await expect(page.getByRole("button", { name: "Run" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeFocused();
 });
 
 test("sample first run keeps focus and produces UART output", async ({ page }) => {
@@ -133,11 +133,11 @@ test("sample first run keeps focus and produces UART output", async ({ page }) =
   await sample.click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
     .toHaveValue(/port0 ready/, { timeout: 15000 });
   await page.getByRole("button", { name: "Pause" }).click();
-  const reset = page.getByRole("button", { name: "Reset" });
+  const reset = page.getByRole("button", { name: "Reset", exact: true });
   await reset.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
@@ -162,7 +162,7 @@ test("rejects a drop while running", async ({ page }) => {
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Ready",
   );
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
     "Running",
   );

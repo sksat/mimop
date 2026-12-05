@@ -72,6 +72,8 @@ it("drives the MCU pin represented by D2 and respects disabled input", async () 
   const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive, caps: { gpioDriveLo: 1 << 17, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true }, onReset: vi.fn() };
   const { getByRole, rerender } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
   fireEvent.click(getByRole("button", { name: "D2: released. Activate to drive high" }));
+  expect(getByRole("button", { name: "D2: released. Activate to drive high" }).querySelector("title")?.textContent).toContain("D2: released");
+  expect(getByRole("button", { name: "RESET" }).closest(".uno-board-art")).toBeNull();
   expect(onDrive).toHaveBeenLastCalledWith(17, "high");
   input.driven = new Map([[17, "high"]]);
   input.enabled = false;

@@ -1,5 +1,5 @@
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS } from "./pinTables";
-import { pinButtonProps, pinEnabled, type BoardInputProps } from "./pinInput";
+import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 import type { GpioSnapshot } from "../../worker/protocol";
 
@@ -59,6 +59,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               const active = pinActive(gpio, D_PINS_LOW[i]);
               return (
                 <g key={`dl${i}`} {...pinButtonProps(input, D_PINS_LOW[i], `D${i}`)}>
+                  {pinTitle(input, D_PINS_LOW[i], `D${i}`) && <title>{pinTitle(input, D_PINS_LOW[i], `D${i}`)}</title>}
                   <rect
                     data-pin-label={`D${i}`}
                     data-gpio-active={active || undefined}
@@ -88,6 +89,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               const active = pinActive(gpio, D_PINS_HIGH[i]);
               return (
                 <g key={`dh${i}`} {...pinButtonProps(input, D_PINS_HIGH[i], `D${8 + i}`)}>
+                  {pinTitle(input, D_PINS_HIGH[i], `D${8 + i}`) && <title>{pinTitle(input, D_PINS_HIGH[i], `D${8 + i}`)}</title>}
                   <rect
                     data-pin-label={`D${8 + i}`}
                     data-gpio-active={active || undefined}
@@ -118,6 +120,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               const active = pinActive(gpio, A_PINS[i]);
               return (
                 <g key={`a${i}`} {...pinButtonProps(input, A_PINS[i], `A${i}`)}>
+                  {pinTitle(input, A_PINS[i], `A${i}`) && <title>{pinTitle(input, A_PINS[i], `A${i}`)}</title>}
                   <rect
                     data-pin-label={`A${i}`}
                     data-gpio-active={active || undefined}
@@ -250,12 +253,8 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               Arduino
             </text>
           </svg>
-          {input?.caps?.reset && (
-            <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>
-              RESET
-            </button>
-          )}
         </div>
+        {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>RESET</button>}
         <div
           style={{
             display: "flex",

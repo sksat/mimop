@@ -9,6 +9,7 @@ function fixture(start: object, resumes: object[] = [], compiled: object = { ok:
   const bridge = {
     load_elf: vi.fn(), free: vi.fn(), current_tick: vi.fn(() => 0),
     drain_rtt_string: vi.fn(() => ""),
+    host_gpio_drives_json: vi.fn(() => '{"2":"high"}'),
     scenario_start: vi.fn(() => JSON.stringify(start)),
     scenario_resume: vi.fn(() => JSON.stringify(resumes.shift())),
     scenario_stop: vi.fn(() => JSON.stringify({ tick: 4 })),
@@ -50,6 +51,7 @@ describe("scenario session", () => {
     expect(f.scheduled).toHaveLength(1);
     f.scheduled.shift()?.();
     expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_done", tick: 2, passed: true }));
+    expect(f.events).toContainEqual({ type: "host_drives", epoch: 1, driven: { 2: "high" } });
   });
   it("stops and gates ordinary commands while running", async () => {
     const f = fixture({ status: "running", tick: 0 });
@@ -58,6 +60,7 @@ describe("scenario session", () => {
     expect(f.session.gate({ type: "step" })).toBe(true);
     expect(f.events).toContainEqual(expect.objectContaining({ type: "warning", message: "step: scenario owns the emulator until Stop" }));
     f.session.handle({ type: "scenario_stop" });
+    expect(f.events).toContainEqual({ type: "host_drives", epoch: 1, driven: { 2: "high" } });
     expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_stopped", tick: 4 }));
     expect(f.session.gate({ type: "step" })).toBe(false);
   });

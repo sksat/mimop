@@ -24,7 +24,7 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByText("0 ticks")).toBeVisible();
 
     // Buttons disabled before ELF load
-    await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeDisabled();
   });
 
@@ -34,7 +34,7 @@ test.describe("Emulator Web UI", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.locator(".led-status-text").getByText("OFF")).toBeVisible();
@@ -58,7 +58,7 @@ test.describe("Emulator Web UI", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // Should show Running status and Pause button
     await expect(page.getByText("Running")).toBeVisible();
@@ -74,12 +74,12 @@ test.describe("Emulator Web UI", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
 
     await page.getByRole("button", { name: "Pause" }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
-    await expect(page.getByRole("button", { name: "Run" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 
     // Tick should be frozen — record it and verify it doesn't change
     const tickText = await page.getByText(/ticks/).textContent();
@@ -94,7 +94,7 @@ test.describe("Emulator Web UI", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // Wait for UART output to appear.
     // UI-7 added an RX input textbox — target the output textarea by its accessible name.
@@ -108,7 +108,7 @@ test.describe("Emulator Web UI", () => {
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.locator(".led-status-text").getByText("ON")).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "Pause" }).click();
     // Wait for Paused state so ElfLoader is re-enabled
@@ -132,7 +132,7 @@ test.describe("Emulator Web UI", () => {
       path.join(FIRMWARE_DIR, "blink_toggle.elf"),
     );
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     const ledStatus = page.locator(".led-status-text");
 
@@ -153,7 +153,7 @@ test.describe("Emulator Web UI", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // Speed indicator should appear after ~500ms measurement interval
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });

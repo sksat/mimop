@@ -41,6 +41,7 @@ export interface EmulatorBridgeLike {
   snapshot_all_json(): string;
   /** UI-6: GPIO output snapshot (JSON string, split-word). */
   gpio_snapshot_json(): string;
+  host_gpio_drives_json(): string;
   /**
    * WF-E: hand a chunk of RX bytes to the UART's virtual wire. The
    * emulator spreads their arrival over virtual time at the baud rate
@@ -931,7 +932,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
 
     const handle = createHandler(
       (event) => self.postMessage(event),
-      (board) => new EmulatorBridge(board),
+      (board) => new EmulatorBridge(board) as unknown as EmulatorBridgeLike,
       async () => {
         const scenario = await import("essiun-wasm-scenario");
         const scenarioUrl = (
@@ -939,7 +940,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
         ).default;
         await scenario.default({ module_or_path: scenarioUrl });
         return {
-          create: (board: string) => new scenario.EmulatorBridge(board),
+          create: (board: string) => new scenario.EmulatorBridge(board) as unknown as ScenarioBridgeLike,
           compile: (source: string) =>
             scenario.EmulatorBridge.scenario_compile(source),
           types: scenario.scenario_types,

@@ -74,15 +74,25 @@ function cli(args) {
   if (process.env.ESSIUN_BIN) return command(process.env.ESSIUN_BIN, args, temp);
   return command('cargo', ['run', '-q', '-j', '3', '--manifest-path', join(root, 'Cargo.toml'), '-p', 'essiun', '--release', '--', ...args], temp);
 }
-function report(elf, board, seed, limit, source) {
+function report(elf, board, seed, limit, source, verbose = false) {
   const path = join(temp, 'scenario.ts');
   const output = join(temp, 'report.json');
   writeFileSync(path, source);
   const args = ['run', elf, '--board', board, '--scenario', 'scenario.ts', '--seed', seed, '--scenario-report', output];
   if (limit !== undefined) args.push('--timeout', String(limit));
+  if (verbose) args.push('--verbose');
   const result = cli(args);
   if (![0, 1].includes(result.status)) throw new Error(`CLI failed: ${result.error ?? result.stderr}`);
-  return { outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout };
+  return { outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout, gpio: verbose ? cliGpio(result.stderr) : undefined };
+}
+function cliGpio(stderr) {
+  const match = stderr.match(/GPIO:\s*out=0x([0-9a-f]{8})\s+oe=0x([0-9a-f]{8})/i);
+  assert.ok(match, `CLI GPIO summary missing: ${stderr}`);
+  return { outputLo: parseInt(match[1], 16), outputEnableLo: parseInt(match[2], 16) };
+}
+function lowGpio(snapshot) {
+  // The CLI summary has eight hex digits per field, so only the low 32 bits are comparable.
+  return { outputLo: snapshot.outputLo >>> 0, outputEnableLo: snapshot.outputEnableLo >>> 0 };
 }
 function compare(label, expected, actual) {
   try { assert.deepStrictEqual(actual, expected); }
@@ -292,17 +302,19 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
   }
   const label = `recorded ${name}`;
   const interactive = interactiveRun(elf, board, recordedActions(name, seed), seed);
-  writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board }));
-  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick)]);
+  writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board, endTick: interactive.endTick, sysClkHz: interactive.sysClkHz }));
+  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose']);
   assert.equal(replay.status, 0, `${label} CLI replay: ${replay.error ?? replay.stderr}`);
   compare(`${label} TOML UART0`, interactive.uart, replay.stdout);
+  compare(`${label} TOML GPIO`, lowGpio(interactive.gpio), cliGpio(replay.stderr));
   compare(`${label} applied TOML events`, interactive.entries, inputEvents(readFileSync(join(temp, 'out.toml'), 'utf8')));
   const source = toScenarioTs(interactive.entries, { board, sysClkHz: interactive.sysClkHz, endTick: interactive.endTick });
-  const expected = report(elf, board, String(seed), undefined, source);
+  const expected = report(elf, board, String(seed), undefined, source, true);
   assert.equal(expected.outcome.passed, true, `${label} CLI scenario: ${JSON.stringify(expected.outcome.failure)}`);
   compare(`${label} CLI scenario inputs`, interactive.entries.map(({ tick, action }, index) => ({ index, tick, action: inputAction(action) })),
     expected.outcome.inputs.map(({ index, tick, action }) => ({ index, tick, action })));
   compare(`${label} CLI scenario UART0`, interactive.uart, expected.uart);
+  compare(`${label} CLI scenario GPIO`, lowGpio(interactive.gpio), expected.gpio);
   let random = seed;
   for (const [schedule, budgets] of [
     ['fixed', (step) => [1, 997, 1e12][Math.min(step, 2)]],

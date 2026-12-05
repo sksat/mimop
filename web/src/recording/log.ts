@@ -3,7 +3,8 @@ import type { RecordedInput } from "./types";
 /**
  * `driven` is the live host drive per pin, kept apart from `entries`: the log
  * stops growing when truncated and outlives a board reload when invalidated,
- * but the drawing must always show what the board currently has applied.
+ * but the drawing must always show what the board currently has applied,
+ * including drives retained by the scenario bridge after a run.
  */
 export interface RecordingState {
   entries: RecordedInput[];
@@ -13,8 +14,8 @@ export interface RecordingState {
   driven: Readonly<Record<number, "high" | "low">>;
 }
 export const RECORDING_MAX_ENTRIES = 10000;
-/** `invalid` always follows a board reload (failed load, scenario start), which clears host drives. */
-export type RecordingEvent = { type: "fresh" } | { type: "invalid"; reason: string } | { type: "applied"; entry: RecordedInput };
+/** Scenario completion replaces the drive view without making the log valid for export. */
+export type RecordingEvent = { type: "fresh" } | { type: "invalid"; reason: string } | { type: "applied"; entry: RecordedInput } | { type: "host_drives"; driven: RecordingState["driven"] };
 export function initialRecording(): RecordingState {
   return { entries: [], status: "idle", truncated: false, driven: {} };
 }
@@ -32,6 +33,8 @@ export function recordingReducer(s: RecordingState, ev: RecordingEvent): Recordi
       return { entries: [], status: "recording", truncated: false, driven: {} };
     case "invalid":
       return { ...s, status: "invalid", reason: ev.reason, driven: {} };
+    case "host_drives":
+      return { ...s, driven: ev.driven };
     case "applied": {
       const driven = applyDrive(s.driven, ev.entry);
       if (s.entries.length >= RECORDING_MAX_ENTRIES) return { ...s, truncated: true, driven };

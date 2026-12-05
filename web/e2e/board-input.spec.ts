@@ -14,15 +14,27 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   await gp3.click();
   await expect(gp3).toHaveAttribute("aria-label", /driven high/);
   await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
-  await page.getByText("Recorded inputs (1)").click();
+  await page.getByText(/Recorded inputs \(1\)/).click();
   await expect(page.getByText("GP3 high")).toBeVisible();
   await page.getByRole("button", { name: "RUN (reset)" }).click();
-  await expect(page.getByText("Recorded inputs (2)")).toBeVisible();
+  await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
+  const uart0 = page.locator('textarea[aria-label="UART0 Output (output)"]');
+  const uartBefore = await uart0.inputValue();
+  const gp4 = page.locator('.pico-board-labels [data-pin-label="GP4"]');
+  const gp4Before = await gp4.getAttribute("data-gpio-active");
+  const gp3Before = await gp3.getAttribute("aria-label");
+  expect(gp3Before).toMatch(/driven high/);
   await page.getByRole("button", { name: "Open as scenario" }).click();
   await expect(page.locator(".monaco-editor")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".monaco-editor")).toContainText("s.gpio(3).set(true)");
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(uart0).toHaveValue(uartBefore);
+  if (gp4Before === null) await expect(gp4).not.toHaveAttribute("data-gpio-active");
+  else await expect(gp4).toHaveAttribute("data-gpio-active", gp4Before);
+  await expect(gp3).toHaveAttribute("aria-label", /driven high/);
 });
 
 test("UNO D2 drive and keyboard Space", async ({ page }) => {
@@ -34,4 +46,24 @@ test("UNO D2 drive and keyboard Space", async ({ page }) => {
   await d2.focus();
   await page.keyboard.press("Space");
   await expect(d2).toHaveAttribute("aria-label", /driven low/);
+  await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();
+});
+
+test.describe("phone viewport", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("Pico pin list has touch sized controls without horizontal overflow", async ({ page }) => {
+    await loadSample(page, "pico", "s6|GPIO.*mirror");
+    await page.getByText("Drive pins", { exact: true }).click();
+    const gp3 = page.locator('.pin-input-list button[aria-label^="GP3:"]');
+    await gp3.click();
+    await expect(gp3).toHaveText("GP3 · H");
+    await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
+    for (const button of [gp3, page.getByRole("button", { name: "RUN (reset)" })]) {
+      const box = await button.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
 });

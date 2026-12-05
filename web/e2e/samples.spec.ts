@@ -89,7 +89,7 @@ for (const board of [
       await expect(status).toHaveText("No firmware");
       await page.getByRole("button", { name: new RegExp(sample.title) }).click();
       await expect(status).toHaveText("Ready");
-      await page.getByRole("button", { name: "Run" }).click();
+      await page.getByRole("button", { name: "Run", exact: true }).click();
 
       if (sample.id.endsWith("blink")) {
         if (board === "xiao-rp2040") {
@@ -136,7 +136,7 @@ for (const board of [
         }
       }
 
-      await page.getByRole("button", { name: "Reset" }).click();
+      await page.getByRole("button", { name: "Reset", exact: true }).click();
       await expect(status).toHaveText("Ready");
       await expect(page.getByText("0 ticks")).toBeVisible();
       await expect(page.locator(".elf-file-name")).toHaveText(

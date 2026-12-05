@@ -1,0 +1,44 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { PinInputList } from "./PinInputList";
+
+// jsdom does not toggle <details> on a summary click, so open it as the browser would.
+function openList(container: HTMLElement) {
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+}
+
+it("keeps the pin buttons out of the DOM while collapsed", () => {
+  const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive: vi.fn(), caps: { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true } };
+  const { container } = render(<PinInputList board="pico" input={input} />);
+  expect(screen.queryByRole("button", { name: /GP3:/ })).toBeNull();
+  openList(container);
+  expect(screen.getByRole("button", { name: /GP3:/ })).toBeTruthy();
+});
+
+it("offers labeled pin controls and keeps pending drives locked", () => {
+  const onDrive = vi.fn();
+  const input = { enabled: true, driven: new Map<number, "high" | "low">(), pending: new Map<number, "high" | "low" | "release">(), onDrive, caps: { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true } };
+  const view = render(<PinInputList board="pico" input={input} />);
+  openList(view.container);
+  fireEvent.click(screen.getByRole("button", { name: /GP3: released/ }));
+  input.pending.set(3, "high");
+  view.rerender(<PinInputList board="pico" input={input} />);
+  fireEvent.click(screen.getByRole("button", { name: /GP3: released/ }));
+  expect(onDrive).toHaveBeenCalledTimes(1);
+  input.pending.clear();
+  input.driven.set(3, "high");
+  view.rerender(<PinInputList board="pico" input={input} />);
+  expect(screen.getByText("Drive pins (1 held)")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /GP3: driven high/ }).textContent).toBe("GP3 · H");
+});
+
+it("shows one reason and disables every pin when inputs are locked", () => {
+  const input = { enabled: false, disabledReason: "Pins are locked while a scenario runs", driven: new Map<number, "high" | "low">(), onDrive: vi.fn(), caps: { gpioDriveLo: (1 << 2) | (1 << 3), gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true } };
+  const { container } = render(<PinInputList board="pico" input={input} />);
+  openList(container);
+  expect(screen.getAllByText("Pins are locked while a scenario runs")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: /GP2:/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /GP3:/ })).toBeDisabled();
+});

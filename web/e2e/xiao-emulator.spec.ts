@@ -28,7 +28,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeDisabled();
   });
 
@@ -38,7 +38,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
   });
 
@@ -58,7 +58,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Pause" }),
@@ -80,7 +80,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // UI-7 added an RX input textbox — target the output textarea by its accessible name.
     const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
@@ -93,7 +93,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(
       page.getByRole("textbox", { name: "UART0 Output (output)" })
     ).toHaveValue(/hello/, {
@@ -117,7 +117,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
   });
@@ -146,7 +146,7 @@ test.describe("XIAO RP2040 Board UI", () => {
   test("shows pin labels by default", async ({ page }) => {
     const labels = page.locator(".pico-board-labels");
     await expect(labels).toBeVisible();
-    await expect(labels.getByText("D0/A0")).toBeVisible();
+    await expect(labels.getByText("D0/A0", { exact: true })).toBeVisible();
     await expect(labels.getByText("D6/TX")).toBeVisible();
     await expect(labels.getByText("D10/MOSI")).toBeVisible();
     await expect(labels.getByText("D7/RX")).toBeVisible();
@@ -214,7 +214,7 @@ test.describe("XIAO RP2040 Board UI", () => {
       path.join(FIRMWARE_DIR, "blink_simple.elf"),
     );
 
-    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // RGB LED indicators should appear (R, G, B text elements)
     await expect(page.locator(".xiao-led-indicator")).toHaveCount(3, {
