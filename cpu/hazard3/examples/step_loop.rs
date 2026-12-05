@@ -4,7 +4,7 @@ use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--list") {
-        println!("alu32 rp2350 mixed16 loadstore trap amo nocache");
+        println!("alu32 rp2350 mixed16 loadstore trap amo nocache bitmanip zcmp");
         return;
     }
     let workload = args.get(1).map(String::as_str).unwrap_or("alu32");
@@ -20,6 +20,8 @@ fn main() {
         "loadstore" => &[0x00052583, 0x00158593, 0x00b52023, 0xff5ff06f],
         "trap" => &[0x00000073, 0xffdff06f],
         "amo" => &[0x00b525af, 0xffdff06f],
+        "bitmanip" => &[0x60051513, 0x60b55533, 0x40b57533, 0xff5ff06f],
+        "zcmp" => &[0xbe42b842],
         _ => panic!("unknown workload: {workload}"),
     };
     for (i, w) in words.iter().enumerate() {
@@ -51,6 +53,9 @@ fn main() {
     if workload == "loadstore" {
         hart.set_reg(10, 0x200);
         bus.load(0x200, &0u32.to_le_bytes());
+    }
+    if workload == "zcmp" {
+        hart.set_reg(2, 0x200);
     }
     let mut cache = DecodeCache::new();
     for _ in 0..steps {

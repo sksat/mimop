@@ -26,6 +26,8 @@ struct State {
     csr: Option<BTreeMap<String, u32>>,
     memory: Option<Vec<Memory>>,
     irq: Option<String>,
+    read_fault: Option<u32>,
+    write_fault: Option<u32>,
 }
 #[derive(Deserialize)]
 struct Memory {
@@ -171,6 +173,8 @@ fn fixtures() {
             .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         for case in suite.test {
             let mut bus = Ram::new();
+            bus.fault_read32 = case.initial.read_fault;
+            bus.fault_write32 = case.initial.write_fault;
             let pc = case.initial.pc.unwrap_or(0);
             if case.code_width == "halfwords" {
                 for (i, h) in case.code.iter().enumerate() {

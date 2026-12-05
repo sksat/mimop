@@ -101,7 +101,17 @@ fn riscv_tests() {
     let mut passed = 0;
     let mut skipped = 0;
     let mut failed = Vec::new();
-    for suite in ["rv32ui", "rv32um", "rv32ua", "rv32uc", "rv32mi"] {
+    for suite in [
+        "rv32ui",
+        "rv32um",
+        "rv32ua",
+        "rv32uc",
+        "rv32mi",
+        "rv32uzba",
+        "rv32uzbb",
+        "rv32uzbs",
+        "rv32uzbkb",
+    ] {
         let mut tests: Vec<_> = std::fs::read_dir(root.join("isa").join(suite))
             .unwrap()
             .flatten()
@@ -136,7 +146,9 @@ fn riscv_tests() {
             } else {
                 source.clone()
             };
-            let march = if suite == "rv32uc" {
+            let march = if suite.starts_with("rv32uzb") {
+                "rv32ima_zicsr_zifencei_zba_zbb_zbs_zbkb"
+            } else if suite == "rv32uc" {
                 "rv32imac_zicsr_zifencei"
             } else {
                 "rv32ima_zicsr_zifencei"
@@ -201,5 +213,9 @@ fn riscv_tests() {
     }
     println!("riscv-tests: {passed} pass, {skipped} skip");
     assert!(failed.is_empty(), "failed: {failed:?}");
-    assert_eq!((passed, skipped), (76, 2), "unexpected ISA suite inventory");
+    assert_eq!(
+        (passed, skipped),
+        (110, 2),
+        "unexpected ISA suite inventory"
+    );
 }

@@ -1,4 +1,65 @@
-use crate::decode::{AtomicKind, BranchKind, OpImmKind, OpKind};
+use crate::decode::{AtomicKind, BitKind, BranchKind, OpImmKind, OpKind};
+
+pub(crate) fn bitop(kind: BitKind, a: u32, b: u32, width: u8) -> u32 {
+    use BitKind::*;
+    let sh = b & 31;
+    match kind {
+        Sh1add => (a << 1).wrapping_add(b),
+        Sh2add => (a << 2).wrapping_add(b),
+        Sh3add => (a << 3).wrapping_add(b),
+        Andn => a & !b,
+        Orn => a | !b,
+        Xnor => !(a ^ b),
+        Clz => a.leading_zeros(),
+        Ctz => a.trailing_zeros(),
+        Cpop => a.count_ones(),
+        Max => {
+            if (a as i32) > (b as i32) {
+                a
+            } else {
+                b
+            }
+        }
+        Maxu => a.max(b),
+        Min => {
+            if (a as i32) < (b as i32) {
+                a
+            } else {
+                b
+            }
+        }
+        Minu => a.min(b),
+        SextB => a as i8 as i32 as u32,
+        SextH => a as i16 as i32 as u32,
+        ZextH => a & 0xffff,
+        Rol => a.rotate_left(sh),
+        Ror => a.rotate_right(sh),
+        OrcB => (0..4).fold(0, |out, i| {
+            out | if (a >> (i * 8)) & 255 != 0 {
+                255 << (i * 8)
+            } else {
+                0
+            }
+        }),
+        Rev8 => a.swap_bytes(),
+        Bclr => a & !(1 << sh),
+        Bext => (a >> sh) & 1,
+        Binv => a ^ (1 << sh),
+        Bset => a | (1 << sh),
+        Pack => (a & 0xffff) | (b << 16),
+        Packh => (a & 0xff) | ((b & 0xff) << 8),
+        Brev8 => (0..4).fold(0, |out, i| {
+            out | (((a >> (i * 8)) as u8).reverse_bits() as u32) << (i * 8)
+        }),
+        Zip => (0..16).fold(0, |out, i| {
+            out | (((a >> i) & 1) << (2 * i)) | (((a >> (i + 16)) & 1) << (2 * i + 1))
+        }),
+        Unzip => (0..16).fold(0, |out, i| {
+            out | (((a >> (2 * i)) & 1) << i) | (((a >> (2 * i + 1)) & 1) << (i + 16))
+        }),
+        Bextm => (a >> sh) & ((1u32 << width) - 1),
+    }
+}
 
 pub(crate) fn branch_taken(kind: BranchKind, a: u32, b: u32) -> bool {
     match kind {

@@ -59,6 +59,77 @@ pub struct Hart {
     sleeping: bool,
 }
 impl Hart {
+    fn zcmp_stack<Ctx, B: BusAccessor<Ctx>>(
+        &mut self,
+        bus: &mut B,
+        ctx: &Ctx,
+        mode: u8,
+        rlist: u8,
+        spimm: u8,
+        next: &mut u32,
+    ) -> Result<(), Fault> {
+        let n = if rlist == 15 { 13 } else { rlist - 3 };
+        let base = if rlist == 15 {
+            64
+        } else if rlist >= 12 {
+            48
+        } else if rlist >= 8 {
+            32
+        } else {
+            16
+        };
+        let adj = base + u32::from(spimm) * 16;
+        let sp = self.reg(2);
+        for i in 0..n {
+            let r = match i {
+                0 => 1,
+                1 => 8,
+                2 => 9,
+                _ => 15 + i,
+            };
+            let offset = 4 * u32::from(n - i);
+            let addr = if mode == 0 {
+                sp.wrapping_sub(offset)
+            } else {
+                sp.wrapping_add(adj).wrapping_sub(offset)
+            };
+            let cause = if mode == 0 { 6 } else { 4 };
+            if addr & 3 != 0 {
+                return Err(Fault::Trap(cause));
+            }
+            if self.data_needs_pmp
+                && !self
+                    .pmp
+                    .permits_data(addr, self.effective_data_privilege, mode != 0, mode == 0)
+            {
+                return Err(Fault::Trap(cause + 1));
+            }
+            if mode == 0 {
+                bus.write32(ctx, addr, self.reg(r as usize))
+                    .map_err(|_| Fault::Trap(7))?;
+            } else {
+                let value = bus.read32(ctx, addr).map_err(|_| Fault::Trap(5))?;
+                self.set_reg(r as usize, value);
+            }
+        }
+        // hazard3_instr_decompress.v:301-375 issues all memory uops first,
+        // then a0 clear and JALR, and finally the stack adjustment.
+        if mode == 2 {
+            self.set_reg(10, 0);
+        }
+        if mode >= 2 {
+            *next = self.reg(1) & !1;
+        }
+        self.set_reg(
+            2,
+            if mode == 0 {
+                sp.wrapping_sub(adj)
+            } else {
+                sp.wrapping_add(adj)
+            },
+        );
+        Ok(())
+    }
     pub fn new(cfg: Hazard3Config) -> Self {
         let mut hart = Self {
             pc: cfg.reset_vector,
@@ -253,6 +324,38 @@ impl Hart {
         let result: Result<(), Fault> = (|| {
             match d.insn {
                 Insn::Illegal => return Err(Fault::Trap(2)),
+                Insn::Bit {
+                    kind,
+                    rd,
+                    rs1,
+                    rs2,
+                    imm,
+                    immediate,
+                    width,
+                } => {
+                    let b = if immediate {
+                        u32::from(imm)
+                    } else {
+                        self.reg(rs2 as usize)
+                    };
+                    self.set_reg(
+                        rd as usize,
+                        exec::bitop(kind, self.reg(rs1 as usize), b, width),
+                    );
+                }
+                Insn::ZcmpStack { mode, rlist, spimm } => {
+                    self.zcmp_stack(bus, ctx, mode, rlist, spimm, &mut next)?;
+                }
+                Insn::ZcmpMove { to_saved, r1, r2 } => {
+                    let reg = |v: u8| if v < 2 { 8 + v } else { 16 + v };
+                    if to_saved {
+                        self.set_reg(reg(r1) as usize, self.reg(10));
+                        self.set_reg(reg(r2) as usize, self.reg(11));
+                    } else {
+                        self.set_reg(10, self.reg(reg(r1) as usize));
+                        self.set_reg(11, self.reg(reg(r2) as usize));
+                    }
+                }
                 Insn::Lui { rd, imm } => self.set_reg(rd as usize, imm),
                 Insn::Auipc { rd, imm } => self.set_reg(rd as usize, oldpc.wrapping_add(imm)),
                 Insn::Jal { rd, imm } => {

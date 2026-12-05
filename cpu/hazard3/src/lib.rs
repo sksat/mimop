@@ -1,11 +1,19 @@
-//! Standalone Hazard3 RV32IMAC, Zicsr and Zifencei M/U-mode interpreter.
+//! Standalone Hazard3 RV32IMAC, Zicsr, Zifencei, Zba, Zbb, Zbs,
+//! Zbkb, Zcb, Zcmp and Xh3bextm M/U-mode interpreter.
 //!
 //! Instruction fetch reads live bus bytes on every step; buses must return
 //! stores already made to executable memory. Timing is approximated as one
 //! cycle per active step; `mcycle` does not advance during WFI sleep without
-//! a wake event. RP2350 integration and its additional Zba/Zbb/Zbs/
-//! Zbkb, Zcb/Zcmp, Xh3irq and debug features are future work.
+//! a wake event. Xh3irq, Xh3power, and debug features remain future work.
 //! The reported `misa` is the RP2350 value, `0x40901105`.
+//!
+//! Zcmp executes one entire `cm.*` instruction per step. Hazard3 can take an
+//! interrupt between its memory micro-ops and restart from the instruction
+//! PC; this interpreter takes interrupts only between complete instructions.
+//! Faults still retain earlier memory and register effects. Here each `cm.*`
+//! advances `mcycle` and `minstret` by one. In RTL, `mcycle` counts clock
+//! cycles (`hazard3_csr.v:430-431`) and `minstret` counts retiring micro-ops
+//! (`hazard3_core.v:950`, `hazard3_csr.v:432-433`).
 //!
 //! Hazard3 RTL behavior that differs from the RISC-V privileged specification:
 //! - U-mode interrupts still require `mstatus.MIE` (`hazard3_csr.v:1271`).

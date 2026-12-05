@@ -103,3 +103,51 @@ proptest! {
         ] { prop_assert_eq!(execute(imm(f,encoded), a, 0), expected); }
     }
 }
+
+proptest! {
+    #[test]
+    fn bitmanip_matches_simple_reference(a in edge(), b in edge()) {
+        let sh = b & 31;
+        let count = |trailing: bool| (0..32).take_while(|&i| a & (1 << if trailing { i } else { 31-i }) == 0).count() as u32;
+        let pop = (0..32).filter(|&i| a & (1 << i) != 0).count() as u32;
+        let revbyte = (0..4).fold(0u32, |v,j| (0..8).fold(v, |x,i| x | (((a >> (j*8+i)) & 1) << (j*8+7-i))));
+        let zip = (0..16).fold(0u32, |v,i| v | (((a>>i)&1) << (2*i)) | (((a>>(i+16))&1) << (2*i+1)));
+        let unzip = (0..16).fold(0u32, |v,i| v | (((a>>(2*i))&1) << i) | (((a>>(2*i+1))&1) << (i+16)));
+        for (f,sub,expected) in [
+            (2,0x10,(a<<1).wrapping_add(b)),(4,0x10,(a<<2).wrapping_add(b)),
+            (6,0x10,(a<<3).wrapping_add(b)),(7,0x20,a & !b),
+            (6,0x20,a | !b),(4,0x20,!(a^b)),
+            (4,0x05,if (a as i32)<(b as i32){a}else{b}),
+            (6,0x05,if (a as i32)>(b as i32){a}else{b}),
+            (5,0x05,a.min(b)),(7,0x05,a.max(b)),
+            (1,0x30,a.rotate_left(sh)),(5,0x30,a.rotate_right(sh)),
+            (1,0x24,a & !(1<<sh)),(5,0x24,(a>>sh)&1),
+            (1,0x34,a ^ (1<<sh)),(1,0x14,a | (1<<sh)),
+            (4,0x04,(a&0xffff)|(b<<16)),(7,0x04,(a&255)|((b&255)<<8)),
+        ] { prop_assert_eq!(execute(op(f,sub),a,b),expected, "f={} sub={}", f, sub); }
+        for (f,i,expected) in [
+            (1,0x600,count(false)),(1,0x601,count(true)),(1,0x602,pop),
+            (1,0x604,a as i8 as i32 as u32),(1,0x605,a as i16 as i32 as u32),
+            (5,0x687,revbyte),(1,0x08f,zip),(5,0x08f,unzip),
+            (5,0x698,a.swap_bytes()),(5,0x287,(0..4).fold(0u32, |v,j| v | if (a>>(j*8))&255 != 0 {255<<(j*8)} else {0})),
+        ] { prop_assert_eq!(execute(imm(f,i),a,b),expected, "f={} i={}", f, i); }
+    }
+    #[test]
+    fn zcmp_push_pop_roundtrip(rlist in 4u16..16, spimm in 0u16..4, values in prop::collection::vec(any::<u32>(), 13)) {
+        let push = 0xb802u16 | (rlist << 4) | (spimm << 2);
+        let pop = 0xba02u16 | (rlist << 4) | (spimm << 2);
+        let mut bus = Ram::new();
+        bus.load(0,&push.to_le_bytes()); bus.load(2,&pop.to_le_bytes());
+        let mut h = Hart::new(Hazard3Config::default());
+        h.set_reg(2,512);
+        let regs = [1,8,9,18,19,20,21,22,23,24,25,26,27];
+        for (&r,&v) in regs.iter().zip(values.iter()) { h.set_reg(r,v); }
+        let mut cache=DecodeCache::new();
+        prop_assert_eq!(h.step(&mut bus,&(),&mut cache),StepOutcome::Retired);
+        for &r in &regs { h.set_reg(r,0); }
+        prop_assert_eq!(h.step(&mut bus,&(),&mut cache),StepOutcome::Retired);
+        prop_assert_eq!(h.reg(2),512);
+        let n=if rlist==15 {13} else {rlist-3};
+        for i in 0..n as usize {prop_assert_eq!(h.reg(regs[i]), values[i]);}
+    }
+}

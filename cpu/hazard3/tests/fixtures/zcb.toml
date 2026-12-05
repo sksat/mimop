@@ -1,0 +1,150 @@
+[[test]]
+name = "zext.b"
+description = "zext.b"
+code_width = "halfwords"
+code = [40161]
+[test.initial]
+regs = { s1 = 4660 }
+[test.expected]
+regs = { s1 = 52 }
+[[test]]
+name = "sext.b"
+description = "sext.b"
+code_width = "halfwords"
+code = [40165]
+[test.initial]
+regs = { s1 = 128 }
+[test.expected]
+regs = { s1 = 4294967168 }
+[[test]]
+name = "zext.h"
+description = "zext.h"
+code_width = "halfwords"
+code = [40169]
+[test.initial]
+regs = { s1 = 305419896 }
+[test.expected]
+regs = { s1 = 22136 }
+[[test]]
+name = "sext.h"
+description = "sext.h"
+code_width = "halfwords"
+code = [40173]
+[test.initial]
+regs = { s1 = 32768 }
+[test.expected]
+regs = { s1 = 4294934528 }
+[[test]]
+name = "not"
+description = "not"
+code_width = "halfwords"
+code = [40181]
+[test.initial]
+regs = { s1 = 5 }
+[test.expected]
+regs = { s1 = 4294967290 }
+[[test]]
+name = "c.lbu"
+description = "c.lbu"
+code_width = "halfwords"
+code = [32772]
+[test.initial]
+regs = { s0 = 512 }
+[[test.initial.memory]]
+address = 512
+bytes = [128, 255, 0, 0]
+[test.expected]
+regs = { s1 = 128 }
+
+[[test]]
+name = "c.lhu"
+description = "c.lhu"
+code_width = "halfwords"
+code = [33796]
+[test.initial]
+regs = { s0 = 512 }
+[[test.initial.memory]]
+address = 512
+bytes = [128, 255, 0, 0]
+[test.expected]
+regs = { s1 = 65408 }
+
+[[test]]
+name = "c.lh"
+description = "c.lh"
+code_width = "halfwords"
+code = [33860]
+[test.initial]
+regs = { s0 = 512 }
+[[test.initial.memory]]
+address = 512
+bytes = [128, 255, 0, 0]
+[test.expected]
+regs = { s1 = 4294967168 }
+
+[[test]]
+name = "c.sb"
+description = "c.sb"
+code_width = "halfwords"
+code = [34820]
+[test.initial]
+regs = { s0 = 512, s1 = 171 }
+[[test.initial.memory]]
+address = 512
+bytes = [0, 0, 0, 0]
+[test.expected]
+
+[[test.expected.memory]]
+address = 512
+bytes = [171, 0, 0, 0]
+[[test]]
+name = "c.sh"
+description = "c.sh"
+code_width = "halfwords"
+code = [35844]
+[test.initial]
+regs = { s0 = 512, s1 = 4660 }
+[[test.initial.memory]]
+address = 512
+bytes = [0, 0, 0, 0]
+[test.expected]
+
+[[test.expected.memory]]
+address = 512
+bytes = [52, 18, 0, 0]
+[[test]]
+name = "c.mul"
+description = "c.mul"
+code_width = "halfwords"
+code = [40005]
+[test.initial]
+regs = { s0 = 7, s1 = 9 }
+[test.expected]
+regs = { s0 = 63 }
+
+[[test]]
+name = "c.lh misaligned"
+description = "c.lh misaligned"
+code_width = "halfwords"
+code = [33860]
+[test.initial]
+regs = { s0 = 513 }
+[[test.initial.memory]]
+address = 512
+bytes = [0, 0, 0, 0]
+[test.expected]
+mcause = 4
+outcome = "trap"
+[[test]]
+name = "c.sh misaligned"
+description = "c.sh misaligned"
+code_width = "halfwords"
+code = [35844]
+[test.initial]
+regs = { s0 = 513, s1 = 2 }
+[[test.initial.memory]]
+address = 512
+bytes = [0, 0, 0, 0]
+[test.expected]
+mcause = 6
+outcome = "trap"

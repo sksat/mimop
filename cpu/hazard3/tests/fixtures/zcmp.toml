@@ -1,0 +1,341 @@
+[[test]]
+name = "push ra"
+description = "push ra"
+code_width = "halfwords"
+code = [47170]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 496 }
+[[test]]
+name = "pop ra"
+description = "pop ra"
+code_width = "halfwords"
+code = [47682]
+[test.initial]
+regs = { sp = 496 }
+[[test.initial.memory]]
+address = 508
+words = [4660]
+[test.expected]
+regs = { sp = 512 }
+[[test]]
+name = "popretz ra"
+description = "popretz ra"
+code_width = "halfwords"
+code = [48194]
+[test.initial]
+regs = { sp = 496, a0 = 7 }
+[[test.initial.memory]]
+address = 508
+words = [4660]
+[test.expected]
+regs = { sp = 512, a0 = 0 }
+[[test]]
+name = "mvsa01"
+description = "mvsa01"
+code_width = "halfwords"
+code = [44070]
+[test.initial]
+regs = { a0 = 5, a1 = 6 }
+[test.expected]
+regs = { s0 = 5, s1 = 6 }
+[[test]]
+name = "mva01s"
+description = "mva01s"
+code_width = "halfwords"
+code = [44134]
+[test.initial]
+regs = { s0 = 5, s1 = 6 }
+[test.expected]
+regs = { a0 = 5, a1 = 6 }
+[[test]]
+name = "reserved rlist 47106"
+description = "reserved rlist 47106"
+code_width = "halfwords"
+code = [47106]
+[test.initial]
+regs = { a0 = 0, a1 = 0, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "reserved rlist 47122"
+description = "reserved rlist 47122"
+code_width = "halfwords"
+code = [47122]
+[test.initial]
+regs = { a0 = 0, a1 = 0, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "reserved rlist 47650"
+description = "reserved rlist 47650"
+code_width = "halfwords"
+code = [47650]
+[test.initial]
+regs = { a0 = 0, a1 = 0, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "reserved rlist 48178"
+description = "reserved rlist 48178"
+code_width = "halfwords"
+code = [48178]
+[test.initial]
+regs = { a0 = 0, a1 = 0, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "push rlist 4 spimm3"
+description = "push rlist 4 spimm3"
+code_width = "halfwords"
+code = [47182]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 448 }
+[[test.expected.memory]]
+address = 508
+words = [4660]
+[[test]]
+name = "push rlist 8 spimm3"
+description = "push rlist 8 spimm3"
+code_width = "halfwords"
+code = [47246]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 432 }
+[[test.expected.memory]]
+address = 492
+words = [4660]
+[[test]]
+name = "push rlist 12 spimm3"
+description = "push rlist 12 spimm3"
+code_width = "halfwords"
+code = [47310]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 416 }
+[[test.expected.memory]]
+address = 476
+words = [4660]
+[[test]]
+name = "push rlist 15 spimm3"
+description = "push rlist 15 spimm3"
+code_width = "halfwords"
+code = [47358]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 400 }
+[[test.expected.memory]]
+address = 460
+words = [4660]
+[[test]]
+name = "popret target"
+description = "popret target"
+code_width = "halfwords"
+code = [48706]
+[test.initial]
+regs = { sp = 496, ra = 0 }
+[[test.initial.memory]]
+address = 508
+words = [8193]
+[test.expected]
+regs = { sp = 512 }
+pc = 8192
+[[test]]
+name = "popretz return zero"
+description = "popretz return zero"
+code_width = "halfwords"
+code = [48194]
+[test.initial]
+regs = { sp = 496, a0 = 99 }
+[[test.initial.memory]]
+address = 508
+words = [8193]
+[test.expected]
+regs = { sp = 512, a0 = 0 }
+pc = 8192
+[[test]]
+name = "push first bus fault"
+description = "push first bus fault"
+code_width = "halfwords"
+code = [47202]
+[test.initial]
+regs = { sp = 512, ra = 101, s0 = 102, s1 = 103 }
+write_fault = 500
+[[test.initial.memory]]
+address = 500
+words = [11, 22, 33]
+[test.expected]
+mcause = 7
+outcome = "trap"
+csr = { mepc = 0 }
+regs = { sp = 512, ra = 101, s0 = 102 }
+[[test.expected.memory]]
+address = 500
+words = [11, 22, 33]
+[[test]]
+name = "push middle bus fault"
+description = "push middle bus fault"
+code_width = "halfwords"
+code = [47202]
+[test.initial]
+regs = { sp = 512, ra = 101, s0 = 102, s1 = 103 }
+write_fault = 504
+[[test.initial.memory]]
+address = 500
+words = [11, 22, 33]
+[test.expected]
+mcause = 7
+outcome = "trap"
+csr = { mepc = 0 }
+regs = { sp = 512, ra = 101, s0 = 102 }
+[[test.expected.memory]]
+address = 500
+words = [101, 22, 33]
+[[test]]
+name = "pop first bus fault"
+description = "pop first bus fault"
+code_width = "halfwords"
+code = [47714]
+[test.initial]
+regs = { sp = 496, ra = 101, s0 = 102, s1 = 103 }
+read_fault = 500
+[[test.initial.memory]]
+address = 500
+words = [11, 22, 33]
+[test.expected]
+mcause = 5
+outcome = "trap"
+csr = { mepc = 0 }
+regs = { sp = 496, ra = 101, s0 = 102 }
+[[test]]
+name = "pop middle bus fault"
+description = "pop middle bus fault"
+code_width = "halfwords"
+code = [47714]
+[test.initial]
+regs = { sp = 496, ra = 101, s0 = 102, s1 = 103 }
+read_fault = 504
+[[test.initial.memory]]
+address = 500
+words = [11, 22, 33]
+[test.expected]
+mcause = 5
+outcome = "trap"
+csr = { mepc = 0 }
+regs = { sp = 496, ra = 11, s0 = 102 }
+[[test]]
+name = "mvsa01 same saved register reserved"
+description = "mvsa01 same saved register reserved"
+code_width = "halfwords"
+code = [44066]
+[test.initial]
+regs = { a0 = 1, a1 = 2 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "push rlist 5"
+description = "push rlist 5"
+code_width = "halfwords"
+code = [47186]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 496 }
+[[test.expected.memory]]
+address = 504
+words = [4660]
+[[test]]
+name = "push rlist 6"
+description = "push rlist 6"
+code_width = "halfwords"
+code = [47202]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 496 }
+[[test.expected.memory]]
+address = 500
+words = [4660]
+[[test]]
+name = "push rlist 7"
+description = "push rlist 7"
+code_width = "halfwords"
+code = [47218]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 496 }
+[[test.expected.memory]]
+address = 496
+words = [4660]
+[[test]]
+name = "push rlist 9"
+description = "push rlist 9"
+code_width = "halfwords"
+code = [47250]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 480 }
+[[test.expected.memory]]
+address = 488
+words = [4660]
+[[test]]
+name = "push rlist 10"
+description = "push rlist 10"
+code_width = "halfwords"
+code = [47266]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 480 }
+[[test.expected.memory]]
+address = 484
+words = [4660]
+[[test]]
+name = "push rlist 11"
+description = "push rlist 11"
+code_width = "halfwords"
+code = [47282]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 480 }
+[[test.expected.memory]]
+address = 480
+words = [4660]
+[[test]]
+name = "push rlist 13"
+description = "push rlist 13"
+code_width = "halfwords"
+code = [47314]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 464 }
+[[test.expected.memory]]
+address = 472
+words = [4660]
+[[test]]
+name = "push rlist 14"
+description = "push rlist 14"
+code_width = "halfwords"
+code = [47330]
+[test.initial]
+regs = { sp = 512, ra = 4660 }
+[test.expected]
+regs = { sp = 464 }
+[[test.expected.memory]]
+address = 468
+words = [4660]

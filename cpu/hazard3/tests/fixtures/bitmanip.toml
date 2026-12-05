@@ -1,0 +1,474 @@
+[[test]]
+name = "sh1add"
+description = "sh1add"
+code_width = "words"
+code = [548742707]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 13 }
+[[test]]
+name = "sh2add"
+description = "sh2add"
+code_width = "words"
+code = [548750899]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 23 }
+[[test]]
+name = "sh3add"
+description = "sh3add"
+code_width = "words"
+code = [548759091]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 43 }
+[[test]]
+name = "andn"
+description = "andn"
+code_width = "words"
+code = [1085634099]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 4 }
+[[test]]
+name = "orn"
+description = "orn"
+code_width = "words"
+code = [1085630003]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 4294967293 }
+[[test]]
+name = "xnor"
+description = "xnor"
+code_width = "words"
+code = [1085621811]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 4294967289 }
+[[test]]
+name = "min"
+description = "min"
+code_width = "words"
+code = [179652147]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 3 }
+[[test]]
+name = "max"
+description = "max"
+code_width = "words"
+code = [179660339]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 5 }
+[[test]]
+name = "minu"
+description = "minu"
+code_width = "words"
+code = [179656243]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 3 }
+[[test]]
+name = "maxu"
+description = "maxu"
+code_width = "words"
+code = [179664435]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 5 }
+[[test]]
+name = "rol"
+description = "rol"
+code_width = "words"
+code = [1622480435]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 40 }
+[[test]]
+name = "ror"
+description = "ror"
+code_width = "words"
+code = [1622496819]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 2684354560 }
+[[test]]
+name = "bclr"
+description = "bclr"
+code_width = "words"
+code = [1219827251]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "bext"
+description = "bext"
+code_width = "words"
+code = [1219843635]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "binv"
+description = "binv"
+code_width = "words"
+code = [1756698163]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "bset"
+description = "bset"
+code_width = "words"
+code = [682956339]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 13 }
+[[test]]
+name = "pack"
+description = "pack"
+code_width = "words"
+code = [146097715]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 196613 }
+[[test]]
+name = "packh"
+description = "packh"
+code_width = "words"
+code = [146110003]
+[test.initial]
+regs = { a0 = 5, a1 = 3, sp = 512 }
+[test.expected]
+regs = { a2 = 773 }
+[[test]]
+name = "clz"
+description = "clz"
+code_width = "words"
+code = [1610946067]
+[test.initial]
+regs = { a0 = 2147483648, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 0 }
+[[test]]
+name = "ctz"
+description = "ctz"
+code_width = "words"
+code = [1611994643]
+[test.initial]
+regs = { a0 = 2147483648, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 31 }
+[[test]]
+name = "cpop"
+description = "cpop"
+code_width = "words"
+code = [1613043219]
+[test.initial]
+regs = { a0 = 4294967295, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 32 }
+[[test]]
+name = "sext.b"
+description = "sext.b"
+code_width = "words"
+code = [1615140371]
+[test.initial]
+regs = { a0 = 128, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 4294967168 }
+[[test]]
+name = "sext.h"
+description = "sext.h"
+code_width = "words"
+code = [1616188947]
+[test.initial]
+regs = { a0 = 32768, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 4294934528 }
+[[test]]
+name = "rori"
+description = "rori"
+code_width = "words"
+code = [1614108179]
+[test.initial]
+regs = { a0 = 5, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 2684354560 }
+[[test]]
+name = "orc.b"
+description = "orc.b"
+code_width = "words"
+code = [678778387]
+[test.initial]
+regs = { a0 = 16777728, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 4278255360 }
+[[test]]
+name = "rev8"
+description = "rev8"
+code_width = "words"
+code = [1770346003]
+[test.initial]
+regs = { a0 = 305419896, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 2018915346 }
+[[test]]
+name = "brev8"
+description = "brev8"
+code_width = "words"
+code = [1752520211]
+[test.initial]
+regs = { a0 = 305419896, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 1210870302 }
+[[test]]
+name = "zip"
+description = "zip"
+code_width = "words"
+code = [150279699]
+[test.initial]
+regs = { a0 = 65535, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 1431655765 }
+[[test]]
+name = "unzip"
+description = "unzip"
+code_width = "words"
+code = [150296083]
+[test.initial]
+regs = { a0 = 1431655765, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 65535 }
+[[test]]
+name = "bclri"
+description = "bclri"
+code_width = "words"
+code = [1210390035]
+[test.initial]
+regs = { a0 = 5, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "bexti"
+description = "bexti"
+code_width = "words"
+code = [1210406419]
+[test.initial]
+regs = { a0 = 5, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "binvi"
+description = "binvi"
+code_width = "words"
+code = [1747260947]
+[test.initial]
+regs = { a0 = 5, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "bseti"
+description = "bseti"
+code_width = "words"
+code = [673519123]
+[test.initial]
+regs = { a0 = 5, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 5 }
+[[test]]
+name = "zext.h"
+description = "zext.h"
+code_width = "words"
+code = [134563379]
+[test.initial]
+regs = { a0 = 305419896, a1 = 0, sp = 512 }
+[test.expected]
+regs = { a2 = 22136 }
+[[test]]
+name = "clmul"
+description = "clmul"
+code_width = "words"
+code = [179639859]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "xperm8"
+description = "xperm8"
+code_width = "words"
+code = [682968627]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "bclri shamt5"
+description = "bclri shamt5"
+code_width = "words"
+code = [1243944467]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "reserved bextm"
+description = "reserved bextm"
+code_width = "words"
+code = [537199883]
+[test.initial]
+regs = { a0 = 5, a1 = 2, sp = 512 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "h3.bextm width1"
+description = "h3.bextm width1"
+code_width = "words"
+code = [11863563]
+[test.initial]
+regs = { a0 = 2147483648, a1 = 31 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "h3.bextm width8"
+description = "h3.bextm width8"
+code_width = "words"
+code = [481625611]
+[test.initial]
+regs = { a0 = 305419896, a1 = 8 }
+[test.expected]
+regs = { a2 = 86 }
+[[test]]
+name = "h3.bextmi width8"
+description = "h3.bextmi width8"
+code_width = "words"
+code = [478496267]
+[test.initial]
+regs = { a0 = 305419896, a1 = 0 }
+[test.expected]
+regs = { a2 = 86 }
+[[test]]
+name = "h3.bextmi shamt0"
+description = "h3.bextmi shamt0"
+code_width = "words"
+code = [345611]
+[test.initial]
+regs = { a0 = 4294967295, a1 = 0 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "h3.bextm reserved bit25"
+description = "h3.bextm reserved bit25"
+code_width = "words"
+code = [45417995]
+[test.initial]
+regs = { a0 = 5, a1 = 1 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "h3.bextmi reserved bit29"
+description = "h3.bextmi reserved bit29"
+code_width = "words"
+code = [1018512907]
+[test.initial]
+regs = { a0 = 5, a1 = 1 }
+[test.expected]
+mcause = 2
+outcome = "trap"
+[[test]]
+name = "clz zero"
+description = "clz zero"
+code_width = "words"
+code = [1610946067]
+[test.initial]
+regs = { a0 = 0, a1 = 0 }
+[test.expected]
+regs = { a2 = 32 }
+[[test]]
+name = "ctz zero"
+description = "ctz zero"
+code_width = "words"
+code = [1611994643]
+[test.initial]
+regs = { a0 = 0, a1 = 0 }
+[test.expected]
+regs = { a2 = 32 }
+[[test]]
+name = "ror shamt0"
+description = "ror shamt0"
+code_width = "words"
+code = [1622496819]
+[test.initial]
+regs = { a0 = 2147483648, a1 = 0 }
+[test.expected]
+regs = { a2 = 2147483648 }
+[[test]]
+name = "ror shamt31"
+description = "ror shamt31"
+code_width = "words"
+code = [1622496819]
+[test.initial]
+regs = { a0 = 1, a1 = 31 }
+[test.expected]
+regs = { a2 = 2 }
+[[test]]
+name = "rori31"
+description = "rori31"
+code_width = "words"
+code = [1643468307]
+[test.initial]
+regs = { a0 = 1, a1 = 0 }
+[test.expected]
+regs = { a2 = 2 }
+[[test]]
+name = "bexti31"
+description = "bexti31"
+code_width = "words"
+code = [1240815123]
+[test.initial]
+regs = { a0 = 2147483648, a1 = 0 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "bseti0"
+description = "bseti0"
+code_width = "words"
+code = [671421971]
+[test.initial]
+regs = { a0 = 0, a1 = 0 }
+[test.expected]
+regs = { a2 = 1 }
+[[test]]
+name = "binvi31"
+description = "binvi31"
+code_width = "words"
+code = [1777669651]
+[test.initial]
+regs = { a0 = 4294967295, a1 = 0 }
+[test.expected]
+regs = { a2 = 2147483647 }

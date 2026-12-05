@@ -21,10 +21,34 @@ kind_enum!(OpKind { Add=0, ShiftLeft=1, SetLess=2, SetLessUnsigned=3, Xor=4, Shi
     Mul=8, Mulh=9, Mulhsu=10, Mulhu=11, Div=12, Divu=13, Rem=14, Remu=15 });
 kind_enum!(AtomicKind { Add=0, Swap=1, Lr=2, Sc=3, Xor=4, Or=8, And=12, Min=16, Max=20, MinUnsigned=24, MaxUnsigned=28 });
 kind_enum!(CsrKind { Write=1, Set=2, Clear=3, WriteImmediate=5, SetImmediate=6, ClearImmediate=7 });
+kind_enum!(BitKind { Sh1add=0, Sh2add=1, Sh3add=2, Andn=3, Orn=4, Xnor=5,
+    Clz=6, Ctz=7, Cpop=8, Max=9, Maxu=10, Min=11, Minu=12, SextB=13,
+    SextH=14, ZextH=15, Rol=16, Ror=17, OrcB=18, Rev8=19,
+    Bclr=20, Bext=21, Binv=22, Bset=23, Pack=24, Packh=25,
+    Brev8=26, Zip=27, Unzip=28, Bextm=29 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Insn {
     Illegal,
+    Bit {
+        kind: BitKind,
+        rd: u8,
+        rs1: u8,
+        rs2: u8,
+        imm: u8,
+        immediate: bool,
+        width: u8,
+    },
+    ZcmpStack {
+        mode: u8,
+        rlist: u8,
+        spimm: u8,
+    },
+    ZcmpMove {
+        to_saved: bool,
+        r1: u8,
+        r2: u8,
+    },
     Lui {
         rd: u8,
         imm: u32,
@@ -115,6 +139,60 @@ fn funct(w: u32) -> u8 {
     ((w >> 12) & 7) as u8
 }
 
+fn bit_insn(w: u32, d: u8, a: u8, b: u8, f: u8) -> Insn {
+    use BitKind::*;
+    let sub = (w >> 25) as u8;
+    let opcode = w & 0x7f;
+    let immediate = opcode == 0x13 || (opcode == 0x0b && f == 4);
+    let kind = match (opcode, sub, f, b) {
+        (0x33, 0x10, 2, _) => Sh1add,
+        (0x33, 0x10, 4, _) => Sh2add,
+        (0x33, 0x10, 6, _) => Sh3add,
+        (0x33, 0x20, 7, _) => Andn,
+        (0x33, 0x20, 6, _) => Orn,
+        (0x33, 0x20, 4, _) => Xnor,
+        (0x33, 0x05, 6, _) => Max,
+        (0x33, 0x05, 7, _) => Maxu,
+        (0x33, 0x05, 4, _) => Min,
+        (0x33, 0x05, 5, _) => Minu,
+        (0x33, 0x30, 1, _) => Rol,
+        (0x33, 0x30, 5, _) => Ror,
+        (0x33, 0x24, 1, _) | (0x13, 0x24, 1, _) => Bclr,
+        (0x33, 0x24, 5, _) | (0x13, 0x24, 5, _) => Bext,
+        (0x33, 0x34, 1, _) | (0x13, 0x34, 1, _) => Binv,
+        (0x33, 0x14, 1, _) | (0x13, 0x14, 1, _) => Bset,
+        (0x33, 0x04, 4, 0) => ZextH,
+        (0x33, 0x04, 4, _) => Pack,
+        (0x33, 0x04, 7, _) => Packh,
+        (0x13, 0x30, 5, _) => Ror,
+        (0x13, 0x30, 1, 0) => Clz,
+        (0x13, 0x30, 1, 1) => Ctz,
+        (0x13, 0x30, 1, 2) => Cpop,
+        (0x13, 0x30, 1, 4) => SextB,
+        (0x13, 0x30, 1, 5) => SextH,
+        (0x13, 0x14, 5, 7) => OrcB,
+        (0x13, 0x34, 5, 24) => Rev8,
+        (0x13, 0x34, 5, 7) => Brev8,
+        (0x13, 0x04, 1, 15) => Zip,
+        (0x13, 0x04, 5, 15) => Unzip,
+        (0x0b, _, 0 | 4, _) if w >> 29 == 0 && w & (1 << 25) == 0 => Bextm,
+        _ => return Insn::Illegal,
+    };
+    Insn::Bit {
+        kind,
+        rd: d,
+        rs1: a,
+        rs2: b,
+        imm: b,
+        immediate,
+        width: if kind == Bextm {
+            ((w >> 26) & 7) as u8 + 1
+        } else {
+            0
+        },
+    }
+}
+
 pub fn decode(raw: u32) -> Decoded {
     if raw & 3 != 3 {
         return decode16(raw as u16);
@@ -173,6 +251,21 @@ pub fn decode(raw: u32) -> Decoded {
             rs2: b,
             imm: sext(((w >> 25) << 5) | ((w >> 7) & 31), 12),
         },
+        0x13 if f == 1 || f == 5 => {
+            let bit = bit_insn(w, d, a, b, f);
+            if bit != Insn::Illegal {
+                bit
+            } else if (f == 1 && w >> 25 == 0) || (f == 5 && matches!(w >> 25, 0 | 0x20)) {
+                Insn::OpImm {
+                    kind: f.into(),
+                    rd: d,
+                    rs1: a,
+                    imm: (w >> 20) & 0xfff,
+                }
+            } else {
+                Insn::Illegal
+            }
+        }
         0x13 if matches!(f, 0 | 2 | 3 | 4 | 6 | 7)
             || (f == 1 && w >> 25 == 0)
             || (f == 5 && matches!(w >> 25, 0 | 0x20)) =>
@@ -200,6 +293,7 @@ pub fn decode(raw: u32) -> Decoded {
                 sub: (w >> 25) as u8,
             }
         }
+        0x33 | 0x0b => bit_insn(w, d, a, b, f),
         0x2f if f == 2
             && matches!(
                 (w >> 27) & 31,
@@ -263,6 +357,97 @@ fn decode16(h: u16) -> Decoded {
             | (((c >> 2) & 1) << 5),
         9,
     );
+    let zcb = match c & 0xfc03 {
+        0x8000 => Some(Insn::Load {
+            kind: LoadKind::ByteUnsigned,
+            rd: b,
+            rs1: a,
+            imm: ((c >> 5) & 1) << 1 | ((c >> 6) & 1),
+        }),
+        0x8400 if c & 0x40 == 0 => Some(Insn::Load {
+            kind: LoadKind::HalfUnsigned,
+            rd: b,
+            rs1: a,
+            imm: ((c >> 5) & 1) << 1,
+        }),
+        0x8400 => Some(Insn::Load {
+            kind: LoadKind::Half,
+            rd: b,
+            rs1: a,
+            imm: ((c >> 5) & 1) << 1,
+        }),
+        0x8800 => Some(Insn::Store {
+            kind: StoreKind::Byte,
+            rs1: a,
+            rs2: b,
+            imm: ((c >> 5) & 1) << 1 | ((c >> 6) & 1),
+        }),
+        0x8c00 if c & 0x40 == 0 => Some(Insn::Store {
+            kind: StoreKind::Half,
+            rs1: a,
+            rs2: b,
+            imm: ((c >> 5) & 1) << 1,
+        }),
+        _ => None,
+    };
+    let zcb = zcb
+        .or_else(|| {
+            let word = match c & 0xfc7f {
+                0x9c61 => 0x0ff0_7013 | ((a as u32) << 7) | ((a as u32) << 15),
+                0x9c65 => 0x6040_1013 | ((a as u32) << 7) | ((a as u32) << 15),
+                0x9c69 => 0x0800_4033 | ((a as u32) << 7) | ((a as u32) << 15),
+                0x9c6d => 0x6050_1013 | ((a as u32) << 7) | ((a as u32) << 15),
+                0x9c75 => 0xfff0_4013 | ((a as u32) << 7) | ((a as u32) << 15),
+                _ => return None,
+            };
+            Some(decode(word).insn)
+        })
+        .or({
+            if c & 0xfc63 == 0x9c41 {
+                Some(Insn::Op {
+                    kind: OpKind::Mul,
+                    rd: a,
+                    rs1: a,
+                    rs2: b,
+                    sub: 1,
+                })
+            } else {
+                None
+            }
+        });
+    let zcmp = match c & 0xff03 {
+        0xb802 | 0xba02 | 0xbc02 | 0xbe02 => {
+            let rlist = ((c >> 4) & 15) as u8;
+            if rlist < 4 {
+                Some(Insn::Illegal)
+            } else {
+                Some(Insn::ZcmpStack {
+                    mode: ((c >> 9) & 3) as u8,
+                    rlist,
+                    spimm: ((c >> 2) & 3) as u8,
+                })
+            }
+        }
+        _ => match c & 0xfc63 {
+            0xac22 | 0xac62 => {
+                let r1 = ((c >> 7) & 7) as u8;
+                let r2 = ((c >> 2) & 7) as u8;
+                if r1 == r2 {
+                    Some(Insn::Illegal)
+                } else {
+                    Some(Insn::ZcmpMove {
+                        to_saved: c & 0x40 == 0,
+                        r1,
+                        r2,
+                    })
+                }
+            }
+            _ => None,
+        },
+    };
+    if let Some(insn) = zcb.or(zcmp) {
+        return Decoded { insn, len: 2 };
+    }
     let insn = match (q, f) {
         (0, 0) => {
             let imm = (((c >> 7) & 15) << 6)
@@ -469,7 +654,7 @@ mod tests {
         ] {
             assert_ne!(decode(h).insn, Insn::Illegal, "hint {h:#06x}");
         }
-        for h in [0x0000, 0x6001, 0x6101, 0x1002, 0x8000, 0x4002] {
+        for h in [0x0000, 0x6001, 0x6101, 0x1002, 0x4002] {
             assert_eq!(decode(h).insn, Insn::Illegal, "reserved {h:#06x}");
         }
     }
@@ -481,5 +666,17 @@ mod tests {
         for w in [0x0000_808f, 0x0000_008f, 0x0010_100f, 0x0000_108f] {
             assert_eq!(decode(w).insn, Insn::Illegal, "{w:#010x}");
         }
+    }
+    #[test]
+    fn bitmanip_reserved_encodings() {
+        for w in [
+            0x0a151633, 0x28b54633, 0x62051513, 0x02051513, 0x24051513, 0x2005050b, 0x0205050b,
+        ] {
+            assert_eq!(decode(w).insn, Insn::Illegal, "{w:#010x}");
+        }
+    }
+    #[test]
+    fn compact_decoded_cache_entry() {
+        assert_eq!(std::mem::size_of::<Decoded>(), 12);
     }
 }

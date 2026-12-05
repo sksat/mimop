@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 pub struct Ram {
     pub bytes: HashMap<u32, u8>,
+    pub fault_read32: Option<u32>,
+    pub fault_write32: Option<u32>,
     pub exclusive_read_ok: bool,
     pub exclusive_write_ok: bool,
     pub exclusive_write_fault: bool,
@@ -13,6 +15,8 @@ impl Ram {
     pub fn new() -> Self {
         Self {
             bytes: HashMap::new(),
+            fault_read32: None,
+            fault_write32: None,
             exclusive_read_ok: true,
             exclusive_write_ok: true,
             exclusive_write_fault: false,
@@ -71,6 +75,9 @@ impl BusAccessor<()> for Ram {
         self.read(a, 2).map(|v| v as u16)
     }
     fn read32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
+        if self.fault_read32 == Some(a) {
+            return Err(BusError::Unmapped { address: a });
+        }
         self.read(a, 4)
     }
     fn write8(&mut self, _: &(), a: u32, v: u8) -> Result<(), BusError> {
@@ -80,6 +87,9 @@ impl BusAccessor<()> for Ram {
         self.write(a, 2, v as u32)
     }
     fn write32(&mut self, _: &(), a: u32, v: u32) -> Result<(), BusError> {
+        if self.fault_write32 == Some(a) {
+            return Err(BusError::Unmapped { address: a });
+        }
         self.write(a, 4, v)
     }
     fn read_exclusive_status(
