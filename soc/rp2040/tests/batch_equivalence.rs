@@ -873,6 +873,7 @@ fn sio_fifo_instruction_fetch_matches_step_one() {
     let make = || {
         let mut sys = settled(parked_loop());
         sys.periph.sio.write(1, 0x054, 0xBF00_BF00); // CPU0 FIFO_RD returns NOPs.
+        sys.step_one(); // Latch the level IRQ before the fetch window.
         sys.core0.cpu.pc = 0xD000_0058;
         sys
     };

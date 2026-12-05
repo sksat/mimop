@@ -2478,6 +2478,9 @@ impl Rp2040System {
         // 4. Sync peripheral IRQ lines to NVIC, then check for pending.
         self.settle_timer_irqs();
         self.settle_dma_irqs();
+        if self.periph.sio.fifo.irq_lines() != 0 {
+            self.settle_sio_fifo_irqs();
+        }
         self.settle_pio_irqs();
         self.settle_spi_irqs();
         self.settle_uart_irqs();
@@ -2487,6 +2490,8 @@ impl Rp2040System {
         self.settle_rtc_irqs();
         #[cfg(debug_assertions)]
         self.assert_system_deadline();
+        #[cfg(debug_assertions)]
+        self.periph.sio.fifo.assert_irq_lines_consistent();
         let watchdog_due =
             self.current_tick.0 >= self.next_system_deadline && self.dispatch_system_deadline();
         self.check_pending_irqs();
@@ -3376,8 +3381,9 @@ impl Rp2040System {
     ///   and RTC second deadline; with PIO IRQ routing, also before either
     ///   block's next PIO step.
     ///
-    /// The SIO FIFOs need no condition: RP2040 does not route the SIO
-    /// FIFO IRQ to the NVICs here, and FIFO pushes / pops are MMIO.
+    /// SIO FIFO lines block a window when a running core has not latched
+    /// their pending bit. FIFO_RD, FIFO_WR, and FIFO_ST writes exit the
+    /// batch; FIFO_ST polling reads leave the line unchanged.
     ///
     /// With PIO IRQ routing disabled, PIO IRQ/FIFO changes cannot reach NVIC.
     /// DMA readiness is checked at the start of a window and on every tick
@@ -3452,12 +3458,12 @@ impl Rp2040System {
         Some((Tick(end), inline_pio, inline_dma))
     }
 
-    /// Whether any peripheral IRQ line that the post-step settle forwards to
-    /// the NVICs is currently asserted. Must mirror the `settle_*_irqs`
-    /// functions (conservatively: it ignores the NVIC active state).
+    /// Whether a line needs a full tick before a CPU-only window. SIO lines
+    /// already pending on every running NVIC remain level-stable in a batch.
     fn any_irq_line_asserted(&self) -> bool {
         let p = &self.periph;
-        (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
+        self.sio_fifo_needs_settle()
+            || (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
             || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
             || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
             || (p.pio1.has_irq_enabled() && (p.pio1.read_reg(0x134) | p.pio1.read_reg(0x140)) != 0)
@@ -4251,6 +4257,38 @@ impl Rp2040System {
             &mut self.profile,
             self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
         );
+    }
+
+    /// A high line can re-pend after an active handler returns inside a batch.
+    fn sio_fifo_needs_settle(&self) -> bool {
+        let lines = self.periph.sio.fifo.irq_lines();
+        for core in 0..2 {
+            if lines & (1 << core) == 0 {
+                continue;
+            }
+            let irq = 15 + core;
+            let bit = 1u32 << irq;
+            if self.core0.scs.nvic.pending() & bit == 0
+                || (self.core1.is_running() && self.core1.scs.nvic.pending() & bit == 0)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// RP2040 §2.3.1.4 and §2.3.2: both FIFO lines reach both NVICs.
+    #[inline(never)]
+    fn settle_sio_fifo_irqs(&mut self) {
+        #[cfg(debug_assertions)]
+        self.periph.sio.fifo.assert_irq_lines_consistent();
+        let lines = self.periph.sio.fifo.irq_lines();
+        if lines & 1 != 0 {
+            self.set_irq_pending_both(15);
+        }
+        if lines & 2 != 0 {
+            self.set_irq_pending_both(16);
+        }
     }
 
     /// Post-step settle: sync timer IRQ lines to NVIC.
@@ -7456,6 +7494,210 @@ mod tests {
         assert_eq!(sys.periph.sio.fifo.peek_rd(0), None);
         assert!(!sys.core1.is_running());
         assert_eq!(sys.periph.psm.read(4), (1 << 14) | (1 << 16));
+    }
+
+    #[test]
+    fn sio_fifo_vld_latches_irq16_on_both_nvics() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.write_sio_core(0, 0x054, 42);
+        sys.step_one();
+        for core in [&sys.core0, &sys.core1] {
+            assert!(core.scs.nvic.pending() & (1 << 16) != 0);
+            assert!(core.scs.nvic.pending() & (1 << 15) == 0);
+        }
+        sys.core0.scs.nvic.clear_pending(16);
+        sys.core1.scs.nvic.clear_pending(16);
+        sys.step_one();
+        assert!(sys.core0.scs.nvic.pending() & (1 << 16) != 0);
+        assert!(sys.core1.scs.nvic.pending() & (1 << 16) != 0);
+        assert_eq!(sys.periph.sio.read(1, 0x058), 42);
+        sys.step_one();
+        for core in [&sys.core0, &sys.core1] {
+            assert!(core.scs.nvic.pending() & (1 << 16) != 0);
+        }
+        sys.core0.scs.nvic.clear_pending(16);
+        sys.core1.scs.nvic.clear_pending(16);
+        sys.step_one();
+        assert!(sys.core0.scs.nvic.pending() & (1 << 16) == 0);
+        assert!(sys.core1.scs.nvic.pending() & (1 << 16) == 0);
+    }
+
+    #[test]
+    fn sio_fifo_roe_and_wof_assert_own_irq_line() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.periph.sio.read(0, 0x058);
+        sys.step_one();
+        assert!(sys.core0.scs.nvic.pending() & (1 << 15) != 0);
+        sys.core0.scs.nvic.clear_pending(15);
+        sys.write_sio_core(0, 0x050, 0);
+        sys.step_one();
+        assert!(sys.core0.scs.nvic.pending() & (1 << 15) == 0);
+        for value in 0..=8 {
+            sys.write_sio_core(0, 0x054, value);
+        }
+        sys.step_one();
+        assert!(sys.core0.scs.nvic.pending() & (1 << 15) != 0);
+        assert_eq!(sys.periph.sio.fifo.irq_lines() & 1, 1);
+        sys.write_sio_core(0, 0x050, 0);
+        assert_eq!(sys.periph.sio.fifo.irq_lines() & 1, 0);
+    }
+
+    #[test]
+    fn sio_fifo_irq16_wakes_core1_and_drained_handler_does_not_reenter() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xbf30, 0xe7fd]);
+        load_instructions(&mut sys, 0x2000_0300, &[0x6808, 0x4770]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0080, &0x2000_0301u32.to_le_bytes());
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.core1.cpu.r[1] = 0xd000_0058;
+        sys.write_ppb(1, 0xe000_e100, 1 << 16);
+        sys.step_one();
+        assert!(sys.core1.is_sleeping());
+        sys.write_sio_core(0, 0x054, 0x55);
+        sys.step_one();
+        assert_eq!(sys.core1.cpu.ipsr, 32);
+        assert!(!sys.core1.is_sleeping());
+        sys.step_one();
+        assert_eq!(sys.core1.cpu.r[0], 0x55);
+        assert_eq!(sys.periph.sio.fifo.irq_lines() & 2, 0);
+        sys.step_one();
+        assert_eq!(sys.core1.cpu.ipsr, 0);
+        assert_eq!(sys.core1.scs.nvic.pending() & (1 << 16), 0);
+    }
+
+    #[test]
+    fn sio_fifo_pending_while_disabled_enters_after_enable() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0300, &[0x4770]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0080, &0x2000_0301u32.to_le_bytes());
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.write_sio_core(0, 0x054, 1);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 0);
+        assert_eq!(sys.core1.cpu.ipsr, 0);
+        assert!(sys.core0.scs.nvic.pending() & (1 << 16) != 0);
+        sys.write_ppb(0, 0xe000_ed08, 0x2000_0000);
+        sys.write_ppb(0, 0xe000_e100, 1 << 16);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 32);
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0300);
+    }
+
+    #[test]
+    fn sio_fifo_irq15_uses_vector31() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0300, &[0x4770]);
+        sys.core0.cpu.pc = 0x2000_0100;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_007c, &0x2000_0301u32.to_le_bytes());
+        sys.write_ppb(0, 0xe000_ed08, 0x2000_0000);
+        sys.write_ppb(0, 0xe000_e100, 1 << 15);
+        sys.periph.sio.read(0, 0x058);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 31);
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0300);
+    }
+
+    #[test]
+    fn sio_fifo_irq16_reenters_when_handler_leaves_line_high() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0300, &[0x4770]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0080, &0x2000_0301u32.to_le_bytes());
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.write_ppb(1, 0xe000_e100, 1 << 16);
+        sys.write_sio_core(0, 0x054, 0x55);
+        sys.step_one();
+        assert_eq!(sys.core1.cpu.ipsr, 32);
+        sys.step_one();
+        assert_eq!(sys.core1.cpu.ipsr, 32);
+        assert_eq!(sys.core1.cpu.pc, 0x2000_0300);
+    }
+
+    #[test]
+    fn sio_fifo_pending_line_allows_batch_only_after_both_nvics_latch() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        load_instructions(&mut sys, 0x2000_0100, &[0xe7fe]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+        sys.write_sio_core(0, 0x054, 7);
+        assert!(sys.sio_fifo_needs_settle());
+        sys.step_one();
+        assert!(!sys.sio_fifo_needs_settle());
+        sys.core1.scs.nvic.clear_pending(16);
+        assert!(sys.sio_fifo_needs_settle());
+        sys.core1.scs.nvic.set_active(16);
+        assert!(sys.sio_fifo_needs_settle());
+    }
+
+    #[test]
+    fn sio_fifo_irq_dual_core_run_until_matches_step_one() {
+        fn make() -> Rp2040System {
+            let mut sys = Rp2040System::new();
+            load_instructions(
+                &mut sys,
+                0x2000_0000,
+                &[0x6008, 0x3001, 0xbf00, 0xbf00, 0xe7fa],
+            );
+            load_instructions(&mut sys, 0x2000_0100, &[0xbf30, 0xe7fd]);
+            load_instructions(&mut sys, 0x2000_0300, &[0x6808, 0x3401, 0x4770]);
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys.core0.cpu.r[0] = 1;
+            sys.core0.cpu.r[1] = 0xd000_0054;
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0080, &0x2000_0301u32.to_le_bytes());
+            sys.launch_core1(0x2000_0101, 0x2004_0000, 0x2000_0000);
+            sys.core1.cpu.r[1] = 0xd000_0058;
+            sys.write_ppb(1, 0xe000_e100, 1 << 16);
+            sys
+        }
+        let mut stepped = make();
+        let mut batched = make();
+        for tick in [5, 15, 30, 60, 90] {
+            while stepped.current_tick.0 < tick {
+                stepped.step_one();
+            }
+            batched.run_until(Tick(tick));
+            assert_eq!(stepped.core0.cpu, batched.core0.cpu, "core 0 at {tick}");
+            assert_eq!(stepped.core1.cpu, batched.core1.cpu, "core 1 at {tick}");
+            assert_eq!(stepped.core1.cpu.r[4], batched.core1.cpu.r[4]);
+            for (a, b) in [
+                (&stepped.core0, &batched.core0),
+                (&stepped.core1, &batched.core1),
+            ] {
+                assert_eq!(
+                    a.scs.nvic.pending(),
+                    b.scs.nvic.pending(),
+                    "pending at {tick}"
+                );
+                assert_eq!(a.scs.nvic.active(), b.scs.nvic.active(), "active at {tick}");
+            }
+        }
+        assert!(stepped.core1.cpu.r[4] > 0);
     }
 
     #[test]

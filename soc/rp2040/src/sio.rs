@@ -43,7 +43,7 @@ impl HwDivider {
 
 /// Inter-core FIFO for SIO.
 ///
-/// Two independent 4-entry FIFOs: core0→core1 and core1→core0.
+/// Two independent 8-entry FIFOs: core0→core1 and core1→core0.
 /// FIFO_WR pushes to the OTHER core's RX FIFO.
 /// FIFO_RD pops from OWN RX FIFO.
 #[derive(Debug, Clone, Default)]
@@ -56,6 +56,8 @@ pub struct InterCoreFifo {
     wof: [bool; 2],
     /// Read overflow (underflow) error flag per core (set when pop from empty FIFO)
     roe: [bool; 2],
+    /// IRQ 15/16 line levels, derived from each core's VLD | WOF | ROE.
+    irq_lines: u8,
 }
 
 /// RP2040 datasheet §2.3.1.4: each inter-processor FIFO is 32 bits wide and
@@ -63,11 +65,28 @@ pub struct InterCoreFifo {
 const FIFO_CAPACITY: usize = 8;
 
 impl InterCoreFifo {
+    pub fn irq_lines(&self) -> u8 {
+        self.irq_lines
+    }
+
+    fn recompute_irq_lines(&self) -> u8 {
+        u8::from(!self.fifo_1to0.is_empty() || self.wof[0] || self.roe[0])
+            | (u8::from(!self.fifo_0to1.is_empty() || self.wof[1] || self.roe[1]) << 1)
+    }
+
+    fn refresh_irq_lines(&mut self) {
+        self.irq_lines = self.recompute_irq_lines();
+    }
+
+    pub fn assert_irq_lines_consistent(&self) {
+        debug_assert_eq!(self.irq_lines, self.recompute_irq_lines());
+    }
+
     /// Read FIFO_ST register for the given core.
     /// bit 0 (VLD): own RX FIFO is non-empty
     /// bit 1 (RDY): other core's RX FIFO is not full (can push)
-    /// bit 2 (WOF): write overflow flag (sticky, cleared by writing 1)
-    /// bit 3 (ROE): read underflow error flag (sticky, cleared by writing 1)
+    /// bit 2 (WOF): write overflow flag (sticky, cleared by any FIFO_ST write)
+    /// bit 3 (ROE): read underflow error flag (sticky, cleared by any FIFO_ST write)
     fn read_st(&self, core_id: u32) -> u32 {
         let (rx_fifo, tx_fifo) = match core_id {
             0 => (&self.fifo_1to0, &self.fifo_0to1),
@@ -95,13 +114,15 @@ impl InterCoreFifo {
             0 => &mut self.fifo_1to0,
             _ => &mut self.fifo_0to1,
         };
-        match rx_fifo.pop_front() {
+        let value = match rx_fifo.pop_front() {
             Some(val) => val,
             None => {
                 self.roe[core_id as usize] = true;
                 0
             }
-        }
+        };
+        self.refresh_irq_lines();
+        value
     }
 
     /// Push to OTHER core's RX FIFO. Sets WOF if full.
@@ -111,32 +132,33 @@ impl InterCoreFifo {
             0 => &mut self.fifo_0to1,
             _ => &mut self.fifo_1to0,
         };
-        if tx_fifo.len() >= FIFO_CAPACITY {
+        let pushed = if tx_fifo.len() >= FIFO_CAPACITY {
             self.wof[core_id as usize] = true;
             false
         } else {
             tx_fifo.push_back(value);
             true
-        }
+        };
+        self.refresh_irq_lines();
+        pushed
     }
 
-    /// Write to FIFO_ST clears WOF/ROE flags (write-1-to-clear).
-    fn write_st(&mut self, core_id: u32, value: u32) {
-        if value & 4 != 0 {
-            self.wof[core_id as usize] = false;
-        }
-        if value & 8 != 0 {
-            self.roe[core_id as usize] = false;
-        }
+    /// RP2040 §2.3.1.4: any FIFO_ST write clears both sticky error flags.
+    fn write_st(&mut self, core_id: u32) {
+        self.wof[core_id as usize] = false;
+        self.roe[core_id as usize] = false;
+        self.refresh_irq_lines();
     }
 
     /// Pop the last-pushed value from the given core's RX FIFO (reverse of push).
     /// Used by boot protocol to intercept values before Core 1 is running.
     pub fn pop_back_rx(&mut self, core_id: u32) -> Option<u32> {
-        match core_id {
+        let value = match core_id {
             0 => self.fifo_1to0.pop_back(),
             _ => self.fifo_0to1.pop_back(),
-        }
+        };
+        self.refresh_irq_lines();
+        value
     }
 
     /// Push a value directly into the given core's RX FIFO.
@@ -154,6 +176,7 @@ impl InterCoreFifo {
         if rx.len() < FIFO_CAPACITY {
             rx.push_back(value);
         }
+        self.refresh_irq_lines();
     }
 
     /// Drain all entries from the given core's RX FIFO.
@@ -162,6 +185,7 @@ impl InterCoreFifo {
             0 => self.fifo_1to0.clear(),
             _ => self.fifo_0to1.clear(),
         }
+        self.refresh_irq_lines();
     }
 }
 
@@ -339,7 +363,7 @@ impl Sio {
             } // GPIO_OE_XOR
             // Inter-core FIFO
             0x050 => {
-                self.fifo.write_st(core_id, value); // FIFO_ST (write-1-to-clear WOF/ROE)
+                self.fifo.write_st(core_id); // FIFO_ST
             }
             0x054 => {
                 if self.fifo.write_wr(core_id, value) {
@@ -762,6 +786,38 @@ mod tests {
         // Clear ROE by writing 1 to bit 3
         sio.write(0, 0x050, 8);
         assert_eq!(sio.read(0, 0x050) & 8, 0, "ROE cleared");
+    }
+
+    #[test]
+    fn fifo_st_write_zero_clears_both_errors() {
+        let mut sio = Sio::new();
+        sio.read(0, 0x058);
+        for i in 0..FIFO_CAPACITY as u32 {
+            sio.write(0, 0x054, i);
+        }
+        sio.write(0, 0x054, 99);
+        assert_eq!(sio.read(0, 0x050) & 0x0c, 0x0c);
+        sio.write(0, 0x050, 0);
+        assert_eq!(sio.read(0, 0x050) & 0x0c, 0);
+    }
+
+    #[test]
+    fn fifo_irq_lines_follow_boot_and_drain_mutations() {
+        let mut fifo = InterCoreFifo::default();
+        assert_eq!(fifo.irq_lines(), 0);
+        fifo.push_rx(1, 1);
+        assert_eq!(fifo.irq_lines(), 2);
+        assert_eq!(fifo.pop_back_rx(1), Some(1));
+        assert_eq!(fifo.irq_lines(), 0);
+        fifo.push_rx(0, 2);
+        assert_eq!(fifo.irq_lines(), 1);
+        fifo.drain_rx(0);
+        assert_eq!(fifo.irq_lines(), 0);
+        assert!(fifo.write_wr(0, 3));
+        assert_eq!(fifo.irq_lines(), 2);
+        assert_eq!(fifo.read_rd(1), 3);
+        assert_eq!(fifo.irq_lines(), 0);
+        fifo.assert_irq_lines_consistent();
     }
 
     #[test]
