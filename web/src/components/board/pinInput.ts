@@ -24,7 +24,10 @@ export function pinHandlers(input: BoardInputProps, pin: number) {
   return {
     onClick: activate,
     onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
-      if (event.key === " " || event.key === "Enter") { event.preventDefault(); activate(); }
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      // A held key auto-repeats keydown; one press must apply one input.
+      if (!event.repeat) activate();
     },
   };
 }

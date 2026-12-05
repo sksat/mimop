@@ -7,12 +7,17 @@ describe("recording reducer", () => {
     state = recordingReducer(state, { type: "applied", entry: { tick: 2, action: { kind: "gpio", pin: 3, level: "high" } } });
     state = recordingReducer(state, { type: "applied", entry: { tick: 3, action: { kind: "reset" } } });
     expect(drivenPins(state).get(3)).toBe("high");
+    state = recordingReducer(state, { type: "applied", entry: { tick: 4, action: { kind: "gpio", pin: 5, level: "low" } } });
+    state = recordingReducer(state, { type: "applied", entry: { tick: 5, action: { kind: "gpio", pin: 5, level: "release" } } });
+    expect([...drivenPins(state)]).toEqual([[3, "high"]]);
+    // The invalidating reload clears host drives even though the log is kept for display.
     state = recordingReducer(state, { type: "invalid", reason: "scenario ran" });
-    state = recordingReducer(state, { type: "applied", entry: { tick: 4, action: { kind: "gpio", pin: 3, level: "release" } } });
     expect(drivenPins(state).size).toBe(0);
-    expect(state.entries).toHaveLength(3);
+    state = recordingReducer(state, { type: "applied", entry: { tick: 6, action: { kind: "gpio", pin: 4, level: "high" } } });
+    expect([...drivenPins(state)]).toEqual([[4, "high"]]);
+    expect(state.entries).toHaveLength(5);
     expect(exportBlockReason(state)).toBe("scenario ran");
-    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false });
+    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false, driven: {} });
   });
 
   it("caps entries and blocks truncated export", () => {
@@ -21,5 +26,8 @@ describe("recording reducer", () => {
     expect(state.entries).toHaveLength(RECORDING_MAX_ENTRIES);
     expect(state.truncated).toBe(true);
     expect(exportBlockReason(state)).toBeDefined();
+    state = recordingReducer(state, { type: "applied", entry: { tick: RECORDING_MAX_ENTRIES + 1, action: { kind: "gpio", pin: 2, level: "low" } } });
+    expect(state.entries).toHaveLength(RECORDING_MAX_ENTRIES);
+    expect(drivenPins(state).get(2)).toBe("low");
   });
 });

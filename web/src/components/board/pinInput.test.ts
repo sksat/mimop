@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { nextDrive, pinAriaLabel, pinButtonProps } from "./pinInput";
+import type { KeyboardEvent } from "react";
+import { nextDrive, pinAriaLabel, pinButtonProps, pinHandlers } from "./pinInput";
 
 describe("pin input", () => {
   it("cycles acknowledged states", () => {
@@ -35,6 +36,21 @@ describe("pin input", () => {
     expect(disabled).toMatchObject({ tabIndex: -1, "aria-disabled": true });
     if (!("onClick" in disabled) || typeof disabled.onClick !== "function") throw new Error("missing pin handler");
     disabled.onClick();
+    expect(onDrive).toHaveBeenCalledTimes(1);
+  });
+  it("activates once per key press, not per auto-repeat", () => {
+    const onDrive = vi.fn();
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive };
+    const { onKeyDown } = pinHandlers(input, 2);
+    const key = (k: string, repeat: boolean) => {
+      const preventDefault = vi.fn();
+      onKeyDown({ key: k, repeat, preventDefault } as unknown as KeyboardEvent<SVGGElement>);
+      return preventDefault;
+    };
+    expect(key(" ", false)).toHaveBeenCalled();
+    expect(key(" ", true)).toHaveBeenCalled();
+    key("Enter", true);
+    key("a", false);
     expect(onDrive).toHaveBeenCalledTimes(1);
   });
 });
