@@ -181,6 +181,10 @@ impl Rp2040System {
             self.skip_bp_once[1] = false;
             self.pending_exception_entry[1] = false;
             self.enter_core1_rom_wait();
+        } else if domains & (1 << 14) != 0 && self.rom_send.is_some() {
+            // An SIO-only reset empties core 0's RX FIFO under a ROM write
+            // that was blocked on it.
+            self.run_core1_rom();
         }
         self.refresh_watchdog_debug_pause();
         self.effects = StepEffects {
@@ -319,6 +323,22 @@ mod tests {
             sys.periph.uart0.write(offset, value);
         }
         assert_ne!(sys.periph.uart0.tx_line_config(), on_xosc);
+    }
+
+    #[test]
+    fn sio_only_reset_completes_a_blocked_rom_write() {
+        let mut sys = Rp2040System::new();
+        sys.periph.sio.fifo.drain_rx(0);
+        for i in 0..8 {
+            sys.periph.sio.fifo.push_rx(0, i + 1);
+        }
+        // Core 1 re-enters the ROM wait with core 0's RX FIFO full.
+        sys.apply_reset_domains(1 << 16, 0, true);
+        assert!(sys.rom_send.is_some());
+        sys.apply_reset_domains(1 << 14, 0, true);
+        assert!(sys.rom_send.is_none());
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), Some(0));
+        sys.step_one();
     }
 
     #[test]
