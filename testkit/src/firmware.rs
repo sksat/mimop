@@ -153,10 +153,14 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     }
     let jobs = std::env::var("ESSIUN_FW_JOBS").unwrap_or_else(|_| "3".into());
     run_step(
+        // A rebuild can re-run CMake's configure step (sources changed since
+        // the cached build), and CMakeLists.txt reads PICO_SDK_PATH from the
+        // environment, so the build step needs it as much as configure does.
         Command::new("cmake")
             .arg("--build")
             .arg(&out)
-            .args(["-j", &jobs]),
+            .args(["-j", &jobs])
+            .env("PICO_SDK_PATH", &sdk),
     );
     let elfs = SdkElfs {
         hello_serial: read_elf(&out.join("hello_serial.elf")),
@@ -639,14 +643,15 @@ pub fn build_m33_project(project: &M33Project<'_>) -> Option<Vec<u8>> {
         let object = out.join(format!("source-{index}.o"));
         let mut cmd = Command::new("arm-none-eabi-gcc");
         cmd.args(M33_HARDFP_FLAGS)
-            .args(["-Os", "-ffreestanding", "-nostdlib", "-c"]);
+            .args(["-Os", "-ffreestanding", "-nostdlib", "-c"])
+            .arg(repo_prefix_map());
         for include in project.includes {
             cmd.arg("-I").arg(include);
         }
         for define in project.defines {
             cmd.arg(format!("-D{define}"));
         }
-        cmd.arg(source).arg("-o").arg(&object);
+        cmd.arg(canonical(source)).arg("-o").arg(&object);
         run_step(&mut cmd);
         objects.push(object);
     }
@@ -661,6 +666,18 @@ pub fn build_m33_project(project: &M33Project<'_>) -> Option<Vec<u8>> {
     link.args(["-lgcc", "-o"]).arg(&elf);
     run_step(&mut link);
     Some(read_elf(&elf))
+}
+
+/// Maps the checkout's absolute path to `.` in `__FILE__` and debug info, so
+/// firmware bytes (and the icount gate's firmware fingerprints) do not
+/// depend on where the repository is checked out.
+fn repo_prefix_map() -> String {
+    let root = canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    format!("-ffile-prefix-map={}=.", root.display())
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Build the RP2350 FreeRTOS integration firmware for tests and perf workloads.
