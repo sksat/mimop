@@ -1320,7 +1320,7 @@ mod tests {
         sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
         sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(0x08, 4, WriteKind::Normal);
-        let ctrl = 1 | (0x3F << 15); // EN | TREQ_UNPACED
+        let ctrl = 1 | (0x3F << 17); // EN | TREQ_UNPACED
         sys.dma.write_reg(ctrl_trig, ctrl, WriteKind::Normal);
 
         let mut snaps = SnapshotRecorder::new();
@@ -1346,7 +1346,7 @@ mod tests {
         sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
         sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(0x08, 1, WriteKind::Normal);
-        sys.dma.write_reg(0x0C, 1 | (0x3F << 15), WriteKind::Normal);
+        sys.dma.write_reg(0x0C, 1 | (0x3F << 17), WriteKind::Normal);
         let _ = sys.dma.step(0);
 
         // Enable IRQ0 on ch0, IRQ3 on ch12.
@@ -1628,7 +1628,7 @@ mod tests {
         sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
         sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(0x08, 3, WriteKind::Normal);
-        sys.dma.write_reg(0x0C, 1 | (0x3F << 15), WriteKind::Normal);
+        sys.dma.write_reg(0x0C, 1 | (0x3F << 17), WriteKind::Normal);
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "t0");

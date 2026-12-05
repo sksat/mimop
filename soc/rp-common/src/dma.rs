@@ -1,15 +1,17 @@
-/// RP2040 DMA controller (12 channels).
+/// RP2040/RP2350 DMA controller (12/16 channels).
 ///
 /// Base address: 0x50000000, 4KB block.
 /// Each channel has a 0x40 stride with 4 alias groups.
 /// DMA is both a peripheral (CPU accesses MMIO via SystemBus) and a bus master
 /// (reads/writes memory and other peripherals via DmaBus).
 ///
-/// Phase C scope: EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET,
-/// BUSY (RO). Out of scope: CHAIN_TO, RING_SIZE, RING_SEL, BSWAP, SNIFF_EN,
-/// HIGH_PRIORITY.
+/// EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET and BUSY are
+/// modelled. CHAIN_TO is decoded for a later step. RING_SIZE, BSWAP and
+/// INCR_READ_REV/INCR_WRITE_REV read back but do not affect data movement yet;
+/// HIGH_PRIORITY, RING_SEL and SNIFF_EN are also unmodelled. RP2350
+/// TRANS_COUNT.MODE is readable but only its low 28 COUNT bits execute.
 ///
-/// Reference: RP2040 Datasheet §2.5
+/// Reference: RP2040 Datasheet Table 125; RP2350 Datasheet Table 1259.
 use crate::write_kind::WriteKind;
 use essiun_core::time::Tick;
 
@@ -66,14 +68,13 @@ const INTF3: u32 = 0x438;
 const INTS3: u32 = 0x43C;
 
 // ---------------------------------------------------------------------------
-// SoC-specific global register map
+// SoC-specific register map
 // ---------------------------------------------------------------------------
 
-/// SoC-specific differences in the DMA *global* register block.
+/// SoC-specific differences in the DMA register block.
 ///
-/// The per-channel block (0x000..0x400) and the common interrupt registers
-/// (INTR/INTE0-1/INTF0-1/INTS0-1) are identical across RP2040 and RP2350, so
-/// they stay as plain consts. Only two things diverge and are captured here:
+/// Channel offsets and the common interrupt registers are shared. The CTRL
+/// field positions and TRANS_COUNT width differ between the two SoCs.
 ///
 /// - `has_irq23`: RP2350 adds DMA_IRQ_2/3 (INTE2..INTS3 @ 0x424..0x43C);
 ///   RP2040 reuses those byte offsets for TIMER/SNIFF (unimplemented here).
@@ -83,8 +84,7 @@ const INTS3: u32 = 0x43C;
 ///
 /// In this codebase the const-generic channel count `N` uniquely identifies
 /// the SoC (12 = RP2040, 16 = RP2350), so [`reg_map`] keys the full offset map
-/// on `N` rather than a single boolean — a boolean gate could not express the
-/// N_CHANNELS offset difference. If a future SoC ever reuses `N == 16` with a
+/// on `N`. If a future SoC ever reuses `N == 16` with a
 /// different layout, promote `reg_map` to take an explicit map argument.
 #[derive(Debug, Clone, Copy)]
 struct DmaRegMap {
@@ -92,15 +92,36 @@ struct DmaRegMap {
     has_irq23: bool,
     /// Byte offset of the read-only N_CHANNELS register.
     n_channels_offset: u32,
+    ctrl_writable: u32,
+    incr_write_bit: u32,
+    treq_shift: u32,
+    irq_quiet_bit: u32,
+    chain_shift: u32,
+    busy_bit: u32,
+    count_mask: u32,
 }
 
 const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: false,
     n_channels_offset: 0x448,
+    ctrl_writable: 0x00ff_ffff,
+    incr_write_bit: 1 << 5,
+    treq_shift: 15,
+    irq_quiet_bit: 1 << 21,
+    chain_shift: 11,
+    busy_bit: 1 << 24,
+    count_mask: u32::MAX,
 };
 const RP2350_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: true,
     n_channels_offset: 0x468,
+    ctrl_writable: 0x03ff_ffff,
+    incr_write_bit: 1 << 6,
+    treq_shift: 17,
+    irq_quiet_bit: 1 << 23,
+    chain_shift: 13,
+    busy_bit: 1 << 26,
+    count_mask: 0x0fff_ffff,
 };
 
 /// Select the SoC-specific [`DmaRegMap`] from the channel count `N`.
@@ -118,10 +139,15 @@ const CTRL_EN: u32 = 1 << 0;
 const CTRL_DATA_SIZE_SHIFT: u32 = 2;
 const CTRL_DATA_SIZE_MASK: u32 = 0x3 << CTRL_DATA_SIZE_SHIFT;
 const CTRL_INCR_READ: u32 = 1 << 4;
+#[cfg(test)]
 const CTRL_INCR_WRITE: u32 = 1 << 5;
+#[cfg(test)]
 const CTRL_TREQ_SEL_SHIFT: u32 = 15;
+#[cfg(test)]
 const CTRL_TREQ_SEL_MASK: u32 = 0x3F << CTRL_TREQ_SEL_SHIFT;
+#[cfg(test)]
 const CTRL_IRQ_QUIET: u32 = 1 << 21;
+#[cfg(test)]
 const CTRL_BUSY: u32 = 1 << 24;
 
 /// TREQ_SEL value for unpaced (permanent request) transfers.
@@ -131,14 +157,17 @@ pub const TREQ_UNPACED: u8 = 0x3F;
 /// A channel with `TREQ_SEL == DREQ_ADC` is paced by the ADC FIFO DREQ.
 pub const DREQ_ADC: u8 = 36;
 
-/// Writable bits in CTRL (excluding read-only BUSY/AHB_ERROR and out-of-scope fields).
-/// We store the full word but mask on write to avoid setting reserved bits.
-const CTRL_WRITABLE: u32 = CTRL_EN
-    | CTRL_DATA_SIZE_MASK
-    | CTRL_INCR_READ
-    | CTRL_INCR_WRITE
-    | CTRL_TREQ_SEL_MASK
-    | CTRL_IRQ_QUIET;
+#[derive(Debug, Clone, Copy, Default)]
+struct DecodedCtrl {
+    en: bool,
+    data_size: u32,
+    incr_read: bool,
+    incr_write: bool,
+    treq_sel: u8,
+    irq_quiet: bool,
+    #[allow(dead_code)]
+    chain_to: u8,
+}
 
 // ---------------------------------------------------------------------------
 // DMA Channel
@@ -154,6 +183,7 @@ pub struct DmaChannel {
     trans_count_reload: u32,
     /// Control register bits.
     ctrl: u32,
+    decoded: DecodedCtrl,
     /// Remaining transfer count (live counter).
     remaining: u32,
     /// Channel is busy (transfer in progress or paused).
@@ -167,6 +197,7 @@ impl DmaChannel {
             write_addr: 0,
             trans_count_reload: 0,
             ctrl: 0,
+            decoded: DecodedCtrl::default(),
             remaining: 0,
             busy: false,
         }
@@ -174,68 +205,77 @@ impl DmaChannel {
 
     /// Is EN bit set in CTRL?
     fn enabled(&self) -> bool {
-        self.ctrl & CTRL_EN != 0
+        self.decoded.en
     }
 
     /// Data size in bytes (1, 2, or 4).
     fn data_size(&self) -> u32 {
-        match (self.ctrl & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT {
-            0 => 1,
-            1 => 2,
-            2 => 4,
-            _ => 4, // reserved, treat as word
-        }
+        self.decoded.data_size
     }
 
     fn incr_read(&self) -> bool {
-        self.ctrl & CTRL_INCR_READ != 0
+        self.decoded.incr_read
     }
 
     fn incr_write(&self) -> bool {
-        self.ctrl & CTRL_INCR_WRITE != 0
+        self.decoded.incr_write
     }
 
     fn treq_sel(&self) -> u8 {
-        ((self.ctrl & CTRL_TREQ_SEL_MASK) >> CTRL_TREQ_SEL_SHIFT) as u8
+        self.decoded.treq_sel
     }
 
     fn irq_quiet(&self) -> bool {
-        self.ctrl & CTRL_IRQ_QUIET != 0
+        self.decoded.irq_quiet
     }
 
     /// Start a transfer: copy reload count to live state.
     /// READ_ADDR and WRITE_ADDR are live registers — they are NOT reloaded.
     /// Only TRANS_COUNT has a reload value.
-    /// Returns `true` if this was a null trigger (trans_count_reload == 0).
-    fn trigger(&mut self) -> bool {
-        if self.trans_count_reload == 0 {
+    /// Returns `true` if COUNT is zero, including an RP2350 MODE-only write.
+    fn trigger(&mut self, count_mask: u32) -> bool {
+        let count = self.trans_count_reload & count_mask;
+        if count == 0 {
             // Null trigger: channel completes immediately without transferring.
             // BUSY is not set.
             return true;
         }
-        self.remaining = self.trans_count_reload;
+        self.remaining = count;
         self.busy = true;
         false
     }
 
     /// Read the CTRL register value (with BUSY reflected).
-    fn read_ctrl(&self) -> u32 {
-        let mut val = self.ctrl & CTRL_WRITABLE;
+    fn read_ctrl(&self, map: DmaRegMap) -> u32 {
+        let mut val = self.ctrl;
         if self.busy {
-            val |= CTRL_BUSY;
+            val |= map.busy_bit;
         }
         val
     }
 
     /// Write CTRL register bits (without trigger).
-    fn write_ctrl(&mut self, value: u32) {
-        self.ctrl = value & CTRL_WRITABLE;
+    fn write_ctrl(&mut self, value: u32, map: DmaRegMap) {
+        self.ctrl = value & map.ctrl_writable;
+        self.decoded = DecodedCtrl {
+            en: self.ctrl & CTRL_EN != 0,
+            data_size: match (self.ctrl & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT {
+                0 => 1,
+                1 => 2,
+                _ => 4,
+            },
+            incr_read: self.ctrl & CTRL_INCR_READ != 0,
+            incr_write: self.ctrl & map.incr_write_bit != 0,
+            treq_sel: ((self.ctrl >> map.treq_shift) & 0x3f) as u8,
+            irq_quiet: self.ctrl & map.irq_quiet_bit != 0,
+            chain_to: ((self.ctrl >> map.chain_shift) & 0xf) as u8,
+        };
     }
 
-    /// Read TRANS_COUNT: returns remaining if busy, reload otherwise.
-    fn read_trans_count(&self) -> u32 {
+    /// Keep RP2350 MODE readable while BUSY exposes the live COUNT.
+    fn read_trans_count(&self, count_mask: u32) -> u32 {
         if self.busy {
-            self.remaining
+            (self.trans_count_reload & !count_mask) | self.remaining
         } else {
             self.trans_count_reload
         }
@@ -484,8 +524,8 @@ impl<const N: usize> DmaControllerN<N> {
             // TRANS_COUNT semantic: while busy, the live counter is the
             // "remaining transfers" view (matches `read_trans_count()`);
             // otherwise it is the reload value last written by firmware.
-            trans_count: ch.read_trans_count(),
-            ctrl: ch.read_ctrl(),
+            trans_count: ch.read_trans_count(reg_map::<N>().count_mask),
+            ctrl: ch.read_ctrl(reg_map::<N>()),
             busy: ch.busy,
             en: ch.enabled(),
             remaining: ch.remaining,
@@ -615,6 +655,7 @@ impl<const N: usize> DmaControllerN<N> {
 
     fn read_ch_reg(&self, ch_idx: usize, offset: u32) -> u32 {
         let ch = &self.channels[ch_idx];
+        let map = reg_map::<N>();
         match offset {
             // READ_ADDR is always a live pointer
             CH_READ_ADDR | CH_AL1_READ_ADDR | CH_AL2_READ_ADDR | CH_AL3_READ_ADDR_TRIG => {
@@ -625,14 +666,15 @@ impl<const N: usize> DmaControllerN<N> {
                 ch.write_addr
             }
             CH_TRANS_COUNT | CH_AL1_TRANS_COUNT_TRIG | CH_AL2_TRANS_COUNT | CH_AL3_TRANS_COUNT => {
-                ch.read_trans_count()
+                ch.read_trans_count(map.count_mask)
             }
-            CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => ch.read_ctrl(),
+            CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => ch.read_ctrl(map),
             _ => 0,
         }
     }
 
     fn write_ch_reg(&mut self, ch_idx: usize, offset: u32, value: u32, write_kind: WriteKind) {
+        let map = reg_map::<N>();
         match offset {
             // --- READ_ADDR (no trigger) ---
             CH_READ_ADDR | CH_AL1_READ_ADDR | CH_AL2_READ_ADDR => {
@@ -652,16 +694,16 @@ impl<const N: usize> DmaControllerN<N> {
             // --- CTRL (no trigger) ---
             CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
                 let ch = &mut self.channels[ch_idx];
-                let effective = apply_write(ch.read_ctrl(), value, write_kind);
-                ch.write_ctrl(effective);
+                let effective = apply_write(ch.read_ctrl(map), value, write_kind);
+                ch.write_ctrl(effective, map);
             }
             // --- CTRL + TRIGGER ---
             CH_CTRL_TRIG => {
                 let ch = &mut self.channels[ch_idx];
-                let effective = apply_write(ch.read_ctrl(), value, write_kind);
-                ch.write_ctrl(effective);
+                let effective = apply_write(ch.read_ctrl(map), value, write_kind);
+                ch.write_ctrl(effective, map);
                 if ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger();
+                    let null_trigger = ch.trigger(map.count_mask);
                     if null_trigger {
                         // Null trigger always raises IRQ (even with IRQ_QUIET).
                         self.intr |= 1 << ch_idx;
@@ -676,8 +718,8 @@ impl<const N: usize> DmaControllerN<N> {
                 let effective = apply_write(ch.trans_count_reload, value, write_kind);
                 ch.trans_count_reload = effective;
                 // "Writing a nonzero value will reload the channel counter and start the channel."
-                if effective != 0 && ch.enabled() {
-                    let null_trigger = ch.trigger();
+                if effective & map.count_mask != 0 && ch.enabled() {
+                    let null_trigger = ch.trigger(map.count_mask);
                     if !null_trigger {
                         self.busy_mask |= 1 << ch_idx;
                     }
@@ -691,7 +733,7 @@ impl<const N: usize> DmaControllerN<N> {
                 // SVD: "Writing a nonzero value will reload the channel counter
                 // and start the channel."
                 if effective != 0 && ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger();
+                    let null_trigger = ch.trigger(map.count_mask);
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
                     } else {
@@ -707,7 +749,7 @@ impl<const N: usize> DmaControllerN<N> {
                 // SVD: "Writing a nonzero value will reload the channel counter
                 // and start the channel."
                 if effective != 0 && ch.enabled() && !ch.busy {
-                    let null_trigger = ch.trigger();
+                    let null_trigger = ch.trigger(map.count_mask);
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
                     } else {
@@ -781,6 +823,85 @@ pub struct DmaChannelSnapshot {
 mod tests {
     use super::*;
 
+    #[test]
+    fn soc_ctrl_layouts_roundtrip_and_busy() {
+        for (channels, writable, busy_bit) in
+            [(12, 0x00ff_ffff, 1 << 24), (16, 0x03ff_ffff, 1 << 26)]
+        {
+            if channels == 12 {
+                let mut dma = DmaControllerN::<12>::new();
+                dma.write_reg(CH_AL1_CTRL, writable, WriteKind::Normal);
+                assert_eq!(dma.read_reg(CH_AL1_CTRL), writable & !(1 << 24));
+                assert_eq!(dma.channels[0].decoded.chain_to, 15);
+                dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+                dma.write_reg(CH_CTRL_TRIG, writable, WriteKind::Normal);
+                assert_ne!(dma.read_reg(CH_CTRL_TRIG) & busy_bit, 0);
+            } else {
+                let mut dma = DmaControllerN::<16>::new();
+                dma.write_reg(CH_AL1_CTRL, writable, WriteKind::Normal);
+                assert_eq!(dma.read_reg(CH_AL1_CTRL), writable);
+                assert_eq!(dma.channels[0].decoded.chain_to, 15);
+                dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+                dma.write_reg(CH_CTRL_TRIG, writable, WriteKind::Normal);
+                assert_ne!(dma.read_reg(CH_CTRL_TRIG) & busy_bit, 0);
+                assert_eq!(dma.read_reg(CH_CTRL_TRIG) & (1 << 27), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn rp2350_increment_reverse_and_treq_positions() {
+        let mut dma = DmaControllerN::<16>::new();
+        dma.write_reg(CH_READ_ADDR, 0x2000_0000, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x2000_1000, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        dma.write_reg(
+            CH_CTRL_TRIG,
+            1 | (2 << 2) | (1 << 5) | (1 << 6) | (36 << 17),
+            WriteKind::Normal,
+        );
+        assert!(
+            dma.peek_transfer_with(|treq| {
+                assert_eq!(treq, 36);
+                false
+            })
+            .is_none()
+        );
+        let (_, transfer) = dma.peek_transfer_with(|treq| treq == 36).unwrap();
+        assert!(!transfer.incr_read);
+        assert!(transfer.incr_write);
+        dma.commit_transfer(0);
+        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0000);
+        assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2000_1004);
+        assert_ne!(dma.read_reg(CH_CTRL_TRIG) & (1 << 5), 0);
+
+        let mut reverse_only = DmaControllerN::<16>::new();
+        reverse_only.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        reverse_only.write_reg(CH_CTRL_TRIG, 1 | (1 << 5) | (0x3f << 17), WriteKind::Normal);
+        assert!(!reverse_only.peek_transfer(0).unwrap().1.incr_write);
+        reverse_only.commit_transfer(0);
+        assert_eq!(reverse_only.read_reg(CH_WRITE_ADDR), 0);
+    }
+
+    #[test]
+    fn rp2350_transfer_count_mode_is_not_counted() {
+        let mut dma = DmaControllerN::<16>::new();
+        dma.write_reg(CH_TRANS_COUNT, 0x1000_0002, WriteKind::Normal);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0002);
+        dma.write_reg(CH_CTRL_TRIG, 1 | (0x3f << 17), WriteKind::Normal);
+        assert_eq!(dma.channel_snapshot(0).remaining, 2);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0002);
+        dma.commit_transfer(0);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0001);
+        dma.commit_transfer(0);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0002);
+
+        let mut rp2040 = DmaControllerN::<12>::new();
+        rp2040.write_reg(CH_TRANS_COUNT, 0x1000_0002, WriteKind::Normal);
+        rp2040.write_reg(CH_CTRL_TRIG, 1 | (0x3f << 15), WriteKind::Normal);
+        assert_eq!(rp2040.channel_snapshot(0).remaining, 0x1000_0002);
+    }
+
     fn make_dma() -> DmaController {
         DmaController::new()
     }
@@ -800,8 +921,8 @@ mod tests {
                         dma.write_reg(
                             CH_CTRL_TRIG,
                             CTRL_EN
-                                | ((TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT)
-                                | if quiet { CTRL_IRQ_QUIET } else { 0 },
+                                | ((TREQ_UNPACED as u32) << 17)
+                                | if quiet { 1 << 23 } else { 0 },
                             WriteKind::Normal,
                         );
                         let predicted = dma.completion_would_raise_irq(0);

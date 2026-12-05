@@ -377,7 +377,7 @@ fn active_dma_pio() -> Rp2350System {
     sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
     sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
     sys.dma.write_reg(8, 1, WriteKind::Normal);
-    sys.dma.write_reg(12, 1 | (0x3f << 15), WriteKind::Normal);
+    sys.dma.write_reg(12, 1 | (0x3f << 17), WriteKind::Normal);
     sys.periph.pio0.instr_mem[0] = 0;
     sys.periph.pio0.set_ctrl(1, Tick(0));
     sys
@@ -397,7 +397,7 @@ fn dma_unpaced_memory_transfer_fuses() {
         sys.dma.write_reg(8, 512, WriteKind::Normal);
         sys.dma.write_reg(
             12,
-            1 | (0x3f << 15) | (1 << 4) | (1 << 5),
+            1 | (0x3f << 17) | (1 << 4) | (1 << 6),
             WriteKind::Normal,
         );
         sys
@@ -440,7 +440,7 @@ fn dma_case(src: u32, dst: u32, count: u32, size: u32, treq: u32) -> Rp2350Syste
     sys.dma.write_reg(4, dst, WriteKind::Normal);
     sys.dma.write_reg(8, count, WriteKind::Normal);
     sys.dma
-        .write_reg(12, 1 | (size << 2) | (treq << 15), WriteKind::Normal);
+        .write_reg(12, 1 | (size << 2) | (treq << 17), WriteKind::Normal);
     sys
 }
 
@@ -516,7 +516,7 @@ fn dma_escape_on_first_window_slot() {
         sys.dma.write_reg(4, 0x4007_0000, WriteKind::Normal);
         sys.dma.write_reg(8, 1, WriteKind::Normal);
         sys.dma
-            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
         sys
     };
     check(make, 4);
@@ -536,7 +536,7 @@ fn dma_irq_completion_with_both_cores_asleep() {
         sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(8, 1, WriteKind::Normal);
         sys.dma
-            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
         sys.dma.write_reg(0x404, 1, WriteKind::Normal);
         sys
     };
@@ -604,13 +604,13 @@ fn dma_pio_paced_and_rearmed_after_step() {
         sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(8, 32, WriteKind::Normal);
         sys.dma
-            .write_reg(12, 1 | (2 << 2) | (1 << 5) | (4 << 15), WriteKind::Normal);
+            .write_reg(12, 1 | (2 << 2) | (1 << 6) | (4 << 17), WriteKind::Normal);
         // A second channel waits on a different, permanently empty RX FIFO.
         sys.dma.write_reg(0x40, 0x5020_0024, WriteKind::Normal);
         sys.dma.write_reg(0x44, 0x2000_0300, WriteKind::Normal);
         sys.dma.write_reg(0x48, 32, WriteKind::Normal);
         sys.dma
-            .write_reg(0x4c, 1 | (2 << 2) | (1 << 5) | (5 << 15), WriteKind::Normal);
+            .write_reg(0x4c, 1 | (2 << 2) | (1 << 6) | (5 << 17), WriteKind::Normal);
         sys
     };
     check(make_rx, 80);
@@ -634,7 +634,7 @@ fn dma_dual_core_and_sleeping_cores() {
             sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
             sys.dma.write_reg(8, 100, WriteKind::Normal);
             sys.dma
-                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
             cpu(&mut sys, 1).reg.r[1] = 0x2000_0300;
             sys
         };
@@ -665,7 +665,7 @@ fn dma_runs_while_all_cores_sleep() {
             sys.dma.write_reg(8, 100, WriteKind::Normal);
             sys.dma.write_reg(
                 12,
-                1 | (2 << 2) | (1 << 4) | (1 << 5) | (0x3f << 15),
+                1 | (2 << 2) | (1 << 4) | (1 << 6) | (0x3f << 17),
                 WriteKind::Normal,
             );
             // Completion must escape the sleeping window even without NVIC enable.
@@ -698,7 +698,7 @@ fn dma_breaking_instructions_on_transfer_ticks() {
             sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
             sys.dma.write_reg(8, 100, WriteKind::Normal);
             sys.dma
-                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
             sys
         };
         check(make, 40);
@@ -722,7 +722,7 @@ fn dma_write_invalidates_exclusive_reservation() {
         sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
         sys.dma.write_reg(8, 100, WriteKind::Normal);
         sys.dma
-            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
         sys
     };
     check(make, 50);
@@ -1088,7 +1088,7 @@ fn poll_ff_side_effect_and_shared_bus_never_skip() {
             sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
             sys.dma.write_reg(8, 50_000, WriteKind::Normal);
             sys.dma
-                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 17), WriteKind::Normal);
         })
     };
     check_poll(make, false);
@@ -5064,7 +5064,7 @@ fn long_window_uart_rx_dreq_dma_matches_step_one() {
         sys.dma.write_reg(8, 1, WriteKind::Normal);
         // EN | byte | INCR_WRITE | TREQ_SEL=DREQ_UART0_RX (29).
         sys.dma
-            .write_reg(12, 1 | (1 << 5) | (29 << 15), WriteKind::Normal);
+            .write_reg(12, 1 | (1 << 6) | (29 << 17), WriteKind::Normal);
         (sys, d)
     };
     let (_, d) = build();

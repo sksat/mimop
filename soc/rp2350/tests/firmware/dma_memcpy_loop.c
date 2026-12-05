@@ -13,9 +13,9 @@
 #define DMA_CH0_WRITE_ADDR  (*(volatile uint32_t *)(DMA_BASE + 0x04))
 #define DMA_CH0_TRANS_COUNT (*(volatile uint32_t *)(DMA_BASE + 0x08))
 #define DMA_CH0_CTRL_TRIG   (*(volatile uint32_t *)(DMA_BASE + 0x0C))
-#define DMA_CTRL_BUSY       (1u << 24)
+#define DMA_CTRL_BUSY       (1u << 26)
 // EN | DATA_SIZE=word | INCR_READ | INCR_WRITE | TREQ_SEL=unpaced (0x3F)
-#define DMA_CTRL_WORD_UNPACED (0x01u | (2u << 2) | (1u << 4) | (1u << 5) | (0x3Fu << 15))
+#define DMA_CTRL_WORD_UNPACED (0x01u | (2u << 2) | (1u << 4) | (1u << 6) | (0x3Fu << 17))
 
 #define WORDS 4096
 

@@ -8,8 +8,7 @@
 // then runs register-only application work and checks DMA BUSY once per
 // work chunk. When the frame is done the buffers swap and DMA restarts, so
 // a channel is active on almost every tick. The emulator does not model
-// RESETS or pad isolation, and its DMA CTRL uses the RP2040 field layout
-// (TREQ_SEL at bit 15, BUSY at bit 24) on both SoCs.
+// RESETS or pad isolation.
 
 #include <stdint.h>
 
@@ -32,9 +31,9 @@
 #define DMA_CH0_WRITE_ADDR  (*(volatile uint32_t *)(DMA_BASE + 0x04))
 #define DMA_CH0_TRANS_COUNT (*(volatile uint32_t *)(DMA_BASE + 0x08))
 #define DMA_CH0_CTRL_TRIG   (*(volatile uint32_t *)(DMA_BASE + 0x0C))
-#define DMA_CTRL_BUSY       (1u << 24)
+#define DMA_CTRL_BUSY       (1u << 26)
 // EN | DATA_SIZE=word | INCR_READ | TREQ_SEL=DREQ_PIO0_TX0 (0)
-#define DMA_CTRL_PIO0_TX0   (0x01u | (2u << 2) | (1u << 4) | (0u << 15))
+#define DMA_CTRL_PIO0_TX0   (0x01u | (2u << 2) | (1u << 4) | (0u << 17))
 
 static const uint16_t ws2812_program[4] = {0x6221, 0x1123, 0x1400, 0xa442};
 

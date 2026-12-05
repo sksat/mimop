@@ -14,9 +14,9 @@
 #define DMA_CH0_WRITE_ADDR (*(volatile uint32_t *)(DMA_BASE + 0x04))
 #define DMA_CH0_TRANS_COUNT (*(volatile uint32_t *)(DMA_BASE + 0x08))
 #define DMA_CH0_CTRL_TRIG (*(volatile uint32_t *)(DMA_BASE + 0x0c))
-#define DMA_CTRL_BUSY (1u << 24)
+#define DMA_CTRL_BUSY (1u << 26)
 // EN | byte size | increment read | DREQ_UART0_TX; write address stays at DR.
-#define DMA_CTRL_UART_TX (1u | (1u << 4) | (28u << 15))
+#define DMA_CTRL_UART_TX (1u | (1u << 4) | (28u << 17))
 
 #define BYTES 256
 static uint8_t message[BYTES];

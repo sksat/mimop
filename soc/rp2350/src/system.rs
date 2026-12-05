@@ -5232,7 +5232,7 @@ mod tests {
                 _ => 2,
             };
             sys.dma
-                .write_reg(12, 1 | (size_bits << 2) | (0x3f << 15), WriteKind::Normal);
+                .write_reg(12, 1 | (size_bits << 2) | (0x3f << 17), WriteKind::Normal);
             let (ch, transfer) = sys.dma.peek_transfer_with(|_| false).unwrap();
             let local = dma_transfer_stays_local(&sys.bus, &sys.periph, &sys.dma, ch, &transfer);
             let outcome = sys.step_dma();
@@ -6424,9 +6424,9 @@ mod tests {
     const CTRL_DATA_SIZE_HALF: u32 = 1 << 2;
     const CTRL_DATA_SIZE_WORD: u32 = 2 << 2;
     const CTRL_INCR_READ: u32 = 1 << 4;
-    const CTRL_INCR_WRITE: u32 = 1 << 5;
-    const CTRL_TREQ_UNPACED: u32 = 0x3F << 15;
-    const CTRL_IRQ_QUIET: u32 = 1 << 21;
+    const CTRL_INCR_WRITE: u32 = 1 << 6;
+    const CTRL_TREQ_UNPACED: u32 = 0x3F << 17;
+    const CTRL_IRQ_QUIET: u32 = 1 << 23;
 
     /// Drop a `B .` self-loop at 0x2000_0000 and park core0 there so the
     /// step loop makes no forward bus traffic of its own — DMA is the only
@@ -6775,9 +6775,9 @@ mod tests {
 
     // -- Phase R-4 PoC step 8: peripheral DMA (UART) + DREQ pacing ----------
 
-    /// Build a CTRL TREQ_SEL field (bits 15..20) for the given DREQ index.
+    /// Build a CTRL TREQ_SEL field (bits 17..22) for the given DREQ index.
     fn ctrl_treq(sel: u8) -> u32 {
-        (sel as u32) << 15
+        (sel as u32) << 17
     }
 
     /// (a) Headline TX E2E: a mem→UART0_DR channel paced by `DREQ_UART0_TX`
