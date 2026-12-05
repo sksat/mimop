@@ -191,28 +191,8 @@ impl AvrWatchdog {
         self.mcusr |= 1 << MCUSR_WDRF;
     }
 
-    /// Apply the WDT-side effects of a watchdog-triggered system reset.
-    ///
-    /// Real hardware leaves the watchdog active after a WDT reset:
-    ///   - `MCUSR.WDRF` is set (sticky until firmware clears it).
-    ///   - `WDE` is forced ON. Firmware can only clear `WDE` *after* clearing
-    ///     `WDRF`; until then the dog keeps biting, producing the canonical
-    ///     reset-loop signature on unhandled WDT events.
-    ///   - `WDIE` and `WDIF` are cleared (the next timeout takes the pure
-    ///     reset path).
-    ///   - The prescaler (`WDP[3:0]`) is reset to 0 (~16 ms nominal) — the
-    ///     hardware reset value.
-    ///   - The countdown is reloaded for the new period.
-    ///   - Any latched `pending_reset` is consumed.
-    ///   - The `timeout_cycles` override table is preserved so test fixtures
-    ///     keep working across a reset.
-    pub fn apply_system_reset(&mut self) {
-        self.reset(MCUSR_WDRF);
-    }
-
-    /// Warm reset latching MCUSR bit `cause_bit`. MCUSR flags accumulate
-    /// until power-on or a firmware write, and WDE is forced while WDRF is
-    /// set (datasheet, WDTCSR bit WDE), so a sticky WDRF keeps the dog biting.
+    /// MCUSR flags accumulate until power-on or firmware clears them.
+    /// WDRF forces WDE on until cleared (datasheet, WDTCSR bit WDE).
     pub fn reset(&mut self, cause_bit: u8) {
         let mcusr = self.mcusr | (1 << cause_bit);
         *self = Self {

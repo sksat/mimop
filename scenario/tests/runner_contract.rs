@@ -32,7 +32,10 @@ fn uno_rust_scenario_records_reset_at_boundary() {
         .find(|input| input.action.contains("Reset"))
         .unwrap();
     assert!(reset.tick >= 7);
-    assert_eq!(board.soc().cpu.pc, 0);
+    assert_ne!(
+        board.soc().wdt.mcusr() & (1 << 1), // MCUSR.EXTRF
+        0
+    );
 }
 
 #[derive(Default)]

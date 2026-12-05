@@ -512,13 +512,11 @@ fn compare_one(a: &mut Atmega328pSystem, b: &mut Atmega328pSystem) {
 fn compare(mut reference: Atmega328pSystem, mut fast: Atmega328pSystem, steps: usize) {
     for i in 0..steps {
         assert_eq!(reference.step_one_reference(), fast.step_one(), "step {i}");
-        if i % 1000 == 0 || i + 1 == steps || reference.is_halted() {
-            assert_eq!(
-                reference.debug_state_fingerprint(),
-                fast.debug_state_fingerprint(),
-                "step {i}"
-            );
-        }
+        assert_eq!(
+            reference.debug_state_fingerprint(),
+            fast.debug_state_fingerprint(),
+            "step {i}"
+        );
         assert_eq!(
             reference.usart0.drain_tx(),
             fast.usart0.drain_tx(),
@@ -537,6 +535,42 @@ fn compare(mut reference: Atmega328pSystem, mut fast: Atmega328pSystem, steps: u
             break;
         }
     }
+}
+
+#[test]
+fn watchdog_reset_during_irq_entry_leaves_eifr_clear_until_first_instruction() {
+    let mut reference = Atmega328pSystem::new();
+    let mut fast = Atmega328pSystem::new();
+    for sys in [&mut reference, &mut fast] {
+        word(sys, 0, 0xb31c); // IN r17, EIFR
+        word(sys, 1, 0xcffe); // RJMP .-2
+        sys.wdt.set_timeout_cycles(0, 2);
+        sys.wdt_system_reset();
+        sys.cpu.sreg = 0x80;
+        sys.timer0.timsk = 1;
+        sys.timer0.tifr = 1;
+    }
+    let mut reset_count = 0;
+    for step in 0..40 {
+        assert_eq!(
+            reference.step_one_reference(),
+            fast.step_one(),
+            "step {step}"
+        );
+        assert_eq!(reference.current_tick, fast.current_tick, "step {step}");
+        assert_eq!(reference.cpu.r[17], fast.cpu.r[17], "step {step}");
+        assert_eq!(
+            reference.debug_state_fingerprint(),
+            fast.debug_state_fingerprint(),
+            "step {step}: EIFR reference={:?} fast={:?}",
+            reference.extint.io_read_raw(0x3c),
+            fast.extint.io_read_raw(0x3c),
+        );
+        if fast.cpu.pc == 0 {
+            reset_count += 1;
+        }
+    }
+    assert!(reset_count >= 2);
 }
 
 fn compare_slices(mut reference: Atmega328pSystem, mut batched: Atmega328pSystem, slices: usize) {
@@ -616,6 +650,7 @@ fn run_until_assembled_slice_equivalence() {
         "adc_uart",
         "int0_eeprom_counter",
         "wdt_recovery",
+        "wdt_reset_contract",
         "twi_sensor",
     ] {
         let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
@@ -632,7 +667,7 @@ fn run_until_assembled_slice_equivalence() {
                 sys.gpio.portd.set_pin_input(1 << 2);
             }
         }
-        if name == "wdt_recovery" {
+        if name == "wdt_recovery" || name == "wdt_reset_contract" {
             for sys in [&mut a, &mut b] {
                 for i in 0..16 {
                     sys.wdt.set_timeout_cycles(i, 200);
@@ -796,6 +831,7 @@ fn assembled_firmware_reference_equivalence() {
         "adc_uart",
         "int0_eeprom_counter",
         "wdt_recovery",
+        "wdt_reset_contract",
     ] {
         let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
@@ -808,6 +844,13 @@ fn assembled_firmware_reference_equivalence() {
             for byte in b"abc" {
                 a.push_uart_rx(*byte);
                 b.push_uart_rx(*byte);
+            }
+        }
+        if name == "wdt_reset_contract" {
+            for sys in [&mut a, &mut b] {
+                for i in 0..16 {
+                    sys.wdt.set_timeout_cycles(i, 2000);
+                }
             }
         }
         compare(a, b, 12_000);
@@ -847,7 +890,12 @@ fn platformio_reference_equivalence() {
 #[test]
 fn interrupt_eeprom_and_watchdog_traces() {
     use essiun_atmega328p::twi::MemSlave;
-    for name in ["int0_eeprom_counter", "wdt_recovery", "twi_sensor"] {
+    for name in [
+        "int0_eeprom_counter",
+        "wdt_recovery",
+        "wdt_reset_contract",
+        "twi_sensor",
+    ] {
         let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
         };
@@ -863,10 +911,15 @@ fn interrupt_eeprom_and_watchdog_traces() {
             a.gpio.portd.set_pin_input(1 << 2);
             b.gpio.portd.set_pin_input(1 << 2);
         }
-        if name == "wdt_recovery" {
+        if name == "wdt_recovery" || name == "wdt_reset_contract" {
             for i in 0..16 {
-                a.wdt.set_timeout_cycles(i, 200);
-                b.wdt.set_timeout_cycles(i, 200);
+                let cycles = if name == "wdt_reset_contract" {
+                    2000
+                } else {
+                    200
+                };
+                a.wdt.set_timeout_cycles(i, cycles);
+                b.wdt.set_timeout_cycles(i, cycles);
             }
         }
         if name == "twi_sensor" {

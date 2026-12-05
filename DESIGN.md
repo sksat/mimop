@@ -280,6 +280,8 @@ ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WAT
 | host 入力 (GPIO drive、ADC・AC の電圧、SPI の wire 入力)・TWI の device model | 初期化 | 維持 | 維持 |
 | halted (範囲外の PC など) | なし | 解除 | 発火しない |
 
+TWI master が転送中に reset しても、注入した `TwiBusModel` には STOP を通知しない。実機の I2C slave と同様に MCU の reset では slave の転送状態は消えず、バスが停滞する場合がある。
+
 MCUSR の flag は power-on か firmware の書き込みでしか消えない。WDTCSR.WDE は WDRF が立っている間 1 に固定されるので、WDT reset の後に firmware が WDRF を消さなければ、RESET pin で reset しても WDT は 16 ms 周期 (WDP=0) で reset を繰り返す。データシートは「書き込み中に reset が起きても、電源電圧が十分なら書き込みは完了する」と定めるので、EEPROM の書き込みは仮想時間で完了まで進み、その間 EECR は EEPE と書き込み中の EEPM を返す。EERIE は 0 に戻るので、firmware が設定し直さない限り完了で EE_READY は立たない。EEAR の初期値はデータシートで不定であり、モデルは値を保持する。power-on の MCUSR は PORF を返す (以前は 0 だった)。
 
 リセットの間に経過する時間 tTOUT はモデル化しない。UNO の fuse (low 0xFF: 低消費電力 crystal、SUT=11) では 14CK + 65 ms だが、power-on も tick 0 を reset 解除の時点とするので、warm reset もリセットした tick を解除の時点とする。bootloader (BOOTRST) は読み込まないため reset vector は 0 である。UNO の DTR による auto-reset は扱わない。host の reset (`BoardInput::reset`、wave・scenario の `reset` event) は RESET pin の pulse で、入力の適用境界で即時に適用する。WATCHDOG reset は timeout した step の末尾で、ほかの割り込みより先に適用する。

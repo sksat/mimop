@@ -545,7 +545,7 @@ impl Atmega328pSystem {
                 // an ISR entry on a cycle where the WDT also fires reset, so
                 // we must NOT push a return PC onto the stack nor clear any
                 // peripheral's interrupt flag in this step.
-                let irq_cycles: u32;
+                let mut irq_cycles: u32;
                 if self.wdt.reset_pending() {
                     self.wdt.take_pending_reset();
                     self.wdt_system_reset();
@@ -568,6 +568,7 @@ impl Atmega328pSystem {
                     // reset vector this step.
                     if self.wdt.take_pending_reset() {
                         self.wdt_system_reset();
+                        irq_cycles = 0;
                     }
                 }
                 if irq_cycles > 0 {

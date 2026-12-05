@@ -75,6 +75,9 @@ static INT0_EEPROM_COUNTER_ELF: LazyLock<Option<Vec<u8>>> =
 static WDT_RECOVERY_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_recovery"));
 
+static WDT_RESET_CONTRACT_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_reset_contract"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "blink"));
 
@@ -1393,6 +1396,32 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
 
     // Firmware must be running in its main spin loop, not halted.
     assert!(!sys.is_halted());
+}
+
+#[test]
+fn watchdog_firmware_observes_reset_io_and_retained_sram() {
+    let elf = require_elf!(WDT_RESET_CONTRACT_ELF);
+    let expected = [
+        b'C', b'R', 0x09, // MCUSR.PORF | MCUSR.WDRF
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // peripheral reset values
+        0xA5, 0x5A, 0xC3, 0x3C, // SRAM marker
+    ];
+    for batched in [false, true] {
+        let mut sys = Atmega328pSystem::new();
+        sys.load_elf(elf).unwrap();
+        for i in 0..16 {
+            sys.wdt.set_timeout_cycles(i, 2000);
+        }
+        if batched {
+            sys.run_until(essiun_core::time::Tick(5000));
+        } else {
+            while sys.current_tick.0 < 5000 {
+                assert!(sys.step_one().is_some());
+            }
+        }
+        assert_eq!(sys.usart0.drain_tx(), expected, "batched={batched}");
+        assert_eq!(sys.wdt.wdtcsr(), 0, "batched={batched}");
+    }
 }
 
 //
