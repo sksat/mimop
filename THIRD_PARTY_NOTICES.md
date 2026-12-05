@@ -65,18 +65,15 @@ SOFTWARE.
 
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
-`third_party/pico-sdk/` is a git submodule of <https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit `079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause. Its nested submodules are not needed. The RP2350 SDK tests build the pico-examples below with the SDK's CMake. The RP2040 and RP2350 `multicore_sdk_e2e` firmware compiles `src/rp2_common/pico_multicore/multicore.c` and its headers straight from the submodule, freestanding (`essiun_testkit::firmware::build_pico_sdk_freestanding`); `soc/rp-common/tests/firmware/pico-sdk-shim/` only stands in for the two headers the SDK's CMake would generate. The separately listed excerpts below predate this test integration.
+`third_party/pico-sdk/` is a git submodule of <https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit `079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause. Its nested submodules are not needed. The RP2350 SDK tests build the pico-examples below with the SDK's CMake. The RP2040 and RP2350 `multicore_sdk_e2e` firmware compiles `src/rp2_common/pico_multicore/multicore.c` and its headers straight from the submodule, freestanding (`essiun_testkit::firmware::build_pico_sdk_freestanding`), and the RP2350 DCP firmware (`dcp_ops.S`, `dcp_ops_b.S`) assembles `hardware/dcp_instr.inc.S`, `hardware/dcp_canned.inc.S`, `pico_double/double_aeabi_dcp.S` and `pico_float/float_aeabi_dcp.S` the same way; `soc/rp-common/tests/firmware/pico-sdk-shim/` only stands in for the two headers the SDK's CMake would generate. The separately listed excerpts below predate this test integration.
 
 | File | Contents |
 |---|---|
-| `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_instr.inc.S`, `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_canned.inc.S` | `hardware_dcp` instruction and canned-sequence macros, vendored verbatim. The license text is in `pico_sdk_dcp/LICENSE.TXT` next to them. |
-| `soc/rp2350/tests/firmware/dcp_ops.s` | Excerpt of `src/rp2_common/pico_double/double_aeabi_dcp.S` (state save/restore and the `__aeabi_d*` wrappers). Only the section and label helper macros are replaced. |
 | `soc/rp2350/tests/firmware/spinlock_mc.s` | The `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` instruction sequence from the pico-sdk header `hardware/sync/spin_lock.h`, reproduced to exercise the exclusive monitor. |
 | `soc/rp2350/tests/firmware/rcp_ops.s` | The crt0 RCP bring-up sequence and the inline-asm templates of `hardware/rcp.h` (one or two instructions each), reproduced to exercise the redundancy coprocessor. |
 | `soc/rp2350/tests/firmware/gpioc_ops.s` | The inline-asm templates of `hardware/gpio_coproc.h` (one instruction each), reproduced to exercise the GPIO coprocessor. |
 
-The first two entries carry the upstream copyright notice and SPDX
-identifier in their headers. The last three reproduce short instruction
+The entries above reproduce short instruction
 sequences from pico-sdk headers and name their source in comments; they are
 listed so the inventory is complete. Test firmware that only performs the
 same register writes as a pico-sdk function (for example `bare_blink.c`,

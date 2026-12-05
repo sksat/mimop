@@ -462,8 +462,8 @@ pub fn build_m33_c_hardfp_with_libs(
 /// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
 ///
 /// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` (with the firmware
-/// directory on the `.include` path, e.g. for the vendored pico-sdk DCP
-/// macros) and the linker script at `soc/rp2350/tests/firmware/minimal.ld`.
+/// directory on the `.include` path) and the linker script at
+/// `soc/rp2350/tests/firmware/minimal.ld`.
 /// Returns `None` if the toolchain is not available, allowing callers to
 /// skip gracefully; panics if it is and the build fails.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
@@ -600,6 +600,8 @@ const PICO_SDK_COMMON_INCLUDES: &[&str] = &[
     "src/common/pico_sync/include",
     "src/common/pico_time/include",
     "src/rp2_common/hardware_base/include",
+    "src/rp2_common/pico_double/include",
+    "src/rp2_common/pico_float/include",
     "src/rp2_common/hardware_dcp/include",
     "src/rp2_common/hardware_gpio/include",
     "src/rp2_common/hardware_irq/include",
@@ -698,6 +700,31 @@ pub fn build_pico_sdk_freestanding(project: &PicoSdkProject<'_>) -> Option<Vec<u
     link.args(["-lgcc", "-o"]).arg(&elf);
     run_step(&mut link);
     Some(read_elf(&elf))
+}
+
+/// Resolve an SDK source after checking that the pinned submodule is available.
+pub fn pico_sdk_source(relative: &str) -> Option<PathBuf> {
+    Some(require_pico_sdk(&pico_sdk_path())?.join(relative))
+}
+
+/// Build the RP2350 DCP harness with the pinned SDK wrapper implementations.
+/// The harness calls `__wrap_` names directly, matching WRAPPER_FUNC_NAME in
+/// pico-sdk without requiring linker --wrap rules for every AEABI function.
+pub fn build_pico_sdk_dcp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    assert!(matches!(name, "dcp_ops" | "dcp_ops_b"));
+    let dir = m33_firmware_dir(manifest_dir);
+    let sdk = pico_sdk_path();
+    let sources = [
+        dir.join(format!("{name}.S")),
+        sdk.join("src/rp2_common/pico_double/double_aeabi_dcp.S"),
+        sdk.join("src/rp2_common/pico_float/float_aeabi_dcp.S"),
+    ];
+    build_pico_sdk_freestanding(&PicoSdkProject {
+        platform: PicoSdkPlatform::Rp2350,
+        sources: &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        linker_script: &dir.join("minimal.ld"),
+        root_symbol: "dcp_vectors",
+    })
 }
 
 /// Build the shared SDK multicore handshake firmware for either RP platform.

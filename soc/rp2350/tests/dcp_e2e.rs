@@ -2,15 +2,15 @@
 //! end to end on the full `Rp2350System`.
 //!
 //! * the SDK encoding table in `cpu::dcp` against `arm-none-eabi-as` on the
-//!   vendored pico-sdk `dcp_instr.inc.S` (skipped without the toolchain);
-//! * `dcp_ops.s`: the pico-sdk canned macros and the `double_aeabi_dcp.S`
+//!   pinned pico-sdk `dcp_instr.inc.S` (skipped without the toolchain);
+//! * `dcp_ops.S`: the pico-sdk canned macros and the `double_aeabi_dcp.S`
 //!   wrappers (`__aeabi_dadd` / `dsub` / `drsub`, `__aeabi_dcmp*`,
 //!   `__aeabi_cd{r}cmple` / `cdcmpeq`, `dclassify`) including their
 //!   engaged-flag save/restore, run over a table of operand pairs and
 //!   compared with the independent oracle; the firmware also pre-empts
 //!   in-flight dsub / dcmp sequences with a saving-wrapper call after every
 //!   instruction (built at test time, skipped without the toolchain);
-//! * `dcp_ops_b.s` (DCP step B): `__aeabi_dmul` and the conversion /
+//! * `dcp_ops_b.S` (DCP step B): `__aeabi_dmul` and the conversion /
 //!   single-precision wrappers of `double_aeabi_dcp.S` / `float_aeabi_dcp.S`
 //!   plus inline `dcp_dmul_m` / `dcp_fxprod_m`, with dmul pre-empted after
 //!   each of its DCP instructions and d2iz / fmul / i2d pre-empted mid-way,
@@ -20,7 +20,6 @@
 mod dcp_oracle;
 
 use std::cmp::Ordering;
-use std::path::PathBuf;
 use std::process::Command;
 
 use essiun_rp2350::cpu::CpuState;
@@ -51,10 +50,6 @@ fn core(sys: &mut Rp2350System, n: usize) -> &mut CpuState {
     state
 }
 
-fn firmware_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/firmware")
-}
-
 fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
 }
@@ -73,7 +68,7 @@ fn sdk_macro_encodings_match_the_assembler() {
         "INIT", "ADD0", "ADD1", "SUB1", "SQR0", "NORM", "NRDF", "NRDD", "NTDC", "NRDC",
     ];
     let mut src = String::from(
-        ".syntax unified\n.cpu cortex-m33\n.thumb\n.include \"pico_sdk_dcp/dcp_instr.inc.S\"\n",
+        ".syntax unified\n.cpu cortex-m33\n.thumb\n.include \"hardware/dcp_instr.inc.S\"\n",
     );
     for &(name, hw1, _) in SDK_ENCODINGS {
         let args = if CDP.contains(&name) {
@@ -87,19 +82,24 @@ fn sdk_macro_encodings_match_the_assembler() {
         };
         src += &format!("{name}{args}\n");
     }
+    let Some(include) =
+        essiun_testkit::firmware::pico_sdk_source("src/rp2_common/hardware_dcp/include")
+    else {
+        return;
+    };
     let dir = essiun_testkit::scratch::ScratchDir::new("dcp-enc");
     let (s, o, bin) = (dir.join("t.S"), dir.join("t.o"), dir.join("t.bin"));
     std::fs::write(&s, src).unwrap();
     let ok = Command::new("arm-none-eabi-as")
         .args(["-mcpu=cortex-m33", "-mthumb", "-I"])
-        .arg(firmware_dir())
+        .arg(include)
         .arg(&s)
         .arg("-o")
         .arg(&o)
         .status()
         .unwrap()
         .success();
-    assert!(ok, "assembling the vendored SDK macros failed");
+    assert!(ok, "assembling the SDK macros failed");
     let ok = Command::new("arm-none-eabi-objcopy")
         .args(["-O", "binary", "-j", ".text"])
         .arg(&o)
@@ -185,26 +185,11 @@ fn nzcv(apsr: u32) -> u32 {
     apsr >> 28
 }
 
-/// The SDK `generic_save_state` / `generic_restore_state` excerpt in
-/// `dcp_ops.s` is verbatim again (STRD + POP.W, no LDR/STR replacement
-/// sequences), so the oracle run below exercises the SDK's own state
-/// save/restore instructions.
+/// The linked SDK state-save path must retain its STRD and POP.W words.
 #[test]
 fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
-    let src = std::fs::read_to_string(firmware_dir().join("dcp_ops.s")).unwrap();
-    for line in [
-        "  strd r0, r1, [sp, #8 + 0]",
-        "  strd r0, r1, [sp, #8 + 8]",
-        "  strd r0, r1, [sp, #8 + 16]",
-        "  pop {r12, r14}\n  WXMD r12, r14\n  pop {r12, r14}\n  WYMD r12, r14\n  pop {r12, r14}\n  WEFD r12, r14\n  pop {pc}",
-    ] {
-        assert!(src.contains(line), "dcp_ops.s lacks SDK sequence {line:?}");
-    }
-    assert!(
-        !src.contains("@ essiun:"),
-        "dcp_ops.s still carries an `essiun:` replacement inside the SDK excerpt"
-    );
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
+    let Some(elf) =
+        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "ELF check: arm-none-eabi toolchain not available",
@@ -225,7 +210,8 @@ fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
 
 #[test]
 fn dcp_firmware_matches_the_oracle() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
+    let Some(elf) =
+        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
@@ -451,7 +437,7 @@ fn run_chunk_b(elf: &[u8], recs: &[RecB], out: &mut Vec<u32>) -> u64 {
 fn dcp_step_b_firmware_matches_the_oracle() {
     use dcp_oracle as o;
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
+        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
     else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",

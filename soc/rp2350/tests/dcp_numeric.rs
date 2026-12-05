@@ -319,12 +319,17 @@ fn sequence(op: Op) -> Vec<Step> {
 }
 
 /// Guard: `sequence()` is a hand transcription of the SDK macros, so check
-/// it against the vendored `dcp_canned.inc.S` (byte-identical to pico-sdk)
+/// it against the pinned SDK `dcp_canned.inc.S`
 /// — this layer must not silently drift from the SDK when the toolchain
 /// (and hence `dcp_e2e`) is unavailable.
 #[test]
-fn sequence_matches_vendored_sdk_canned_macros() {
-    let src = include_str!("firmware/pico_sdk_dcp/dcp_canned.inc.S");
+fn sequence_matches_sdk_canned_macros() {
+    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+        "src/rp2_common/hardware_dcp/include/hardware/dcp_canned.inc.S",
+    ) else {
+        return;
+    };
+    let src = std::fs::read_to_string(path).expect("read pinned SDK canned macros");
     let body = |name: &str| -> Vec<String> {
         let start = src
             .lines()
