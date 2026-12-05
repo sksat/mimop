@@ -28,6 +28,13 @@ const STANDARD: &[(u16, Access)] = &[
     (0x343, Access::ReadWrite),
     (0x344, Access::ReadWrite),
     (0xbd0, Access::ReadWrite),
+    (0xbe0, Access::ReadWrite),
+    (0xbe1, Access::ReadWrite),
+    (0xbe2, Access::ReadWrite),
+    (0xbe3, Access::ReadWrite),
+    (0xbe4, Access::ReadWrite),
+    (0xbe5, Access::ReadWrite),
+    (0xbf0, Access::ReadWrite),
     (0xb00, Access::ReadWrite),
     (0xb02, Access::ReadWrite),
     (0xb80, Access::ReadWrite),
@@ -74,8 +81,13 @@ impl Hart {
         self.csr_read(a)
     }
     pub(crate) fn csr_read(&self, a: u16) -> Option<u32> {
+        self.csr_read_indexed(a, 0, false)
+    }
+    pub(crate) fn csr_read_indexed(&self, a: u16, raw: u32, clearts: bool) -> Option<u32> {
         access(a)?;
         Some(match a {
+            0xbe0..=0xbe5 => self.irq.read(a, raw, self.mie, clearts),
+            0xbf0 => self.msleep,
             0x300 => self.mstatus,
             0x301 => 0x4090_1105,
             0x306 => self.mcounteren,
@@ -115,7 +127,19 @@ impl Hart {
         true
     }
     pub(crate) fn csr_write(&mut self, a: u16, v: u32) {
+        self.csr_write_indexed(a, v, 0, false);
+    }
+    pub(crate) fn csr_write_indexed(&mut self, a: u16, v: u32, raw: u32, clearts: bool) {
         match a {
+            0xbe0..=0xbe5 => {
+                if a == 0xbe5 {
+                    self.mie = (self.mie | ((v & 8) << 4) | ((v & 4) << 1))
+                        & if clearts { !0x88 } else { !0 };
+                }
+                self.irq.write(a, v, raw);
+                self.refresh_irq();
+            }
+            0xbf0 => self.msleep = v & 7,
             0x300 => {
                 // hazard3_csr.v:216-222: MPP is a single bit replicated on read.
                 self.mstatus =

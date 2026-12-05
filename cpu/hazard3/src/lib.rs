@@ -3,8 +3,10 @@
 //!
 //! Instruction fetch reads live bus bytes on every step; buses must return
 //! stores already made to executable memory. Timing is approximated as one
-//! cycle per active step; `mcycle` does not advance during WFI sleep without
-//! a wake event. Xh3irq, Xh3power, and debug features remain future work.
+//! cycle per active step; `mcycle` does not advance during WFI or block sleep
+//! without a wake event. Xh3irq and Xh3power model RP2350's 52 level interrupt
+//! inputs, software dispatch, and block/unblock. Debug mode and triggers remain
+//! unsupported. External power-controller handshakes are not modelled.
 //! The reported `misa` is the RP2350 value, `0x40901105`.
 //!
 //! Zcmp executes one entire `cm.*` instruction per step. Hazard3 can take an
@@ -31,8 +33,9 @@ mod csr;
 pub mod decode;
 mod exec;
 mod hart;
+mod irq;
 mod pmp;
 
 pub use cache::DecodeCache;
 pub use config::{Hazard3Config, PmpHardwiredRegion};
-pub use hart::{Hart, Priv, StepOutcome};
+pub use hart::{Hart, Priv, SleepMode, SleepState, StepOutcome};

@@ -205,7 +205,12 @@ fn fixtures() {
                 assert!(hart.csr_write_debug(csr(&c), v), "{}: {c}", case.name)
             }
             if let Some(irq) = case.initial.irq {
-                hart.set_irq_lines(irq == "msip", irq == "mtip", irq == "meip");
+                hart.set_soft_irq(irq == "msip");
+                hart.set_timer_irq(irq == "mtip");
+                if irq == "meip" {
+                    hart.set_irq(0, true);
+                    hart.csr_write_debug(0xbe0, 1 << 16);
+                }
                 assert!(
                     matches!(irq.as_str(), "msip" | "mtip" | "meip"),
                     "{}: unknown irq",

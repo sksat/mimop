@@ -2,6 +2,7 @@ use crate::cache::DecodeCache;
 use crate::config::Hazard3Config;
 use crate::decode::{AtomicKind, CsrKind, Insn, LoadKind, StoreKind};
 use crate::exec;
+use crate::irq::IrqController;
 use crate::pmp::Pmp;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
@@ -15,6 +16,18 @@ pub enum StepOutcome {
     Trap { mcause: u32 },
     AmoRetry,
     Sleeping,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepMode {
+    Awake,
+    Wfi,
+    Block,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SleepState {
+    pub mode: SleepMode,
+    pub deepsleep: bool,
+    pub powerdown: bool,
 }
 /// Privilege used by instruction execution or memory accesses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +58,10 @@ pub struct Hart {
     effective_data_privilege: Priv,
     pub(crate) mie: u32,
     pub(crate) mip: u32,
+    pub(crate) irq: IrqController,
+    pub(crate) msleep: u32,
+    unblock_latch: bool,
+    unblock_out: bool,
     pub(crate) mtvec: u32,
     pub(crate) mscratch: u32,
     pub(crate) mepc: u32,
@@ -56,7 +73,7 @@ pub struct Hart {
     /// stands in for the RP2350 global exclusive monitor (datasheet 2.1.6),
     /// which a plain bus without exclusive tracking does not provide.
     reservation: Option<u32>,
-    sleeping: bool,
+    sleeping: SleepMode,
 }
 impl Hart {
     fn zcmp_stack<Ctx, B: BusAccessor<Ctx>>(
@@ -151,6 +168,10 @@ impl Hart {
             effective_data_privilege: Priv::Machine,
             mie: 0,
             mip: 0,
+            irq: IrqController::new(cfg.num_irqs, cfg.irq_priority_bits),
+            msleep: 0,
+            unblock_latch: false,
+            unblock_out: false,
             mscratch: 0,
             mepc: 0,
             mcause: 0,
@@ -158,7 +179,7 @@ impl Hart {
             mcycle: 0,
             minstret: 0,
             reservation: None,
-            sleeping: false,
+            sleeping: SleepMode::Awake,
         };
         hart.refresh_mem_check();
         hart
@@ -206,10 +227,42 @@ impl Hart {
             self.x[i] = v
         }
     }
-    pub fn set_irq_lines(&mut self, msip: bool, mtip: bool, meip: bool) {
-        self.mip = (u32::from(msip) << 3) | (u32::from(mtip) << 7) | (u32::from(meip) << 11)
+    pub fn set_irq(&mut self, n: usize, level: bool) {
+        self.irq.set(n, level);
+        self.refresh_irq();
+    }
+    pub fn set_soft_irq(&mut self, level: bool) {
+        self.mip = (self.mip & !8) | (u32::from(level) << 3);
+    }
+    pub fn set_timer_irq(&mut self, level: bool) {
+        self.mip = (self.mip & !128) | (u32::from(level) << 7);
+    }
+    pub(crate) fn refresh_irq(&mut self) {
+        self.mip = (self.mip & !0x800) | (u32::from(self.irq.meip) << 11);
+    }
+    pub fn post_unblock(&mut self) {
+        self.unblock_latch = true;
+        if self.sleeping == SleepMode::Block {
+            self.sleeping = SleepMode::Awake;
+            self.unblock_latch = false;
+        }
+    }
+    pub fn take_unblock_out(&mut self) -> bool {
+        std::mem::take(&mut self.unblock_out)
+    }
+    /// Sleep stalls in virtual time. External deep-sleep and power handshakes are not modelled.
+    pub fn sleep_state(&self) -> SleepState {
+        SleepState {
+            mode: self.sleeping,
+            deepsleep: self.msleep & 1 != 0
+                && (self.sleeping != SleepMode::Block || self.msleep & 4 != 0),
+            powerdown: self.msleep & 2 != 0
+                && (self.sleeping != SleepMode::Block || self.msleep & 4 != 0),
+        }
     }
     fn trap(&mut self, cause: u32) -> StepOutcome {
+        self.irq.trap(cause == 0x8000_000b);
+        self.refresh_irq();
         self.mepc = self.pc;
         self.mcause = cause;
         self.mstatus = (self.mstatus & !0x1888)
@@ -261,10 +314,10 @@ impl Hart {
         cache: &mut DecodeCache,
     ) -> StepOutcome {
         let pending = self.mie & self.mip;
-        if self.sleeping && pending == 0 {
+        if self.sleeping != SleepMode::Awake && pending == 0 {
             return StepOutcome::Sleeping;
         }
-        self.sleeping = false;
+        self.sleeping = SleepMode::Awake;
         if self.mstatus & 8 != 0 && pending != 0 {
             let cause = if pending & 0x800 != 0 {
                 11
@@ -535,12 +588,6 @@ impl Hart {
                     if !self.csr_accessible(addr) {
                         return Err(Fault::Trap(2));
                     }
-                    let old = self.csr_read(addr).ok_or(Fault::Trap(2))?;
-                    let write =
-                        matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
-                    if write && !Self::csr_writable(addr) {
-                        return Err(Fault::Trap(2));
-                    };
                     let src = if matches!(
                         kind,
                         CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
@@ -549,16 +596,31 @@ impl Hart {
                     } else {
                         self.reg(rs1 as usize)
                     };
+                    let clearts = addr == 0xbe5
+                        && src & 2 != 0
+                        && !matches!(kind, CsrKind::Clear | CsrKind::ClearImmediate);
+                    let old = self
+                        .csr_read_indexed(addr, src, clearts)
+                        .ok_or(Fault::Trap(2))?;
+                    let write =
+                        matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
+                    if write && !Self::csr_writable(addr) {
+                        return Err(Fault::Trap(2));
+                    };
                     if write {
                         let value = match kind {
                             CsrKind::Write | CsrKind::WriteImmediate => src,
                             CsrKind::Set | CsrKind::SetImmediate => old | src,
                             CsrKind::Clear | CsrKind::ClearImmediate => old & !src,
                         };
-                        self.csr_write(addr, value);
+                        self.csr_write_indexed(addr, value, src, clearts);
                         if matches!(addr, 0xb00 | 0xb80 | 0xb02 | 0xb82) {
                             written_counter = Some(addr);
                         }
+                    }
+                    if addr == 0xbe4 {
+                        self.irq.claim_read();
+                        self.refresh_irq();
                     }
                     self.set_reg(rd as usize, old)
                 }
@@ -586,13 +648,29 @@ impl Hart {
                         self.mstatus &= !(1 << 17);
                     }
                     self.refresh_mem_check();
-                    self.reservation = None
+                    self.reservation = None;
+                    self.irq.mret();
+                    self.refresh_irq();
                 }
                 Insn::Wfi => {
                     if self.privilege == Priv::User && self.mstatus & (1 << 21) != 0 {
                         return Err(Fault::Trap(2));
                     }
-                    self.sleeping = true;
+                    self.sleeping = SleepMode::Wfi;
+                }
+                Insn::Block | Insn::Unblock => {
+                    if self.privilege == Priv::User && self.mstatus & (1 << 21) != 0 {
+                        return Err(Fault::Trap(2));
+                    }
+                    if matches!(d.insn, Insn::Block) {
+                        if self.unblock_latch {
+                            self.unblock_latch = false;
+                        } else {
+                            self.sleeping = SleepMode::Block;
+                        }
+                    } else {
+                        self.unblock_out = true;
+                    }
                 }
             }
             Ok(())

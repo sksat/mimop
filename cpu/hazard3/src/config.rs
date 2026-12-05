@@ -1,6 +1,8 @@
 /// Integration-specific constant CSR, PMP, and reset values.
 #[derive(Debug, Clone, Copy)]
 pub struct Hazard3Config {
+    pub num_irqs: u8,
+    pub irq_priority_bits: u8,
     pub mhartid: u32,
     pub mvendorid: u32,
     pub mimpid: u32,
@@ -24,6 +26,8 @@ pub struct PmpHardwiredRegion {
 impl Default for Hazard3Config {
     fn default() -> Self {
         Self {
+            num_irqs: 52,
+            irq_priority_bits: 4,
             mhartid: 0,
             mvendorid: 0,
             mimpid: 0x0101_0100,

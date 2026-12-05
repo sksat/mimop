@@ -115,6 +115,8 @@ pub enum Insn {
     Ebreak,
     Mret,
     Wfi,
+    Block,
+    Unblock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +283,8 @@ pub fn decode(raw: u32) -> Decoded {
                 },
             }
         }
+        0x33 if w == 0x0000_2033 => Insn::Block,
+        0x33 if w == 0x0010_2033 => Insn::Unblock,
         0x33 if (w >> 25 == 0 && matches!(f, 0..=7))
             || (w >> 25 == 0x20 && matches!(f, 0 | 5))
             || (w >> 25 == 1) =>

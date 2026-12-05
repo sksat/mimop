@@ -4,7 +4,7 @@ use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--list") {
-        println!("alu32 rp2350 mixed16 loadstore trap amo nocache bitmanip zcmp");
+        println!("alu32 rp2350 mixed16 loadstore trap amo nocache bitmanip zcmp irq");
         return;
     }
     let workload = args.get(1).map(String::as_str).unwrap_or("alu32");
@@ -19,6 +19,7 @@ fn main() {
         "mixed16" => &[0x05050505, 0xbff51505],
         "loadstore" => &[0x00052583, 0x00158593, 0x00b52023, 0xff5ff06f],
         "trap" => &[0x00000073, 0xffdff06f],
+        "irq" => &[0x00000013, 0xffdff06f],
         "amo" => &[0x00b525af, 0xffdff06f],
         "bitmanip" => &[0x60051513, 0x60b55533, 0x40b57533, 0xff5ff06f],
         "zcmp" => &[0xbe42b842],
@@ -36,6 +37,11 @@ fn main() {
             bus.load(0x100 + (i * 4) as u32, &w.to_le_bytes());
         }
     }
+    if workload == "irq" {
+        for (i, w) in [0xbe40d573u32, 0x30200073].iter().enumerate() {
+            bus.load(0x100 + (i * 4) as u32, &w.to_le_bytes());
+        }
+    }
     let cfg = if workload == "rp2350" {
         Hazard3Config::rp2350(0)
     } else {
@@ -44,6 +50,13 @@ fn main() {
     let mut hart = Hart::new(cfg);
     if workload == "trap" {
         hart.csr_write_debug(0x305, 0x100);
+    }
+    if workload == "irq" {
+        hart.csr_write_debug(0x305, 0x100);
+        hart.csr_write_debug(0x304, 0x800);
+        hart.csr_write_debug(0xbe0, 1 << 16);
+        hart.csr_write_debug(0x300, 8);
+        hart.set_irq(0, true);
     }
     if workload == "amo" {
         hart.set_reg(10, 0x200);

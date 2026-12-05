@@ -59,7 +59,10 @@ fn interrupt_priority_and_vector() {
     h.csr_write_debug(0x305, 0x101);
     h.csr_write_debug(0x304, 0x888);
     h.csr_write_debug(0x300, 8);
-    h.set_irq_lines(true, true, true);
+    h.set_soft_irq(true);
+    h.set_timer_irq(true);
+    h.set_irq(0, true);
+    h.csr_write_debug(0xbe0, 1 << 16);
     assert_eq!(
         run(&mut h, &mut b),
         StepOutcome::Trap { mcause: 0x8000000b }
@@ -77,7 +80,7 @@ fn wfi_wakes_without_global_mie() {
     h.csr_write_debug(0x304, 8);
     assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
     assert_eq!(run(&mut h, &mut b), StepOutcome::Sleeping);
-    h.set_irq_lines(true, false, false);
+    h.set_soft_irq(true);
     assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
     assert_eq!(h.reg(10), 1);
 }
