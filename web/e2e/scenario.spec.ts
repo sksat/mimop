@@ -39,7 +39,7 @@ test("Pico example, failure site, compile diagnostics, and Stop", async ({ page 
   await page.getByRole("button", { name: "Stop scenario" }).click();
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Reset" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Reset", exact: true })).toBeEnabled();
 });
 
 test("Arduino UNO example passes", async ({ page }) => {
@@ -54,7 +54,7 @@ test("recursive script failure leaves Pico controls usable", async ({ page }) =>
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Failed: ScriptError" })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".scenario-report")).toContainText("Maximum call stack size exceeded");
-  await page.getByRole("button", { name: "Reset" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeEnabled();

@@ -1,3 +1,4 @@
+import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import picoBoardSvgRaw from "../../assets/board-rp-pico.svg?raw";
@@ -16,6 +17,7 @@ interface PicoBoardProps {
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 // UI-9: the 40-pin header tables, the label geometry and the LED glow
@@ -31,6 +33,6 @@ const PICO_CONFIG: BoardConfig = {
   bottomPins: PICO_DEBUG_PINS,
 };
 
-export function PicoBoard({ ledOn, gpio }: PicoBoardProps) {
-  return <BoardRenderer ledOn={ledOn} config={PICO_CONFIG} gpio={gpio} />;
+export function PicoBoard({ ledOn, gpio, input }: PicoBoardProps) {
+  return <BoardRenderer ledOn={ledOn} config={PICO_CONFIG} gpio={gpio} input={input} />;
 }

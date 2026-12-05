@@ -1,3 +1,4 @@
+import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import picoWBoardSvgRaw from "../../assets/board-rp-pico-w.svg?raw";
@@ -13,6 +14,7 @@ import type { GpioSnapshot } from "../../worker/protocol";
 interface PicoWBoardProps {
   ledOn: boolean | undefined;
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 // Pico W pin layout — the physical pinout is identical to the Pico, so
@@ -33,6 +35,6 @@ const PICO_W_CONFIG: BoardConfig = {
   bottomPins: [],
 };
 
-export function PicoWBoard({ ledOn, gpio }: PicoWBoardProps) {
-  return <BoardRenderer ledOn={ledOn} config={PICO_W_CONFIG} gpio={gpio} />;
+export function PicoWBoard({ ledOn, gpio, input }: PicoWBoardProps) {
+  return <BoardRenderer ledOn={ledOn} config={PICO_W_CONFIG} gpio={gpio} input={input} />;
 }

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
 import { BOARDS, BOARD_UART_PORTS } from "./boards";
 import type { Board } from "./wasm";
+import type { RecordingState } from "./recording/log";
 
 /**
  * WF-D: the emulator hook is stubbed, but tests need to reach into the
@@ -12,6 +13,9 @@ import type { Board } from "./wasm";
  */
 const hookState = {
   loaded: false,
+  inputCaps: undefined as { gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; reset: boolean } | undefined,
+  recording: undefined as RecordingState | undefined,
+  sendBoardInput: vi.fn(),
   uiState: null as string | null,
   uartEpoch: 0,
   rttAvailable: null as boolean | null,
@@ -53,6 +57,9 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     wasmReady: true,
     loaded: hookState.loaded,
+    inputCaps: hookState.inputCaps,
+    recording: hookState.recording,
+    sendBoardInput: hookState.sendBoardInput,
     uiState: hookState.uiState ?? (hookState.loaded ? "ready" : "no-firmware"),
     fileName: hookState.loaded ? "blink.elf" : null,
     loadError: null,
@@ -107,6 +114,9 @@ function boardArt(container: HTMLElement): string | null {
 
 beforeEach(() => {
   hookState.loaded = false;
+  hookState.inputCaps = undefined;
+  hookState.recording = undefined;
+  hookState.sendBoardInput = vi.fn();
   hookState.uiState = null;
   hookState.uartEpoch = 0;
   hookState.rttAvailable = null;
@@ -638,4 +648,20 @@ describe("incoming share links", () => {
     expect(hookState.loadSampleById).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
   });
+});
+
+
+it("wires acknowledged board drive state into the recorded inputs", () => {
+  localStorage.setItem(STORAGE_KEY, "pico");
+  hookState.loaded = true;
+  hookState.inputCaps = { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true };
+  hookState.recording = { status: "recording", truncated: false, entries: [] };
+  const { rerender } = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "GP3: released. Activate to drive high" }));
+  expect(hookState.sendBoardInput).toHaveBeenCalledWith({ kind: "gpio", pin: 3, level: "high" });
+  hookState.recording = { status: "recording", truncated: false, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
+  rerender(<App />);
+  expect(screen.getByRole("button", { name: "GP3: driven high. Activate to drive low" }).querySelector(".board-pin-badge")?.textContent).toBe("H");
+  fireEvent.click(screen.getByText("Recorded inputs (1)"));
+  expect(screen.getByText("GP3 high")).toBeTruthy();
 });

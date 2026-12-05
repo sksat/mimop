@@ -1083,3 +1083,45 @@ body {
   }
   .elf-sample-picker label { min-width: 0; flex: 1; }
 }
+.pico-board-labels [role="button"] {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.pico-board-labels [role="button"][aria-disabled="true"] {
+  cursor: default;
+}
+
+.pico-board-labels [role="button"]:focus-visible > rect:first-child,
+.uno-board-art [role="button"]:focus-visible > rect {
+  stroke: var(--text-primary);
+  stroke-width: 3px;
+}
+
+.board-pin-badge {
+  fill: var(--text-primary);
+  stroke: var(--bg-surface);
+  stroke-width: 2px;
+  paint-order: stroke;
+  font-weight: bold;
+  pointer-events: none;
+}
+
+.board-reset {
+  position: absolute;
+  top: 47%;
+  left: 43%;
+  z-index: 1;
+  font-size: 10px;
+}
+
+.uno-board-art {
+  position: relative;
+}
+
+.uno-board-art .board-reset {
+  position: absolute;
+  left: 42%;
+  top: 28%;
+  font-size: 10px;
+}

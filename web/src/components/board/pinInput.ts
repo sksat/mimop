@@ -1,0 +1,41 @@
+import type { KeyboardEvent } from "react";
+import type { InputCapabilities } from "../../recording/types";
+import { canDriveGpio } from "../../recording/types";
+
+export type DriveLevel = "high" | "low" | "release";
+export interface BoardInputProps {
+  enabled: boolean;
+  driven: Map<number, "high" | "low">;
+  onDrive: (pin: number, level: DriveLevel) => void;
+  caps?: InputCapabilities;
+  onReset?: () => void;
+}
+export function nextDrive(level: "high" | "low" | undefined): DriveLevel {
+  return level === "high" ? "low" : level === "low" ? "release" : "high";
+}
+export function pinAriaLabel(label: string, level: "high" | "low" | undefined): string {
+  return `${label}: ${level ? `driven ${level}` : "released"}. Activate to ${level === "low" ? "release" : `drive ${nextDrive(level)}`}`;
+}
+export function pinEnabled(input: BoardInputProps | undefined, pin: number | undefined): boolean {
+  return !!input && pin !== undefined && (!input.caps || canDriveGpio(input.caps, pin));
+}
+export function pinHandlers(input: BoardInputProps, pin: number) {
+  const activate = () => { if (input.enabled) input.onDrive(pin, nextDrive(input.driven.get(pin))); };
+  return {
+    onClick: activate,
+    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+      if (event.key === " " || event.key === "Enter") { event.preventDefault(); activate(); }
+    },
+  };
+}
+
+export function pinButtonProps(input: BoardInputProps | undefined, pin: number | undefined, label: string) {
+  if (!pinEnabled(input, pin) || !input || pin === undefined) return {};
+  return {
+    role: "button" as const,
+    tabIndex: input.enabled ? 0 : -1,
+    "aria-label": pinAriaLabel(label, input.driven.get(pin)),
+    "aria-disabled": !input.enabled,
+    ...pinHandlers(input, pin),
+  };
+}

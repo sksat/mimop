@@ -2,6 +2,8 @@ import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import type { PinColor } from "./pinColors";
+import { pinButtonProps, pinEnabled, type BoardInputProps } from "./pinInput";
+import { PinBadge } from "./PinBadge";
 
 interface PinDef {
   pin: number;
@@ -65,6 +67,7 @@ interface BoardRendererProps {
    * fill for output-high). Undefined preserves the pre-UI-6 look.
    */
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 /**
@@ -102,7 +105,7 @@ function readPinState(
   };
 }
 
-export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
+export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
 
@@ -140,7 +143,12 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
               // the rect above the static color with a bright overlay.
               const active = pinState.out && pinState.oe;
               return (
-                <g key={`l${i}`} data-pin-label={p.label} data-gpio-active={active || undefined}>
+                <g
+                  key={`l${i}`}
+                  data-pin-label={p.label}
+                  data-gpio-active={active || undefined}
+                  {...pinButtonProps(input, p.gpio, p.label)}
+                >
                   <rect
                     x={layout.left.x}
                     y={y - halfLabelH}
@@ -176,6 +184,16 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                   >
                     {p.label}
                   </text>
+                  {pinEnabled(input, p.gpio) && (
+                    <PinBadge
+                      level={input?.driven.get(p.gpio!)}
+                      x={layout.left.x + layout.left.width - 5}
+                      y={y + 1}
+                      textAnchor="end"
+                      dominantBaseline="middle"
+                      fontSize={layout.fontSize * 0.7}
+                    />
+                  )}
                   {layout.showPinNumbers && p.pin > 0 && (
                     <text
                       x={layout.left.x + layout.left.width + 4}
@@ -200,7 +218,12 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
               const pinState = readPinState(gpio, p.gpio);
               const active = pinState.out && pinState.oe;
               return (
-                <g key={`r${i}`} data-pin-label={p.label} data-gpio-active={active || undefined}>
+                <g
+                  key={`r${i}`}
+                  data-pin-label={p.label}
+                  data-gpio-active={active || undefined}
+                  {...pinButtonProps(input, p.gpio, p.label)}
+                >
                   <rect
                     x={layout.right.x}
                     y={y - halfLabelH}
@@ -236,6 +259,16 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
                   >
                     {p.label}
                   </text>
+                  {pinEnabled(input, p.gpio) && (
+                    <PinBadge
+                      level={input?.driven.get(p.gpio!)}
+                      x={layout.right.x + layout.right.width - 5}
+                      y={y + 1}
+                      textAnchor="end"
+                      dominantBaseline="middle"
+                      fontSize={layout.fontSize * 0.7}
+                    />
+                  )}
                   {layout.showPinNumbers && p.pin > 0 && (
                     <text
                       x={layout.right.x - 4}
@@ -285,8 +318,12 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
             })}
           </svg>
         )}
+        {input?.caps?.reset && (
+          <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>
+            RUN (reset)
+          </button>
+        )}
       </div>
-
       <div className="pico-board-footer">
         {config.boardBadge}
         {ledOn !== undefined && (

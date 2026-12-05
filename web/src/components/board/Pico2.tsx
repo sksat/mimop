@@ -1,3 +1,4 @@
+import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import pico2BoardSvgRaw from "../../assets/board-rp-pico2.svg?raw";
@@ -16,6 +17,7 @@ interface Pico2BoardProps {
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 /**
@@ -45,6 +47,6 @@ const PICO2_CONFIG: BoardConfig = {
   bottomPins: PICO_DEBUG_PINS,
 };
 
-export function Pico2Board({ ledOn, gpio }: Pico2BoardProps) {
-  return <BoardRenderer ledOn={ledOn} config={PICO2_CONFIG} gpio={gpio} />;
+export function Pico2Board({ ledOn, gpio, input }: Pico2BoardProps) {
+  return <BoardRenderer ledOn={ledOn} config={PICO2_CONFIG} gpio={gpio} input={input} />;
 }

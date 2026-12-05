@@ -64,3 +64,20 @@ describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
     ).toBeNull();
   });
 });
+
+it("drives the MCU pin represented by D2 and respects disabled input", async () => {
+  const { fireEvent } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const onDrive = vi.fn();
+  const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive, caps: { gpioDriveLo: 1 << 17, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true }, onReset: vi.fn() };
+  const { getByRole, rerender } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
+  fireEvent.click(getByRole("button", { name: "D2: released. Activate to drive high" }));
+  expect(onDrive).toHaveBeenLastCalledWith(17, "high");
+  input.driven = new Map([[17, "high"]]);
+  input.enabled = false;
+  rerender(<ArduinoUnoBoard ledOn={false} input={input} />);
+  const pin = getByRole("button", { name: "D2: driven high. Activate to drive low" });
+  expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("H");
+  fireEvent.click(pin);
+  expect(onDrive).toHaveBeenCalledTimes(1);
+});

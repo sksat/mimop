@@ -13,6 +13,7 @@ interface Props {
   source: string;
   onSourceChange: (source: string) => void;
   openShared: boolean;
+  openRequest?: number;
   samples: Sample[];
   loadedSampleId?: string;
   loadSample: (sample: Sample) => Promise<boolean>;
@@ -73,6 +74,8 @@ export function ScenarioPanel(props: Props) {
     sourceRef.current = source;
     editorRef.current?.setValue(source);
   }, [source]);
+
+  useEffect(() => { if (props.openRequest) { setOpen(true); setEdited(true); } }, [props.openRequest]);
 
   useEffect(() => {
     if (props.openShared) {

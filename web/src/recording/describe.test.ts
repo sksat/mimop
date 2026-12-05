@@ -1,0 +1,10 @@
+import { expect, it } from "vitest";
+import { describeAction } from "./describe";
+
+it("describes recorded actions with board pin labels", () => {
+  expect(describeAction({ kind: "gpio", pin: 3, level: "high" }, "pico")).toBe("GP3 high");
+  expect(describeAction({ kind: "gpio", pin: 31, level: "release" }, "pico")).toBe("GPIO31 release");
+  expect(describeAction({ kind: "reset" }, "pico")).toBe("RESET");
+  expect(describeAction({ kind: "button", name: "USER", pressed: true }, "pico")).toBe("button USER pressed");
+  expect(describeAction({ kind: "uart", port: 1, bytes: [65, 10] }, "pico")).toBe('UART1 "A\\n"');
+});

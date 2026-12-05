@@ -22,7 +22,7 @@ export function toInputScriptToml(entries: RecordedInput[], opts: { board: strin
   return lines.join("\n") + "\n";
 }
 
-function formatTick(tick: number, hz: number): string {
+export function formatTick(tick: number, hz: number): string {
   const ns = BigInt(tick) * 1000000000n;
   const rate = BigInt(hz);
   const [den, unit] = ns >= rate * 1000000n ? [rate * 1000000n, "ms"] : ns >= rate * 1000n ? [rate * 1000n, "us"] : [rate, "ns"];

@@ -10,6 +10,9 @@ import {
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
+import { RecordedInputs } from "./components/RecordedInputs";
+import { drivenPins, initialRecording } from "./recording/log";
+import type { BoardInputProps } from "./components/board/pinInput";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { StatusBar } from "./components/StatusBar";
@@ -35,6 +38,7 @@ interface BoardArtProps {
   ledOn: boolean | undefined;
   ledRgb: LedRgb | undefined;
   gpio: GpioSnapshot | undefined;
+  input?: BoardInputProps;
 }
 
 /**
@@ -52,22 +56,22 @@ interface BoardArtProps {
  * with a green build. The `never` binding below makes that a type error
  * at the point the `Board` union gains a member.
  */
-function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
+function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
   switch (board) {
     case "pico":
-      return <PicoBoard ledOn={ledOn} gpio={gpio} />;
+      return <PicoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "pico2":
-      return <Pico2Board ledOn={ledOn} gpio={gpio} />;
+      return <Pico2Board ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2040":
-      return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} />;
+      return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "arduino-uno":
-      return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} />;
+      return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2350":
       // UI-10: the XIAO RP2350 runs firmware now, so it has a picker
       // entry and dedicated art instead of the old `null` placeholder.
       // Its single GP25 user LED goes through `ledOn`, not `ledRgb` —
       // only the RP2040 sibling has three discrete R/G/B dies.
-      return <XiaoRp2350Board ledOn={ledOn} gpio={gpio} />;
+      return <XiaoRp2350Board ledOn={ledOn} gpio={gpio} input={input} />;
     default: {
       // Unreachable while the cases above cover `Board`. Assigning the
       // narrowed `board` to `never` is what enforces that: add an id to
@@ -117,8 +121,29 @@ function Workbench({
 }) {
   const emu = useEmulatorWorker(board);
   const [readingFile, setReadingFile] = useState(false);
-  const { source: scenarioSource, setSource: setScenarioSource, showShared, touched: scenarioTouched, markTouched, busy: scenarioBusy } = useScenarioDraft(board, emu.scenario?.status);
+  const [scenarioOpenRequest, setScenarioOpenRequest] = useState(0);
+  const {
+    source: scenarioSource,
+    setSource: setScenarioSource,
+    showShared,
+    touched: scenarioTouched,
+    markTouched,
+    busy: scenarioBusy,
+  } = useScenarioDraft(board, emu.scenario?.status);
   const loadBusy = emu.loadInProgress || readingFile;
+  const boardInput: BoardInputProps = {
+    enabled: emu.loaded && emu.wasmReady && !scenarioBusy,
+    driven: drivenPins(emu.recording ?? initialRecording()),
+    caps: emu.inputCaps,
+    onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
+    onReset: () => emu.sendBoardInput({ kind: "reset" }),
+  };
+  const { running, pause } = emu;
+  const openRecordedScenario = useCallback((source: string) => {
+    if (running) pause();
+    setScenarioSource(source);
+    setScenarioOpenRequest((n) => n + 1);
+  }, [running, pause, setScenarioSource]);
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);
@@ -357,7 +382,7 @@ function Workbench({
             </section>
           )}
           <div className="workbench-sidebar">
-            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
+            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
           </div>
           <div className="uart-container">
             <h2 className="output-heading">Output</h2>
@@ -397,11 +422,22 @@ function Workbench({
                 RTT: not used by this firmware (no _SEGGER_RTT symbol)
               </p>
             )}
+            <RecordedInputs
+              board={board}
+              recording={emu.recording ?? initialRecording()}
+              sysClkHz={emu.sysClkHz}
+              endTick={emu.tick}
+              buttons={emu.inputCaps?.buttons ?? []}
+              enabled={boardInput.enabled}
+              onButton={(name, pressed) => emu.sendBoardInput({ kind: "button", name, pressed })}
+              onOpenScenario={emu.scenario ? openRecordedScenario : undefined}
+            />
             {emu.scenario && <ScenarioPanel
               board={board}
               source={scenarioSource}
               onSourceChange={setScenarioSource}
               openShared={incomingShare?.scn !== undefined}
+              openRequest={scenarioOpenRequest}
               samples={sampleLoader.samples}
               loadedSampleId={sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}
               loadSample={sampleLoader.loadSelectedSample}

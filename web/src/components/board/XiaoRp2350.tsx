@@ -1,3 +1,5 @@
+import { XIAO_2350_PINS } from "./pinTables";
+import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import type { GpioSnapshot } from "../../worker/protocol";
@@ -7,6 +9,7 @@ interface XiaoRp2350BoardProps {
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 /**
@@ -70,25 +73,9 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
     showPinNumbers: false,
   },
   // Physical pins 1-7 (XiaoRp2350Meta::PIN_MAP entries 1..7).
-  leftPins: [
-    { pin: 1, label: "D0/A0", color: "adc", gpio: 26 },
-    { pin: 2, label: "D1/A1", color: "adc", gpio: 27 },
-    { pin: 3, label: "D2/A2", color: "adc", gpio: 28 },
-    { pin: 4, label: "D3", color: "gpio", gpio: 5 },
-    { pin: 5, label: "D4/SDA", color: "i2c", gpio: 6 },
-    { pin: 6, label: "D5/SCL", color: "i2c", gpio: 7 },
-    { pin: 7, label: "D6/TX", color: "uart", gpio: 0 },
-  ],
+  leftPins: XIAO_2350_PINS.leftPins,
   // Physical pins 14-8, top to bottom down the right edge.
-  rightPins: [
-    { pin: 14, label: "5V", color: "pwr" },
-    { pin: 13, label: "GND", color: "gnd" },
-    { pin: 12, label: "3V3", color: "pwr" },
-    { pin: 11, label: "D10/MOSI", color: "spi", gpio: 3 },
-    { pin: 10, label: "D9/MISO", color: "spi", gpio: 4 },
-    { pin: 9, label: "D8/SCK", color: "spi", gpio: 2 },
-    { pin: 8, label: "D7/RX", color: "uart", gpio: 1 },
-  ],
+  rightPins: XIAO_2350_PINS.rightPins,
   bottomPins: [],
   // The two XIAO boards share a silhouette, so the footer names the
   // board outright rather than relying on the silkscreen being legible
@@ -96,8 +83,8 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
   boardBadge: <div className="board-badge">Seeeduino XIAO RP2350</div>,
 };
 
-export function XiaoRp2350Board({ ledOn, gpio }: XiaoRp2350BoardProps) {
+export function XiaoRp2350Board({ ledOn, gpio, input }: XiaoRp2350BoardProps) {
   return (
-    <BoardRenderer ledOn={ledOn} config={XIAO_RP2350_CONFIG} gpio={gpio} />
+    <BoardRenderer ledOn={ledOn} config={XIAO_RP2350_CONFIG} gpio={gpio} input={input} />
   );
 }

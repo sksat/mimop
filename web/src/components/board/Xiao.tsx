@@ -1,3 +1,5 @@
+import { XIAO_2040_PINS } from "./pinTables";
+import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import type { GpioSnapshot, LedRgb } from "../../worker/protocol";
@@ -7,6 +9,7 @@ interface XiaoBoardProps {
   ledOn: boolean | undefined;
   ledRgb: LedRgb | undefined;
   gpio?: GpioSnapshot;
+  input?: BoardInputProps;
 }
 
 const XIAO_CONFIG: BoardConfig = {
@@ -26,24 +29,8 @@ const XIAO_CONFIG: BoardConfig = {
   // XIAO RP2040 D-to-GPIO mapping (from XiaoRp2040Meta::PIN_MAP):
   // D0=GPIO26, D1=GPIO27, D2=GPIO28, D3=GPIO29, D4=GPIO6, D5=GPIO7,
   // D6=GPIO0, D7=GPIO1, D8=GPIO2, D9=GPIO4, D10=GPIO3.
-  leftPins: [
-    { pin: 1, label: "D0/A0", color: "adc", gpio: 26 },
-    { pin: 2, label: "D1/A1", color: "adc", gpio: 27 },
-    { pin: 3, label: "D2/A2", color: "adc", gpio: 28 },
-    { pin: 4, label: "D3/A3", color: "adc", gpio: 29 },
-    { pin: 5, label: "D4/SDA", color: "i2c", gpio: 6 },
-    { pin: 6, label: "D5/SCL", color: "i2c", gpio: 7 },
-    { pin: 7, label: "D6/TX", color: "uart", gpio: 0 },
-  ],
-  rightPins: [
-    { pin: 14, label: "5V", color: "pwr" },
-    { pin: 13, label: "GND", color: "gnd" },
-    { pin: 12, label: "3V3", color: "pwr" },
-    { pin: 11, label: "D10/MOSI", color: "spi", gpio: 3 },
-    { pin: 10, label: "D9/MISO", color: "spi", gpio: 4 },
-    { pin: 9, label: "D8/SCK", color: "spi", gpio: 2 },
-    { pin: 8, label: "D7/RX", color: "uart", gpio: 1 },
-  ],
+  leftPins: XIAO_2040_PINS.leftPins,
+  rightPins: XIAO_2040_PINS.rightPins,
   bottomPins: [],
 };
 
@@ -53,7 +40,7 @@ const LED_DEFS = [
   { key: "B", onColor: "#4488ff", offColor: "#172947" },
 ] as const;
 
-export function XiaoBoard({ ledOn, ledRgb, gpio }: XiaoBoardProps) {
+export function XiaoBoard({ ledOn, ledRgb, gpio, input }: XiaoBoardProps) {
   const ledStates = ledRgb
     ? [ledRgb.r, ledRgb.g, ledRgb.b]
     : [false, false, false];
@@ -81,7 +68,7 @@ export function XiaoBoard({ ledOn, ledRgb, gpio }: XiaoBoardProps) {
     <BoardRenderer
       ledOn={ledOn}
       config={{ ...XIAO_CONFIG, boardBadge: footer }}
-      gpio={gpio}
+      gpio={gpio} input={input}
     />
   );
 }
