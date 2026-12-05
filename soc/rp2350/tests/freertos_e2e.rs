@@ -3,12 +3,45 @@ use essiun_core::time::Tick;
 use essiun_rp2350::leniency::Leniency;
 use essiun_rp2350::system::Rp2350System;
 use essiun_testkit::firmware::build_rp2350_freertos;
+use essiun_testkit::firmware_pins::{KnownBuild, check};
 use object::{Object, ObjectSymbol};
 use std::sync::OnceLock;
 
 const MARKERS: u32 = 0x2007_0000;
 const DONE_VALUE: u32 = 0x444f_4e45;
 const LIMIT: u64 = 6_000_000;
+const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "17311ead26bdf219",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[
+            ("done", 3_956_086),
+            ("systick_phase", 193_809),
+            ("first_systick_edge", 343_809),
+            ("timer0_entry", 421_350),
+            ("wfi_first_wake", 1_321_950),
+            ("wfi_second_wake", 1_393_809),
+            ("fp_iters_0", 1_032),
+            ("fp_iters_1", 1_243),
+            ("done_rtos_tick", 24),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "c871b8b220ff5ff1",
+        toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
+        values: &[
+            ("done", 3_956_255),
+            ("systick_phase", 193_944),
+            ("first_systick_edge", 343_944),
+            ("timer0_entry", 421_650),
+            ("wfi_first_wake", 1_321_650),
+            ("wfi_second_wake", 1_393_944),
+            ("fp_iters_0", 1_031),
+            ("fp_iters_1", 1_243),
+            ("done_rtos_tick", 24),
+        ],
+    },
+];
 // Word offsets and lengths must match struct markers in markers.h.
 mod marker {
     pub const FAIL: u32 = 0;
@@ -107,8 +140,8 @@ fn freertos_demo() {
     assert_eq!(word(&sys, marker::FAIL), 0);
     slept |= sys.is_wfi_sleeping(0);
     assert!(slept, "idle task never entered WFI");
-    // Each task loops for six RTOS ticks (900,000 cycles) and every iteration
-    // spends at least 400 cycles in the SUBS/BNE delay, so no build exceeds 2,250.
+    // The 200-iteration SUBS/BNE delay costs at least 400 cycles per pass;
+    // compiler-dependent work prevents a useful universal lower bound.
     assert!((1..=2_250).contains(&fp_iters[0]));
     assert!((1..=2_250).contains(&fp_iters[1]));
     assert!(sys.batched_ticks() > 0);
@@ -167,9 +200,17 @@ fn freertos_demo() {
         .parse()
         .expect("IDLE count");
     assert!((1..=word(&sys, marker::IDLE)).contains(&idle));
+    // COUNT is four A-task increments plus three B-task increments.
     let expected = include_str!("firmware-freertos/expected/freertos_demo.txt")
         .replace("{FP_ITERS_0}", &fp_iters[0].to_string())
         .replace("{FP_ITERS_1}", &fp_iters[1].to_string())
+        .replace(
+            "{DONE_RTOS_TICK}",
+            actual
+                .lines()
+                .find_map(|line| line.strip_prefix("DONE 1 t="))
+                .expect("DONE UART line"),
+        )
         .replace("{IDLE}", &idle.to_string());
     assert_eq!(actual, expected);
 }
@@ -265,6 +306,7 @@ struct Replay {
     psplim_checks: u64,
 }
 
+// The DONE UART line must finish; GCC 13 completes it at about 4.5M ticks.
 const REPLAY_END: u64 = 4_800_000;
 struct Brackets {
     systick: [u64; 3],
@@ -340,6 +382,28 @@ fn discover(elf: &[u8]) -> Brackets {
         wfi_second[2],
         done,
     ];
+    let names = [
+        "SysTick -1",
+        "SysTick edge",
+        "SysTick +1",
+        "TIMER0 before",
+        "TIMER0 entry",
+        "WFI first -1",
+        "WFI first wake",
+        "WFI first +1",
+        "WFI second -1",
+        "WFI second wake",
+        "WFI second +1",
+        "DONE",
+    ];
+    for (index, pair) in milestones.windows(2).enumerate() {
+        assert!(
+            pair[0] < pair[1],
+            "discovered bracket {} -> {} is not ascending: {pair:?}",
+            names[index],
+            names[index + 1]
+        );
+    }
     Brackets {
         systick,
         timer0,
@@ -528,6 +592,7 @@ fn freertos_step_and_batch_agree() {
         .iter()
         .filter(|&&tick| tick <= brackets.done)
         .count();
+    // The printed tick is read before the DONE line is sent; an edge may occur before its marker store.
     assert!(
         (done_rtos_tick as usize..=done_rtos_tick as usize + 1).contains(&edges_at_done),
         "DONE RTOS tick must agree with physical SysTick fires"
@@ -557,4 +622,31 @@ fn freertos_step_and_batch_agree() {
     for (&virtual_tick, &(_, rtos_tick)) in slow.physical_edges.iter().zip(&slow.tick_edges) {
         assert_eq!(virtual_tick as i64, i64::from(rtos_tick) * 150_000 + phase);
     }
+    let fp_line = transcript
+        .lines()
+        .find(|line| line.starts_with("FPBAD "))
+        .expect("FP line");
+    let fp_iters: Vec<u64> = fp_line
+        .split(" ITERS ")
+        .nth(1)
+        .expect("ITERS")
+        .split_whitespace()
+        .map(|value| value.parse().expect("FP iterations"))
+        .collect();
+    check(
+        "rp2350 freertos_e2e",
+        elf,
+        KNOWN_BUILDS,
+        &[
+            ("done", brackets.done),
+            ("systick_phase", phase as u64),
+            ("first_systick_edge", brackets.systick[1]),
+            ("timer0_entry", brackets.timer0[1]),
+            ("wfi_first_wake", brackets.wfi_first[1]),
+            ("wfi_second_wake", brackets.wfi_second[1]),
+            ("fp_iters_0", fp_iters[0]),
+            ("fp_iters_1", fp_iters[1]),
+            ("done_rtos_tick", u64::from(done_rtos_tick)),
+        ],
+    );
 }

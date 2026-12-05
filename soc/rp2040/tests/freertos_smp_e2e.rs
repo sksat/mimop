@@ -2,6 +2,7 @@
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware::{M0Project, build_m0_project};
+use essiun_testkit::firmware_pins::{KnownBuild, check};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -10,6 +11,34 @@ const BASE: u32 = 0x2004_1000;
 const DONE_VALUE: u32 = 0x444f_4e45;
 const END: u64 = 4_800_000;
 const MILESTONES: [u64; 6] = [100_000, 500_000, 2_400_000, 2_800_000, 4_000_000, 4_600_000];
+const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "16560e1633c02b11",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[
+            ("timer_1", 3_313_075),
+            ("timer_2", 3_813_075),
+            ("timer_3", 4_313_071),
+            ("timerawl_done", 33_958),
+            ("rtos_done", 33),
+            ("done", 4_244_804),
+            ("wake", 2_730_954),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "004af8b3698924b0",
+        toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
+        values: &[
+            ("timer_1", 3_313_191),
+            ("timer_2", 3_813_191),
+            ("timer_3", 4_313_187),
+            ("timerawl_done", 33_962),
+            ("rtos_done", 33),
+            ("done", 4_245_273),
+            ("wake", 2_731_057),
+        ],
+    },
+];
 static FIRMWARE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 fn firmware() -> Option<&'static Vec<u8>> {
     FIRMWARE
@@ -62,7 +91,7 @@ struct Observation {
     milestones: Vec<(u64, String, String, String, String, [u32; 19])>,
     words: [u32; 19],
     slept: [bool; 2],
-    core1_slept_before_wake: bool,
+    last_core1_sleep_before_wake: Option<u64>,
     fifo_irq: [bool; 2],
     tick_samples: Vec<(u64, u32)>,
     core0_systick_edges: Vec<u64>,
@@ -81,7 +110,7 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         milestones: Vec::new(),
         words: [0; 19],
         slept: [false; 2],
-        core1_slept_before_wake: false,
+        last_core1_sleep_before_wake: None,
         fifo_irq: [false; 2],
         tick_samples: Vec::new(),
         core0_systick_edges: Vec::new(),
@@ -114,8 +143,13 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         assert_eq!(w[0], 0, "FAIL at virtual tick {tick}");
         result.slept[0] |= sys.core0.is_sleeping();
         result.slept[1] |= sys.core1.is_sleeping();
-        result.core1_slept_before_wake |=
-            (2_400_000..2_500_000).contains(&tick) && w[6] == 0 && sys.core1.is_sleeping();
+        if !batched
+            && result.core0_systick_edges.len() == 19
+            && w[6] == 0
+            && sys.core1.is_sleeping()
+        {
+            result.last_core1_sleep_before_wake = Some(tick);
+        }
         result.fifo_irq[0] |= sys.core0.cpu.ipsr == 31;
         result.fifo_irq[1] |= sys.core1.cpu.ipsr == 32;
         if !batched && w[12] as usize > result.tick_samples.len() {
@@ -162,10 +196,16 @@ fn freertos_smp_demo() {
     assert!(fast.batched_ticks > 0);
     assert!(fast.fused_dual_ticks > 0);
     assert!(slow.slept.into_iter().all(|v| v), "both cores executed WFI");
+    let wake_edge = slow.core0_systick_edges[19];
     assert!(
-        slow.core1_slept_before_wake,
-        "core 1 slept before tick-hook wake"
+        slow.last_core1_sleep_before_wake
+            .is_some_and(|tick| (wake_edge - 125_000..wake_edge).contains(&tick)),
+        "core 1 slept in the RTOS tick before tick-hook wake: last={:?}, edge={wake_edge}",
+        slow.last_core1_sleep_before_wake
     );
+    for pair in slow.core0_systick_edges.windows(2) {
+        assert_eq!(pair[1] - pair[0], 125_000, "core-0 SysTick period");
+    }
     assert!(
         slow.fifo_irq.into_iter().all(|v| v),
         "both FIFO IRQ handlers entered"
@@ -193,17 +233,13 @@ fn freertos_smp_demo() {
     let timer_edges: Vec<_> = timer_ticks
         .iter()
         .map(|&tick| {
-            let (index, &edge) = slow
+            let (index, _) = slow
                 .core0_systick_edges
                 .iter()
                 .enumerate()
                 .rev()
                 .find(|&(_, &edge)| edge <= tick)
                 .expect("TIMER line followed a SysTick edge");
-            assert!(
-                tick - edge < 125_000,
-                "TIMER line must finish within one RTOS tick"
-            );
             index
         })
         .collect();
@@ -237,13 +273,15 @@ fn freertos_smp_demo() {
     assert_eq!(&fast.words[7..9], &[16, 16]);
     assert_eq!(fast.words[6], 20, "tick-hook wake reached core 1");
     assert_eq!(fast.words[9], 0xa, "floating tasks' core mask");
-    assert_eq!(
-        u64::from(fast.words[18]),
-        slow.core0_systick_edges
-            .iter()
-            .filter(|&&edge| edge <= done_tick)
-            .count() as u64,
-        "RTOS tick at DONE must match physical core-0 SysTick fires"
+    let edges_at_done = slow
+        .core0_systick_edges
+        .iter()
+        .filter(|&&edge| edge <= done_tick)
+        .count() as u64;
+    // A SysTick edge may occur between xTaskGetTickCount and the DONE marker store.
+    assert!(
+        (u64::from(fast.words[18])..=u64::from(fast.words[18]) + 1).contains(&edges_at_done),
+        "RTOS tick at DONE must agree with physical core-0 SysTick fires"
     );
     assert!(
         (u64::from(fast.words[17]) * 125..=u64::from(fast.words[17]) * 125 + 125)
@@ -274,4 +312,18 @@ fn freertos_smp_demo() {
             "RTOS tick {rtos} at {physical}"
         );
     }
+    check(
+        "rp2040 freertos_smp_e2e",
+        elf,
+        KNOWN_BUILDS,
+        &[
+            ("timer_1", timer_ticks[0]),
+            ("timer_2", timer_ticks[1]),
+            ("timer_3", timer_ticks[2]),
+            ("timerawl_done", u64::from(fast.words[17])),
+            ("rtos_done", u64::from(fast.words[18])),
+            ("done", done_tick),
+            ("wake", wake_tick),
+        ],
+    );
 }

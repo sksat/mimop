@@ -2,6 +2,7 @@
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware::{M0Project, build_m0_project};
+use essiun_testkit::firmware_pins::{KnownBuild, check};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -11,7 +12,38 @@ const IDLE_ADDR: u32 = 0x2004_1008;
 const DONE_VALUE: u32 = 0x444f_4e45;
 const LIMIT: u64 = 4_000_000;
 const REPLAY_END: u64 = 2_500_000;
-const MILESTONES: [u64; 4] = [500_000, 875_000, 1_500_000, 2_125_000];
+const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "d2f776ffabe962b5",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[
+            ("done", 2_166_688),
+            ("rtos_3", 414_696),
+            ("rtos_4", 540_013),
+            ("rtos_6", 789_696),
+            ("rtos_7", 914_774),
+            ("rtos_8", 1_040_013),
+            ("rtos_9", 1_164_696),
+            ("rtos_12", 1_540_069),
+            ("rtos_16", 2_040_007),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "9b47af172434965f",
+        toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
+        values: &[
+            ("done", 2_166_503),
+            ("rtos_3", 414_719),
+            ("rtos_4", 540_045),
+            ("rtos_6", 789_719),
+            ("rtos_7", 914_794),
+            ("rtos_8", 1_040_045),
+            ("rtos_9", 1_164_719),
+            ("rtos_12", 1_540_105),
+            ("rtos_16", 2_040_040),
+        ],
+    },
+];
 static FIRMWARE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
 fn firmware() -> Option<&'static Vec<u8>> {
@@ -107,7 +139,7 @@ struct Replay {
     tick_milestones: Vec<(u64, u32)>,
 }
 
-fn replay(elf: &[u8], batched: bool) -> Replay {
+fn replay(elf: &[u8], batched: bool, stops: &[u64]) -> Replay {
     let mut sys = Rp2040System::new();
     sys.load_elf(elf).expect("load FreeRTOS ELF");
     let mut result = Replay {
@@ -120,19 +152,14 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
     };
     while sys.current_tick.0 < REPLAY_END {
         let now = sys.current_tick.0;
-        let milestone = MILESTONES
+        let milestone = stops
             .iter()
             .copied()
             .find(|&t| t > now)
             .unwrap_or(REPLAY_END);
         if batched {
             let due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 5_000);
-            let stride = if (2_125_000..2_250_000).contains(&now) && result.done_tick.is_none() {
-                1
-            } else {
-                5_000
-            };
-            let target = (now + stride)
+            let target = (now + 5_000)
                 .min(due.max(now + 1))
                 .min(milestone)
                 .min(REPLAY_END);
@@ -161,7 +188,7 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
         if result.done_tick.is_none() && sys.bus.sram().read32(DONE_ADDR) == Some(DONE_VALUE) {
             result.done_tick = Some(tick);
         }
-        if MILESTONES.contains(&tick) {
+        if stops.contains(&tick) {
             result.milestones.push((
                 tick,
                 format!("{:?}", sys.core0.cpu),
@@ -179,8 +206,19 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
 #[test]
 fn free_rtos_step_and_batch_agree_at_uart_events_and_tick_boundaries() {
     let Some(elf) = firmware() else { return };
-    let fast = replay(elf, true);
-    let slow = replay(elf, false);
+    let discovery = replay(elf, false, &[]);
+    let done = discovery.done_tick.expect("DONE marker");
+    let mut stops: Vec<_> = discovery
+        .tick_milestones
+        .iter()
+        .map(|&(tick, _)| tick)
+        .collect();
+    stops.extend([done - 1, done]);
+    stops.sort_unstable();
+    stops.dedup();
+    assert!(stops.windows(2).all(|pair| pair[0] < pair[1]));
+    let slow = replay(elf, false, &stops);
+    let fast = replay(elf, true, &stops);
     assert_eq!(fast.events, slow.events, "UART byte completion ticks");
     assert_eq!(
         fast.milestones, slow.milestones,
@@ -209,6 +247,19 @@ fn free_rtos_step_and_batch_agree_at_uart_events_and_tick_boundaries() {
     );
     let done = fast.done_tick.expect("DONE marker");
     assert!((done / 125_000).abs_diff(17) <= 1, "DONE tick {done}");
+    let names: Vec<String> = slow
+        .tick_milestones
+        .iter()
+        .map(|&(_, rtos)| format!("rtos_{rtos}"))
+        .collect();
+    let mut values = vec![("done", done)];
+    values.extend(
+        names
+            .iter()
+            .zip(&slow.tick_milestones)
+            .map(|(name, &(tick, _))| (name.as_str(), tick)),
+    );
+    check("rp2040 freertos_e2e", elf, KNOWN_BUILDS, &values);
     for (line, tick) in [
         (b"A 1 t=3".as_slice(), 3),
         (b"N 1 t=7", 7),
