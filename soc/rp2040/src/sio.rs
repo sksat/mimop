@@ -67,18 +67,25 @@ pub struct InterCoreFifo {
 const FIFO_CAPACITY: usize = 8;
 
 impl InterCoreFifo {
+    /// Cached VLD | WOF | ROE levels: bit 0 is IRQ 15, bit 1 is IRQ 16.
+    /// Every FIFO mutation recomputes these levels.
     pub fn irq_lines(&self) -> u8 {
         self.irq_lines
     }
 
+    /// Whether IRQ 15/16 must be resettled against both NVICs.
+    /// FIFO mutations set this; external NVIC and core state changes must also set it.
     pub fn settle_needed(&self) -> bool {
         self.settle_needed
     }
 
+    /// Request a settle after PPB/NVIC writes, exception transitions, core 1
+    /// launch, or PSM/core resets change an NVIC's ability to latch a line.
     pub fn mark_settle_needed(&mut self) {
         self.settle_needed = true;
     }
 
+    /// A settle clears this only after both NVICs have seen the cached levels.
     pub fn clear_settle_needed(&mut self) {
         self.settle_needed = false;
     }
@@ -93,6 +100,8 @@ impl InterCoreFifo {
         self.settle_needed = true;
     }
 
+    /// Check the cached levels against VLD | WOF | ROE after a FIFO mutation.
+    /// Debug ticks without a settle request also check that settling is inert.
     pub fn assert_irq_lines_consistent(&self) {
         debug_assert_eq!(self.irq_lines, self.recompute_irq_lines());
     }
@@ -165,8 +174,8 @@ impl InterCoreFifo {
         self.refresh_irq_lines();
     }
 
-    /// Pop the oldest value from the given core's RX FIFO without the ROE
-    /// side effect of a FIFO_RD read.
+    /// Pop the oldest RX value without setting ROE on empty; refresh the
+    /// cached IRQ levels and request a settle for either affected line.
     pub fn pop_front_rx(&mut self, core_id: u32) -> Option<u32> {
         let value = match core_id {
             0 => self.fifo_1to0.pop_front(),
