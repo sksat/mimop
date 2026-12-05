@@ -1460,7 +1460,7 @@ impl Rp2350System {
     /// Report model leniencies used while running this system.
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.sysctrl.leniency;
-        let pads = &self.periph.sysctrl.bringup.pads_bank0;
+        let pads = &self.periph.sysctrl.pads.bank0;
         let driven_lo = self.resolved_gpio.oe();
         let driven_hi = self.resolved_gpio_hi.oe();
         if (0..48).any(|pin| {
@@ -1471,11 +1471,11 @@ impl Rp2350System {
             };
             oe && pads[pin + 1] & 0x180 != 0
                 || if pin < 32 {
-                    self.periph.sysctrl.bringup.input_read_lo
+                    self.periph.sysctrl.pads.input_read_lo
                         && driven_lo & (1 << pin) == 0
                         && pads[pin + 1] & 0x40 == 0
                 } else {
-                    self.periph.sysctrl.bringup.input_read_hi
+                    self.periph.sysctrl.pads.input_read_hi
                         && driven_hi & (1 << (pin - 32)) == 0
                         && pads[pin + 1] & 0x40 == 0
                 }
@@ -1666,7 +1666,7 @@ impl Rp2350System {
     fn finish_tick(&mut self) -> bool {
         // RP2350 settles peripherals at the incremented tick. Check here so
         // TRIGGER ends the writing tick without advancing virtual time.
-        if self.current_tick.0 >= self.periph.sysctrl.bringup.watchdog_deadline() {
+        if self.current_tick.0 >= self.periph.sysctrl.watchdog.watchdog_deadline() {
             self.halted = true;
             self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
             return false;
@@ -1685,7 +1685,7 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn finish_break_tick(&mut self) -> bool {
-        if self.current_tick.0 > self.periph.sysctrl.bringup.watchdog_deadline() {
+        if self.current_tick.0 > self.periph.sysctrl.watchdog.watchdog_deadline() {
             self.current_tick = Tick(self.current_tick.0 - 1);
             self.halted = true;
             self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
@@ -3621,7 +3621,7 @@ impl Rp2350System {
         }
         let now = self.current_tick.0;
         let mut due = limit.0;
-        due = due.min(self.periph.sysctrl.bringup.watchdog_deadline());
+        due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
         for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
                 return None;
@@ -3701,11 +3701,12 @@ impl Rp2350System {
         if (sysctrl::BOOTRAM..sysctrl::BOOTRAM + 0x1000).contains(&addr)
             || (sysctrl::USB_DPRAM..sysctrl::USB_DPRAM + 0x1000).contains(&addr)
         {
-            let word = self
-                .periph
-                .sysctrl
-                .bringup
-                .read(addr & !3, self.current_tick.0);
+            let s = &self.periph.sysctrl;
+            let word = if addr & !0xfff == sysctrl::BOOTRAM {
+                s.bootram.read((addr & !3) & 0xfff)
+            } else {
+                s.usb.read_dpram((addr & !3) & 0xfff)
+            };
             return Some((word >> ((addr & 3) * 8)) as u8);
         }
         let region = if self.bus.rom().contains(addr) {
@@ -4532,9 +4533,9 @@ impl<'a> SystemBus<'a> {
         match region {
             MmioRegion::Sio { offset } => {
                 if offset & !3 == 0x004 {
-                    self.periph.sysctrl.bringup.input_read_lo = true;
+                    self.periph.sysctrl.pads.input_read_lo = true;
                 } else if offset & !3 == 0x008 {
-                    self.periph.sysctrl.bringup.input_read_hi = true;
+                    self.periph.sysctrl.pads.input_read_hi = true;
                 }
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
                 // value (not the empty-read ROE path), the *sender* core's
@@ -11154,7 +11155,7 @@ mod host_input_contract_tests {
             sys.read_memory_u64(lock as u64, essiun_core::assert_dsl::MemWidth::U32),
             Some(0)
         );
-        assert_eq!(sys.periph.sysctrl.bringup.read(lock - 4, 0), 0xfd);
+        assert_eq!(sys.periph.sysctrl.bootram.read((lock - 4) & 0xfff), 0xfd);
         let CpuCore::Arm(core) = &mut sys.core0 else {
             unreachable!()
         };
@@ -11168,7 +11169,7 @@ mod host_input_contract_tests {
         for _ in 0..15 {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
         }
-        assert_eq!(sys.periph.sysctrl.bringup.read(lock - 4, 0), 0xff);
+        assert_eq!(sys.periph.sysctrl.bootram.read((lock - 4) & 0xfff), 0xff);
     }
 
     #[test]

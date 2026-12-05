@@ -1,9 +1,17 @@
 //! APB system-control dispatcher for the RP2350 register blocks.
-mod bringup;
+mod bootram;
 mod clocks;
+mod io_qspi;
+mod pads;
 mod pll;
+mod psm;
+mod reg_spec;
 mod resets;
+mod syscfg;
+mod sysinfo;
 mod ticks;
+mod usb;
+mod watchdog;
 mod xosc;
 
 use crate::leniency::{Leniency, LeniencyBits};
@@ -11,8 +19,13 @@ use crate::system::Peripherals;
 use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::write_kind::WriteKind;
 
-pub use self::{clocks::Clocks, pll::Pll, resets::Resets, ticks::Ticks, xosc::Xosc};
-pub use bringup::{BOOTRAM, Bringup, USB_DPRAM, USB_REGS};
+pub use self::{
+    bootram::Bootram, clocks::Clocks, io_qspi::IoQspi, pads::Pads, pll::Pll, psm::Psm,
+    resets::Resets, syscfg::Syscfg, sysinfo::Sysinfo, ticks::Ticks, usb::Usb, watchdog::Watchdog,
+    xosc::Xosc,
+};
+pub use bootram::BASE as BOOTRAM;
+pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SysCtrl {
@@ -22,7 +35,14 @@ pub struct SysCtrl {
     pub pll_sys: Pll,
     pub pll_usb: Pll,
     pub ticks: Ticks,
-    pub bringup: Bringup,
+    pub pads: Pads,
+    pub io_qspi: IoQspi,
+    pub bootram: Bootram,
+    pub sysinfo: Sysinfo,
+    pub syscfg: Syscfg,
+    pub watchdog: Watchdog,
+    pub psm: Psm,
+    pub usb: Usb,
     pub leniency: LeniencyBits,
     uart_clock_refresh_at: Option<u64>,
 }
@@ -55,10 +75,17 @@ impl SysCtrl {
 }
 
 pub fn contains(addr: u32) -> bool {
-    if Bringup::contains(addr) {
-        return true;
-    }
     [
+        pads::BANK0_BASE,
+        pads::QSPI_BASE,
+        io_qspi::BASE,
+        bootram::BASE,
+        sysinfo::BASE,
+        syscfg::BASE,
+        watchdog::BASE,
+        psm::BASE,
+        usb::REGS_BASE,
+        usb::DPRAM_BASE,
         clocks::BASE,
         resets::BASE,
         xosc::BASE,
@@ -74,34 +101,43 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     if !contains(addr) {
         return None;
     }
-    if Bringup::contains(addr) {
-        return Some(s.bringup.read(addr, now));
-    }
-    Some(match addr & !0xfff {
-        clocks::BASE => s.clocks.read(addr & 0xfff),
-        resets::BASE => s.resets.read(addr & 0xfff),
-        xosc::BASE => s.xosc.read(addr & 0xfff, now),
+    let base = addr & !0xfff;
+    let off = addr & 0xfff;
+    Some(match base {
+        pads::BANK0_BASE => s.pads.read_bank0(off),
+        pads::QSPI_BASE => s.pads.read_qspi(off),
+        io_qspi::BASE => s.io_qspi.read(off),
+        bootram::BASE => s.bootram.read(off),
+        sysinfo::BASE => s.sysinfo.read(off),
+        syscfg::BASE => s.syscfg.read(off),
+        watchdog::BASE => s.watchdog.read(off, now),
+        psm::BASE => s.psm.read(off),
+        usb::REGS_BASE => s.usb.read_regs(off),
+        usb::DPRAM_BASE => s.usb.read_dpram(off),
+        clocks::BASE => s.clocks.read(off),
+        resets::BASE => s.resets.read(off),
+        xosc::BASE => s.xosc.read(off, now),
         pll::SYS_BASE => {
             if s.resets.reset & (1 << 14) != 0 {
-                Pll::default().read(addr & 0xfff, false)
+                Pll::default().read(off, false)
             } else {
-                s.pll_sys.read(addr & 0xfff, s.xosc.stable(now))
+                s.pll_sys.read(off, s.xosc.stable(now))
             }
         }
         pll::USB_BASE => {
             if s.resets.reset & (1 << 15) != 0 {
-                Pll::default().read(addr & 0xfff, false)
+                Pll::default().read(off, false)
             } else {
-                s.pll_usb.read(addr & 0xfff, s.xosc.stable(now))
+                s.pll_usb.read(off, s.xosc.stable(now))
             }
         }
-        ticks::BASE => s.ticks.read(addr & 0xfff),
+        ticks::BASE => s.ticks.read(off),
         _ => unreachable!(),
     })
 }
 pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
-    if Bringup::contains(addr) {
-        return Some(periph.sysctrl.bringup.read_mut(addr, now));
+    if addr & !0xfff == bootram::BASE {
+        return Some(periph.sysctrl.bootram.read_mut(addr & 0xfff));
     }
     read(periph, addr, now)
 }
@@ -109,30 +145,56 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     if !contains(addr) {
         return false;
     }
-    if Bringup::contains(addr) {
-        periph.sysctrl.bringup.write(addr, value, kind, now);
-        if periph.sysctrl.bringup.usb_enabled {
-            periph.sysctrl.leniency.record(Leniency::UsbNotModelled);
+    let base = addr & !0xfff;
+    let off = addr & 0xfff;
+    if matches!(
+        base,
+        pads::BANK0_BASE
+            | pads::QSPI_BASE
+            | io_qspi::BASE
+            | bootram::BASE
+            | sysinfo::BASE
+            | syscfg::BASE
+            | watchdog::BASE
+            | psm::BASE
+            | usb::REGS_BASE
+            | usb::DPRAM_BASE
+    ) {
+        let s = &mut periph.sysctrl;
+        match base {
+            pads::BANK0_BASE => s.pads.write_bank0(off, value, kind),
+            pads::QSPI_BASE => s.pads.write_qspi(off, value, kind),
+            io_qspi::BASE => s.io_qspi.write(off, value, kind),
+            bootram::BASE => s.bootram.write(off, value, kind),
+            sysinfo::BASE => {}
+            syscfg::BASE => s.syscfg.write(off, value, kind),
+            watchdog::BASE => s.watchdog.write(off, value, kind, now),
+            psm::BASE => s.psm.write(off, value, kind),
+            usb::REGS_BASE => s.usb.write_regs(off, value, kind),
+            usb::DPRAM_BASE => s.usb.write_dpram(off, value, kind),
+            _ => unreachable!(),
         }
-        if periph.sysctrl.bringup.psm_forced_off {
-            periph.sysctrl.leniency.record(Leniency::PsmNotModelled);
+        if s.usb.enabled {
+            s.leniency.record(Leniency::UsbNotModelled);
+        }
+        if s.psm.forced_off {
+            s.leniency.record(Leniency::PsmNotModelled);
         }
         return true;
     }
     let s = &mut periph.sysctrl;
-    let offset = addr & 0xfff;
-    let refresh = match addr & !0xfff {
+    let refresh = match base {
         clocks::BASE => {
-            s.clocks.write(offset, value, kind);
-            if offset == 0x3c || offset == 0x40 {
+            s.clocks.write(off, value, kind);
+            if off == 0x3c || off == 0x40 {
                 s.leniency.record(Leniency::FixedSysClock);
             }
             true
         }
         resets::BASE => {
             let old = s.resets.reset;
-            s.resets.write(offset, value, kind);
-            if offset == 0 {
+            s.resets.write(off, value, kind);
+            if off == 0 {
                 s.leniency.record(Leniency::ResetsAccessUngated);
             }
             if (old ^ s.resets.reset) & s.resets.reset & (1 << 14) != 0 {
@@ -144,27 +206,23 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             (old ^ s.resets.reset) & ((1 << 14) | (1 << 15)) != 0
         }
         xosc::BASE => {
-            s.xosc.write(offset, value, kind, now);
+            s.xosc.write(off, value, kind, now);
             if s.xosc.dormant_ignored {
                 s.leniency.record(Leniency::XoscDormantIgnored);
             }
             true
         }
         pll::SYS_BASE | pll::USB_BASE => {
-            let reset_bit = if addr & !0xfff == pll::SYS_BASE {
-                14
-            } else {
-                15
-            };
+            let reset_bit = if base == pll::SYS_BASE { 14 } else { 15 };
             if s.resets.reset & (1 << reset_bit) != 0 {
                 return true;
             }
-            let pll = if addr & !0xfff == pll::SYS_BASE {
+            let pll = if base == pll::SYS_BASE {
                 &mut s.pll_sys
             } else {
                 &mut s.pll_usb
             };
-            pll.write(offset, value, kind);
+            pll.write(off, value, kind);
             if pll.locked(s.xosc.stable(now)) {
                 s.leniency.record(Leniency::PllInstantLock);
             }
@@ -172,10 +230,10 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         }
         ticks::BASE => {
             let watchdog_running = s.ticks.running(4);
-            s.ticks.write(offset, value, kind);
+            s.ticks.write(off, value, kind);
             let next_watchdog_running = s.ticks.running(4);
             if watchdog_running != next_watchdog_running {
-                s.bringup
+                s.watchdog
                     .set_watchdog_tick_running(next_watchdog_running, now);
             }
             if !s.ticks.running(2) || !s.ticks.running(3) {
@@ -320,12 +378,12 @@ mod tests {
         let p = &mut sys.periph;
         let base = 0x400d_8000;
         assert_eq!(read(p, base, 0), Some(0x0700_0000));
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), u64::MAX);
         write(p, ticks::BASE + 0x30, 1, WriteKind::Set, 0);
         write(p, base + 4, 10, WriteKind::Normal, 0);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), u64::MAX);
         write(p, base, 1 << 30, WriteKind::Set, 0);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1500);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), 1500);
         assert_eq!(read(p, base, 750).unwrap() & 0x00ff_ffff, 5);
         write(p, base + 0xc, 0x55, WriteKind::Normal, 0);
         write(p, base + 0xc, 0xf0, WriteKind::Xor, 0);
@@ -336,13 +394,13 @@ mod tests {
         assert_eq!(read(p, base + 8, 0), Some(0));
         write(p, ticks::BASE + 0x30, 1, WriteKind::Clr, 750);
         assert_eq!(read(p, base, 1500).unwrap() & 0x00ff_ffff, 5);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), u64::MAX);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), u64::MAX);
         write(p, ticks::BASE + 0x30, 1, WriteKind::Set, 1500);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 2250);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), 2250);
         write(p, base + 4, 2, WriteKind::Normal, 1500);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1800);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), 1800);
         write(p, base, 1 << 31, WriteKind::Set, 1500);
-        assert_eq!(p.sysctrl.bringup.watchdog_deadline(), 1500);
+        assert_eq!(p.sysctrl.watchdog.watchdog_deadline(), 1500);
     }
 
     #[test]
@@ -438,11 +496,11 @@ mod tests {
         let mut snapshots = crate::snapshot::SnapshotRecorder::new();
         snapshots.capture_with_probes(&sys, "bringup", &[BOOTRAM + 0x20, USB_DPRAM + 0x20]);
         let snapshot = snapshots.find_first("bringup").unwrap();
-        assert_eq!(snapshot.sysctrl.bringup.read(0x4003_8004, 0), 0x156);
+        assert_eq!(snapshot.sysctrl.pads.read_bank0(4), 0x156);
         assert_eq!(snapshot.probes[0].1, Some(0x1234_5678));
         assert_eq!(snapshot.probes[1].1, Some(0x8765_4321));
         let reset = Rp2350System::new();
-        assert_eq!(reset.periph.sysctrl.bringup.read(0x4003_8004, 0), 0x116);
+        assert_eq!(reset.periph.sysctrl.pads.read_bank0(4), 0x116);
         assert_eq!(read(&reset.periph, BOOTRAM + 0x20, 0), Some(0));
         assert_eq!(read(&reset.periph, USB_DPRAM + 0x20, 0), Some(0));
     }
