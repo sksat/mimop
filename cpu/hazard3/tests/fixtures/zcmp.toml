@@ -138,6 +138,30 @@ regs = { sp = 400 }
 address = 460
 words = [4660]
 [[test]]
+name = "push rlist 15 all saved slots"
+description = "ra and s0-s11 occupy the thirteen stack slots in register order"
+code_width = "halfwords"
+code = [47346]
+[test.initial]
+regs = { sp = 512, ra = 101, s0 = 102, s1 = 103, s2 = 104, s3 = 105, s4 = 106, s5 = 107, s6 = 108, s7 = 109, s8 = 110, s9 = 111, s10 = 112, s11 = 113 }
+[test.expected]
+regs = { sp = 448 }
+[[test.expected.memory]]
+address = 460
+words = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113]
+[[test]]
+name = "pop rlist 15 all saved slots"
+description = "ra and s0-s11 load from the thirteen stack slots in register order"
+code_width = "halfwords"
+code = [47858]
+[test.initial]
+regs = { sp = 448 }
+[[test.initial.memory]]
+address = 460
+words = [201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213]
+[test.expected]
+regs = { sp = 512, ra = 201, s0 = 202, s1 = 203, s2 = 204, s3 = 205, s4 = 206, s5 = 207, s6 = 208, s7 = 209, s8 = 210, s9 = 211, s10 = 212, s11 = 213 }
+[[test]]
 name = "popret target"
 description = "popret target"
 code_width = "halfwords"
@@ -234,15 +258,23 @@ outcome = "trap"
 csr = { mepc = 0 }
 regs = { sp = 496, ra = 11, s0 = 102 }
 [[test]]
-name = "mvsa01 same saved register reserved"
-description = "mvsa01 same saved register reserved"
+name = "mvsa01 same saved register follows RTL"
+description = "the second micro-op leaves a1 in s0"
 code_width = "halfwords"
 code = [44066]
 [test.initial]
 regs = { a0 = 1, a1 = 2 }
 [test.expected]
-mcause = 2
-outcome = "trap"
+regs = { s0 = 2 }
+[[test]]
+name = "mva01s same saved register"
+description = "both argument registers receive s0"
+code_width = "halfwords"
+code = [44130]
+[test.initial]
+regs = { s0 = 7, a0 = 1, a1 = 2 }
+[test.expected]
+regs = { a0 = 7, a1 = 7 }
 [[test]]
 name = "push rlist 5"
 description = "push rlist 5"

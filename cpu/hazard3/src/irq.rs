@@ -134,7 +134,14 @@ impl IrqController {
                     | (preempt << 16)
                     | self.next.map_or(1 << 15, |(n, _)| (n as u32) << 4);
             }
-            0xbe5 => self.context = value & 0xff1f_9ff1,
+            0xbe5 => {
+                let priority_mask = u32::from(self.priority_mask);
+                self.context = value
+                    & (0x0010_9ff1
+                        | (priority_mask << 16)
+                        | (priority_mask << 24)
+                        | (priority_mask << 28));
+            }
             _ => {}
         }
         if priority_changed || old_inputs != (self.enable, self.force, self.context & 0x0f1f_0000) {
@@ -239,6 +246,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn context_preempt_write_masks_priority_bits_and_refreshes_meip() {
+        let mut c = IrqController::new(52, 2);
+        c.write(0xbe0, 1 << 16, 0);
+        c.write(0xbe3, 4 << 16, 0);
+        c.set(0, true);
+        c.write(0xbe5, 8 << 16, 0);
+        assert!(!c.meip);
+        c.write(0xbe5, (5 << 16) | (5 << 24) | (5 << 28), 0);
+        assert_eq!((c.context >> 16) & 31, 4);
+        assert_eq!((c.context >> 24) & 15, 4);
+        assert_eq!((c.context >> 28) & 15, 4);
+        assert!(c.meip);
     }
 
     #[test]

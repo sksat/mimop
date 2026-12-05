@@ -436,15 +436,11 @@ fn decode16(h: u16) -> Decoded {
             0xac22 | 0xac62 => {
                 let r1 = ((c >> 7) & 7) as u8;
                 let r2 = ((c >> 2) & 7) as u8;
-                if r1 == r2 {
-                    Some(Insn::Illegal)
-                } else {
-                    Some(Insn::ZcmpMove {
-                        to_saved: c & 0x40 == 0,
-                        r1,
-                        r2,
-                    })
-                }
+                Some(Insn::ZcmpMove {
+                    to_saved: c & 0x40 == 0,
+                    r1,
+                    r2,
+                })
             }
             _ => None,
         },

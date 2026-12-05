@@ -119,6 +119,9 @@ fn block_wakes_on_enabled_irq_and_sleep_depth_is_configurable() {
     h.set_soft_irq(true);
     assert_eq!(step(&mut h, &mut bus), StepOutcome::Retired);
     h.csr_write_debug(0xbf0, 7);
+    assert_eq!(h.sleep_state().mode, SleepMode::Awake);
+    assert!(!h.sleep_state().deepsleep);
+    assert!(!h.sleep_state().powerdown);
     h.set_pc(0);
     assert_eq!(step(&mut h, &mut bus), StepOutcome::Retired);
     assert!(h.sleep_state().deepsleep);

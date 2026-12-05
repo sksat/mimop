@@ -36,13 +36,13 @@ pub enum Priv {
     Machine,
 }
 
-/// Architectural state for one Hazard3 hart.
 #[derive(Debug, Clone, Copy)]
 enum Fault {
     Trap(u32),
     AmoRetry,
 }
 
+/// Architectural state for one Hazard3 hart.
 pub struct Hart {
     pub(crate) cfg: Hazard3Config,
     x: [u32; 32],
@@ -257,9 +257,11 @@ impl Hart {
     pub fn sleep_state(&self) -> SleepState {
         SleepState {
             mode: self.sleeping,
-            deepsleep: self.msleep & 1 != 0
+            deepsleep: self.sleeping != SleepMode::Awake
+                && self.msleep & 1 != 0
                 && (self.sleeping != SleepMode::Block || self.msleep & 4 != 0),
-            powerdown: self.msleep & 2 != 0
+            powerdown: self.sleeping != SleepMode::Awake
+                && self.msleep & 2 != 0
                 && (self.sleeping != SleepMode::Block || self.msleep & 4 != 0),
         }
     }

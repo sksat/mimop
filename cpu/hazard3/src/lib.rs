@@ -17,11 +17,16 @@
 //! cycles (`hazard3_csr.v:430-431`) and `minstret` counts retiring micro-ops
 //! (`hazard3_core.v:950`, `hazard3_csr.v:432-433`).
 //!
-//! Hazard3 RTL behavior that differs from the RISC-V privileged specification:
+//! Hazard3 RTL behavior that differs from the RISC-V specifications:
 //! - U-mode interrupts still require `mstatus.MIE` (`hazard3_csr.v:1271`).
 //! - NAPOT `pmpaddr` readback clears hidden low bits (`hazard3_pmp.v:132-143`).
+//! - A 16-bit fetch can use the permission of a region matched only by `pc+2`
+//!   (`hazard3_pmp.v` `check_i_match`), unlike the privileged specification.
 //! - Data PMP matches the first byte only (`hazard3_pmp.v:204-213`); this is
 //!   exact for the naturally aligned accesses issued by this interpreter.
+//! - `cm.mvsa01` with equal saved registers runs both RTL micro-ops, leaving
+//!   the register with `a1` (`hazard3_instr_decompress.v:392-405`); the Zcmp
+//!   specification reserves this encoding.
 //! - RP2350-E6 implements PMP permissions as X/W/R in bits 0/1/2; the default
 //!   models this order. `Hazard3Config::pmp_standard_permissions` selects the
 //!   standard R/W/X order corrected in Hazard3 7d37029. Hardwired config

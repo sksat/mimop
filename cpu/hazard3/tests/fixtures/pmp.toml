@@ -194,6 +194,25 @@ outcome = "retired"
 pc = 0x20
 
 [[test]]
+name = "rp2350_user_halfword_fetch_matches_next_halfword"
+description = "RTL grants a compressed fetch when only pc+2 matches an executable region"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 0x0ffe
+pmpaddr0 = 0x403
+pmpcfg0 = 0x19
+[[test.initial.memory]]
+address = 0x0ffe
+bytes = [1, 0]
+[test.expected]
+outcome = "retired"
+pc = 0x1000
+
+[[test]]
 name = "rp2350_e6_read_bit_two"
 description = "RP2350 E6 gives bit 2 read permission, not execute permission"
 config = "rp2350"

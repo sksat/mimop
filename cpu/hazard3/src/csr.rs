@@ -1,7 +1,4 @@
 //! Machine CSR address map and access policy.
-//!
-//! Xh3 CSR groups can be added here without coupling instruction decoding to
-//! the register implementation.
 
 use crate::Hart;
 use crate::Priv;
