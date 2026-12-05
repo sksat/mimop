@@ -29,10 +29,10 @@ profile = ["essiun-core/profile"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 proptest = { workspace = true }
 num-bigint = "0.5"

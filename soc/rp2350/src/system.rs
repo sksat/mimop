@@ -1431,7 +1431,7 @@ impl Rp2350System {
     /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
-        let image_target = image_def::boot_target(self.bus.xip().as_slice());
+        let image_target = image_def::boot_target_in_elf(elf_data, self.bus.xip().size());
         let mut msplim = None;
         if let Some(target) = image_target {
             self.periph
@@ -1448,9 +1448,9 @@ impl Rp2350System {
             CpuCore::Arm(state) => {
                 state.reg.pc = result.entry_point;
                 state.reg.sp_main = result.initial_sp;
-                if let Some(limit) = msplim {
-                    state.reg.msplim = limit;
-                }
+                // No stack limit in the new image means the reset value, not
+                // a limit inherited from a previously loaded image.
+                state.reg.msplim = msplim.unwrap_or(0);
             }
             CpuCore::RiscV => {}
         }

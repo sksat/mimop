@@ -7,8 +7,7 @@ use essiun_rp2350::image_def::XIP_BASE;
 use essiun_rp2350::leniency::Leniency;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
-fn minimal_elf(xip: &[u8], e_entry: u32) -> Vec<u8> {
-    let paddr = XIP_BASE;
+fn minimal_elf(image: &[u8], paddr: u32, e_entry: u32) -> Vec<u8> {
     let mut elf = Vec::new();
     elf.extend_from_slice(&[0x7F, b'E', b'L', b'F', 1, 1, 1, 0]);
     elf.extend_from_slice(&[0; 8]);
@@ -29,11 +28,11 @@ fn minimal_elf(xip: &[u8], e_entry: u32) -> Vec<u8> {
     elf.extend_from_slice(&84u32.to_le_bytes()); // p_offset
     elf.extend_from_slice(&paddr.to_le_bytes());
     elf.extend_from_slice(&paddr.to_le_bytes());
-    elf.extend_from_slice(&(xip.len() as u32).to_le_bytes());
-    elf.extend_from_slice(&(xip.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&(image.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&(image.len() as u32).to_le_bytes());
     elf.extend_from_slice(&5u32.to_le_bytes()); // p_flags
     elf.extend_from_slice(&0x1000u32.to_le_bytes()); // p_align
-    elf.extend_from_slice(xip);
+    elf.extend_from_slice(image);
     elf
 }
 
@@ -61,7 +60,7 @@ fn image_with_entry_point() -> Vec<u8> {
 
 #[test]
 fn image_def_entry_point_overrides_direct_elf_and_e_entry() {
-    let elf = minimal_elf(&image_with_entry_point(), 0xDEAD_BEE1);
+    let elf = minimal_elf(&image_with_entry_point(), XIP_BASE, 0xDEAD_BEE1);
     let mut sys = Rp2350System::new();
     let result = sys.load_elf(&elf).expect("ELF load");
     assert!(
@@ -95,7 +94,7 @@ fn bare_metal_elf_keeps_direct_elf_rule() {
     let mut xip = vec![0; 0x100];
     put32(&mut xip, 0, 0x2008_1234);
     put32(&mut xip, 4, 0x1000_012B);
-    let elf = minimal_elf(&xip, 0x1000_012B);
+    let elf = minimal_elf(&xip, XIP_BASE, 0x1000_012B);
     let mut sys = Rp2350System::new();
     let result = sys.load_elf(&elf).expect("ELF load");
     assert!(
@@ -105,4 +104,58 @@ fn bare_metal_elf_keeps_direct_elf_rule() {
     assert_eq!(result.entry_point, 0x1000_012A);
     assert_eq!(result.initial_sp, 0x2008_1234);
     assert_eq!(result.vtor, XIP_BASE);
+}
+
+#[test]
+fn sram_elf_after_image_def_uses_direct_elf_and_resets_msplim() {
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&minimal_elf(&image_with_entry_point(), XIP_BASE, 0))
+        .expect("IMAGE_DEF ELF load");
+    let CpuCore::Arm(state) = &sys.core0 else {
+        panic!("ARM core required");
+    };
+    assert_eq!(state.reg.msplim, 0x2008_1000);
+
+    let sram_base = 0x2000_0000;
+    let mut image = vec![0; 8];
+    put32(&mut image, 0, 0x2008_3000);
+    put32(&mut image, 4, 0x2000_012B);
+    let result = sys
+        .load_elf(&minimal_elf(&image, sram_base, 0xDEAD_BEE1))
+        .expect("SRAM ELF load");
+
+    assert_eq!(result.entry_point, 0x2000_012A);
+    assert_eq!(result.initial_sp, 0x2008_3000);
+    assert_eq!(result.vtor, sram_base);
+    let CpuCore::Arm(state) = &sys.core0 else {
+        panic!("ARM core required");
+    };
+    assert_eq!(state.reg.pc, 0x2000_012A);
+    assert_eq!(state.reg.sp_main, 0x2008_3000);
+    assert_eq!(state.reg.msplim, 0);
+    assert_eq!(sys.scs0.vtor(), sram_base);
+}
+
+#[test]
+fn shorter_xip_elf_after_image_def_uses_direct_elf() {
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&minimal_elf(&image_with_entry_point(), XIP_BASE, 0))
+        .expect("IMAGE_DEF ELF load");
+
+    let mut image = vec![0; 0x20];
+    put32(&mut image, 0, 0x2008_4000);
+    put32(&mut image, 4, 0x1000_018B);
+    let result = sys
+        .load_elf(&minimal_elf(&image, XIP_BASE, 0xDEAD_BEE1))
+        .expect("short XIP ELF load");
+
+    assert_eq!(result.entry_point, 0x1000_018A);
+    assert_eq!(result.initial_sp, 0x2008_4000);
+    assert_eq!(result.vtor, XIP_BASE);
+    let CpuCore::Arm(state) = &sys.core0 else {
+        panic!("ARM core required");
+    };
+    assert_eq!(state.reg.pc, 0x1000_018A);
+    assert_eq!(state.reg.sp_main, 0x2008_4000);
+    assert_eq!(sys.scs0.vtor(), XIP_BASE);
 }

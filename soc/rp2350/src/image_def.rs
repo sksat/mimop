@@ -7,6 +7,9 @@
 //! pico-sdk's `e_entry` deliberately re-enters through the boot ROM vector
 //! table rather than pointing at the application reset handler.
 
+use object::LittleEndian;
+use object::read::elf::{ElfFile32, FileHeader};
+
 /// Base of the XIP window the boot ROM scans for a block loop.
 pub const XIP_BASE: u32 = 0x1000_0000;
 /// Flash image boot searches the first 4 KiB (datasheet §5.1.5.2).
@@ -239,6 +242,46 @@ pub fn boot_target(xip: &[u8]) -> Option<BootTarget> {
         }
     }
     None
+}
+
+/// Boot target of the flash bytes this ELF supplies, ignoring whatever an
+/// earlier load left in XIP: the shared loader does not clear flash, and a
+/// stale IMAGE_DEF must not hijack a later RAM-only or shorter image.
+pub fn boot_target_in_elf(elf_data: &[u8], xip_size: usize) -> Option<BootTarget> {
+    let elf = ElfFile32::<LittleEndian>::parse(elf_data).ok()?;
+    let segments = elf
+        .elf_header()
+        .program_headers(LittleEndian, elf_data)
+        .ok()?;
+    let mut xip_segments = Vec::new();
+    let mut max_end = 0;
+
+    for phdr in segments {
+        if phdr.p_type.get(LittleEndian) != object::elf::PT_LOAD {
+            continue;
+        }
+        let filesz = phdr.p_filesz.get(LittleEndian) as usize;
+        let paddr = phdr.p_paddr.get(LittleEndian);
+        let Some(start) = paddr.checked_sub(XIP_BASE).map(|offset| offset as usize) else {
+            continue;
+        };
+        let Some(end) = start.checked_add(filesz) else {
+            continue;
+        };
+        if filesz == 0 || end > xip_size {
+            continue;
+        }
+        let offset = phdr.p_offset.get(LittleEndian) as usize;
+        let data = elf_data.get(offset..offset.checked_add(filesz)?)?;
+        xip_segments.push((start, data));
+        max_end = max_end.max(end);
+    }
+
+    let mut xip = vec![0; max_end];
+    for (start, data) in xip_segments {
+        xip[start..start + data.len()].copy_from_slice(data);
+    }
+    boot_target(&xip)
 }
 
 #[cfg(test)]
