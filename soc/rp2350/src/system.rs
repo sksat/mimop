@@ -1685,7 +1685,7 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn finish_break_tick(&mut self) -> bool {
-        if self.current_tick.0 - 1 >= self.periph.sysctrl.bringup.watchdog_deadline() {
+        if self.current_tick.0 > self.periph.sysctrl.bringup.watchdog_deadline() {
             self.current_tick = Tick(self.current_tick.0 - 1);
             self.halted = true;
             self.halt_reason = Some("watchdog reset is not modelled on RP2350".into());
