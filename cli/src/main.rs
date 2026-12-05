@@ -1,5 +1,6 @@
 mod assert_cmd;
 mod check;
+mod errata_cmd;
 mod output;
 mod rtt_reader;
 mod run;
@@ -28,6 +29,8 @@ enum Commands {
     Run(run::RunArgs),
     /// Run firmware and check expected values
     Check(check::CheckArgs),
+    /// List RP silicon errata for a board variant
+    Errata(errata_cmd::ErrataArgs),
     /// Run an ELF as a Cargo runner using Arm semihosting
     TestRunner(semihost_cmd::TestRunnerArgs),
     #[cfg(feature = "scenario")]
@@ -41,6 +44,7 @@ fn main() {
     let exit_code = match cli.command {
         Commands::Run(args) => run::cmd_run(&args),
         Commands::Check(args) => check::cmd_check(&args),
+        Commands::Errata(args) => errata_cmd::cmd_errata(&args),
         Commands::TestRunner(args) => semihost_cmd::cmd_test_runner(&args),
         #[cfg(feature = "scenario")]
         Commands::ScenarioTypes => {

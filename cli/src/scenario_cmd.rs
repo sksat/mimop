@@ -16,7 +16,7 @@ pub fn types() -> String {
         ("arduino-uno", Board::ArduinoUno),
     ];
     dts::generate(&boards.map(|(name, kind)| {
-        let board = run::create_board(kind);
+        let board = run::create_board(kind, &crate::errata_cmd::VariantArgs::default()).unwrap();
         BoardTypeInfo::from_board(name, board.as_ref())
     }))
 }

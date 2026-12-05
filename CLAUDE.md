@@ -81,6 +81,9 @@ Supports ELF, raw binary (`--load-addr`), and UF2 input formats. Use `--board` t
 # RP2040 (default)
 cargo run -p essiun -- run firmware.elf --board pico
 
+# Reproduce a silicon variant and override one erratum
+cargo run -p essiun -- run firmware.elf --board pico2 --stepping A2 --package qfn80 --erratum RP2350-E2=off
+
 # AVR / Arduino UNO
 cargo run -p essiun -- run firmware.elf --board arduino-uno
 ```

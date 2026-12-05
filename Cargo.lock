@@ -941,6 +941,7 @@ dependencies = [
  "essiun-atmega328p",
  "essiun-circuit",
  "essiun-core",
+ "essiun-rp-common",
  "essiun-rp-pico",
  "essiun-rp-pico2",
  "essiun-rp2040",

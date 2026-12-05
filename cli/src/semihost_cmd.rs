@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::{
+    errata_cmd::{self, VariantArgs},
     rtt_reader::RttReader,
     run::{Board, CliBoard, FaultPolicyArg, RunArgs},
 };
@@ -26,6 +27,8 @@ pub struct TestRunnerArgs {
     /// Board to emulate (default: pico)
     #[arg(long, value_enum, default_value_t = Board::Pico)]
     board: Board,
+    #[command(flatten)]
+    variant: VariantArgs,
     /// Virtual tick limit (default: 10 s of virtual time at board sys_clk)
     #[arg(long)]
     timeout: Option<u64>,
@@ -194,6 +197,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
 
 fn execute(
     board: Board,
+    variant: &VariantArgs,
     path: &Path,
     args: &[String],
     timeout: Option<u64>,
@@ -202,6 +206,10 @@ fn execute(
     circuit: Option<&Path>,
     fault_policy: Option<FaultPolicyArg>,
 ) -> Result<Outcome, String> {
+    let resolved = errata_cmd::resolve(board, variant)?;
+    if verbose && let Some((config, set)) = &resolved {
+        errata_cmd::print_active(board, config, *set);
+    }
     if matches!(board, Board::ArduinoUno) {
         return Err("semihosting is not supported on this board".into());
     }
@@ -214,7 +222,8 @@ fn execute(
     let board_name = board;
     macro_rules! board {
         ($ty:ty) => {{
-            let mut board = <$ty>::new();
+            let mut board = <$ty>::with_errata(resolved.as_ref().unwrap().0.clone())
+                .map_err(|e| e.to_string())?;
             if let Some(path) = circuit {
                 let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let graph = serde_json::from_str(&json)
@@ -245,6 +254,7 @@ fn execute(
 pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
     match execute(
         args.board,
+        &args.variant,
         Path::new(&args.firmware_and_args[0]),
         &args.firmware_and_args[1..],
         args.timeout,
@@ -340,6 +350,7 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
     validate_run(args)?;
     execute(
         args.board,
+        &args.variant,
         &args.firmware,
         &[],
         args.timeout,

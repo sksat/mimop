@@ -1033,6 +1033,7 @@ RP2350 と AVR は変わらない。外部レビューの後、例外 return を
 
 - `run`: ファームウェアをロード・実行し、UART 出力を表示する。`--trace` で PC / レジスタのステップ実行トレース、`--verbose` で ELF ロード情報と最終状態サマリを表示する。
 - `check`: `run` の実行結果に対して期待値アサーションを行い、pass/fail を判定する。CI での自動テストに使用する。
+- `run` / `check` / `test-runner` の `--stepping`、`--package`、反復可能な `--erratum ID=on|off` で RP2040/RP2350 の variant と errata を指定する。`--verbose` は解決した variant と有効な errata を表示し、`errata --board <board> [--stepping ...]` は適用条件・モデル状態・出典を一覧する。入力記録はイベントのみの形式なので、再実行には同じ variant フラグも指定する。
 
 ### 11.3 停止条件
 

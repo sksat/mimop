@@ -23,6 +23,7 @@ use essiun_wave::{signal, stimulus};
 use essiun_xiao_rp2040::XiaoRp2040System;
 use essiun_xiao_rp2350::XiaoRp2350System;
 
+use crate::errata_cmd::{self, VariantArgs};
 use crate::output;
 use crate::rtt_reader::RttReader;
 
@@ -72,6 +73,9 @@ pub struct RunArgs {
     /// Board to emulate
     #[arg(long, value_enum, default_value_t = Board::Pico)]
     pub board: Board,
+
+    #[command(flatten)]
+    pub variant: VariantArgs,
 
     /// Stop after N scheduler steps
     #[arg(long)]
@@ -561,13 +565,29 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
-pub(crate) fn create_board(board: Board) -> Box<dyn CliBoard> {
-    match board {
-        Board::Pico => Box::new(PicoSystem::new()),
-        Board::Pico2 => Box::new(Pico2System::new()),
-        Board::XiaoRp2040 => Box::new(XiaoRp2040System::new()),
-        Board::XiaoRp2350 => Box::new(XiaoRp2350System::new()),
-        Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
+pub(crate) fn create_board(
+    board: Board,
+    variant: &VariantArgs,
+) -> Result<Box<dyn CliBoard>, String> {
+    let config = errata_cmd::resolve(board, variant)?;
+    if let Some((ref config, _)) = config {
+        Ok(match board {
+            Board::Pico => {
+                Box::new(PicoSystem::with_errata(config.clone()).map_err(|e| e.to_string())?)
+            }
+            Board::Pico2 => {
+                Box::new(Pico2System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+            }
+            Board::XiaoRp2040 => {
+                Box::new(XiaoRp2040System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+            }
+            Board::XiaoRp2350 => {
+                Box::new(XiaoRp2350System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+            }
+            Board::ArduinoUno => unreachable!(),
+        })
+    } else {
+        Ok(Box::new(ArduinoUnoSystem::new()))
     }
 }
 
@@ -683,6 +703,7 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
+    let resolved_variant = errata_cmd::resolve(args.board, &args.variant)?;
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
     #[cfg(feature = "scenario")]
@@ -701,7 +722,12 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let data = std::fs::read(&args.firmware)
         .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
 
-    let mut sys = create_board(args.board);
+    let mut sys = create_board(args.board, &args.variant)?;
+    if args.verbose
+        && let Some((config, set)) = &resolved_variant
+    {
+        errata_cmd::print_active(args.board, config, *set);
+    }
 
     let circuit_graph = if let Some(circuit_path) = &args.circuit {
         let json = std::fs::read_to_string(circuit_path)
@@ -1362,7 +1388,7 @@ mod startup_input_tests {
     #[test]
     fn gpio_in_drives_pico_pads_before_debugger_takes_soc() {
         let args = TestArgs::parse_from(["test", "firmware.bin", "--gpio-in", "0x5"]).run;
-        let mut board = create_board(args.board);
+        let mut board = create_board(args.board, &args.variant).unwrap();
 
         apply_startup_inputs(&args, board.as_mut()).unwrap();
 
