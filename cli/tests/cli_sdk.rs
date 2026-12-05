@@ -121,15 +121,16 @@ fn pico2_watchdog_example_reboots_without_model_halt() {
             "--board",
             "pico2",
             "--timeout",
-            "20000000",
+            "24000000",
             "--verbose",
         ])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
     assert!(
-        !stderr.contains("watchdog reset is not modelled on RP2350"),
-        "{stderr}"
+        String::from_utf8_lossy(&output.stderr)
+            .contains("HALTED: core0 cpu error: Breakpoint { imm8: 0 }")
     );
     assert!(output.stdout.starts_with(b"Clean boot\r\n"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Rebooted by Watchdog!"));
 }

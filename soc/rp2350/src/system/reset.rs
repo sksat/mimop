@@ -1,37 +1,26 @@
 //! RP2350 watchdog system and subsystem reset (datasheet §§5.2.4, 7.4, 12.9).
 
 use super::*;
-use crate::sysctrl::WatchdogCause;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResetCause {
-    WatchdogTimer,
-    WatchdogForce,
-}
 
 impl Rp2350System {
     #[cold]
     #[inline(never)]
     pub(super) fn watchdog_reset(&mut self) {
-        let cause = self.periph.sysctrl.watchdog.fire(self.current_tick.0);
-        self.reset_with_cause(match cause {
-            WatchdogCause::Timer => ResetCause::WatchdogTimer,
-            WatchdogCause::Force => ResetCause::WatchdogForce,
-        });
+        self.periph.sysctrl.watchdog.fire(self.current_tick.0);
+        self.reset_watchdog_domains();
     }
 
     #[cold]
     #[inline(never)]
-    fn reset_with_cause(&mut self, _cause: ResetCause) {
-        let domains = self.periph.sysctrl.psm.read(8);
+    fn reset_watchdog_domains(&mut self) {
+        let domains = self.periph.sysctrl.psm.watchdog_reset_domains();
         let e19_hang = self.e19_watchdog_hang
             && domains & ((1 << 0) | (1 << 23)) != 0
             && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0;
-        let peripherals = if domains & (1 << 4) != 0 {
-            sysctrl::RESETS_MASK
-        } else {
-            self.periph.sysctrl.resets.read(4)
-        };
+        let peripherals = self.periph.sysctrl.resets.read(4);
+        if domains & (1 << 4) == 0 {
+            self.periph.sysctrl.resets.assert_watchdog_selected();
+        }
         self.apply_reset_domains(domains, peripherals);
         if e19_hang {
             self.halted = true;
@@ -50,8 +39,7 @@ impl Rp2350System {
         let now = self.current_tick;
         let p = &mut self.periph;
         let s = &mut p.sysctrl;
-        // PSM WDSEL selects individual domains. FRCE_ON has no effect in
-        // production silicon (§7.4.2), so neither cascades into later stages.
+        // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
         let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;
         let proc1 = domains & ((1 << 0) | (1 << 24)) != 0;
         if domains & (1 << 3) != 0 {
@@ -202,6 +190,10 @@ impl Rp2350System {
                     core.reg.sp_main = target.sp;
                     core.reg.msplim = target.msplim.unwrap_or(0);
                     self.scs0.write(0xD08, target.vtor);
+                } else if !self.halted {
+                    self.halted = true;
+                    self.halt_reason =
+                        Some("watchdog flash boot without a loaded IMAGE_DEF target".into());
                 }
             }
         }
@@ -311,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn psm_selects_each_processor_without_cascade() {
+    fn clocks_selection_restarts_later_stages_and_both_cores() {
         let mut sys = Rp2350System::new();
         sys.boot_target = Some(image_def::BootTarget {
             pc: 0x2000_0100,
@@ -320,35 +312,78 @@ mod tests {
             msplim: Some(0x2007_0000),
         });
         sys.launch_core1(0x2000_0201, 0x2008_1000, 0x2000_0000);
+        sys.periph.sio.gpio.set_out(7);
         let CpuCore::Arm(c0) = &mut sys.core0 else {
             unreachable!()
         };
         c0.reg.pc = 0x2000_0300;
-        sys.apply_reset_domains(1 << 23, 0);
+        sys.periph.sysctrl.psm.write(8, 1 << 5, WriteKind::Normal);
+        sys.periph
+            .sysctrl
+            .watchdog
+            .write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
         assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0100);
         assert_eq!(arm(&sys, 0).reg.msplim, 0x2007_0000);
         assert_eq!(sys.scs0.read(0xD08), 0x2000_0000);
-        assert!(sys.core1_is_running());
-        assert_eq!(arm(&sys, 1).reg.pc, 0x2000_0200);
-        sys.apply_reset_domains(1 << 24, 0);
         assert!(!sys.core1_is_running());
         assert_eq!(arm(&sys, 1).reg.pc, 0);
+        assert_eq!(sys.periph.sysctrl.clocks.read(0x30, 0), 0);
+        assert_eq!(sys.periph.sio.gpio.out(), 0);
     }
 
     #[test]
-    fn sio_and_resets_selection_are_independent() {
+    fn proc1_selection_only_stops_core1() {
         let mut sys = Rp2350System::new();
+        sys.launch_core1(0x2000_0201, 0x2008_1000, 0x2000_0000);
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.pc = 0x2000_0300;
         sys.periph.sio.gpio.set_out(7);
         sys.periph.uart0.write(0x30, 0x301);
-        sys.apply_reset_domains(1 << 21, 0);
-        assert_eq!(sys.periph.sio.gpio.out(), 0);
+        sys.periph.sysctrl.psm.write(8, 1 << 24, WriteKind::Normal);
+        sys.periph
+            .sysctrl
+            .watchdog
+            .write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0300);
+        assert!(!sys.core1_is_running());
+        assert_eq!(sys.periph.sio.gpio.out(), 7);
         assert_eq!(sys.periph.uart0.read(0x30), 0x301);
-        sys.apply_reset_domains(0, 1 << 26);
+    }
+
+    #[test]
+    fn watchdog_peripheral_selection_asserts_reset_without_psm_resets() {
+        let mut sys = Rp2350System::new();
+        let resets = &mut sys.periph.sysctrl.resets;
+        resets.write(0, 0, WriteKind::Normal);
+        resets.write(4, 1 << 26, WriteKind::Normal);
+        sys.periph.uart0.write(0x30, 0x301);
+        sys.periph
+            .sysctrl
+            .watchdog
+            .write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        assert_ne!(sys.periph.sysctrl.resets.read(0) & (1 << 26), 0);
+        assert_eq!(sys.periph.sysctrl.resets.read(8) & (1 << 26), 0);
         assert_eq!(sys.periph.uart0.read(0x30), 0);
-        sys.periph.uart1.write(0x30, 0x301);
-        sys.apply_reset_domains(1 << 4, 0);
-        assert_eq!(sys.periph.uart1.read(0x30), 0);
-        assert_eq!(sys.periph.sysctrl.resets.read(4), 0);
+    }
+
+    #[test]
+    fn flash_boot_without_loaded_target_halts_explicitly() {
+        let mut sys = Rp2350System::new();
+        sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
+        sys.periph
+            .sysctrl
+            .watchdog
+            .write(0, 1 << 31, WriteKind::Set, 0);
+        sys.watchdog_reset();
+        assert_eq!(
+            sys.halt_reason(),
+            Some("watchdog flash boot without a loaded IMAGE_DEF target")
+        );
     }
 
     #[test]

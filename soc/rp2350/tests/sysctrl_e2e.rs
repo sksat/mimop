@@ -80,12 +80,13 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
         armed_at + 3000
     );
     assert!(!sys.leniencies().contains(&Leniency::TickRateFixed));
-    sys.run_until(Tick(armed_at + 2999));
+    sys.run_until(Tick(armed_at + 3000));
     assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
-    sys.run_until(Tick(armed_at + 3100));
-    assert_eq!(sys.current_tick, Tick(armed_at + 3100));
+    assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3000), 0);
+    sys.run_until(Tick(armed_at + 3001));
+    assert_eq!(sys.current_tick, Tick(armed_at + 3001));
     assert!(!sys.is_halted());
-    assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3100), 1);
+    assert_eq!(sys.periph.sysctrl.watchdog.read(8, armed_at + 3001), 1);
 }
 
 #[test]

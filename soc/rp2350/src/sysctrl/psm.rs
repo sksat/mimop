@@ -11,6 +11,15 @@ pub struct Psm {
 }
 
 impl Psm {
+    /// The first selected stage restarts the remainder of the PSM sequence.
+    pub fn watchdog_reset_domains(&self) -> u32 {
+        let selected = self.regs[2];
+        if selected == 0 {
+            0
+        } else {
+            0x01ff_ffff & !((selected & selected.wrapping_neg()) - 1)
+        }
+    }
     pub fn read(&self, off: u32) -> u32 {
         match off {
             0..=8 => self.regs[(off / 4) as usize],
@@ -27,5 +36,22 @@ impl Psm {
                 self.forced_off = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_selection_restarts_every_later_stage() {
+        let mut psm = Psm::default();
+        assert_eq!(psm.watchdog_reset_domains(), 0);
+        psm.write(8, 1 << 5, WriteKind::Normal);
+        assert_eq!(psm.watchdog_reset_domains(), 0x01ff_ffe0);
+        psm.write(8, 1 << 24, WriteKind::Normal);
+        assert_eq!(psm.watchdog_reset_domains(), 1 << 24);
+        psm.write(8, 0x01ff_ffff & !((1 << 2) | (1 << 3)), WriteKind::Normal);
+        assert_eq!(psm.watchdog_reset_domains(), 0x01ff_ffff);
     }
 }

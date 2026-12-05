@@ -64,19 +64,28 @@ fn sdk_hello_watchdog_reboots_and_matches_batch() {
         sys.load_elf(&fw.hello_watchdog).unwrap();
         let mut transcript = Vec::new();
         let mut reset_tick = None;
+        let mut armed_deadline = None;
         while transcript.len() < expected.len() && sys.current_tick().0 < 30_000_000 {
             let now = sys.current_tick().0;
             let deadline = sys.periph.sysctrl.watchdog.watchdog_deadline();
+            if deadline != u64::MAX && reset_tick.is_none() {
+                armed_deadline = Some(deadline);
+            }
             if batched {
-                let next = (now + 10_000).min(deadline.saturating_add(1));
-                sys.run_until(Tick(next));
+                sys.run_until(Tick(now + 10_000));
             } else {
                 sys.step_one();
             }
             if reset_tick.is_none()
                 && sys.periph.sysctrl.watchdog.read(8, sys.current_tick().0) == 1
             {
-                reset_tick = Some(deadline);
+                let armed_deadline = armed_deadline.expect("armed watchdog deadline");
+                if !batched {
+                    assert_eq!(sys.current_tick().0, armed_deadline + 1);
+                } else {
+                    assert!(sys.current_tick().0 > armed_deadline);
+                }
+                reset_tick = Some(armed_deadline + 1);
             }
             if sys.current_tick().0.is_multiple_of(10_000) || reset_tick.is_some() {
                 transcript.extend(sys.periph.uart0.drain_tx());

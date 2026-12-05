@@ -4953,6 +4953,8 @@ fn watchdog_expiry_bounds_quiet_windows() {
     ] {
         compare_far_targets(&make, DEADLINE);
         let mut sys = make();
+        sys.run_until(Tick(DEADLINE));
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, DEADLINE), 0);
         sys.run_until(Tick(DEADLINE + 1));
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), Tick(DEADLINE + 1));
@@ -5192,6 +5194,7 @@ fn uart_rx_tx_rt_irq_lines_match_step_one_across_windows() {
             } else {
                 &mut sys.periph.uart1
             };
+            uart.write(0x024, 1);
             uart.write(0x030, 0x301);
             uart.write(0x038, mask);
             if paced {
@@ -5199,13 +5202,40 @@ fn uart_rx_tx_rt_irq_lines_match_step_one_across_windows() {
                 assert!(sys.push_uart_rx_paced(port as u8, b'X').is_accepted());
             } else {
                 uart.write(0, b'X' as u32);
+                uart.commit_due_tx(0);
             }
             sys
         };
         let (mut reference, mut candidate) = (make(), make());
-        for target in [1, 2, 31, 1_000, 12_000, 13_000, 50_000] {
+        let due = if port == 0 {
+            reference.periph.uart0.next_wire_due()
+        } else {
+            reference.periph.uart1.next_wire_due()
+        };
+        assert!(
+            due > 1 && due < 100_000,
+            "UART{port} mask {mask:#x} due {due}"
+        );
+        let mut irq_seen = false;
+        let mut targets = vec![
+            1,
+            2,
+            31,
+            1_000,
+            due - 1,
+            due,
+            due + 1,
+            12_000,
+            13_000,
+            100_000,
+        ];
+        targets.sort_unstable();
+        targets.dedup();
+        for target in targets {
             while reference.current_tick().0 < target {
                 reference.step_one();
+                irq_seen |= reference.nvic0.is_active(33 + port as u8)
+                    || reference.nvic0.pending_word(1) & (1 << (1 + port)) != 0;
             }
             candidate.run_until(Tick(target));
             assert_same(
@@ -5214,6 +5244,7 @@ fn uart_rx_tx_rt_irq_lines_match_step_one_across_windows() {
                 &format!("UART{port} mask {mask:#x} tick {target}"),
             );
         }
+        assert!(irq_seen, "UART{port} mask {mask:#x} never raised IRQ");
     }
 }
 

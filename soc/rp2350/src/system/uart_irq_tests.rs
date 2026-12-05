@@ -67,6 +67,33 @@ fn masked_rx_and_icr_clear_drop_line() {
 }
 
 #[test]
+fn overrun_error_routes_and_icr_clears_each_uart_line() {
+    for (port, irq) in [(0, 33), (1, 34)] {
+        let mut sys = rx_system(port, 1 << 10);
+        let uart = if port == 0 {
+            &mut sys.periph.uart0
+        } else {
+            &mut sys.periph.uart1
+        };
+        for byte in 0..40 {
+            uart.inject_rx(byte);
+        }
+        assert_ne!(uart.read(0x040) & (1 << 10), 0);
+        sys.step_one();
+        assert_ne!(sys.irq_lines[0] & (1u64 << irq), 0);
+        assert_ne!(sys.nvic0.pending_word(1) & (1 << (irq - 32)), 0);
+        let uart = if port == 0 {
+            &mut sys.periph.uart0
+        } else {
+            &mut sys.periph.uart1
+        };
+        uart.write(0x044, 1 << 10);
+        sys.step_one();
+        assert_eq!(sys.irq_lines[0] & (1u64 << irq), 0);
+    }
+}
+
+#[test]
 fn uart_line_reaches_running_core1() {
     let mut sys = rx_system(0, 1 << 4);
     let CpuCore::Arm(cpu) = &mut sys.core1 else {

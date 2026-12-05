@@ -413,6 +413,8 @@ pub struct Snapshot {
     /// Global exclusive monitor reservations (hidden state: two systems
     /// differing only here diverge on the next STREX).
     pub global_monitor: crate::exclusive::GlobalMonitor,
+    /// Hidden IMAGE_DEF target used by the next watchdog flash boot.
+    pub boot_target: Option<crate::image_def::BootTarget>,
     /// SIO SPINLOCK_ST (bit n = spinlock n claimed).
     pub spinlocks: u32,
     /// Per-core SysTick (core 0, core 1). See [`SysTickSnapshot`].
@@ -581,6 +583,7 @@ impl SnapshotRecorder {
             rcp: sys.rcp.cores.each_ref().map(RcpSnapshot::capture),
             hstx: HstxSnapshot::capture(&sys.periph.hstx),
             global_monitor: sys.global_monitor.clone(),
+            boot_target: sys.boot_target,
             spinlocks: sys.periph.sio.spinlock_state(),
             systick: [
                 SysTickSnapshot::capture(&sys.scs0, sys.current_tick()),

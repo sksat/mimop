@@ -656,7 +656,7 @@ pub struct Rp2350System {
     irq_lines: [u64; 2],
     /// Multicore boot protocol state machine (drives Core 1 launch).
     boot_protocol: Core1BootProtocol,
-    boot_target: Option<image_def::BootTarget>,
+    pub(crate) boot_target: Option<image_def::BootTarget>,
     /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
     /// Step 2). Owned here rather than in each `CpuState` because core 0's
     /// coprocessor port writes both cores' salts; the executing core gets
@@ -2803,8 +2803,9 @@ impl Rp2350System {
     /// `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
-        // Direct host writes can assert MIS before the first settle. Run that
-        // tick normally so IRQ delivery keeps its step_one timing.
+        // A nonzero line already refuses a window; inside one, UART MIS can
+        // change only at a bounded wire event or at MMIO that breaks it.
+        // Direct host writes can assert MIS before the first settle.
         if self.current_tick < limit
             && !self.halted
             && self.irq_lines[0] == 0
@@ -3702,6 +3703,9 @@ impl Rp2350System {
     /// asserted, an RCP fault NMI is latched, a system exception or an
     /// enabled (or SIO FIFO) NVIC IRQ is pending, a core's SIO RX FIFO is
     /// non-empty, HSTX is active, or a timer/DMA interrupt is asserted.
+    /// UART MIS raised before the first settle is handled by the
+    /// `run_until` entry pre-step; a new host-side MIS source must keep
+    /// that invariant or refuse the window itself.
     /// After a DMA transfer, readiness is checked on the next tick: with no
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
@@ -11332,31 +11336,55 @@ mod host_input_contract_tests {
 
     #[test]
     fn watchdog_deadline_resets_at_expiry() {
-        let mut sys = Rp2350System::new();
-        sys.bus
-            .sram_mut()
-            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
-        let CpuCore::Arm(core) = &mut sys.core0 else {
-            unreachable!()
-        };
-        core.reg.pc = 0x2000_0000;
-        core.reg.sp_main = 0x2008_0000;
-        sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
-        sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
-        sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
-        sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
-        sys.boot_target = Some(image_def::BootTarget {
-            pc: 0x2000_0000,
-            sp: 0x2008_0000,
-            vtor: 0,
-            msplim: None,
-        });
-        sys.run_until(Tick(1499));
-        assert!(!sys.is_halted());
-        sys.run_until(Tick(1600));
-        assert!(!sys.is_halted());
-        assert_eq!(sys.current_tick, Tick(1600));
-        assert_eq!(sys.periph.sysctrl.watchdog.read(8, 1600), 1);
+        for batched in [false, true] {
+            let mut sys = Rp2350System::new();
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0xe7feu16.to_le_bytes());
+            let CpuCore::Arm(core) = &mut sys.core0 else {
+                unreachable!()
+            };
+            core.reg.pc = 0x2000_0000;
+            core.reg.sp_main = 0x2008_0000;
+            sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
+            sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
+            sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
+            sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
+            sys.boot_target = Some(image_def::BootTarget {
+                pc: 0x2000_0100,
+                sp: 0x2008_1000,
+                vtor: 0,
+                msplim: None,
+            });
+            if batched {
+                sys.run_until(Tick(1500));
+            } else {
+                while sys.current_tick < Tick(1500) {
+                    sys.step_one();
+                }
+            }
+            assert!(!sys.is_halted());
+            assert_eq!(sys.periph.sysctrl.watchdog.read(8, 1500), 0);
+            let CpuCore::Arm(core) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!((core.reg.pc, core.reg.sp_main), (0x2000_0000, 0x2008_0000));
+            if batched {
+                sys.run_until(Tick(1501));
+            } else {
+                sys.step_one();
+            }
+            assert!(!sys.is_halted());
+            assert_eq!(sys.current_tick, Tick(1501));
+            assert_eq!(sys.periph.sysctrl.watchdog.read(8, 1501), 1);
+            let CpuCore::Arm(core) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!((core.reg.pc, core.reg.sp_main), (0x2000_0100, 0x2008_1000));
+        }
     }
 
     #[test]

@@ -21,6 +21,9 @@ impl Default for Resets {
     }
 }
 impl Resets {
+    pub fn assert_watchdog_selected(&mut self) {
+        self.reset |= self.wdsel;
+    }
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             0 => self.reset,
@@ -35,6 +38,20 @@ impl Resets {
             4 => self.wdsel = kind.apply(self.wdsel, value) & MASK,
             _ => {}
         }
+    }
+}
+#[cfg(test)]
+mod watchdog_tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_selection_is_held_in_reset_until_software_releases_it() {
+        let mut resets = Resets::default();
+        resets.write(0, 0, WriteKind::Normal);
+        resets.write(4, 1 << 26, WriteKind::Normal);
+        resets.assert_watchdog_selected();
+        assert_eq!(resets.read(0) & (1 << 26), 1 << 26);
+        assert_eq!(resets.read(8) & (1 << 26), 0);
     }
 }
 #[cfg(test)]
