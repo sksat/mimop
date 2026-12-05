@@ -201,6 +201,7 @@ impl Rp2040System {
         self.poll_lap_cache.lap = None;
         if domains & ((1 << 15) | (1 << 16)) != 0 {
             self.flush_code_caches();
+            self.periph.sio.fifo.mark_settle_needed();
         }
         self.bus.reset_banks();
         self.resolve_gpio();
@@ -353,5 +354,41 @@ mod tests {
         assert_eq!(sys.core0.scs.nvic.pending(), 0);
         assert!(!sys.pending_exception_entry[0]);
         assert_eq!(sys.periph.timer.debug_read(sys.current_tick, 0x38), 1);
+    }
+
+    #[test]
+    fn watchdog_proc0_reset_relatches_high_fifo_irq() {
+        let mut sys = Rp2040System::new();
+        for (i, instruction) in [0x46c0u16, 0x6008, 0x6008, 0x6008, 0xe7fe]
+            .into_iter()
+            .enumerate()
+        {
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0000 + 2 * i as u32, &instruction.to_le_bytes());
+        }
+        sys.set_boot_params(0x2000_0000, 0x2000_4000, 0);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2000_4000;
+        assert_eq!(sys.periph.sio.fifo.peek_rd(0), Some(0));
+        sys.step_one();
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
+        for (address, value) in [
+            (0x4001_0000, 1 << 16),
+            (0x4001_0008, 1 << 15),
+            (0x4005_8000, 1 << 31),
+        ] {
+            sys.core0.cpu.r[0] = value;
+            sys.core0.cpu.r[1] = address;
+            sys.step_one();
+        }
+        assert_eq!(sys.periph.psm.read(0), 1 << 16);
+        assert_eq!(sys.periph.psm.read(8), 1 << 15);
+        assert_ne!(sys.periph.watchdog.read(8, sys.current_tick.0) & 2, 0);
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert_eq!(sys.periph.sio.fifo.irq_lines() & 1, 1);
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
     }
 }
