@@ -36,10 +36,26 @@
 //!   UNDEFINSTR would make that emulator gap look like a firmware bug, so
 //!   they stop the emulator instead.
 
+use super::MainlineArch;
+use super::profile::MainlineProfile;
+
 /// `true` if the 32-bit encoding `hw1:hw2` lies in an architecturally
 /// defined space the emulator does not model (see the module docs).
 pub fn is_unmodelled_defined(hw1: u16, hw2: u16) -> bool {
     is_halfword_load_hint(hw1, hw2) || is_vlstm_vlldm(hw1, hw2)
+}
+
+/// [`is_unmodelled_defined`] restricted to the encodings `P` defines.
+/// VLSTM / VLLDM are ARMv8-M only, so on ARMv7-M they are plainly
+/// UNDEFINED (the CP10 P:U:W = 001 row, DDI 0403E A6.4) and must be
+/// delivered as UNDEFINSTR, not halt as an emulator gap. Profile-rejected
+/// encodings never reach this: none of them lies in a covered space.
+pub fn is_unmodelled_defined_for<P: MainlineProfile>(hw1: u16, hw2: u16) -> bool {
+    if P::ARCH == MainlineArch::V7EM {
+        is_halfword_load_hint(hw1, hw2)
+    } else {
+        is_unmodelled_defined(hw1, hw2)
+    }
 }
 
 fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {

@@ -1560,12 +1560,7 @@ fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // RP2350 Undefined encodings report a narrow decoded width even
             // when their fetched encoding was Thumb-32.
             if decode::is_32bit_prefix(hw1)
-                && super::unmodelled::is_unmodelled_defined(hw1, hw2)
-                && (P::ARCH != MainlineArch::V7EM
-                    || matches!(
-                        decode::decode(hw1, Some(hw2)),
-                        Ok(DecodedInsn::Undefined { .. })
-                    ))
+                && super::unmodelled::is_unmodelled_defined_for::<P>(hw1, hw2)
             {
                 return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
             }

@@ -456,3 +456,34 @@ fn ordinary_fpv4_program_agrees() {
         assert_eq!(run_m4(), run_m33());
     }
 }
+
+/// VLSTM / VLLDM are ARMv8-M only: on M4F they are an architectural
+/// UNDEFINSTR, while on the M33 they stay an emulator stop (unmodelled
+/// Secure lazy-FP instructions, `cpu::unmodelled`). The LDRH-to-PC memory
+/// hint exists on both architectures and stops on both.
+#[test]
+fn v8_only_unmodelled_space_is_undefined_on_m4f() {
+    for cached in [false, true] {
+        for (hw1, hw2) in [(0xEC20, 0x0A00), (0xEC31, 0x0A00)] {
+            let (mut state, mut bus) = with_bus::<CortexM4F>(&[hw1, hw2], 0x00F0_0000);
+            let mut cache = DecodeCache::<CortexM4F>::new();
+            assert_eq!(
+                step(&mut state, &mut bus, cached, &mut cache),
+                Err(CpuError::UndefinedInstruction { halfword: hw1 })
+            );
+            let (mut state, mut bus) = with_bus::<Rp2350M33>(&[hw1, hw2], 0x00F0_0000);
+            let mut cache = DecodeCache::<Rp2350M33>::new();
+            assert_eq!(
+                step(&mut state, &mut bus, cached, &mut cache),
+                Err(CpuError::UnmodelledInstruction { hw1, hw2 })
+            );
+        }
+        let (hw1, hw2) = (0xF8B0, 0xF000); // LDRH.W PC, [R0]
+        let (mut state, mut bus) = with_bus::<CortexM4F>(&[hw1, hw2], 0);
+        let mut cache = DecodeCache::<CortexM4F>::new();
+        assert_eq!(
+            step(&mut state, &mut bus, cached, &mut cache),
+            Err(CpuError::UnmodelledInstruction { hw1, hw2 })
+        );
+    }
+}
