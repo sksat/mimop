@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Board } from "../../wasm";
 import type { BoardInputProps } from "./pinInput";
+import { CollapsibleInputList } from "./CollapsibleInputList";
 import { adcChannels, adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts, nextAnalogCommit } from "./adcInput";
 
 function AnalogRow({ board, channel, input }: { board: Board; channel: number; input: BoardInputProps }) {
@@ -28,16 +29,11 @@ function AnalogRow({ board, channel, input }: { board: Board; channel: number; i
 }
 
 export function AnalogInputPanel({ board, input }: { board: Board; input?: BoardInputProps }) {
-  const [open, setOpen] = useState(false);
   if (!input?.caps) return null;
   const channels = adcChannels(input.caps);
   if (channels.length === 0) return null;
   const count = channels.filter((channel) => input.analog?.has(channel)).length;
-  return <details className="pin-input-list analog-input-list" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Analog inputs{count ? ` (${count} set)` : ""}</summary>
-    {open && <div className="pin-input-list-body">
-      {!input.enabled && <p>{input.disabledReason ?? "Pins are unavailable"}</p>}
-      {channels.map((channel) => <AnalogRow key={channel} board={board} channel={channel} input={input} />)}
-    </div>}
-  </details>;
+  return <CollapsibleInputList className="analog-input-list" summary={`Analog inputs${count ? ` (${count} set)` : ""}`} enabled={input.enabled} disabledReason={input.disabledReason}>
+    {channels.map((channel) => <AnalogRow key={channel} board={board} channel={channel} input={input} />)}
+  </CollapsibleInputList>;
 }
