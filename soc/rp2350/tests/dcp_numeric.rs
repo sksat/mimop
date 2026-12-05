@@ -318,10 +318,9 @@ fn sequence(op: Op) -> Vec<Step> {
     }
 }
 
-/// Guard: `sequence()` is a hand transcription of the SDK macros, so check
-/// it against the pinned SDK `dcp_canned.inc.S`
-/// — this layer must not silently drift from the SDK when the toolchain
-/// (and hence `dcp_e2e`) is unavailable.
+/// Keep the hand-transcribed sequences tied to the pinned pico-sdk submodule.
+/// This guard needs the submodule but no toolchain; without the submodule it
+/// skips locally and fails under `ESSIUN_REQUIRE_FIRMWARE=1`.
 #[test]
 fn sequence_matches_sdk_canned_macros() {
     let Some(path) = essiun_testkit::firmware::pico_sdk_source(
@@ -347,6 +346,114 @@ fn sequence_matches_sdk_canned_macros() {
     }
     // RXMS / RYMS in dcp_dmul_m use shift 0.
     assert!(src.contains("  RXMS \\ra,\\rb,0\n  RYMS \\rc,\\rd,0\n  umull"));
+}
+
+/// Instrumented firmware may pre-empt a canned macro, but its other
+/// instructions must retain the pinned SDK's register assignment and order.
+#[test]
+fn instrumented_expansions_match_sdk_canned_macros() {
+    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+        "src/rp2_common/hardware_dcp/include/hardware/dcp_canned.inc.S",
+    ) else {
+        return;
+    };
+    let sdk = std::fs::read_to_string(path).expect("read pinned SDK canned macros");
+    let normalize = |line: &str| {
+        line.split('@')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for (file, expected) in [
+        ("dcp_ops.S", &["dcp_dsub_m", "dcp_dcmp_m"][..]),
+        (
+            "dcp_ops_b.S",
+            &[
+                "dcp_dmul_m",
+                "dcp_double2int_m",
+                "dcp_fmul_m",
+                "dcp_fmul_m",
+                "dcp_int2double_m",
+            ][..],
+        ),
+    ] {
+        let firmware = std::fs::read_to_string(format!(
+            "{}/tests/firmware/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("read instrumented firmware");
+        let mut marked = Vec::new();
+        let mut current: Option<(String, Vec<String>, Vec<String>)> = None;
+        for line in firmware.lines() {
+            let trimmed = line.trim();
+            if let Some(header) = trimmed.strip_prefix("@ sdk-expansion ") {
+                assert!(current.is_none(), "nested expansion in {file}");
+                let mut fields = header.split_whitespace();
+                let name = fields.next().expect("expansion macro name").to_string();
+                let args = fields
+                    .next()
+                    .expect("expansion arguments")
+                    .split(',')
+                    .map(str::to_string)
+                    .collect();
+                assert!(
+                    fields.next().is_none(),
+                    "extra expansion arguments in {file}"
+                );
+                current = Some((name, args, Vec::new()));
+            } else if trimmed == "@ sdk-expansion-end" {
+                let (name, args, actual) = current.take().expect("orphan expansion end");
+                let definition = sdk
+                    .lines()
+                    .find(|line| line.starts_with(&format!(".macro {name} ")))
+                    .unwrap_or_else(|| panic!("SDK macro {name} missing"));
+                let params: Vec<_> = definition
+                    .split_once(' ')
+                    .unwrap()
+                    .1
+                    .split_once(' ')
+                    .unwrap()
+                    .1
+                    .split(',')
+                    .collect();
+                assert_eq!(params.len(), args.len(), "{name} argument count");
+                let mut substitutions: Vec<_> = params.iter().zip(&args).collect();
+                // Longest first, so `\rz` cannot rewrite the prefix of `\rzl`.
+                substitutions.sort_by_key(|(param, _)| std::cmp::Reverse(param.len()));
+                let body = sdk
+                    .lines()
+                    .skip_while(|line| *line != definition)
+                    .skip(1)
+                    .take_while(|line| line.trim() != ".endm");
+                let expanded: Vec<_> = body
+                    .map(|line| {
+                        let mut text = line.to_string();
+                        for (param, arg) in &substitutions {
+                            text = text.replace(&format!("\\{param}"), arg);
+                        }
+                        normalize(&text)
+                    })
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                assert_eq!(actual, expanded, "{file}: {name}");
+                marked.push(name);
+            } else if let Some((_, _, actual)) = &mut current {
+                let line = normalize(line);
+                if !line.is_empty()
+                    && !line.starts_with(".if ")
+                    && line != ".endif"
+                    && !line.starts_with("bl inner")
+                {
+                    actual.push(line);
+                }
+            }
+        }
+        assert!(current.is_none(), "unterminated expansion in {file}");
+        assert_eq!(marked.len(), expected.len(), "{file} expansion count");
+        assert_eq!(marked, expected, "{file} expansion macros");
+    }
 }
 
 fn initial_regs(op: Op, a: u64, b: u64) -> [u32; 16] {

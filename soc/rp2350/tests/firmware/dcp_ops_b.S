@@ -57,6 +57,7 @@
 @ instruction order; scratch r0-r3, r12, r8, r10 — r8 / r10 saved).
 .macro interrupted_dmul k, off
     push {r8, r10}
+    @ sdk-expansion dcp_dmul_m r0,r1,r4,r5,r6,r7,r0,r1,r2,r3,r12,r8,r10
     WXUP r4,r5
     .if \k == 1
     bl   inner_dmul
@@ -92,6 +93,7 @@
     bl   inner_dmul
     .endif
     RDDM r0,r1
+    @ sdk-expansion-end
     pop  {r8, r10}
     out2 \off
 .endm
@@ -218,16 +220,19 @@ reset_handler:
     out1 172
 
     @ [44] d2iz(a) pre-empted after ADD1
+    @ sdk-expansion dcp_double2int_m r0,r4,r5
     WXDC r4,r5
     ADD0
     ADD1
     bl   inner_f
     NTDC
     RDIC r0
+    @ sdk-expansion-end
     out1 176
     @ [45] fa × fb pre-empted after RXYH, [46] after WXFM
     ldr  r2, [r8, #16]
     ldr  r3, [r8, #20]
+    @ sdk-expansion dcp_fmul_m r0,r2,r3,r0,r1
     WXYU r2,r3
     RXYH r0,r1
     bl   inner_f
@@ -235,9 +240,11 @@ reset_handler:
     WXFM r0,r1
     NRDF
     RDFM r0
+    @ sdk-expansion-end
     out1 180
     ldr  r2, [r8, #16]
     ldr  r3, [r8, #20]
+    @ sdk-expansion dcp_fmul_m r0,r2,r3,r0,r1
     WXYU r2,r3
     RXYH r0,r1
     umull r0,r1,r0,r1
@@ -245,15 +252,18 @@ reset_handler:
     bl   inner_f
     NRDF
     RDFM r0
+    @ sdk-expansion-end
     out1 184
     @ [47..48] i2d(ia) pre-empted after SUB1
     ldr  r2, [r8, #24]
+    @ sdk-expansion dcp_int2double_m r0,r1,r2
     WXIC r2,r2
     ADD0
     SUB1
     bl   inner_f
     NRDD
     RDDS r0,r1
+    @ sdk-expansion-end
     out2 188
     @ [49..50] inline dcp_fxprod_m(fa, fb) (exact double product)
     ldr  r2, [r8, #16]

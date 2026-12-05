@@ -73,10 +73,12 @@ core1_entry:
     str     r1, [r0]
 1:  b       1b
 
-@ multicore_launch_core1_raw: push each word, wait for the ROM echo, and
-@ restart the sequence on a mismatch. A zero word drains core0's RX FIFO
-@ and SEVs first. The boot ROM echoes ENTRY too before launching core1,
-@ so every word, the last one included, waits for its echo.
+@ essiun's own implementation of the boot ROM core 1 launch protocol in the
+@ RP2350 datasheet ("Launching code on processor core 1"), standing in for
+@ the SDK's multicore_launch_core1_raw. Each word waits for the ROM echo and
+@ a mismatch restarts the sequence; a zero word drains core0's RX FIFO and
+@ SEVs first. The ROM echoes ENTRY too before launching core1, so the last
+@ word also waits for its echo.
 .thumb_func
 launch_core1:
     push    {r4-r6, lr}

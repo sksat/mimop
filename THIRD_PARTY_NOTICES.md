@@ -84,17 +84,18 @@ It is used only by test firmware:
   headers the SDK's CMake would generate (`pico/config_autogen.h`,
   `pico/version.h`).
 
-Two test fixtures still spell out short SDK instruction sequences, because
-they interleave instrumentation that the SDK's macros cannot carry:
+Some test fixtures spell out short instruction sequences derived from SDK
+sources:
 
 | File | Contents |
 |---|---|
 | `soc/rp2350/tests/firmware/spinlock_mc.s` | The ARMv8-M `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` sequence and `spin_lock_unsafe_blocking` / `spin_unlock_unsafe` of `hardware/sync/spin_lock.h`, with the two retry branches redirected to per-core retry counters. `soc/rp2350/tests/exclusive_e2e.rs` checks the sequence against the submodule's header. |
-| `soc/rp2350/tests/firmware/dcp_ops.S`, `soc/rp2350/tests/firmware/dcp_ops_b.S` | `interrupted_dsub` / `interrupted_dmul` expand the `dcp_dsub_m` / `dcp_dmul_m` canned macros of `hardware/dcp_canned.inc.S` (built from the SDK's own instruction macros) with a pre-empting call after a chosen instruction. |
+| `soc/rp2350/tests/firmware/dcp_ops.S`, `soc/rp2350/tests/firmware/dcp_ops_b.S` | Instrumented expansions of `dcp_dsub_m`, `dcp_dcmp_m`, `dcp_dmul_m`, `dcp_double2int_m`, `dcp_fmul_m`, and `dcp_int2double_m` from `hardware/dcp_canned.inc.S`. `soc/rp2350/tests/dcp_numeric.rs::instrumented_expansions_match_sdk_canned_macros` guards their register assignments and instruction order. |
+| `soc/rp2350/tests/firmware/rcp_ops.S` | RCP bring-up sequence from `pico_crt0/crt0.S`: CP7 access, canary status and branch, two salt writes, and `sev`, with fixture-specific salt values. This sequence is unguarded. |
 
 Test firmware that only performs the same register or coprocessor writes as
 a pico-sdk function (for example `bare_blink.c`, `blink_simple.s`,
-`gpioc_ops_sio.s`, and the crt0 RCP bring-up instructions in `rcp_ops.S`)
+`gpioc_ops_sio.s`)
 is written independently and is not listed. The pico-sdk license, which
 covers the listed sequences, is reproduced below verbatim from the
 submodule's `LICENSE.TXT`:

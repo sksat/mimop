@@ -407,13 +407,14 @@ Licensed under the
 [Mozilla Public License 2.0](https://github.com/sksat/essiun/blob/main/LICENSE)
 (MPL-2.0).
 
-The repository's test firmware includes BSD-3-Clause excerpts of the
-Raspberry Pi pico-sdk, and the web UI uses CC0 board artwork; see
+Test firmware uses the pinned Raspberry Pi pico-sdk submodule (BSD-3-Clause)
+and keeps only short instrumented SDK instruction sequences, listed in
 [THIRD_PARTY_NOTICES.md](https://github.com/sksat/essiun/blob/main/THIRD_PARTY_NOTICES.md).
+The web UI uses CC0 board artwork.
 None of that material is part of the published crates. The prebuilt binaries
 and the web version bundle third-party Rust crates (and npm packages, for the
 web version); their license texts ship as `THIRD-PARTY-LICENSES.txt` in each
 release archive and at
 <https://sksat.github.io/essiun/THIRD-PARTY-LICENSES.txt>.
 
-RP2350 SDK firmware tests use pinned pico-sdk and pico-examples submodules. Initialise them with `git submodule update --init third_party/pico-sdk third_party/pico-examples` (no recursive update needed).
+The pico-sdk submodule is needed by RP2040/RP2350 multicore SDK, DCP/RCP/GPIOC test firmware, and the RP2040 firmware Makefile. The pico-examples submodule is needed by RP2350 SDK tests. Initialise them with `git submodule update --init third_party/pico-sdk third_party/pico-examples` (no recursive update needed).

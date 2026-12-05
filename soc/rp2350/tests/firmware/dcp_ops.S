@@ -27,6 +27,7 @@
 
 @ a - b with a call to `inner` after instruction k of dcp_dsub_m.
 .macro interrupted_dsub k, out
+    @ sdk-expansion dcp_dsub_m r0,r1,r4,r5,r6,r7
     WXUP r4,r5
     .if \k == 1
     bl   inner
@@ -48,6 +49,7 @@
     bl   inner
     .endif
     RDDS r0,r1
+    @ sdk-expansion-end
     str r0, [r9, #\out]
     str r1, [r9, #\out + 4]
 .endm
@@ -170,11 +172,13 @@ reset_handler:
     mrs  r0, apsr
     str  r0, [r9, #120]
     @ [31] dcmp(a, b) pre-empted after ADD0: raw RCMP word
+    @ sdk-expansion dcp_dcmp_m r0,r4,r5,r6,r7
     WXUP r4,r5
     WYUP r6,r7
     ADD0
     bl   inner
     RCMP r0
+    @ sdk-expansion-end
     str  r0, [r9, #124]
 
     add  r8, r8, #16
