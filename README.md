@@ -101,10 +101,25 @@ silicon yet (hardware-in-the-loop testing is planned).
   `GPIOBASE` for GPIO 16–47, RX FIFO random access) are not implemented, and
   pin input (`IN PINS`, `MOV PINS`, `WAIT PIN`) has no RP2350 end-to-end
   tests yet.
+- pico-sdk: unmodified pico-sdk 2.3.1 firmware (Arm Secure build) boots
+  from its IMAGE_DEF the way the boot ROM does. The pico-examples
+  `hello_serial`, `blink` and `hello_timer` run to completion on Pico 2 and
+  XIAO RP2350. The system-control blocks that `runtime_init` touches are
+  modelled: RESETS, CLOCKS (including the FC0 frequency counter), XOSC,
+  PLL_SYS/USB, TICKS, WATCHDOG (it halts on expiry, with no reset), PSM,
+  PADS, IO_QSPI, SYSINFO (reports A4 silicon), SYSCFG, BOOTRAM, and the
+  USBCTRL registers. CPU, TIMER and SysTick run at a fixed 150 MHz / 1 µs.
+  `--verbose` prints every place where the model is more permissive than
+  silicon as `model leniency:`.
+- Boot ROM: high-level emulation only. The function table and lookup
+  helpers are present, and `bootrom_state_reset` is implemented. Calling any
+  other ROM function (flash erase/program, reboot, `get_sys_info`, ...)
+  halts with the function's name. There is no USB stdio and no loading of
+  UF2 RP2350 images.
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
-  configurations; SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU, OTP and
-  the boot ROM; HSTX TMDS encoding; the CLI's `--gdb`, `--rtt` and `--bmp`
-  debug options (RP2040 only).
+  configurations; SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU, OTP;
+  HSTX TMDS encoding; the CLI's `--gdb`, `--rtt` and `--bmp` debug options
+  (RP2040 only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.

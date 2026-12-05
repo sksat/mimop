@@ -14,6 +14,17 @@ All crates in the workspace share one version and are released together.
 ### Added
 
 - RP2040 WATCHDOG timeout and forced resets, scratch-vector boot, RP2040-E1 erratum, and RUN-pin reset input on Pico and XIAO RP2040.
+- RP2350: unmodified pico-sdk 2.3.1 firmware (pico-examples `hello_serial`,
+  `blink`, `hello_timer`) runs on Pico 2 and XIAO RP2350. This adds an HLE
+  boot ROM function table, IMAGE_DEF flash-image boot, and register models for
+  RESETS, CLOCKS (including the FC0 frequency counter), XOSC, PLL_SYS/USB,
+  TICKS, WATCHDOG, PSM, PADS, IO_QSPI, SYSINFO, SYSCFG, BOOTRAM and USBCTRL
+  (registers only). PL011 TX is paced on the wire.
+- `Rp2350System::leniencies()` reports where the RP2350 model is more
+  permissive than silicon. The CLI prints this as `model leniency:` with
+  `--verbose`, and `--trace` now works on RP2350 boards. New public modules:
+  `essiun_rp2350::{bootrom, image_def, leniency, sysctrl}`.
+- `scripts/fetch-pico-sdk.sh` fetches the pinned pico-sdk and checks its commit.
 - Warm reset input for TypeScript and Rust scenarios.
 - Arm semihosting Cargo runner, `run`/`check --semihosting`, and on-target test examples.
 - TypeScript scenarios through CLI `--scenario`, backed by the unpublished
