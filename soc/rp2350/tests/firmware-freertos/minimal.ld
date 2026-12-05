@@ -1,4 +1,4 @@
-/* RP2350 FreeRTOS fixture; kernel and port sources use the pinned submodule. */
+/* SRAM layout for the test image and marker block. */
 MEMORY { SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 512K }
 SECTIONS {
   .text : { __vectors_start = .; KEEP(*(.vectors)) *(.text*) *(.rodata*) *(.data*) } > SRAM

@@ -1,4 +1,4 @@
-/* Freestanding libc support; FreeRTOS sources use the pinned submodule. */
+/* Freestanding memory routines. */
 #include <stddef.h>
 void *memset(void *dst, int c, size_t n) {
     unsigned char *p = dst;

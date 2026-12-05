@@ -1,4 +1,4 @@
-/* RP2350 FreeRTOS E2E workload; kernel and port use the pinned submodule. */
+/* RP2350 scheduler and exception integration fixture. */
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -37,7 +37,40 @@ void HardFault_Handler(void) {
 }
 void MemManage_Handler(void) { FAIL = 0x4d454d46u; uart_puts("MEMFAULT\n"); for (;;) {} }
 void BusFault_Handler(void) { FAIL = 0x42555346u; uart_puts("BUSFAULT\n"); for (;;) {} }
-void UsageFault_Handler(void) { FAIL = 0x55534546u; uart_puts("USAGEFAULT\n"); for (;;) {} }
+#define R(a) (*(volatile uint32_t *)(a))
+static volatile uint32_t overflow_stack_top;
+static void overflow_case1_done(void) __attribute__((noreturn));
+static void overflow_case2_done(void) __attribute__((noreturn));
+__attribute__((used)) void usage_fault_body(uint32_t exc_return, uint32_t *frame) {
+    uint32_t cfsr = R(0xe000ed28u);
+    uint32_t limit; __asm volatile("mrs %0, psplim" : "=r"(limit));
+    uint32_t armed = test_markers.stkof_armed;
+    if (!(exc_return & 16u) || !(cfsr & (1u << 20)) || !limit ||
+        (armed != 1 && armed != 2)) {
+        FAIL = 0x55534546u; uart_puts("USAGEFAULT\n"); for (;;) {}
+    }
+    R(0xe000ed28u) = 1u << 20;
+    if (armed == 1) {
+        test_markers.stkof1_cfsr = cfsr;
+        test_markers.stkof1_psplim = limit;
+        frame[6] = (uint32_t)overflow_case1_done & ~1u;
+    } else {
+        uint32_t *fresh = (uint32_t *)((overflow_stack_top - 64u) & ~7u);
+        test_markers.stkof2_cfsr = cfsr;
+        test_markers.stkof2_psp = (uint32_t)frame;
+        test_markers.stkof2_psplim = limit;
+        test_markers.stkof2_irq_at_fault = test_markers.spare3_count;
+        /* Disarm so any later STKOF is reported as an unexpected fault. */
+        test_markers.stkof_armed = 3;
+        for (unsigned i = 0; i < 8; ++i) fresh[i] = 0;
+        fresh[6] = (uint32_t)overflow_case2_done & ~1u;
+        fresh[7] = 0x01000000u;
+        __asm volatile("msr psp, %0" :: "r"(fresh) : "memory");
+    }
+}
+__attribute__((naked)) void UsageFault_Handler(void) {
+    __asm volatile("mov r0, lr\n mrs r1, psp\n b usage_fault_body");
+}
 static QueueHandle_t queue;
 static SemaphoreHandle_t mutex;
 static TimerHandle_t demo_timer;
@@ -59,6 +92,12 @@ void vApplicationTickHook(void) {
     uint32_t tick_index = test_markers.tick_count;
     if (tick_index < 32) test_markers.tick_edges[tick_index] = xTaskGetTickCountFromISR();
     test_markers.tick_count = tick_index + 1;
+    if (xTaskGetTickCountFromISR() & 1u) {
+        float result;
+        __asm volatile("vmov s0, %1\n vadd.f32 s1, s0, s0\n vmov %0, s1"
+                       : "=t"(result) : "r"(1.0f) : "s0", "s1");
+        test_markers.tick_fp = result;
+    }
     if (notified && xTaskGetTickCountFromISR() == 7) {
         BaseType_t wake = pdFALSE;
         vTaskNotifyGiveFromISR(notified, &wake);
@@ -117,7 +156,6 @@ static void timer_callback(TimerHandle_t timer) {
     line("T ", ++n);
 }
 
-#define R(a) (*(volatile uint32_t *)(a))
 static SemaphoreHandle_t irq_sem;
 #define irq_count test_markers.irq_count
 #define irq_masked_violation test_markers.irq_masked_violation
@@ -175,25 +213,66 @@ void SPARE_IRQ_0_Handler(void) {
 }
 void SPARE_IRQ_1_Handler(void) {
     test_markers.low_count++;
+    log_event(4);
+}
+void SPARE_IRQ_2_Handler(void) {
+    test_markers.ceiling_count++;
     log_event(3);
 }
+void SPARE_IRQ_3_Handler(void) { test_markers.spare3_count++; }
 static void check_basepri(void) {
     R(0xe000e42cu) = (0x30u << 24) | (0x10u << 16);
-    R(0xe000e104u) = (3u << 14);
+    /* NVIC IPR12 byte lanes 2/3 set IRQ46/47; IPR13 byte 0 sets IRQ48. */
+    R(0xe000e430u) = 0x20u;
+    R(0xe000e104u) = (7u << 14);
     taskENTER_CRITICAL();
-    R(0xe000e204u) = (3u << 14);
+    /* NVIC ISPR1 bits 14..16 pend IRQ46..48 inside the ceiling. */
+    R(0xe000e204u) = (7u << 14);
     __asm volatile("dsb\n isb" ::: "memory");
     configASSERT(test_markers.high_count == 1 && test_markers.high_basepri == 0x20);
-    configASSERT(test_markers.low_count == 0);
+    configASSERT(test_markers.low_count == 0 && test_markers.ceiling_count == 0);
     log_event(2);
     taskEXIT_CRITICAL();
     __asm volatile("dsb\n isb" ::: "memory");
-    configASSERT(test_markers.low_count == 1);
-    log_event(4);
+    configASSERT(test_markers.low_count == 1 && test_markers.ceiling_count == 1);
+    log_event(5);
     uart_puts("BASEPRI "); uart_number(test_markers.high_basepri);
     uart_puts(" LOG ");
     for (uint32_t i = 0; i < test_markers.log_count; ++i) uart_number(test_markers.log[i]);
     uart_puts("\n");
+}
+static void overflow_case1_done(void) {
+    test_markers.stkof_armed = 2;
+    /* Addresses depend on the build path (__FILE__ in configASSERT moves
+     * ucHeap), so the transcript prints only layout-independent values; the
+     * harness checks the absolute PSPLIM against the TCB. */
+    uart_puts("STKOF 1 "); uart_number(test_markers.stkof1_cfsr); uart_puts("\n");
+    uint32_t limit; __asm volatile("mrs %0, psplim" : "=r"(limit));
+    /* A legal SP write leaves fewer than eight words for exception stacking. */
+    __asm volatile("add r0, %0, #16\n mov sp, r0" :: "r"(limit) : "r0", "memory");
+    /* NVIC IPR13 byte lane 1, ISER1/ISPR1 bit 17: spare IRQ49. */
+    R(0xe000e434u) = 0x30u << 8;
+    R(0xe000e104u) = 1u << 17;
+    R(0xe000e204u) = 1u << 17;
+    __asm volatile("dsb\n isb" ::: "memory");
+    FAIL = 0x53544b32u; for (;;) {}
+}
+static void overflow_case2_done(void) {
+    uart_puts("STKOF 2 "); uart_number(test_markers.stkof2_cfsr);
+    uart_puts(" "); uart_number(test_markers.stkof2_psp - test_markers.stkof2_psplim);
+    uart_puts(" IRQ "); uart_number(test_markers.spare3_count); uart_puts("\n");
+    test_markers.stkof_done = 1;
+    for (;;) vTaskDelay(portMAX_DELAY);
+}
+static void overflow_task(void *arg) {
+    (void)arg;
+    uint32_t sp; __asm volatile("mov %0, sp" : "=r"(sp));
+    overflow_stack_top = sp;
+    test_markers.stkof_tcb = (uint32_t)xTaskGetCurrentTaskHandle();
+    test_markers.stkof_armed = 1;
+    /* MOV SP below PSPLIM must fault before SP changes (ARMv8-M STKOF). */
+    __asm volatile("mov r0, sp\n sub.w r0, r0, #4096\n mov sp, r0" ::: "r0", "memory");
+    FAIL = 0x53544b31u; for (;;) {}
 }
 static void finish(void *arg) {
     (void)arg;
@@ -203,6 +282,9 @@ static void finish(void *arg) {
     }
     configASSERT(xTimerStop(demo_timer, 0) == pdPASS);
     check_basepri();
+    configASSERT(xTaskCreate(overflow_task, "O", 192, 0, 2, 0) == pdPASS);
+    while (!test_markers.stkof_done) vTaskDelay(1);
+    configASSERT(test_markers.spare3_count == 1);
     uart_puts("COUNT "); uart_number(counter); uart_puts("\n");
     uart_puts("FPBAD "); uart_number(fp_bad); uart_puts(" IRQ "); uart_number(irq_count); uart_puts(" VIOL "); uart_number(irq_masked_violation); uart_puts(" ITERS "); uart_number(fp_iters[0]); uart_puts(" "); uart_number(fp_iters[1]); uart_puts("\n");
     uart_puts("IDLE "); uart_number(IDLE); uart_puts("\n");
@@ -213,6 +295,7 @@ static void finish(void *arg) {
 int main(void) {
     for (volatile uint32_t *p = (volatile uint32_t *)&test_markers;
          p < (volatile uint32_t *)(&test_markers + 1); ++p) *p = 0;
+    R(0xe000ed24u) |= 1u << 18;
     uart_init();
     queue = xQueueCreate(4, sizeof(uint32_t));
     mutex = xSemaphoreCreateMutex();

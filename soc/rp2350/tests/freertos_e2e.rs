@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 const MARKERS: u32 = 0x2007_0000;
 const DONE_VALUE: u32 = 0x444f_4e45;
-const LIMIT: u64 = 4_000_000;
+const LIMIT: u64 = 6_000_000;
 // Word offsets and lengths must match struct markers in markers.h.
 mod marker {
     pub const FAIL: u32 = 0;
@@ -21,10 +21,21 @@ mod marker {
     pub const HIGH_COUNT: u32 = IRQ_COUNT + 5;
     pub const LOW_COUNT: u32 = HIGH_COUNT + 1;
     pub const HIGH_BASEPRI: u32 = HIGH_COUNT + 2;
-    pub const LOG_COUNT: u32 = HIGH_COUNT + 3;
+    pub const CEILING_COUNT: u32 = HIGH_COUNT + 3;
+    pub const STKOF_ARMED: u32 = HIGH_COUNT + 4;
+    pub const STKOF1_CFSR: u32 = HIGH_COUNT + 5;
+    pub const STKOF1_PSPLIM: u32 = HIGH_COUNT + 6;
+    pub const STKOF2_CFSR: u32 = HIGH_COUNT + 7;
+    pub const STKOF2_PSP: u32 = HIGH_COUNT + 8;
+    pub const STKOF2_PSPLIM: u32 = HIGH_COUNT + 9;
+    pub const STKOF_DONE: u32 = HIGH_COUNT + 10;
+    pub const SPARE3_COUNT: u32 = HIGH_COUNT + 11;
+    pub const STKOF_TCB: u32 = HIGH_COUNT + 12;
+    pub const STKOF2_IRQ_AT_FAULT: u32 = HIGH_COUNT + 13;
+    pub const LOG_COUNT: u32 = HIGH_COUNT + 14;
     pub const LOG: u32 = LOG_COUNT + 1;
     pub const LOG_LEN: u32 = 8;
-    pub const TICK_COUNT: u32 = LOG + LOG_LEN;
+    pub const TICK_COUNT: u32 = LOG + LOG_LEN + 1;
     pub const TICK_EDGES: u32 = TICK_COUNT + 1;
     pub const TICK_EDGES_LEN: u32 = 32;
     pub const WORD_COUNT: u32 = TICK_EDGES + TICK_EDGES_LEN;
@@ -89,7 +100,9 @@ fn freertos_demo() {
     transcript.extend(sys.periph.uart0.drain_tx());
     assert!(!sys.is_halted(), "{}", sys.debug_summary());
     assert_eq!(word(&sys, marker::FAIL), 0);
-    assert!(slept || word(&sys, marker::IDLE) > 0);
+    slept |= sys.is_wfi_sleeping(0);
+    assert!(slept, "idle task never entered WFI");
+    assert!(word(&sys, marker::IDLE) > 0);
     assert!(sys.batched_ticks() > 0);
     assert_eq!(word(&sys, marker::IRQ_COUNT), 5);
     assert_eq!(word(&sys, marker::IRQ_MASKED_VIOLATION), 0);
@@ -102,12 +115,35 @@ fn freertos_demo() {
         ),
         (1, 1, 0x20)
     );
-    assert_eq!(word(&sys, marker::LOG_COUNT), 4);
+    assert_eq!(word(&sys, marker::CEILING_COUNT), 1);
+    assert_eq!(word(&sys, marker::STKOF_ARMED), 3);
+    assert_ne!(word(&sys, marker::STKOF1_CFSR) & (1 << 20), 0);
+    assert_ne!(word(&sys, marker::STKOF1_PSPLIM), 0);
+    let stack_base = sys
+        .bus
+        .sram()
+        .read32(word(&sys, marker::STKOF_TCB) + 48)
+        .unwrap();
+    assert_eq!(word(&sys, marker::STKOF1_PSPLIM), stack_base);
+    assert_ne!(word(&sys, marker::STKOF2_CFSR) & (1 << 20), 0);
     assert_eq!(
-        (0..4)
+        word(&sys, marker::STKOF2_PSP),
+        word(&sys, marker::STKOF2_PSPLIM)
+    );
+    assert_eq!(word(&sys, marker::STKOF2_PSPLIM), stack_base);
+    assert_eq!(
+        word(&sys, marker::STKOF1_PSPLIM),
+        word(&sys, marker::STKOF2_PSPLIM)
+    );
+    assert_eq!(word(&sys, marker::STKOF_DONE), 1);
+    assert_eq!(word(&sys, marker::STKOF2_IRQ_AT_FAULT), 0);
+    assert_eq!(word(&sys, marker::SPARE3_COUNT), 1);
+    assert_eq!(word(&sys, marker::LOG_COUNT), 5);
+    assert_eq!(
+        (0..5)
             .map(|i| word(&sys, marker::LOG + i))
             .collect::<Vec<_>>(),
-        [1, 2, 3, 4]
+        [1, 2, 3, 4, 5]
     );
     assert_eq!(
         sys.leniencies(),
@@ -142,6 +178,7 @@ struct Snapshot {
     timer: [u32; 3],
     markers: Vec<u32>,
     heap_hash: u64,
+    sleeping: bool,
 }
 
 fn snapshot(sys: &Rp2350System, heap: (u32, u32)) -> Snapshot {
@@ -189,12 +226,14 @@ fn snapshot(sys: &Rp2350System, heap: (u32, u32)) -> Snapshot {
             .map(|offset| sys.periph.timer0.debug_read(sys.current_tick, offset)),
         markers: (0..marker::WORD_COUNT).map(|i| word(sys, i)).collect(),
         heap_hash: hash,
+        sleeping: sys.is_wfi_sleeping(0),
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Replay {
-    events: Vec<(u64, u8)>,
+    events: Vec<u8>,
+    timed_events: Vec<(u64, u8)>,
     done_tick: Option<u64>,
     milestones: Vec<(u64, Snapshot)>,
     tick_edges: Vec<(u64, u32)>,
@@ -202,13 +241,42 @@ struct Replay {
     slept: bool,
     batched: u64,
     lazy_saved: bool,
+    lazy_saved_isr: bool,
+    psplim_checks: u64,
 }
 
-const REPLAY_END: u64 = 3_500_000;
-const MILESTONES: [u64; 11] = [
-    343_740, 343_741, 343_742, 421_350, 421_370, 1_321_949, 1_321_950, 1_321_951, 1_393_740,
-    1_393_741, 1_393_742,
+const REPLAY_END: u64 = 4_100_000;
+// Brackets are pinned to this firmware build; in-replay assertions identify
+// which bracket drifts when the firmware changes. DONE_TICK is also a
+// milestone so the batched passes end a window on the write tick and can be
+// compared exactly with step_one.
+const SYSTICK_BRACKET: [u64; 3] = [343_808, 343_809, 343_810];
+const TIMER0_BRACKET: [u64; 2] = [421_349, 421_350];
+const WFI_FIRST_BRACKET: [u64; 3] = [1_321_949, 1_321_950, 1_321_951];
+const WFI_SECOND_BRACKET: [u64; 3] = [1_393_808, 1_393_809, 1_393_810];
+const DONE_TICK: u64 = 3_956_086;
+const MILESTONES: [u64; 12] = [
+    SYSTICK_BRACKET[0],
+    SYSTICK_BRACKET[1],
+    SYSTICK_BRACKET[2],
+    TIMER0_BRACKET[0],
+    TIMER0_BRACKET[1],
+    WFI_FIRST_BRACKET[0],
+    WFI_FIRST_BRACKET[1],
+    WFI_FIRST_BRACKET[2],
+    WFI_SECOND_BRACKET[0],
+    WFI_SECOND_BRACKET[1],
+    WFI_SECOND_BRACKET[2],
+    DONE_TICK,
 ];
+
+fn symbol_address(elf: &[u8], name: &str) -> u32 {
+    let obj = object::File::parse(elf).unwrap();
+    obj.symbols()
+        .find(|s| s.name() == Ok(name))
+        .expect("ELF symbol")
+        .address() as u32
+}
 
 fn heap_range(elf: &[u8]) -> (u32, u32) {
     let obj = object::File::parse(elf).unwrap();
@@ -220,12 +288,20 @@ fn heap_range(elf: &[u8]) -> (u32, u32) {
     (start, start + symbol.size() as u32)
 }
 
-fn replay(elf: &[u8], batched: bool) -> Replay {
+enum ReplayMode {
+    StepOne,
+    FineBatch,
+    CoarseBatch,
+}
+
+fn replay(elf: &[u8], mode: ReplayMode) -> Replay {
     let mut sys = Rp2350System::new();
     sys.load_elf(elf).expect("load FreeRTOS ELF");
     let heap = heap_range(elf);
+    let tcb_symbol = symbol_address(elf, "pxCurrentTCB");
     let mut out = Replay {
         events: Vec::new(),
+        timed_events: Vec::new(),
         done_tick: None,
         milestones: Vec::new(),
         tick_edges: Vec::new(),
@@ -233,8 +309,11 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
         slept: false,
         batched: 0,
         lazy_saved: false,
+        lazy_saved_isr: false,
+        psplim_checks: 0,
     };
     let mut lazy_candidate: Option<(u32, [u32; 16])> = None;
+
     while sys.current_tick.0 < REPLAY_END {
         let now = sys.current_tick.0;
         let next_systick = sys.scs0.systick.next_fire();
@@ -243,28 +322,27 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
             .copied()
             .find(|&t| t > now)
             .unwrap_or(REPLAY_END);
-        if batched {
-            let due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 5_000);
-            let stride = if now >= 3_200_000 && out.done_tick.is_none() {
-                1
-            } else {
-                5_000
-            };
-            let target = (now + stride)
-                .min(due.max(now + 1))
-                .min(milestone)
-                .min(REPLAY_END);
+        if !matches!(mode, ReplayMode::StepOne) {
+            let target = match mode {
+                ReplayMode::FineBatch => {
+                    let due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 5_000);
+                    (now + 5_000).min(due.max(now + 1)).min(milestone)
+                }
+                ReplayMode::CoarseBatch => (now + 50_000).min(milestone),
+                ReplayMode::StepOne => unreachable!(),
+            }
+            .min(REPLAY_END);
             sys.run_until(Tick(target));
         } else {
             sys.step_one();
         }
         assert!(!sys.is_halted(), "{}", sys.debug_summary());
         let tick = sys.current_tick.0;
-        if !batched && tick == next_systick {
+        if matches!(mode, ReplayMode::StepOne) && tick == next_systick {
             out.physical_edges.push(tick);
         }
         out.slept |= sys.is_wfi_sleeping(0);
-        if !batched {
+        if matches!(mode, ReplayMode::StepOne) {
             let count = word(&sys, marker::TICK_COUNT) as usize;
             if count > out.tick_edges.len() {
                 assert_eq!(count, out.tick_edges.len() + 1);
@@ -274,6 +352,21 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
             let essiun_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
                 unreachable!()
             };
+            if st.reg.exception_number == 0 && st.reg.control & 2 != 0 {
+                let tcb = sys.bus.sram().read32(tcb_symbol).expect("TCB pointer");
+                // TCB_t: pxTopOfStack (4), two ListItems (20 each), uxPriority (4); no MPU or list integrity words.
+                let stack = sys.bus.sram().read32(tcb + 48).expect("pxStack");
+                assert_ne!(st.reg.psplim, 0, "PSPLIM must be set on task restore");
+                assert_eq!(
+                    st.reg.psplim, stack,
+                    "PSPLIM must track pxCurrentTCB->pxStack"
+                );
+                if out.psplim_checks == 0 {
+                    let top = sys.bus.sram().read32(tcb).expect("pxTopOfStack");
+                    assert!((heap.0..heap.1).contains(&stack) && stack < top);
+                }
+                out.psplim_checks += 1;
+            }
             let fpcar = sys.scs0.fpcar();
             if sys.scs0.fpccr() & 1 != 0
                 && (heap.0..heap.1).contains(&fpcar)
@@ -283,24 +376,43 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
             }
             if sys.scs0.fpccr() & 1 == 0
                 && let Some((addr, values)) = lazy_candidate.take()
-                && st.reg.exception_number == 14
                 && (0..16).all(|i| sys.bus.sram().read32(addr + i * 4) == Some(values[i as usize]))
             {
-                out.lazy_saved = true;
+                if st.reg.exception_number == 14 {
+                    out.lazy_saved = true;
+                }
+                if st.reg.exception_number == 15 {
+                    out.lazy_saved_isr = true;
+                }
             }
         }
-        out.events.extend(
-            sys.periph
-                .uart0
-                .drain_tx()
-                .into_iter()
-                .map(|byte| (tick, byte)),
-        );
+        for byte in sys.periph.uart0.drain_tx() {
+            out.events.push(byte);
+            out.timed_events.push((tick, byte));
+        }
         if out.done_tick.is_none() && word(&sys, marker::DONE) == DONE_VALUE {
             out.done_tick = Some(tick);
         }
         if MILESTONES.contains(&tick) {
-            out.milestones.push((tick, snapshot(&sys, heap)));
+            let snap = snapshot(&sys, heap);
+            if matches!(mode, ReplayMode::StepOne) {
+                if tick == SYSTICK_BRACKET[1] {
+                    assert!(out.physical_edges.contains(&tick));
+                }
+                if tick == TIMER0_BRACKET[0] {
+                    assert_eq!(snap.xpsr & 0x1ff, 0);
+                }
+                if tick == TIMER0_BRACKET[1] {
+                    assert_eq!(snap.xpsr & 0x1ff, 16);
+                }
+                if tick == WFI_FIRST_BRACKET[0] || tick == WFI_SECOND_BRACKET[0] {
+                    assert!(snap.sleeping, "WFI before wake at {tick}");
+                }
+                if tick == WFI_FIRST_BRACKET[1] || tick == WFI_SECOND_BRACKET[1] {
+                    assert!(!snap.sleeping, "WFI after wake at {tick}");
+                }
+            }
+            out.milestones.push((tick, snap));
         }
     }
     out.batched = sys.batched_ticks();
@@ -310,16 +422,29 @@ fn replay(elf: &[u8], batched: bool) -> Replay {
 #[test]
 fn freertos_step_and_batch_agree() {
     let Some(elf) = firmware() else { return };
-    let fast = replay(elf, true);
-    let slow = replay(elf, false);
-    assert_eq!(fast.events, slow.events, "UART byte completion ticks");
+    let fast = replay(elf, ReplayMode::FineBatch);
+    let coarse = replay(elf, ReplayMode::CoarseBatch);
+    let slow = replay(elf, ReplayMode::StepOne);
+
+    assert_eq!(
+        fast.timed_events, slow.timed_events,
+        "UART byte completion ticks"
+    );
+    assert_eq!(coarse.events, slow.events, "coarse UART events");
     assert_eq!(fast.done_tick, slow.done_tick, "DONE write tick");
-    assert!((3_300_000..3_500_000).contains(&slow.done_tick.unwrap()));
+    assert_eq!(coarse.done_tick, slow.done_tick, "coarse DONE write tick");
+    assert_eq!(slow.done_tick, Some(DONE_TICK));
     assert_eq!(slow.milestones.len(), MILESTONES.len());
     assert_eq!(fast.milestones, slow.milestones, "focused state snapshots");
+    assert_eq!(coarse.milestones, slow.milestones, "coarse state snapshots");
     assert!(fast.slept && slow.slept);
     assert!(fast.batched > 0);
     assert!(slow.lazy_saved, "deferred FP frame preserved by PendSV");
+    assert!(
+        slow.lazy_saved_isr,
+        "deferred FP frame preserved inside SysTick"
+    );
+    assert!(slow.psplim_checks > 10_000);
     assert!(slow.tick_edges.len() >= 17);
     assert_eq!(slow.physical_edges.len(), slow.tick_edges.len());
     for (i, &(_, rtos_tick)) in slow.tick_edges.iter().enumerate() {
@@ -327,18 +452,14 @@ fn freertos_step_and_batch_agree() {
     }
     for pair in slow.physical_edges.windows(2) {
         let elapsed = pair[1] - pair[0];
-        assert!(
-            elapsed.abs_diff(150_000) <= 1,
-            "SysTick edge spacing {pair:?}"
-        );
+        assert_eq!(elapsed, 150_000, "SysTick edge spacing {pair:?}");
     }
-    let phase = 193_741i64;
+    let phase = 193_809i64;
     assert_eq!(
         slow.physical_edges[0] as i64 - i64::from(slow.tick_edges[0].1) * 150_000,
         phase
     );
     for (&virtual_tick, &(_, rtos_tick)) in slow.physical_edges.iter().zip(&slow.tick_edges) {
-        assert!((virtual_tick as i64 - (i64::from(rtos_tick) * 150_000 + phase)).abs() <= 1);
-        assert!(virtual_tick / 150_000 <= u64::from(rtos_tick) + 2);
+        assert_eq!(virtual_tick as i64, i64::from(rtos_tick) * 150_000 + phase);
     }
 }

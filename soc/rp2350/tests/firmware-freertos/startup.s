@@ -1,10 +1,10 @@
-/* RP2350 FreeRTOS vector and reset code; kernel and port use the pinned submodule. */
+/* RP2350 vector table and reset entry. */
 .syntax unified
 .cpu cortex-m33
 .thumb
 .section .vectors,"a"
-/* VTOR needs 256-byte alignment for this 64-entry table. */
-.align 8
+/* 16 core exceptions + 52 IRQs require 512-byte VTOR alignment (ARMv8-M). */
+.align 9
 .word __stack_top
 .word Reset_Handler
 .word NMI_Handler
@@ -21,6 +21,9 @@
 .endr
 .word SPARE_IRQ_0_Handler
 .word SPARE_IRQ_1_Handler
+.word SPARE_IRQ_2_Handler
+.word SPARE_IRQ_3_Handler
+.word 0,0
 .section .text.Reset_Handler,"ax"
 .thumb_func
 .global Reset_Handler

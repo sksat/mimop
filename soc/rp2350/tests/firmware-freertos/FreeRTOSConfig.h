@@ -1,10 +1,11 @@
-/* RP2350 FreeRTOS configuration; kernel and port use the pinned submodule. */
+/* Cortex-M33 fixture configuration. */
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 #include <stdint.h>
 #define configENABLE_MPU 0
 #define configENABLE_FPU 1
 #define configENABLE_TRUSTZONE 0
+/* The modeled M33 lacks Security Extension; EXC_RETURN must have S=1. */
 #define configRUN_FREERTOS_SECURE_ONLY 1
 #define configCPU_CLOCK_HZ 150000000UL
 #define configTICK_RATE_HZ 1000
