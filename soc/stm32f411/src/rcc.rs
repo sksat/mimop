@@ -1,0 +1,376 @@
+//! Reset and clock control (RM0383 §6.3). Ready and PLL lock are instantaneous.
+use crate::merge;
+
+/// Register offsets (RM0383).
+pub mod reg {
+    /// CR offset (RM0383 §6.3).
+    pub const CR: u32 = 0x00;
+    /// PLLCFGR offset (RM0383 §6.3).
+    pub const PLLCFGR: u32 = 0x04;
+    /// CFGR offset (RM0383 §6.3).
+    pub const CFGR: u32 = 0x08;
+    /// CIR offset (RM0383 §6.3).
+    pub const CIR: u32 = 0x0c;
+    /// AHB1RSTR offset (RM0383 §6.3).
+    pub const AHB1RSTR: u32 = 0x10;
+    /// AHB2RSTR offset (RM0383 §6.3).
+    pub const AHB2RSTR: u32 = 0x14;
+    /// APB1RSTR offset (RM0383 §6.3).
+    pub const APB1RSTR: u32 = 0x20;
+    /// APB2RSTR offset (RM0383 §6.3).
+    pub const APB2RSTR: u32 = 0x24;
+    /// AHB1ENR offset (RM0383 §6.3).
+    pub const AHB1ENR: u32 = 0x30;
+    /// AHB2ENR offset (RM0383 §6.3).
+    pub const AHB2ENR: u32 = 0x34;
+    /// APB1ENR offset (RM0383 §6.3).
+    pub const APB1ENR: u32 = 0x40;
+    /// APB2ENR offset (RM0383 §6.3).
+    pub const APB2ENR: u32 = 0x44;
+    /// AHB1LPENR offset (RM0383 §6.3).
+    pub const AHB1LPENR: u32 = 0x50;
+    /// AHB2LPENR offset (RM0383 §6.3).
+    pub const AHB2LPENR: u32 = 0x54;
+    /// APB1LPENR offset (RM0383 §6.3).
+    pub const APB1LPENR: u32 = 0x60;
+    /// APB2LPENR offset (RM0383 §6.3).
+    pub const APB2LPENR: u32 = 0x64;
+    /// BDCR offset (RM0383 §6.3).
+    pub const BDCR: u32 = 0x70;
+    /// CSR offset (RM0383 §6.3).
+    pub const CSR: u32 = 0x74;
+    /// SSCGR offset (RM0383 §6.3).
+    pub const SSCGR: u32 = 0x80;
+    /// PLLI2SCFGR offset (RM0383 §6.3).
+    pub const PLLI2SCFGR: u32 = 0x84;
+    /// DCKCFGR offset (RM0383 §6.3).
+    pub const DCKCFGR: u32 = 0x8c;
+}
+
+/// RCC control fields (RM0383 §6.3).
+pub mod bit {
+    pub const CR_HSION: u32 = 1 << 0;
+    pub const CR_HSIRDY: u32 = 1 << 1;
+    pub const CR_HSEON: u32 = 1 << 16;
+    pub const CR_HSERDY: u32 = 1 << 17;
+    pub const CR_HSEBYP: u32 = 1 << 18;
+    pub const CR_PLLON: u32 = 1 << 24;
+    pub const CR_PLLRDY: u32 = 1 << 25;
+    pub const CR_PLLI2SON: u32 = 1 << 26;
+    pub const CR_PLLI2SRDY: u32 = 1 << 27;
+    pub const PLLCFGR_PLLSRC: u32 = 1 << 22;
+    pub const CSR_LSION: u32 = 1;
+    pub const CSR_LSIRDY: u32 = 1 << 1;
+    pub const CSR_RMVF: u32 = 1 << 24;
+    pub const BDCR_LSEON: u32 = 1;
+    pub const BDCR_LSERDY: u32 = 1 << 1;
+    // RM0383 §6.3.10.
+    pub const APB2RSTR_SPI4RST: u32 = 1 << 13;
+    pub const APB2RSTR_SPI5RST: u32 = 1 << 20;
+    // RM0383 §6.3.12.
+    pub const APB2ENR_SPI5EN: u32 = 1 << 20;
+    // RM0383 §6.3.16.
+    pub const APB2LPENR_SPI5LPEN: u32 = 1 << 20;
+}
+
+/// Peripherals with modelled RCC gate and reset bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeripheralId {
+    /// GPIOA.
+    GpioA,
+    /// GPIOB.
+    GpioB,
+    /// GPIOC.
+    GpioC,
+    /// GPIOD.
+    GpioD,
+    /// GPIOE.
+    GpioE,
+    /// GPIOH.
+    GpioH,
+    /// USART1.
+    Usart1,
+    /// USART2.
+    Usart2,
+    /// USART6.
+    Usart6,
+}
+
+impl PeripheralId {
+    /// Bus order of modelled reset and gate lines.
+    pub const ALL: [Self; 9] = [
+        Self::GpioA,
+        Self::GpioB,
+        Self::GpioC,
+        Self::GpioD,
+        Self::GpioE,
+        Self::GpioH,
+        Self::Usart1,
+        Self::Usart2,
+        Self::Usart6,
+    ];
+}
+
+/// Derived frequencies and APB divisors in HCLK cycles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clocks {
+    /// System clock in Hz.
+    pub sysclk_hz: u32,
+    /// AHB clock in Hz.
+    pub hclk_hz: u32,
+    /// APB1 clock in Hz.
+    pub pclk1_hz: u32,
+    /// APB2 clock in Hz.
+    pub pclk2_hz: u32,
+    /// APB1 divider.
+    pub apb1_div: u32,
+    /// APB2 divider.
+    pub apb2_div: u32,
+}
+
+/// RCC register bank.
+#[derive(Debug, Clone)]
+pub struct Rcc {
+    regs: [u32; 36],
+    hse: Option<u32>,
+    lse: bool,
+}
+
+impl Rcc {
+    /// Power-on state; `None` leaves HSERDY low.
+    pub fn new(hse_hz: Option<u32>) -> Self {
+        let mut r = Self {
+            regs: [0; 36],
+            hse: hse_hz,
+            lse: true,
+        };
+        r.regs[0] = 0x83;
+        r.regs[1] = 0x2400_3010;
+        r.regs[reg::AHB1LPENR as usize / 4] = 0x7e67_91ff;
+        r.regs[reg::AHB2LPENR as usize / 4] = 0xf1;
+        r.regs[reg::APB1LPENR as usize / 4] = 0x36fe_c9ff;
+        r.regs[reg::APB2LPENR as usize / 4] = 0x0007_5f33;
+        r.regs[reg::CSR as usize / 4] = 0x0e00_0000;
+        r.regs[reg::PLLI2SCFGR as usize / 4] = 0x2000_3000;
+        r
+    }
+
+    /// Select whether an LSE crystal exists.
+    pub fn with_lse(mut self, present: bool) -> Self {
+        self.lse = present;
+        self.ready();
+        self
+    }
+
+    /// Read one register or zero for a reserved offset.
+    pub fn read(&self, offset: u32) -> u32 {
+        if Self::mask(offset) == 0
+            && !matches!(
+                offset,
+                reg::CR | reg::PLLCFGR | reg::CFGR | reg::CIR | reg::CSR
+            )
+        {
+            return 0;
+        }
+        self.regs.get((offset / 4) as usize).copied().unwrap_or(0)
+    }
+
+    /// Writable-bit mask for a register (RM0383 §6.3).
+    pub fn writable_mask(offset: u32) -> u32 {
+        Self::mask(offset)
+    }
+
+    // RM0383 §6.3 register field masks, with SPI4/SPI5 additions from §6.3.10–16.
+    fn mask(offset: u32) -> u32 {
+        match offset {
+            reg::CR => 0x050d_00f9,
+            reg::PLLCFGR => 0x0f43_7fff,
+            reg::CFGR => 0xffff_fcf3,
+            reg::CIR => 0x00bf_3f00,
+            reg::AHB1RSTR | reg::AHB1ENR => 0x0060_109f,
+            reg::AHB2RSTR | reg::AHB2ENR | reg::AHB2LPENR => 0x80,
+            reg::APB1RSTR | reg::APB1ENR | reg::APB1LPENR => 0x10e2_c80f,
+            reg::APB2RSTR => 0x0007_5931 | bit::APB2RSTR_SPI4RST | bit::APB2RSTR_SPI5RST,
+            reg::APB2ENR => 0x0007_7931 | bit::APB2ENR_SPI5EN,
+            reg::APB2LPENR => 0x0007_7931 | bit::APB2LPENR_SPI5LPEN,
+            reg::AHB1LPENR => 0x0061_909f,
+            reg::BDCR => 0x0001_8305,
+            reg::CSR => 0x0100_0001,
+            reg::SSCGR => 0xcfff_ffff,
+            reg::PLLI2SCFGR => 0x7000_7fc0,
+            reg::DCKCFGR => 0x0000_01ff,
+            _ => 0,
+        }
+    }
+
+    /// Write selected byte lanes, recomputing oscillator and SYSCLK status.
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
+        let Some(old) = self.regs.get((offset / 4) as usize).copied() else {
+            return;
+        };
+        let cr = self.regs[reg::CR as usize / 4];
+        // Reject active PLL configuration writes so readback and derived clocks agree.
+        if (offset == reg::PLLCFGR && cr & bit::CR_PLLON != 0)
+            || (offset == reg::PLLI2SCFGR && cr & bit::CR_PLLI2SON != 0)
+        {
+            return;
+        }
+        let mut n = merge(old, value, lanes, Self::mask(offset));
+        match offset {
+            reg::CR => {
+                if old & (bit::CR_HSEON) != 0 {
+                    n = (n & !(bit::CR_HSEBYP)) | (old & (bit::CR_HSEBYP));
+                }
+                let src = (self.regs[reg::CFGR as usize / 4] >> 2) & 3;
+                if src == 0
+                    || (src == 2
+                        && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) == 0)
+                {
+                    n |= 1;
+                }
+                if src == 1
+                    || (src == 2
+                        && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) != 0)
+                {
+                    n |= old & (bit::CR_HSEON);
+                }
+                if src == 2 {
+                    n |= old & (bit::CR_PLLON);
+                }
+            }
+            reg::CFGR => {
+                n = (n & !0xc) | (old & 0xc);
+                if n & 3 == 3 {
+                    n = (n & !3) | (old & 3);
+                }
+            }
+            reg::CIR => {
+                n &= 0x3f00;
+            }
+            reg::CSR => {
+                n = (old & !1) | (n & 1);
+                if value & lanes & bit::CSR_RMVF != 0 {
+                    n &= !(0x7f << 25);
+                }
+            }
+            _ => {}
+        }
+        self.regs[(offset / 4) as usize] = n;
+        self.ready();
+    }
+
+    fn ready(&mut self) {
+        let cr = self.regs[reg::CR as usize / 4];
+        let mut n = cr & !((1 << 1) | (bit::CR_HSERDY) | (bit::CR_PLLRDY) | (bit::CR_PLLI2SRDY));
+        if cr & 1 != 0 {
+            n |= 1 << 1;
+        }
+        if cr & (bit::CR_HSEON) != 0 && self.hse.is_some() {
+            n |= bit::CR_HSERDY;
+        }
+        let src_ready = if self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) != 0 {
+            n & (bit::CR_HSERDY) != 0
+        } else {
+            n & (1 << 1) != 0
+        };
+        if cr & (bit::CR_PLLON) != 0 && src_ready {
+            n |= bit::CR_PLLRDY;
+        }
+        if cr & (bit::CR_PLLI2SON) != 0 && src_ready {
+            n |= bit::CR_PLLI2SRDY;
+        }
+        self.regs[reg::CR as usize / 4] = n;
+        let bd = self.regs[reg::BDCR as usize / 4];
+        self.regs[reg::BDCR as usize / 4] =
+            (bd & !(1 << 1)) | if bd & 1 != 0 && self.lse { 1 << 1 } else { 0 };
+        let csr = self.regs[reg::CSR as usize / 4];
+        self.regs[reg::CSR as usize / 4] =
+            (csr & !(1 << 1)) | if csr & 1 != 0 { 1 << 1 } else { 0 };
+        let sw = self.regs[reg::CFGR as usize / 4] & 3;
+        let ready = match sw {
+            0 => n & (1 << 1) != 0,
+            1 => n & (bit::CR_HSERDY) != 0,
+            2 => n & (bit::CR_PLLRDY) != 0,
+            _ => false,
+        };
+        if ready {
+            self.regs[reg::CFGR as usize / 4] =
+                (self.regs[reg::CFGR as usize / 4] & !0xc) | (sw << 2);
+        }
+    }
+
+    /// Frequencies derived from the active SWS source; PLL operating-range validation is deferred.
+    pub fn clocks(&self) -> Clocks {
+        let config = self.regs[reg::CFGR as usize / 4];
+        let pll_config = self.regs[reg::PLLCFGR as usize / 4];
+        let pll_source_hz = if pll_config & (bit::PLLCFGR_PLLSRC) != 0 {
+            self.hse.unwrap_or(0)
+        } else {
+            16_000_000
+        };
+        let pll_m = (pll_config & 63).max(1);
+        let pll_n = (pll_config >> 6) & 0x1ff;
+        let pll_p = 2 * ((pll_config >> 16 & 3) + 1);
+        let sysclk_hz = match (config >> 2) & 3 {
+            1 => self.hse.unwrap_or(0),
+            2 => ((pll_source_hz as u64 * pll_n as u64) / (pll_m as u64 * pll_p as u64)) as u32,
+            _ => 16_000_000,
+        };
+        let ahb_prescaler = (config >> 4) & 15;
+        let ahb_divider = match ahb_prescaler {
+            0..=7 => 1,
+            8 => 2,
+            9 => 4,
+            10 => 8,
+            11 => 16,
+            12 => 64,
+            13 => 128,
+            14 => 256,
+            _ => 512,
+        };
+        let apb_divider_for = |x: u32| match x {
+            0..=3 => 1,
+            4 => 2,
+            5 => 4,
+            6 => 8,
+            _ => 16,
+        };
+        let apb1_div = apb_divider_for((config >> 10) & 7);
+        let apb2_div = apb_divider_for((config >> 13) & 7);
+        let hclk_hz = sysclk_hz / ahb_divider;
+        Clocks {
+            sysclk_hz,
+            hclk_hz,
+            pclk1_hz: hclk_hz / apb1_div,
+            pclk2_hz: hclk_hz / apb2_div,
+            apb1_div,
+            apb2_div,
+        }
+    }
+
+    fn gate_bit(id: PeripheralId) -> (usize, u32) {
+        match id {
+            PeripheralId::GpioA => (0x30 / 4, 0),
+            PeripheralId::GpioB => (0x30 / 4, 1),
+            PeripheralId::GpioC => (0x30 / 4, 2),
+            PeripheralId::GpioD => (0x30 / 4, 3),
+            PeripheralId::GpioE => (0x30 / 4, 4),
+            PeripheralId::GpioH => (0x30 / 4, 7),
+            PeripheralId::Usart2 => (0x40 / 4, 17),
+            PeripheralId::Usart1 => (0x44 / 4, 4),
+            PeripheralId::Usart6 => (0x44 / 4, 5),
+        }
+    }
+
+    /// Whether the peripheral clock is enabled.
+    pub fn clock_enabled(&self, id: PeripheralId) -> bool {
+        let (register_index, bit_index) = Self::gate_bit(id);
+        self.regs[register_index] & (1 << bit_index) != 0
+    }
+
+    /// Whether the peripheral reset line is asserted.
+    pub fn in_reset(&self, id: PeripheralId) -> bool {
+        let (register_index, bit_index) = Self::gate_bit(id);
+        self.regs[register_index - 8] & (1 << bit_index) != 0
+    }
+}

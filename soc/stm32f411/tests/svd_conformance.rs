@@ -1,0 +1,193 @@
+use essiun_core::time::Tick;
+use essiun_stm32f411::{
+    dbgmcu::Dbgmcu,
+    flash_interface::FlashInterface,
+    gpio::{GpioPort, PortId},
+    rcc::Rcc,
+    rcc::bit as rcc_bit,
+    usart::Usart,
+};
+
+// The ST SVD values below conflict with RM0383 §6.3, §3.8, §8.4, §19.6, §23.6.
+const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[
+    ("RCC", "AHB1ENR", 0x0010_0000, 0, "RM0383 §6.3"),
+    ("FLASH", "OPTCR", 0x14, 0x0fff_aaed, "RM0383 §3.8"),
+    ("GPIOA", "OSPEEDR", 0, 0x0c00_0000, "RM0383 §8.4"),
+    ("USART1", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
+    ("USART2", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
+    ("USART6", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
+    (
+        "DBG",
+        "DBGMCU_IDCODE",
+        0x1000_6411,
+        0x1000_6431,
+        "RM0383 §23.6",
+    ),
+];
+const FIELD_DEVIATIONS: &[(&str, &str, u32, &str)] = &[
+    (
+        "RCC",
+        "APB2ENR",
+        rcc_bit::APB2ENR_SPI5EN,
+        "RM0383 §6.3.12 SPI5EN",
+    ),
+    (
+        "RCC",
+        "APB2RSTR",
+        rcc_bit::APB2RSTR_SPI4RST,
+        "RM0383 §6.3.10 SPI4RST",
+    ),
+    (
+        "RCC",
+        "APB2RSTR",
+        rcc_bit::APB2RSTR_SPI5RST,
+        "RM0383 §6.3.10 SPI5RST",
+    ),
+    (
+        "RCC",
+        "APB2LPENR",
+        rcc_bit::APB2LPENR_SPI5LPEN,
+        "RM0383 §6.3.16 SPI5LPEN",
+    ),
+    ("FLASH", "ACR", 1 << 3, "RM0383 §3.8 LATENCY[3]"),
+    ("FLASH", "SR", 1 << 8, "RM0383 §3.8 RDERR"),
+];
+const MISSING_SVD_REGISTERS: &[(&str, &str, u32, &str)] =
+    &[("RCC", "DCKCFGR", 0x8c, "RM0383 §6.3")];
+
+fn number(s: &str) -> u32 {
+    let s = s.trim();
+    if let Some(h) = s.strip_prefix("0x") {
+        u32::from_str_radix(h, 16).unwrap()
+    } else {
+        s.parse().unwrap()
+    }
+}
+fn child<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<roxmltree::Node<'a, 'a>> {
+    n.children()
+        .find(|c| c.is_element() && c.tag_name().name() == name)
+}
+fn value(n: roxmltree::Node<'_, '_>, name: &str) -> Option<u32> {
+    child(n, name).and_then(|n| n.text()).map(number)
+}
+
+#[test]
+fn offsets_resets_and_writable_field_masks() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"
+    );
+    let xml = match std::fs::read_to_string(path) {
+        Ok(x) => x,
+        Err(e) => {
+            if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
+                panic!("SVD required: {e}")
+            }
+            eprintln!("skipping SVD test: {e}");
+            return;
+        }
+    };
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let peripherals = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("peripheral"))
+        .collect::<Vec<_>>();
+    for name in [
+        "RCC", "FLASH", "GPIOA", "GPIOB", "GPIOC", "GPIOH", "USART1", "USART2", "USART6", "DBG",
+    ] {
+        let p = peripherals
+            .iter()
+            .copied()
+            .find(|p| child(*p, "name").and_then(|n| n.text()) == Some(name))
+            .unwrap();
+        let source = if let Some(base) = p.attribute("derivedFrom") {
+            peripherals
+                .iter()
+                .copied()
+                .find(|q| child(*q, "name").and_then(|n| n.text()) == Some(base))
+                .unwrap()
+        } else {
+            p
+        };
+        let regs = child(source, "registers").unwrap();
+        let expected_offsets: &[u32] = match name {
+            "RCC" => &[
+                0, 4, 8, 12, 0x10, 0x14, 0x20, 0x24, 0x30, 0x34, 0x40, 0x44, 0x50, 0x54, 0x60,
+                0x64, 0x70, 0x74, 0x80, 0x84, 0x8c,
+            ],
+            "FLASH" => &[0, 4, 8, 12, 16, 20],
+            "DBG" => &[0, 4, 8, 12],
+            n if n.starts_with("GPIO") => &[0, 4, 8, 12, 16, 20, 24, 28, 32, 36],
+            _ => &[0, 4, 8, 12, 16, 20, 24],
+        };
+        for &offset in expected_offsets {
+            let listed = regs
+                .children()
+                .filter(|n| n.has_tag_name("register"))
+                .any(|n| value(n, "addressOffset") == Some(offset));
+            let missing = MISSING_SVD_REGISTERS
+                .iter()
+                .find(|(p, _, o, _)| *p == name && *o == offset);
+            assert_eq!(
+                listed,
+                missing.is_none(),
+                "{name} register offset {offset:#x}"
+            );
+        }
+        for reg in regs.children().filter(|n| n.has_tag_name("register")) {
+            let rn = child(reg, "name").unwrap().text().unwrap();
+            let o = value(reg, "addressOffset").unwrap();
+            let modeled = match name {
+                "RCC" => Rcc::new(Some(8_000_000)).read(o),
+                "FLASH" => FlashInterface::new().read(o),
+                "GPIOA" => GpioPort::new(PortId::A).read(o),
+                "GPIOB" => GpioPort::new(PortId::B).read(o),
+                "GPIOC" => GpioPort::new(PortId::C).read(o),
+                "GPIOH" => GpioPort::new(PortId::H).read(o),
+                "DBG" => Dbgmcu::new().read(o),
+                _ => Usart::new().read(o, Tick(0)),
+            };
+            if rn == "IDR" {
+                continue;
+            }
+            let svd_reset = value(reg, "resetValue").unwrap_or(0);
+            let deviation = RESET_DEVIATIONS
+                .iter()
+                .find(|(p, r, _, _, _)| *p == name && *r == rn);
+            let expected = if let Some((_, _, svd, model, section)) = deviation {
+                assert_eq!(svd_reset, *svd, "stale deviation {name}.{rn} ({section})");
+                *model
+            } else {
+                svd_reset
+            };
+            assert_eq!(modeled, expected, "{name}.{rn} @ {o:#x}");
+            let fields = child(reg, "fields")
+                .map(|f| {
+                    f.children()
+                        .filter(|n| n.has_tag_name("field"))
+                        .fold(0u32, |acc, f| {
+                            let b = value(f, "bitOffset").unwrap_or(0);
+                            let w = value(f, "bitWidth").unwrap_or(1);
+                            acc | (((1u64 << w) - 1) as u32) << b
+                        })
+                })
+                .unwrap_or(0);
+            let writable = match name {
+                "RCC" => Rcc::writable_mask(o),
+                "FLASH" => FlashInterface::writable_mask(o),
+                "GPIOA" | "GPIOB" | "GPIOC" | "GPIOH" => GpioPort::writable_mask(o),
+                "DBG" => Dbgmcu::writable_mask(o),
+                _ => Usart::writable_mask(o),
+            };
+            let allowed_extra = FIELD_DEVIATIONS
+                .iter()
+                .filter(|(peripheral, register, _, _)| *peripheral == name && *register == rn)
+                .fold(0, |mask, (_, _, field, _)| mask | field);
+            assert_eq!(
+                writable & !(fields | allowed_extra),
+                0,
+                "{name}.{rn} mask outside SVD fields"
+            );
+        }
+    }
+}

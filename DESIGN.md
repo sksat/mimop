@@ -544,6 +544,7 @@ essiun/
   xiao-rp2040/    # Seeeduino XIAO RP2040 ボードプロファイル
   atmega328p/     # ATmega328P SoC エミュレーション (AVR CPU + SoC ペリフェラル)
   arduino-uno/    # Arduino UNO ボードプロファイル
+  stm32f411/      # STM32F411 の周辺と MMIO バス (CPU は未接続)
   circuit/        # SoC 非依存の外部回路モデル
   wave/           # 入力の適用と VCD 記録
   scenario/       # 決定的なシナリオ実行 (essiun-scenario)
@@ -1032,6 +1033,20 @@ RP2350 と AVR は変わらない。外部レビューの後、例外 return を
 **採否の判断 (2026-12-04)**: profile の generic 化に加え、`Apsr` / `Registers` / `CpuState` の `Clone` / `PartialEq` を元の concrete 型と同じフィールド単位の実装にした (generic 化で derive の形が変わり、timer の早送りが周回ごとに行う `CpuState` の複製と比較が重くなっていた)。この状態で、Callgrind の Ir/tick は移動前 (49283cc) に対し最大 +1.55% (timer_busy_wait)、ほかは ±1.1% 以内で、基準値を更新した。Ir は crate の境界をまたぐ移動で LLVM のインライン展開の判断が変わるため、差を 0 にすることは目標にしなかった。代わりに実時間で判断した。ネイティブの CLI (ユーザー CPU 時間、変更前と後を交互に 9 回の中央値) は、Zen 2 (Ryzen 7 3700X) で dualcore_idle −13.7%、dualcore_compute −4.4% など同等か速い workload が多く、dma_memcpy_loop だけが +9〜13% (命令数は同じで、分岐予測ミスが +34%) だった。同じ binary を Zen 4 (Ryzen 7 7840U) で測ると dma_memcpy_loop は +2.5%、timer_busy_wait は +5.6%、arith_loop は +2.4% と、悪化する workload が CPU で入れ替わる。WASM (Node) は load の高いホストで ±10% 程度振れ、一貫した悪化は見えなかった。一貫した悪化がないので受け入れ、dma_memcpy_loop の分岐予測がコード配置に敏感であることをここに記録する。
 
 **M33 (mainline) の移動は見送った (2026-12-05)**: RP2350 の M33 を `essiun_cortex_m::mainline` に移す試み (worktree での実装、DCP / RCP / GPIOC は SoC 側の generic な hook) では、SoC 内で `MainlineProfile` について generic にする段階 (Callgrind Ir は全 workload で main と同一) までは悪化がなく、これだけを取り込んだ。crate を分ける段階では、RP2350 の `run_until` が Ir で +2.3〜7.8%、mold の `--shuffle-sections` で関数配置を 5 通りに変えた実時間 (Zen 2) で DMA / PIO / dual core の workload が +5〜23% 遅くなった。両方を `-Zinline-mir=no` でビルドすると Ir が一致するので、原因は rustc の MIR inliner が他 crate の関数を別に扱うことである (fused loop の入口を `pub` にすると `#[inline(never)]` の slow path が external linkage になる、という別の要因は fused driver を SoC 側に残して解消済み)。perf では dma_uart_tx_loop の hot loop が Zen 2 の micro-op cache から外れていた。inline のヒントで合わせ込むことはせず、次に進めるなら 1 tick ごとに実行するコードを小さくする (稀な処理を out of line にする) か、STM32 で 2 つ目の利用者ができた時点で改めて構造を決める。
+
+### 10.14 STM32F411 SoC 仕様 (周辺の先行実装)
+
+STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。Cortex-M4F の CPU は RP2350 の M33 (Mainline) 実装に ARMv7E-M / FPv4-SP の profile を足して使う予定で、その作業は `soc/rp2350` を触るので後に回した。先に、その E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`、CPU が付くまで `publish = false`) に置いた。
+
+- 時間: 1 tick は HCLK の 1 cycle である。APB の周辺は HCLK を APB の分周比 (RCC CFGR の PPRE1 / PPRE2) で割った PCLK で動く。USART の frame は始まった時点の BRR・frame 形式・分周比で長さを確定し、前の frame が終わった tick ちょうどに次を始める。同期 (`sync`) の呼び出し方を変えても結果が変わらないことを proptest で確かめている。
+- メモリ: flash 0x0800_0000 (512 KiB、0 番地に BOOT0=0 の alias)、SRAM 0x2000_0000 (128 KiB)。flash へのバス書き込みは無視して FLASH_SR.PGSERR を立てる。モデルの無いアドレスは `BusError::Unmapped` にして、E2E firmware が未実装の周辺に触れたことが分かるようにした。SCS (0xE000_E000〜) と bit-band alias は CPU 側で扱う。
+- RCC: 発振器の ready と PLL の lock は ON と同時に立つ (起動・lock の待ち時間は未実装)。SYSCLK の切り替え、SYSCLK に使っている発振器の停止拒否、PLL を含む周波数の計算、AHB1 / APB1 / APB2 の clock gate と reset を実装した。clock が止まっている、または reset 中の GPIO / USART は 0 を読み、書き込みを無視する。
+- FLASH interface: ACR は読み返しだけで、wait state による時間は入れていない。KEYR / OPTKEYR の unlock 手順と、誤った手順で reset まで lock されたままになる挙動を実装した。
+- GPIO (A〜E、H): 外部入力と AF 出力を受ける hook を持ち、IDR はモード・出力形式・pull から pad の電位を決める (誰も駆動しない floating の入力は 0 と読む)。LCKR の lock 手順も実装した。
+- USART (1 / 2 / 6): TXE / TC / RXNE / ORE / IDLE、SR を読んでから DR を読み書きする flag の clear 手順、送信の有効化時に送る idle frame、OVER8・9 bit・stop bit 長を含む frame 時間を実装した。parity の値、break、LIN、smartcard、IrDA、flow control は未実装。
+- DBGMCU: IDCODE は 0x1000_6431 (DEV_ID 0x431、rev A) を返す。
+
+レジスタの offset・reset 値・書き込める bit は、`third_party/cmsis-svd-stm32` (submodule) の ST の SVD (STM32F411 v1.9) と test で照合する。SVD が RM0383 と食い違う箇所 (RCC AHB1ENR と FLASH OPTCR、GPIOA OSPEEDR、USART SR の reset 値、DBGMCU の DEV_ID、SPI4 / SPI5 の RCC の bit) は、RM0383 の節を付けた例外表として test に置いた。副作用と時間は SVD からは分からないので、RM0383 を読んで手で書いた。
 
 ## 11. CLI ツール
 

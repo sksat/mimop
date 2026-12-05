@@ -1,0 +1,161 @@
+//! Flash control registers (RM0383 §3.8). Programming, option-byte programming,
+//! and wait-state timing are deferred; control bits have plain readback.
+use crate::merge;
+
+/// Register offsets (RM0383).
+pub mod reg {
+    /// ACR offset (RM0383 §3.8).
+    pub const ACR: u32 = 0x00;
+    /// KEYR offset (RM0383 §3.8).
+    pub const KEYR: u32 = 0x04;
+    /// OPTKEYR offset (RM0383 §3.8).
+    pub const OPTKEYR: u32 = 0x08;
+    /// SR offset (RM0383 §3.8).
+    pub const SR: u32 = 0x0c;
+    /// CR offset (RM0383 §3.8).
+    pub const CR: u32 = 0x10;
+    /// OPTCR offset (RM0383 §3.8).
+    pub const OPTCR: u32 = 0x14;
+}
+
+/// Flash control fields and keys (RM0383 §3.5.1, §3.8).
+pub mod bit {
+    pub const CR_LOCK: u32 = 1 << 31;
+    pub const OPTCR_OPTLOCK: u32 = 1;
+    pub const SR_PGSERR: u32 = 1 << 7;
+    pub const KEY1: u32 = 0x4567_0123;
+    pub const KEY2: u32 = 0xcdef_89ab;
+    pub const OPTKEY1: u32 = 0x0819_2a3b;
+    pub const OPTKEY2: u32 = 0x4c5d_6e7f;
+}
+
+// RM0383 §3.8: writable fields, including documented reserved-bit behavior.
+const ACR_WRITABLE: u32 = 0x1f0f;
+const SR_CLEARABLE: u32 = 0x01f3;
+const CR_WRITABLE: u32 = 0x0301_037f;
+const OPTCR_WRITABLE: u32 = 0x0fff_ffef;
+
+/// Flash control state.
+#[derive(Debug, Clone)]
+pub struct FlashInterface {
+    acr: u32,
+    sr: u32,
+    cr: u32,
+    optcr: u32,
+    key: u8,
+    optkey: u8,
+}
+
+impl Default for FlashInterface {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FlashInterface {
+    /// Bits accepted by each register's write path (RM0383 §3.8).
+    pub fn writable_mask(offset: u32) -> u32 {
+        match offset {
+            reg::ACR => ACR_WRITABLE,
+            reg::KEYR | reg::OPTKEYR => u32::MAX,
+            reg::SR => SR_CLEARABLE,
+            reg::CR => CR_WRITABLE | bit::CR_LOCK,
+            reg::OPTCR => OPTCR_WRITABLE,
+            _ => 0,
+        }
+    }
+
+    /// Power-on locked state.
+    pub fn new() -> Self {
+        Self {
+            acr: 0,
+            sr: 0,
+            cr: bit::CR_LOCK,
+            optcr: 0x0fff_aaed,
+            key: 0,
+            optkey: 0,
+        }
+    }
+
+    /// Read a register; key registers are write-only.
+    pub fn read(&self, offset: u32) -> u32 {
+        match offset {
+            reg::ACR => self.acr,
+            reg::SR => self.sr,
+            reg::CR => self.cr,
+            reg::OPTCR => self.optcr,
+            _ => 0,
+        }
+    }
+
+    /// Mark an invalid bus flash programming attempt (RM0383 §3.6).
+    pub fn set_pgserr(&mut self) {
+        self.sr |= bit::SR_PGSERR;
+    }
+
+    /// Write selected lanes of a register.
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
+        match offset {
+            reg::ACR => self.acr = merge(self.acr, value, lanes, ACR_WRITABLE),
+            reg::KEYR => {
+                // RM0383 §3.5.1: a key write while unlocked poisons the next sequence.
+                if self.cr & bit::CR_LOCK == 0 {
+                    self.cr |= bit::CR_LOCK;
+                    self.key = 3;
+                } else if lanes == u32::MAX {
+                    self.key = match (self.key, value) {
+                        (0, bit::KEY1) => 1,
+                        (1, bit::KEY2) => {
+                            self.cr &= !(bit::CR_LOCK);
+                            2
+                        }
+                        _ => 3,
+                    };
+                } else {
+                    self.key = 3;
+                }
+            }
+            reg::OPTKEYR => {
+                if self.optcr & bit::OPTCR_OPTLOCK == 0 {
+                    self.optcr |= bit::OPTCR_OPTLOCK;
+                    self.optkey = 3;
+                } else if lanes == u32::MAX {
+                    self.optkey = match (self.optkey, value) {
+                        (0, bit::OPTKEY1) => 1,
+                        (1, bit::OPTKEY2) => {
+                            self.optcr &= !bit::OPTCR_OPTLOCK;
+                            2
+                        }
+                        _ => 3,
+                    };
+                } else {
+                    self.optkey = 3;
+                }
+            }
+            reg::SR => self.sr &= !(value & lanes & SR_CLEARABLE),
+            reg::CR => {
+                if self.cr & (bit::CR_LOCK) == 0 {
+                    self.cr = merge(self.cr, value, lanes, CR_WRITABLE);
+                }
+                if value & lanes & (bit::CR_LOCK) != 0 {
+                    self.cr |= bit::CR_LOCK;
+                    if self.key != 3 {
+                        self.key = 0;
+                    }
+                }
+            }
+            reg::OPTCR => {
+                if self.optcr & bit::OPTCR_OPTLOCK == 0 {
+                    self.optcr = merge(self.optcr, value, lanes, OPTCR_WRITABLE);
+                }
+                if value & lanes & bit::OPTCR_OPTLOCK != 0 {
+                    self.optcr |= bit::OPTCR_OPTLOCK;
+                    if self.optkey != 3 {
+                        self.optkey = 0;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

@@ -12,6 +12,7 @@ members = [
     "soc/rp2040",
     "soc/rp2350",
     "soc/atmega328p",
+    "soc/stm32f411",
     "board/rp-pico",
     "board/rp-pico2",
     "board/xiao-rp2040",

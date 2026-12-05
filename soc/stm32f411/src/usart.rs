@@ -1,0 +1,499 @@
+//! STM32F411 USART (RM0383 §19). Serial events use absolute HCLK ticks.
+//! RM0383 §19.3.2 idle preamble starts when CR1.UE and CR1.TE become enabled together,
+//! regardless of write order. RCC gating lets an in-flight TX frame finish at its
+//! latched end tick; queued TX and idle preambles wait for re-enable, while
+//! paced RX frames occupy the wire even when reception is disabled at their start.
+//! They are delivered only if CR1.UE, CR1.RE, and the RCC clock gate are enabled
+//! both at frame start and at frame end.
+//! A frame duration is floored to whole ticks after computing half-bit units.
+//! BRR zero stalls starts; existing frames retain their latched end tick when
+//! APB or USART configuration changes. Parity is not synthesized, and break,
+//! LIN, smartcard, IrDA, half-duplex, and hardware flow control have no wire
+//! effects yet. CTS, LBD, PE, FE, and NF are never raised by this model.
+use crate::merge;
+
+/// Register offsets (RM0383).
+pub mod reg {
+    /// SR offset (RM0383 §19.6).
+    pub const SR: u32 = 0x00;
+    /// DR offset (RM0383 §19.6).
+    pub const DR: u32 = 0x04;
+    /// BRR offset (RM0383 §19.6).
+    pub const BRR: u32 = 0x08;
+    /// CR1 offset (RM0383 §19.6).
+    pub const CR1: u32 = 0x0c;
+    /// CR2 offset (RM0383 §19.6).
+    pub const CR2: u32 = 0x10;
+    /// CR3 offset (RM0383 §19.6).
+    pub const CR3: u32 = 0x14;
+    /// GTPR offset (RM0383 §19.6).
+    pub const GTPR: u32 = 0x18;
+}
+
+use essiun_core::time::Tick;
+use std::collections::VecDeque;
+/// USART control and status fields (RM0383 §19.6).
+pub mod bit {
+    pub const CR1_SBK: u32 = 1;
+    pub const CR1_UE: u32 = 1 << 13;
+    pub const CR1_M: u32 = 1 << 12;
+    pub const CR1_OVER8: u32 = 1 << 15;
+    pub const CR1_TE: u32 = 1 << 3;
+    pub const CR1_RE: u32 = 1 << 2;
+    pub const CR1_TXEIE: u32 = 1 << 7;
+    pub const CR1_TCIE: u32 = 1 << 6;
+    pub const CR1_RXNEIE: u32 = 1 << 5;
+    pub const CR1_IDLEIE: u32 = 1 << 4;
+    pub const SR_CTS: u32 = 1 << 9;
+    pub const SR_LBD: u32 = 1 << 8;
+    pub const SR_TXE: u32 = 1 << 7;
+    pub const SR_TC: u32 = 1 << 6;
+    pub const SR_RXNE: u32 = 1 << 5;
+    pub const SR_IDLE: u32 = 1 << 4;
+    pub const SR_ORE: u32 = 1 << 3;
+    pub const CR3_DMAT: u32 = 1 << 7;
+    pub const CR3_DMAR: u32 = 1 << 6;
+}
+
+// RM0383 §19.6: writable bits of each register.
+const SR_WRITABLE: u32 = 0x360;
+const DR_WRITABLE: u32 = 0x1ff;
+const CR1_WRITABLE: u32 = 0xbfff;
+const CR2_WRITABLE: u32 = 0x7f6f;
+const CR3_WRITABLE: u32 = 0x0fff;
+
+/// USART instance on the SoC bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsartId {
+    /// APB2 USART1.
+    One,
+    /// APB1 USART2.
+    Two,
+    /// APB2 USART6.
+    Six,
+}
+
+impl UsartId {
+    /// Bus order of modelled USARTs.
+    pub const ALL: [Self; 3] = [Self::One, Self::Two, Self::Six];
+
+    /// Index into the bus USART array.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::One => 0,
+            Self::Two => 1,
+            Self::Six => 2,
+        }
+    }
+
+    /// Memory-mapped base address.
+    pub const fn base(self) -> u32 {
+        use crate::memory_map as map;
+        match self {
+            Self::One => map::USART1_BASE,
+            Self::Two => map::USART2_BASE,
+            Self::Six => map::USART6_BASE,
+        }
+    }
+
+    /// RCC identity of the USART.
+    pub const fn peripheral_id(self) -> crate::rcc::PeripheralId {
+        use crate::rcc::PeripheralId;
+        match self {
+            Self::One => PeripheralId::Usart1,
+            Self::Two => PeripheralId::Usart2,
+            Self::Six => PeripheralId::Usart6,
+        }
+    }
+}
+
+/// Completed transmit frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxFrame {
+    /// Data bits as written; parity is not synthesized.
+    pub data: u16,
+    /// Exact final tick of the frame.
+    pub end: Tick,
+}
+#[derive(Debug, Clone, Copy)]
+struct Shift {
+    data: Option<u16>,
+    end: Tick,
+}
+#[derive(Debug, Clone, Copy)]
+struct Rx {
+    data: u16,
+    end: Tick,
+    enabled_at_start: bool,
+}
+#[derive(Debug, Clone, Copy)]
+struct PendingRx {
+    data: u16,
+    at: Tick,
+}
+
+/// USART register and wire state.
+#[derive(Debug, Clone)]
+pub struct Usart {
+    sr: u32,
+    dr: u16,
+    brr: u32,
+    cr1: u32,
+    cr2: u32,
+    cr3: u32,
+    gtpr: u32,
+    apb: u32,
+    clock_enabled: bool,
+    now: Tick,
+    tdr: Option<u16>,
+    shift: Option<Shift>,
+    idle_pending: bool,
+    tx: Vec<TxFrame>,
+    rx: VecDeque<PendingRx>,
+    rx_shift: Option<Rx>,
+    idle_due: Option<Tick>,
+    sr_read: bool,
+}
+
+impl Default for Usart {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Usart {
+    /// Writable register bits (RM0383 §19.6).
+    pub fn writable_mask(offset: u32) -> u32 {
+        match offset {
+            reg::SR => SR_WRITABLE,
+            reg::DR => DR_WRITABLE,
+            reg::BRR | reg::GTPR => 0xffff,
+            reg::CR1 => CR1_WRITABLE,
+            reg::CR2 => CR2_WRITABLE,
+            reg::CR3 => CR3_WRITABLE,
+            _ => 0,
+        }
+    }
+
+    /// Power-on state (RM0383 §19.6).
+    pub fn new() -> Self {
+        Self {
+            sr: bit::SR_TXE | bit::SR_TC,
+            dr: 0,
+            brr: 0,
+            cr1: 0,
+            cr2: 0,
+            cr3: 0,
+            gtpr: 0,
+            apb: 1,
+            clock_enabled: true,
+            now: Tick(0),
+            tdr: None,
+            shift: None,
+            idle_pending: false,
+            tx: Vec::new(),
+            rx: VecDeque::new(),
+            rx_shift: None,
+            idle_due: None,
+            sr_read: false,
+        }
+    }
+
+    fn enabled_tx(&self) -> bool {
+        self.cr1 & (bit::CR1_UE | bit::CR1_TE) == (bit::CR1_UE | bit::CR1_TE)
+    }
+
+    fn enabled_rx(&self) -> bool {
+        self.clock_enabled && self.cr1 & (bit::CR1_UE | bit::CR1_RE) == (bit::CR1_UE | bit::CR1_RE)
+    }
+
+    fn data_mask(&self) -> u16 {
+        if self.cr1 & (bit::CR1_M) != 0 {
+            DR_WRITABLE as u16
+        } else {
+            0xff
+        }
+    }
+
+    fn duration(&self) -> Option<u64> {
+        let bit = if self.cr1 & (bit::CR1_OVER8) != 0 {
+            ((self.brr >> 4) << 3) | (self.brr & 7)
+        } else {
+            self.brr & 0xffff
+        };
+        if bit == 0 {
+            return None;
+        }
+        let half = 2 * (1 + if self.cr1 & (bit::CR1_M) != 0 { 9 } else { 8 })
+            + match (self.cr2 >> 12) & 3 {
+                0 => 2,
+                1 => 1,
+                2 => 4,
+                _ => 3,
+            };
+        Some(bit as u64 * self.apb as u64 * half / 2)
+    }
+
+    fn start(&mut self, at: Tick) {
+        if self.shift.is_some() || !self.clock_enabled || !self.enabled_tx() {
+            return;
+        }
+        let Some(d) = self.duration() else { return };
+        if self.idle_pending {
+            self.idle_pending = false;
+            self.sr &= !(bit::SR_TC);
+            self.shift = Some(Shift {
+                data: None,
+                end: Tick(at.0 + d),
+            });
+            return;
+        }
+        if let Some(data) = self.tdr.take() {
+            self.sr |= bit::SR_TXE;
+            self.shift = Some(Shift {
+                data: Some(data & self.data_mask()),
+                end: Tick(at.0 + d),
+            });
+        }
+    }
+
+    fn start_rx(&mut self, at: Tick) {
+        if self.rx_shift.is_some() || self.rx.front().is_none_or(|r| r.at > at) {
+            return;
+        }
+        let Some(d) = self.duration() else { return };
+        let pending = self.rx.pop_front().unwrap();
+        self.rx_shift = Some(Rx {
+            data: pending.data & self.data_mask(),
+            end: Tick(at.0 + d),
+            enabled_at_start: self.enabled_rx(),
+        });
+    }
+
+    /// Advance all due events in timestamp order; intermediate sync boundaries do not change results.
+    pub fn sync(&mut self, now: Tick) {
+        if now < self.now {
+            return;
+        }
+        self.start_rx(self.now);
+        loop {
+            let tx = self.shift.map(|s| s.end);
+            let rx = self.rx_shift.map(|r| r.end);
+            let rx_start = if self.rx_shift.is_none() && self.duration().is_some() {
+                self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
+            } else {
+                None
+            };
+            let due = [tx, rx, rx_start, self.idle_due]
+                .into_iter()
+                .flatten()
+                .min();
+            let Some(t) = due else { break };
+            if t > now {
+                break;
+            }
+            self.now = t;
+            if tx == Some(t) {
+                let completed = self.shift.take().unwrap();
+                if let Some(data) = completed.data {
+                    self.tx.push(TxFrame { data, end: t });
+                }
+                if self.tdr.is_none() {
+                    self.sr |= bit::SR_TC;
+                }
+                self.start(t);
+            }
+            if rx == Some(t) {
+                let received = self.rx_shift.take().unwrap();
+                if received.enabled_at_start && self.enabled_rx() {
+                    if self.sr & (bit::SR_RXNE) != 0 {
+                        self.sr |= bit::SR_ORE;
+                    } else {
+                        self.dr = received.data;
+                        self.sr |= bit::SR_RXNE;
+                    }
+                    self.idle_due = self.duration().map(|d| Tick(t.0 + d));
+                }
+            }
+            self.start_rx(t);
+            if self.idle_due == Some(t) {
+                self.idle_due = None;
+                if self.rx_shift.is_none() {
+                    self.sr |= bit::SR_IDLE;
+                }
+            }
+        }
+        self.now = now;
+        self.start(now);
+        self.start_rx(now);
+    }
+
+    /// First due wire event.
+    pub fn next_event(&self) -> Option<Tick> {
+        [
+            self.shift.map(|s| s.end),
+            self.rx_shift.map(|r| r.end),
+            if self.rx_shift.is_none() && self.duration().is_some() {
+                self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
+            } else {
+                None
+            },
+            self.idle_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Read a register at `now`; SR/DR form the hardware flag-clear sequence.
+    pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
+        self.sync(now);
+        match offset {
+            reg::SR => {
+                self.sr_read = true;
+                self.sr
+            }
+            reg::DR => {
+                let data = self.dr as u32;
+                self.sr &= !(bit::SR_RXNE);
+                if self.sr_read {
+                    self.sr &= !((bit::SR_ORE) | (bit::SR_IDLE));
+                }
+                self.sr_read = false;
+                data
+            }
+            reg::BRR => self.brr,
+            reg::CR1 => self.cr1,
+            reg::CR2 => self.cr2,
+            reg::CR3 => self.cr3,
+            reg::GTPR => self.gtpr,
+            _ => 0,
+        }
+    }
+
+    /// Write selected byte lanes at `now` (RM0383 §19.6).
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32, now: Tick) {
+        self.sync(now);
+        match offset {
+            reg::SR => {
+                self.sr &=
+                    !((!value) & lanes & (bit::SR_CTS | bit::SR_LBD | bit::SR_TC | bit::SR_RXNE))
+            }
+            reg::DR => {
+                if lanes & DR_WRITABLE == 0 {
+                    return;
+                }
+                let data = (value & lanes & DR_WRITABLE) as u16;
+                self.tdr = Some(data);
+                self.sr &= !(bit::SR_TXE);
+                if self.sr_read {
+                    self.sr &= !(bit::SR_TC);
+                }
+                self.sr_read = false;
+                self.start(now)
+            }
+            reg::BRR => {
+                self.brr = merge(self.brr, value, lanes, 0xffff);
+                self.start(now);
+                self.start_rx(now)
+            }
+            reg::CR1 => {
+                let old = self.cr1;
+                self.cr1 = merge(self.cr1, value, lanes, CR1_WRITABLE) & !bit::CR1_SBK;
+                if old & (bit::CR1_UE | bit::CR1_TE) != (bit::CR1_UE | bit::CR1_TE)
+                    && self.enabled_tx()
+                {
+                    self.idle_pending = true;
+                }
+                self.start(now);
+                self.start_rx(now)
+            }
+            reg::CR2 => {
+                self.cr2 = merge(self.cr2, value, lanes, CR2_WRITABLE);
+                self.start_rx(now);
+            }
+            reg::CR3 => self.cr3 = merge(self.cr3, value, lanes, CR3_WRITABLE),
+            reg::GTPR => self.gtpr = merge(self.gtpr, value, lanes, 0xffff),
+            _ => {}
+        }
+    }
+
+    /// Update HCLK cycles per PCLK after synchronizing existing frames.
+    pub fn set_apb_divider(&mut self, div: u32, now: Tick) {
+        self.sync(now);
+        self.apb = div.max(1);
+        self.start(now);
+        self.start_rx(now)
+    }
+
+    /// Apply the RCC gate after servicing events through `now`.
+    pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
+        self.sync(now);
+        self.clock_enabled = enabled;
+        if enabled {
+            self.start(now);
+            self.start_rx(now);
+        }
+    }
+
+    /// Drain completed transmitted data frames.
+    pub fn take_tx(&mut self) -> Vec<TxFrame> {
+        std::mem::take(&mut self.tx)
+    }
+
+    /// Deliver a byte immediately; this host path does not raise IDLE.
+    pub fn inject_rx(&mut self, data: u16, now: Tick) {
+        self.sync(now);
+        if !self.clock_enabled
+            || self.cr1 & (bit::CR1_UE | bit::CR1_RE) != (bit::CR1_UE | bit::CR1_RE)
+        {
+            return;
+        }
+        if self.sr & (bit::SR_RXNE) != 0 {
+            self.sr |= bit::SR_ORE
+        } else {
+            self.dr = data & self.data_mask();
+            self.sr |= bit::SR_RXNE
+        }
+    }
+
+    /// Queue a paced wire frame; at most 512 outstanding frames are held.
+    /// A late request cannot rewind virtual time, so it starts no earlier than `now`.
+    pub fn push_rx(&mut self, data: u16, at: Tick) -> bool {
+        if self.rx.len() + usize::from(self.rx_shift.is_some()) >= 512 {
+            return false;
+        }
+        let position = self
+            .rx
+            .iter()
+            .position(|queued| queued.at > at)
+            .unwrap_or(self.rx.len());
+        self.rx.insert(
+            position,
+            PendingRx {
+                data: data & DR_WRITABLE as u16,
+                at,
+            },
+        );
+        self.start_rx(self.now);
+        true
+    }
+
+    /// Combined interrupt output.
+    pub fn irq_line(&self) -> bool {
+        (self.cr1 & bit::CR1_TXEIE != 0 && self.sr & bit::SR_TXE != 0)
+            || (self.cr1 & bit::CR1_TCIE != 0 && self.sr & bit::SR_TC != 0)
+            || (self.cr1 & bit::CR1_RXNEIE != 0 && self.sr & (bit::SR_RXNE | bit::SR_ORE) != 0)
+            || (self.cr1 & bit::CR1_IDLEIE != 0 && self.sr & bit::SR_IDLE != 0)
+    }
+
+    /// TX DMA request.
+    pub fn tx_dma_request(&self) -> bool {
+        self.cr3 & bit::CR3_DMAT != 0 && self.sr & bit::SR_TXE != 0
+    }
+
+    /// RX DMA request.
+    pub fn rx_dma_request(&self) -> bool {
+        self.cr3 & bit::CR3_DMAR != 0 && self.sr & bit::SR_RXNE != 0
+    }
+}
