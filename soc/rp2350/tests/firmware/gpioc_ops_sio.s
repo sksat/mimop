@@ -1,11 +1,11 @@
-@ SIO MMIO twin of `gpioc_ops.s` — Phase R-4 coproc Step 1.
+@ SIO MMIO twin of `gpioc_ops.c` and `gpioc_ops_startup.s` — Phase R-4 coproc Step 1.
 @
-@ Performs the same logical GPIO sequence as `gpioc_ops.s`, but each
+@ Performs the same logical GPIO sequence as `gpioc_ops.c` and `gpioc_ops_startup.s`, but each
 @ GPIO coprocessor operation is replaced by the SIO register store(s)
 @ pico-sdk `hardware/gpio_coproc.h` documents as its equivalent
 @ ("Equivalent to sio_hw->gpio_... = x"). Single-bit operations become
 @ SET/CLR/XOR stores of `1 << (pin % 32)` to the lo or hi register.
-@ Read-back register assignment matches `gpioc_ops.s`.
+@ Read-back register assignment matches `gpioc_ops.c` and `gpioc_ops_startup.s`.
 
 .syntax unified
 .cpu cortex-m33
@@ -20,7 +20,7 @@
 .thumb_func
 .global reset_handler
 reset_handler:
-    @ Same CPACR / FUNCSEL setup as gpioc_ops.s
+    @ Same CPACR / FUNCSEL setup as gpioc_ops_startup.s
     ldr  r0, =0xE000ED88
     ldr  r1, [r0]
     orr  r1, r1, #3

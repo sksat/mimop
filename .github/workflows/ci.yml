@@ -118,8 +118,8 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # cmake is preinstalled on ubuntu-24.04; SDK submodules are non-recursive.
-      - name: Initialise RP2350 SDK submodules
+      # cmake is preinstalled on ubuntu-24.04; pico-sdk and pico-examples submodules are non-recursive.
+      - name: Initialise pico-sdk / pico-examples submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - run: cargo test --workspace
         env:
@@ -201,7 +201,7 @@ jobs:
           python-version: "3.12"
       - name: Sync PlatformIO environment
         run: uv sync --project soc/atmega328p/tests/firmware-pio
-      - name: Initialise RP2350 SDK and FreeRTOS-Kernel submodules
+      - name: Initialise pico-sdk / pico-examples and FreeRTOS-Kernel submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples third_party/freertos-kernel
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-

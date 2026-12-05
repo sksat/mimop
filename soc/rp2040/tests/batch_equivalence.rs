@@ -935,9 +935,6 @@ fn c_firmware() {
         } else {
             essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         }) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
-                "{name}: toolchain unavailable"
-            ));
             continue;
         };
         eprintln!("{name}");

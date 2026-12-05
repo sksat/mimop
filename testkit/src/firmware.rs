@@ -156,30 +156,36 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     Some(elfs)
 }
 
+fn pinned_pico_sdk_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("third_party/pico-sdk")
+}
+
 fn pico_sdk_path() -> PathBuf {
     std::env::var_os("PICO_SDK_PATH")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .join("third_party/pico-sdk")
-        })
+        .unwrap_or_else(pinned_pico_sdk_path)
 }
 
 fn pico_sdk_version_error(sdk: &Path) -> Option<String> {
-    let version_file = sdk.join("pico_sdk_version.cmake");
-    let Ok(version_text) = std::fs::read_to_string(&version_file) else {
+    let version_text = std::fs::read_to_string(sdk.join("pico_sdk_version.cmake")).ok();
+    pico_sdk_version_text_error(version_text.as_deref(), sdk)
+}
+
+fn pico_sdk_version_text_error(version_text: Option<&str>, sdk: &Path) -> Option<String> {
+    const FIX: &str = "(run `git submodule update --init third_party/pico-sdk`)";
+    let Some(version_text) = version_text else {
         return Some(format!(
-            "pico-sdk submodule not initialised at {} (run \
-             `git submodule update --init third_party/pico-sdk`)",
+            "pico-sdk submodule not initialised at {} {FIX}",
             sdk.display()
         ));
     };
-    let version = pico_sdk_version(&version_text);
+    let version = pico_sdk_version(version_text);
     if version.as_deref() != Some("2.3.1") {
         return Some(format!(
-            "pico-sdk version {} found at {}; need 2.3.1",
+            "pico-sdk version {} found at {}; need 2.3.1 {FIX}",
             version.as_deref().unwrap_or("unknown"),
             sdk.display()
         ));
@@ -226,12 +232,22 @@ fn pico_sdk_version(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod sdk_version_tests {
-    use super::{pico_sdk_version, pico_sdk_version_error};
+    use super::{pico_sdk_version, pico_sdk_version_error, pico_sdk_version_text_error};
     use std::path::Path;
 
     #[test]
     fn missing_sdk_is_unavailable() {
         assert!(pico_sdk_version_error(Path::new("/nonexistent/essiun-pico-sdk")).is_some());
+    }
+
+    #[test]
+    fn version_mismatch_suggests_submodule_update() {
+        let error = pico_sdk_version_text_error(
+            Some("set(PICO_SDK_VERSION_MAJOR 1)\nset(PICO_SDK_VERSION_MINOR 0)\nset(PICO_SDK_VERSION_REVISION 0)\n"),
+            Path::new("/sdk"),
+        )
+        .unwrap();
+        assert!(error.ends_with("(run `git submodule update --init third_party/pico-sdk`)"));
     }
 
     #[test]
@@ -583,9 +599,8 @@ pub enum PicoSdkPlatform {
     Rp2350,
 }
 
-/// Sources are compiled independently; `.S` files are preprocessed by GCC.
-/// SDK headers, platform defines, and the CMake-generated header shims are
-/// supplied by the builder. The caller supplies its own startup and linker script.
+/// The caller supplies startup and linker inputs so SDK operations can run
+/// without the SDK runtime.
 pub struct PicoSdkProject<'a> {
     pub platform: PicoSdkPlatform,
     pub sources: &'a [&'a Path],
@@ -618,11 +633,11 @@ const PICO_SDK_COMMON_INCLUDES: &[&str] = &[
     "src/rp2_common/pico_runtime_init/include",
 ];
 
-/// Build SDK C or preprocessed assembly without the SDK runtime or CMake.
-/// Missing SDK or toolchain skips locally and panics when firmware is required.
-/// Compilation and link failures always panic.
+/// Build against the pinned pico-sdk without its runtime or CMake.
+/// Reports a precise skip reason for a missing SDK or toolchain before returning
+/// `None`; required firmware and build failures panic.
 pub fn build_pico_sdk_freestanding(project: &PicoSdkProject<'_>) -> Option<Vec<u8>> {
-    let sdk = require_pico_sdk(&pico_sdk_path())?;
+    let sdk = require_pico_sdk(&pinned_pico_sdk_path())?;
     if !require_tools(&["arm-none-eabi-gcc"]) {
         return None;
     }
@@ -702,12 +717,14 @@ pub fn build_pico_sdk_freestanding(project: &PicoSdkProject<'_>) -> Option<Vec<u
     Some(read_elf(&elf))
 }
 
-/// Resolve an SDK source after checking that the pinned submodule is available.
+/// Use the pinned SDK source so fixture guards cannot drift with a global SDK.
+/// Reports a precise skip reason before returning `None`.
 pub fn pico_sdk_source(relative: &str) -> Option<PathBuf> {
-    Some(require_pico_sdk(&pico_sdk_path())?.join(relative))
+    Some(require_pico_sdk(&pinned_pico_sdk_path())?.join(relative))
 }
 
-/// Build an RP2350 firmware fixture whose coprocessor operations use SDK headers.
+/// Keep RP2350 coprocessor fixtures tied to the pinned SDK headers.
+/// Reports a precise skip reason before returning `None`.
 pub fn build_pico_sdk_rp2350_firmware(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = m33_firmware_dir(manifest_dir);
     let sources = match name {
@@ -731,10 +748,11 @@ pub fn build_pico_sdk_rp2350_firmware(manifest_dir: &str, name: &str) -> Option<
 /// Build the RP2350 DCP harness with the pinned SDK wrapper implementations.
 /// The harness calls `__wrap_` names directly, matching WRAPPER_FUNC_NAME in
 /// pico-sdk without requiring linker --wrap rules for every AEABI function.
+/// Reports a precise skip reason before returning `None`.
 pub fn build_pico_sdk_dcp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     assert!(matches!(name, "dcp_ops" | "dcp_ops_b"));
     let dir = m33_firmware_dir(manifest_dir);
-    let sdk = pico_sdk_path();
+    let sdk = require_pico_sdk(&pinned_pico_sdk_path())?;
     let sources = [
         dir.join(format!("{name}.S")),
         sdk.join("src/rp2_common/pico_double/double_aeabi_dcp.S"),
@@ -748,7 +766,8 @@ pub fn build_pico_sdk_dcp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Build the shared SDK multicore handshake firmware for either RP platform.
+/// Keep both RP multicore fixtures tied to the pinned SDK handshake.
+/// Reports a precise skip reason before returning `None`.
 pub fn build_pico_sdk_mc_launch(manifest_dir: &str, platform: PicoSdkPlatform) -> Option<Vec<u8>> {
     let dir = match platform {
         PicoSdkPlatform::Rp2040 => firmware_dir(manifest_dir),
@@ -759,7 +778,8 @@ pub fn build_pico_sdk_mc_launch(manifest_dir: &str, platform: PicoSdkPlatform) -
         dir.join("sdk_mc_launch_startup.s"),
         dir.join("sdk_mc_launch.c"),
         root.join("soc/rp-common/tests/firmware/sdk_mc_launch_environment.c"),
-        pico_sdk_path().join("src/rp2_common/pico_multicore/multicore.c"),
+        require_pico_sdk(&pinned_pico_sdk_path())?
+            .join("src/rp2_common/pico_multicore/multicore.c"),
     ];
     build_pico_sdk_freestanding(&PicoSdkProject {
         platform,

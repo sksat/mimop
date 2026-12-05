@@ -23,9 +23,6 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
         env!("CARGO_MANIFEST_DIR"),
         essiun_testkit::firmware::PicoSdkPlatform::Rp2040,
     ) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
         return;
     };
     let mut sys = Rp2040System::new();

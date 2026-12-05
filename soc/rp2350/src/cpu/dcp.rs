@@ -521,7 +521,7 @@ impl DcpInsn {
 /// Every macro of pico-sdk `hardware_dcp/dcp_instr.inc.S`, assembled by
 /// `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` with Rt=r3 (MRC), Rt=r1 /
 /// Rt2=r2 (MCRR / MRRC) and s=3 (RXMS / RYMS). `tests/dcp_e2e.rs`
-/// re-assembles the vendored macro file and checks this table.
+/// re-assembles the pinned pico-sdk submodule's macro file and checks this table.
 pub const SDK_ENCODINGS: &[(&str, u16, u16)] = &[
     ("INIT", 0xEE00, 0x0400),
     ("ADD0", 0xEE00, 0x0401),

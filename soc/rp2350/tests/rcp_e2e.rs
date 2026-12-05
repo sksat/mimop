@@ -514,9 +514,6 @@ fn rcp_firmware_runs_clean() {
         env!("CARGO_MANIFEST_DIR"),
         "rcp_ops",
     ) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
         return;
     };
     let mut sys = Rp2350System::new();
