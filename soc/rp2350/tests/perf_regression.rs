@@ -396,7 +396,7 @@ fn batch_gain_dualcore_idle() {
          = {gain:.2}x, threshold >= {min_gain:.2}x (asserted in release only)"
     );
     // Debug wall clock is not a usable signal on shared CI runners: it
-    // measured 1.18-1.23x locally but 0.86x once on CI (2fecd29). The
+    // measured 1.18-1.23x locally but 0.86x once on CI (5d7e245). The
     // batched path itself is pinned deterministically by
     // `batch_equivalence.rs::dual_core_batch_path_is_taken`.
     perf_gate!(
