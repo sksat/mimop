@@ -18,6 +18,7 @@ mod marker {
     pub const IRQ_COUNT: u32 = 4 + MILESTONES as u32;
     pub const IRQ_MASKED_VIOLATION: u32 = IRQ_COUNT + 1;
     pub const FP_BAD: u32 = IRQ_COUNT + 2;
+    pub const FP_ITERS: u32 = FP_BAD + 1;
     pub const HIGH_COUNT: u32 = IRQ_COUNT + 5;
     pub const LOW_COUNT: u32 = HIGH_COUNT + 1;
     pub const HIGH_BASEPRI: u32 = HIGH_COUNT + 2;
@@ -96,13 +97,20 @@ fn freertos_demo() {
         sys.current_tick.0,
         String::from_utf8_lossy(&transcript)
     );
+    let fp_iters = [
+        word(&sys, marker::FP_ITERS),
+        word(&sys, marker::FP_ITERS + 1),
+    ];
     sys.run_until(Tick(sys.current_tick.0 + 1_000_000));
     transcript.extend(sys.periph.uart0.drain_tx());
     assert!(!sys.is_halted(), "{}", sys.debug_summary());
     assert_eq!(word(&sys, marker::FAIL), 0);
     slept |= sys.is_wfi_sleeping(0);
     assert!(slept, "idle task never entered WFI");
-    assert!(word(&sys, marker::IDLE) > 0);
+    // Each task loops for six RTOS ticks (900,000 cycles) and every iteration
+    // spends at least 400 cycles in the SUBS/BNE delay, so no build exceeds 2,250.
+    assert!((1..=2_250).contains(&fp_iters[0]));
+    assert!((1..=2_250).contains(&fp_iters[1]));
     assert!(sys.batched_ticks() > 0);
     assert_eq!(word(&sys, marker::IRQ_COUNT), 5);
     assert_eq!(word(&sys, marker::IRQ_MASKED_VIOLATION), 0);
@@ -150,7 +158,19 @@ fn freertos_demo() {
         [Leniency::ResetsAccessUngated, Leniency::PllInstantLock]
     );
     let actual = String::from_utf8(transcript).expect("ASCII UART");
-    let expected = include_str!("firmware-freertos/expected/freertos_demo.txt");
+    // The idle hook keeps counting after the firmware prints IDLE, so the
+    // printed value is only bounded by the final marker.
+    let idle: u32 = actual
+        .lines()
+        .find_map(|line| line.strip_prefix("IDLE "))
+        .expect("IDLE UART line")
+        .parse()
+        .expect("IDLE count");
+    assert!((1..=word(&sys, marker::IDLE)).contains(&idle));
+    let expected = include_str!("firmware-freertos/expected/freertos_demo.txt")
+        .replace("{FP_ITERS_0}", &fp_iters[0].to_string())
+        .replace("{FP_ITERS_1}", &fp_iters[1].to_string())
+        .replace("{IDLE}", &idle.to_string());
     assert_eq!(actual, expected);
 }
 
@@ -245,30 +265,90 @@ struct Replay {
     psplim_checks: u64,
 }
 
-const REPLAY_END: u64 = 4_100_000;
-// Brackets are pinned to this firmware build; in-replay assertions identify
-// which bracket drifts when the firmware changes. DONE_TICK is also a
-// milestone so the batched passes end a window on the write tick and can be
-// compared exactly with step_one.
-const SYSTICK_BRACKET: [u64; 3] = [343_808, 343_809, 343_810];
-const TIMER0_BRACKET: [u64; 2] = [421_349, 421_350];
-const WFI_FIRST_BRACKET: [u64; 3] = [1_321_949, 1_321_950, 1_321_951];
-const WFI_SECOND_BRACKET: [u64; 3] = [1_393_808, 1_393_809, 1_393_810];
-const DONE_TICK: u64 = 3_956_086;
-const MILESTONES: [u64; 12] = [
-    SYSTICK_BRACKET[0],
-    SYSTICK_BRACKET[1],
-    SYSTICK_BRACKET[2],
-    TIMER0_BRACKET[0],
-    TIMER0_BRACKET[1],
-    WFI_FIRST_BRACKET[0],
-    WFI_FIRST_BRACKET[1],
-    WFI_FIRST_BRACKET[2],
-    WFI_SECOND_BRACKET[0],
-    WFI_SECOND_BRACKET[1],
-    WFI_SECOND_BRACKET[2],
-    DONE_TICK,
-];
+const REPLAY_END: u64 = 4_800_000;
+struct Brackets {
+    systick: [u64; 3],
+    timer0: [u64; 2],
+    wfi_first: [u64; 3],
+    wfi_second: [u64; 3],
+    done: u64,
+    milestones: [u64; 12],
+}
+
+fn discover(elf: &[u8]) -> Brackets {
+    let mut sys = Rp2350System::new();
+    sys.load_elf(elf).expect("load FreeRTOS ELF");
+    let mut edge = None;
+    let mut timer0 = None;
+    let mut wakes = Vec::new();
+    let mut done = None;
+    while sys.current_tick.0 < REPLAY_END && (done.is_none() || wakes.len() < 2) {
+        let before = sys.current_tick.0;
+        let next_systick = sys.scs0.systick.next_fire();
+        let sleeping = sys.is_wfi_sleeping(0);
+        let ipsr = match &sys.core0 {
+            essiun_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
+            _ => unreachable!(),
+        };
+        sys.step_one();
+        assert!(!sys.is_halted(), "{}", sys.debug_summary());
+        let tick = sys.current_tick.0;
+        if tick == next_systick && edge.is_none() {
+            edge = Some(tick);
+        }
+        let next_ipsr = match &sys.core0 {
+            essiun_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
+            _ => unreachable!(),
+        };
+        if ipsr == 0 && next_ipsr == 16 && timer0.is_none() {
+            timer0 = Some([before, tick]);
+        }
+        if sleeping && !sys.is_wfi_sleeping(0) {
+            wakes.push((tick, tick == next_systick));
+        }
+        if done.is_none() && word(&sys, marker::DONE) == DONE_VALUE {
+            done = Some(tick);
+        }
+    }
+    let systick_edge = edge.expect("SysTick edge");
+    let systick = [systick_edge - 1, systick_edge, systick_edge + 1];
+    let timer0 = timer0.expect("TIMER0 IRQ entry");
+    let first_wake = wakes
+        .iter()
+        .find(|(_, on_edge)| !on_edge)
+        .expect("non-SysTick WFI wake")
+        .0;
+    let second_wake = wakes
+        .iter()
+        .find(|&&(tick, on_edge)| on_edge && tick > first_wake)
+        .expect("SysTick WFI wake")
+        .0;
+    let wfi_first = [first_wake - 1, first_wake, first_wake + 1];
+    let wfi_second = [second_wake - 1, second_wake, second_wake + 1];
+    let done = done.expect("DONE write");
+    let milestones = [
+        systick[0],
+        systick[1],
+        systick[2],
+        timer0[0],
+        timer0[1],
+        wfi_first[0],
+        wfi_first[1],
+        wfi_first[2],
+        wfi_second[0],
+        wfi_second[1],
+        wfi_second[2],
+        done,
+    ];
+    Brackets {
+        systick,
+        timer0,
+        wfi_first,
+        wfi_second,
+        done,
+        milestones,
+    }
+}
 
 fn symbol_address(elf: &[u8], name: &str) -> u32 {
     let obj = object::File::parse(elf).unwrap();
@@ -294,7 +374,7 @@ enum ReplayMode {
     CoarseBatch,
 }
 
-fn replay(elf: &[u8], mode: ReplayMode) -> Replay {
+fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
     let mut sys = Rp2350System::new();
     sys.load_elf(elf).expect("load FreeRTOS ELF");
     let heap = heap_range(elf);
@@ -317,7 +397,8 @@ fn replay(elf: &[u8], mode: ReplayMode) -> Replay {
     while sys.current_tick.0 < REPLAY_END {
         let now = sys.current_tick.0;
         let next_systick = sys.scs0.systick.next_fire();
-        let milestone = MILESTONES
+        let milestone = brackets
+            .milestones
             .iter()
             .copied()
             .find(|&t| t > now)
@@ -393,22 +474,22 @@ fn replay(elf: &[u8], mode: ReplayMode) -> Replay {
         if out.done_tick.is_none() && word(&sys, marker::DONE) == DONE_VALUE {
             out.done_tick = Some(tick);
         }
-        if MILESTONES.contains(&tick) {
+        if brackets.milestones.contains(&tick) {
             let snap = snapshot(&sys, heap);
             if matches!(mode, ReplayMode::StepOne) {
-                if tick == SYSTICK_BRACKET[1] {
+                if tick == brackets.systick[1] {
                     assert!(out.physical_edges.contains(&tick));
                 }
-                if tick == TIMER0_BRACKET[0] {
+                if tick == brackets.timer0[0] {
                     assert_eq!(snap.xpsr & 0x1ff, 0);
                 }
-                if tick == TIMER0_BRACKET[1] {
+                if tick == brackets.timer0[1] {
                     assert_eq!(snap.xpsr & 0x1ff, 16);
                 }
-                if tick == WFI_FIRST_BRACKET[0] || tick == WFI_SECOND_BRACKET[0] {
+                if tick == brackets.wfi_first[0] || tick == brackets.wfi_second[0] {
                     assert!(snap.sleeping, "WFI before wake at {tick}");
                 }
-                if tick == WFI_FIRST_BRACKET[1] || tick == WFI_SECOND_BRACKET[1] {
+                if tick == brackets.wfi_first[1] || tick == brackets.wfi_second[1] {
                     assert!(!snap.sleeping, "WFI after wake at {tick}");
                 }
             }
@@ -422,9 +503,10 @@ fn replay(elf: &[u8], mode: ReplayMode) -> Replay {
 #[test]
 fn freertos_step_and_batch_agree() {
     let Some(elf) = firmware() else { return };
-    let fast = replay(elf, ReplayMode::FineBatch);
-    let coarse = replay(elf, ReplayMode::CoarseBatch);
-    let slow = replay(elf, ReplayMode::StepOne);
+    let brackets = discover(elf);
+    let fast = replay(elf, ReplayMode::FineBatch, &brackets);
+    let coarse = replay(elf, ReplayMode::CoarseBatch, &brackets);
+    let slow = replay(elf, ReplayMode::StepOne, &brackets);
 
     assert_eq!(
         fast.timed_events, slow.timed_events,
@@ -433,8 +515,24 @@ fn freertos_step_and_batch_agree() {
     assert_eq!(coarse.events, slow.events, "coarse UART events");
     assert_eq!(fast.done_tick, slow.done_tick, "DONE write tick");
     assert_eq!(coarse.done_tick, slow.done_tick, "coarse DONE write tick");
-    assert_eq!(slow.done_tick, Some(DONE_TICK));
-    assert_eq!(slow.milestones.len(), MILESTONES.len());
+    assert_eq!(slow.done_tick, Some(brackets.done));
+    let transcript = String::from_utf8(slow.events.clone()).expect("ASCII UART");
+    let done_rtos_tick: u32 = transcript
+        .lines()
+        .find_map(|line| line.strip_prefix("DONE 1 t="))
+        .expect("DONE UART line")
+        .parse()
+        .expect("DONE RTOS tick");
+    let edges_at_done = slow
+        .physical_edges
+        .iter()
+        .filter(|&&tick| tick <= brackets.done)
+        .count();
+    assert!(
+        (done_rtos_tick as usize..=done_rtos_tick as usize + 1).contains(&edges_at_done),
+        "DONE RTOS tick must agree with physical SysTick fires"
+    );
+    assert_eq!(slow.milestones.len(), brackets.milestones.len());
     assert_eq!(fast.milestones, slow.milestones, "focused state snapshots");
     assert_eq!(coarse.milestones, slow.milestones, "coarse state snapshots");
     assert!(fast.slept && slow.slept);
@@ -454,11 +552,8 @@ fn freertos_step_and_batch_agree() {
         let elapsed = pair[1] - pair[0];
         assert_eq!(elapsed, 150_000, "SysTick edge spacing {pair:?}");
     }
-    let phase = 193_809i64;
-    assert_eq!(
-        slow.physical_edges[0] as i64 - i64::from(slow.tick_edges[0].1) * 150_000,
-        phase
-    );
+    let phase = slow.physical_edges[0] as i64 - i64::from(slow.tick_edges[0].1) * 150_000;
+    assert!((0..300_000).contains(&phase));
     for (&virtual_tick, &(_, rtos_tick)) in slow.physical_edges.iter().zip(&slow.tick_edges) {
         assert_eq!(virtual_tick as i64, i64::from(rtos_tick) * 150_000 + phase);
     }

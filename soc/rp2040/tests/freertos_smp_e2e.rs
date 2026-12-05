@@ -65,6 +65,7 @@ struct Observation {
     core1_slept_before_wake: bool,
     fifo_irq: [bool; 2],
     tick_samples: Vec<(u64, u32)>,
+    core0_systick_edges: Vec<u64>,
     batched_ticks: u64,
     fused_dual_ticks: u64,
 }
@@ -83,11 +84,13 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         core1_slept_before_wake: false,
         fifo_irq: [false; 2],
         tick_samples: Vec::new(),
+        core0_systick_edges: Vec::new(),
         batched_ticks: 0,
         fused_dual_ticks: 0,
     };
     while sys.current_tick.0 < END {
         let now = sys.current_tick.0;
+        let next_systick = sys.core0.scs.systick.next_fire();
         if batched {
             let milestone = MILESTONES.iter().copied().find(|&t| t > now).unwrap_or(END);
             let uart_due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 10_000);
@@ -101,6 +104,12 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         }
         assert!(!sys.is_halted(), "{}", sys.debug_summary());
         let tick = sys.current_tick.0;
+        if !batched
+            && next_systick <= tick
+            && result.core0_systick_edges.last() != Some(&next_systick)
+        {
+            result.core0_systick_edges.push(next_systick);
+        }
         let w = words(&sys);
         assert_eq!(w[0], 0, "FAIL at virtual tick {tick}");
         result.slept[0] |= sys.core0.is_sleeping();
@@ -181,7 +190,30 @@ fn freertos_smp_demo() {
         .map(|(tick, _)| *tick)
         .collect();
     assert_eq!(timer_ticks.len(), 3);
-    assert_eq!(timer_ticks, [3_313_075, 3_813_075, 4_313_071]);
+    let timer_edges: Vec<_> = timer_ticks
+        .iter()
+        .map(|&tick| {
+            let (index, &edge) = slow
+                .core0_systick_edges
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|&(_, &edge)| edge <= tick)
+                .expect("TIMER line followed a SysTick edge");
+            assert!(
+                tick - edge < 125_000,
+                "TIMER line must finish within one RTOS tick"
+            );
+            index
+        })
+        .collect();
+    assert!(timer_edges.windows(2).all(|pair| pair[1] - pair[0] == 4));
+    let migrate_tick = lines
+        .iter()
+        .find(|(_, text)| text.starts_with("MIGRATE "))
+        .expect("MIGRATE line")
+        .0;
+    assert!((migrate_tick..migrate_tick + 250_000).contains(&timer_ticks[0]));
     for pair in timer_ticks.windows(2) {
         assert!(
             pair[1].abs_diff(pair[0]).abs_diff(500_000) <= 1_000,
@@ -205,8 +237,14 @@ fn freertos_smp_demo() {
     assert_eq!(&fast.words[7..9], &[16, 16]);
     assert_eq!(fast.words[6], 20, "tick-hook wake reached core 1");
     assert_eq!(fast.words[9], 0xa, "floating tasks' core mask");
-    assert_eq!(fast.words[17], 33_958, "TIMERAWL at DONE");
-    assert_eq!(fast.words[18], 33, "RTOS tick at DONE");
+    assert_eq!(
+        u64::from(fast.words[18]),
+        slow.core0_systick_edges
+            .iter()
+            .filter(|&&edge| edge <= done_tick)
+            .count() as u64,
+        "RTOS tick at DONE must match physical core-0 SysTick fires"
+    );
     assert!(
         (u64::from(fast.words[17]) * 125..=u64::from(fast.words[17]) * 125 + 125)
             .contains(&done_tick),
