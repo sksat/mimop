@@ -15,6 +15,7 @@ use essiun_rp2350::system::{ArchSel, Rp2350System};
 
 /// GPIO25 — onboard LED (same pin as Pico 1).
 const LED_GPIO: u8 = 25;
+const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 
 /// Raspberry Pi Pico 2 board: a thin wrapper that delegates to
 /// [`Rp2350System`] and adds the GPIO25 LED.
@@ -676,6 +677,11 @@ mod board_io_contract_tests {
         board.drive_gpio(2, None).unwrap();
         assert_eq!(board.external_gpio_drive(), GpioDrive::default());
         assert!(matches!(
+            board.drive_gpio(30, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
             board.drive_gpio(48, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
@@ -696,7 +702,7 @@ mod board_io_contract_tests {
 impl essiun_core::board_io::BoardInput for Pico2System {
     fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
         essiun_core::board_io::InputCapabilities {
-            gpio_drive_mask: (1u64 << 30) - 1,
+            gpio_drive_mask: HOST_DRIVE_MASK,
             buttons: Vec::new(),
             adc_channels: 0,
             paced_uart_ports: 0b11,
@@ -708,7 +714,7 @@ impl essiun_core::board_io::BoardInput for Pico2System {
         pin: u8,
         level: Option<bool>,
     ) -> Result<(), essiun_core::board_io::InputError> {
-        if pin >= 48 {
+        if pin >= 64 || HOST_DRIVE_MASK & (1u64 << pin) == 0 {
             return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));

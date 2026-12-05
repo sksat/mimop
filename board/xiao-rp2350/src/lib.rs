@@ -26,6 +26,7 @@ const LED_USER_GPIO: u8 = 25;
 const NEOPIXEL_DATA_GPIO: u8 = 22;
 /// Onboard WS2812 power switch (active-high).
 const NEOPIXEL_POWER_GPIO: u8 = 23;
+const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 
 /// Board identity, flash size, and 14-pin header map for the Seeeduino XIAO RP2350.
 pub struct XiaoRp2350Meta;
@@ -698,6 +699,11 @@ mod board_io_contract_tests {
         board.drive_gpio(2, None).unwrap();
         assert_eq!(board.external_gpio_drive(), GpioDrive::default());
         assert!(matches!(
+            board.drive_gpio(30, Some(true)),
+            Err(InputError::InvalidArgument(_))
+        ));
+        assert_eq!(board.external_gpio_drive(), GpioDrive::default());
+        assert!(matches!(
             board.drive_gpio(48, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
@@ -718,7 +724,7 @@ mod board_io_contract_tests {
 impl essiun_core::board_io::BoardInput for XiaoRp2350System {
     fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
         essiun_core::board_io::InputCapabilities {
-            gpio_drive_mask: (1u64 << 30) - 1,
+            gpio_drive_mask: HOST_DRIVE_MASK,
             buttons: Vec::new(),
             adc_channels: 0,
             paced_uart_ports: 0b11,
@@ -730,7 +736,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
         pin: u8,
         level: Option<bool>,
     ) -> Result<(), essiun_core::board_io::InputError> {
-        if pin >= 48 {
+        if pin >= 64 || HOST_DRIVE_MASK & (1u64 << pin) == 0 {
             return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
