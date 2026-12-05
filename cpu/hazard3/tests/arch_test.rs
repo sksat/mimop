@@ -93,6 +93,20 @@ fn checkout() -> PathBuf {
 fn config_dir() -> PathBuf {
     base().join("arch-test")
 }
+fn clang() -> String {
+    std::env::var("ESSIUN_ACT_CLANG").unwrap_or_else(|_| "clang".to_owned())
+}
+fn clang_major_version(output: &str) -> Option<u32> {
+    output
+        .lines()
+        .next()?
+        .split_once("clang version ")?
+        .1
+        .split_once('.')?
+        .0
+        .parse()
+        .ok()
+}
 fn available() -> bool {
     let root = checkout();
     if !root.join("tests/env/riscv_arch_test.h").exists() {
@@ -113,22 +127,41 @@ fn available() -> bool {
             "ACT4 revision"
         );
     }
-    let clang = Command::new("clang")
+    let compiler = clang();
+    let version = Command::new(&compiler).arg("--version").output();
+    let Some(version) = version.ok().filter(|o| o.status.success()) else {
+        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "missing ACT compiler {compiler}; set ESSIUN_ACT_CLANG to clang 20 or newer"
+        ));
+        return false;
+    };
+    let version_line = String::from_utf8_lossy(&version.stdout);
+    let major = clang_major_version(&version_line);
+    if major.is_none_or(|v| v < 20) {
+        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "ACT compiler {compiler} is {} (minimum clang 20: ACT4 needs zaamo in -march and new CSR names); set ESSIUN_ACT_CLANG",
+            version_line.lines().next().unwrap_or("unknown version")
+        ));
+        return false;
+    }
+    let temp = essiun_testkit::scratch::ScratchDir::new("act-toolchain");
+    let source = temp.join("probe.S");
+    fs::write(&source, ".globl _start\n_start: nop\n").expect("write ACT linker probe");
+    let linked = Command::new(&compiler)
         .args([
             "--target=riscv32-unknown-elf",
-            "-c",
-            "-x",
-            "assembler",
-            "/dev/null",
-            "-o",
-            "/dev/null",
+            "-nostdlib",
+            "-fuse-ld=lld",
+            "-Wl,-e,_start",
         ])
+        .arg(&source)
+        .arg("-o")
+        .arg(temp.join("probe.elf"))
         .output();
-    let lld = Command::new("ld.lld").arg("--version").output();
-    if !clang.is_ok_and(|o| o.status.success()) || !lld.is_ok_and(|o| o.status.success()) {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "missing clang riscv32 target or ld.lld",
-        );
+    if !linked.is_ok_and(|o| o.status.success()) {
+        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "ACT compiler {compiler} cannot link riscv32 with -fuse-ld=lld; set ESSIUN_ACT_CLANG"
+        ));
         return false;
     }
     true
@@ -311,7 +344,7 @@ fn zero_width_mtval_uses_zero_in_trap_expectations() {
 fn build(case: &Case, out: &Path, signature: bool, result: Option<&Path>) -> Result<(), String> {
     let source = checkout().join("tests").join(&case.relative);
     let name = case.relative.file_name().unwrap().to_string_lossy();
-    let mut cmd = Command::new("clang");
+    let mut cmd = Command::new(clang());
     cmd.args([
         "--target=riscv32-unknown-elf",
         "-mabi=ilp32",
@@ -326,7 +359,6 @@ fn build(case: &Case, out: &Path, signature: bool, result: Option<&Path>) -> Res
     .arg(format!("-I{}", config_dir().display()))
     .arg(format!("-I{}", checkout().join("tests/env").display()))
     .arg(format!("-T{}", config_dir().join("link.ld").display()))
-    .arg("-Wl,--defsym=__stack_size=128")
     .arg("-DTEST_FLEN=32")
     .arg(format!("-DTEST_FILE=\"{name}\""))
     .arg("-DXLEN=32");
@@ -701,7 +733,7 @@ fn regenerate_arch_test_references() {
         "submodule: {COMMIT}\nQEMU: {}\nclang: {}\n",
         String::from_utf8_lossy(&version.stdout).trim(),
         String::from_utf8_lossy(
-            &Command::new("clang")
+            &Command::new(clang())
                 .arg("--version")
                 .output()
                 .unwrap()
@@ -801,6 +833,15 @@ fn regenerate_arch_test_references() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parse_clang_major_version() {
+        assert_eq!(
+            clang_major_version("Ubuntu clang version 20.1.2 (build)\n"),
+            Some(20)
+        );
+        assert_eq!(clang_major_version("clang version 23.1.5\n"), Some(23));
+        assert_eq!(clang_major_version("garbage\n"), None);
+    }
     #[test]
     fn constraint_language() {
         assert!(constraint_holds("NUM_PMP_ENTRIES", "'>0'"));

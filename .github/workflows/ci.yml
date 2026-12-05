@@ -14,8 +14,8 @@ env:
 # (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
 # toolchain underneath this workflow at once: the apt packages the `rust` job
 # installs (binutils-arm-none-eabi, gcc-arm-none-eabi, gdb-multiarch,
-# binutils-avr, clang, lld, lldb) feed the firmware ELF builds and the
-# gdb/lldb-backed tests, and the
+# binutils-avr, clang, lld, clang-20, lld-20, lldb) feed the firmware ELF
+# builds and the gdb/lldb-backed tests, and the
 # system CPython that `uv sync` picks up moves with the image too. Pinning turns
 # "CI broke this morning and nothing in the repo changed" into an explicit,
 # reviewable bump. Same reasoning as the `uses:` pins below.
@@ -95,7 +95,7 @@ jobs:
             soc/rp2040/tests/firmware-defmt -> target
             soc/rp2040/tests/firmware-embassy -> target
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr clang lld lldb
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr clang lld clang-20 lld-20 lldb
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
@@ -142,6 +142,8 @@ jobs:
       - run: cargo test --workspace
         env:
           ESSIUN_REQUIRE_FIRMWARE: "1"
+          # Default clang 18 cannot assemble ACT4; signatures need stable ELF layout.
+          ESSIUN_ACT_CLANG: clang-20
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
