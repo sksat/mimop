@@ -259,7 +259,8 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c_hardfp",
         Path::Fused(90.0),
     ),
-    // FreeRTOS tasks, queue, timer, IRQs, FP switching and idle WFI; 99.97% batched.
+    // FreeRTOS tasks, queue, timer, IRQs, FP switching and idle WFI; 99.96% batched
+    // (1,999,217 of the 2,000,000 measured ticks after the 200,000-tick warmup).
     (
         "rp2350",
         "freertos",
@@ -413,6 +414,13 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
     for &(soc, name, _, kind, _) in SPECS {
         if !built.insert((soc, name)) {
             continue;
+        }
+        if kind == "m33_freertos"
+            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/freertos-kernel/tasks.c")
+                .exists()
+        {
+            return Err("missing FreeRTOS-Kernel submodule for rp2350/freertos: run `git submodule update --init third_party/freertos-kernel`".to_owned());
         }
         let path = out.join(soc).join(format!("{name}.elf"));
         let manifest = env!("CARGO_MANIFEST_DIR");

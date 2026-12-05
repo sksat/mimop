@@ -9,7 +9,7 @@ fn tiny_native_runs() {
     let out = std::env::temp_dir().join(format!("essiun-icount-test-{}", std::process::id()));
     let _cleanup = Cleanup(out.clone());
     if let Err(e) = essiun_icount::workloads::build_all(&out) {
-        if e.contains("missing toolchain") {
+        if e.contains("missing toolchain") || e.contains("missing FreeRTOS-Kernel submodule") {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
