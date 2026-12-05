@@ -251,6 +251,8 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 pub(crate) trait CliBoard:
     BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals
 {
+    /// A halted CPU cannot advance timed UART frames; make queued output visible.
+    fn flush_uart_on_halt(&mut self) {}
     /// Optional: load external circuit. Default returns error.
     fn load_circuit(&mut self, _graph: &CircuitGraph) -> Result<(), String> {
         Err("circuit not supported for this board".into())
@@ -483,6 +485,10 @@ impl CliBoard for XiaoRp2040System {
 }
 
 impl CliBoard for Pico2System {
+    fn flush_uart_on_halt(&mut self) {
+        self.soc_mut().periph.uart0.write(0x30, 0);
+        self.soc_mut().periph.uart1.write(0x30, 0);
+    }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
             self.soc()
@@ -510,6 +516,10 @@ impl CliBoard for Pico2System {
 }
 
 impl CliBoard for XiaoRp2350System {
+    fn flush_uart_on_halt(&mut self) {
+        self.soc_mut().periph.uart0.write(0x30, 0);
+        self.soc_mut().periph.uart1.write(0x30, 0);
+    }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
             self.soc()
@@ -998,6 +1008,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
 
     let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
 
+    if sys.is_halted() {
+        sys.flush_uart_on_halt();
+    }
     let report = session.finish(sys.as_mut())?;
     for warning in &report.warnings {
         eprintln!("input: {warning}");
