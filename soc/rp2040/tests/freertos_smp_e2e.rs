@@ -1,0 +1,203 @@
+//! Upstream FreeRTOS RP2040 SMP port on deterministic virtual time.
+use essiun_core::time::Tick;
+use essiun_rp2040::system::Rp2040System;
+use essiun_testkit::firmware::{M0Project, build_m0_project};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+const BASE: u32 = 0x2004_1000;
+const DONE_VALUE: u32 = 0x444f_4e45;
+const END: u64 = 4_800_000;
+const MILESTONES: [u64; 6] = [100_000, 500_000, 2_400_000, 2_800_000, 4_000_000, 4_600_000];
+static FIRMWARE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+fn firmware() -> Option<&'static Vec<u8>> {
+    FIRMWARE
+        .get_or_init(|| {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let dir = root.join("tests/firmware-freertos-smp");
+            let old = root.join("tests/firmware-freertos");
+            let kernel = root.join("../../third_party/freertos-kernel");
+            if !kernel.join("tasks.c").exists() {
+                essiun_testkit::toolchain::require_toolchain_or_skip(
+                    "FreeRTOS-Kernel submodule not initialised; run \
+                     `git submodule update --init third_party/freertos-kernel`",
+                );
+                return None;
+            }
+            let port = kernel.join("portable/ThirdParty/GCC/RP2040");
+            let sources = [
+                dir.join("startup.s"),
+                dir.join("main.c"),
+                dir.join("sdk-shim/multicore.c"),
+                old.join("uart.c"),
+                old.join("libc_min.c"),
+                kernel.join("tasks.c"),
+                kernel.join("list.c"),
+                kernel.join("queue.c"),
+                kernel.join("timers.c"),
+                kernel.join("event_groups.c"),
+                kernel.join("portable/MemMang/heap_4.c"),
+                port.join("port.c"),
+            ];
+            let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+            build_m0_project(&M0Project {
+                sources: &refs,
+                includes: &[
+                    &dir,
+                    &dir.join("sdk-shim"),
+                    &kernel.join("include"),
+                    &port.join("include"),
+                ],
+                defines: &[],
+                linker_script: &dir.join("minimal.ld"),
+            })
+        })
+        .as_ref()
+}
+#[derive(Debug, PartialEq, Eq)]
+struct Observation {
+    uart: Vec<(u64, u8)>,
+    done_tick: Option<u64>,
+    milestones: Vec<(u64, String, String, String, String, [u32; 17])>,
+    words: [u32; 17],
+    slept: [bool; 2],
+    core1_slept_before_wake: bool,
+    fifo_irq: [bool; 2],
+    tick_samples: Vec<(u64, u32)>,
+    batched_ticks: u64,
+}
+fn words(sys: &Rp2040System) -> [u32; 17] {
+    std::array::from_fn(|i| sys.bus.sram().read32(BASE + (i as u32) * 4).unwrap())
+}
+fn replay(elf: &[u8], batched: bool) -> Observation {
+    let mut sys = Rp2040System::new();
+    sys.load_elf(elf).expect("load SMP firmware");
+    let mut result = Observation {
+        uart: Vec::new(),
+        done_tick: None,
+        milestones: Vec::new(),
+        words: [0; 17],
+        slept: [false; 2],
+        core1_slept_before_wake: false,
+        fifo_irq: [false; 2],
+        tick_samples: Vec::new(),
+        batched_ticks: 0,
+    };
+    while sys.current_tick.0 < END {
+        let now = sys.current_tick.0;
+        if batched {
+            let milestone = MILESTONES.iter().copied().find(|&t| t > now).unwrap_or(END);
+            let uart_due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 10_000);
+            let stride = if (3_800_000..4_400_000).contains(&now) && result.done_tick.is_none() {
+                1
+            } else {
+                10_000
+            };
+            let target = (now + stride)
+                .min(uart_due.max(now + 1))
+                .min(milestone)
+                .min(END);
+            sys.run_until(Tick(target));
+        } else {
+            sys.step_one();
+        }
+        assert!(!sys.is_halted(), "{}", sys.debug_summary());
+        let tick = sys.current_tick.0;
+        let w = words(&sys);
+        assert_eq!(w[0], 0, "FAIL at virtual tick {tick}");
+        result.slept[0] |= sys.core0.is_sleeping();
+        result.slept[1] |= sys.core1.is_sleeping();
+        result.core1_slept_before_wake |=
+            (2_400_000..2_500_000).contains(&tick) && w[6] == 0 && sys.core1.is_sleeping();
+        result.fifo_irq[0] |= sys.core0.cpu.ipsr == 31;
+        result.fifo_irq[1] |= sys.core1.cpu.ipsr == 32;
+        if !batched && w[12] as usize > result.tick_samples.len() {
+            assert_eq!(w[12] as usize, result.tick_samples.len() + 1);
+            result
+                .tick_samples
+                .push((tick, w[13 + result.tick_samples.len()]));
+        }
+        result
+            .uart
+            .extend(sys.periph.uart0.drain_tx().into_iter().map(|b| (tick, b)));
+        if result.done_tick.is_none() && w[1] == DONE_VALUE {
+            result.done_tick = Some(tick);
+        }
+        if MILESTONES.contains(&tick) {
+            result.milestones.push((
+                tick,
+                format!("{:?}", sys.core0.cpu),
+                format!("{:?}", sys.core0.scs),
+                format!("{:?}", sys.core1.cpu),
+                format!("{:?}", sys.core1.scs),
+                w,
+            ));
+        }
+    }
+    result.words = words(&sys);
+    result.batched_ticks = sys.batched_ticks();
+    result
+}
+#[test]
+fn freertos_smp_demo() {
+    let Some(elf) = firmware() else { return };
+    let start = Instant::now();
+    let fast = replay(elf, true);
+    let slow = replay(elf, false);
+    let second = replay(elf, true);
+    eprintln!("FreeRTOS SMP E2E wall time: {:.2?}", start.elapsed());
+    assert_eq!(fast.uart, slow.uart, "UART completion ticks");
+    assert_eq!(fast.done_tick, slow.done_tick, "DONE write tick");
+    assert_eq!(fast.words, slow.words, "SMP SRAM words");
+    assert_eq!(fast.milestones, slow.milestones, "both CPU and SCS states");
+    assert_eq!(fast.milestones.len(), MILESTONES.len());
+    assert_eq!(fast, second, "independent run_until replays");
+    assert!(fast.batched_ticks > 0);
+    assert!(slow.slept.into_iter().all(|v| v), "both cores executed WFI");
+    assert!(
+        slow.core1_slept_before_wake,
+        "core 1 slept before tick-hook wake"
+    );
+    assert!(
+        slow.fifo_irq.into_iter().all(|v| v),
+        "both FIFO IRQ handlers entered"
+    );
+    let transcript: Vec<_> = fast.uart.iter().map(|&(_, b)| b).collect();
+    assert_eq!(
+        transcript,
+        include_bytes!("firmware-freertos-smp/expected/freertos_smp_demo.txt")
+    );
+    assert!(fast.done_tick.is_some(), "DONE was not reached");
+    assert_eq!(fast.words[0], 0);
+    assert_eq!(fast.words[1], DONE_VALUE);
+    assert_eq!(&fast.words[4..6], &[3, 3], "both pinned tasks ran");
+    assert_eq!(&fast.words[7..9], &[16, 16]);
+    assert_eq!(fast.words[6], 20, "tick-hook wake reached core 1");
+    for task in 0..2 {
+        assert_ne!(
+            fast.words[9] & (3 << (task * 2)),
+            0,
+            "floating task {task} ran"
+        );
+    }
+    assert!(
+        fast.words[2] > 0 && fast.words[3] > 0,
+        "idle hooks ran on both cores"
+    );
+    assert!(fast.words[10] + fast.words[11] > 0, "passive idle hook ran");
+    assert_eq!(fast.words[12], 4);
+    assert_eq!(
+        slow.tick_samples
+            .iter()
+            .map(|&(_, t)| t)
+            .collect::<Vec<_>>(),
+        [3, 10, 20, 30]
+    );
+    for &(physical, rtos) in &slow.tick_samples {
+        assert!(
+            (physical / 125_000).abs_diff(u64::from(rtos)) <= 1,
+            "RTOS tick {rtos} at {physical}"
+        );
+    }
+}
