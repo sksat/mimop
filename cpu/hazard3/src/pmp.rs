@@ -19,6 +19,7 @@ pub(crate) struct Pmp {
     m_bits: u16,
     enabled: u16,
     applies_m: u16,
+    standard_permissions: bool,
 }
 
 impl Pmp {
@@ -38,6 +39,7 @@ impl Pmp {
             m_bits: 0,
             enabled: 0,
             applies_m: 0,
+            standard_permissions: cfg.pmp_standard_permissions,
         };
         let low = (1u32 << cfg.pmp_grain.saturating_sub(1)) - 1;
         for i in 0..this.count {
@@ -155,9 +157,9 @@ impl Pmp {
                 if priv_mode == Priv::Machine && self.applies_m & (1 << i) == 0 {
                     return true;
                 }
-                // RP2350-E6: the implemented order is X/W/R at bits 0/1/2
-                // (datasheet 3.8.8, erratum E6; Hazard3 commit 7d37029).
-                return (!read || r.cfg & 4 != 0) && (!write || r.cfg & 2 != 0);
+                // RP2350-E6 uses X/W/R; Hazard3 7d37029 corrected R/W/X.
+                let read_bit = if self.standard_permissions { 1 } else { 4 };
+                return (!read || r.cfg & read_bit != 0) && (!write || r.cfg & 2 != 0);
             }
         }
         priv_mode == Priv::Machine
@@ -179,10 +181,9 @@ impl Pmp {
                 if len == 4 && first != second {
                     return false;
                 }
-                // RP2350-E6 places execute at bit 0 (datasheet 3.8.8;
-                // corrected upstream by Hazard3 commit 7d37029).
+                // RP2350-E6 places execute at bit 0 (datasheet 3.8.8).
                 return (priv_mode == Priv::Machine && self.applies_m & (1 << i) == 0)
-                    || r.cfg & 1 != 0;
+                    || r.cfg & (if self.standard_permissions { 4 } else { 1 }) != 0;
             }
         }
         priv_mode == Priv::Machine
@@ -193,6 +194,22 @@ impl Pmp {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn standard_permission_order() {
+        let cfg = Hazard3Config {
+            pmp_standard_permissions: true,
+            ..Hazard3Config::default()
+        };
+        let mut p = Pmp::new(&cfg);
+        p.write(0x3b0, 0x2000_0003);
+        p.write(0x3a0, 0x19);
+        assert!(p.permits_data(0x8000_0000, Priv::User, true, false));
+        assert!(!p.permits_fetch(0x8000_0000, 4, Priv::User));
+        p.write(0x3a0, 0x1c);
+        assert!(!p.permits_data(0x8000_0000, Priv::User, true, false));
+        assert!(p.permits_fetch(0x8000_0000, 4, Priv::User));
+    }
 
     #[test]
     fn lock_and_machine_mask() {

@@ -39,6 +39,24 @@ jobs:
         run: |
           git submodule update --init third_party/freertos-kernel
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+      # riscv-arch-test checks out to ~700 MB, nearly all of it F/D/Zfh/RV64
+      # suites Hazard3 does not run; fetch only the pinned commit's
+      # directories that cpu/hazard3/tests/arch_test.rs selects from.
+      - name: Fetch riscv-arch-test (sparse)
+        run: |
+          p=cpu/hazard3/tests/riscv-arch-test
+          sha=$(git rev-parse "HEAD:$p")
+          url=$(git config -f .gitmodules "submodule.$p.url")
+          git -C "$p" init -q
+          git -C "$p" remote add origin "$url"
+          git -C "$p" sparse-checkout set tests/env tests/priv/PMP \
+            tests/rv32i/I tests/rv32i/M tests/rv32i/Zmmul tests/rv32i/Zaamo \
+            tests/rv32i/Zalrsc tests/rv32i/Zca tests/rv32i/Zcb tests/rv32i/Zba \
+            tests/rv32i/Zbb tests/rv32i/Zbs tests/rv32i/Zbkb tests/rv32i/Zicsr \
+            tests/rv32i/Zifencei tests/rv32i/Zicntr tests/rv32i/Zihintpause \
+            tests/rv32i/Zihintntl
+          git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C "$p" checkout -q FETCH_HEAD
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

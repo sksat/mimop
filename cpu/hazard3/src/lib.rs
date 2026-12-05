@@ -22,10 +22,10 @@
 //! - NAPOT `pmpaddr` readback clears hidden low bits (`hazard3_pmp.v:132-143`).
 //! - Data PMP matches the first byte only (`hazard3_pmp.v:204-213`); this is
 //!   exact for the naturally aligned accesses issued by this interpreter.
-//! - RP2350-E6 implements PMP permissions as X/W/R in bits 0/1/2, rather
-//!   than the later corrected Hazard3 order (RP2350 datasheet erratum E6;
-//!   upstream Hazard3 commit 7d37029). Hardwired config `0x1f` grants all
-//!   three permissions and is order independent.
+//! - RP2350-E6 implements PMP permissions as X/W/R in bits 0/1/2; the default
+//!   models this order. `Hazard3Config::pmp_standard_permissions` selects the
+//!   standard R/W/X order corrected in Hazard3 7d37029. Hardwired config
+//!   `0x1f` grants all three permissions in either order.
 
 mod cache;
 mod config;
