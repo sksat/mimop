@@ -1,0 +1,403 @@
+use crate::cache::DecodeCache;
+use crate::config::Hazard3Config;
+use crate::decode::{AtomicKind, CsrKind, Insn, LoadKind, StoreKind};
+use crate::exec;
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
+
+/// An instruction result. Traps set `mepc` to the instruction start and
+/// redirect `pc`; retry leaves architectural state and `pc` unchanged.
+/// Every active step advances enabled `mcycle`; `Retired` and ECALL/EBREAK traps advance enabled
+/// `minstret`; other traps and retries do not. WFI sleep with no wake event does no work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepOutcome {
+    Retired,
+    Trap { mcause: u32 },
+    AmoRetry,
+    Sleeping,
+}
+
+/// Architectural state for one Hazard3 hart.
+#[derive(Debug, Clone, Copy)]
+enum Fault {
+    Trap(u32),
+    AmoRetry,
+}
+
+pub struct Hart {
+    pub(crate) cfg: Hazard3Config,
+    x: [u32; 32],
+    pc: u32,
+    pub(crate) mstatus: u32,
+    pub(crate) mie: u32,
+    pub(crate) mip: u32,
+    pub(crate) mtvec: u32,
+    pub(crate) mscratch: u32,
+    pub(crate) mepc: u32,
+    pub(crate) mcause: u32,
+    pub(crate) inhibit: u32,
+    pub(crate) mcycle: u64,
+    pub(crate) minstret: u64,
+    /// Hazard3's local monitor is one bit; the reserved 16-byte granule
+    /// stands in for the RP2350 global exclusive monitor (datasheet 2.1.6),
+    /// which a plain bus without exclusive tracking does not provide.
+    reservation: Option<u32>,
+    sleeping: bool,
+}
+impl Hart {
+    pub fn new(cfg: Hazard3Config) -> Self {
+        Self {
+            pc: cfg.reset_vector,
+            mtvec: cfg.mtvec_reset & !2,
+            cfg,
+            x: [0; 32],
+            mstatus: 0x1800,
+            mie: 0,
+            mip: 0,
+            mscratch: 0,
+            mepc: 0,
+            mcause: 0,
+            inhibit: 5,
+            mcycle: 0,
+            minstret: 0,
+            reservation: None,
+            sleeping: false,
+        }
+    }
+    pub fn pc(&self) -> u32 {
+        self.pc
+    }
+    pub fn set_pc(&mut self, pc: u32) {
+        self.pc = pc
+    }
+    pub fn reg(&self, i: usize) -> u32 {
+        self.x[i]
+    }
+    pub fn set_reg(&mut self, i: usize, v: u32) {
+        if i != 0 {
+            self.x[i] = v
+        }
+    }
+    pub fn set_irq_lines(&mut self, msip: bool, mtip: bool, meip: bool) {
+        self.mip = (u32::from(msip) << 3) | (u32::from(mtip) << 7) | (u32::from(meip) << 11)
+    }
+    fn trap(&mut self, cause: u32) -> StepOutcome {
+        self.mepc = self.pc;
+        self.mcause = cause;
+        self.mstatus = (self.mstatus & !0x88) | ((self.mstatus & 8) << 4) | 0x1800;
+        let vector = if cause >> 31 != 0 && self.mtvec & 1 != 0 {
+            (cause & 15) << 2
+        } else {
+            0
+        };
+        // OR, not add, as in hazard3_csr.v; the RP2350 datasheet requires a
+        // 64-byte aligned vectored mtvec, so the two agree for valid bases.
+        self.pc = (self.mtvec & !3) | vector;
+        StepOutcome::Trap { mcause: cause }
+    }
+    fn cycle(&mut self) {
+        if self.inhibit & 1 == 0 {
+            self.mcycle = self.mcycle.wrapping_add(1)
+        }
+    }
+    fn retire(&mut self, written: Option<u16>, old_cycle: u64, old_instret: u64, old_inhibit: u32) {
+        fn advance(current: u64, old: u64, written: Option<u16>, low: u16, high: u16) -> u64 {
+            let advanced = old.wrapping_add(1);
+            match written {
+                Some(a) if a == low => (advanced & !0xffff_ffff) | (current & 0xffff_ffff),
+                Some(a) if a == high => (current & !0xffff_ffff) | (advanced & 0xffff_ffff),
+                _ => advanced,
+            }
+        }
+        if old_inhibit & 1 == 0 {
+            self.mcycle = advance(self.mcycle, old_cycle, written, 0xb00, 0xb80);
+        }
+        if old_inhibit & 4 == 0 {
+            self.minstret = advance(self.minstret, old_instret, written, 0xb02, 0xb82);
+        }
+    }
+    /// Execute one instruction or take an enabled interrupt. An AMO with a
+    /// failed exclusive write retries on the next call without committing.
+    pub fn step<Ctx, B: BusAccessor<Ctx>>(
+        &mut self,
+        bus: &mut B,
+        ctx: &Ctx,
+        cache: &mut DecodeCache,
+    ) -> StepOutcome {
+        let pending = self.mie & self.mip;
+        if self.sleeping && pending == 0 {
+            return StepOutcome::Sleeping;
+        }
+        self.sleeping = false;
+        if self.mstatus & 8 != 0 && pending != 0 {
+            let cause = if pending & 0x800 != 0 {
+                11
+            } else if pending & 8 != 0 {
+                3
+            } else {
+                7
+            };
+            let o = self.trap(0x8000_0000 | cause);
+            self.cycle();
+            return o;
+        }
+        let hw = match bus.fetch16(ctx, self.pc) {
+            Ok(v) => v,
+            Err(_) => {
+                let o = self.trap(1);
+                self.cycle();
+                return o;
+            }
+        };
+        let raw = if hw & 3 == 3 {
+            match bus.fetch16(ctx, self.pc.wrapping_add(2)) {
+                Ok(v) => (hw as u32) | ((v as u32) << 16),
+                Err(_) => {
+                    let o = self.trap(1);
+                    self.cycle();
+                    return o;
+                }
+            }
+        } else {
+            hw as u32
+        };
+        let d = cache.get(self.pc, raw);
+        let oldpc = self.pc;
+        let mut next = self.pc.wrapping_add(d.len as u32);
+        let mut written_counter = None;
+        let old_cycle = self.mcycle;
+        let old_instret = self.minstret;
+        let old_inhibit = self.inhibit;
+        let result: Result<(), Fault> = (|| {
+            match d.insn {
+                Insn::Illegal => return Err(Fault::Trap(2)),
+                Insn::Lui { rd, imm } => self.set_reg(rd as usize, imm),
+                Insn::Auipc { rd, imm } => self.set_reg(rd as usize, oldpc.wrapping_add(imm)),
+                Insn::Jal { rd, imm } => {
+                    self.set_reg(rd as usize, next);
+                    next = oldpc.wrapping_add(imm)
+                }
+                Insn::Jalr { rd, rs1, imm } => {
+                    let target = self.reg(rs1 as usize).wrapping_add(imm) & !1;
+                    self.set_reg(rd as usize, next);
+                    next = target
+                }
+                Insn::Branch {
+                    kind,
+                    rs1,
+                    rs2,
+                    imm,
+                } => {
+                    let a = self.reg(rs1 as usize);
+                    let b = self.reg(rs2 as usize);
+                    if exec::branch_taken(kind, a, b) {
+                        next = oldpc.wrapping_add(imm)
+                    }
+                }
+                Insn::Load { kind, rd, rs1, imm } => {
+                    let addr = self.reg(rs1 as usize).wrapping_add(imm);
+                    let width = match kind {
+                        LoadKind::Byte | LoadKind::ByteUnsigned => 1,
+                        LoadKind::Half | LoadKind::HalfUnsigned => 2,
+                        LoadKind::Word => 4,
+                    };
+                    if addr & (width - 1) != 0 {
+                        return Err(Fault::Trap(4));
+                    };
+                    let v = match kind {
+                        LoadKind::Byte | LoadKind::ByteUnsigned => {
+                            bus.read8(ctx, addr).map(u32::from)
+                        }
+                        LoadKind::Half | LoadKind::HalfUnsigned => {
+                            bus.read16(ctx, addr).map(u32::from)
+                        }
+                        LoadKind::Word => bus.read32(ctx, addr),
+                    }
+                    .map_err(|_| Fault::Trap(5))?;
+                    let value = match kind {
+                        LoadKind::Byte => (v as i8 as i32) as u32,
+                        LoadKind::Half => (v as i16 as i32) as u32,
+                        _ => v,
+                    };
+                    self.set_reg(rd as usize, value)
+                }
+                Insn::Store {
+                    kind,
+                    rs1,
+                    rs2,
+                    imm,
+                } => {
+                    let addr = self.reg(rs1 as usize).wrapping_add(imm);
+                    let width = match kind {
+                        StoreKind::Byte => 1,
+                        StoreKind::Half => 2,
+                        StoreKind::Word => 4,
+                    };
+                    if addr & (width - 1) != 0 {
+                        return Err(Fault::Trap(6));
+                    };
+                    let v = self.reg(rs2 as usize);
+                    match kind {
+                        StoreKind::Byte => bus.write8(ctx, addr, v as u8),
+                        StoreKind::Half => bus.write16(ctx, addr, v as u16),
+                        StoreKind::Word => bus.write32(ctx, addr, v),
+                    }
+                    .map_err(|_| Fault::Trap(7))?;
+                }
+                Insn::OpImm { kind, rd, rs1, imm } => {
+                    let a = self.reg(rs1 as usize);
+                    let v = exec::op_imm(kind, a, imm);
+                    self.set_reg(rd as usize, v)
+                }
+                Insn::Op {
+                    kind,
+                    rd,
+                    rs1,
+                    rs2,
+                    sub,
+                } => {
+                    let a = self.reg(rs1 as usize);
+                    let b = self.reg(rs2 as usize);
+                    let v = exec::op(kind, sub, a, b);
+                    self.set_reg(rd as usize, v)
+                }
+                Insn::Atomic { kind, rd, rs1, rs2 } => {
+                    if kind != AtomicKind::Sc {
+                        self.reservation = None;
+                    }
+                    let addr = self.reg(rs1 as usize);
+                    if addr & 3 != 0 {
+                        return Err(Fault::Trap(if kind == AtomicKind::Lr { 4 } else { 6 }));
+                    };
+                    match kind {
+                        AtomicKind::Lr => {
+                            let (v, ok) = bus
+                                .read_exclusive_status(ctx, addr, AccessWidth::Word)
+                                .map_err(|_| Fault::Trap(5))?;
+                            self.set_reg(rd as usize, v);
+                            self.reservation = ok.then_some(addr & !15)
+                        }
+                        AtomicKind::Sc => {
+                            let reserved = self.reservation == Some(addr & !15);
+                            self.reservation = None;
+                            bus.probe(ctx, addr, AccessWidth::Word, BusAccessKind::Write)
+                                .map_err(|_| Fault::Trap(7))?;
+                            let ok = if reserved {
+                                bus.write_exclusive(
+                                    ctx,
+                                    addr,
+                                    AccessWidth::Word,
+                                    self.reg(rs2 as usize),
+                                )
+                                .map_err(|_| Fault::Trap(7))?
+                            } else {
+                                false
+                            };
+                            self.set_reg(rd as usize, u32::from(!ok))
+                        }
+                        _ => {
+                            let (v, ok) = bus
+                                .read_exclusive_status(ctx, addr, AccessWidth::Word)
+                                .map_err(|_| Fault::Trap(7))?;
+                            if !ok {
+                                return Err(Fault::Trap(7));
+                            };
+                            let b = self.reg(rs2 as usize);
+                            let new = exec::amo(kind, v, b);
+                            self.reservation = None;
+                            if !bus
+                                .write_exclusive(ctx, addr, AccessWidth::Word, new)
+                                .map_err(|_| Fault::Trap(7))?
+                            {
+                                return Err(Fault::AmoRetry);
+                            }
+                            self.set_reg(rd as usize, v)
+                        }
+                    }
+                }
+                Insn::Csr {
+                    kind,
+                    rd,
+                    rs1,
+                    addr,
+                } => {
+                    let old = self.csr_read(addr).ok_or(Fault::Trap(2))?;
+                    let write =
+                        matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
+                    if write && !Self::csr_writable(addr) {
+                        return Err(Fault::Trap(2));
+                    };
+                    let src = if matches!(
+                        kind,
+                        CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
+                    ) {
+                        rs1 as u32
+                    } else {
+                        self.reg(rs1 as usize)
+                    };
+                    if write {
+                        let value = match kind {
+                            CsrKind::Write | CsrKind::WriteImmediate => src,
+                            CsrKind::Set | CsrKind::SetImmediate => old | src,
+                            CsrKind::Clear | CsrKind::ClearImmediate => old & !src,
+                        };
+                        self.csr_write(addr, value);
+                        if matches!(addr, 0xb00 | 0xb80 | 0xb02 | 0xb82) {
+                            written_counter = Some(addr);
+                        }
+                    }
+                    self.set_reg(rd as usize, old)
+                }
+                Insn::Fence | Insn::FenceI => {}
+                Insn::Ecall => return Err(Fault::Trap(11)),
+                Insn::Ebreak => return Err(Fault::Trap(3)),
+                Insn::Mret => {
+                    next = self.mepc;
+                    self.mstatus =
+                        (self.mstatus & !0x88) | ((self.mstatus & 0x80) >> 4) | 0x80 | 0x1800;
+                    self.reservation = None
+                }
+                Insn::Wfi => self.sleeping = true,
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.pc = next;
+                self.retire(written_counter, old_cycle, old_instret, old_inhibit);
+                StepOutcome::Retired
+            }
+            Err(Fault::AmoRetry) => {
+                self.cycle();
+                StepOutcome::AmoRetry
+            }
+            Err(Fault::Trap(cause)) => {
+                let o = self.trap(cause);
+                if matches!(cause, 3 | 11) && old_inhibit & 4 == 0 {
+                    self.minstret = self.minstret.wrapping_add(1);
+                }
+                self.cycle();
+                o
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use essiun_core::bus::MockBus;
+    use proptest::prelude::*;
+    proptest! {
+        #[test]
+        fn cache_and_uncached_match(ops in proptest::collection::vec((0u8..8,any::<u16>()),1..32)) {
+            let mut a=Hart::new(Hazard3Config::default());let mut b=Hart::new(Hazard3Config::default());
+            let mut bus_a=MockBus::new(0,4096);let mut bus_b=MockBus::new(0,4096);
+            for (i,(kind,imm)) in ops.iter().enumerate() {
+                let word=((u32::from(*imm)&0xfff)<<20)|(10<<15)|(u32::from(*kind)<<12)|(10<<7)|0x13;
+                bus_a.load((i*4) as u32,&word.to_le_bytes());bus_b.load((i*4) as u32,&word.to_le_bytes());
+            }
+            let mut cache=DecodeCache::new();
+            for _ in &ops {let x=a.step(&mut bus_a,&(),&mut cache);let y=b.step(&mut bus_b,&(),&mut DecodeCache::new());prop_assert_eq!(x,y);prop_assert_eq!(a.pc(),b.pc());prop_assert_eq!(a.reg(10),b.reg(10));}
+        }
+    }
+}

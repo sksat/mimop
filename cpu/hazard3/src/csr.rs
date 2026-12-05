@@ -3,6 +3,8 @@
 //! Xh3 CSR groups can be added here without coupling instruction decoding to
 //! the register implementation.
 
+use crate::Hart;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Access {
     ReadOnly,
@@ -43,5 +45,83 @@ pub(crate) fn access(address: u16) -> Option<Access> {
     match address {
         0xb03..=0xb1f | 0xb83..=0xb9f | 0x323..=0x33f => Some(Access::ReadWrite),
         _ => None,
+    }
+}
+
+impl Hart {
+    /// Side-effect-free CSR inspection; `None` means illegal/unimplemented.
+    pub fn csr_read_debug(&self, a: u16) -> Option<u32> {
+        self.csr_read(a)
+    }
+    pub(crate) fn csr_read(&self, a: u16) -> Option<u32> {
+        access(a)?;
+        Some(match a {
+            0x300 => self.mstatus,
+            0x301 => 0x4000_1105,
+            0x304 => self.mie,
+            0x305 => self.mtvec,
+            0x340 => self.mscratch,
+            0x341 => self.mepc,
+            0x342 => self.mcause,
+            0x343 => 0,
+            0x344 => self.mip,
+            0x310 => 0,
+            0x320 => self.inhibit,
+            0xb00 | 0xc00 => self.mcycle as u32,
+            0xb02 | 0xc02 => self.minstret as u32,
+            0xb80 | 0xc80 => (self.mcycle >> 32) as u32,
+            0xb82 | 0xc82 => (self.minstret >> 32) as u32,
+            0xb03..=0xb1f | 0xb83..=0xb9f | 0x323..=0x33f => 0,
+            0xf11 => self.cfg.mvendorid,
+            0xf12 => 0x1b,
+            0xf13 => self.cfg.mimpid,
+            0xf14 => self.cfg.mhartid,
+            0xf15 => self.cfg.mconfigptr,
+            _ => unreachable!("CSR address map and value dispatch must agree"),
+        })
+    }
+    pub(crate) fn csr_writable(a: u16) -> bool {
+        matches!(access(a), Some(Access::ReadWrite))
+    }
+    /// Write a modeled CSR for setup. Returns false when the address is not writable.
+    pub fn csr_write_debug(&mut self, a: u16, v: u32) -> bool {
+        if !Self::csr_writable(a) {
+            return false;
+        }
+        self.csr_write(a, v);
+        true
+    }
+    pub(crate) fn csr_write(&mut self, a: u16, v: u32) {
+        match a {
+            0x300 => self.mstatus = (self.mstatus & !0x88) | (v & 0x88) | 0x1800,
+            0x304 => self.mie = v & 0x888,
+            0x305 => {
+                self.mtvec = (self.mtvec & !self.cfg.mtvec_wmask) | (v & self.cfg.mtvec_wmask & !2)
+            }
+            0x340 => self.mscratch = v,
+            0x341 => self.mepc = v & !1,
+            0x342 => self.mcause = v & 0x8000_000f,
+            0x320 => self.inhibit = v & 5,
+            0xb00 => self.mcycle = (self.mcycle & !0xffff_ffff) | v as u64,
+            0xb80 => self.mcycle = (self.mcycle & 0xffff_ffff) | ((v as u64) << 32),
+            0xb02 => self.minstret = (self.minstret & !0xffff_ffff) | v as u64,
+            0xb82 => self.minstret = (self.minstret & 0xffff_ffff) | ((v as u64) << 32),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Hazard3Config;
+    #[test]
+    fn csr_legality() {
+        let mut h = Hart::new(Hazard3Config::default());
+        assert_eq!(h.csr_read_debug(0x301), Some(0x40001105));
+        assert!(!h.csr_write_debug(0xf11, 1));
+        assert!(h.csr_write_debug(0x344, !0));
+        assert_eq!(h.csr_read_debug(0x344), Some(0));
+        assert_eq!(h.csr_read_debug(0x3a0), None);
     }
 }
