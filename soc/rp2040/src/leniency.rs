@@ -5,6 +5,7 @@
 pub enum Leniency {
     UartFallbackClock,
     TimerWithoutWatchdogTick,
+    SysTickWithoutWatchdogTick,
     HostDrainBypassedWire,
     PsmProc0ResetIgnored,
     ResetsAccessUngated,
@@ -16,6 +17,9 @@ impl Leniency {
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {
                 "TIMER and WATCHDOG count at 1 MHz without a configured watchdog tick"
+            }
+            Self::SysTickWithoutWatchdogTick => {
+                "SysTick uses a fixed 1 us reference clock without a configured watchdog tick"
             }
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
@@ -39,6 +43,7 @@ impl LeniencyBits {
         [
             Leniency::UartFallbackClock,
             Leniency::TimerWithoutWatchdogTick,
+            Leniency::SysTickWithoutWatchdogTick,
             Leniency::HostDrainBypassedWire,
             Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,

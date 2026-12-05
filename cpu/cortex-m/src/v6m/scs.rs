@@ -260,7 +260,7 @@ impl<const N: usize> Scs<N> {
 
     /// Read PPB register at `now`, supplying CPU IPSR for ICSR.VECTACTIVE.
     pub fn read_with_ipsr(&mut self, addr: u32, now: u64, ipsr: u8) -> Option<u32> {
-        self.advance(now);
+        self.advance(now.saturating_sub(1));
         let v = self.read_inner(addr, ipsr);
         if addr == 0xE000_E010 {
             self.systick.read(systick::SYST_CSR);
@@ -276,7 +276,7 @@ impl<const N: usize> Scs<N> {
     /// Read without side effects, supplying the CPU IPSR for ICSR.VECTACTIVE.
     pub fn peek_with_ipsr(&self, addr: u32, now: u64, ipsr: u8) -> Option<u32> {
         let mut copy = self.clone();
-        copy.advance(now);
+        copy.advance(now.saturating_sub(1));
         copy.read_inner(addr, ipsr)
     }
 
@@ -374,20 +374,20 @@ mod tests {
         let mut scs = Scs::<26>::new(125, 0);
         scs.write(0xE000_E014, 2, 0);
         scs.write(0xE000_E010, 7, 0);
-        assert_eq!(scs.read(0xE000_E018, 1), Some(2));
-        assert_eq!(scs.read(0xE000_E018, 3), Some(0));
+        assert_eq!(scs.read(0xE000_E018, 2), Some(2));
+        assert_eq!(scs.read(0xE000_E018, 4), Some(0));
         assert!(scs.scb.is_pending(Exception::SysTick));
-        assert_ne!(scs.peek(0xE000_E010, 3).unwrap() & (1 << 16), 0);
-        assert_ne!(scs.read(0xE000_E010, 3).unwrap() & (1 << 16), 0);
-        assert_eq!(scs.read(0xE000_E010, 3).unwrap() & (1 << 16), 0);
-        scs.write(0xE000_E010, 5, 3);
+        assert_ne!(scs.peek(0xE000_E010, 4).unwrap() & (1 << 16), 0);
+        assert_ne!(scs.read(0xE000_E010, 4).unwrap() & (1 << 16), 0);
+        assert_eq!(scs.read(0xE000_E010, 4).unwrap() & (1 << 16), 0);
+        scs.write(0xE000_E010, 5, 4);
         assert!(scs.scb.is_pending(Exception::SysTick));
-        scs.write(0xE000_ED04, 1 << 25, 3);
+        scs.write(0xE000_ED04, 1 << 25, 4);
         assert!(!scs.scb.is_pending(Exception::SysTick));
-        scs.systick.pause(3);
+        scs.systick.pause(4);
         assert_eq!(scs.read(0xE000_E018, 20), Some(0));
         scs.systick.resume(20);
-        assert_eq!(scs.read(0xE000_E018, 21), Some(2));
+        assert_eq!(scs.read(0xE000_E018, 22), Some(2));
     }
 
     #[test]
@@ -418,17 +418,39 @@ mod tests {
     }
 
     #[test]
+    fn svcall_wins_equal_priority_pendsv_tie() {
+        let mut scs = Scs::<32>::new(125, 0);
+        scs.scb.set_pending(Exception::SvCall);
+        scs.scb.set_pending(Exception::PendSv);
+        assert_eq!(scs.highest_pending(false), Some(Exception::SvCall));
+        assert_eq!(scs.read(0xE000_ED04, 0).unwrap() >> 12 & 0x1ff, 11);
+    }
+
+    #[test]
+    fn systick_reads_precede_due_tick_edge() {
+        let mut scs = Scs::<32>::new(1, 0);
+        scs.write(0xE000_E014, 1, 0);
+        scs.write(0xE000_E010, 7, 0);
+        assert_eq!(scs.read(0xE000_E018, 2), Some(1));
+        assert_eq!(scs.peek(0xE000_E010, 2).unwrap() & (1 << 16), 0);
+        assert_eq!(scs.read(0xE000_E010, 2).unwrap() & (1 << 16), 0);
+        assert!(!scs.scb.is_pending(Exception::SysTick));
+        assert_ne!(scs.read(0xE000_E010, 3).unwrap() & (1 << 16), 0);
+        assert!(scs.scb.is_pending(Exception::SysTick));
+    }
+
+    #[test]
     fn external_edges_and_zero_reload() {
         let mut scs = Scs::<26>::new(4, 0);
         scs.write(0xE000_E014, 2, 0);
         scs.write(0xE000_E010, 3, 0);
         assert_eq!(scs.read(0xE000_E018, 3), Some(0));
-        assert_eq!(scs.read(0xE000_E018, 4), Some(2));
-        assert_eq!(scs.read(0xE000_E018, 12), Some(0));
+        assert_eq!(scs.read(0xE000_E018, 5), Some(2));
+        assert_eq!(scs.read(0xE000_E018, 13), Some(0));
         assert!(scs.scb.is_pending(Exception::SysTick));
-        scs.write(0xE000_ED04, 1 << 25, 12);
-        scs.write(0xE000_E014, 0, 12);
-        scs.write(0xE000_E018, 0xFFFF_FFFF, 12);
+        scs.write(0xE000_ED04, 1 << 25, 13);
+        scs.write(0xE000_E014, 0, 13);
+        scs.write(0xE000_E018, 0xFFFF_FFFF, 13);
         assert_eq!(scs.systick.next_fire(), u64::MAX);
         assert_eq!(scs.read(0xE000_E018, 100), Some(0));
         assert!(!scs.scb.is_pending(Exception::SysTick));

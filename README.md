@@ -52,7 +52,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   `essiun run --verbose` lists where the model was more lenient than
   silicon (for example, ungated RESETS).
 
-- CPU: the full ARMv6-M Thumb instruction set, dual core with the SIO
+- CPU: ARMv6-M Thumb instructions, with BKPT treated as a NOP unless the
+  semihosting runner intercepts it; dual core with the SIO
   inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
   handshake (pico-sdk `multicore_launch_core1` works unmodified).
 - Exceptions: NVIC plus the ARMv6-M system exceptions: SVCall, PendSV,
@@ -76,6 +77,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   work against the emulator.
 - Limitations: bus errors on unmapped or unmodelled addresses, and during
   exception stacking, halt the emulator instead of raising HardFault;
+  instruction fetches from the Execute Never system region raise HardFault;
   `AIRCR.SYSRESETREQ` halts (not modelled); SysTick's external reference
   clock is a fixed 1 µs grid; `SCR.SEVONPEND` / `SLEEPONEXIT` have no
   effect; no tail-chaining (an exception return and the next entry happen

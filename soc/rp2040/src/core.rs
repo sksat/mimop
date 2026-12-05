@@ -14,7 +14,7 @@ use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::state::CpuState;
 use essiun_cortex_m::v6m::scs::Scs;
 
-pub type RpScs = Scs<26>;
+pub type RpScs = Scs<32>;
 
 /// Instruction that suspended execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

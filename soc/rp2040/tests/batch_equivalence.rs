@@ -4076,6 +4076,43 @@ fn fused_dual_ppb_access_binds_own_nvic() {
     }
 }
 
+#[test]
+fn fused_dual_icsr_reads_bind_own_ipsr() {
+    let make = || {
+        let mut s = dual(&[0x6808, 0x6010, 0xe7fc], &[0xe7fe], |s| {
+            s.core0.cpu.r[1] = 0xE000_ED04;
+            s.core0.cpu.r[2] = 0x2001_0000;
+            s.core0.cpu.ipsr = 15;
+            s.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+            s.core0
+                .scs
+                .scb
+                .set_active(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        });
+        s.step_one();
+        s
+    };
+    compare_every_tick(make, 20);
+    let mut s = make();
+    s.run_until(Tick(21));
+    assert!(s.fused_dual_ticks() > 0);
+    assert_eq!(s.core0.cpu.r[0] & 0x3f, 15);
+}
+
+#[test]
+fn branch_to_xn_system_region_matches_step_one() {
+    let make = || {
+        dual(&[0x4700], &[0xe7fe], |s| {
+            s.core0.cpu.r[0] = 0xffff_fff9;
+            s.bus
+                .sram_mut()
+                .load(0x2000_100c, &0x2000_0201u32.to_le_bytes());
+            s.bus.sram_mut().load(0x2000_0200, &0xe7feu16.to_le_bytes());
+        })
+    };
+    compare_every_tick(make, 8);
+}
+
 /// Like partial_stm_smc, but CPU0's store precedes its cached instruction.
 /// CPU1's first STM word changes that instruction; the second word stalls.
 #[test]

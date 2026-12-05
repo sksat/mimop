@@ -307,6 +307,8 @@ impl<P: V6mProfile> CpuState<P> {
     pub const WFI_REQUEST: u8 = 1 << 2;
     /// Request SVC handling after instruction execution.
     pub const SVC_REQUEST: u8 = 1 << 3;
+    /// BX and POP{pc} alone may request exception return.
+    pub const EXC_RETURN_REQUEST: u8 = 1 << 4;
 
     /// Whether any bits in `request` are pending.
     pub fn has_request(&self, request: u8) -> bool {

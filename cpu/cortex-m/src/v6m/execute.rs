@@ -10,6 +10,7 @@ pub enum CpuError {
     BusError(essiun_core::bus::BusError),
     DecodeError(decode::DecodeError),
     UndefinedInstruction { halfword: u16 },
+    ExecuteNever { address: u32 },
     InvalidState,
 }
 
@@ -34,6 +35,7 @@ pub fn classify(error: &CpuError) -> FaultClass {
     match error {
         CpuError::UndefinedInstruction { .. }
         | CpuError::InvalidState
+        | CpuError::ExecuteNever { .. }
         | CpuError::BusError(BusError::Alignment { .. }) => FaultClass::HardFault,
         _ => FaultClass::EmulatorStop,
     }
@@ -76,11 +78,11 @@ fn read_special_reg<P: V6mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     match sysm {
         0 => state.xpsr() & 0xF000_0000,
         1 => state.xpsr() & 0xF000_003F,
-        2 => state.xpsr() & 0xF100_0000,
-        3 => state.xpsr(),
+        2 => state.xpsr() & 0xF000_0000,
+        3 => state.xpsr() & 0xF000_003F,
         5 => state.xpsr() & 0x3F,
-        6 => state.xpsr() & 0x0100_0000,
-        7 => state.xpsr() & 0x0100_003F,
+        6 => 0,
+        7 => state.xpsr() & 0x3F,
         8 => state.sp_main,    // MSP
         9 => state.sp_process, // PSP
         16 => {
@@ -118,8 +120,7 @@ fn write_special_reg<P: V6mProfile>(state: &mut CpuState<P>, sysm: u8, value: u3
 /// Execute one instruction. Fetches from bus at current PC, decodes, executes,
 /// and advances PC.
 ///
-/// `nvic` is needed for EXC_RETURN handling on BX instructions. Pass `None`
-/// if exception return is not needed (e.g., in unit tests without NVIC).
+/// BX and POP{pc} leave exception-return requests for the embedding SoC.
 pub fn execute_one<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -136,6 +137,9 @@ pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(DecodedInsn, u32), CpuError> {
+    if state.pc >= 0xE000_0000 {
+        return Err(CpuError::ExecuteNever { address: state.pc });
+    }
     let hw1 = bus.read16(ctx, state.pc)?;
     let hw2 = if decode::is_32bit_prefix(hw1) {
         Some(bus.read16(ctx, state.pc + 2)?)
@@ -688,6 +692,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
                 if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(value) {
                     state.exc_return_pc = state.pc;
                     state.pc = value;
+                    state.set_request(CpuState::<P>::EXC_RETURN_REQUEST);
                 } else {
                     state.pc = value & !1;
                     state.epsr_t = value & 1 != 0;
@@ -728,11 +733,10 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
             if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(addr) {
-                // EXC_RETURN: mark for exception return processing by caller.
-                // Store the EXC_RETURN value in PC as a sentinel; the embedding
-                // SoC's step loop detects it and performs the unstacking.
+                // Preserve the branch PC for a rejected EXC_RETURN frame.
                 state.exc_return_pc = state.pc;
                 state.pc = addr;
+                state.set_request(CpuState::<P>::EXC_RETURN_REQUEST);
             } else {
                 // Clear Thumb bit for PC
                 state.pc = addr & !1;
@@ -747,15 +751,10 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             let next = state.pc.wrapping_add(2) | 1;
             let addr = state.read_reg(rm);
             state.lr = next;
-            if state.mode == super::ExecMode::Handler && exc_return::is_exc_return(addr) {
-                state.exc_return_pc = state.pc;
-                state.pc = addr;
-            } else {
-                state.pc = addr & !1;
-                state.epsr_t = addr & 1 != 0;
-                if !state.epsr_t {
-                    return Err(CpuError::InvalidState);
-                }
+            state.pc = addr & !1;
+            state.epsr_t = addr & 1 != 0;
+            if !state.epsr_t {
+                return Err(CpuError::InvalidState);
             }
             return Ok(false);
         }
@@ -839,6 +838,12 @@ mod tests {
         use essiun_core::bus::{AccessWidth, BusError};
         assert_eq!(classify(&CpuError::InvalidState), FaultClass::HardFault);
         assert_eq!(
+            classify(&CpuError::ExecuteNever {
+                address: 0xffff_fff8
+            }),
+            FaultClass::HardFault
+        );
+        assert_eq!(
             classify(&CpuError::BusError(BusError::Alignment {
                 address: 1,
                 width: AccessWidth::Word
@@ -866,9 +871,11 @@ mod tests {
         };
         assert_eq!(read_special_reg(&state, 0), 1 << 31);
         assert_eq!(read_special_reg(&state, 5), 14);
-        assert_eq!(read_special_reg(&state, 6), 1 << 24);
+        assert_eq!(read_special_reg(&state, 2), 1 << 31);
+        assert_eq!(read_special_reg(&state, 3), (1 << 31) | 14);
+        assert_eq!(read_special_reg(&state, 6), 0);
         assert_eq!(read_special_reg(&state, 1), (1 << 31) | 14);
-        assert_eq!(read_special_reg(&state, 7), (1 << 24) | 14);
+        assert_eq!(read_special_reg(&state, 7), 14);
     }
 
     fn setup(pc: u32, instructions: &[u16]) -> (CpuState, MockBus) {

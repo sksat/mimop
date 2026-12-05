@@ -451,7 +451,7 @@ mod nvic_tests {
     const AIRCR: u32 = 0xE000ED0C;
     const SCR: u32 = 0xE000ED10;
 
-    const IRQ_MASK: u32 = (1 << 26) - 1;
+    const IRQ_MASK: u32 = u32::MAX;
 
     struct NvicAdapter {
         nvic: Nvic,
@@ -548,9 +548,9 @@ mod nvic_tests {
     }
 
     #[test]
-    fn nvic_irq_mask() {
-        // Only 26 IRQs — upper bits should be masked
-        let tc = PeripheralTestCaseBuilder::new("nvic_irq_mask")
+    fn nvic_all_32_lines_writable() {
+        // Software IRQs 26-31 must survive ISER writes.
+        let tc = PeripheralTestCaseBuilder::new("nvic_all_32_lines_writable")
             .write32(ISER, 0xFFFFFFFF)
             .read32(ISER, IRQ_MASK)
             .build();

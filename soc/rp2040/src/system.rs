@@ -1081,11 +1081,7 @@ fn simulate_timer_lap(
         lapbus.tick = Tick(start + phase as u64);
         lapbus.phase = phase as u64;
         let result = execute::execute_decoded(&mut sim, &mut lapbus, &MasterId::Cpu0, insn, width);
-        if result.is_err()
-            || lapbus.violation
-            || sim.requests != 0
-            || crate::cpu::exception::is_exc_return(sim.pc)
-        {
+        if result.is_err() || lapbus.violation || sim.requests != 0 {
             return None;
         }
         if sim.pc == state.pc {
@@ -1181,11 +1177,7 @@ fn prove_poll_lap(
         let had_read = probe.read.is_some();
         let seen_memory = probe.memory_reads.len();
         let result = execute::execute_decoded(&mut sim, &mut probe, &MasterId::Cpu0, insn, width);
-        if result.is_err()
-            || probe.violation
-            || sim.requests != 0
-            || crate::cpu::exception::is_exc_return(sim.pc)
-        {
+        if result.is_err() || probe.violation || sim.requests != 0 {
             return None;
         }
         for &(address, value) in &probe.memory_reads[seen_memory..] {
@@ -1236,7 +1228,7 @@ fn materialize_lap_state(
         execute::execute_decoded(&mut cpu, &mut probe, &MasterId::Cpu0, insn, width)
             .expect("fast-forward lap instruction must replay");
         assert!(
-            !probe.violation && cpu.requests == 0 && !crate::cpu::exception::is_exc_return(cpu.pc),
+            !probe.violation && cpu.requests == 0,
             "fast-forward lap must replay without side effects"
         );
     }
@@ -2271,6 +2263,16 @@ impl Rp2040System {
         if !self.periph.watchdog.tick_configured() && self.current_tick.0 != 0 {
             bits.record(Leniency::TimerWithoutWatchdogTick);
         }
+        if !self.periph.watchdog.tick_configured()
+            && [
+                self.core0.scs.systick.peek(0x10),
+                self.core1.scs.systick.peek(0x10),
+            ]
+            .iter()
+            .any(|csr| csr & 5 == 1)
+        {
+            bits.record(Leniency::SysTickWithoutWatchdogTick);
+        }
         if self.periph.uart0.host_drain_bypassed_wire()
             || self.periph.uart1.host_drain_bypassed_wire()
         {
@@ -2867,8 +2869,7 @@ impl Rp2040System {
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
                         || sys_bus.bus.is_code_dirty()
-                        || cpu.requests != 0
-                        || crate::cpu::exception::is_exc_return(cpu.pc))
+                        || cpu.requests != 0)
                 {
                     slow_result = Some(Ok(()));
                     break;
@@ -3200,8 +3201,7 @@ impl Rp2040System {
                                 && (sys_bus.effects.batch_break
                                         || sys_bus.effects.cpu_flags != 0
                                         || sys_bus.bus.is_code_dirty()
-                                        || $cpu.requests != 0
-                                        || crate::cpu::exception::is_exc_return($cpu.pc))
+                                        || $cpu.requests != 0)
                             {
                                 slow = Some(($core, Some(Ok(()))));
                                 break 'ticks;
@@ -3212,10 +3212,12 @@ impl Rp2040System {
                     };
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
+                sys_bus.ipsr = cpu0.ipsr;
                 if awake0 {
                     step_core!(0, MasterId::Cpu0, cpu0, cache0);
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
+                sys_bus.ipsr = cpu1.ipsr;
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
                 }
@@ -3753,17 +3755,14 @@ impl Rp2040System {
             (&mut self.core1.cpu, &mut self.core1.scs)
         };
 
-        // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
-        let mut active_before_return = 0;
+        // Only BX and POP{pc} request exception return.
         let mut pending_fault = None;
-        let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
-            && crate::cpu::exception::is_exc_return(cpu.pc)
-        {
+        let did_exception_return = if cpu.has_request(CpuState::EXC_RETURN_REQUEST) {
+            cpu.requests &= !CpuState::EXC_RETURN_REQUEST;
             // Exception return changes the execution priority (and may
             // fault): settle this tick through the full step_one tail.
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
-            active_before_return = cpu.ipsr;
             match crate::cpu::exception::return_exception(
                 cpu,
                 &mut self.bus,
@@ -3807,11 +3806,11 @@ impl Rp2040System {
         // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
         if did_exception_return {
             if !cpu.epsr_t {
-                let outcome = fault::invalid_return_state(active_before_return);
+                let outcome = fault::invalid_return_state(scs);
                 pending_fault = Some((
                     outcome,
                     "INVSTATE on exception return".to_owned(),
-                    (outcome == FaultOutcome::Lockup).then_some(active_before_return),
+                    (outcome == FaultOutcome::Lockup).then_some(cpu.ipsr),
                 ));
             }
             let core = if core_id == 0 {
@@ -6556,6 +6555,116 @@ mod tests {
     }
 
     #[test]
+    fn svc_beats_equal_priority_pendsv_on_entry() {
+        let mut sys = hardfault_system(&[0xDF00], &[0xE7FE]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_002c, &0x2000_0301u32.to_le_bytes());
+        sys.core0
+            .scs
+            .scb
+            .set_pending(essiun_cortex_m::v6m::scs::Exception::PendSv);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 11);
+    }
+
+    #[test]
+    fn svc_in_handler_requires_strictly_higher_priority() {
+        for (svc_priority, expected) in [(0xC0, 3), (0x00, 11)] {
+            let mut sys = hardfault_system(&[0xE7FE], &[0xDF00]);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_003c, &0x2000_0201u32.to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(0x2000_002c, &0x2000_0301u32.to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0300, &0xE7FEu16.to_le_bytes());
+            sys.write_ppb(0, 0xE000_ED1C, svc_priority << 24);
+            sys.write_ppb(0, 0xE000_ED20, 0xC000_0000);
+            sys.core0
+                .scs
+                .scb
+                .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+            sys.step_one();
+            assert_eq!(sys.core0.cpu.ipsr, 15);
+            sys.step_one();
+            assert_eq!(sys.core0.cpu.ipsr, expected);
+        }
+    }
+
+    #[test]
+    fn software_irq_26_and_31_reach_vectors_and_have_writable_priorities() {
+        for irq in [26u8, 31] {
+            let mut sys = hardfault_system(&[0xE7FE], &[0xE7FE]);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0300, &0xE7FEu16.to_le_bytes());
+            sys.bus.sram_mut().load(
+                0x2000_0000 + 4 * (16 + irq as u32),
+                &0x2000_0301u32.to_le_bytes(),
+            );
+            let ipr = 0xE000_E400 + (irq as u32 / 4) * 4;
+            let shift = (irq as u32 % 4) * 8;
+            sys.write_ppb(0, ipr, 0xC0 << shift);
+            assert_eq!((sys.core0.scs.read(ipr, 0).unwrap() >> shift) & 0xff, 0xC0);
+            sys.write_ppb(0, 0xE000_E100, 1 << irq);
+            sys.write_ppb(0, 0xE000_E200, 1 << irq);
+            sys.step_one();
+            assert_eq!(sys.core0.cpu.ipsr, 16 + irq);
+            assert_eq!(sys.core0.cpu.pc, 0x2000_0300);
+        }
+    }
+
+    #[test]
+    fn systick_countflag_clears_on_first_bus_read() {
+        let mut sys = hardfault_system(&[0x6808, 0x680a, 0xe7fe], &[0xe7fe]);
+        sys.core0.cpu.r[1] = 0xE000_E010;
+        sys.write_ppb(0, 0xE000_E014, 1);
+        sys.write_ppb(0, 0xE000_E010, 5);
+        sys.core0.cpu.primask = true;
+        sys.core0.cpu.pc = 0x2000_0200;
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert_ne!(sys.core0.scs.systick.peek(0x10) & (1 << 16), 0);
+        sys.core0.cpu.pc = 0x2000_0100;
+        sys.step_one();
+        sys.step_one();
+        assert_ne!(sys.core0.cpu.r[0] & (1 << 16), 0);
+        assert_eq!(sys.core0.cpu.r[2] & (1 << 16), 0);
+    }
+
+    #[test]
+    fn non_return_branches_into_system_region_fault_on_fetch() {
+        for (opcode, handler) in [(0x4780, true), (0x4687, true), (0x4700, false)] {
+            let mut sys = hardfault_system(&[opcode], &[opcode]);
+            if handler {
+                sys.core0.cpu.pc = 0x2000_0200;
+                sys.core0.cpu.mode = crate::cpu::state::ExecMode::Handler;
+                sys.core0.cpu.ipsr = 15;
+                sys.core0
+                    .scs
+                    .scb
+                    .set_active(essiun_cortex_m::v6m::scs::Exception::SysTick);
+            }
+            sys.core0.cpu.r[0] = 0xffff_fff9;
+            sys.step_one();
+            assert_eq!(sys.core0.cpu.pc, 0xffff_fff8);
+            if opcode == 0x4780 {
+                assert_eq!(sys.core0.cpu.lr, 0x2000_0203);
+            }
+            sys.step_one();
+            assert_eq!(sys.core0.cpu.ipsr, 3);
+            assert_eq!(
+                sys.bus.sram().read32(sys.core0.cpu.sp_main + 24),
+                Some(0xffff_fff8)
+            );
+        }
+    }
+
+    #[test]
     fn core1_systick_uses_its_own_deadline() {
         let mut sys = hardfault_system(&[0xE7FE], &[0xE7FE]);
         sys.core1.set_running(true);
@@ -6693,7 +6802,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_t_restored_from_hardfault_locks_up() {
+    fn invalid_t_restored_to_thread_from_hardfault_pends_hardfault() {
         let mut sys = hardfault_system(&[0xE7FE], &[0x4770]);
         let sp = 0x2003_ffe0;
         sys.core0.cpu.pc = 0x2000_0200;
@@ -6709,10 +6818,34 @@ mod tests {
             .sram_mut()
             .load(sp + 24, &0x2000_0100u32.to_le_bytes());
         sys.step_one();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+    }
+
+    #[test]
+    fn invalid_t_restored_to_nmi_from_hardfault_locks_up() {
+        let mut sys = hardfault_system(&[0xE7FE], &[0x4770]);
+        let sp = 0x2003_ffe0;
+        sys.core0.cpu.pc = 0x2000_0200;
+        sys.core0.cpu.sp_main = sp;
+        sys.core0.cpu.lr = 0xffff_fff1;
+        sys.core0.cpu.mode = crate::cpu::state::ExecMode::Handler;
+        sys.core0.cpu.ipsr = 3;
+        sys.core0
+            .scs
+            .scb
+            .set_active(essiun_cortex_m::v6m::scs::Exception::Nmi);
+        sys.core0
+            .scs
+            .scb
+            .set_active(essiun_cortex_m::v6m::scs::Exception::HardFault);
+        sys.bus
+            .sram_mut()
+            .load(sp + 24, &0x2000_0100u32.to_le_bytes());
+        sys.bus.sram_mut().load(sp + 28, &2u32.to_le_bytes());
+        sys.step_one();
         assert!(sys.is_halted());
-        let report = sys.lockup_report().unwrap();
-        assert_eq!(report.active_exception, 3);
-        assert!(report.cause.contains("INVSTATE"));
+        assert_eq!(sys.lockup_report().unwrap().active_exception, 2);
     }
 
     #[test]
@@ -8619,6 +8752,24 @@ mod tests {
         assert!(sys.leniencies().contains(&Leniency::ResetsAccessUngated));
         assert!(sys.make_dma_bus().write32(0x4000_8048, 1 << 11));
         assert!(!sys.leniencies().contains(&Leniency::UartFallbackClock));
+        sys.write_ppb(0, 0xE000_E010, 1);
+        assert!(
+            sys.leniencies()
+                .contains(&Leniency::SysTickWithoutWatchdogTick)
+        );
+        sys.write_ppb(0, 0xE000_E010, 0);
+        sys.write_ppb(1, 0xE000_E010, 1);
+        assert!(
+            sys.leniencies()
+                .contains(&Leniency::SysTickWithoutWatchdogTick)
+        );
+        sys.periph
+            .watchdog
+            .write(0x2c, 0x201, WriteKind::Normal, sys.current_tick.0);
+        assert!(
+            !sys.leniencies()
+                .contains(&Leniency::SysTickWithoutWatchdogTick)
+        );
     }
 
     #[test]

@@ -42,14 +42,9 @@ pub fn svc_outcome<const N: usize>(scs: &Scs<N>, primask: bool) -> SvcOutcome {
     }
 }
 
-/// Resolve EPSR.T=0 after a completed exception return.
-/// The current return-context rule is keyed on the exception active before return.
-pub fn invalid_return_state(active_before_return: u8) -> FaultOutcome {
-    if matches!(active_before_return, 2 | 3) {
-        FaultOutcome::Lockup
-    } else {
-        FaultOutcome::PendHardFault
-    }
+/// Resolve EPSR.T=0 in the context restored by an exception return.
+pub fn invalid_return_state<const N: usize>(scs: &Scs<N>) -> FaultOutcome {
+    escalate_fault(scs)
 }
 
 /// Resolve EPSR.T=0 after vector fetch and successful exception entry.
@@ -77,6 +72,14 @@ mod tests {
     }
 
     #[test]
+    fn invalid_return_state_uses_returned_context_priority() {
+        let mut scs = Scs::<32>::new(1, 0);
+        assert_eq!(invalid_return_state(&scs), FaultOutcome::PendHardFault);
+        scs.scb.set_active(Exception::Nmi);
+        assert_eq!(invalid_return_state(&scs), FaultOutcome::Lockup);
+    }
+
+    #[test]
     fn svc_respects_preemption_and_primask() {
         let mut scs = Scs::<26>::new(1, 0);
         assert_eq!(svc_outcome(&scs, false), SvcOutcome::PendSvCall);
@@ -94,9 +97,5 @@ mod tests {
             invalid_vector_state(Exception::HardFault),
             FaultOutcome::PendHardFault
         );
-        for active in [2, 3] {
-            assert_eq!(invalid_return_state(active), FaultOutcome::Lockup);
-        }
-        assert_eq!(invalid_return_state(16), FaultOutcome::PendHardFault);
     }
 }

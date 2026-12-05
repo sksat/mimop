@@ -32,10 +32,9 @@ pub struct DecodeCacheEntry {
 /// EXC_RETURN value into PC. All memory, system, and indirect-PC operations
 /// stay on the full path. Keep this match exhaustive when adding instructions.
 ///
-/// `pc` is the instruction's address (the cache tag): `step_cpu` treats any
-/// PC in the EXC_RETURN range as an exception return, so a PC-relative branch
-/// whose target lands there (only reachable from the first bytes of the
-/// address space) stays on the full path too.
+/// `pc` is the instruction's address (the cache tag): PC-relative branches
+/// into the EXC_RETURN range stay on the full path, where the next fetch
+/// faults in the Execute Never system region.
 fn needs_full_check(pc: u32, insn: &DecodedInsn) -> bool {
     let target_is_exc_return =
         |offset: i32| is_exc_return(pc.wrapping_add(4).wrapping_add(offset as u32));

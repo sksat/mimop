@@ -63,7 +63,7 @@ mod nvic_priority {
                 // Verify no other actionable IRQ has strictly lower priority value
                 let actual_enabled = nvic.read_reg(0xE000E100).unwrap();
                 let actual_pending = nvic.read_reg(0xE000E200).unwrap();
-                for irq in 0..26u8 {
+                for irq in 0..32u8 {
                     let mask = 1u32 << irq;
                     if actual_enabled & mask != 0 && actual_pending & mask != 0 {
                         let prio = nvic.irq_priority(irq);
