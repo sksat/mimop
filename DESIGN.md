@@ -931,22 +931,24 @@ M33 (`mainline`) は移していない。移動の準備として、M33 の core
 2. 例外エントリ / 復帰、NVIC、SCB、SysTick、MPU を、それぞれ別の workflow で共有 crate に移す。いずれも既存の動作を変えない移動とし、移動ごとに等価性テストと icount gate で確かめる。
 3. その後で、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を共有実装に加え、ARMv6-M と Mainline の差をテストする。通常の例外復帰での tail chaining の要否も、FreeRTOS の fixture と合わせてここで決める。
 
-**ARMv6-M の例外 (2026-12)**: v6m については 2. と 3. を 1 つの workflow で行った。まず RP2040 の例外 entry / return と NVIC を `v6m::{exception, nvic}` に動作を変えずに移した (NVIC の IRQ 数は const generic、RP2040 は `Nvic<26>`)。Callgrind の Ir / tick は全 workload で移動前と同じだった。続いて SCB、SysTick、例外の選択、SVC、HardFault への配送を `v6m::{scs, systick, exception}` に加え、RP2040 は PPB の routing、仮想時間の期限、debugger の停止、リセット、fused loop だけを持つ形にした (§6「システム例外と FreeRTOS」)。SysTick の外部参照 clock の周期と SYST_CALIB は SoC が渡す。tail chaining は入れていない (§6)。Mainline (M33) の側はまだ RP2350 の実装 (`sysexc.rs`、`systick.rs`) のままで、共有は M33 を移した後に行う。
+**ARMv6-M の例外 (2026-12)**: v6m については 2. と 3. を 1 つの workflow で行った。まず RP2040 の例外 entry / return と NVIC を `v6m::{exception, nvic}` に動作を変えずに移した (NVIC の IRQ 数は const generic。RP2040 は当初 `Nvic<26>` で、後に software IRQ 26〜31 を含む `Nvic<32>` にした)。Callgrind の Ir / tick は全 workload で移動前と同じだった。続いて SCB、SysTick、例外の選択、SVC、HardFault への配送を `v6m::{scs, systick, exception}` に加え、RP2040 は PPB の routing、仮想時間の期限、debugger の停止、リセット、fused loop だけを持つ形にした (§6「システム例外と FreeRTOS」)。fault の escalation (HardFault か lockup か)、SVC の扱い、例外 entry / return で T bit が 0 のときの判定も ARMv6-M の規則なので `v6m::fault` に置き、RP2040 は `FaultPolicy` と halt・`LockupReport` の記録だけを 1 か所で行う。SysTick の外部参照 clock の周期と SYST_CALIB は SoC が渡す。tail chaining は入れていない (§6)。Mainline (M33) の側はまだ RP2350 の実装 (`sysexc.rs`、`systick.rs`) のままで、共有は M33 を移した後に行う。
 
 性能: 途中の版では、新しい `CpuError` の variant で `Result<(), CpuError>` の判別値が変わり、fused loop がこの `Result` を毎命令 stack に組み立てて運ぶようになって、`blink_simple` の `run_until` が 46.05 → 55.07 Ir / tick (+19.6%) まで悪化した。fused loop は実行結果でその場で分岐し、Ok の経路では `full` だけを運び、Err のときだけ slow path 用の場所に入れるように直した。生産者のなくなった `CpuError::Unimplemented(DecodedInsn)` も削除した。WFE / SEV / WFI / SVC の要求は 1 つの `requests` bit field にまとめ、fused loop は 1 回の比較で slow path に抜ける。これは inline hint や配置に頼らない構造的な変更である。結果として、変更前 (d4bc088) に対する Ir / tick は次のとおりである (CI と同じ container、Ryzen 7 3700X)。
 
 | workload (RP2040) | 変更前 | 変更後 | 差 |
 |---|---|---|---|
 | blink_simple / timer_irq (run_until) | 46.05 / 46.06 | 33.04 / 33.05 | −28.3% |
-| blink_toggle (run_until) | 67.05 | 52.04 | −22.4% |
-| arith_loop (run_until) | 80.97 | 65.53 | −19.1% |
-| dma_uart_tx_loop / dma_ws2812 | 79.05 / 102.41 | 67.25 / 90.24 | −14.9% / −11.9% |
-| dualcore_idle / dualcore_fifo_wait | 88.12 / 40.13 | 80.13 / 37.50 | −9.1% / −6.6% |
-| arith_loop / blink_toggle (step_one) | 283.38 / 267.50 | 290.16 / 274.00 | +2.4% / +2.4% |
-| decode_thrash | 236.06 | 240.05 | +1.7% |
-| timer_busy_wait / timer_busy_wait64 | 17.16 / 23.38 | 17.40 / 24.05 | +1.4% / +2.9% |
+| blink_toggle (run_until) | 67.05 | 50.54 | −24.6% |
+| arith_loop (run_until) | 80.97 | 62.99 | −22.2% |
+| dma_uart_tx_loop / dma_ws2812 | 79.05 / 102.41 | 63.94 / 87.42 | −19.1% / −14.6% |
+| dualcore_idle / dualcore_fifo_wait | 88.12 / 40.13 | 84.12 / 37.08 | −4.5% / −7.6% |
+| arith_loop / blink_toggle (step_one) | 283.38 / 267.50 | 283.88 / 268.50 | +0.2% / +0.4% |
+| decode_thrash | 236.06 | 241.05 | +2.1% |
+| timer_busy_wait / timer_busy_wait64 | 17.16 / 23.38 | 16.73 / 22.63 | −2.5% / −3.2% |
 
-RP2350 と AVR は変わらない。step_one の増加は、命令後の要求と例外 return の判定、`check_pending_irqs` の早期 return の判定が増えた分である (SysTick の期限の比較は WATCHDOG の比較を置き換えたので増えていない)。timer の早送りは `CpuState` を周回ごとに複製・比較するので、`ipsr`、`epsr_t`、`exc_return_pc` の分だけ重い。実時間 (native の CLI、ユーザー CPU 時間、変更前と後を交互に 9 回ずつ実行した中央値、Zen 2 3700X) では、step_one (`--steps 20000000`) が arith_loop 2.301 → 2.261 s、blink_toggle 2.264 → 2.225 s と悪化は見えず、`run_until` は arith_loop 2.233 → 1.493 s、blink_simple 3.762 → 2.380 s、dma_memcpy_loop 2.741 → 2.447 s、dualcore_idle 1.666 → 1.412 s、dualcore_fifo_wait 1.173 → 1.100 s、timer_busy_wait64 1.108 → 1.064 s だった。基準値 (`perf/icount-baseline.toml`) はこの版で更新した。
+RP2350 と AVR は変わらない。外部レビューの後、例外 return を要求 bit の 1 つにしたので、命令ごとの後処理は `requests != 0` の 1 回の判定だけになり、例外 return・fault・要求の処理は out-of-line の関数に移った。fused loop の `is_exc_return(pc)` の判定も無くなった。dual core の fused window では、例外の entry と return が window の外で起きるので、両 core の IPSR を bus を組み立てるときに 1 度だけ取り込む (tick ごとに付け替えると dualcore_idle が +4 Ir / tick 増えた)。残る dualcore_idle の増加 (この branch の途中の 80.13 に対し 84.12) は dual loop の分岐経路の codegen の違いで、増えた処理はない。decode_thrash の +2.1% は CpuState が大きくなった分の decode miss の経路である。
+
+実時間 (`essiun-icount run` の native 実行、ユーザー CPU 時間、変更前 (d4bc088) と後を交互に 9 回ずつ実行した中央値、1 core に固定): Zen 2 (Ryzen 7 3700X、他の利用者がいるホスト) では step_one が arith_loop +1.3%、blink_toggle −6.9%、`run_until` が arith_loop −38.8%、blink_simple −41.2%、dma_memcpy_loop −17.6%、dualcore_idle −16.9%、dualcore_fifo_wait −9.4%、timer_busy_wait −3.8%、timer_busy_wait64 −2.2%、decode_thrash +1.3% だった。Zen 4 (Ryzen 7 7840U) では step_one が arith_loop −0.8%、blink_toggle −1.0%、`run_until` が arith_loop −54.7%、blink_simple −60.4%、dma_memcpy_loop −20.0%、dualcore_idle −3.2%、dualcore_fifo_wait −11.6%、timer_busy_wait −5.1%、timer_busy_wait64 −6.4%、decode_thrash −1.5% だった。WASM (`wasm-pack build --release --target nodejs`、Node、`run_slice` を 1 ms 単位で 1.5 秒、交互に 4 回、7840U) の Mtick/s の中央値は、arith_loop 137.7 → 137.9、blink_toggle 218.8 → 219.6、dma_memcpy_loop 39.7 → 41.5 (+4.5%)、dualcore_compute 67.3 → 71.5 (+6.2%)、timer_busy_wait64 323.1 → 320.8 (−0.7%)、dualcore_idle 151.3 → 144.2 (−4.7%) で、両 core が `b .` だけを回す dualcore_idle だけが遅い。外部レビュー前の版 (e0f16be) の WASM は dualcore_idle が 126 Mtick/s (−17%) で、上記の 2 つの変更で大半を取り戻した。残りは命令ごとの処理が最も少ない workload での V8 の codegen の差で、実際の dual core の firmware (dualcore_compute) は速くなっているので受け入れる。基準値 (`perf/icount-baseline.toml`) はこの版で更新した。
 
 **採否の判断 (2026-12-04)**: profile の generic 化に加え、`Apsr` / `Registers` / `CpuState` の `Clone` / `PartialEq` を元の concrete 型と同じフィールド単位の実装にした (generic 化で derive の形が変わり、timer の早送りが周回ごとに行う `CpuState` の複製と比較が重くなっていた)。この状態で、Callgrind の Ir/tick は移動前 (7d847a1) に対し最大 +1.55% (timer_busy_wait)、ほかは ±1.1% 以内で、基準値を更新した。Ir は crate の境界をまたぐ移動で LLVM のインライン展開の判断が変わるため、差を 0 にすることは目標にしなかった。代わりに実時間で判断した。ネイティブの CLI (ユーザー CPU 時間、変更前と後を交互に 9 回の中央値) は、Zen 2 (Ryzen 7 3700X) で dualcore_idle −13.7%、dualcore_compute −4.4% など同等か速い workload が多く、dma_memcpy_loop だけが +9〜13% (命令数は同じで、分岐予測ミスが +34%) だった。同じ binary を Zen 4 (Ryzen 7 7840U) で測ると dma_memcpy_loop は +2.5%、timer_busy_wait は +5.6%、arith_loop は +2.4% と、悪化する workload が CPU で入れ替わる。WASM (Node) は load の高いホストで ±10% 程度振れ、一貫した悪化は見えなかった。一貫した悪化がないので受け入れ、dma_memcpy_loop の分岐予測がコード配置に敏感であることをここに記録する。
 
