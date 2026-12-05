@@ -1,5 +1,5 @@
 declare module "essiun-scenario" {
-  export type Duration = `${number}${"s"|"ms"|"us"|"ns"}`;
+  export type Duration = `${number}${"s"|"ms"|"us"|"ns"|"ps"|"fs"}`;
   export type BoardName = "arduino-uno" | "pico" | "pico2" | "xiao-rp2040" | "xiao-rp2350";
   export interface PinMap {
     "arduino-uno": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |

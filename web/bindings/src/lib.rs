@@ -5,6 +5,20 @@ mod scenario;
 use bridge::{RttState, WebSystem};
 use wasm_bindgen::prelude::*;
 
+/// `JsValue::from_str` calls into the JS host and aborts on native targets,
+/// so native unit tests only observe that an error was returned.
+fn input_js_error(message: &str) -> JsValue {
+    #[cfg(target_arch = "wasm32")]
+    {
+        JsValue::from_str(message)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = message;
+        JsValue::NULL
+    }
+}
+
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `WebSystem` (pure Rust).
@@ -148,6 +162,45 @@ impl EmulatorBridge {
         }
 
         Ok(())
+    }
+
+    pub fn input_capabilities_json(&self) -> String {
+        self.system.input_capabilities_json()
+    }
+
+    pub fn drive_gpio(&mut self, pin: u32, level: i32) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        let pin = u8::try_from(pin).map_err(|_| input_js_error("GPIO pin exceeds 255"))?;
+        let level = match level {
+            1 => Some(true),
+            0 => Some(false),
+            -1 => None,
+            _ => return Err(input_js_error("GPIO level must be -1, 0, or 1")),
+        };
+        self.system
+            .drive_gpio(pin, level)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_button(name, pressed)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn board_reset(&mut self) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system.board_reset().map_err(|e| input_js_error(&e))
     }
 
     /// Execute one scheduler step.
@@ -495,6 +548,18 @@ pub fn scenario_types(board: &str) -> Result<String, JsValue> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn input_methods_validate_js_arguments() {
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        assert!(bridge.input_capabilities_json().contains("\"gpioDriveLo\""));
+        assert!(bridge.drive_gpio(2, 1).is_ok());
+        assert!(bridge.drive_gpio(2, 0).is_ok());
+        assert!(bridge.drive_gpio(2, -1).is_ok());
+        assert!(bridge.drive_gpio(2, 2).is_err());
+        assert!(bridge.drive_gpio(256, 1).is_err());
+        assert!(bridge.set_button("bootsel", true).is_err());
+    }
+
     #[cfg(feature = "scenario")]
     #[test]
     fn normal_mutations_are_refused_during_scenario() {
@@ -526,6 +591,9 @@ mod tests {
             serde_json::from_str(&bridge.push_uart_rx_bytes(0, b"hello")).unwrap();
         assert_eq!(summary["rejected"], 5);
         assert!(!bridge.set_uart_rx_baud_override(0, 9600));
+        assert!(bridge.drive_gpio(2, 1).is_err());
+        assert!(bridge.set_button("bootsel", true).is_err());
+        assert!(bridge.board_reset().is_err());
         assert_eq!(bridge.current_tick(), tick);
         bridge.scenario_stop();
         assert!(bridge.step_one());

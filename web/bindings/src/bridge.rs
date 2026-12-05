@@ -10,8 +10,9 @@
 
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates, UartRxAccept};
+use essiun_core::board_io::BoardInput;
 #[cfg(feature = "scenario")]
-use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::board_io::BoardSignals;
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_rp_pico::PicoSystem;
@@ -19,19 +20,33 @@ use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 use essiun_xiao_rp2350::XiaoRp2350System;
 
-/// Everything the web bridge needs from a board: observation
-/// (`BoardSystem`) plus input injection (`BoardControl`).
+/// Interactive input needs `BoardInput` in the default package too; only
+/// scenario signal observation remains feature-gated.
 #[cfg(not(feature = "scenario"))]
-pub(crate) trait WebBoard: BoardSystem + BoardControl {}
+pub(crate) trait WebBoard: BoardSystem + BoardControl + BoardInput {}
 #[cfg(not(feature = "scenario"))]
-impl<T: BoardSystem + BoardControl> WebBoard for T {}
-/// The scenario runner also needs `BoardInput` / `BoardSignals`. The bound is
-/// feature-gated because widening the trait object keeps every board's
-/// implementations of those traits alive in the default package (+18 KB).
+impl<T: BoardSystem + BoardControl + BoardInput> WebBoard for T {}
+/// The scenario runner also needs `BoardSignals`.
 #[cfg(feature = "scenario")]
 pub(crate) trait WebBoard: BoardSystem + BoardControl + BoardInput + BoardSignals {}
 #[cfg(feature = "scenario")]
 impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals> WebBoard for T {}
+
+fn push_json_string(json: &mut String, value: &str) {
+    json.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => json.push_str("\\\""),
+            '\\' => json.push_str("\\\\"),
+            '\n' => json.push_str("\\n"),
+            '\r' => json.push_str("\\r"),
+            '\t' => json.push_str("\\t"),
+            ch if ch <= '\u{001f}' => json.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => json.push(ch),
+        }
+    }
+    json.push('"');
+}
 
 /// Result of a bulk paced UART RX push ([`WebSystem::push_uart_rx_bytes`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -148,6 +163,53 @@ impl WebSystem {
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
         self.board = Self::create(&self.name)?;
         self.board.load_firmware(data).map(|_| ())
+    }
+
+    /// Report board inputs; BOOTSEL is excluded because it has no SoC-visible
+    /// effect and is absent from the generated scenario types.
+    pub fn input_capabilities_json(&self) -> String {
+        let caps = self.board.input_capabilities();
+        let mut json = format!("{{\"adcChannels\":{},\"buttons\":[", caps.adc_channels);
+        for (index, button) in caps
+            .buttons
+            .iter()
+            .filter(|button| !button.eq_ignore_ascii_case("bootsel"))
+            .enumerate()
+        {
+            if index > 0 {
+                json.push(',');
+            }
+            push_json_string(&mut json, button);
+        }
+        json.push_str(&format!(
+            "],\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{}}}",
+            (caps.gpio_drive_mask >> 32) as u32,
+            caps.gpio_drive_mask as u32,
+            caps.reset,
+            caps.paced_uart_ports
+        ));
+        json
+    }
+
+    pub fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), String> {
+        let mask = self.board.input_capabilities().gpio_drive_mask;
+        if pin >= 64 || mask & (1u64 << pin) == 0 {
+            return Err(format!("GPIO pin {pin} cannot be driven"));
+        }
+        self.board.drive_gpio(pin, level).map_err(|e| e.to_string())
+    }
+
+    pub fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), String> {
+        if name.eq_ignore_ascii_case("bootsel") {
+            return Err("BOOTSEL has no SoC-visible effect".into());
+        }
+        self.board
+            .set_button(name, pressed)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn board_reset(&mut self) -> Result<(), String> {
+        self.board.reset().map_err(|e| e.to_string())
     }
 
     #[cfg(feature = "scenario")]
@@ -475,6 +537,96 @@ fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_name_json_escaping() {
+        let mut json = String::new();
+        push_json_string(&mut json, "a\"\\\n\t\r\u{0001}é");
+        let decoded: String = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, "a\"\\\n\t\r\u{0001}é");
+    }
+
+    #[test]
+    fn input_capabilities_match_board_contracts() {
+        for (name, mask, reset) in [
+            ("pico", (1u64 << 30) - 1, true),
+            ("pico2", (1u64 << 30) - 1, false),
+            ("xiao-rp2040", (1u64 << 30) - 1, true),
+            ("xiao-rp2350", (1u64 << 30) - 1, false),
+            ("arduino-uno", (1u64 << 23) - 1, true),
+        ] {
+            let sys = WebSystem::new(name).unwrap();
+            let json = sys.input_capabilities_json();
+            let caps: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(caps["gpioDriveLo"], mask as u32, "{name}");
+            assert_eq!(caps["gpioDriveHi"], (mask >> 32) as u32, "{name}");
+            assert_eq!(caps["reset"], reset, "{name}");
+            assert!(
+                caps["buttons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|button| { !button.as_str().unwrap().eq_ignore_ascii_case("bootsel") }),
+                "{name}"
+            );
+            assert!(caps["adcChannels"].is_u64(), "{name}");
+            assert!(caps["uartPorts"].is_u64(), "{name}");
+            let positions: Vec<_> = [
+                "adcChannels",
+                "buttons",
+                "gpioDriveHi",
+                "gpioDriveLo",
+                "reset",
+                "uartPorts",
+            ]
+            .iter()
+            .map(|key| json.find(&format!("\"{key}\"")).unwrap())
+            .collect();
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{name}");
+        }
+    }
+
+    #[test]
+    fn gpio_drive_and_release_obey_capabilities() {
+        let mut sys = WebSystem::new("pico").unwrap();
+        assert!(sys.drive_gpio(2, Some(true)).is_ok());
+        #[cfg(feature = "scenario")]
+        assert_eq!(
+            sys.scenario_board_ref().external_gpio_drive().level & (1 << 2),
+            1 << 2
+        );
+        assert!(sys.drive_gpio(2, Some(false)).is_ok());
+        #[cfg(feature = "scenario")]
+        assert_eq!(
+            sys.scenario_board_ref().external_gpio_drive().level & (1 << 2),
+            0
+        );
+        assert!(sys.drive_gpio(2, None).is_ok());
+        #[cfg(feature = "scenario")]
+        assert_eq!(
+            sys.scenario_board_ref().external_gpio_drive().drive & (1 << 2),
+            0
+        );
+        assert!(sys.drive_gpio(30, Some(true)).is_err());
+        assert!(sys.drive_gpio(64, Some(true)).is_err());
+    }
+
+    #[test]
+    fn reset_and_button_follow_board_contracts() {
+        for name in ["pico", "arduino-uno"] {
+            assert!(
+                WebSystem::new(name).unwrap().board_reset().is_ok(),
+                "{name}"
+            );
+        }
+        assert!(WebSystem::new("pico2").unwrap().board_reset().is_err());
+        assert!(
+            WebSystem::new("pico")
+                .unwrap()
+                .set_button("bootsel", true)
+                .is_err()
+        );
+    }
 
     #[test]
     fn new_pico() {

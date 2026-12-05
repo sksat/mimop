@@ -49,7 +49,7 @@ fn declarations_are_stable_and_include_board_maps() {
         "GP25",
         "D13",
         "A0",
-        "`${number}${\"s\"|\"ms\"|\"us\"|\"ns\"}`",
+        "`${number}${\"s\"|\"ms\"|\"us\"|\"ns\"|\"ps\"|\"fs\"}`",
         "Scenario<B extends BoardName>",
     ] {
         assert!(a.contains(part), "missing {part}");

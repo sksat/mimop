@@ -114,7 +114,9 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     let mut boards = boards.to_vec();
     boards.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::from("declare module \"essiun-scenario\" {\n");
-    out.push_str("  export type Duration = `${number}${\"s\"|\"ms\"|\"us\"|\"ns\"}`;\n");
+    out.push_str(
+        "  export type Duration = `${number}${\"s\"|\"ms\"|\"us\"|\"ns\"|\"ps\"|\"fs\"}`;\n",
+    );
     out.push_str(&format!(
         "  export type BoardName = {};\n",
         union(boards.iter().map(|b| format!("{:?}", b.name)))
