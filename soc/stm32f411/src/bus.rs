@@ -7,16 +7,19 @@
 //! A sub-word read of a USART register still has that register's read side
 //! effects, whichever lane it selects: AMBA APB has no read strobes, so the
 //! bridge reads the whole register and selects the lane afterwards.
+//! Byte accesses to DBGMCU (RM0383 §23.16), USART (§19.6), and GPIO IDR
+//! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     dbgmcu::Dbgmcu,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PortId},
     memory_map as m,
-    rcc::{PeripheralId, Rcc},
+    rcc::{PeripheralBlock, PeripheralId, Rcc},
     usart::{Usart, UsartId},
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::time::Tick;
+use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
@@ -56,7 +59,7 @@ pub struct Stm32f411Bus {
     usart: [Usart; 3],
     dbg: Dbgmcu,
     now: Tick,
-    reset: [bool; 9],
+    reset: HashSet<PeripheralId>,
 }
 
 /// Mutable RCC view that propagates clock and reset changes when released.
@@ -110,7 +113,7 @@ impl Stm32f411Bus {
             usart: std::array::from_fn(|_| Usart::new()),
             dbg: Dbgmcu::new(),
             now: Tick(0),
-            reset: [false; 9],
+            reset: HashSet::new(),
         };
         bus.refresh_rcc();
         bus
@@ -233,16 +236,19 @@ impl Stm32f411Bus {
 
     fn refresh_rcc(&mut self) {
         let clocks = self.rcc.clocks();
-        for (index, id) in PeripheralId::ALL.iter().copied().enumerate() {
+        for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
-            if on && !self.reset[index] {
-                if index < PortId::ALL.len() {
-                    self.gpio[index].reset_registers(PortId::ALL[index]);
-                } else {
-                    self.usart[index - PortId::ALL.len()] = Usart::new();
+            if on && !self.reset.contains(&id) {
+                match id.block() {
+                    PeripheralBlock::Gpio(port) => self.gpio[port.index()].reset_registers(port),
+                    PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                 }
             }
-            self.reset[index] = on;
+            if on {
+                self.reset.insert(id);
+            } else {
+                self.reset.remove(&id);
+            }
         }
         for (index, usart) in self.usart.iter_mut().enumerate() {
             let id = UsartId::ALL[index].peripheral_id();

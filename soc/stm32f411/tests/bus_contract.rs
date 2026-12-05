@@ -73,7 +73,15 @@ fn rcc_gate_stalls_queued_usart_tx() {
     b.set_now(Tick(150));
     b.write32(&(), m::RCC_BASE + 0x40, 0).unwrap();
     b.set_now(Tick(300));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx().len(), 1);
+    let completed = b.usart_mut(UsartId::Two).take_tx();
+    assert_eq!(
+        completed
+            .iter()
+            .map(|f| (f.data, f.end))
+            .collect::<Vec<_>>(),
+        [(b'A' as u16, Tick(200))]
+    );
+    assert_eq!(b.next_event(), None);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.set_now(Tick(400));
     assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].end, Tick(400));
@@ -206,4 +214,70 @@ fn subword_lckr_read_aborts_lock_handshake() {
     }
     b.read8(&(), lckr).unwrap();
     assert_eq!(b.read32(&(), lckr).unwrap() & (1 << 16), 0);
+}
+
+#[test]
+fn usart_reset_keeps_completed_output_and_wire_input() {
+    use essiun_core::time::Tick;
+    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
+    b.write32(&(), m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_TE)
+        .unwrap();
+    b.write32(&(), m::USART2_BASE + reg::DR, 0x41).unwrap();
+    b.usart_mut(UsartId::Two).push_rx(0x55, Tick(1100));
+    b.set_now(Tick(1000));
+    b.write32(&(), m::RCC_BASE + 0x20, 1 << 17).unwrap();
+    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].data, 0x41);
+    b.write32(&(), m::RCC_BASE + 0x20, 0).unwrap();
+    b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
+    b.write32(&(), m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)
+        .unwrap();
+    b.set_now(Tick(1200));
+    assert_eq!(b.read32(&(), m::USART2_BASE + reg::DR).unwrap(), 0x55);
+}
+
+#[test]
+fn every_rcc_peripheral_id_targets_its_own_block() {
+    use essiun_stm32f411::{gpio::PortId, rcc::PeripheralId, usart::UsartId};
+    for id in PeripheralId::ALL {
+        match id.block() {
+            essiun_stm32f411::rcc::PeripheralBlock::Gpio(port) => {
+                assert_eq!(port.peripheral_id(), id);
+            }
+            essiun_stm32f411::rcc::PeripheralBlock::Usart(usart) => {
+                assert_eq!(usart.peripheral_id(), id);
+            }
+        }
+    }
+    assert_eq!(
+        PortId::ALL.len() + UsartId::ALL.len(),
+        PeripheralId::ALL.len()
+    );
+}
+
+#[test]
+fn flash_alias_probe_and_program_error() {
+    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError};
+    let mut b = Stm32f411Bus::new(None);
+    b.load_flash(0, &[1, 2, 3, 4]);
+    assert_eq!(b.read32(&(), 0), Ok(0x0403_0201));
+    assert_eq!(b.read32(&(), m::FLASH_BASE), Ok(0x0403_0201));
+    assert_eq!(
+        b.probe(&(), 0xdead_beef, AccessWidth::Word, BusAccessKind::Read),
+        b.read32(&(), 0xdead_beef).map(|_| ())
+    );
+    assert_eq!(
+        b.read32(&(), 1),
+        Err(BusError::Alignment {
+            address: 1,
+            width: AccessWidth::Word
+        })
+    );
+    b.write32(&(), m::FLASH_BASE, 0).unwrap();
+    assert_ne!(
+        b.read32(&(), m::FLASH_INTERFACE_BASE + 0xc).unwrap() & (1 << 7),
+        0
+    );
 }

@@ -59,7 +59,7 @@ fn unlock_allows_control_fields_but_not_reserved_bits() {
     f.write(reg::OPTCR, !0, !0);
     assert_eq!(
         f.read(reg::OPTCR) & !FlashInterface::writable_mask(reg::OPTCR),
-        0
+        0x0fff_aaed & !FlashInterface::writable_mask(reg::OPTCR)
     );
 }
 
@@ -112,4 +112,15 @@ fn writing_key_while_unlocked_poisons_interface_until_reset() {
     flash.write(reg::OPTKEYR, bit::OPTKEY1, !0);
     flash.write(reg::OPTKEYR, bit::OPTKEY2, !0);
     assert_ne!(flash.read(reg::OPTCR) & bit::OPTCR_OPTLOCK, 0);
+}
+
+#[test]
+fn optcr_f411_layout_preserves_reserved_reset_bits() {
+    let mut f = FlashInterface::new();
+    assert_eq!(f.read(reg::OPTCR), 0x0fff_aaed);
+    assert_eq!(FlashInterface::writable_mask(reg::OPTCR), 0x80ff_ffef);
+    f.write(reg::OPTKEYR, bit::OPTKEY1, !0);
+    f.write(reg::OPTKEYR, bit::OPTKEY2, !0);
+    f.write(reg::OPTCR, 0x8000_0000, !0);
+    assert_eq!(f.read(reg::OPTCR), 0x8f00_0000);
 }

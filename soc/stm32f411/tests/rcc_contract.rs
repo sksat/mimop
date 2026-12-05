@@ -104,6 +104,7 @@ fn cir_enable_readback_and_clear_strobes() {
 #[test]
 fn oscillator_ready_follows_present_sources_without_latency() {
     let mut r = Rcc::new(None);
+    r.write(reg::PLLI2SCFGR, 8 | (100 << 6) | (2 << 28), !0);
     r.write(reg::CR, 0x0501_0083, !0);
     assert_eq!(r.read(reg::CR) & (1 << 17), 0);
     assert_ne!(r.read(reg::CR) & (1 << 25), 0);
@@ -115,6 +116,19 @@ fn oscillator_ready_follows_present_sources_without_latency() {
     let mut with_lse = Rcc::new(None);
     with_lse.write(reg::BDCR, 1, !0);
     assert_ne!(with_lse.read(reg::BDCR) & 2, 0);
+}
+
+#[test]
+fn invalid_plli2s_does_not_lock() {
+    let mut r = Rcc::new(None);
+    assert!(r.plli2s_config_error().is_some());
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLI2SON, !0);
+    assert_eq!(r.read(reg::CR) & bit::CR_PLLI2SRDY, 0);
+    r.write(reg::CR, bit::CR_HSION, !0);
+    r.write(reg::PLLI2SCFGR, 8 | (100 << 6) | (2 << 28), !0);
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLI2SON, !0);
+    assert_eq!(r.plli2s_config_error(), None);
+    assert_ne!(r.read(reg::CR) & bit::CR_PLLI2SRDY, 0);
 }
 
 #[test]
@@ -134,4 +148,50 @@ fn spi4_spi5_fields_missing_from_svd_are_writable() {
         rcc.write(offset, 0, !0);
         assert_eq!(rcc.read(offset) & field, 0);
     }
+}
+
+#[test]
+fn rm_reset_values_and_special_fields() {
+    let mut r = Rcc::new(None);
+    for (offset, expected) in [
+        (reg::AHB1LPENR, 0x0061_900f),
+        (reg::AHB2LPENR, 0x80),
+        (reg::APB1LPENR, 0x10e2_c80f),
+        (reg::APB2LPENR, 0x0007_7930),
+        (reg::PLLI2SCFGR, 0x2400_3000),
+    ] {
+        assert_eq!(r.read(offset), expected, "{offset:#x}");
+    }
+    r.write(reg::PLLI2SCFGR, 0x7000_7fff, !0);
+    assert_eq!(r.read(reg::PLLI2SCFGR), 0x7400_7fff);
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLI2SON, !0);
+    r.write(reg::PLLI2SCFGR, 0, !0);
+    assert_eq!(r.read(reg::PLLI2SCFGR), 0x7400_7fff);
+    r.write(reg::DCKCFGR, !0, !0);
+    assert_eq!(r.read(reg::DCKCFGR), 1 << 24);
+    r.write(reg::BDCR, 1 << 3, !0);
+    assert_eq!(r.read(reg::BDCR) & (1 << 3), 1 << 3);
+}
+
+#[test]
+fn invalid_plls_do_not_lock_or_supply_sysclk() {
+    let mut r = Rcc::new(None);
+    r.write(reg::PLLCFGR, 0, !0);
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLON, !0);
+    r.write(reg::CFGR, 2, !0);
+    assert_eq!(r.read(reg::CR) & bit::CR_PLLRDY, 0);
+    assert_eq!(r.read(reg::CFGR) & 0xc, 0);
+    assert_eq!(r.clocks().sysclk_hz, 16_000_000);
+    assert!(r.pll_config_error().is_some());
+    r.write(reg::CR, bit::CR_HSION, !0);
+    r.write(reg::PLLCFGR, 2 | (432 << 6), !0);
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLON, !0);
+    assert_eq!(r.read(reg::CR) & bit::CR_PLLRDY, 0);
+    r.write(reg::CR, bit::CR_HSION, !0);
+    r.write(reg::PLLCFGR, 8 | (100 << 6), !0);
+    r.write(reg::CR, bit::CR_HSION | bit::CR_PLLON, !0);
+    r.write(reg::CFGR, 2, !0);
+    assert_ne!(r.read(reg::CR) & bit::CR_PLLRDY, 0);
+    assert_eq!(r.clocks().sysclk_hz, 100_000_000);
+    assert_eq!(r.pll_config_error(), None);
 }

@@ -1,4 +1,5 @@
 //! GPIO pad and register model (RM0383 §8). Floating inputs resolve low.
+//! F411 port H has only PH0/PH1 pads; all GPIOH registers remain writable.
 use crate::merge;
 
 /// Register offsets (RM0383).
@@ -108,6 +109,7 @@ pub enum PinDrive {
 /// GPIO registers, lock state, and external pad hooks.
 #[derive(Debug, Clone)]
 pub struct GpioPort {
+    id: PortId,
     regs: [u32; 10],
     external: [Option<bool>; 16],
     af: [Option<bool>; 16],
@@ -144,6 +146,7 @@ impl GpioPort {
             _ => {}
         }
         Self {
+            id,
             regs: r,
             external: [None; 16],
             af: [None; 16],
@@ -261,14 +264,14 @@ impl GpioPort {
 
     /// Set an externally driven level, or release the pin.
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
-        if pin < 16 {
+        if pin < 16 && (self.id != PortId::H || pin < 2) {
             self.external[pin] = level
         }
     }
 
     /// Set an alternate-function output level, or release it.
     pub fn set_af_output(&mut self, pin: usize, level: Option<bool>) {
-        if pin < 16 {
+        if pin < 16 && (self.id != PortId::H || pin < 2) {
             self.af[pin] = level
         }
     }
@@ -276,6 +279,9 @@ impl GpioPort {
     /// Active drive or passive pull for each pad.
     pub fn drive(&self) -> [PinDrive; 16] {
         std::array::from_fn(|pin| {
+            if self.id == PortId::H && pin >= 2 {
+                return PinDrive::Undriven;
+            }
             let mode = (self.regs[reg::MODER as usize / 4] >> (pin * 2)) & 3;
             let level = match mode {
                 1 => Some(self.regs[reg::ODR as usize / 4] & (1 << pin) != 0),

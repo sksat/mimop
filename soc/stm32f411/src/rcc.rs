@@ -74,7 +74,7 @@ pub mod bit {
 }
 
 /// Peripherals with modelled RCC gate and reset bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PeripheralId {
     /// GPIOA.
     GpioA,
@@ -109,6 +109,50 @@ impl PeripheralId {
         Self::Usart2,
         Self::Usart6,
     ];
+
+    /// Model block driven by this RCC line.
+    pub const fn block(self) -> PeripheralBlock {
+        use crate::{gpio::PortId, usart::UsartId};
+        match self {
+            Self::GpioA => PeripheralBlock::Gpio(PortId::A),
+            Self::GpioB => PeripheralBlock::Gpio(PortId::B),
+            Self::GpioC => PeripheralBlock::Gpio(PortId::C),
+            Self::GpioD => PeripheralBlock::Gpio(PortId::D),
+            Self::GpioE => PeripheralBlock::Gpio(PortId::E),
+            Self::GpioH => PeripheralBlock::Gpio(PortId::H),
+            Self::Usart1 => PeripheralBlock::Usart(UsartId::One),
+            Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
+            Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
+        }
+    }
+}
+
+/// A model block controlled by an RCC gate and reset line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeripheralBlock {
+    /// GPIO port.
+    Gpio(crate::gpio::PortId),
+    /// USART instance.
+    Usart(crate::usart::UsartId),
+}
+
+/// First invalid PLL operating constraint (RM0383 §6.3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PllConfigError {
+    /// Input oscillator is unavailable.
+    SourceUnavailable,
+    /// PLLM is outside 2..=63.
+    M,
+    /// PLLN is outside 50..=432.
+    N,
+    /// VCO input is outside 1..=2 MHz.
+    VcoInput,
+    /// VCO output is outside 100..=432 MHz.
+    VcoOutput,
+    /// SYSCLK output exceeds 100 MHz.
+    Sysclk,
+    /// PLLI2SR is outside 2..=7.
+    R,
 }
 
 /// Derived frequencies and APB divisors in HCLK cycles.
@@ -146,12 +190,13 @@ impl Rcc {
         };
         r.regs[0] = 0x83;
         r.regs[1] = 0x2400_3010;
-        r.regs[reg::AHB1LPENR as usize / 4] = 0x7e67_91ff;
-        r.regs[reg::AHB2LPENR as usize / 4] = 0xf1;
-        r.regs[reg::APB1LPENR as usize / 4] = 0x36fe_c9ff;
-        r.regs[reg::APB2LPENR as usize / 4] = 0x0007_5f33;
+        r.regs[reg::AHB1LPENR as usize / 4] = 0x0061_900f;
+        r.regs[reg::AHB2LPENR as usize / 4] = 0x80;
+        r.regs[reg::APB1LPENR as usize / 4] = 0x10e2_c80f;
+        r.regs[reg::APB2LPENR as usize / 4] = 0x0007_7930;
         r.regs[reg::CSR as usize / 4] = 0x0e00_0000;
-        r.regs[reg::PLLI2SCFGR as usize / 4] = 0x2000_3000;
+        // RM0383 §6.3.20: reset bit 26 is reserved and remains read-only.
+        r.regs[reg::PLLI2SCFGR as usize / 4] = 0x2400_3000;
         r
     }
 
@@ -194,11 +239,11 @@ impl Rcc {
             reg::APB2ENR => 0x0007_7931 | bit::APB2ENR_SPI5EN,
             reg::APB2LPENR => 0x0007_7931 | bit::APB2LPENR_SPI5LPEN,
             reg::AHB1LPENR => 0x0061_909f,
-            reg::BDCR => 0x0001_8305,
+            reg::BDCR => 0x0001_830d,
             reg::CSR => 0x0100_0001,
             reg::SSCGR => 0xcfff_ffff,
-            reg::PLLI2SCFGR => 0x7000_7fc0,
-            reg::DCKCFGR => 0x0000_01ff,
+            reg::PLLI2SCFGR => 0x7000_7fff,
+            reg::DCKCFGR => 1 << 24,
             _ => 0,
         }
     }
@@ -273,10 +318,10 @@ impl Rcc {
         } else {
             n & (1 << 1) != 0
         };
-        if cr & (bit::CR_PLLON) != 0 && src_ready {
+        if cr & (bit::CR_PLLON) != 0 && src_ready && self.pll_config_error().is_none() {
             n |= bit::CR_PLLRDY;
         }
-        if cr & (bit::CR_PLLI2SON) != 0 && src_ready {
+        if cr & (bit::CR_PLLI2SON) != 0 && src_ready && self.plli2s_config_error().is_none() {
             n |= bit::CR_PLLI2SRDY;
         }
         self.regs[reg::CR as usize / 4] = n;
@@ -299,21 +344,79 @@ impl Rcc {
         }
     }
 
-    /// Frequencies derived from the active SWS source; PLL operating-range validation is deferred.
-    pub fn clocks(&self) -> Clocks {
-        let config = self.regs[reg::CFGR as usize / 4];
-        let pll_config = self.regs[reg::PLLCFGR as usize / 4];
-        let pll_source_hz = if pll_config & (bit::PLLCFGR_PLLSRC) != 0 {
+    fn source_hz(&self) -> u32 {
+        if self.regs[reg::PLLCFGR as usize / 4] & bit::PLLCFGR_PLLSRC != 0 {
             self.hse.unwrap_or(0)
         } else {
             16_000_000
-        };
+        }
+    }
+
+    fn vco_error(&self, m: u32, n: u32) -> Option<PllConfigError> {
+        if !(2..=63).contains(&m) {
+            return Some(PllConfigError::M);
+        }
+        if !(50..=432).contains(&n) {
+            return Some(PllConfigError::N);
+        }
+        let source = self.source_hz() as u64;
+        if source == 0 {
+            return Some(PllConfigError::SourceUnavailable);
+        }
+        if source < m as u64 * 1_000_000 || source > m as u64 * 2_000_000 {
+            return Some(PllConfigError::VcoInput);
+        }
+        let vco = source * n as u64;
+        if vco < m as u64 * 100_000_000 || vco > m as u64 * 432_000_000 {
+            return Some(PllConfigError::VcoOutput);
+        }
+        None
+    }
+
+    /// Main PLL configuration error, if any (RM0383 §6.3.2).
+    pub fn pll_config_error(&self) -> Option<PllConfigError> {
+        let cfg = self.regs[reg::PLLCFGR as usize / 4];
+        let m = cfg & 63;
+        let n = (cfg >> 6) & 0x1ff;
+        if let Some(error) = self.vco_error(m, n) {
+            return Some(error);
+        }
+        let p = 2 * (((cfg >> 16) & 3) + 1);
+        if self.source_hz() as u64 * n as u64 > m as u64 * p as u64 * 100_000_000 {
+            Some(PllConfigError::Sysclk)
+        } else {
+            None
+        }
+    }
+
+    /// PLLI2S configuration error, if any (RM0383 §6.3.20).
+    pub fn plli2s_config_error(&self) -> Option<PllConfigError> {
+        let cfg = self.regs[reg::PLLI2SCFGR as usize / 4];
+        let m = cfg & 63;
+        let n = (cfg >> 6) & 0x1ff;
+        if let Some(error) = self.vco_error(m, n) {
+            return Some(error);
+        }
+        if !(2..=7).contains(&((cfg >> 28) & 7)) {
+            Some(PllConfigError::R)
+        } else {
+            None
+        }
+    }
+
+    /// Frequencies derived from the active ready SWS source.
+    pub fn clocks(&self) -> Clocks {
+        let config = self.regs[reg::CFGR as usize / 4];
+        let pll_config = self.regs[reg::PLLCFGR as usize / 4];
+        let pll_source_hz = self.source_hz();
         let pll_m = (pll_config & 63).max(1);
         let pll_n = (pll_config >> 6) & 0x1ff;
         let pll_p = 2 * ((pll_config >> 16 & 3) + 1);
         let sysclk_hz = match (config >> 2) & 3 {
             1 => self.hse.unwrap_or(0),
-            2 => ((pll_source_hz as u64 * pll_n as u64) / (pll_m as u64 * pll_p as u64)) as u32,
+            2 if self.read(reg::CR) & bit::CR_PLLRDY != 0 => {
+                ((pll_source_hz as u64 * pll_n as u64) / (pll_m as u64 * pll_p as u64)) as u32
+            }
             _ => 16_000_000,
         };
         let ahb_prescaler = (config >> 4) & 15;

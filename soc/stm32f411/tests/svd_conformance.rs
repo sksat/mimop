@@ -3,6 +3,7 @@ use essiun_stm32f411::{
     dbgmcu::Dbgmcu,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PortId},
+    memory_map as map,
     rcc::Rcc,
     rcc::bit as rcc_bit,
     usart::Usart,
@@ -11,11 +12,58 @@ use essiun_stm32f411::{
 // The ST SVD values below conflict with RM0383 §6.3, §3.8, §8.4, §19.6, §23.6.
 const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[
     ("RCC", "AHB1ENR", 0x0010_0000, 0, "RM0383 §6.3"),
+    (
+        "RCC",
+        "AHB1LPENR",
+        0x7e67_91ff,
+        0x0061_900f,
+        "RM0383 §6.3.13",
+    ),
+    ("RCC", "AHB2LPENR", 0xf1, 0x80, "RM0383 §6.3.14"),
+    (
+        "RCC",
+        "APB1LPENR",
+        0x36fe_c9ff,
+        0x10e2_c80f,
+        "RM0383 §6.3.15",
+    ),
+    (
+        "RCC",
+        "APB2LPENR",
+        0x0007_5f33,
+        0x0007_7930,
+        "RM0383 §6.3.16",
+    ),
+    (
+        "RCC",
+        "PLLI2SCFGR",
+        0x2000_3000,
+        0x2400_3000,
+        "RM0383 §6.3.20 reserved bit 26 resets set",
+    ),
     ("FLASH", "OPTCR", 0x14, 0x0fff_aaed, "RM0383 §3.8"),
     ("GPIOA", "OSPEEDR", 0, 0x0c00_0000, "RM0383 §8.4"),
-    ("USART1", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
-    ("USART2", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
-    ("USART6", "SR", 0x00c0_0000, 0xc0, "RM0383 §19.6"),
+    (
+        "USART1",
+        "SR",
+        0x00c0_0000,
+        0xc0,
+        "RM0383 §19.6.1: SVD and RM both print 0x00C0_0000; bit-position typo, TXE[7]/TC[6] imply 0xC0",
+    ),
+    (
+        "USART2",
+        "SR",
+        0x00c0_0000,
+        0xc0,
+        "RM0383 §19.6.1: SVD and RM both print 0x00C0_0000; bit-position typo, TXE[7]/TC[6] imply 0xC0",
+    ),
+    (
+        "USART6",
+        "SR",
+        0x00c0_0000,
+        0xc0,
+        "RM0383 §19.6.1: SVD and RM both print 0x00C0_0000; bit-position typo, TXE[7]/TC[6] imply 0xC0",
+    ),
     (
         "DBG",
         "DBGMCU_IDCODE",
@@ -51,13 +99,45 @@ const FIELD_DEVIATIONS: &[(&str, &str, u32, &str)] = &[
     ),
     ("FLASH", "ACR", 1 << 3, "RM0383 §3.8 LATENCY[3]"),
     ("FLASH", "SR", 1 << 8, "RM0383 §3.8 RDERR"),
+    (
+        "RCC",
+        "PLLI2SCFGR",
+        0x3f,
+        "RM0383 §6.3.20 PLLI2SM[5:0] omitted by SVD",
+    ),
+    (
+        "RCC",
+        "BDCR",
+        1 << 3,
+        "RM0383 §6.3.17 LSEMOD omitted by SVD",
+    ),
+    (
+        "FLASH",
+        "OPTCR",
+        1 << 31,
+        "RM0383 §3.8.6 SPRMOD omitted by SVD",
+    ),
+];
+const SVD_ONLY_FIELDS: &[(&str, &str, u32, &str)] = &[
+    (
+        "FLASH",
+        "OPTCR",
+        0x0f00_0000,
+        "RM0383 §3.8.6 bits 27:24 reserved despite SVD nWRP width",
+    ),
+    (
+        "RCC",
+        "CSR",
+        0xfe00_0000,
+        "RM0383 §6.3.18 reset flags cleared via RMVF",
+    ),
 ];
 const MISSING_SVD_REGISTERS: &[(&str, &str, u32, &str)] =
     &[("RCC", "DCKCFGR", 0x8c, "RM0383 §6.3")];
 
 fn number(s: &str) -> u32 {
     let s = s.trim();
-    if let Some(h) = s.strip_prefix("0x") {
+    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u32::from_str_radix(h, 16).unwrap()
     } else {
         s.parse().unwrap()
@@ -83,7 +163,9 @@ fn offsets_resets_and_writable_field_masks() {
             if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
                 panic!("SVD required: {e}")
             }
-            eprintln!("skipping SVD test: {e}");
+            eprintln!(
+                "skipping SVD test: {e}; run `git submodule update --init third_party/cmsis-svd-stm32`"
+            );
             return;
         }
     };
@@ -93,7 +175,8 @@ fn offsets_resets_and_writable_field_masks() {
         .filter(|n| n.has_tag_name("peripheral"))
         .collect::<Vec<_>>();
     for name in [
-        "RCC", "FLASH", "GPIOA", "GPIOB", "GPIOC", "GPIOH", "USART1", "USART2", "USART6", "DBG",
+        "RCC", "FLASH", "GPIOA", "GPIOB", "GPIOC", "GPIOD", "GPIOE", "GPIOH", "USART1", "USART2",
+        "USART6", "DBG",
     ] {
         let p = peripherals
             .iter()
@@ -109,6 +192,22 @@ fn offsets_resets_and_writable_field_masks() {
         } else {
             p
         };
+        let base = match name {
+            "RCC" => map::RCC_BASE,
+            "FLASH" => map::FLASH_INTERFACE_BASE,
+            "GPIOA" => map::GPIOA_BASE,
+            "GPIOB" => map::GPIOB_BASE,
+            "GPIOC" => map::GPIOC_BASE,
+            "GPIOD" => map::GPIOD_BASE,
+            "GPIOE" => map::GPIOE_BASE,
+            "GPIOH" => map::GPIOH_BASE,
+            "USART1" => map::USART1_BASE,
+            "USART2" => map::USART2_BASE,
+            "USART6" => map::USART6_BASE,
+            "DBG" => map::DBGMCU_BASE,
+            _ => unreachable!(),
+        };
+        assert_eq!(value(p, "baseAddress"), Some(base), "{name} baseAddress");
         let regs = child(source, "registers").unwrap();
         let expected_offsets: &[u32] = match name {
             "RCC" => &[
@@ -143,6 +242,8 @@ fn offsets_resets_and_writable_field_masks() {
                 "GPIOA" => GpioPort::new(PortId::A).read(o),
                 "GPIOB" => GpioPort::new(PortId::B).read(o),
                 "GPIOC" => GpioPort::new(PortId::C).read(o),
+                "GPIOD" => GpioPort::new(PortId::D).read(o),
+                "GPIOE" => GpioPort::new(PortId::E).read(o),
                 "GPIOH" => GpioPort::new(PortId::H).read(o),
                 "DBG" => Dbgmcu::new().read(o),
                 _ => Usart::new().read(o, Tick(0)),
@@ -165,6 +266,12 @@ fn offsets_resets_and_writable_field_masks() {
                 .map(|f| {
                     f.children()
                         .filter(|n| n.has_tag_name("field"))
+                        .filter(|f| {
+                            child(*f, "access")
+                                .or_else(|| child(reg, "access"))
+                                .and_then(|a| a.text())
+                                != Some("read-only")
+                        })
                         .fold(0u32, |acc, f| {
                             let b = value(f, "bitOffset").unwrap_or(0);
                             let w = value(f, "bitWidth").unwrap_or(1);
@@ -175,7 +282,9 @@ fn offsets_resets_and_writable_field_masks() {
             let writable = match name {
                 "RCC" => Rcc::writable_mask(o),
                 "FLASH" => FlashInterface::writable_mask(o),
-                "GPIOA" | "GPIOB" | "GPIOC" | "GPIOH" => GpioPort::writable_mask(o),
+                "GPIOA" | "GPIOB" | "GPIOC" | "GPIOD" | "GPIOE" | "GPIOH" => {
+                    GpioPort::writable_mask(o)
+                }
                 "DBG" => Dbgmcu::writable_mask(o),
                 _ => Usart::writable_mask(o),
             };
@@ -183,10 +292,19 @@ fn offsets_resets_and_writable_field_masks() {
                 .iter()
                 .filter(|(peripheral, register, _, _)| *peripheral == name && *register == rn)
                 .fold(0, |mask, (_, _, field, _)| mask | field);
+            let allowed_missing = SVD_ONLY_FIELDS
+                .iter()
+                .filter(|(peripheral, register, _, _)| *peripheral == name && *register == rn)
+                .fold(0, |mask, (_, _, field, _)| mask | field);
             assert_eq!(
                 writable & !(fields | allowed_extra),
                 0,
-                "{name}.{rn} mask outside SVD fields"
+                "{name}.{rn} model-only bits"
+            );
+            assert_eq!(
+                fields & !(writable | allowed_missing),
+                0,
+                "{name}.{rn} SVD-only bits"
             );
         }
     }

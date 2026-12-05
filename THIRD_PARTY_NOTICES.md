@@ -177,7 +177,7 @@ the submodule nor these files are part of the published crate
 `e79021accd49bf19bd0b16065f5471fb073ff3ac`; essiun does not copy or modify
 its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
-Only `stm32f4/STM32F411.svd` (device version 1.9, from ST's STM32F4 SVD
-package v2.0) is read, by the STM32F411 peripheral tests
+Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
+`README.md` lists its STM32F4 files as ST's SVD package v2.0) is read, by the STM32F411 peripheral tests
 (`soc/stm32f411/tests/`), which check the models' register offsets and reset
 values against it. The submodule is not part of any crate or build artifact.

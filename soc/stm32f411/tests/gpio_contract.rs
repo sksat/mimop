@@ -101,3 +101,17 @@ fn lock_merges_unlocked_pins_across_config_registers() {
         assert_eq!(g.read(offset) & unlocked, value & unlocked);
     }
 }
+
+#[test]
+fn gpioh_only_has_ph0_and_ph1_pads() {
+    let mut h = GpioPort::new(PortId::H);
+    h.write(reg::MODER, !0, !0);
+    assert_eq!(h.read(reg::MODER), !0);
+    h.write(reg::MODER, 0x5555_5555, !0);
+    h.write(reg::ODR, !0, !0);
+    h.set_external(2, Some(true));
+    h.set_af_output(3, Some(true));
+    assert_eq!(h.read(reg::IDR), 3);
+    assert_eq!(h.pad_levels(), 3);
+    assert!(h.drive()[2..].iter().all(|d| *d == PinDrive::Undriven));
+}

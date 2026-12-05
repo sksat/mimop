@@ -10,6 +10,10 @@
 //! APB or USART configuration changes. Parity is not synthesized, and break,
 //! LIN, smartcard, IrDA, half-duplex, and hardware flow control have no wire
 //! effects yet. CTS, LBD, PE, FE, and NF are never raised by this model.
+//! Clearing TE during a frame aborts it (RM0383 §19.3.2), including an idle
+//! preamble; TC remains low after an abort until a later frame completes.
+//! Clearing UE lets the current byte finish but starts no next byte until
+//! re-enabled (RM0383 §19.6.4). TDR remains pending across either change.
 use crate::merge;
 
 /// Register offsets (RM0383).
@@ -400,6 +404,14 @@ impl Usart {
             reg::CR1 => {
                 let old = self.cr1;
                 self.cr1 = merge(self.cr1, value, lanes, CR1_WRITABLE) & !bit::CR1_SBK;
+                // RM0383 §19.3.2: TE clear loses the current frame; TC stays low
+                // until a later frame completes. An idle line keeps its TC.
+                if old & bit::CR1_TE != 0 && self.cr1 & bit::CR1_TE == 0 {
+                    if self.shift.take().is_some() {
+                        self.sr &= !bit::SR_TC;
+                    }
+                    self.idle_pending = false;
+                }
                 if old & (bit::CR1_UE | bit::CR1_TE) != (bit::CR1_UE | bit::CR1_TE)
                     && self.enabled_tx()
                 {
@@ -439,6 +451,21 @@ impl Usart {
     /// Drain completed transmitted data frames.
     pub fn take_tx(&mut self) -> Vec<TxFrame> {
         std::mem::take(&mut self.tx)
+    }
+
+    /// Restore peripheral state while retaining external wire input and completed output.
+    pub fn reset(&mut self) {
+        let tx = std::mem::take(&mut self.tx);
+        let rx = std::mem::take(&mut self.rx);
+        let now = self.now;
+        let apb = self.apb;
+        let clock_enabled = self.clock_enabled;
+        *self = Self::new();
+        self.tx = tx;
+        self.rx = rx;
+        self.now = now;
+        self.apb = apb;
+        self.clock_enabled = clock_enabled;
     }
 
     /// Deliver a byte immediately; this host path does not raise IDLE.

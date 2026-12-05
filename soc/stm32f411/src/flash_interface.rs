@@ -33,7 +33,7 @@ pub mod bit {
 const ACR_WRITABLE: u32 = 0x1f0f;
 const SR_CLEARABLE: u32 = 0x01f3;
 const CR_WRITABLE: u32 = 0x0301_037f;
-const OPTCR_WRITABLE: u32 = 0x0fff_ffef;
+const OPTCR_WRITABLE: u32 = 0x80ff_ffef;
 
 /// Flash control state.
 #[derive(Debug, Clone)]

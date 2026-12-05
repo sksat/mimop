@@ -14,7 +14,7 @@ pub mod reg {
 }
 
 // RM0383 §23.6: debug and freeze control fields.
-const CR_WRITABLE: u32 = 0x7;
+const CR_WRITABLE: u32 = 0xe7;
 const APB1FZ_WRITABLE: u32 = 0x00e0_1c0f;
 const APB2FZ_WRITABLE: u32 = 0x0007_0001;
 

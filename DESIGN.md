@@ -1038,15 +1038,19 @@ RP2350 と AVR は変わらない。外部レビューの後、例外 return を
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。Cortex-M4F の CPU は RP2350 の M33 (Mainline) 実装に ARMv7E-M / FPv4-SP の profile を足して使う予定で、その作業は `soc/rp2350` を触るので後に回した。先に、その E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`、CPU が付くまで `publish = false`) に置いた。
 
-- 時間: 1 tick は HCLK の 1 cycle である。APB の周辺は HCLK を APB の分周比 (RCC CFGR の PPRE1 / PPRE2) で割った PCLK で動く。USART の frame は始まった時点の BRR・frame 形式・分周比で長さを確定し、前の frame が終わった tick ちょうどに次を始める。同期 (`sync`) の呼び出し方を変えても結果が変わらないことを proptest で確かめている。
+GPIO / USART は ST 固有の IP で、現時点の利用者は F411 のみなので `soc/stm32f411` に置く。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱う。別の STM32 ファミリーを追加するときは共通 IP を抽出し、F411 の base address と RCC ID の対応は SoC 側の glue に残す。
+
+- 時間: 1 tick は HCLK の 1 cycle である。SW / HPRE / PLL の変更で 1 tick の秒数が変わる。baud や `TxFrame.end` を実時間に換算する host には clock 履歴が必要だが、将来の SoC loop が提供するまで履歴 API はない。APB の周辺は HCLK を APB の分周比 (RCC CFGR の PPRE1 / PPRE2) で割った PCLK で動く。USART の frame は始まった時点の BRR・frame 形式・分周比で長さを確定し、前の frame が終わった tick ちょうどに次を始める。同期 (`sync`) の呼び出し方を変えても結果が変わらないことを proptest で確かめている。
 - メモリ: flash 0x0800_0000 (512 KiB、0 番地に BOOT0=0 の alias)、SRAM 0x2000_0000 (128 KiB)。flash へのバス書き込みは無視して FLASH_SR.PGSERR を立てる。モデルの無いアドレスは `BusError::Unmapped` にして、E2E firmware が未実装の周辺に触れたことが分かるようにした。SCS (0xE000_E000〜) と bit-band alias は CPU 側で扱う。
-- RCC: 発振器の ready と PLL の lock は ON と同時に立つ (起動・lock の待ち時間は未実装)。SYSCLK の切り替え、SYSCLK に使っている発振器の停止拒否、PLL を含む周波数の計算、AHB1 / APB1 / APB2 の clock gate と reset を実装した。clock が止まっている、または reset 中の GPIO / USART は 0 を読み、書き込みを無視する。
+- RCC: 発振器の ready と有効範囲内の PLL の lock は ON と同時に立つ (起動・lock の待ち時間は未実装)。範囲外の PLL は lock せず、設定エラーを問い合わせられる。SYSCLK の切り替え、SYSCLK に使っている発振器の停止拒否、PLL を含む周波数の計算、AHB1 / APB1 / APB2 の clock gate と reset を実装した。clock が止まっている、または reset 中の GPIO / USART は 0 を読み、書き込みを無視する。
 - FLASH interface: ACR は読み返しだけで、wait state による時間は入れていない。KEYR / OPTKEYR の unlock 手順と、誤った手順で reset まで lock されたままになる挙動を実装した。
-- GPIO (A〜E、H): 外部入力と AF 出力を受ける hook を持ち、IDR はモード・出力形式・pull から pad の電位を決める (誰も駆動しない floating の入力は 0 と読む)。LCKR の lock 手順も実装した。
-- USART (1 / 2 / 6): TXE / TC / RXNE / ORE / IDLE、SR を読んでから DR を読み書きする flag の clear 手順、送信の有効化時に送る idle frame、OVER8・9 bit・stop bit 長を含む frame 時間を実装した。parity の値、break、LIN、smartcard、IrDA、flow control は未実装。
+- GPIO (A〜E、H): 外部入力と AF 出力を受ける hook を持ち、IDR はモード・出力形式・pull から pad の電位を決める (誰も駆動しない floating の入力は 0 と読む)。GPIOH のレジスタは全 bit を読み書きできるが、実 pad は PH0 / PH1 だけで PH2〜PH15 は入力 hook と AF hook を無視し、IDR は 0、drive は Undriven とする。LCKR の lock 手順も実装した。
+- USART (1 / 2 / 6): TXE / TC / RXNE / ORE / IDLE、SR を読んでから DR を読み書きする flag の clear 手順、送信の有効化時に送る idle frame、OVER8・9 bit・stop bit 長を含む frame 時間を実装した。送信中に TE を消すと現在の frame を破棄し、TC は次の frame 完了まで 0 のままにする。UE を消すと現在の byte は完了し、次の frame は有効化まで待つ。parity の値、break、LIN、smartcard、IrDA、flow control は未実装。
 - DBGMCU: IDCODE は 0x1000_6431 (DEV_ID 0x431、rev A) を返す。
 
-レジスタの offset・reset 値・書き込める bit は、`third_party/cmsis-svd-stm32` (submodule) の ST の SVD (STM32F411 v1.9) と test で照合する。SVD が RM0383 と食い違う箇所 (RCC AHB1ENR と FLASH OPTCR、GPIOA OSPEEDR、USART SR の reset 値、DBGMCU の DEV_ID、SPI4 / SPI5 の RCC の bit) は、RM0383 の節を付けた例外表として test に置いた。副作用と時間は SVD からは分からないので、RM0383 を読んで手で書いた。
+レジスタの base address・offset・reset 値・書き込める bit は、`third_party/cmsis-svd-stm32` (submodule) の ST の SVD (STM32F411 v1.9) と test で照合する。RM0383 と SVD の差は節を付けた例外表に置く。USART SR は SVD と RM0383 §19.6.1 の両方が reset 値を 0x00C0_0000 と印刷する bit 位置の誤記であり、同節の TXE (bit 7) / TC (bit 6) の説明に従い 0xC0 とする。副作用と時間は SVD からは分からないので、RM0383 を読んで手で書いた。
+
+後続作業: SysTick / NVIC (CPU 側)、EXTI、TIM、DMA、PWR、Nucleo-F411RE board crate。PWR_CR.DBP の gate は未実装で BDCR は現状無条件に書ける。GPIO AFR と USART TX / RX の AF routing は bus 未接続で、test は `set_af_output` を直接駆動する。USART の `irq_line` / DMA request 出力は bus に集約していない。HSICAL は 0 を読み、HSIRDY は reset 時に 1 とする (RM0383 §6.3.1 の reset 表記は 0x0000_XX81)。
 
 ## 11. CLI ツール
 

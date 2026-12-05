@@ -356,3 +356,60 @@ fn clock_gate_defers_idle_preamble() {
     u.sync(Tick(300));
     assert_eq!(u.take_tx()[0].end, Tick(300));
 }
+
+#[test]
+fn clearing_te_aborts_current_byte_and_leaves_tdr_pending() {
+    let mut u = Usart::new();
+    u.write(reg::BRR, 10, !0, Tick(0));
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_TE, !0, Tick(0));
+    u.sync(Tick(100));
+    u.write(reg::DR, 0x41, !0, Tick(100));
+    u.write(reg::DR, 0x42, !0, Tick(120));
+    u.write(reg::CR1, bit::CR1_UE, !0, Tick(150));
+    assert_eq!(u.next_event(), None);
+    assert_eq!(u.read(reg::SR, Tick(150)) & bit::SR_TC, 0);
+    u.sync(Tick(300));
+    assert!(u.take_tx().is_empty());
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_TE, !0, Tick(300));
+    u.sync(Tick(500));
+    assert_eq!(u.take_tx()[0].data, 0x42);
+}
+
+#[test]
+fn clearing_ue_finishes_current_byte_and_stops_following_byte() {
+    let mut u = Usart::new();
+    u.write(reg::BRR, 10, !0, Tick(0));
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_TE, !0, Tick(0));
+    u.sync(Tick(100));
+    u.write(reg::DR, 0x41, !0, Tick(100));
+    u.write(reg::DR, 0x42, !0, Tick(120));
+    u.write(reg::CR1, bit::CR1_TE, !0, Tick(150));
+    u.sync(Tick(300));
+    assert_eq!(u.take_tx()[0].data, 0x41);
+    assert_eq!(u.next_event(), None);
+}
+
+#[test]
+fn clearing_te_aborts_idle_preamble_without_emitting_queued_data() {
+    let mut u = Usart::new();
+    u.write(reg::BRR, 10, !0, Tick(0));
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_TE, !0, Tick(0));
+    u.write(reg::DR, 0x41, !0, Tick(10));
+    u.write(reg::CR1, bit::CR1_UE, !0, Tick(50));
+    u.sync(Tick(200));
+    assert!(u.take_tx().is_empty());
+    assert_eq!(u.next_event(), None);
+    assert_eq!(u.read(reg::SR, Tick(200)) & bit::SR_TC, 0);
+}
+
+#[test]
+fn clearing_te_after_completion_keeps_tc() {
+    let mut u = Usart::new();
+    u.write(reg::BRR, 10, !0, Tick(0));
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_TE, !0, Tick(0));
+    u.write(reg::DR, 0x41, !0, Tick(0));
+    u.sync(Tick(300));
+    assert_ne!(u.read(reg::SR, Tick(300)) & bit::SR_TC, 0);
+    u.write(reg::CR1, bit::CR1_UE, !0, Tick(300));
+    assert_ne!(u.read(reg::SR, Tick(300)) & bit::SR_TC, 0);
+}
