@@ -39,7 +39,18 @@ jobs:
         run: |
           git submodule update --init third_party/freertos-kernel
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
-          git submodule update --init third_party/cmsis-svd-stm32
+      # The SVD archive checks out to ~760 MB for every STM32 family;
+      # the tests read only the F411 file.
+      - name: Fetch cmsis-svd-stm32 (sparse)
+        run: |
+          p=third_party/cmsis-svd-stm32
+          sha=$(git rev-parse "HEAD:$p")
+          url=$(git config -f .gitmodules "submodule.$p.url")
+          git -C "$p" init -q
+          git -C "$p" remote add origin "$url"
+          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /LICENSE.md /README.md
+          git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C "$p" checkout -q FETCH_HEAD
       # riscv-arch-test checks out to ~700 MB, nearly all of it F/D/Zfh/RV64
       # suites Hazard3 does not run; fetch only the pinned commit's
       # directories that cpu/hazard3/tests/arch_test.rs selects from.
