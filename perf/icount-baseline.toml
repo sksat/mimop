@@ -219,6 +219,11 @@ ticks = 500000
 ir = 266749974
 firmware = "fe64d2c417d02d75"
 
+[workloads."rp2350/freertos/run_until"]
+ticks = 2000000
+ir = 204480089
+firmware = "5bf9f003d650800c"
+
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
 ir = 315636481
