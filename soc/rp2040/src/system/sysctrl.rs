@@ -9,6 +9,13 @@ use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if (0x4000_0000..0x4000_1000).contains(&addr) {
+        return Some(match addr & 0xfff {
+            0 => ((periph.sysinfo_variant.chip_revision() as u32) << 28) | 0x2926,
+            4 => 2,
+            _ => 0,
+        });
+    }
     if (0x4001_c000..0x4001_d000).contains(&addr) {
         return periph
             .stubs

@@ -225,6 +225,7 @@ pub struct Sio {
     pub fifo: InterCoreFifo,
     /// Hardware spinlock state, bit n = SPINLOCKn claimed (SPINLOCK_ST).
     spinlocks: u32,
+    e2_alias: bool,
 }
 
 /// SPINLOCK_ST offset.
@@ -251,7 +252,14 @@ fn spinlock_write_index(offset: u32) -> Option<u32> {
 
 impl Sio {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_e2(true)
+    }
+
+    pub fn with_e2(enabled: bool) -> Self {
+        Self {
+            e2_alias: enabled,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn set_host_input(&mut self, levels: u64) {
@@ -358,7 +366,9 @@ impl Sio {
                 };
             }
             _ => {
-                if let Some(n) = spinlock_write_index(offset) {
+                if let Some(n) =
+                    spinlock_write_index(offset).filter(|_| offset < E2_ALIAS_BASE || self.e2_alias)
+                {
                     self.spinlocks &= !(1u32 << n);
                 }
                 return SioWriteEffect::None;

@@ -15,6 +15,7 @@
 pub mod bus;
 pub mod dma;
 pub mod elf;
+pub mod errata;
 pub mod gpio;
 pub mod io_bank;
 pub mod memory;

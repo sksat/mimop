@@ -16,6 +16,7 @@ pub mod bootrom;
     rustdoc::private_intra_doc_links
 )]
 pub mod cpu;
+pub mod errata;
 pub mod exclusive;
 pub mod hstx;
 pub mod image_def;

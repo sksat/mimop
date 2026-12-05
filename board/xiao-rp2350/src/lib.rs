@@ -111,6 +111,14 @@ pub struct XiaoRp2350System {
 }
 
 impl XiaoRp2350System {
+    pub fn with_errata(
+        config: essiun_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        let system = Rp2350System::with_errata(config)?;
+        let mut board = Self::new();
+        board.system = system;
+        Ok(board)
+    }
     pub fn new() -> Self {
         Self {
             system: Rp2350System::new(),
@@ -167,7 +175,9 @@ impl BoardSystem for XiaoRp2350System {
         // wiring as `Pico2System`. The fault policy is host configuration,
         // not SoC state: keep it.
         let fault_policy = self.system.fault_policy();
-        self.system = Rp2350System::with_arch(self.system.arch_sel());
+        self.system =
+            Rp2350System::with_arch_and_errata(self.system.arch_sel(), self.system.errata_config())
+                .expect("preserved RP2350 errata");
         self.system.set_fault_policy(fault_policy);
         self.system
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);

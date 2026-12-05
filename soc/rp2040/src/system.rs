@@ -22,7 +22,7 @@ use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute;
 use crate::cpu::state::CpuState;
 use crate::dma::DmaController;
-use crate::errata::{ErrataSet, Erratum, RP2040_E1};
+use crate::errata::{ChipVariant, ERRATA, ErrataConfig, ErrataError, ErrataSet, RP2040_E1};
 use crate::i2c::{I2C_SIZE, I2C0_BASE, I2C1_BASE, I2c, IC_DATA_CMD};
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::multicore::{BootAction, Core1BootProtocol};
@@ -56,6 +56,7 @@ struct BootParams {
 /// peripheral and a bus master, so `step_dma` must borrow `&mut dma`
 /// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
 pub struct Peripherals {
+    sysinfo_variant: ChipVariant,
     pub sio: Sio,
     pub timer: Timer,
     pub adc: Adc,
@@ -2032,6 +2033,7 @@ pub struct Rp2040System {
     batch_exits: u64,
     code_cache_flushes: u64,
     errata: ErrataSet,
+    variant: ChipVariant,
 }
 
 impl Default for Rp2040System {
@@ -2042,14 +2044,20 @@ impl Default for Rp2040System {
 
 impl Rp2040System {
     pub fn new() -> Self {
-        let errata = ErrataSet::default();
+        Self::with_errata(ErrataConfig::new(ChipVariant::rp2040_default()))
+            .expect("default RP2040 errata")
+    }
+
+    pub fn with_errata(config: ErrataConfig) -> Result<Self, ErrataError> {
+        let errata = ErrataSet::resolve(&config, ERRATA)?;
         let mut watchdog = Watchdog::new();
-        watchdog.set_decrement(if errata.is_enabled(&RP2040_E1) { 2 } else { 1 }, 0);
+        watchdog.set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
         let mut system = Self {
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
             bus: ArbitratedBus::new(),
             periph: Peripherals {
+                sysinfo_variant: config.variant,
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),
@@ -2120,9 +2128,15 @@ impl Rp2040System {
             batch_exits: 0,
             code_cache_flushes: 0,
             errata,
+            variant: config.variant,
         };
-        system.enter_core1_rom_wait();
         system
+            .bus
+            .rom_mut()
+            .load(0x13, &[config.variant.bootrom_version()]);
+        system.bus.take_code_dirty();
+        system.enter_core1_rom_wait();
+        Ok(system)
     }
 
     /// Select architectural fault delivery for both RP2040 cores.
@@ -2257,14 +2271,11 @@ impl Rp2040System {
         &self.errata
     }
 
-    pub fn set_erratum_enabled(&mut self, erratum: &Erratum, enabled: bool) {
-        self.errata.set_enabled(erratum, enabled);
-        if erratum.id == RP2040_E1.id {
-            self.periph
-                .watchdog
-                .set_decrement(if enabled { 2 } else { 1 }, self.current_tick.0);
-            self.refresh_system_deadline();
-        }
+    pub fn variant(&self) -> ChipVariant {
+        self.variant
+    }
+    pub fn errata_config(&self) -> ErrataConfig {
+        self.errata.config(self.variant, ERRATA)
     }
 
     pub fn leniencies(&self) -> Vec<Leniency> {
@@ -5002,14 +5013,16 @@ impl DebugTarget for Rp2040System {
         let board_gpio = self.board_gpio_input;
         let circuit_gpio = self.circuit_gpio_input;
         let errata = self.errata;
+        let variant = self.variant;
         let fault_policy = self.fault_policy;
 
-        *self = Rp2040System::new();
+        *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
+            .expect("preserved RP2040 variant");
         self.fault_policy = fault_policy;
         self.errata = errata;
         self.periph
             .watchdog
-            .set_decrement(if errata.is_enabled(&RP2040_E1) { 2 } else { 1 }, 0);
+            .set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
 
         // Restore memory contents
         *self.bus.rom_mut() = rom_snapshot;
@@ -9705,5 +9718,23 @@ mod tests {
             0,
             "enabled I2C0 with TX_EMPTY must pend NVIC IRQ 23"
         );
+    }
+    #[test]
+    fn sysinfo_tracks_selected_stepping() {
+        use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+        for (step, revision, rom_byte) in [
+            (Rp2040Stepping::B0, 1, 1),
+            (Rp2040Stepping::B1, 1, 2),
+            (Rp2040Stepping::B2, 2, 3),
+        ] {
+            let variant = ChipVariant::new(Stepping::Rp2040(step), Package::Qfn56).unwrap();
+            let sys = Rp2040System::with_errata(ErrataConfig::new(variant)).unwrap();
+            assert_eq!(
+                sys.debug_read_peripheral(0x4000_0000),
+                Some((revision << 28) | 0x2926)
+            );
+            assert_eq!(sys.debug_read_peripheral(0x4000_0004), Some(2));
+            assert_eq!(sys.bus.rom().read8(0x13), Some(rom_byte));
+        }
     }
 }

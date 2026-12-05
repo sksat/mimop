@@ -236,6 +236,14 @@ pub struct PicoSystem {
 }
 
 impl PicoSystem {
+    pub fn with_errata(
+        config: essiun_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        let system = Rp2040System::with_errata(config)?;
+        let mut board = Self::new();
+        board.system = system;
+        Ok(board)
+    }
     pub fn new() -> Self {
         Self {
             system: Rp2040System::new(),

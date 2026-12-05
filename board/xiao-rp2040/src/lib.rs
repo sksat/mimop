@@ -139,6 +139,14 @@ pub struct XiaoRp2040System {
 }
 
 impl XiaoRp2040System {
+    pub fn with_errata(
+        config: essiun_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        let system = Rp2040System::with_errata(config)?;
+        let mut board = Self::new();
+        board.system = system;
+        Ok(board)
+    }
     pub fn new() -> Self {
         Self {
             system: Rp2040System::new(),

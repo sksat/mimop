@@ -220,7 +220,12 @@ pub const ROM_IMAGE: [u8; ROM_SIZE] = build_rom();
 /// Install the HLE image. The region is read-only to the CPU; loading at
 /// construction time keeps every ELF load path unchanged.
 pub fn install(bus: &mut SimpleBus) {
+    install_variant(bus, essiun_rp_common::errata::ChipVariant::rp2350_default());
+}
+
+pub fn install_variant(bus: &mut SimpleBus, variant: essiun_rp_common::errata::ChipVariant) {
     bus.rom_mut().load(0, &ROM_IMAGE);
+    bus.rom_mut().load(0x13, &[variant.bootrom_version()]);
 }
 
 #[cfg(test)]

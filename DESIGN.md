@@ -273,7 +273,7 @@ debugger reset (`DebugTarget::reset`) は ROM、XIP、SRAM、boot params、外�
 
 リセット対象の core 0 は boot params の entry point と stack pointer から flash boot を再開する。WATCHDOG の SCRATCH4 が magic と一致すると、vector の検証結果に関わらず SCRATCH4 を消す。SCRATCH5 が SCRATCH7 ^ 0x4ff83f2d と一致した場合は SCRATCH6/7 の SP/PC に入る。偶数 PC も受け入れる leniency があるが、実 ROM の `blx` では M0+ が fault する。scratch-vector boot 後の VTOR は 0 のままで、boot ROM image は持たない。target が VTOR を設定する前の例外が空の ROM vector を参照する挙動はモデル化しない。core 1 は ROM の FIFO 起動待ちに戻る。RUN pin は host 入力の適用境界で即時、WATCHDOG は発火 tick の末尾で適用する。debugger reset 以外の仮想 tick は単調増加する。再構築した TIMER の読み値は 0 に戻るが、µs grid 自体はグローバル tick を使う。DEMCR.VC_CORERESET による vector catch はモデル化しない。`halted` error state (CpuError または例外 entry/return の bus fault) では実行を止めるため、armed WATCHDOG も発火しない。実機の lockup から WATCHDOG で復帰する挙動はモデル化しない。firmware は SRAM 内の RTT control block を再初期化する。host RTT reader は poll ごとに RdOff と channel descriptor を再読する。
 
-errata registry は id と影響 revision の集合を持ち、モデルの revision B2 に該当する項目を既定で有効にする。最初の項目は RP2040-E1 の WATCHDOG 2 倍減算であり、後の汎用 errata mechanism に統合する。RP2350 はこのリセット契約をまだ実装しない。
+RP2040 と RP2350 の errata は共通の `ChipVariant` (stepping と package) と SoC ごとの定数レジストリで管理する。各項目には影響する silicon/bootrom、修正方法、モデル化範囲を記録する。SoC 構築時に既定の影響集合へ override を適用し、以後は固定 bitset のみを参照する。リセット後も選択した variant と errata を保つ。再現する症状は資料にある発火条件で決定し、乱数では発生させない。
 
 ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WATCHDOG である。brown-out は未モデル化。データシート §11 は、リセット中にすべての I/O register を初期値に戻し、reset vector から実行を始めると定める。SRAM と r0〜r31 は初期化しない。各 cause の保持状態は次の通り。
 

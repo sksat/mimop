@@ -23,6 +23,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 profile = ["essiun-rp2350/profile"]
 
 [dependencies]
+essiun-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
 

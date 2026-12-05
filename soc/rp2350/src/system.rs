@@ -580,6 +580,8 @@ impl Peripherals {
 /// Phase R-2: core0 (ARM) executes over the real bus fabric. core1 is
 /// constructed but dormant until the multicore step.
 pub struct Rp2350System {
+    variant: crate::errata::ChipVariant,
+    errata: crate::errata::ErrataSet,
     pub core0: CpuCore,
     pub core1: CpuCore,
     pub bus: SimpleBus,
@@ -1262,6 +1264,24 @@ impl Rp2350System {
     }
 
     pub fn with_arch(arch: ArchSel) -> Self {
+        Self::with_arch_and_errata(
+            arch,
+            crate::errata::ErrataConfig::new(crate::errata::ChipVariant::rp2350_default()),
+        )
+        .expect("default RP2350 errata")
+    }
+
+    pub fn with_errata(
+        config: crate::errata::ErrataConfig,
+    ) -> Result<Self, crate::errata::ErrataError> {
+        Self::with_arch_and_errata(ArchSel::default(), config)
+    }
+
+    pub fn with_arch_and_errata(
+        arch: ArchSel,
+        config: crate::errata::ErrataConfig,
+    ) -> Result<Self, crate::errata::ErrataError> {
+        let errata = crate::errata::ErrataSet::resolve(&config, crate::errata::ERRATA)?;
         let core0 = match arch.core0 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => CpuCore::RiscV,
@@ -1271,14 +1291,18 @@ impl Rp2350System {
             Arch::RiscV => CpuCore::RiscV,
         };
         let mut bus = SimpleBus::with_map(&RP2350_MEMORY_MAP);
-        bootrom::install(&mut bus);
-        Self {
+        bootrom::install_variant(&mut bus, config.variant);
+        let mut periph_sysctrl = SysCtrl::default();
+        periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(config.variant);
+        Ok(Self {
+            variant: config.variant,
+            errata,
             core0,
             core1,
             bus,
             periph: Peripherals {
-                sysctrl: SysCtrl::default(),
-                sio: Sio::new(),
+                sysctrl: periph_sysctrl,
+                sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
@@ -1326,10 +1350,20 @@ impl Rp2350System {
             halted: false,
             halt_reason: None,
             profile: ProfileCounters::new(),
-        }
+        })
     }
 
     /// The architecture selection this system was constructed with.
+    pub fn variant(&self) -> crate::errata::ChipVariant {
+        self.variant
+    }
+    pub fn errata(&self) -> &crate::errata::ErrataSet {
+        &self.errata
+    }
+    pub fn errata_config(&self) -> crate::errata::ErrataConfig {
+        self.errata.config(self.variant, crate::errata::ERRATA)
+    }
+
     pub fn arch_sel(&self) -> ArchSel {
         let of = |core: &CpuCore| match core {
             CpuCore::Arm(_) => Arch::Arm,
@@ -11291,5 +11325,43 @@ mod host_input_contract_tests {
             );
         }
         assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
+    }
+    fn variant_read32(sys: &mut Rp2350System, addr: u32) -> u32 {
+        let mut effects = BusEffects::default();
+        test_bus(sys, &mut effects).read32(&(), addr).unwrap()
+    }
+    fn variant_write32(sys: &mut Rp2350System, addr: u32, value: u32) {
+        let mut effects = BusEffects::default();
+        test_bus(sys, &mut effects)
+            .write32(&(), addr, value)
+            .unwrap();
+    }
+    #[test]
+    fn variant_registers_rom_and_e2_alias() {
+        use crate::errata::{ChipVariant, ErrataConfig, Override};
+        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        for (step, revision, rom_byte) in [
+            (Rp2350Stepping::A2, 2, 2),
+            (Rp2350Stepping::A3, 3, 3),
+            (Rp2350Stepping::A4, 3, 4),
+        ] {
+            for (package, sel) in [(Package::Qfn60, 1), (Package::Qfn80, 0)] {
+                let variant = ChipVariant::new(Stepping::Rp2350(step), package).unwrap();
+                let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+                assert_eq!(variant_read32(&mut sys, 0x4000_0000) >> 28, revision);
+                assert_eq!(variant_read32(&mut sys, 0x4000_0004), sel);
+                assert_eq!(sys.bus.rom().read8(0x13), Some(rom_byte));
+                assert_eq!(variant_read32(&mut sys, 0xd000_0100), 1);
+                variant_write32(&mut sys, 0xd000_0180, 0);
+                assert_eq!(variant_read32(&mut sys, 0xd000_005c) & 1, 0);
+                let mut off = Rp2350System::with_errata(
+                    ErrataConfig::new(variant).with_override("RP2350-E2", Override::ForceOff),
+                )
+                .unwrap();
+                assert_eq!(variant_read32(&mut off, 0xd000_0100), 1);
+                variant_write32(&mut off, 0xd000_0180, 0);
+                assert_eq!(variant_read32(&mut off, 0xd000_005c) & 1, 1);
+            }
+        }
     }
 }

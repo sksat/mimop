@@ -1053,6 +1053,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-circuit",
  "essiun-core",
+ "essiun-rp-common",
  "essiun-rp2040",
  "essiun-testkit",
  "proptest",
@@ -1092,6 +1093,7 @@ name = "essiun-rp2350"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-hazard3",
  "essiun-peripheral-ip",
  "essiun-rp-common",
  "essiun-testkit",
@@ -1173,6 +1175,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-circuit",
  "essiun-core",
+ "essiun-rp-common",
  "essiun-rp2040",
  "essiun-testkit",
  "proptest",
@@ -1184,6 +1187,7 @@ name = "essiun-xiao-rp2350"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-rp-common",
  "essiun-rp2350",
  "essiun-testkit",
  "serde_json",

@@ -1,9 +1,16 @@
 use essiun_core::bus::BusAccessor;
 use essiun_core::debug::DebugTarget;
 use essiun_rp2040::bus::{MasterId, WriteKind};
-use essiun_rp2040::errata::RP2040_E1;
+use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
 use essiun_rp2040::system::Rp2040System;
 
+fn without_e1() -> Rp2040System {
+    Rp2040System::with_errata(
+        ErrataConfig::new(ChipVariant::rp2040_default())
+            .with_override("RP2040-E1", Override::ForceOff),
+    )
+    .unwrap()
+}
 fn spin() -> Rp2040System {
     let mut sys = Rp2040System::new();
     sys.bus
@@ -51,49 +58,23 @@ fn watchdog_timeout_and_run_pin_contract() {
 }
 
 #[test]
-fn force_and_erratum_toggle() {
-    let mut sys = Rp2040System::new();
-    sys.bus
-        .write16(&MasterId::Cpu0, 0x2000_0000, 0xe7fe)
-        .unwrap();
-    sys.core0.cpu.pc = 0x2000_0000;
-    sys.set_erratum_enabled(&RP2040_E1, false);
+fn force_and_erratum_override() {
+    let mut sys = without_e1();
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
     sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
     sys.refresh_system_deadline();
     assert_eq!(sys.periph.watchdog.deadline(), 750);
-    sys.set_erratum_enabled(&RP2040_E1, true);
-    assert_eq!(sys.periph.watchdog.deadline(), 375);
-    sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
-    sys.refresh_system_deadline();
-    sys.step_one();
-    assert_eq!(sys.periph.watchdog.read(8, 1), 2);
-}
-
-#[test]
-fn toggling_e1_mid_count_keeps_remaining_time_value() {
-    let mut sys = spin();
-    sys.set_erratum_enabled(&RP2040_E1, false);
-    sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
-    sys.refresh_system_deadline();
-    sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
-    sys.refresh_system_deadline();
-    sys.run_until(essiun_core::time::Tick(126));
-    assert_eq!(sys.periph.watchdog.read(0, 126) & 0x00ff_ffff, 5);
-    sys.set_erratum_enabled(&RP2040_E1, true);
-    assert_eq!(sys.periph.watchdog.read(0, 126) & 0x00ff_ffff, 5);
-    assert_eq!(sys.periph.watchdog.deadline(), 500);
+    assert!(!sys.errata().has(RP2040_E1));
 }
 
 #[test]
 fn debugger_reset_rewinds_tick_but_keeps_erratum() {
-    let mut sys = Rp2040System::new();
-    sys.set_erratum_enabled(&RP2040_E1, false);
+    let mut sys = without_e1();
     sys.step_one();
     DebugTarget::reset(&mut sys);
     assert_eq!(sys.current_tick.0, 0);
-    assert!(!sys.errata().is_enabled(&RP2040_E1));
+    assert!(!sys.errata().has(RP2040_E1));
     sys.periph.watchdog.write(4, 4, WriteKind::Normal, 0);
     sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
@@ -146,11 +127,7 @@ fn watchdog_boot_magic_and_fallback() {
 #[test]
 fn fresh_watchdog_rate_follows_e1_registry() {
     let mut sys = spin();
-    let dec = if sys.errata().is_enabled(&RP2040_E1) {
-        2
-    } else {
-        1
-    };
+    let dec = if sys.errata().has(RP2040_E1) { 2 } else { 1 };
     sys.periph.watchdog.write(4, 6, WriteKind::Normal, 0);
     sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
