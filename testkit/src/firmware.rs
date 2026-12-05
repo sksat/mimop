@@ -609,6 +609,104 @@ pub fn build_m0_project(project: &M0Project<'_>) -> Option<Vec<u8>> {
     Some(read_elf(&elf))
 }
 
+/// Sources and options for a freestanding Cortex-M33 hard-float project.
+/// This stays separate from `M0Project` until a shared ArmProject is introduced.
+pub struct M33Project<'a> {
+    pub sources: &'a [&'a Path],
+    pub includes: &'a [&'a Path],
+    pub defines: &'a [&'a str],
+    pub linker_script: &'a Path,
+}
+
+/// Build independent C and assembly sources against the FPv5 hard-float multilib.
+pub fn build_m33_project(project: &M33Project<'_>) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    if !has_hardfp_multilib() {
+        require_toolchain_or_skip(
+            "missing ARM hard-float multilib (arm-none-eabi-gcc v8-m.main+fp/hard)",
+        );
+        return None;
+    }
+    assert!(
+        !project.sources.is_empty(),
+        "firmware project has no sources"
+    );
+    let out = build_scratch_dir();
+    let mut objects = Vec::new();
+    for (index, source) in project.sources.iter().enumerate() {
+        let object = out.join(format!("source-{index}.o"));
+        let mut cmd = Command::new("arm-none-eabi-gcc");
+        cmd.args(M33_HARDFP_FLAGS)
+            .args(["-Os", "-ffreestanding", "-nostdlib", "-c"]);
+        for include in project.includes {
+            cmd.arg("-I").arg(include);
+        }
+        for define in project.defines {
+            cmd.arg(format!("-D{define}"));
+        }
+        cmd.arg(source).arg("-o").arg(&object);
+        run_step(&mut cmd);
+        objects.push(object);
+    }
+    let elf = out.join("firmware.elf");
+    let mut link = Command::new("arm-none-eabi-gcc");
+    link.args(M33_HARDFP_FLAGS)
+        .args(["-nostdlib", "-T"])
+        .arg(project.linker_script);
+    for object in &objects {
+        link.arg(object);
+    }
+    link.args(["-lgcc", "-o"]).arg(&elf);
+    run_step(&mut link);
+    Some(read_elf(&elf))
+}
+
+/// Build the RP2350 FreeRTOS integration firmware for tests and perf workloads.
+pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let kernel = workspace.join("third_party/freertos-kernel");
+    if !kernel.join("tasks.c").exists() {
+        require_toolchain_or_skip(
+            "FreeRTOS-Kernel submodule not initialised; run \
+             `git submodule update --init third_party/freertos-kernel`",
+        );
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-freertos"),
+        manifest.join("../../soc/rp2350/tests/firmware-freertos"),
+        manifest.join("../soc/rp2350/tests/firmware-freertos"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|path| path.join("minimal.ld").exists())
+        .unwrap_or(&candidates[0]);
+    let port = kernel.join("portable/GCC/ARM_CM33_NTZ/non_secure");
+    let sources = [
+        dir.join("startup.s"),
+        dir.join("main.c"),
+        dir.join("board.c"),
+        dir.join("libc_min.c"),
+        kernel.join("tasks.c"),
+        kernel.join("list.c"),
+        kernel.join("queue.c"),
+        kernel.join("timers.c"),
+        port.join("port.c"),
+        port.join("portasm.c"),
+        kernel.join("portable/MemMang/heap_4.c"),
+    ];
+    let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+    build_m33_project(&M33Project {
+        sources: &refs,
+        includes: &[dir, &kernel.join("include"), &port],
+        defines: &[],
+        linker_script: &dir.join("minimal.ld"),
+    })
+}
+
 fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     let candidates = [
