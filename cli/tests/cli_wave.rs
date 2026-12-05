@@ -414,7 +414,7 @@ fn unsupported_and_unknown_actions_fail_before_run() {
 }
 
 #[test]
-fn run_input_reset_restarts_rp2040_boards_and_rejects_others() {
+fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
     let Some(fw) = build_fixture("reset_banner") else {
         return;
     };
@@ -443,16 +443,34 @@ fn run_input_reset_restarts_rp2040_boards_and_rejects_others() {
         );
         assert_eq!(out.stdout, b"B\nB\n", "{board}");
     }
-    for board in ["pico2", "xiao-rp2350", "arduino-uno"] {
-        let avr_fw = firmware(&dir, true);
-        let path = if board == "arduino-uno" {
-            avr_fw.as_path()
-        } else {
-            fw.as_path()
-        };
+    if let Some(avr_elf) =
+        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello")
+    {
+        let avr_fw = dir.join("uart_hello.elf");
+        std::fs::write(&avr_fw, avr_elf).unwrap();
         let out = run(&[
             "run",
-            path.to_str().unwrap(),
+            avr_fw.to_str().unwrap(),
+            "--board",
+            "arduino-uno",
+            "--input",
+            script.to_str().unwrap(),
+            "--timeout",
+            "200000",
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"Hello\nHello\n");
+    } else {
+        essiun_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
+    }
+    for board in ["pico2", "xiao-rp2350"] {
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
             "--board",
             board,
             "--input",

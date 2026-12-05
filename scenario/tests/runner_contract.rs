@@ -8,6 +8,33 @@ use essiun_scenario::report::FailureKind;
 use essiun_scenario::rust_api::{gpio, ticks, uart};
 use essiun_scenario::{RunConfig, run};
 
+#[test]
+fn uno_rust_scenario_records_reset_at_boundary() {
+    use essiun_arduino_uno::ArduinoUnoSystem;
+    let mut board = ArduinoUnoSystem::new();
+    board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(100),
+        },
+        |s| async move {
+            s.sleep(ticks(7)).await?;
+            s.reset()?;
+            Ok(())
+        },
+    );
+    assert!(outcome.passed, "{outcome}");
+    let reset = outcome
+        .inputs
+        .iter()
+        .find(|input| input.action.contains("Reset"))
+        .unwrap();
+    assert!(reset.tick >= 7);
+    assert_eq!(board.soc().cpu.pc, 0);
+}
+
 #[derive(Default)]
 struct Fake {
     tick: u64,

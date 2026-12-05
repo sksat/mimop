@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 enum Ext {
     Int0(bool),
     Adc(u16),
+    Reset,
+    ArmWatchdog { wdp_cycles: u32, interrupt: bool },
 }
 
 fn ext(b: &mut ArduinoUnoSystem, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
@@ -17,6 +19,19 @@ fn ext(b: &mut ArduinoUnoSystem, op: &Ext, _: &mut Vec<essiun_core::debug::Break
             b.drive_gpio(17, Some(high)).unwrap();
         }
         Ext::Adc(raw) => b.soc_mut().adc.set_channel_raw(0, raw),
+        Ext::Reset => b.reset().unwrap(),
+        Ext::ArmWatchdog {
+            wdp_cycles,
+            interrupt,
+        } => {
+            for i in 0..16 {
+                b.soc_mut().wdt.set_timeout_cycles(i, wdp_cycles);
+            }
+            b.soc_mut().wdt.io_write(0x60, 0x18);
+            b.soc_mut()
+                .wdt
+                .io_write(0x60, if interrupt { 0x48 } else { 0x08 });
+        }
     }
 }
 #[test]
@@ -40,7 +55,12 @@ fn int0_extension_drives_pd2_high_and_low() {
 fn ext_strategy() -> impl Strategy<Value = Ext> {
     prop_oneof![
         any::<bool>().prop_map(Ext::Int0),
-        (0u16..1024).prop_map(Ext::Adc)
+        (0u16..1024).prop_map(Ext::Adc),
+        Just(Ext::Reset),
+        (50u32..5000, any::<bool>()).prop_map(|(wdp_cycles, interrupt)| Ext::ArmWatchdog {
+            wdp_cycles,
+            interrupt
+        })
     ]
 }
 
@@ -177,6 +197,43 @@ fn external_inputs_drive_firmware() {
             Op::Run(2_000),
         ],
     );
+}
+
+#[test]
+fn reset_and_watchdog_fire_inside_run_windows() {
+    let Some(cfg) = config() else {
+        board_diff::require_firmware_or_skip("arduino-uno firmware toolchain unavailable");
+        return;
+    };
+    let result = board_diff::replay(
+        &cfg,
+        1,
+        &[
+            Op::Run(123),
+            Op::Ext(Ext::Reset),
+            Op::RunSplit(1_000, vec![137, 503]),
+            Op::Ext(Ext::ArmWatchdog {
+                wdp_cycles: 200,
+                interrupt: true,
+            }),
+            Op::RunSplit(5_000, vec![701, 1_903]),
+        ],
+    );
+    assert_ne!(result.fast.soc().wdt.mcusr() & 0x08, 0);
+    assert!(result.fast.soc().window_insns() > 0);
+    let reset_mode = board_diff::replay(
+        &cfg,
+        2,
+        &[
+            Op::Run(127),
+            Op::Ext(Ext::ArmWatchdog {
+                wdp_cycles: 200,
+                interrupt: false,
+            }),
+            Op::Run(1_000),
+        ],
+    );
+    assert_ne!(reset_mode.fast.soc().wdt.mcusr() & 0x08, 0);
 }
 
 #[test]

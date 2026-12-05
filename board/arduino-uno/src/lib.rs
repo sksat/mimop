@@ -410,8 +410,18 @@ mod board_io_contract_tests {
             board.drive_gpio(23, Some(true)),
             Err(InputError::InvalidArgument(_))
         ));
-        assert!(!board.input_capabilities().reset);
-        assert!(matches!(board.reset(), Err(InputError::Unsupported(_))));
+        assert!(board.input_capabilities().reset);
+        board.drive_gpio(LED_PIN, Some(true)).unwrap();
+        board.drive_gpio(17, Some(true)).unwrap();
+        board.system.gpio.portb.ddr = 1 << LED_PIN;
+        board.system.gpio.portb.set_port(1 << LED_PIN);
+        assert!(board.led_on());
+        let drive = board.external_gpio_drive();
+        let pads = board.gpio_pad_levels();
+        board.reset().unwrap();
+        assert_eq!(board.external_gpio_drive(), drive);
+        assert_eq!(board.gpio_pad_levels(), pads);
+        assert!(!board.led_on());
     }
 
     #[test]
@@ -431,7 +441,7 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
             buttons: Vec::new(),
             adc_channels: 0b11_1111,
             paced_uart_ports: 1,
-            reset: false,
+            reset: true,
         }
     }
     fn drive_gpio(
@@ -460,6 +470,10 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
             }
         }
         self.apply_host_drive();
+        Ok(())
+    }
+    fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
+        self.system.external_reset();
         Ok(())
     }
     fn set_adc_voltage(

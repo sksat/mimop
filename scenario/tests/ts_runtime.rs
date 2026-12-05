@@ -55,6 +55,31 @@ fn pico_scenario_reset_applies_at_boundary() {
     .unwrap();
     assert_eq!(result.failure.unwrap().kind, FailureKind::ScriptError);
 }
+
+#[test]
+fn uno_scenario_reset_applies_at_boundary() {
+    use essiun_core::board::BoardSystem;
+    let mut board = uno();
+    let outcome = run_ts(
+        &mut board,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(100),
+        },
+        "export default async function(s) { await s.sleep('437ns'); s.reset(); s.log('reset'); }",
+        "uno_reset.ts",
+    )
+    .unwrap();
+    assert!(outcome.passed, "{outcome}");
+    let reset = outcome
+        .inputs
+        .iter()
+        .find(|input| input.action.contains("Reset"))
+        .unwrap();
+    assert!(reset.tick > 0);
+    assert!(board.current_tick().0 >= reset.tick);
+    assert_eq!(board.soc().cpu.pc, 0);
+}
 #[test]
 fn deep_recursion_is_a_script_error_with_source_site() {
     let source = "export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }";
