@@ -54,6 +54,7 @@ pub struct SdkElfs {
     pub hello_serial: Vec<u8>,
     pub blink: Vec<u8>,
     pub hello_timer: Vec<u8>,
+    pub uart_advanced: Vec<u8>,
 }
 
 /// Expected UART lines from the stock pico-sdk 2.3.1 examples.
@@ -151,6 +152,7 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
         hello_serial: read_elf(&out.join("hello_serial.elf")),
         blink: read_elf(&out.join("blink.elf")),
         hello_timer: read_elf(&out.join("hello_timer.elf")),
+        uart_advanced: read_elf(&out.join("uart_advanced.elf")),
     };
     drop(lock);
     Some(elfs)

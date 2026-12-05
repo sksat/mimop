@@ -67,6 +67,44 @@ fn frame_ticks(sys: &Rp2350System) -> u64 {
     (10 * (64 * u64::from(ibrd) + u64::from(fbrd)) * HZ).div_ceil(4 * peri)
 }
 
+#[test]
+fn sdk_uart_advanced_rx_irq_echo_matches_batch() {
+    let Some(fw) = firmware() else { return };
+    const HELLO: &[u8] = b"\nHello, uart interrupts\n";
+    let mut outputs = Vec::new();
+    let mut states = Vec::new();
+    for batched in [false, true] {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&fw.uart_advanced).unwrap();
+        let mut hello = Vec::new();
+        while hello.len() < HELLO.len() {
+            let now = sys.current_tick().0;
+            let next = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 15_000);
+            advance(&mut sys, next.max(now + 1));
+            hello.extend(sys.periph.uart0.drain_tx());
+            assert!(sys.current_tick().0 < 10_000_000);
+        }
+        assert_eq!(hello, HELLO);
+        for byte in b"abc" {
+            assert!(sys.push_uart_rx_paced(0, *byte).is_accepted());
+        }
+        let end = sys.current_tick().0 + 160_000;
+        if batched {
+            advance(&mut sys, end);
+        } else {
+            while sys.current_tick().0 < end {
+                sys.step_one();
+                assert!(!sys.is_halted());
+            }
+        }
+        outputs.push(sys.periph.uart0.drain_tx());
+        states.push(format!("{:?}", sys.core0));
+    }
+    assert_eq!(outputs[0], b"bcd");
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(states[0], states[1]);
+}
+
 fn watch_lines(sys: &mut Rp2350System, end: u64) -> (Vec<u8>, Vec<u64>) {
     let mut bytes = Vec::new();
     let mut lines = Vec::new();

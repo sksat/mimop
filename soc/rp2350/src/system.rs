@@ -1845,6 +1845,7 @@ impl Rp2350System {
         self.irq_lines = [0; 2];
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
+        self.settle_uart_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
         // the top of this tick under the DMA→PIO reorder, so sampling here
@@ -2316,6 +2317,26 @@ impl Rp2350System {
                         self.nvic1.set_pending(irq);
                     }
                 }
+            }
+        }
+    }
+
+    /// RP2350 UARTINTR is PL011 MIS on IRQ 33/34, wired to both cores.
+    fn settle_uart_irqs(&mut self) {
+        for (irq, asserted) in [
+            (33u8, self.periph.uart0.has_pending_interrupt()),
+            (34u8, self.periph.uart1.has_pending_interrupt()),
+        ] {
+            if !asserted {
+                continue;
+            }
+            self.irq_lines[0] |= 1u64 << irq;
+            self.irq_lines[1] |= 1u64 << irq;
+            if !self.nvic0.is_active(irq) {
+                self.nvic0.set_pending(irq);
+            }
+            if self.core1_running && !self.nvic1.is_active(irq) {
+                self.nvic1.set_pending(irq);
             }
         }
     }
@@ -3670,6 +3691,10 @@ impl Rp2350System {
         let core1 = self.core1_running;
         if self.gpio_dirty
             || self.irq_lines[0] != 0
+            // A host write or restored state can assert MIS before the first
+            // settle has populated irq_lines; CPU MMIO writes already break.
+            || self.periph.uart0.has_pending_interrupt()
+            || self.periph.uart1.has_pending_interrupt()
             || self.rcp.fault.is_some()
             || nvic_busy(&self.nvic0)
             || self.scs0.any_system_exception_pending()
@@ -5227,6 +5252,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 #[cfg(test)]
 #[path = "system/dma_errata_tests.rs"]
 mod dma_errata_tests;
+
+#[cfg(test)]
+#[path = "system/uart_irq_tests.rs"]
+mod uart_irq_tests;
 
 #[cfg(test)]
 mod tests {

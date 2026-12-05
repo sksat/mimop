@@ -5157,6 +5157,99 @@ fn long_window_paced_uart_arrival_matches_step_one() {
     compare_far_targets(make, d);
 }
 
+#[test]
+fn uart_rx_tx_rt_irq_lines_match_step_one_across_windows() {
+    for (port, mask, paced) in [
+        (0usize, 1 << 4, true),
+        (1, 1 << 4, true),
+        (0, 1 << 5, false),
+        (0, 1 << 6, true),
+    ] {
+        let make = || {
+            let mut sys = single(&COUNTER, |s| {
+                s.nvic0.write_reg(0x104, 1 << (33 + port as u32 - 32));
+            });
+            load(&[0x4770], 0x2000_0200, &mut sys);
+            vector(&mut sys, 49 + port as u32, 0x2000_0200);
+            let uart = if port == 0 {
+                &mut sys.periph.uart0
+            } else {
+                &mut sys.periph.uart1
+            };
+            uart.write(0x030, 0x301);
+            uart.write(0x038, mask);
+            if paced {
+                sys.set_uart_rx_baud_override(port as u8, Some(115_200));
+                assert!(sys.push_uart_rx_paced(port as u8, b'X').is_accepted());
+            } else {
+                uart.write(0, b'X' as u32);
+            }
+            sys
+        };
+        let (mut reference, mut candidate) = (make(), make());
+        for target in [1, 2, 31, 1_000, 12_000, 13_000, 50_000] {
+            while reference.current_tick().0 < target {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(target));
+            assert_same(
+                &reference,
+                &candidate,
+                &format!("UART{port} mask {mask:#x} tick {target}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn uart_mis_asserted_before_first_window_matches_step_one() {
+    let make = || {
+        let mut sys = single(&COUNTER, |s| {
+            s.nvic0.write_reg(0x104, 1 << 1);
+        });
+        load(&[0x4770], 0x2000_0200, &mut sys);
+        vector(&mut sys, 49, 0x2000_0200);
+        sys.periph.uart0.write(0x024, 1);
+        sys.periph.uart0.write(0x030, 0x101);
+        sys.periph.uart0.write(0, b'X' as u32);
+        sys.step_one();
+        sys.periph.uart0.write(0x038, 1 << 5);
+        assert!(sys.periph.uart0.has_pending_interrupt());
+        sys
+    };
+    check(make, 40);
+}
+
+#[test]
+fn sdk_uart_rx_handler_echo_matches_step_one() {
+    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    else {
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&fw.uart_advanced).unwrap();
+        sys.run_until(Tick(2_000_000));
+        assert_eq!(sys.periph.uart0.drain_tx(), b"\nHello, uart interrupts\n");
+        assert!(sys.push_uart_rx_paced(0, b'A').is_accepted());
+        sys
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    for target in [2_000_001, 2_005_000, 2_013_000, 2_030_000, 2_060_000] {
+        while reference.current_tick().0 < target {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(
+            &reference,
+            &candidate,
+            &format!("UART RX echo tick {target}"),
+        );
+    }
+    assert_eq!(reference.periph.uart0.drain_tx(), b"B");
+    assert_eq!(candidate.periph.uart0.drain_tx(), b"B");
+}
+
 /// The UART RX deadline must bound the window even when the CPU never reads
 /// the byte: an RX-DREQ DMA channel consumes it on the very next tick, so
 /// dropping `due = due.min(rx_due)` moves the transfer (and its SRAM write).

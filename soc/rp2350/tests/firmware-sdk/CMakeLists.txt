@@ -26,3 +26,8 @@ foreach(name hello_serial blink hello_timer)
   pico_enable_stdio_uart(${name} 1)
   pico_enable_stdio_usb(${name} 0)
 endforeach()
+
+add_executable(uart_advanced "${PICO_EXAMPLES_PATH}/uart/uart_advanced/uart_advanced.c")
+target_link_libraries(uart_advanced pico_stdlib hardware_uart hardware_irq)
+pico_enable_stdio_uart(uart_advanced 0)
+pico_enable_stdio_usb(uart_advanced 0)
