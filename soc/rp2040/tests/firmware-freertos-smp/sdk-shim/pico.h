@@ -14,9 +14,9 @@ static inline void tight_loop_contents(void) { __asm volatile("nop"); }
 static inline void panic_unsupported(void) { __asm volatile("udf #0"); for (;;) {} }
 typedef uint64_t absolute_time_t;
 static inline absolute_time_t get_absolute_time(void) {
-    volatile uint32_t *t = (volatile uint32_t *)0x40054024u;
+    volatile uint32_t *t = (volatile uint32_t *)0x40054024u; /* TIMERAWH, TIMERAWL */
     uint32_t hi, lo, check;
-    do { hi = t[1]; lo = t[0]; check = t[1]; } while (hi != check);
+    do { hi = t[0]; lo = t[1]; check = t[0]; } while (hi != check);
     return ((uint64_t)hi << 32) | lo;
 }
 static inline int64_t absolute_time_diff_us(absolute_time_t a, absolute_time_t b) { return (int64_t)(b - a); }
