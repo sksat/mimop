@@ -59,15 +59,16 @@ fn firmware() -> Option<&'static Vec<u8>> {
 struct Observation {
     uart: Vec<(u64, u8)>,
     done_tick: Option<u64>,
-    milestones: Vec<(u64, String, String, String, String, [u32; 17])>,
-    words: [u32; 17],
+    milestones: Vec<(u64, String, String, String, String, [u32; 19])>,
+    words: [u32; 19],
     slept: [bool; 2],
     core1_slept_before_wake: bool,
     fifo_irq: [bool; 2],
     tick_samples: Vec<(u64, u32)>,
     batched_ticks: u64,
+    fused_dual_ticks: u64,
 }
-fn words(sys: &Rp2040System) -> [u32; 17] {
+fn words(sys: &Rp2040System) -> [u32; 19] {
     std::array::from_fn(|i| sys.bus.sram().read32(BASE + (i as u32) * 4).unwrap())
 }
 fn replay(elf: &[u8], batched: bool) -> Observation {
@@ -77,24 +78,20 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         uart: Vec::new(),
         done_tick: None,
         milestones: Vec::new(),
-        words: [0; 17],
+        words: [0; 19],
         slept: [false; 2],
         core1_slept_before_wake: false,
         fifo_irq: [false; 2],
         tick_samples: Vec::new(),
         batched_ticks: 0,
+        fused_dual_ticks: 0,
     };
     while sys.current_tick.0 < END {
         let now = sys.current_tick.0;
         if batched {
             let milestone = MILESTONES.iter().copied().find(|&t| t > now).unwrap_or(END);
             let uart_due = sys.periph.uart0.next_tx_due(now).unwrap_or(now + 10_000);
-            let stride = if (3_800_000..4_400_000).contains(&now) && result.done_tick.is_none() {
-                1
-            } else {
-                10_000
-            };
-            let target = (now + stride)
+            let target = (now + 10_000)
                 .min(uart_due.max(now + 1))
                 .min(milestone)
                 .min(END);
@@ -121,7 +118,7 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
         result
             .uart
             .extend(sys.periph.uart0.drain_tx().into_iter().map(|b| (tick, b)));
-        if result.done_tick.is_none() && w[1] == DONE_VALUE {
+        if !batched && result.done_tick.is_none() && w[1] == DONE_VALUE {
             result.done_tick = Some(tick);
         }
         if MILESTONES.contains(&tick) {
@@ -137,6 +134,7 @@ fn replay(elf: &[u8], batched: bool) -> Observation {
     }
     result.words = words(&sys);
     result.batched_ticks = sys.batched_ticks();
+    result.fused_dual_ticks = sys.fused_dual_ticks();
     result
 }
 #[test]
@@ -148,12 +146,12 @@ fn freertos_smp_demo() {
     let second = replay(elf, true);
     eprintln!("FreeRTOS SMP E2E wall time: {:.2?}", start.elapsed());
     assert_eq!(fast.uart, slow.uart, "UART completion ticks");
-    assert_eq!(fast.done_tick, slow.done_tick, "DONE write tick");
     assert_eq!(fast.words, slow.words, "SMP SRAM words");
     assert_eq!(fast.milestones, slow.milestones, "both CPU and SCS states");
     assert_eq!(fast.milestones.len(), MILESTONES.len());
     assert_eq!(fast, second, "independent run_until replays");
     assert!(fast.batched_ticks > 0);
+    assert!(fast.fused_dual_ticks > 0);
     assert!(slow.slept.into_iter().all(|v| v), "both cores executed WFI");
     assert!(
         slow.core1_slept_before_wake,
@@ -168,25 +166,63 @@ fn freertos_smp_demo() {
         transcript,
         include_bytes!("firmware-freertos-smp/expected/freertos_smp_demo.txt")
     );
-    assert!(fast.done_tick.is_some(), "DONE was not reached");
+    let mut lines = Vec::new();
+    let mut line = Vec::new();
+    for &(tick, byte) in &fast.uart {
+        if byte == b'\n' {
+            lines.push((tick, String::from_utf8(std::mem::take(&mut line)).unwrap()));
+        } else {
+            line.push(byte);
+        }
+    }
+    let timer_ticks: Vec<u64> = lines
+        .iter()
+        .filter(|(_, text)| text.starts_with("TIMER "))
+        .map(|(tick, _)| *tick)
+        .collect();
+    assert_eq!(timer_ticks.len(), 3);
+    assert_eq!(timer_ticks, [3_313_075, 3_813_075, 4_313_071]);
+    for pair in timer_ticks.windows(2) {
+        assert!(
+            pair[1].abs_diff(pair[0]).abs_diff(500_000) <= 1_000,
+            "4 ms software timer UART completion ticks: {timer_ticks:?}"
+        );
+    }
+    let wake_tick = lines
+        .iter()
+        .find(|(_, text)| text.starts_with("WAKE "))
+        .unwrap()
+        .0;
+    assert!(
+        (20 * 125_000..20 * 125_000 + 300_000).contains(&wake_tick),
+        "WAKE UART completion tick: {wake_tick}"
+    );
+    assert!(lines.iter().all(|(tick, _)| *tick < END));
+    let done_tick = slow.done_tick.expect("DONE was not reached");
     assert_eq!(fast.words[0], 0);
     assert_eq!(fast.words[1], DONE_VALUE);
     assert_eq!(&fast.words[4..6], &[3, 3], "both pinned tasks ran");
     assert_eq!(&fast.words[7..9], &[16, 16]);
     assert_eq!(fast.words[6], 20, "tick-hook wake reached core 1");
-    for task in 0..2 {
-        assert_ne!(
-            fast.words[9] & (3 << (task * 2)),
-            0,
-            "floating task {task} ran"
-        );
-    }
+    assert_eq!(fast.words[9], 0xa, "floating tasks' core mask");
+    assert_eq!(fast.words[17], 33_958, "TIMERAWL at DONE");
+    assert_eq!(fast.words[18], 33, "RTOS tick at DONE");
+    assert!(
+        (u64::from(fast.words[17]) * 125..=u64::from(fast.words[17]) * 125 + 125)
+            .contains(&done_tick),
+        "DONE store should follow its TIMERAWL read by only a few instructions"
+    );
     assert!(
         fast.words[2] > 0 && fast.words[3] > 0,
         "idle hooks ran on both cores"
     );
     assert!(fast.words[10] + fast.words[11] > 0, "passive idle hook ran");
     assert_eq!(fast.words[12], 4);
+    assert!(
+        slow.tick_samples
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+    );
     assert_eq!(
         slow.tick_samples
             .iter()

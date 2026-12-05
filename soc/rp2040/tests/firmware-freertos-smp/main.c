@@ -9,8 +9,8 @@
 #include "hardware/sync.h"
 /* SRAM words at 0x20041000: FAIL, DONE, IDLE0, IDLE1, pinned0,
  * pinned1, irq_wake_tick, mutex_total, critical_total, floating_mask,
- * passive0, passive1, tick_sample_count, tick_samples[4]. Timing-dependent
- * counts stay out of UART. */
+ * passive0, passive1, tick_sample_count, tick_samples[4], done_timerawl,
+ * done_rtos_tick. Timing-dependent counts stay out of UART. */
 #define WORDS ((volatile uint32_t *)0x20041000u)
 #define FAIL WORDS[0]
 #define DONE WORDS[1]
@@ -24,6 +24,8 @@
 #define FLOAT_MASK WORDS[9]
 #define PASSIVE0 WORDS[10]
 #define PASSIVE1 WORDS[11]
+#define DONE_TIMERAWL WORDS[17]
+#define DONE_RTOS_TICK WORDS[18]
 #define DONE_VALUE 0x444f4e45u
 #define PING_N 3u
 #define K 8u
@@ -36,7 +38,7 @@ static EventGroupHandle_t joined;
 static TaskHandle_t wake_task;
 static TimerHandle_t timer;
 static volatile uint32_t wake_armed;
-enum { PING_DONE = 1, WAKE_DONE = 2, CONTENTION_DONE = 4, FLOAT_DONE = 8, TIMER_DONE = 16 };
+enum { PING_DONE = 1, WAKE_DONE = 2, TIMER_DONE = 16, MIGRATE_DONE = 1u << 9 };
 typedef struct { const char *tag; uint32_t n, core; } record_t;
 static void emit(const char *tag, uint32_t n, bool tag_core) {
     record_t r = {tag, n, tag_core ? portGET_CORE_ID() : 2u};
@@ -135,6 +137,16 @@ static void floating(void *arg) {
     xEventGroupSetBits(joined, 1u << (7u + id));
     vTaskDelete(NULL);
 }
+static void migrate(void *arg) {
+    (void)arg;
+    configASSERT(portGET_CORE_ID() == 0);
+    vTaskCoreAffinitySet(NULL, 1u << 1);
+    configASSERT(portGET_CORE_ID() == 1);
+    configASSERT(vTaskCoreAffinityGet(NULL) == 2u);
+    emit("MIGRATE", 1, true);
+    xEventGroupSetBits(joined, MIGRATE_DONE);
+    vTaskDelete(NULL);
+}
 static void timer_cb(TimerHandle_t t) {
     (void)t;
     static uint32_t count;
@@ -158,15 +170,19 @@ static void finish(void *arg) {
     configASSERT(xTaskCreate(floating, "float1", 192, (void *)1, 2, NULL) == pdPASS);
     xEventGroupWaitBits(joined, (1u << 7) | (1u << 8), pdTRUE, pdTRUE, portMAX_DELAY);
     emit("FLOAT", 2, false);
+    configASSERT(xTaskCreateAffinitySet(migrate, "migrate", 256, NULL, 2, 1u, &t) == pdPASS);
+    xEventGroupWaitBits(joined, MIGRATE_DONE, pdTRUE, pdTRUE, portMAX_DELAY);
     xTimerStart(timer, portMAX_DELAY);
     xEventGroupWaitBits(joined, TIMER_DONE, pdTRUE, pdTRUE, portMAX_DELAY);
     emit("SUMMARY", PIN0 + PIN1, false); emit("DONE", 1, false);
+    DONE_TIMERAWL = *(volatile uint32_t *)0x40054028u;
+    DONE_RTOS_TICK = xTaskGetTickCount();
     DONE = DONE_VALUE;
     vTaskDelete(NULL);
 }
 int main(void) {
     uart_init();
-    for (uint32_t i = 0; i < 17; ++i) WORDS[i] = 0;
+    for (uint32_t i = 0; i < 19; ++i) WORDS[i] = 0;
     logs = xQueueCreate(1, sizeof(record_t)); ack = xQueueCreate(1, sizeof(uint32_t));
     to_ping = xQueueCreate(1, sizeof(uint32_t)); to_pong = xQueueCreate(1, sizeof(uint32_t));
     mutex = xSemaphoreCreateMutex(); joined = xEventGroupCreate();
