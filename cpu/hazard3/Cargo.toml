@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun-hazard3"
-description = "Hazard3 RISC-V CPU core (RV32IMAC, M-mode) for the essiun emulator"
+description = "Hazard3 RISC-V CPU core (RV32IMAC, M/U-mode and PMP) for the essiun emulator"
 keywords = ["riscv", "hazard3", "rp2350", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship library sources only; tests and performance examples stay in the repository.

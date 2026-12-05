@@ -1,0 +1,290 @@
+[[test]]
+name = "warl_tor_off"
+description = "TOR writes OFF"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+pmpcfg0 = 0x09
+[test.expected.csr]
+pmpcfg0 = 1
+
+[[test]]
+name = "warl_na4_off"
+description = "NA4 writes OFF at G=3"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+pmpcfg0 = 0x11
+[test.expected.csr]
+pmpcfg0 = 1
+
+[[test]]
+name = "addr_off_low_one"
+description = "RTL exposes stored low bits in OFF mode"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+pmpaddr0 = 0x123
+[test.expected.csr]
+pmpaddr0 = 0x123
+
+[[test]]
+name = "addr_napot_low_zero"
+description = "RTL masks stored low bits in NAPOT mode"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+pmpaddr0 = 0x120
+pmpcfg0 = 0x1f
+[test.expected.csr]
+pmpaddr0 = 0x120
+
+[[test]]
+name = "hardwired_peripheral"
+description = "RP2350 hardwired peripheral region grants U fetch"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 0x40000000
+[[test.initial.memory]]
+address = 0x40000000
+words = [0x00000013]
+[test.expected]
+outcome = "retired"
+pc = 0x40000004
+
+[[test]]
+name = "user_load_no_region"
+description = "U load to unmatched memory faults"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x0005a503]
+steps = 2
+[test.initial.regs]
+a1 = 0x20000000
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 5
+
+[[test]]
+name = "user_store_no_region"
+description = "U store to unmatched memory faults"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x00a5a023]
+steps = 2
+[test.initial.regs]
+a1 = 0x20000000
+a0 = 0xdeadbeef
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x12345678]
+[test.expected]
+outcome = "trap"
+mcause = 7
+[[test.expected.memory]]
+address = 0x20000000
+words = [0x12345678]
+
+[[test]]
+name = "user_load_napot"
+description = "U load succeeds inside a 32-byte NAPOT region"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x0005a503]
+steps = 2
+[test.initial.regs]
+a1 = 0x20000000
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+pmpaddr0 = 0x08000003
+pmpcfg0 = 0x1f
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x12345678]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x12345678
+
+[[test]]
+name = "mprv_user_load"
+description = "MPRV makes M-mode data load use U permissions"
+code_width = "words"
+code = [0x0005a503]
+[test.initial.regs]
+a1 = 0x20000000
+[test.initial.csr]
+mstatus = 0x20000
+[test.expected]
+outcome = "trap"
+mcause = 5
+
+[[test]]
+name = "unlocked_shadows_locked"
+description = "Lower unlocked region shadows locked M-applicable region"
+code_width = "words"
+code = [0x0005a503]
+[test.initial.regs]
+a1 = 0x20000000
+[test.initial.csr]
+pmpaddr0 = 0x08000003
+pmpaddr1 = 0x08000003
+pmpcfg0 = 0x00009818
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x55aa55aa]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x55aa55aa
+
+[[test]]
+name = "instruction_partial_match"
+description = "32-bit instruction at the last halfword of a region faults"
+code_width = "words"
+code = [0x00000013]
+[test.initial]
+pc = 0x1e
+[test.initial.csr]
+pmpaddr0 = 3
+pmpcfg0 = 0x1f
+[test.expected]
+outcome = "trap"
+mcause = 1
+
+[[test]]
+name = "rp2350_machine_unlocked_partial_fetch"
+description = "M fetch faults when a 32-bit instruction only partly matches an unlocked U region"
+config = "rp2350"
+code_width = "words"
+code = [0x00000013]
+[test.initial]
+pc = 0x1e
+[test.initial.csr]
+pmpaddr0 = 3
+pmpcfg0 = 0x1f
+[test.expected]
+outcome = "trap"
+mcause = 1
+
+[[test]]
+name = "rp2350_machine_unlocked_whole_fetch"
+description = "M fetch wholly inside an unlocked U region succeeds"
+config = "rp2350"
+code_width = "words"
+code = [0x00000013]
+[test.initial]
+pc = 0x1c
+[test.initial.csr]
+pmpaddr0 = 3
+pmpcfg0 = 0x18
+[test.expected]
+outcome = "retired"
+pc = 0x20
+
+[[test]]
+name = "rp2350_e6_read_bit_two"
+description = "RP2350 E6 gives bit 2 read permission, not execute permission"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 0x20000000
+pmpaddr0 = 0x08000003
+pmpcfg0 = 0x1c
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x00000013]
+[test.expected]
+outcome = "trap"
+mcause = 1
+
+[[test]]
+name = "rp2350_e6_read_bit_two_allows_load"
+description = "RP2350 E6 bit 2 grants a U privilege load"
+config = "rp2350"
+code_width = "words"
+code = [0x0005a503]
+[test.initial.regs]
+a1 = 0x20000000
+[test.initial.csr]
+mstatus = 0x20000
+pmpaddr0 = 0x08000003
+pmpcfg0 = 0x1c
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x12345678]
+[test.expected]
+outcome = "retired"
+[test.expected.regs]
+a0 = 0x12345678
+
+[[test]]
+name = "rp2350_e6_execute_bit_zero"
+description = "RP2350 E6 gives bit 0 execute permission, not read permission"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 0x20000000
+pmpaddr0 = 0x08000003
+pmpcfg0 = 0x19
+[[test.initial.memory]]
+address = 0x20000000
+words = [0x0005a503]
+[test.initial.regs]
+a1 = 0x20000000
+[test.expected]
+outcome = "trap"
+mcause = 5
+
+[[test]]
+name = "amo_needs_read_write"
+description = "AMO faults when region permits reads but not writes"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x00c5a52f]
+steps = 2
+[test.initial.regs]
+a1 = 0x20000000
+a2 = 1
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+pmpaddr0 = 0x08000003
+pmpcfg0 = 0x1c
+[[test.initial.memory]]
+address = 0x20000000
+words = [42]
+[test.expected]
+outcome = "trap"
+mcause = 7
+[[test.expected.memory]]
+address = 0x20000000
+words = [42]
+
+[[test]]
+name = "hardwired_ignores_cfg_write"
+description = "RP2350 fixed PMP config ignores CSR writes"
+config = "rp2350"
+code_width = "words"
+code = [0x3a251073]
+[test.initial.regs]
+a0 = 0
+[test.expected.csr]
+pmpcfg2 = 0x001f1f1f

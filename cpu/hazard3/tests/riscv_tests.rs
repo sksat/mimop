@@ -9,10 +9,6 @@ const EXPECTED_SKIP: &[(&str, &str)] = &[
         "rv32mi-breakpoint",
         "requires optional debug trigger CSRs (tcontrol/tselect/tdata*)",
     ),
-    (
-        "rv32mi-pmpaddr",
-        "requires PMP CSRs; this configuration has no PMP",
-    ),
 ];
 fn rtl_compatible_source(name: &str, source: &str) -> String {
     let bounds = match name {
@@ -205,5 +201,5 @@ fn riscv_tests() {
     }
     println!("riscv-tests: {passed} pass, {skipped} skip");
     assert!(failed.is_empty(), "failed: {failed:?}");
-    assert_eq!((passed, skipped), (75, 3), "unexpected ISA suite inventory");
+    assert_eq!((passed, skipped), (76, 2), "unexpected ISA suite inventory");
 }

@@ -4,6 +4,7 @@
 //! the register implementation.
 
 use crate::Hart;
+use crate::Priv;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Access {
@@ -16,6 +17,9 @@ const STANDARD: &[(u16, Access)] = &[
     (0x301, Access::ReadWrite),
     (0x304, Access::ReadWrite),
     (0x305, Access::ReadWrite),
+    (0x306, Access::ReadWrite),
+    (0x30a, Access::ReadWrite),
+    (0x31a, Access::ReadWrite),
     (0x310, Access::ReadWrite),
     (0x320, Access::ReadWrite),
     (0x340, Access::ReadWrite),
@@ -23,6 +27,7 @@ const STANDARD: &[(u16, Access)] = &[
     (0x342, Access::ReadWrite),
     (0x343, Access::ReadWrite),
     (0x344, Access::ReadWrite),
+    (0xbd0, Access::ReadWrite),
     (0xb00, Access::ReadWrite),
     (0xb02, Access::ReadWrite),
     (0xb80, Access::ReadWrite),
@@ -43,12 +48,27 @@ pub(crate) fn access(address: u16) -> Option<Access> {
         return Some(*access);
     }
     match address {
-        0xb03..=0xb1f | 0xb83..=0xb9f | 0x323..=0x33f => Some(Access::ReadWrite),
+        0xb03..=0xb1f | 0xb83..=0xb9f | 0x323..=0x33f | 0x3a0..=0x3a3 | 0x3b0..=0x3bf => {
+            Some(Access::ReadWrite)
+        }
         _ => None,
     }
 }
 
 impl Hart {
+    pub(crate) fn csr_accessible(&self, a: u16) -> bool {
+        if self.privilege == Priv::Machine {
+            return true;
+        }
+        if a & 0x300 != 0 {
+            return false;
+        }
+        match a {
+            0xc00 | 0xc80 => self.mcounteren & 1 != 0,
+            0xc02 | 0xc82 => self.mcounteren & 4 != 0,
+            _ => false,
+        }
+    }
     /// Side-effect-free CSR inspection; `None` means illegal/unimplemented.
     pub fn csr_read_debug(&self, a: u16) -> Option<u32> {
         self.csr_read(a)
@@ -57,7 +77,10 @@ impl Hart {
         access(a)?;
         Some(match a {
             0x300 => self.mstatus,
-            0x301 => 0x4000_1105,
+            0x301 => 0x4090_1105,
+            0x306 => self.mcounteren,
+            0x30a | 0x31a => 0,
+            0x3a0..=0x3a3 | 0x3b0..=0x3bf | 0xbd0 => self.pmp.read(a),
             0x304 => self.mie,
             0x305 => self.mtvec,
             0x340 => self.mscratch,
@@ -93,7 +116,17 @@ impl Hart {
     }
     pub(crate) fn csr_write(&mut self, a: u16, v: u32) {
         match a {
-            0x300 => self.mstatus = (self.mstatus & !0x88) | (v & 0x88) | 0x1800,
+            0x300 => {
+                // hazard3_csr.v:216-222: MPP is a single bit replicated on read.
+                self.mstatus =
+                    v & (0x88 | (1 << 17) | (1 << 21)) | if v & 0x1000 != 0 { 0x1800 } else { 0 };
+                self.refresh_mem_check();
+            }
+            0x306 => self.mcounteren = v & 7,
+            0x3a0..=0x3a3 | 0x3b0..=0x3bf | 0xbd0 => {
+                self.pmp.write(a, v);
+                self.refresh_mem_check();
+            }
             0x304 => self.mie = v & 0x888,
             0x305 => {
                 self.mtvec = (self.mtvec & !self.cfg.mtvec_wmask) | (v & self.cfg.mtvec_wmask & !2)
@@ -118,10 +151,10 @@ mod tests {
     #[test]
     fn csr_legality() {
         let mut h = Hart::new(Hazard3Config::default());
-        assert_eq!(h.csr_read_debug(0x301), Some(0x40001105));
+        assert_eq!(h.csr_read_debug(0x301), Some(0x40901105));
         assert!(!h.csr_write_debug(0xf11, 1));
         assert!(h.csr_write_debug(0x344, !0));
         assert_eq!(h.csr_read_debug(0x344), Some(0));
-        assert_eq!(h.csr_read_debug(0x3a0), None);
+        assert_eq!(h.csr_read_debug(0x3a0), Some(0));
     }
 }

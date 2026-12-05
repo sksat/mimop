@@ -39,7 +39,7 @@ mstatus = 0x00000080
 outcome = "retired"
 pc = 0x00000100
 [test.expected.csr]
-mstatus = 0x00001888
+mstatus = 0x00000088
 
 [[test]]
 name = "mret_sets_mpie"
@@ -55,7 +55,7 @@ mstatus = 0x00000000
 outcome = "retired"
 pc = 0x00000100
 [test.expected.csr]
-mstatus = 0x00001880
+mstatus = 0x00000080
 
 [[test]]
 name = "fence"

@@ -17,6 +17,7 @@ struct Case {
     initial: State,
     expected: Expected,
     steps: Option<usize>,
+    config: Option<String>,
 }
 #[derive(Deserialize, Default)]
 struct State {
@@ -86,6 +87,15 @@ fn reg(name: &str) -> usize {
 fn csr(name: &str) -> u16 {
     match name {
         "mstatus" => 0x300,
+        "mcounteren" => 0x306,
+        "menvcfg" => 0x30a,
+        "menvcfgh" => 0x31a,
+        "pmpcfg0" => 0x3a0,
+        "pmpcfg1" => 0x3a1,
+        "pmpcfg2" => 0x3a2,
+        "pmpcfg3" => 0x3a3,
+        "pmpcfgm0" => 0xbd0,
+        "pmpaddr0" => 0x3b0,
         "misa" => 0x301,
         "mie" => 0x304,
         "mtvec" => 0x305,
@@ -110,6 +120,13 @@ fn csr(name: &str) -> u16 {
         "mhartid" => 0xf14,
         "mconfigptr" => 0xf15,
         _ => {
+            if let Some(index) = name
+                .strip_prefix("pmpaddr")
+                .and_then(|n| n.parse::<u16>().ok())
+                && index < 16
+            {
+                return 0x3b0 + index;
+            }
             for (prefix, base) in [
                 ("mhpmcounter", 0xb00u16),
                 ("mhpmevent", 0x320),
@@ -170,7 +187,12 @@ fn fixtures() {
             for m in case.initial.memory.as_deref().unwrap_or(&[]) {
                 load_memory(&mut bus, m)
             }
-            let mut hart = Hart::new(Hazard3Config::default());
+            let cfg = match case.config.as_deref() {
+                None => Hazard3Config::default(),
+                Some("rp2350") => Hazard3Config::rp2350(0),
+                Some(other) => panic!("unknown configuration {other}"),
+            };
+            let mut hart = Hart::new(cfg);
             hart.set_pc(pc);
             for (r, v) in case.initial.regs.unwrap_or_default() {
                 hart.set_reg(reg(&r), v)

@@ -1,0 +1,180 @@
+[[test]]
+name = "mpp_warl_01"
+description = "MPP 01 writes as U"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+mstatus = 0x00000800
+[test.expected.csr]
+mstatus = 0
+
+[[test]]
+name = "mpp_warl_10"
+description = "MPP 10 writes as M"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+mstatus = 0x00001000
+[test.expected.csr]
+mstatus = 0x1800
+
+[[test]]
+name = "mret_user_ecall"
+config = "rp2350"
+description = "MRET enters U and ECALL uses cause 8"
+code_width = "words"
+code = [0x30200073, 0x00000073]
+steps = 2
+[test.initial.csr]
+mstatus = 0x20000
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 8
+[test.expected.csr]
+mstatus = 0
+
+[[test]]
+name = "mret_machine"
+description = "MRET with MPP=M stays in M and resets MPP to U"
+code_width = "words"
+code = [0x30200073]
+[test.initial.csr]
+mstatus = 0x1800
+mepc = 0x20
+[test.expected]
+pc = 0x20
+[test.expected.csr]
+mstatus = 0x80
+
+[[test]]
+name = "user_machine_csr_illegal"
+config = "rp2350"
+description = "U-mode cannot read M-mode CSR"
+code_width = "words"
+code = [0x30200073, 0x30002573]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 2
+
+[[test]]
+name = "user_counter_denied"
+config = "rp2350"
+description = "CYCLE is gated by mcounteren"
+code_width = "words"
+code = [0x30200073, 0xc0002573]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 2
+
+[[test]]
+name = "user_counter_allowed"
+config = "rp2350"
+description = "CYCLE is readable when enabled"
+code_width = "words"
+code = [0x30200073, 0xc0002573]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+mcounteren = 1
+[test.expected]
+outcome = "retired"
+pc = 8
+
+[[test]]
+name = "user_fetch_denied"
+description = "U-mode without PMP match cannot fetch"
+code_width = "words"
+code = [0x30200073, 0x00000013]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 1
+
+[[test]]
+name = "counteren_warl"
+description = "Only CY, TM, and IR bits are writable"
+code_width = "words"
+code = [0x00000013]
+[test.initial.csr]
+mcounteren = 0xffffffff
+menvcfg = 0xffffffff
+menvcfgh = 0xffffffff
+[test.expected.csr]
+mcounteren = 7
+menvcfg = 0
+menvcfgh = 0
+
+[[test]]
+name = "user_mret_illegal"
+description = "MRET is illegal in U-mode"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x30200073]
+steps = 2
+[test.initial.csr]
+mstatus = 0
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 2
+
+[[test]]
+name = "user_wfi_tw"
+description = "TW makes U-mode WFI illegal"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x10500073]
+steps = 2
+[test.initial.csr]
+mstatus = 0x200000
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 2
+
+[[test]]
+name = "user_interrupt_mie_clear"
+description = "RTL keeps MIE gating while in U-mode"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x00000013]
+steps = 2
+[test.initial]
+irq = "meip"
+[test.initial.csr]
+mstatus = 0
+mie = 0x800
+mepc = 4
+[test.expected]
+outcome = "retired"
+pc = 8
+
+[[test]]
+name = "user_interrupt_mie_set"
+description = "Enabled interrupt traps from U-mode"
+config = "rp2350"
+code_width = "words"
+code = [0x30200073, 0x00000013]
+steps = 2
+[test.initial]
+irq = "meip"
+[test.initial.csr]
+mstatus = 0x80
+mie = 0x800
+mepc = 4
+[test.expected]
+outcome = "trap"
+mcause = 0x8000000b

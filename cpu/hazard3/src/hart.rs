@@ -2,6 +2,7 @@ use crate::cache::DecodeCache;
 use crate::config::Hazard3Config;
 use crate::decode::{AtomicKind, CsrKind, Insn, LoadKind, StoreKind};
 use crate::exec;
+use crate::pmp::Pmp;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
 /// An instruction result. Traps set `mepc` to the instruction start and
@@ -14,6 +15,12 @@ pub enum StepOutcome {
     Trap { mcause: u32 },
     AmoRetry,
     Sleeping,
+}
+/// Privilege used by instruction execution or memory accesses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priv {
+    User,
+    Machine,
 }
 
 /// Architectural state for one Hazard3 hart.
@@ -28,6 +35,14 @@ pub struct Hart {
     x: [u32; 32],
     pc: u32,
     pub(crate) mstatus: u32,
+    pub(crate) privilege: Priv,
+    pub(crate) mcounteren: u32,
+    pub(crate) pmp: Pmp,
+    fetch_needs_pmp: bool,
+    fetch_boundary_needs_pmp: bool,
+    fetch_boundary_mask: u32,
+    data_needs_pmp: bool,
+    effective_data_privilege: Priv,
     pub(crate) mie: u32,
     pub(crate) mip: u32,
     pub(crate) mtvec: u32,
@@ -45,12 +60,24 @@ pub struct Hart {
 }
 impl Hart {
     pub fn new(cfg: Hazard3Config) -> Self {
-        Self {
+        let mut hart = Self {
             pc: cfg.reset_vector,
             mtvec: cfg.mtvec_reset & !2,
             cfg,
             x: [0; 32],
             mstatus: 0x1800,
+            privilege: Priv::Machine,
+            mcounteren: 0,
+            pmp: Pmp::new(&cfg),
+            fetch_needs_pmp: false,
+            fetch_boundary_needs_pmp: false,
+            fetch_boundary_mask: if cfg.pmp_grain == 30 {
+                u32::MAX
+            } else {
+                (4u32 << cfg.pmp_grain) - 1
+            },
+            data_needs_pmp: false,
+            effective_data_privilege: Priv::Machine,
             mie: 0,
             mip: 0,
             mscratch: 0,
@@ -61,13 +88,44 @@ impl Hart {
             minstret: 0,
             reservation: None,
             sleeping: false,
-        }
+        };
+        hart.refresh_mem_check();
+        hart
     }
     pub fn pc(&self) -> u32 {
         self.pc
     }
+    /// Current privilege for instruction fetch, execution, and CSR access.
+    pub fn privilege(&self) -> Priv {
+        self.privilege
+    }
+    /// Effective privilege for loads, stores, and atomic operations; MPRV
+    /// selects MPP while instructions still execute at `privilege()`.
+    pub fn data_privilege(&self) -> Priv {
+        self.effective_data_privilege
+    }
+    pub(crate) fn refresh_mem_check(&mut self) {
+        self.effective_data_privilege = if self.mstatus & (1 << 17) != 0 {
+            if self.mstatus & 0x1000 != 0 {
+                Priv::Machine
+            } else {
+                Priv::User
+            }
+        } else {
+            self.privilege
+        };
+        self.fetch_needs_pmp = self.privilege == Priv::User || self.pmp.applies_to_machine();
+        self.fetch_boundary_needs_pmp = self.privilege == Priv::Machine && self.pmp.has_enabled();
+        self.data_needs_pmp =
+            self.effective_data_privilege == Priv::User || self.pmp.applies_to_machine();
+    }
     pub fn set_pc(&mut self, pc: u32) {
         self.pc = pc
+    }
+    /// Set execution privilege for debugger and SoC reset setup.
+    pub fn set_privilege(&mut self, privilege: Priv) {
+        self.privilege = privilege;
+        self.refresh_mem_check();
     }
     pub fn reg(&self, i: usize) -> u32 {
         self.x[i]
@@ -83,7 +141,15 @@ impl Hart {
     fn trap(&mut self, cause: u32) -> StepOutcome {
         self.mepc = self.pc;
         self.mcause = cause;
-        self.mstatus = (self.mstatus & !0x88) | ((self.mstatus & 8) << 4) | 0x1800;
+        self.mstatus = (self.mstatus & !0x1888)
+            | ((self.mstatus & 8) << 4)
+            | if self.privilege == Priv::Machine {
+                0x1800
+            } else {
+                0
+            };
+        self.privilege = Priv::Machine;
+        self.refresh_mem_check();
         let vector = if cause >> 31 != 0 && self.mtvec & 1 != 0 {
             (cause & 15) << 2
         } else {
@@ -140,6 +206,11 @@ impl Hart {
             self.cycle();
             return o;
         }
+        if self.fetch_needs_pmp && !self.pmp.permits_fetch(self.pc, 2, self.privilege) {
+            let o = self.trap(1);
+            self.cycle();
+            return o;
+        }
         let hw = match bus.fetch16(ctx, self.pc) {
             Ok(v) => v,
             Err(_) => {
@@ -149,6 +220,18 @@ impl Hart {
             }
         };
         let raw = if hw & 3 == 3 {
+            // An unlocked U-only region can still cause an M-mode partial
+            // match (hazard3_pmp.v:260-276). All regions are naturally aligned
+            // to at least the PMP grain, so only this boundary can straddle.
+            if (self.fetch_needs_pmp
+                || (self.fetch_boundary_needs_pmp
+                    && self.pc.wrapping_add(2) & self.fetch_boundary_mask == 0))
+                && !self.pmp.permits_fetch(self.pc, 4, self.privilege)
+            {
+                let o = self.trap(1);
+                self.cycle();
+                return o;
+            }
             match bus.fetch16(ctx, self.pc.wrapping_add(2)) {
                 Ok(v) => (hw as u32) | ((v as u32) << 16),
                 Err(_) => {
@@ -203,6 +286,13 @@ impl Hart {
                     if addr & (width - 1) != 0 {
                         return Err(Fault::Trap(4));
                     };
+                    if self.data_needs_pmp
+                        && !self
+                            .pmp
+                            .permits_data(addr, self.effective_data_privilege, true, false)
+                    {
+                        return Err(Fault::Trap(5));
+                    }
                     let v = match kind {
                         LoadKind::Byte | LoadKind::ByteUnsigned => {
                             bus.read8(ctx, addr).map(u32::from)
@@ -235,6 +325,13 @@ impl Hart {
                     if addr & (width - 1) != 0 {
                         return Err(Fault::Trap(6));
                     };
+                    if self.data_needs_pmp
+                        && !self
+                            .pmp
+                            .permits_data(addr, self.effective_data_privilege, false, true)
+                    {
+                        return Err(Fault::Trap(7));
+                    }
                     let v = self.reg(rs2 as usize);
                     match kind {
                         StoreKind::Byte => bus.write8(ctx, addr, v as u8),
@@ -268,6 +365,18 @@ impl Hart {
                     if addr & 3 != 0 {
                         return Err(Fault::Trap(if kind == AtomicKind::Lr { 4 } else { 6 }));
                     };
+                    let (read, write) = match kind {
+                        AtomicKind::Lr => (true, false),
+                        AtomicKind::Sc => (false, true),
+                        _ => (true, true),
+                    };
+                    if self.data_needs_pmp
+                        && !self
+                            .pmp
+                            .permits_data(addr, self.effective_data_privilege, read, write)
+                    {
+                        return Err(Fault::Trap(if kind == AtomicKind::Lr { 5 } else { 7 }));
+                    }
                     match kind {
                         AtomicKind::Lr => {
                             let (v, ok) = bus
@@ -320,6 +429,9 @@ impl Hart {
                     rs1,
                     addr,
                 } => {
+                    if !self.csr_accessible(addr) {
+                        return Err(Fault::Trap(2));
+                    }
                     let old = self.csr_read(addr).ok_or(Fault::Trap(2))?;
                     let write =
                         matches!(kind, CsrKind::Write | CsrKind::WriteImmediate) || rs1 != 0;
@@ -348,15 +460,37 @@ impl Hart {
                     self.set_reg(rd as usize, old)
                 }
                 Insn::Fence | Insn::FenceI => {}
-                Insn::Ecall => return Err(Fault::Trap(11)),
+                Insn::Ecall => {
+                    return Err(Fault::Trap(if self.privilege == Priv::User {
+                        8
+                    } else {
+                        11
+                    }));
+                }
                 Insn::Ebreak => return Err(Fault::Trap(3)),
                 Insn::Mret => {
+                    if self.privilege == Priv::User {
+                        return Err(Fault::Trap(2));
+                    }
                     next = self.mepc;
-                    self.mstatus =
-                        (self.mstatus & !0x88) | ((self.mstatus & 0x80) >> 4) | 0x80 | 0x1800;
+                    self.privilege = if self.mstatus & 0x1000 != 0 {
+                        Priv::Machine
+                    } else {
+                        Priv::User
+                    };
+                    self.mstatus = (self.mstatus & !0x1888) | ((self.mstatus & 0x80) >> 4) | 0x80;
+                    if self.privilege == Priv::User {
+                        self.mstatus &= !(1 << 17);
+                    }
+                    self.refresh_mem_check();
                     self.reservation = None
                 }
-                Insn::Wfi => self.sleeping = true,
+                Insn::Wfi => {
+                    if self.privilege == Priv::User && self.mstatus & (1 << 21) != 0 {
+                        return Err(Fault::Trap(2));
+                    }
+                    self.sleeping = true;
+                }
             }
             Ok(())
         })();
@@ -372,7 +506,7 @@ impl Hart {
             }
             Err(Fault::Trap(cause)) => {
                 let o = self.trap(cause);
-                if matches!(cause, 3 | 11) && old_inhibit & 4 == 0 {
+                if matches!(cause, 3 | 8 | 11) && old_inhibit & 4 == 0 {
                     self.minstret = self.minstret.wrapping_add(1);
                 }
                 self.cycle();
@@ -399,5 +533,37 @@ mod properties {
             let mut cache=DecodeCache::new();
             for _ in &ops {let x=a.step(&mut bus_a,&(),&mut cache);let y=b.step(&mut bus_b,&(),&mut DecodeCache::new());prop_assert_eq!(x,y);prop_assert_eq!(a.pc(),b.pc());prop_assert_eq!(a.reg(10),b.reg(10));}
         }
+    }
+}
+
+#[cfg(test)]
+mod mem_check_tests {
+    use super::*;
+
+    #[test]
+    fn summary_tracks_privilege_mprv_and_pmp_writes() {
+        let mut hart = Hart::new(Hazard3Config::rp2350(0));
+        assert!(!hart.fetch_needs_pmp);
+        assert!(hart.fetch_boundary_needs_pmp);
+        assert!(!hart.data_needs_pmp);
+        assert_ne!(0x1cu32.wrapping_add(2) & hart.fetch_boundary_mask, 0);
+        assert_eq!(0x1eu32.wrapping_add(2) & hart.fetch_boundary_mask, 0);
+
+        hart.set_privilege(Priv::User);
+        assert!(hart.fetch_needs_pmp);
+        assert!(hart.data_needs_pmp);
+        hart.set_privilege(Priv::Machine);
+        hart.csr_write_debug(0x300, 1 << 17);
+        assert_eq!(hart.data_privilege(), Priv::User);
+        assert!(hart.data_needs_pmp);
+        hart.csr_write_debug(0x300, 0x1800);
+        assert!(!hart.data_needs_pmp);
+
+        hart.csr_write_debug(0x3b0, 3);
+        hart.csr_write_debug(0x3a0, 0x18);
+        assert!(!hart.fetch_needs_pmp);
+        hart.csr_write_debug(0xbd0, 1);
+        assert!(hart.fetch_needs_pmp);
+        assert!(hart.data_needs_pmp);
     }
 }

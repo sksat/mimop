@@ -22,7 +22,7 @@ a0 = 0xffffffff
 [test.expected]
 outcome = "retired"
 [test.expected.csr]
-misa = 0x40001105
+misa = 0x40901105
 
 
 [[test]]

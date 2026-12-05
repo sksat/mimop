@@ -3,6 +3,10 @@ use essiun_core::bus::MockBus;
 use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--list") {
+        println!("alu32 rp2350 mixed16 loadstore trap amo nocache");
+        return;
+    }
     let workload = args.get(1).map(String::as_str).unwrap_or("alu32");
     let steps = args
         .windows(2)
@@ -11,7 +15,7 @@ fn main() {
         .unwrap_or(1_000_000);
     let mut bus = MockBus::new(0, 4096);
     let words: &[u32] = match workload {
-        "alu32" | "nocache" => &[0x00150513, 0x00250513, 0x00354513, 0xff5ff06f],
+        "alu32" | "rp2350" | "nocache" => &[0x00150513, 0x00250513, 0x00354513, 0xff5ff06f],
         "mixed16" => &[0x05050505, 0xbff51505],
         "loadstore" => &[0x00052583, 0x00158593, 0x00b52023, 0xff5ff06f],
         "trap" => &[0x00000073, 0xffdff06f],
@@ -30,7 +34,12 @@ fn main() {
             bus.load(0x100 + (i * 4) as u32, &w.to_le_bytes());
         }
     }
-    let mut hart = Hart::new(Hazard3Config::default());
+    let cfg = if workload == "rp2350" {
+        Hazard3Config::rp2350(0)
+    } else {
+        Hazard3Config::default()
+    };
+    let mut hart = Hart::new(cfg);
     if workload == "trap" {
         hart.csr_write_debug(0x305, 0x100);
     }
