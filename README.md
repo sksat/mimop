@@ -65,7 +65,7 @@ silicon yet (hardware-in-the-loop testing is planned).
 - FreeRTOS: FreeRTOS-Kernel V11.3.3 with the generic `GCC/ARM_CM0` port runs
   single-core on RP2040 (tasks, queues, mutexes, software timers, task
   notifications from ISRs, idle `WFI`) as an end-to-end test subject. SMP
-  FreeRTOS on both cores and FreeRTOS on RP2350 are not tested yet.
+  FreeRTOS on both cores is not tested yet.
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
   TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
   machines).
@@ -111,6 +111,12 @@ silicon yet (hardware-in-the-loop testing is planned).
   USBCTRL registers. CPU, TIMER and SysTick run at a fixed 150 MHz / 1 µs.
   `--verbose` prints every place where the model is more permissive than
   silicon as `model leniency:`.
+- FreeRTOS: FreeRTOS-Kernel V11.3.3 with the generic `GCC/ARM_CM33_NTZ`
+  port runs single-core on RP2350 (Secure state only, FPU with lazy
+  stacking, BASEPRI critical sections, PSPLIM task stack limits with
+  stack-overflow delivery as UsageFault) as an end-to-end test subject,
+  without pico-sdk. SMP, the Raspberry Pi fork's `RP2350_ARM_NTZ` port and
+  the pico-sdk FreeRTOS integration are not tested yet.
 - Boot ROM: high-level emulation only. The function table and lookup
   helpers are present, and `bootrom_state_reset` is implemented. Calling any
   other ROM function (flash erase/program, reboot, `get_sys_info`, ...)

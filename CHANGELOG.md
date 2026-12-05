@@ -20,6 +20,12 @@ All crates in the workspace share one version and are released together.
   RESETS, CLOCKS (including the FC0 frequency counter), XOSC, PLL_SYS/USB,
   TICKS, WATCHDOG, PSM, PADS, IO_QSPI, SYSINFO, SYSCFG, BOOTRAM and USBCTRL
   (registers only). PL011 TX is paced on the wire.
+- RP2350: FreeRTOS-Kernel V11.3.3 (generic `GCC/ARM_CM33_NTZ` port,
+  single core, Secure state only) runs as an end-to-end test subject,
+  covering lazy FP stacking across task switches and inside ISRs, BASEPRI
+  critical sections and PSPLIM stack-overflow delivery. The
+  instruction-count gate gains an `rp2350/freertos/run_until` workload, so
+  it now needs the `third_party/freertos-kernel` submodule.
 - `Rp2350System::leniencies()` reports where the RP2350 model is more
   permissive than silicon. The CLI prints this as `model leniency:` with
   `--verbose`, and `--trace` now works on RP2350 boards. New public modules:

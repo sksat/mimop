@@ -27,9 +27,13 @@ in its wasm module and its npm packages (linked as "Licenses" in its header).
 <https://github.com/FreeRTOS/FreeRTOS-Kernel> pinned to V11.3.3
 (commit `89592801dd8b73329a7583719b7e3567b50910e5`); essiun does not copy or
 modify its files. It is built only
-into the RP2040 end-to-end test firmware to exercise scheduling, exceptions,
-and deterministic virtual time. The sources in
-`soc/rp2040/tests/firmware-freertos/` are written for essiun under MPL-2.0;
+into test firmware to exercise scheduling, exceptions, and deterministic
+virtual time: the RP2040 (`GCC/ARM_CM0` port) and RP2350
+(`GCC/ARM_CM33_NTZ/non_secure` port) end-to-end tests, and the RP2350
+`freertos` workload of the instruction-count gate (`perf/icount`), which
+reuses the RP2350 test firmware. The sources in
+`soc/rp2040/tests/firmware-freertos/` and
+`soc/rp2350/tests/firmware-freertos/` are written for essiun under MPL-2.0;
 FreeRTOS headers and kernel sources they include retain the upstream MIT
 license. The MIT text below is verbatim from `third_party/freertos-kernel/LICENSE.md`:
 

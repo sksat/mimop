@@ -157,7 +157,9 @@ only warn (`continue-on-error` on the gate step). Path-guard failures, and a
 gate that stops before printing its report, fail the job.
 
 On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
-binutils, run:
+binutils, and with the FreeRTOS-Kernel submodule initialised
+(`git submodule update --init third_party/freertos-kernel`; the
+`rp2350/freertos` workload builds it), run:
 
 ```sh
 cargo build --locked --profile profiling -p essiun-icount
