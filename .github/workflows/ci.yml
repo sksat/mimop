@@ -159,6 +159,8 @@ jobs:
       ESSIUN_REQUIRE_FIRMWARE: "1"
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -189,7 +191,7 @@ jobs:
           -p essiun-rp2040 -p essiun-rp2350 -p essiun-atmega328p
           -p essiun-rp-pico -p essiun-rp-pico2 -p essiun-xiao-rp2040 -p essiun-arduino-uno
           --features essiun-rp2040/profile,essiun-rp2350/profile
-          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
+          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e --test freertos_e2e
       - name: PIO step vs step_reference unit tests (release)
         # `essiun-core/profile` matches the step above for essiun-core, but a
         # one-package build still unifies dependency features differently,
@@ -217,6 +219,8 @@ jobs:
     # `continue-on-error` to make the whole gate blocking.
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

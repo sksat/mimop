@@ -259,6 +259,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c_hardfp",
         Path::Fused(90.0),
     ),
+    // FreeRTOS tasks, queue, timer, IRQs, FP switching and idle WFI; 99.97% batched.
+    (
+        "rp2350",
+        "freertos",
+        "run_until",
+        "m33_freertos",
+        Path::Batched(90.0),
+    ),
     // RP2350 LDM / STM block copy and PUSH / POP (16-bit and .W) call frames.
     (
         "rp2350",
@@ -414,6 +422,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m33_asm" => firmware::build_m33_asm(manifest, name),
             "m33_c" => firmware::build_m33_c(manifest, name),
             "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
+            "m33_freertos" => firmware::build_rp2350_freertos(manifest),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })

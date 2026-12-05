@@ -25,6 +25,7 @@ fn tiny_native_runs() {
             id.as_str(),
             "rp2350/dualcore_compute/run_until"
                 | "rp2350/dualcore_pio/run_until"
+                | "rp2350/freertos/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
