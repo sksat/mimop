@@ -58,6 +58,8 @@ pub struct InterCoreFifo {
     roe: [bool; 2],
     /// IRQ 15/16 line levels, derived from each core's VLD | WOF | ROE.
     irq_lines: u8,
+    /// A FIFO mutation or NVIC change requires a level-sensitive IRQ pass.
+    settle_needed: bool,
 }
 
 /// RP2040 datasheet §2.3.1.4: each inter-processor FIFO is 32 bits wide and
@@ -69,6 +71,18 @@ impl InterCoreFifo {
         self.irq_lines
     }
 
+    pub fn settle_needed(&self) -> bool {
+        self.settle_needed
+    }
+
+    pub fn mark_settle_needed(&mut self) {
+        self.settle_needed = true;
+    }
+
+    pub fn clear_settle_needed(&mut self) {
+        self.settle_needed = false;
+    }
+
     fn recompute_irq_lines(&self) -> u8 {
         u8::from(!self.fifo_1to0.is_empty() || self.wof[0] || self.roe[0])
             | (u8::from(!self.fifo_0to1.is_empty() || self.wof[1] || self.roe[1]) << 1)
@@ -76,6 +90,7 @@ impl InterCoreFifo {
 
     fn refresh_irq_lines(&mut self) {
         self.irq_lines = self.recompute_irq_lines();
+        self.settle_needed = true;
     }
 
     pub fn assert_irq_lines_consistent(&self) {
