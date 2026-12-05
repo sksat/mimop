@@ -58,7 +58,7 @@ pub struct InterCoreFifo {
     roe: [bool; 2],
     /// IRQ 15/16 line levels, derived from each core's VLD | WOF | ROE.
     irq_lines: u8,
-    /// A FIFO mutation or NVIC change requires a level-sensitive IRQ pass.
+    /// A FIFO mutation or system-routed state change requires an IRQ pass.
     settle_needed: bool,
 }
 
@@ -74,13 +74,14 @@ impl InterCoreFifo {
     }
 
     /// Whether IRQ 15/16 must be resettled against both NVICs.
-    /// FIFO mutations set this; external NVIC and core state changes must also set it.
+    /// FIFO mutations and system-routed state changes set this. NVIC latch
+    /// drops are tracked by the NVIC itself.
     pub fn settle_needed(&self) -> bool {
         self.settle_needed
     }
 
-    /// Request a settle after PPB/NVIC writes, exception transitions, core 1
-    /// launch, or PSM/core resets change an NVIC's ability to latch a line.
+    /// Request a settle after system-routed PPB writes, exception transitions,
+    /// core 1 launch, or PSM/core resets change IRQ routing state.
     pub fn mark_settle_needed(&mut self) {
         self.settle_needed = true;
     }

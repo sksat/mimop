@@ -17,6 +17,9 @@ pub struct Nvic<const N: usize> {
     enabled: u32,
     pending: u32,
     active: u32,
+    // A whole-NVIC restore can drop latches without a clear call, so any
+    // future restore path must set this conservatively.
+    latch_dropped: bool,
     priority: [u8; N], // 2-bit priority per IRQ (stored in upper 2 bits of byte)
     vtor: u32,
 }
@@ -27,6 +30,7 @@ impl<const N: usize> Default for Nvic<N> {
             enabled: 0,
             pending: 0,
             active: 0,
+            latch_dropped: false,
             priority: [0; N],
             vtor: 0,
         }
@@ -59,6 +63,18 @@ impl<const N: usize> Nvic<N> {
         self.active
     }
 
+    /// Whether a pending or active latch was dropped since the last clear.
+    /// Owners of level-sensitive IRQ lines must resettle while this is true,
+    /// even when the NVIC was changed directly through its public API.
+    pub fn latch_dropped(&self) -> bool {
+        self.latch_dropped
+    }
+
+    /// Acknowledge that level-sensitive IRQ owners have resettled their lines.
+    pub fn clear_latch_dropped(&mut self) {
+        self.latch_dropped = false;
+    }
+
     // --- Programmatic API (used by peripherals) ---
 
     /// Set an IRQ pending (called by peripherals when they want to interrupt).
@@ -71,7 +87,9 @@ impl<const N: usize> Nvic<N> {
     /// Clear an IRQ pending bit.
     pub fn clear_pending(&mut self, irq: u8) {
         if (irq as usize) < N {
-            self.pending &= !(1 << irq);
+            let bit = 1 << irq;
+            self.latch_dropped |= self.pending & bit != 0;
+            self.pending &= !bit;
         }
     }
 
@@ -85,7 +103,9 @@ impl<const N: usize> Nvic<N> {
     /// Clear an IRQ active bit (called during exception return).
     pub fn clear_active(&mut self, irq: u8) {
         if (irq as usize) < N {
-            self.active &= !(1 << irq);
+            let bit = 1 << irq;
+            self.latch_dropped |= self.active & bit != 0;
+            self.active &= !bit;
         }
     }
 
@@ -223,7 +243,9 @@ impl<const N: usize> Nvic<N> {
             }
             0xE000E280 => {
                 // ICPR: bits written as 1 clear pending
-                self.pending &= !(value & Self::IRQ_MASK);
+                let bits = value & Self::IRQ_MASK;
+                self.latch_dropped |= self.pending & bits != 0;
+                self.pending &= !bits;
                 true
             }
             addr @ 0xE000E400..=0xE000E41C if (addr & 3) == 0 => {
@@ -261,6 +283,31 @@ mod tests {
         assert_eq!(nvic.enabled, 0);
         assert_eq!(nvic.pending, 0);
         assert_eq!(nvic.vtor(), 0);
+    }
+
+    #[test]
+    fn latch_drop_tracks_pending_and_active_clears() {
+        let mut nvic = Nvic::new();
+        nvic.set_pending(15);
+        nvic.set_active(15);
+        nvic.write_reg(0xE000E100, 1 << 15); // ISER
+        nvic.write_reg(0xE000E180, 1 << 15); // ICER
+        assert!(!nvic.latch_dropped());
+
+        nvic.clear_pending(15);
+        assert!(nvic.latch_dropped());
+        nvic.clear_latch_dropped();
+        assert!(!nvic.latch_dropped());
+
+        nvic.clear_active(15);
+        assert!(nvic.latch_dropped());
+        nvic.clear_latch_dropped();
+        nvic.set_pending(15);
+        assert!(!nvic.latch_dropped());
+        nvic.write_reg(0xE000E280, 1 << 15); // ICPR
+        assert!(nvic.latch_dropped());
+        nvic.clear_latch_dropped();
+        assert!(!nvic.latch_dropped());
     }
 
     #[test]

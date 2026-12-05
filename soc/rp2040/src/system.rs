@@ -30,7 +30,7 @@ use crate::pio::block::PioBlock;
 use crate::pll::Pll;
 use crate::pwm::Pwm;
 use crate::rtc::{RTC_BASE, RTC_SIZE, Rtc};
-use crate::sio::{GpioState, Sio};
+use crate::sio::{GpioState, InterCoreFifo, Sio};
 use crate::spi::{SPI_SIZE, SPI0_BASE, SPI1_BASE, Spi};
 use crate::stubs::{IoBank0, StubPeripheral};
 use crate::timer::Timer;
@@ -2503,12 +2503,14 @@ impl Rp2040System {
         self.settle_timer_irqs();
         self.settle_dma_irqs();
         #[cfg(debug_assertions)]
-        if !self.periph.sio.fifo.settle_needed() {
+        if !self.fifo_settle_requested() {
             debug_assert!(!self.sio_fifo_needs_settle());
         }
-        if self.periph.sio.fifo.settle_needed() {
+        if self.fifo_settle_requested() {
             self.settle_sio_fifo_irqs();
             self.periph.sio.fifo.clear_settle_needed();
+            self.core0.scs.nvic.clear_latch_dropped();
+            self.core1.scs.nvic.clear_latch_dropped();
         }
         self.settle_pio_irqs();
         self.settle_spi_irqs();
@@ -2868,13 +2870,16 @@ impl Rp2040System {
             while tick < end {
                 #[cfg(debug_assertions)]
                 debug_assert!(
-                    sys_bus.periph.sio.fifo.settle_needed()
-                        || !Self::sio_fifo_needs_settle_for(
-                            sys_bus.periph.sio.fifo.irq_lines(),
-                            &sys_bus.nvic.nvic,
-                            &self.core1.scs.nvic,
-                            self.core1.is_running(),
-                        )
+                    Self::fifo_settle_requested_for(
+                        &sys_bus.periph.sio.fifo,
+                        &sys_bus.nvic.nvic,
+                        &self.core1.scs.nvic,
+                    ) || !Self::sio_fifo_needs_settle_for(
+                        sys_bus.periph.sio.fifo.irq_lines(),
+                        &sys_bus.nvic.nvic,
+                        &self.core1.scs.nvic,
+                        self.core1.is_running(),
+                    )
                 );
                 if INLINE_DMA {
                     debug_assert!(!sys_bus.bus.is_code_dirty());
@@ -3168,13 +3173,16 @@ impl Rp2040System {
             'ticks: while tick < end {
                 #[cfg(debug_assertions)]
                 debug_assert!(
-                    sys_bus.periph.sio.fifo.settle_needed()
-                        || !Self::sio_fifo_needs_settle_for(
-                            sys_bus.periph.sio.fifo.irq_lines(),
-                            &next_nvic.nvic,
-                            &sys_bus.nvic.nvic,
-                            true,
-                        )
+                    Self::fifo_settle_requested_for(
+                        &sys_bus.periph.sio.fifo,
+                        &next_nvic.nvic,
+                        &sys_bus.nvic.nvic,
+                    ) || !Self::sio_fifo_needs_settle_for(
+                        sys_bus.periph.sio.fifo.irq_lines(),
+                        &next_nvic.nvic,
+                        &sys_bus.nvic.nvic,
+                        true,
+                    )
                 );
                 if INLINE_DMA {
                     debug_assert!(!sys_bus.bus.is_code_dirty());
@@ -3456,7 +3464,7 @@ impl Rp2040System {
         #[cfg(debug_assertions)]
         self.assert_system_deadline();
         #[cfg(debug_assertions)]
-        debug_assert!(self.periph.sio.fifo.settle_needed() || !self.sio_fifo_needs_settle());
+        debug_assert!(self.fifo_settle_requested() || !self.sio_fifo_needs_settle());
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
@@ -3520,7 +3528,7 @@ impl Rp2040System {
     /// Whether a line needs a full tick before a CPU-only window.
     fn any_irq_line_asserted(&self) -> bool {
         let p = &self.periph;
-        p.sio.fifo.settle_needed()
+        self.fifo_settle_requested()
             || (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
             || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
             || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
@@ -4328,6 +4336,24 @@ impl Rp2040System {
             &mut self.profile,
             self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
         );
+    }
+
+    #[inline]
+    fn fifo_settle_requested(&self) -> bool {
+        Self::fifo_settle_requested_for(
+            &self.periph.sio.fifo,
+            &self.core0.scs.nvic,
+            &self.core1.scs.nvic,
+        )
+    }
+
+    #[inline]
+    fn fifo_settle_requested_for(
+        fifo: &InterCoreFifo,
+        nvic0: &crate::nvic::Nvic,
+        nvic1: &crate::nvic::Nvic,
+    ) -> bool {
+        fifo.settle_needed() || nvic0.latch_dropped() || nvic1.latch_dropped()
     }
 
     /// Whether a high FIFO line could change a running NVIC on settle.
@@ -7968,6 +7994,43 @@ mod tests {
         assert!(sys.sio_fifo_needs_settle());
         sys.step_one();
         assert!(!sys.sio_fifo_needs_settle());
+    }
+
+    fn settled_fifo_irq15() -> Rp2040System {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.periph.sio.fifo.push_rx(0, 7);
+        sys.step_one();
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
+        assert!(!sys.periph.sio.fifo.settle_needed());
+        sys
+    }
+
+    #[test]
+    fn direct_nvic_clear_pending_relatched_from_high_fifo_line() {
+        let mut sys = settled_fifo_irq15();
+        sys.core0.scs.nvic.clear_pending(15);
+        sys.step_one();
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
+    }
+
+    #[test]
+    fn direct_nvic_icpr_relatched_from_high_fifo_line() {
+        let mut sys = settled_fifo_irq15();
+        sys.core0.scs.nvic.write_reg(0xE000_E280, 1 << 15);
+        sys.step_one();
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
+    }
+
+    #[test]
+    fn direct_nvic_clear_pending_blocks_cpu_only_batch_until_relatched() {
+        let mut sys = settled_fifo_irq15();
+        sys.core0.scs.nvic.clear_pending(15);
+        assert!(sys.any_irq_line_asserted());
+        assert!(sys.cpu_only_window(Tick(sys.current_tick.0 + 8)).is_none());
+        sys.run_until(Tick(sys.current_tick.0 + 1));
+        assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
     }
 
     #[test]
