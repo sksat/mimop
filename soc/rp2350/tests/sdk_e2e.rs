@@ -6,7 +6,9 @@ use std::time::Instant;
 use essiun_core::time::Tick;
 use essiun_rp2350::leniency::Leniency;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
-use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+use essiun_testkit::firmware::{
+    PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
+};
 
 const HZ: u64 = 150_000_000;
 const TICKS_PER_US: u64 = 150;
@@ -94,7 +96,7 @@ fn sdk_hello_serial_and_partitioned_replay() {
     single.load_elf(&fw.hello_serial).unwrap();
     let (bytes, times) = watch_lines(&mut single, end);
     assert_leniencies(&single);
-    assert_eq!(bytes, b"Hello, world!\r\n".repeat(3));
+    assert_eq!(bytes, PICO_SDK_HELLO_SERIAL_LINE.repeat(3));
     assert_eq!(times.len(), 3);
     let frame = frame_ticks(&single);
     let line_ticks = 15 * frame;
@@ -173,7 +175,7 @@ fn sdk_hello_timer() {
     let (bytes, times) = watch_lines(&mut sys, 400_000 * TICKS_PER_US);
     assert_leniencies(&sys);
     let text = String::from_utf8(bytes).unwrap();
-    assert_eq!(text, "Hello Timer!\r\n");
+    assert_eq!(text.as_bytes(), PICO_SDK_HELLO_TIMER_PREFIX);
     assert_eq!(times.len(), 1);
     let expected = STARTUP_US * TICKS_PER_US + 14 * frame_ticks(&sys);
     assert!((expected..=expected + 7_500).contains(&times[0]));

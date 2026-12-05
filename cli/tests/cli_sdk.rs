@@ -1,42 +1,93 @@
 use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Instant;
 
-use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+use essiun_testkit::firmware::{
+    PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
+};
 
 static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
 
+fn run_image(image: &[u8], board: &str, timeout: &str, verbose: bool) -> std::process::Output {
+    let path = std::env::temp_dir().join(format!(
+        "essiun-sdk-cli-{}-{:?}.elf",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::write(&path, image).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    command.args([
+        "run",
+        path.to_str().unwrap(),
+        "--board",
+        board,
+        "--timeout",
+        timeout,
+    ]);
+    if verbose {
+        command.arg("--verbose");
+    }
+    let output = command.output().unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        output.status.success(),
+        "{board}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
 #[test]
-fn rp2350_boards_report_leniencies_and_trace_pc() {
+fn rp2350_boards_run_sdk_examples() {
     let Some(fw) = FIRMWARE
         .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
         .as_ref()
     else {
         return;
     };
-    let start = Instant::now();
-    let path = std::env::temp_dir().join(format!(
-        "essiun-sdk-cli-{}-{:?}.elf",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    for board in ["pico2", "xiao-rp2350"] {
+        let output = run_image(&fw.hello_serial, board, "225000000", true);
+        assert_eq!(
+            output.stdout,
+            PICO_SDK_HELLO_SERIAL_LINE.repeat(2),
+            "{board}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let leniencies: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.starts_with("model leniency: "))
+            .collect();
+        assert_eq!(
+            leniencies,
+            [
+                "model leniency: Secure image runs without TrustZone: TT reports Non-secure, so ROM lookups use NONSEC flags and resolve Secure-only entries",
+                "model leniency: RESETS does not gate peripheral register access",
+                "model leniency: PLL locks immediately after valid programming and power-up",
+            ],
+            "{board}: {stderr}"
+        );
+    }
+    let blink = run_image(&fw.blink, "pico2", "60000000", true);
+    assert!(blink.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&blink.stderr);
+    assert!(
+        stderr.contains("GPIO: out=0x00000000  oe=0x02000000"),
+        "{stderr}"
+    );
+    let timer = run_image(&fw.hello_timer, "xiao-rp2350", "60000000", true);
+    assert_eq!(timer.stdout, PICO_SDK_HELLO_TIMER_PREFIX);
+}
+
+#[test]
+fn rp2350_sdk_trace_pc() {
+    let Some(fw) = FIRMWARE
+        .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
+        .as_ref()
+    else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("essiun-sdk-trace-{}.elf", std::process::id()));
     std::fs::write(&path, &fw.hello_serial).unwrap();
     for board in ["pico2", "xiao-rp2350"] {
-        let verbose = Command::new(env!("CARGO_BIN_EXE_essiun"))
-            .args([
-                "run",
-                path.to_str().unwrap(),
-                "--board",
-                board,
-                "--timeout",
-                "1500000",
-                "--verbose",
-            ])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&verbose.stderr);
-        assert!(verbose.status.success(), "{board}: {stderr}");
-        assert!(stderr.contains("model leniency: "), "{board}: {stderr}");
         let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
             .args([
                 "run",
@@ -54,5 +105,4 @@ fn rp2350_boards_report_leniencies_and_trace_pc() {
         assert!(stderr.contains("PC=0x"), "{board}: {stderr}");
     }
     std::fs::remove_file(path).unwrap();
-    eprintln!("cli RP2350 flags: {:.3}s", start.elapsed().as_secs_f64());
 }

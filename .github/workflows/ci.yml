@@ -100,6 +100,7 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # cmake is preinstalled on ubuntu-24.04; SDK submodules are non-recursive.
       - name: Initialise RP2350 SDK submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - run: cargo test --workspace
@@ -189,7 +190,6 @@ jobs:
           -p essiun-rp-pico -p essiun-rp-pico2 -p essiun-xiao-rp2040 -p essiun-arduino-uno
           --features essiun-rp2040/profile,essiun-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
-        env:
       - name: PIO step vs step_reference unit tests (release)
         # `essiun-core/profile` matches the step above for essiun-core, but a
         # one-package build still unifies dependency features differently,

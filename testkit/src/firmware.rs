@@ -56,9 +56,14 @@ pub struct SdkElfs {
     pub hello_timer: Vec<u8>,
 }
 
-/// Build pico-sdk 2.3.1 examples from scratch in a private CMake tree per call.
-/// This costs tens of seconds per test binary; callers can cache the result.
-/// Missing SDK or toolchain returns `None` locally, or panics with
+/// Expected UART lines from the stock pico-sdk 2.3.1 examples.
+pub const PICO_SDK_HELLO_SERIAL_LINE: &[u8] = b"Hello, world!\r\n";
+pub const PICO_SDK_HELLO_TIMER_PREFIX: &[u8] = b"Hello Timer!\r\n";
+
+/// Build pico-sdk 2.3.1 examples in a persistent CMake tree keyed by the
+/// canonical SDK and source paths. Builds are locked across test processes;
+/// later calls reuse CMake's incremental build. Missing or incompatible SDK
+/// or toolchain returns `None` locally, or panics with
 /// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
 pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -76,6 +81,18 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
         return None;
     }
     let sdk = std::fs::canonicalize(&sdk).unwrap();
+    let version_file = sdk.join("pico_sdk_version.cmake");
+    let version_text = std::fs::read_to_string(&version_file).unwrap_or_default();
+    let version = pico_sdk_version(&version_text);
+    if version.as_deref() != Some("2.3.1") {
+        require_toolchain_or_skip(&format!(
+            "pico-sdk version {} found at {}; need 2.3.1 (run {})",
+            version.as_deref().unwrap_or("unknown"),
+            sdk.display(),
+            "git submodule update --init third_party/pico-sdk third_party/pico-examples"
+        ));
+        return None;
+    }
     if !require_tools(&["cmake", "arm-none-eabi-gcc"]) {
         return None;
     }
@@ -89,21 +106,51 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
         .iter()
         .find(|path| path.join("CMakeLists.txt").exists())
         .unwrap_or(&candidates[0]);
-    let out = build_scratch_dir();
-    run_step(
-        Command::new("cmake")
-            .arg("-S")
-            .arg(dir)
-            .arg("-B")
-            .arg(&out)
-            .args([
-                "-DPICO_PLATFORM=rp2350-arm-s",
-                "-DPICO_BOARD=pico2",
-                "-DPICO_NO_PICOTOOL=1",
-                "-DCMAKE_BUILD_TYPE=Release",
-            ])
-            .env("PICO_SDK_PATH", sdk),
-    );
+    let dir = std::fs::canonicalize(dir).unwrap();
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    sdk.hash(&mut hasher);
+    dir.hash(&mut hasher);
+    let out = std::env::temp_dir().join(format!("essiun-pico-sdk-rp2350-{:016x}", hasher.finish()));
+    std::fs::create_dir_all(&out).unwrap();
+    let lock = std::fs::File::create(out.join("build.lock")).unwrap();
+    lock.lock().unwrap();
+    let cache = out.join("CMakeCache.txt");
+    if cache.exists() {
+        let text = std::fs::read_to_string(&cache).unwrap();
+        let cached_sdk = text
+            .lines()
+            .find_map(|line| line.strip_prefix("PICO_SDK_PATH:PATH="));
+        if cached_sdk != Some(sdk.to_str().unwrap()) {
+            for entry in std::fs::read_dir(&out).unwrap() {
+                let path = entry.unwrap().path();
+                if path.file_name().unwrap() == "build.lock" {
+                    continue;
+                }
+                if path.is_dir() {
+                    std::fs::remove_dir_all(path).unwrap();
+                } else {
+                    std::fs::remove_file(path).unwrap();
+                }
+            }
+        }
+    }
+    if !cache.exists() {
+        run_step(
+            Command::new("cmake")
+                .arg("-S")
+                .arg(&dir)
+                .arg("-B")
+                .arg(&out)
+                .args([
+                    "-DPICO_PLATFORM=rp2350-arm-s",
+                    "-DPICO_BOARD=pico2",
+                    "-DPICO_NO_PICOTOOL=1",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                ])
+                .env("PICO_SDK_PATH", &sdk),
+        );
+    }
     let jobs = std::env::var("ESSIUN_FW_JOBS").unwrap_or_else(|_| "3".into());
     run_step(
         Command::new("cmake")
@@ -111,11 +158,66 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
             .arg(&out)
             .args(["-j", &jobs]),
     );
-    Some(SdkElfs {
+    let elfs = SdkElfs {
         hello_serial: read_elf(&out.join("hello_serial.elf")),
         blink: read_elf(&out.join("blink.elf")),
         hello_timer: read_elf(&out.join("hello_timer.elf")),
-    })
+    };
+    drop(lock);
+    Some(elfs)
+}
+
+fn pico_sdk_version(text: &str) -> Option<String> {
+    let mut parts = [None, None, None, None];
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(inner) = line.strip_prefix("set(PICO_SDK_VERSION_") else {
+            continue;
+        };
+        let Some((key, value)) = inner.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let value = value.trim().strip_suffix(')')?.trim().trim_matches('"');
+        let index = match key {
+            "MAJOR" => 0,
+            "MINOR" => 1,
+            "REVISION" => 2,
+            "PRE_RELEASE_ID" => 3,
+            _ => continue,
+        };
+        parts[index] = Some(value);
+    }
+    Some(format!(
+        "{}.{}.{}{}",
+        parts[0]?,
+        parts[1]?,
+        parts[2]?,
+        parts[3].map_or(String::new(), |value| format!("-{value}"))
+    ))
+}
+
+#[cfg(test)]
+mod sdk_version_tests {
+    use super::pico_sdk_version;
+
+    #[test]
+    fn parses_release_and_ignores_commented_prerelease() {
+        let text = "set(PICO_SDK_VERSION_MAJOR 2)\n set(PICO_SDK_VERSION_MINOR 3)\nset(PICO_SDK_VERSION_REVISION 1)\n# set(PICO_SDK_VERSION_PRE_RELEASE_ID develop)";
+        assert_eq!(pico_sdk_version(text).as_deref(), Some("2.3.1"));
+        assert_eq!(
+            pico_sdk_version(&format!("{text}\nset(PICO_SDK_VERSION_PRE_RELEASE_ID rc1)"))
+                .as_deref(),
+            Some("2.3.1-rc1")
+        );
+        assert_eq!(
+            pico_sdk_version(&format!(
+                "{text}\nset(PICO_SDK_VERSION_PRE_RELEASE_ID \"\")"
+            ))
+            .as_deref(),
+            Some("2.3.1-")
+        );
+        assert_eq!(pico_sdk_version("set(PICO_SDK_VERSION_MAJOR 2)"), None);
+    }
 }
 
 fn has_tool(name: &str) -> bool {
