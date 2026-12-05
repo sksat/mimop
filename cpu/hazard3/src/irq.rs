@@ -141,8 +141,13 @@ impl IrqController {
             self.refresh();
         }
     }
-    pub(crate) fn claim_read(&mut self) {
-        if let Some((n, _)) = self.next {
+    pub(crate) fn next_irq(&self) -> Option<usize> {
+        self.next.map(|(n, _)| n)
+    }
+    /// Clears the force bit of the IRQ that a MEINEXT read returned
+    /// (hazard3_irq_ctrl.v:117-120); `n` is sampled before any CSR write.
+    pub(crate) fn claim_read(&mut self, n: Option<usize>) {
+        if let Some(n) = n {
             let bit = 1u64 << n;
             if self.force & bit != 0 {
                 self.force &= !bit;
@@ -225,7 +230,7 @@ mod tests {
                         6 => c.trap(true),
                         7 => c.trap(false),
                         8 => c.mret(),
-                        _ => c.claim_read(),
+                        _ => c.claim_read(c.next_irq()),
                     }
                     prop_assert_eq!((c.meip, c.next), reference(&c));
                     for n in 0..c.num_irqs {
@@ -258,9 +263,9 @@ mod tests {
         c.write(0xbe3, (2 << 16) | (9 << 24), 1);
         assert_eq!(c.read(0xbe1, 0, 0, false) & 0x0050_0000, 0x0050_0000);
         assert_eq!(c.next, Some((6, 9)));
-        c.claim_read();
+        c.claim_read(c.next_irq());
         assert_eq!(c.next, Some((4, 2)));
-        c.claim_read();
+        c.claim_read(c.next_irq());
         assert_eq!(c.next, None);
     }
 

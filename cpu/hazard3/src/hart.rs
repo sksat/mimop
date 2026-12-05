@@ -197,6 +197,9 @@ impl Hart {
         self.effective_data_privilege
     }
     pub(crate) fn refresh_mem_check(&mut self) {
+        // hazard3_csr.v:1357-1358 applies MPRV regardless of the current
+        // mode. U-mode cannot reach MPRV=1 architecturally (mret to U clears
+        // it and U cannot write mstatus); only `set_privilege` setup can.
         self.effective_data_privilege = if self.mstatus & (1 << 17) != 0 {
             if self.mstatus & 0x1000 != 0 {
                 Priv::Machine
@@ -607,6 +610,15 @@ impl Hart {
                     if write && !Self::csr_writable(addr) {
                         return Err(Fault::Trap(2));
                     };
+                    // CSRRW(I) with rd = x0 does not read (hazard3_decode.v:396,399),
+                    // so it has no MEINEXT claim side effect.
+                    let reads =
+                        rd != 0 || !matches!(kind, CsrKind::Write | CsrKind::WriteImmediate);
+                    let claim = if addr == 0xbe4 && reads {
+                        self.irq.next_irq()
+                    } else {
+                        None
+                    };
                     if write {
                         let value = match kind {
                             CsrKind::Write | CsrKind::WriteImmediate => src,
@@ -618,8 +630,8 @@ impl Hart {
                             written_counter = Some(addr);
                         }
                     }
-                    if addr == 0xbe4 {
-                        self.irq.claim_read();
+                    if claim.is_some() {
+                        self.irq.claim_read(claim);
                         self.refresh_irq();
                     }
                     self.set_reg(rd as usize, old)

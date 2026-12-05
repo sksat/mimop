@@ -222,3 +222,16 @@ fn timer_soft_save_restore_and_noirq() {
     assert_eq!(old, 1 << 31);
     assert_eq!((h.csr_read_debug(0xbe5).unwrap() >> 16) & 31, 16);
 }
+
+// CSRRW with rd = x0 performs no CSR read (hazard3_decode.v:396), so only a
+// real MEINEXT read consumes the forced IRQ it returns.
+#[test]
+fn meinext_claim_needs_a_read() {
+    let mut h = hart();
+    write_csr(&mut h, 0xbe0, 1 << 21);
+    write_csr(&mut h, 0xbe2, 1 << 21);
+    write_csr(&mut h, 0xbe4, 0);
+    assert_eq!(h.csr_read_debug(0xbe2), Some(1 << 21));
+    assert_eq!(csr(&mut h, 0xbe4, 0), 5 << 2);
+    assert_eq!(h.csr_read_debug(0xbe2), Some(0));
+}
