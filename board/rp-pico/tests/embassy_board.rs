@@ -11,7 +11,7 @@ fn embassy_hello_starts_at_application_table_and_prints() {
     };
     let mut board = PicoSystem::new();
     let loaded = BoardSystem::load_firmware(&mut board, &fw.hello).unwrap();
-    assert_eq!(board.soc().core0.nvic.vtor(), 0x1000_0100);
+    assert_eq!(board.soc().core0.scs.nvic.vtor(), 0x1000_0100);
     assert_eq!(board.soc().core0.cpu.pc, loaded.entry_point);
     assert_eq!(
         board.soc().bus.xip().read32(0x1000_0104).unwrap() & !1,

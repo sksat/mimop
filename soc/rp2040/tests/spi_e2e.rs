@@ -108,7 +108,7 @@ fn spi0_irq_settles_into_nvic() {
     sys.step_one();
 
     assert!(
-        sys.core0.nvic.pending() & (1 << 18) != 0,
+        sys.core0.scs.nvic.pending() & (1 << 18) != 0,
         "SPI0 combined interrupt must set NVIC IRQ 18 pending"
     );
 }
@@ -126,7 +126,7 @@ fn spi1_irq_uses_irq19() {
     sys.step_one();
 
     assert!(
-        sys.core0.nvic.pending() & (1 << 19) != 0,
+        sys.core0.scs.nvic.pending() & (1 << 19) != 0,
         "SPI1 combined interrupt must set NVIC IRQ 19 pending"
     );
 }

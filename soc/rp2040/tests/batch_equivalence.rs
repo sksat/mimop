@@ -27,8 +27,8 @@ fn state(sys: &Rp2040System) -> String {
         rec.all(),
         sys.core0.cpu,
         sys.core1.cpu,
-        sys.core0.nvic,
-        sys.core1.nvic,
+        sys.core0.scs.nvic,
+        sys.core1.scs.nvic,
         sys.halt_reason(),
     );
     for (i, core) in [&sys.core0, &sys.core1].into_iter().enumerate() {
@@ -268,7 +268,7 @@ fn svc_enters_on_the_execution_tick_in_quiet_windows() {
                     0x2000_0000,
                     &mut sys,
                 );
-                sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+                sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
                 sys
             };
             load(&[0x3001, 0x4770], 0x2000_0200, &mut sys);
@@ -434,7 +434,7 @@ fn dma_completion_irq_and_sleep_equivalence() {
             if irq {
                 sys.dma.write_reg(0x404, 1, WriteKind::Normal);
                 if nvic {
-                    sys.core0.nvic.write_reg(0xE000_E100, 1 << 11);
+                    sys.core0.scs.nvic.write_reg(0xE000_E100, 1 << 11);
                 }
             }
             sys
@@ -1318,8 +1318,8 @@ fn wfe_timer_irq() -> Rp2040System {
     sys.core0.cpu.r[1] = 0x3;
     sys.core0.cpu.r[2] = 0x4005_4034;
     sys.core0.cpu.r[3] = 0x2001_0000;
-    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-    sys.core0.nvic.write_reg(0xE000_E100, 0x3);
+    sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.scs.nvic.write_reg(0xE000_E100, 0x3);
     sys.periph.timer.write(Tick(0), 0x38, 0x3); // INTE
     sys.periph.timer.write(Tick(0), 0x10, 3); // ALARM0 @ 3 us
     sys.periph.timer.write(Tick(0), 0x14, 70); // ALARM1 @ 70 us
@@ -1402,8 +1402,8 @@ fn uart_tx_burst_irq_matches_single_step() {
             sys.core0.cpu.r[5] = 1 << 5;
             sys.core0.cpu.r[6] = base;
             sys.core0.cpu.r[7] = 0x2001_0000;
-            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-            sys.core0.nvic.write_reg(0xE000_E100, 1 << (20 + index));
+            sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.scs.nvic.write_reg(0xE000_E100, 1 << (20 + index));
             let uart = if index == 0 {
                 &mut sys.periph.uart0
             } else {
@@ -1525,7 +1525,7 @@ fn externally_raised_irq_state() {
     let enabled = || {
         let mut sys = settled(wfe_timer_irq());
         sys.periph.timer.write(sys.current_tick, 0x3C, 0x4); // INTF alarm2 (handler can't ack)
-        sys.core0.nvic.write_reg(0xE000_E100, 0x7);
+        sys.core0.scs.nvic.write_reg(0xE000_E100, 0x7);
         sys.bus
             .sram_mut()
             .load(0x2000_1048, &0x2000_0201u32.to_le_bytes());
@@ -1534,11 +1534,11 @@ fn externally_raised_irq_state() {
     check(enabled, 200);
     let nvic_pending = || {
         let mut sys = settled(wfe_timer_irq());
-        sys.core0.nvic.write_reg(0xE000_E100, 1 << 5);
+        sys.core0.scs.nvic.write_reg(0xE000_E100, 1 << 5);
         sys.bus
             .sram_mut()
             .load(0x2000_1054, &0x2000_0201u32.to_le_bytes());
-        sys.core0.nvic.set_pending(5);
+        sys.core0.scs.nvic.set_pending(5);
         sys
     };
     let mut probe = nvic_pending();
@@ -1989,7 +1989,7 @@ fn forced_irq_line_per_settle_source() {
         };
         let mut probe = make();
         probe.run_until(Tick(300));
-        assert_ne!(probe.core0.nvic.pending(), 0, "{name}: line pended");
+        assert_ne!(probe.core0.scs.nvic.pending(), 0, "{name}: line pended");
         assert_eq!(probe.batched_ticks(), 0, "{name}: no window opens");
         check(make, 100);
     }
@@ -2010,7 +2010,7 @@ fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2040System)) -> Rp20
     load(core1, CORE1_CODE, &mut sys);
     sys.core0.cpu.pc = 0x2000_0000;
     sys.core0.cpu.sp_main = 0x2004_0000;
-    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
     sys.launch_core1(CORE1_CODE | 1, 0x2003_0000, 0x2000_1000);
     setup(&mut sys);
     sys
@@ -2207,7 +2207,7 @@ fn dual_sleep(both_irq: bool) -> Rp2040System {
             s.core1.cpu.r[1] = 0x3;
             s.core1.cpu.r[2] = 0x4005_4034;
             s.core1.cpu.r[3] = 0x2001_0008;
-            s.core1.nvic.write_reg(0xE000_E100, 0x3);
+            s.core1.scs.nvic.write_reg(0xE000_E100, 0x3);
         }
     });
     // Handler: str r1,[r2] (INTR W1C); ldr r0,[r3]; adds r0,#1; str r0,[r3]; sev; bx lr
@@ -2224,7 +2224,7 @@ fn dual_sleep(both_irq: bool) -> Rp2040System {
     sys.core0.cpu.r[1] = 0x3;
     sys.core0.cpu.r[2] = 0x4005_4034;
     sys.core0.cpu.r[3] = 0x2001_0000;
-    sys.core0.nvic.write_reg(0xE000_E100, 0x3);
+    sys.core0.scs.nvic.write_reg(0xE000_E100, 0x3);
     sys.periph.timer.write(Tick(0), 0x38, 0x3); // INTE
     sys.periph.timer.write(Tick(0), 0x10, 3); // ALARM0 @ 3 us
     sys.periph.timer.write(Tick(0), 0x14, 70); // ALARM1 @ 70 us
@@ -2243,7 +2243,7 @@ fn both_cores_sleep_woken_by_irq_and_sev() {
         if both_irq {
             assert_eq!(sram.read32(0x2001_0008), Some(2), "core1 took both");
         } else {
-            assert_ne!(probe.core1.nvic.pending(), 0, "core1 line latched");
+            assert_ne!(probe.core1.scs.nvic.pending(), 0, "core1 line latched");
         }
         assert!(probe.batched_ticks() >= 9_000, "both-asleep ticks batched");
         assert!(probe.fused_dual_ticks() > 0);
@@ -2313,8 +2313,8 @@ fn core1_window_preconditions() {
     };
     let enabled_pending = move || {
         let mut sys = base();
-        sys.core1.nvic.write_reg(0xE000_E100, 1 << 5);
-        sys.core1.nvic.set_pending(5);
+        sys.core1.scs.nvic.write_reg(0xE000_E100, 1 << 5);
+        sys.core1.scs.nvic.set_pending(5);
         sys
     };
     let mut probe = enabled_pending();
@@ -2349,8 +2349,8 @@ fn core1_window_preconditions() {
             cpu.r[1] = 0x1;
             cpu.r[2] = 0x4005_4034;
         }
-        sys.core0.nvic.write_reg(0xE000_E100, 0x1);
-        sys.core1.nvic.write_reg(0xE000_E100, 0x1);
+        sys.core0.scs.nvic.write_reg(0xE000_E100, 0x1);
+        sys.core1.scs.nvic.write_reg(0xE000_E100, 0x1);
         let now = sys.current_tick;
         sys.periph.timer.write(now, 0x38, 0x1); // INTE alarm0
         sys.periph.timer.write(now, 0x10, 3); // ALARM0 @ 3 us
@@ -2358,7 +2358,7 @@ fn core1_window_preconditions() {
             sys.step_one();
         }
         assert_eq!(sys.core1.active_exception_depth(), 0, "core1 deferred");
-        sys.core1.nvic.clear_pending(0);
+        sys.core1.scs.nvic.clear_pending(0);
         sys
     };
     let mut probe = stalled_entry();
@@ -2371,9 +2371,9 @@ fn core1_window_preconditions() {
         let disabled_pending = move || {
             let mut sys = base();
             if core == 0 {
-                sys.core0.nvic.set_pending(5);
+                sys.core0.scs.nvic.set_pending(5);
             } else {
-                sys.core1.nvic.set_pending(5);
+                sys.core1.scs.nvic.set_pending(5);
             }
             sys
         };
@@ -2629,8 +2629,8 @@ fn alarm_arrival_in_instruction_heavy_loop_matches_each_tick() {
             sys.core0.cpu.r[3] = 0x2001_0000;
             sys.core0.cpu.r[5] = 3;
             sys.core0.cpu.r[6] = 0x2001_0004;
-            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-            sys.core0.nvic.write_reg(0xE000_E100, 1);
+            sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
             sys.periph.timer.write(Tick(0), 0x38, 1);
             sys.periph.timer.write(Tick(0), 0x10, us);
             sys
@@ -2818,8 +2818,8 @@ fn poll_ff_timer_irq_mid_skip() {
             sys.bus
                 .sram_mut()
                 .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
-            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-            sys.core0.nvic.write_reg(0xE000_E100, 1);
+            sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
             sys.periph.timer.write(Tick(0), 0x38, 1);
             let now_us = (sys.current_tick.0 / 125) as u32;
             sys.periph.timer.write(Tick(0), 0x10, now_us + us);
@@ -3092,7 +3092,7 @@ fn dma_irq_wakes_sleeping_core1_from_single_core_window() {
     let waiter = [0xBF20u16, 0x3401, 0xE7FC]; // wfe; adds r4,#1; b <wfe>
     let make = || {
         let mut sys = dual(&[0xE7FE], &waiter, |s| {
-            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+            s.core1.scs.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
         });
         load(&HANDLER, 0x2000_0200, &mut sys);
         sys.bus
@@ -3358,7 +3358,7 @@ fn poll_ff_inline_dma_irq_escape_and_handler() {
             for &(reg, value) in &FSTAT_WORD_REGS {
                 s.core0.cpu.r[reg] = value;
             }
-            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+            s.core1.scs.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
         });
         pio_program(&mut sys, 0, &SLOW_PULL, 1);
         load(&HANDLER, 0x2000_0200, &mut sys);
@@ -4021,8 +4021,7 @@ fn fused_dual_compute_sleep_fault_and_return() {
                 s.core1.cpu.sp_main = 0x2002_0000;
                 s.core1.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
                 s.core1.cpu.ipsr = 16;
-                s.core1.nvic.set_active(0);
-                s.core1.push_active_exception(16);
+                s.core1.scs.nvic.set_active(0);
                 let frame: [u32; 8] = [1, 2, 3, 4, 5, 6, CORE1_CODE + 6, 0x0100_0000];
                 let bytes: Vec<u8> = frame.into_iter().flat_map(u32::to_le_bytes).collect();
                 s.bus.sram_mut().load(0x2002_0000, &bytes);
@@ -4058,7 +4057,7 @@ fn fused_dual_ppb_access_binds_own_nvic() {
                             &code
                         },
                         |s| {
-                            s.core1.nvic.write_reg(0xE000_ED08, 0x2000_1800);
+                            s.core1.scs.nvic.write_reg(0xE000_ED08, 0x2000_1800);
                             for (i, core) in [&mut s.core0, &mut s.core1].into_iter().enumerate() {
                                 core.cpu.r[0] = 1 << (i + 4);
                                 core.cpu.r[1] = if write { 0xE000_E100 } else { 0xE000_ED08 };
@@ -4381,7 +4380,7 @@ fn poll_ff_core1_wakes_mid_skip_matches_step_one() {
                 }
                 s.core1.cpu.r[3] = 0;
                 s.core1.cpu.r[5] = 0x2001_0004;
-                s.core1.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
+                s.core1.scs.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
             });
             pio_program(&mut sys, 0, &SLOW_PULL, 1);
             load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
@@ -4430,7 +4429,7 @@ fn fifo_st_core1_push(alarm_us: u32, nops: usize) -> Rp2040System {
         s.core1.cpu.r[1] = 0x1234_5678;
         s.core1.cpu.r[3] = 0;
         s.core1.cpu.r[4] = 0x2001_0004;
-        s.core1.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
+        s.core1.scs.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
     });
     load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
     sys.bus
@@ -4521,7 +4520,7 @@ fn dma_irq_completion(clkdiv: u32, count: u32, irq_core1: bool) -> Rp2040System 
             s.core0.cpu.r[1] = addr;
             s.core0.cpu.r[3] = 0;
             s.core0.cpu.r[4] = if pio1 { 0x5030_0010 } else { 0x5020_0014 };
-            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+            s.core1.scs.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
         })
     } else {
         let mut sys = settled(parked_loop());
@@ -4531,8 +4530,8 @@ fn dma_irq_completion(clkdiv: u32, count: u32, irq_core1: bool) -> Rp2040System 
         sys.core0.cpu.r[1] = addr;
         sys.core0.cpu.r[3] = 0;
         sys.core0.cpu.r[4] = 0x5020_0014; // TXF1
-        sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-        sys.core0.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+        sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+        sys.core0.scs.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
         sys
     };
     pio_program(&mut sys, 0, &FAST_PULL, clkdiv);
@@ -5239,8 +5238,8 @@ fn timer_busy_wait_irq(alarm_us: u32) -> Rp2040System {
     sys.bus
         .sram_mut()
         .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
-    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-    sys.core0.nvic.write_reg(0xE000_E100, 1);
+    sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
     sys.periph.timer.write(Tick(0), 0x38, 1);
     let now_us = (sys.current_tick.0 / 125) as u32;
     sys.periph.timer.write(Tick(0), 0x10, now_us + alarm_us);
@@ -5539,8 +5538,8 @@ fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
 fn watchdog_reset_preserves_same_tick_exception_frame() {
     let mut sys = parked_loop();
     sys.core0.cpu.r[0] = 0x1234_5678;
-    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-    sys.core0.nvic.write_reg(0xE000_E100, 1);
+    sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
     sys.bus
         .sram_mut()
         .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
@@ -5552,7 +5551,7 @@ fn watchdog_reset_preserves_same_tick_exception_frame() {
     sys.refresh_system_deadline();
     let deadline = sys.periph.watchdog.deadline();
     sys.run_until(Tick(deadline));
-    sys.core0.nvic.set_pending(0);
+    sys.core0.scs.nvic.set_pending(0);
     sys.step_one();
     assert_eq!(sys.periph.watchdog.read(8, deadline), 1);
     assert_eq!(sys.bus.sram().read32(0x2003_ffe0), Some(0x1234_5678));

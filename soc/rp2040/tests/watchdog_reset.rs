@@ -125,7 +125,7 @@ fn watchdog_boot_magic_and_fallback() {
     sys.step_one();
     assert_eq!(sys.core0.cpu.pc, entry & !1);
     assert_eq!(sys.core0.cpu.sp_main, 0x2000_3000);
-    assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0));
+    assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0));
     assert_eq!(sys.periph.watchdog.read(0x1c, 1), 0);
 
     let mut bad = spin();

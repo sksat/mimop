@@ -237,7 +237,10 @@ fn embassy_hello_step_one_reference_through_first_alarms() {
     candidate.run_until(Tick(target));
     assert_eq!(reference.current_tick, candidate.current_tick);
     assert_eq!(reference.core0.cpu.reg, candidate.core0.cpu.reg);
-    assert_eq!(reference.core0.nvic.vtor(), candidate.core0.nvic.vtor());
+    assert_eq!(
+        reference.core0.scs.nvic.vtor(),
+        candidate.core0.scs.nvic.vtor()
+    );
     assert_eq!(
         reference.periph.uart0.drain_tx(),
         candidate.periph.uart0.drain_tx()

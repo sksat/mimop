@@ -20,11 +20,15 @@ impl From<essiun_core::bus::BusError> for CpuError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether an execution error is an architectural HardFault or emulator stop.
 pub enum FaultClass {
+    /// Architecturally delivered as HardFault.
     HardFault,
+    /// Stops the emulator without architectural delivery.
     EmulatorStop,
 }
 
+/// Classify an execution error for architectural fault delivery.
 pub fn classify(error: &CpuError) -> FaultClass {
     use essiun_core::bus::BusError;
     match error {

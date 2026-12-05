@@ -59,7 +59,7 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
         "core1 runs on the SDK-supplied stack: sp={sp1:#x}"
     );
     assert_eq!(
-        sys.core1.nvic.read_reg(0xE000ED08),
+        sys.core1.scs.nvic.read_reg(0xE000ED08),
         Some(0x2000_0000),
         "core1 VTOR from the handshake"
     );

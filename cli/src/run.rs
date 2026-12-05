@@ -1148,7 +1148,7 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
     )?;
     sys.core0.cpu.sp_main = table.initial_sp;
     sys.core0.cpu.pc = table.entry_point;
-    sys.core0.nvic.write_reg(0xE000ED08, table.vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, table.vtor);
     sys.set_boot_params(table.entry_point, table.initial_sp, table.vtor);
     Ok(())
 }
@@ -1366,7 +1366,7 @@ mod reset_tests {
         load_uf2(&mut sys, &uf2, &args).unwrap();
         assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
         assert_eq!(sys.core0.cpu.sp_main, 0x2004_0000);
-        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
+        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
     }
 
     #[test]
@@ -1380,7 +1380,7 @@ mod reset_tests {
         let mut sys = Rp2040System::new();
         load_uf2(&mut sys, &uf2_block(0x1000_0000, &image), &args).unwrap();
         assert_eq!(sys.core0.cpu.pc, 0x1000_0020);
-        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0000));
+        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0000));
     }
 
     #[test]
@@ -1392,6 +1392,6 @@ mod reset_tests {
         let mut sys = Rp2040System::new();
         load_uf2(&mut sys, &uf2_block(0x1000_0100, &table), &args).unwrap();
         assert_eq!(sys.core0.cpu.pc, 0x1000_01c0);
-        assert_eq!(sys.core0.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
+        assert_eq!(sys.core0.scs.nvic.read_reg(0xe000_ed08), Some(0x1000_0100));
     }
 }

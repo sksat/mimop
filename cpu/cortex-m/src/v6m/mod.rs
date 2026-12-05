@@ -9,6 +9,7 @@ pub mod decode_cache;
 pub mod exc_return;
 pub mod exception;
 pub mod execute;
+pub mod fault;
 pub mod nvic;
 pub mod scs;
 pub mod state;

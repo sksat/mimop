@@ -1,6 +1,6 @@
 //! ARMv6-M ExceptionEntry and ExceptionReturn (B1.5.6, B1.5.8).
-//! The embedding SoC supplies bus access, routes invalid returns to HardFault,
-//! and owns virtual time, debug halt, and reset.
+//! The embedding SoC supplies bus access and owns virtual time, debug halt,
+//! and reset. `fault` resolves architectural escalation after return failure.
 
 use essiun_core::bus::BusAccessor;
 

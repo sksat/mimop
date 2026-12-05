@@ -23,10 +23,6 @@ pub enum SleepKind {
     Wfi,
 }
 
-/// Maximum nesting depth for active exceptions.
-/// Cortex-M0+ has 4 priority levels for external IRQs, plus system exceptions.
-const MAX_EXCEPTION_DEPTH: usize = 8;
-
 pub struct Core {
     pub cpu: CpuState,
     pub scs: RpScs,
@@ -34,23 +30,6 @@ pub struct Core {
     event_register: bool,
     sleep_kind: Option<SleepKind>,
     running: bool,
-    /// Stack of active exception numbers (architectural, i.e., IRQ + 16).
-    /// Tracks nesting order for correct active bit clearing on exception return.
-    /// Stored in Core (not NVIC) because system exceptions are not part of NVIC.
-    active_exception_stack: Vec<u8>,
-}
-
-impl std::ops::Deref for Core {
-    type Target = RpScs;
-    fn deref(&self) -> &Self::Target {
-        &self.scs
-    }
-}
-
-impl std::ops::DerefMut for Core {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.scs
-    }
 }
 
 impl Core {
@@ -63,7 +42,6 @@ impl Core {
             event_register: false,
             sleep_kind: None,
             running,
-            active_exception_stack: Vec::new(),
         }
     }
 
@@ -129,49 +107,9 @@ impl Core {
         (&mut self.cpu, &mut self.scs, &mut self.decode_cache)
     }
 
-    /// Disjoint execution state plus the exception stack for contention rollback.
-    pub(crate) fn as_dual_parts_mut(
-        &mut self,
-    ) -> (&mut CpuState, &mut RpScs, &mut DecodeCache, &mut Vec<u8>) {
-        (
-            &mut self.cpu,
-            &mut self.scs,
-            &mut self.decode_cache,
-            &mut self.active_exception_stack,
-        )
-    }
-
-    /// Push an exception number onto the active exception stack.
-    /// Called during exception entry. Panics if nesting exceeds MAX_EXCEPTION_DEPTH.
-    pub fn push_active_exception(&mut self, exception_number: u8) {
-        assert!(
-            self.active_exception_stack.len() < MAX_EXCEPTION_DEPTH,
-            "active exception stack overflow: depth {} exceeds max {}",
-            self.active_exception_stack.len(),
-            MAX_EXCEPTION_DEPTH
-        );
-        self.active_exception_stack.push(exception_number);
-    }
-
-    /// Pop the most recently entered exception number from the stack.
-    /// Called during exception return. Returns None if the stack is empty.
-    pub fn pop_active_exception(&mut self) -> Option<u8> {
-        self.active_exception_stack.pop()
-    }
-
     /// Current active exception nesting depth.
     pub fn active_exception_depth(&self) -> usize {
-        self.active_exception_stack.len()
-    }
-
-    /// Clear the active exception stack. Called on core reset/relaunch.
-    pub fn reset_active_exceptions(&mut self) {
-        self.active_exception_stack.clear();
-    }
-
-    /// Truncate exception stack to given depth (for contention rollback).
-    pub fn truncate_exception_stack(&mut self, depth: usize) {
-        self.active_exception_stack.truncate(depth);
+        self.scs.active_exception_count() as usize
     }
 
     pub(crate) fn invalidate_decode_cache(&mut self) {

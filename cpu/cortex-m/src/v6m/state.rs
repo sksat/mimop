@@ -293,23 +293,32 @@ pub struct CpuState<P: V6mProfile> {
     pub reg: Registers<P>,
     /// Instruction requests consumed after execution by the SoC.
     pub requests: u8,
+    /// Address of the branch that performed an exception return; used as the
+    /// HardFault return address when that return is rejected.
     pub exc_return_pc: u32,
 }
 
 impl<P: V6mProfile> CpuState<P> {
+    /// Request WFE handling after instruction execution.
     pub const WFE_REQUEST: u8 = 1 << 0;
+    /// Request SEV handling after instruction execution.
     pub const SEV_REQUEST: u8 = 1 << 1;
+    /// Request WFI handling after instruction execution.
     pub const WFI_REQUEST: u8 = 1 << 2;
+    /// Request SVC handling after instruction execution.
     pub const SVC_REQUEST: u8 = 1 << 3;
 
+    /// Whether any bits in `request` are pending.
     pub fn has_request(&self, request: u8) -> bool {
         self.requests & request != 0
     }
 
+    /// Set request bits for post-instruction handling.
     pub fn set_request(&mut self, request: u8) {
         self.requests |= request;
     }
 
+    /// Set or clear request bits for post-instruction handling.
     pub fn update_request(&mut self, request: u8, enabled: bool) {
         if enabled {
             self.set_request(request);
@@ -318,6 +327,7 @@ impl<P: V6mProfile> CpuState<P> {
         }
     }
 
+    /// Consume all pending post-instruction requests.
     pub fn take_requests(&mut self) -> u8 {
         std::mem::take(&mut self.requests)
     }

@@ -140,8 +140,8 @@ fn exception_stack_rewrites_cached_code() {
                 sys.core0.cpu.r[2] = 0x4005_4034;
                 sys.core0.cpu.r[5] = 0x2000_0101;
                 sys.core0.cpu.r[6] = 0x2000_2101;
-                sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
-                sys.core0.nvic.write_reg(0xE000_E100, 1);
+                sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+                sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
                 sys.periph.timer.write(Tick(0), 0x38, 1);
                 sys.periph.timer.write(Tick(0), 0x10, 1);
                 sys

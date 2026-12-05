@@ -227,8 +227,8 @@ fn timer_alarm_fires_irq() {
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
     // Configure NVIC
-    sys.core0.nvic.write_reg(0xE000ED08, vtor); // VTOR
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor); // VTOR
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Configure Timer: set ALARM0 to fire very soon
     // Writing ALARM0 (offset 0x10) auto-arms it, ARMED register is at offset 0x20
@@ -420,8 +420,8 @@ fn timer_mmio_via_cpu() {
         .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     // Configure NVIC (directly, not via CPU — only Timer config is via CPU)
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Main code: write Timer registers via CPU, then spin
     // R0 = value to write, R1 = Timer base (0x40054000)
@@ -475,8 +475,8 @@ fn timer_same_tick_alarm() {
         .sram_mut()
         .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
 
     // Pre-configure INTE via direct write (not CPU)
     sys.periph.timer.write(sys.current_tick, 0x38, 0x01);
@@ -533,8 +533,8 @@ fn timer_irq_repends_without_intr_clear() {
     // Main: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Set up timer alarm to fire at 1us
     sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE
@@ -596,8 +596,8 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
     // Main: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
 
     sys.periph.timer.write(sys.current_tick, 0x38, 0x01);
     sys.periph.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
@@ -1675,7 +1675,7 @@ fn launch_core1_sets_state() {
     assert_eq!(sys.core1.cpu.pc, entry);
     assert_eq!(sys.core1.cpu.sp_main, sp);
     // VTOR is at 0xE000ED08 — read via NVIC
-    assert_eq!(sys.core1.nvic.read_reg(0xE000ED08), Some(vtor));
+    assert_eq!(sys.core1.scs.nvic.read_reg(0xE000ED08), Some(vtor));
 }
 
 /// Core 1 does not execute when not launched.
@@ -1809,30 +1809,30 @@ fn dual_core_independent_nvic() {
     let mut sys = Rp2040System::new();
 
     // Enable IRQ 0 on NVIC0 only
-    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // IRQ 0 should be enabled on NVIC0 but not NVIC1
     assert_ne!(
-        sys.core0.nvic.read_reg(0xE000E100).unwrap() & 1,
+        sys.core0.scs.nvic.read_reg(0xE000E100).unwrap() & 1,
         0,
         "IRQ 0 should be enabled on NVIC0"
     );
     assert_eq!(
-        sys.core1.nvic.read_reg(0xE000E100).unwrap() & 1,
+        sys.core1.scs.nvic.read_reg(0xE000E100).unwrap() & 1,
         0,
         "IRQ 0 should NOT be enabled on NVIC1"
     );
 
     // Enable a different IRQ on NVIC1
-    sys.core1.nvic.write_reg(0xE000E100, 2); // ISER: enable IRQ 1
+    sys.core1.scs.nvic.write_reg(0xE000E100, 2); // ISER: enable IRQ 1
 
     assert_eq!(
-        sys.core0.nvic.read_reg(0xE000E100).unwrap() & 2,
+        sys.core0.scs.nvic.read_reg(0xE000E100).unwrap() & 2,
         0,
         "IRQ 1 should NOT be enabled on NVIC0"
     );
     assert_ne!(
-        sys.core1.nvic.read_reg(0xE000E100).unwrap() & 2,
+        sys.core1.scs.nvic.read_reg(0xE000E100).unwrap() & 2,
         0,
         "IRQ 1 should be enabled on NVIC1"
     );
@@ -1917,7 +1917,7 @@ fn boot_protocol_launches_core1() {
     // already executed one instruction (MOVS R5, #42).
     assert_eq!(sys.core1.cpu.sp_main, sp, "Core 1 SP should be set");
     assert_eq!(
-        sys.core1.nvic.read_reg(0xE000ED08),
+        sys.core1.scs.nvic.read_reg(0xE000ED08),
         Some(vtor),
         "Core 1 VTOR should be set"
     );
@@ -2263,10 +2263,10 @@ fn irq_pending_on_both_nvics() {
 
     sys.core0.cpu.pc = core0_base + 0x80;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, core0_base); // VTOR
+    sys.core0.scs.nvic.write_reg(0xE000ED08, core0_base); // VTOR
 
     // Enable IRQ 0 on NVIC0
-    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // Core 1: similar setup
     let core1_base = 0x20002000u32;
@@ -2298,11 +2298,11 @@ fn irq_pending_on_both_nvics() {
     sys.launch_core1(core1_base + 0x80, 0x20041000, core1_base);
 
     // Enable IRQ 0 on NVIC1
-    sys.core1.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // Pend IRQ 0 on BOTH NVICs
-    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
-    sys.core1.nvic.write_reg(0xE000E200, 1);
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E200, 1);
 
     // Run enough steps for both cores to enter and return from IRQ handler
     step_n(&mut sys, 20);
@@ -2798,8 +2798,8 @@ fn wfe_sleeping_core_wakes_on_irq() {
     sys.core0.cpu.sp_main = 0x20042000;
 
     // Configure NVIC: set VTOR and enable IRQ 0
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // Step 1: Execute WFE → no event pending, core goes to sleep
     sys.step_one();
@@ -2809,7 +2809,7 @@ fn wfe_sleeping_core_wakes_on_irq() {
     );
 
     // Pend IRQ 0 on NVIC
-    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
 
     // Step 2: check_pending_irqs should wake the sleeping core and enter handler
     sys.step_one();
@@ -2859,7 +2859,7 @@ fn wfe_primask_wakes_without_exception_entry() {
     sys.core0.cpu.sp_main = 0x20042000;
 
     // Configure NVIC: enable IRQ 0 (no VTOR/handler needed — we won't enter handler)
-    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // Step 1: NOP
     sys.step_one();
@@ -2880,7 +2880,7 @@ fn wfe_primask_wakes_without_exception_entry() {
     sys.core0.cpu.primask = true;
 
     // Pend IRQ 0
-    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
 
     // Step 3: should wake from WFE but NOT enter handler (PRIMASK=1)
     sys.step_one();
@@ -2942,14 +2942,14 @@ fn wfe_sleeping_core1_wakes_on_irq() {
 
     // Launch Core 1
     sys.launch_core1(core1_base, 0x20041000, vtor1);
-    sys.core1.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
 
     // Step: Core 1 executes WFE → sleep
     sys.step_one();
     assert!(sys.is_wfe_sleeping(1), "Core 1 should be WFE-sleeping");
 
     // Pend IRQ 0 on Core 1's NVIC
-    sys.core1.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
 
     // Step: Core 1 should wake and enter handler
     sys.step_one();
@@ -3004,15 +3004,15 @@ fn wfe_irq_handler_then_continues_past_wfe() {
     }
     sys.core0.cpu.pc = main_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Phase 1: WFE → sleep
     sys.step_one();
     assert!(sys.is_wfe_sleeping(0), "should sleep on WFE");
 
     // Phase 2: IRQ pending → wake + handler entry
-    sys.core0.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
     sys.step_one(); // check_pending_irqs wakes core, enters handler
     assert!(!sys.is_wfe_sleeping(0));
 
@@ -3069,15 +3069,15 @@ fn exception_entry_and_return_set_event_register() {
     }
     sys.core0.cpu.pc = main_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: Execute NOP
     sys.step_one();
     assert_eq!(sys.core0.cpu.pc, main_base + 2, "PC should be at WFE");
 
     // Pend IRQ 0 — will be picked up by check_pending_irqs
-    sys.core0.nvic.write_reg(0xE000E200, 1);
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1);
 
     // Step 2: check_pending_irqs enters handler (core is NOT WFE-sleeping, just has pending IRQ)
     // Exception entry should set event_register (ARMv6-M B1-226 ExceptionTaken)
@@ -3148,14 +3148,14 @@ fn wfe_in_handler_passes_through_due_to_exception_entry_event() {
     load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
     sys.core0.cpu.pc = 0x20000000;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: Execute NOP
     sys.step_one();
 
     // Pend IRQ 0
-    sys.core0.nvic.write_reg(0xE000E200, 1);
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1);
 
     // Step 2: exception entry → handler starts
     sys.step_one();
@@ -3221,15 +3221,15 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
     }
     sys.core0.cpu.pc = main_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: WFE → sleep (no event pending)
     sys.step_one();
     assert!(sys.is_wfe_sleeping(0), "should sleep on WFE");
 
     // Step 2: Pend IRQ → wake + exception entry
-    sys.core0.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
     sys.step_one();
     assert!(!sys.is_wfe_sleeping(0), "should wake");
     assert_eq!(
@@ -3299,8 +3299,8 @@ fn wfe_primask_wake_then_cpsie_enters_handler() {
     }
     sys.core0.cpu.pc = main_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Phase 1: WFE → sleep
     sys.step_one();
@@ -3308,7 +3308,7 @@ fn wfe_primask_wake_then_cpsie_enters_handler() {
 
     // Phase 2: Set PRIMASK=1, pend IRQ, step → wake but no exception entry
     sys.core0.cpu.primask = true;
-    sys.core0.nvic.write_reg(0xE000E200, 1);
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1);
     sys.step_one();
     assert!(!sys.is_wfe_sleeping(0), "should wake with PRIMASK=1");
     assert_eq!(
@@ -3368,8 +3368,8 @@ fn timer_irq_wakes_wfe_sleeping_core() {
     }
     sys.core0.cpu.pc = main_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
     sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
@@ -3480,8 +3480,8 @@ fn wfe_both_cores_sleeping_timer_wakes_both() {
     }
     sys.core0.cpu.pc = core0_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor0);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor0);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Core 1 vector table + handler
     let vtor1 = 0x20014000u32;
@@ -3510,7 +3510,7 @@ fn wfe_both_cores_sleeping_timer_wakes_both() {
             .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
     }
     sys.launch_core1(core1_base, 0x20041000, vtor1);
-    sys.core1.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: Both cores execute WFE → both sleeping
     sys.step_one();
@@ -3581,7 +3581,7 @@ fn timer_irq_wakes_wfe_sleeping_core1() {
 
     // Launch Core 1
     sys.launch_core1(core1_base, 0x20041000, vtor1);
-    sys.core1.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Step 1: Core 1 executes WFE → sleep
     sys.step_one();
@@ -3882,28 +3882,28 @@ fn launch_core1_relaunch_resets_nvic() {
         .load(core1_base, &0xE7FEu16.to_le_bytes()); // B .
     sys.launch_core1(core1_base, 0x20041000, 0x10000000);
     // Contaminate NVIC state
-    sys.core1.nvic.write_reg(0xE000E100, 0x0F); // enable IRQ0-3
-    sys.core1.nvic.set_pending(2); // pend IRQ2
+    sys.core1.scs.nvic.write_reg(0xE000E100, 0x0F); // enable IRQ0-3
+    sys.core1.scs.nvic.set_pending(2); // pend IRQ2
 
     // Verify contamination before relaunch
-    assert_eq!(sys.core1.nvic.enabled(), 0x0F);
-    assert_ne!(sys.core1.nvic.pending(), 0);
+    assert_eq!(sys.core1.scs.nvic.enabled(), 0x0F);
+    assert_ne!(sys.core1.scs.nvic.pending(), 0);
 
     // Re-launch: NVIC should be fully reset
     sys.launch_core1(core1_base, 0x20041000, 0x20000000);
 
     assert_eq!(
-        sys.core1.nvic.enabled(),
+        sys.core1.scs.nvic.enabled(),
         0,
         "NVIC enabled should be reset after relaunch"
     );
     assert_eq!(
-        sys.core1.nvic.pending(),
+        sys.core1.scs.nvic.pending(),
         0,
         "NVIC pending should be reset after relaunch"
     );
     assert_eq!(
-        sys.core1.nvic.active(),
+        sys.core1.scs.nvic.active(),
         0,
         "NVIC active should be reset after relaunch"
     );
@@ -3923,7 +3923,7 @@ fn exception_entry_bus_error_halts() {
 
     // Set up vector table and enable IRQ 0
     let vtor = 0x20010000u32;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
     // Vector for IRQ 0 = exception 16, at VTOR + 16*4 = VTOR + 0x40
     let handler_addr = 0x20000000u32 | 1; // Thumb bit
     sys.bus
@@ -3931,8 +3931,8 @@ fn exception_entry_bus_error_halts() {
         .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Enable and pend IRQ 0
-    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
-    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
 
     // Step: check_pending_irqs should attempt exception_entry, which fails
     // because SP points outside SRAM. The emulator should halt.
@@ -3970,7 +3970,7 @@ fn exception_return_bus_error_halts() {
     sys.core0.cpu.sp_main = 0x30000000;
 
     // Mark an IRQ as active (so we're "in" a handler)
-    sys.core0.nvic.set_active(0);
+    sys.core0.scs.nvic.set_active(0);
 
     sys.step_one();
 
@@ -4022,8 +4022,8 @@ fn irq_only_wakes_core_with_nvic_enabled() {
     }
     sys.core0.cpu.pc = core0_base;
     sys.core0.cpu.sp_main = 0x20042000;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor0);
-    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor0);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Core 1 main: WFE; MOVS R7, #55; B .
     // NOTE: Core 1 does NOT enable IRQ 0 in its NVIC
@@ -4084,7 +4084,7 @@ fn nested_irq_preemption_and_return() {
 
     // Vector table at SRAM base
     let vtor = 0x20010000u32;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
 
     // IRQ0 handler (low priority): MOVS R5, #10; WFI; MOVS R5, #20; BX LR
     // WFI suspends the handler until the higher-priority IRQ1 wakes it.
@@ -4128,16 +4128,16 @@ fn nested_irq_preemption_and_return() {
 
     // Set priorities: IRQ0 = priority 2, IRQ1 = priority 0 (highest)
     // IPR0: byte0=IRQ0, byte1=IRQ1
-    sys.core0.nvic.write_reg(0xE000E400, 0x0080); // IRQ0=0x80(prio2), IRQ1=0x00(prio0)
+    sys.core0.scs.nvic.write_reg(0xE000E400, 0x0080); // IRQ0=0x80(prio2), IRQ1=0x00(prio0)
 
     // Enable both IRQs
-    sys.core0.nvic.write_reg(0xE000E100, 0x03); // enable IRQ0 and IRQ1
+    sys.core0.scs.nvic.write_reg(0xE000E100, 0x03); // enable IRQ0 and IRQ1
 
     // Step 1: NOP executes
     sys.step_one();
 
     // Pend IRQ0 (low priority)
-    sys.core0.nvic.set_pending(0);
+    sys.core0.scs.nvic.set_pending(0);
 
     // Step 2: IRQ0 enters handler (MOVS R5, #10)
     sys.step_one(); // check_pending_irqs → exception_entry for IRQ0
@@ -4150,7 +4150,7 @@ fn nested_irq_preemption_and_return() {
     assert_eq!(sys.core0.cpu.r[5], 10);
 
     // Now pend IRQ1 (high priority) — should preempt IRQ0 handler
-    sys.core0.nvic.set_pending(1);
+    sys.core0.scs.nvic.set_pending(1);
     sys.step_one(); // WFI retires, then IRQ1 wakes and preempts
     // After this step: IRQ1's exception_entry runs, we're now in IRQ1 handler
     sys.step_one(); // execute MOVS R6, #99
@@ -4168,11 +4168,11 @@ fn nested_irq_preemption_and_return() {
         "Should still be in Handler mode (IRQ0 still active)"
     );
     assert!(
-        sys.core0.nvic.is_active(0),
+        sys.core0.scs.nvic.is_active(0),
         "IRQ0 should still be active after IRQ1 returns"
     );
     assert!(
-        !sys.core0.nvic.is_active(1),
+        !sys.core0.scs.nvic.is_active(1),
         "IRQ1 should no longer be active"
     );
 
@@ -4191,7 +4191,7 @@ fn nested_irq_preemption_and_return() {
         "Should return to Thread mode after all handlers"
     );
     assert!(
-        !sys.core0.nvic.is_active(0),
+        !sys.core0.scs.nvic.is_active(0),
         "IRQ0 should no longer be active"
     );
 }
@@ -4208,8 +4208,8 @@ fn nested_exception_return_to_thread_faults_without_unstacking() {
     sys.core0.cpu.lr = essiun_rp2040::cpu::exception::EXC_RETURN_THREAD_MSP;
     sys.core0.cpu.sp_main = frame_sp;
     sys.core0.cpu.r[0] = 0x55;
-    sys.core0.nvic.set_active(0);
-    sys.core0.nvic.set_active(1);
+    sys.core0.scs.nvic.set_active(0);
+    sys.core0.scs.nvic.set_active(1);
     sys.bus
         .sram_mut()
         .load(frame_sp + 28, &(1u32 << 24).to_le_bytes());
@@ -4225,8 +4225,8 @@ fn nested_exception_return_to_thread_faults_without_unstacking() {
     assert_eq!(sys.core0.cpu.ipsr, 17);
     assert_eq!(sys.core0.cpu.sp_main, frame_sp);
     assert_eq!(sys.core0.cpu.r[0], 0x55);
-    assert!(sys.core0.nvic.is_active(0));
-    assert!(sys.core0.nvic.is_active(1));
+    assert!(sys.core0.scs.nvic.is_active(0));
+    assert!(sys.core0.scs.nvic.is_active(1));
 }
 
 /// Same-priority IRQ must NOT preempt an active handler.
@@ -4238,7 +4238,7 @@ fn same_priority_irq_does_not_preempt_handler() {
 
     // Vector table at SRAM base
     let vtor = 0x20010000u32;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
 
     // IRQ0 handler: MOVS R5, #10; NOP; MOVS R5, #20; BX LR.
     // The NOP gives a step where check_pending_irqs evaluates IRQ1 pending.
@@ -4274,11 +4274,11 @@ fn same_priority_irq_does_not_preempt_handler() {
     load_instructions(&mut sys, main_base, &[0xBF00, 0xE7FE]);
 
     // Both IRQs at the SAME priority (2).
-    sys.core0.nvic.write_reg(0xE000E400, 0x8080);
-    sys.core0.nvic.write_reg(0xE000E100, 0x03);
+    sys.core0.scs.nvic.write_reg(0xE000E400, 0x8080);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 0x03);
 
     sys.step_one(); // NOP
-    sys.core0.nvic.set_pending(0);
+    sys.core0.scs.nvic.set_pending(0);
     sys.step_one(); // exception_entry IRQ0
     assert_eq!(
         sys.core0.cpu.mode,
@@ -4288,7 +4288,7 @@ fn same_priority_irq_does_not_preempt_handler() {
     assert_eq!(sys.core0.cpu.r[5], 10);
 
     // Pend IRQ1 at the same priority — must NOT preempt.
-    sys.core0.nvic.set_pending(1);
+    sys.core0.scs.nvic.set_pending(1);
     sys.step_one(); // NOP; check_pending sees IRQ1 pending but cannot preempt
     sys.step_one(); // MOVS R5, #20 — proves we stayed in IRQ0's handler
     assert_eq!(
@@ -4299,17 +4299,17 @@ fn same_priority_irq_does_not_preempt_handler() {
         sys.core0.cpu.r[6], 0,
         "Inner (IRQ1) handler must not have executed yet"
     );
-    assert!(sys.core0.nvic.is_active(0));
-    assert!(!sys.core0.nvic.is_active(1));
+    assert!(sys.core0.scs.nvic.is_active(0));
+    assert!(!sys.core0.scs.nvic.is_active(1));
     assert!(
-        sys.core0.nvic.pending() & 0x02 != 0,
+        sys.core0.scs.nvic.pending() & 0x02 != 0,
         "IRQ1 must still be pending"
     );
 
     // BX LR — returns from IRQ0. Now IRQ1 (still pending) is at Thread-mode
     // execution priority and can be taken.
     sys.step_one(); // exception_return from IRQ0
-    assert!(!sys.core0.nvic.is_active(0));
+    assert!(!sys.core0.scs.nvic.is_active(0));
     sys.step_one(); // exception_entry IRQ1
     assert_eq!(
         sys.core0.cpu.mode,
@@ -4330,7 +4330,7 @@ fn wfe_wake_in_handler_by_higher_priority_irq() {
     let mut sys = Rp2040System::new();
 
     let vtor = 0x20010000u32;
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
 
     // IRQ0 handler (low priority): WFE; MOVS R5, #42; BX LR
     let handler0_addr = 0x20020000u32;
@@ -4368,14 +4368,14 @@ fn wfe_wake_in_handler_by_higher_priority_irq() {
     load_instructions(&mut sys, main_base, &[0xBF00, 0xE7FE]);
 
     // IRQ0 = priority 2, IRQ1 = priority 0
-    sys.core0.nvic.write_reg(0xE000E400, 0x0080);
-    sys.core0.nvic.write_reg(0xE000E100, 0x03);
+    sys.core0.scs.nvic.write_reg(0xE000E400, 0x0080);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 0x03);
 
     // Step 1: NOP
     sys.step_one();
 
     // Pend IRQ0
-    sys.core0.nvic.set_pending(0);
+    sys.core0.scs.nvic.set_pending(0);
 
     // Step 2: exception_entry for IRQ0
     sys.step_one();
@@ -4393,7 +4393,7 @@ fn wfe_wake_in_handler_by_higher_priority_irq() {
     );
 
     // Pend IRQ1 (higher priority) — should wake WFE
-    sys.core0.nvic.set_pending(1);
+    sys.core0.scs.nvic.set_pending(1);
     sys.step_one(); // check_pending_irqs → IRQ1 wakes WFE + enters IRQ1 handler
 
     assert!(
@@ -4875,14 +4875,14 @@ fn dual_exception_entry_bank_contention_defers_cpu1() {
     sys.bus
         .sram_mut()
         .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
-    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
-    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.scs.nvic.write_reg(0xE000ED08, core1_vtor);
 
     // Enable + set IRQ 0 pending on both NVICs.
-    sys.core0.nvic.write_reg(0xE000E100, 1);
-    sys.core1.nvic.write_reg(0xE000E100, 1);
-    sys.core0.nvic.set_pending(0);
-    sys.core1.nvic.set_pending(0);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.set_pending(0);
+    sys.core1.scs.nvic.set_pending(0);
 
     let core0_sp_before = sys.core0.cpu.sp();
     let core1_sp_before = sys.core1.cpu.sp();
@@ -4914,12 +4914,12 @@ fn dual_exception_entry_bank_contention_defers_cpu1() {
     );
     // Pending bit is still set — the IRQ remains pending for retry.
     assert_ne!(
-        sys.core1.nvic.read_reg(0xE000E200).unwrap() & 1,
+        sys.core1.scs.nvic.read_reg(0xE000E200).unwrap() & 1,
         0,
         "CPU1 IRQ0 should still be pending"
     );
     assert!(
-        !sys.core1.nvic.is_active(0),
+        !sys.core1.scs.nvic.is_active(0),
         "CPU1 IRQ0 must not be active yet"
     );
     // Deferred exception entry should bump cpu_stalls counter by 1
@@ -4975,13 +4975,13 @@ fn dual_exception_entry_disjoint_banks_both_enter() {
     sys.bus
         .sram_mut()
         .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
-    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
-    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.scs.nvic.write_reg(0xE000ED08, core1_vtor);
 
-    sys.core0.nvic.write_reg(0xE000E100, 1);
-    sys.core1.nvic.write_reg(0xE000E100, 1);
-    sys.core0.nvic.set_pending(0);
-    sys.core1.nvic.set_pending(0);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.set_pending(0);
+    sys.core1.scs.nvic.set_pending(0);
 
     sys.step_one();
     assert_not_halted(&sys, "dual_exception_entry_disjoint_banks_both_enter");
@@ -5044,13 +5044,13 @@ fn dual_exception_entry_defer_stalls_cpu1_until_retry() {
     sys.bus
         .sram_mut()
         .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
-    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
-    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.scs.nvic.write_reg(0xE000ED08, core1_vtor);
 
-    sys.core0.nvic.write_reg(0xE000E100, 1);
-    sys.core1.nvic.write_reg(0xE000E100, 1);
-    sys.core0.nvic.set_pending(0);
-    sys.core1.nvic.set_pending(0);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core1.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.set_pending(0);
+    sys.core1.scs.nvic.set_pending(0);
 
     // Tick 1: CPU1 runs ADDS R0,#1 (R0=1), then exception entry defers.
     sys.step_one();
@@ -5106,9 +5106,9 @@ fn single_core_exception_entry_succeeds() {
     sys.bus
         .sram_mut()
         .load(vtor + 0x40, &(handler | 1).to_le_bytes());
-    sys.core0.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.nvic.write_reg(0xE000E100, 1);
-    sys.core0.nvic.set_pending(0);
+    sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000E100, 1);
+    sys.core0.scs.nvic.set_pending(0);
 
     let sp_before = sys.core0.cpu.sp();
 

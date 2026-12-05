@@ -141,7 +141,7 @@ fn i2c0_irq_settles_into_nvic() {
     sys.step_one();
 
     assert!(
-        sys.core0.nvic.pending() & (1 << 23) != 0,
+        sys.core0.scs.nvic.pending() & (1 << 23) != 0,
         "I2C0 combined interrupt must set NVIC IRQ 23 pending"
     );
 }
@@ -158,7 +158,7 @@ fn i2c1_irq_uses_irq24() {
     sys.step_one();
 
     assert!(
-        sys.core0.nvic.pending() & (1 << 24) != 0,
+        sys.core0.scs.nvic.pending() & (1 << 24) != 0,
         "I2C1 combined interrupt must set NVIC IRQ 24 pending"
     );
 }

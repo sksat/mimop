@@ -98,7 +98,7 @@ impl Scb {
     }
 
     /// Return architectural exception priority; NMI and HardFault are negative.
-    pub fn priority(&self, exception: Exception) -> i16 {
+    fn priority(&self, exception: Exception) -> i16 {
         match exception {
             Exception::Nmi => -2,
             Exception::HardFault => -1,

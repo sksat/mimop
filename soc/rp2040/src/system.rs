@@ -7,6 +7,8 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
+use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
+use essiun_cortex_m::v6m::scs::Exception;
 use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
@@ -2321,10 +2323,9 @@ impl Rp2040System {
         self.core1.cpu.sp_main = sp;
         self.core1.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
         self.core1.scs.write(0xE000ED08, vtor, self.current_tick.0);
-        // Reset WFE/event state and active exception stack for clean startup
+        // A launched core starts with no pending event or sleep state.
         self.core1.clear_event();
         self.core1.wake();
-        self.core1.reset_active_exceptions();
         self.core1.invalidate_decode_cache();
         self.core1.set_running(true);
         self.refresh_system_deadline();
@@ -3074,7 +3075,7 @@ impl Rp2040System {
         );
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
-            let (cpu1, nvic1, cache1, stack1) = self.core1.as_dual_parts_mut();
+            let (cpu1, nvic1, cache1) = self.core1.as_parts_mut();
             // Swap references at each core boundary, including sleeping cores.
             // Every complete tick leaves the bus bound to CPU1 again.
             let mut next_nvic = nvic0;
@@ -3128,7 +3129,7 @@ impl Rp2040System {
                 // Expand two monomorphic execute sites without per-core indexing
                 // or tuples of references. Only CPU1 expands the snapshot code.
                 macro_rules! step_core {
-                    ($core:literal, $master:expr, $cpu:ident, $cache:ident $(, $stack:ident)?) => {
+                    ($core:literal, $master:expr, $cpu:ident, $cache:ident $(, $saved:ident)?) => {
                         'core: {
                             sys_bus.core_id = $core;
                             sys_bus.profile.inc_cpu_steps();
@@ -3144,12 +3145,11 @@ impl Rp2040System {
                             $(
                                 // Only full instructions can write SRAM. DMA runs after
                                 // both CPUs, so CPU0 is the only possible prior owner.
-                                // Keep the clone in a local: the optional value carries
-                                // only a reference and depth, never a CpuState payload.
-                                let mut saved;
+                                // Keep the clone local so rollback only carries a reference.
+                                let mut $saved;
                                 let snapshot = if full && sys_bus.bus.has_prior_sram_owner() {
-                                    saved = $cpu.clone();
-                                    Some((&mut saved, $stack.len()))
+                                    $saved = $cpu.clone();
+                                    Some(&mut $saved)
                                 } else {
                                     None
                                 };
@@ -3158,11 +3158,10 @@ impl Rp2040System {
                                 $cpu, &mut sys_bus, &master, insn, width,
                             ) {
                                 $(
-                                    if let Some((saved, depth)) = snapshot
+                                    if let Some($saved) = snapshot
                                         && sys_bus.bus.was_stalled(&master)
                                     {
-                                        std::mem::swap($cpu, saved);
-                                        $stack.truncate(depth);
+                                        std::mem::swap($cpu, $saved);
                                         sys_bus.profile.inc_cpu_stalls();
                                         sys_bus.effects.cpu_flags = 0;
                                         if sys_bus.effects.batch_break
@@ -3182,11 +3181,10 @@ impl Rp2040System {
                                     full || !sys_bus.bus.was_stalled(&master),
                                     "quiet CPU1 instruction stalled without rollback snapshot"
                                 );
-                                if let Some((saved, depth)) = snapshot
+                                if let Some($saved) = snapshot
                                     && sys_bus.bus.was_stalled(&master)
                                 {
-                                    std::mem::swap($cpu, saved);
-                                    $stack.truncate(depth);
+                                    std::mem::swap($cpu, $saved);
                                     sys_bus.profile.inc_cpu_stalls();
                                     sys_bus.effects.cpu_flags = 0;
                                     // Partial writes, ownership and code dirtiness persist.
@@ -3219,7 +3217,7 @@ impl Rp2040System {
                 }
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
                 if awake1 {
-                    step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
+                    step_core!(1, MasterId::Cpu1, cpu1, cache1, saved_cpu1);
                 }
                 if inline_dma && batch_dma_next == u64::MAX {
                     debug_assert!(
@@ -3501,11 +3499,11 @@ impl Rp2040System {
 
         // --- Snapshot (CPU1 only) ---
         // CPU0 always wins bank ownership, so only CPU1 can be stalled.
-        // Snapshot CpuState and exception depth before execution for rollback.
+        // CPU1 may retry after SRAM contention, before exception return processing.
         // Bank ownership is NOT snapshotted: partial writes persist in SRAM, so
         // their bank ownership must be kept to prevent DMA from overwriting them.
         let snapshot = if core_id != 0 && self.bus.has_prior_sram_owner() {
-            Some((self.core1.cpu.clone(), self.core1.active_exception_depth()))
+            Some(self.core1.cpu.clone())
         } else {
             None
         };
@@ -3555,14 +3553,13 @@ impl Rp2040System {
         // with identical values (CpuState was restored), so the net effect is
         // correct. Non-contended bank ownership is preserved to prevent DMA
         // from accessing those banks this tick.
-        if let Some((cpu_snap, exc_depth)) = snapshot
+        if let Some(cpu_snap) = snapshot
             && self.bus.was_stalled(&master_id)
         {
-            // Rollback: restore CPU state and exception stack.
+            // Rollback restores the instruction state before post-step effects.
             // Bank ownership is NOT restored — non-contended writes to other
             // banks may have succeeded and their ownership must be kept.
             self.core1.cpu = cpu_snap;
-            self.core1.truncate_exception_stack(exc_depth);
             self.profile.inc_cpu_stalls();
             // Successful writes on other banks persist. ArbitratedBus keeps
             // their dirty signal for the next fetch.
@@ -3577,26 +3574,21 @@ impl Rp2040System {
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
-        let (cpu, scs) = if core_id == 0 {
-            (&mut self.core0.cpu, &mut self.core0.scs)
-        } else {
-            (&mut self.core1.cpu, &mut self.core1.scs)
-        };
         if self.fault_policy == FaultPolicy::Deliver
             && execute::classify(&e) == execute::FaultClass::HardFault
-            && scs.execution_priority(false) <= -1
         {
-            self.halt_reason = Some(
-                crate::cpu::exception::Lockup::new(core_id, cpu.pc, format!("{e:?}")).to_string(),
-            );
-            self.lockup_report = Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
-            self.halted = true;
-        } else if self.fault_policy == FaultPolicy::Deliver
-            && execute::classify(&e) == execute::FaultClass::HardFault
-        {
-            scs.scb
-                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+            let scs = if core_id == 0 {
+                &self.core0.scs
+            } else {
+                &self.core1.scs
+            };
+            self.apply_fault_outcome(core_id, fault::escalate_fault(scs), &format!("{e:?}"), None);
         } else {
+            let cpu = if core_id == 0 {
+                &self.core0.cpu
+            } else {
+                &self.core1.cpu
+            };
             self.halt_reason = Some(format!(
                 "{:?} at core {} PC={:#010x}, tick={}",
                 e, core_id, cpu.pc, self.current_tick.0
@@ -3604,6 +3596,54 @@ impl Rp2040System {
             self.halted = true;
         }
         self.effects.batch_break = true;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lock_up(
+        &mut self,
+        core_id: usize,
+        cause: &str,
+        report_cause: Option<&str>,
+        active_before_return: Option<u8>,
+    ) {
+        let cpu = if core_id == 0 {
+            &self.core0.cpu
+        } else {
+            &self.core1.cpu
+        };
+        self.halt_reason =
+            Some(crate::cpu::exception::Lockup::new(core_id, cpu.pc, cause).to_string());
+        let mut report =
+            Self::make_lockup_report(core_id, cpu, report_cause.unwrap_or(cause).into());
+        if let Some(active) = active_before_return {
+            report.active_exception = active as u16;
+            report.active_name = if active == 2 { "NMI" } else { "HardFault" }.into();
+        }
+        self.lockup_report = Some(report);
+        self.halted = true;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn apply_fault_outcome(
+        &mut self,
+        core_id: usize,
+        outcome: FaultOutcome,
+        cause: &str,
+        active_before_return: Option<u8>,
+    ) {
+        match outcome {
+            FaultOutcome::PendHardFault => {
+                let core = if core_id == 0 {
+                    &mut self.core0
+                } else {
+                    &mut self.core1
+                };
+                core.scs.scb.set_pending(Exception::HardFault);
+            }
+            FaultOutcome::Lockup => self.lock_up(core_id, cause, None, active_before_return),
+        }
     }
 
     fn handle_cpu_requests(&mut self, core_id: usize) {
@@ -3620,43 +3660,42 @@ impl Rp2040System {
         let wfi_requested = requests & CpuState::WFI_REQUEST != 0;
         let svc_requested = requests & CpuState::SVC_REQUEST != 0;
         if svc_requested {
-            let svc = essiun_cortex_m::v6m::scs::Exception::SvCall;
-            if core.scs.execution_priority(false) <= -1 {
-                if self.fault_policy == FaultPolicy::Deliver {
-                    self.halt_reason = Some(
-                        crate::cpu::exception::Lockup::new(
-                            core_id,
-                            core.cpu.pc,
-                            "SVC in NMI or HardFault",
-                        )
-                        .to_string(),
-                    );
-                    self.lockup_report = Some(Self::make_lockup_report(
-                        core_id,
-                        &core.cpu,
-                        "SVC in NMI or HardFault".into(),
-                    ));
-                } else {
-                    self.halt_reason = Some(format!(
-                        "SVC cannot preempt at core {core_id} PC={:#010x}, tick={}",
-                        core.cpu.pc, self.current_tick.0
-                    ));
+            let core = if core_id == 0 {
+                &self.core0
+            } else {
+                &self.core1
+            };
+            let outcome = fault::svc_outcome(&core.scs, core.cpu.primask);
+            match outcome {
+                SvcOutcome::PendSvCall => {
+                    let core = if core_id == 0 {
+                        &mut self.core0
+                    } else {
+                        &mut self.core1
+                    };
+                    core.scs.scb.set_pending(Exception::SvCall);
                 }
-                self.halted = true;
-            } else if core.scs.priority(svc) >= core.scs.execution_priority(core.cpu.primask) {
-                if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                SvcOutcome::PendHardFault | SvcOutcome::Lockup
+                    if self.fault_policy == FaultPolicy::HaltBeforeDelivery =>
+                {
                     self.halt_reason = Some(format!(
                         "SVC cannot preempt at core {core_id} PC={:#010x}, tick={}",
                         core.cpu.pc, self.current_tick.0
                     ));
                     self.halted = true;
-                } else {
-                    core.scs
-                        .scb
-                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
                 }
-            } else {
-                core.scs.scb.set_pending(svc);
+                SvcOutcome::PendHardFault => self.apply_fault_outcome(
+                    core_id,
+                    FaultOutcome::PendHardFault,
+                    "SVC cannot preempt",
+                    None,
+                ),
+                SvcOutcome::Lockup => self.apply_fault_outcome(
+                    core_id,
+                    FaultOutcome::Lockup,
+                    "SVC in NMI or HardFault",
+                    None,
+                ),
             }
             self.effects.batch_break = true;
         }
@@ -3716,6 +3755,7 @@ impl Rp2040System {
 
         // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
         let mut active_before_return = 0;
+        let mut pending_fault = None;
         let did_exception_return = if cpu.mode == crate::cpu::state::ExecMode::Handler
             && crate::cpu::exception::is_exc_return(cpu.pc)
         {
@@ -3745,21 +3785,9 @@ impl Rp2040System {
                                 cpu.pc, self.current_tick.0
                             ));
                             self.halted = true;
-                        } else if scs.execution_priority(false) <= -1 {
-                            self.halt_reason = Some(
-                                crate::cpu::exception::Lockup::new(
-                                    core_id,
-                                    cpu.pc,
-                                    format!("{e:?}"),
-                                )
-                                .to_string(),
-                            );
-                            self.lockup_report =
-                                Some(Self::make_lockup_report(core_id, cpu, format!("{e:?}")));
-                            self.halted = true;
                         } else {
-                            scs.scb
-                                .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
+                            pending_fault =
+                                Some((fault::escalate_fault(scs), format!("{e:?}"), None));
                         }
                     } else {
                         self.halt_reason = Some(format!(
@@ -3779,42 +3807,23 @@ impl Rp2040System {
         // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
         if did_exception_return {
             if !cpu.epsr_t {
-                if matches!(active_before_return, 2 | 3) {
-                    self.halt_reason = Some(
-                        crate::cpu::exception::Lockup::new(
-                            core_id,
-                            cpu.pc,
-                            "INVSTATE on exception return",
-                        )
-                        .to_string(),
-                    );
-                    let mut report = Self::make_lockup_report(
-                        core_id,
-                        cpu,
-                        "INVSTATE on exception return".into(),
-                    );
-                    report.active_exception = active_before_return as u16;
-                    report.active_name = if active_before_return == 2 {
-                        "NMI"
-                    } else {
-                        "HardFault"
-                    }
-                    .into();
-                    self.lockup_report = Some(report);
-                    self.halted = true;
-                } else {
-                    scs.scb
-                        .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
-                }
+                let outcome = fault::invalid_return_state(active_before_return);
+                pending_fault = Some((
+                    outcome,
+                    "INVSTATE on exception return".to_owned(),
+                    (outcome == FaultOutcome::Lockup).then_some(active_before_return),
+                ));
             }
             let core = if core_id == 0 {
                 &mut self.core0
             } else {
                 &mut self.core1
             };
-            // Pop the returning exception and clear its active bit
-            core.pop_active_exception();
             core.signal_event();
+        }
+
+        if let Some((outcome, cause, active)) = pending_fault {
+            self.apply_fault_outcome(core_id, outcome, &cause, active);
         }
 
         if has_requests {
@@ -4073,45 +4082,26 @@ impl Rp2040System {
                 exception,
                 return_address,
             ) {
-                Ok(()) => {
-                    // Track the active exception for correct return handling
-                    let exception_number = exception.number();
-                    let core = if core_id == 0 {
-                        &mut self.core0
-                    } else {
-                        &mut self.core1
-                    };
-                    core.push_active_exception(exception_number);
-                    true
-                }
+                Ok(()) => true,
                 Err(e) => {
-                    self.halt_reason = Some(
-                        if e == crate::cpu::exception::ExceptionError::Lockup {
-                            crate::cpu::exception::Lockup::new(
-                                core_id,
-                                cpu.pc,
-                                "INVSTATE: invalid HardFault vector",
-                            )
-                            .to_string()
-                        } else {
-                            format!(
-                                "exception_entry bus error: {:?} at core {} PC={:#010x}, exception={}, tick={}",
-                                e,
-                                core_id,
-                                cpu.pc,
-                                exception.number(),
-                                self.current_tick.0
-                            )
-                        },
-                    );
                     if e == crate::cpu::exception::ExceptionError::Lockup {
-                        self.lockup_report = Some(Self::make_lockup_report(
+                        self.lock_up(
                             core_id,
-                            cpu,
-                            "InvalidState".into(),
+                            "INVSTATE: invalid HardFault vector",
+                            Some("InvalidState"),
+                            None,
+                        );
+                    } else {
+                        self.halt_reason = Some(format!(
+                            "exception_entry bus error: {:?} at core {} PC={:#010x}, exception={}, tick={}",
+                            e,
+                            core_id,
+                            cpu.pc,
+                            exception.number(),
+                            self.current_tick.0
                         ));
+                        self.halted = true;
                     }
-                    self.halted = true;
                     false
                 }
             }
@@ -4140,26 +4130,19 @@ impl Rp2040System {
                     core.cpu.pc, self.current_tick.0
                 ));
                 self.halted = true;
-            } else if core.cpu.ipsr == 2 {
-                self.halt_reason = Some(
-                    crate::cpu::exception::Lockup::new(
-                        core_id,
-                        core.cpu.pc,
-                        "INVSTATE in NMI vector",
-                    )
-                    .to_string(),
-                );
-                self.lockup_report = Some(Self::make_lockup_report(
-                    core_id,
-                    &core.cpu,
-                    "INVSTATE in NMI vector".into(),
-                ));
-                self.halted = true;
             } else {
-                core.scs
-                    .scb
-                    .set_pending(essiun_cortex_m::v6m::scs::Exception::HardFault);
-                self.enter_pending_exception(core_id);
+                let exception = Exception::from_number(core.cpu.ipsr)
+                    .expect("entered exception has an architectural number");
+                let outcome = fault::invalid_vector_state(exception);
+                let cause = if outcome == FaultOutcome::Lockup {
+                    "INVSTATE in NMI vector"
+                } else {
+                    "InvalidState"
+                };
+                self.apply_fault_outcome(core_id, outcome, cause, None);
+                if outcome == FaultOutcome::PendHardFault {
+                    self.enter_pending_exception(core_id);
+                }
             }
         }
     }
@@ -6722,7 +6705,6 @@ mod tests {
             .scs
             .scb
             .set_active(essiun_cortex_m::v6m::scs::Exception::HardFault);
-        sys.core0.push_active_exception(3);
         sys.bus
             .sram_mut()
             .load(sp + 24, &0x2000_0100u32.to_le_bytes());
