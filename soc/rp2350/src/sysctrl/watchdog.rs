@@ -79,7 +79,7 @@ impl Watchdog {
         self.refresh_deadline();
     }
 
-    /// One watchdog decrement every CYCLES[4] cycles of clk_ref (datasheet
+    /// One watchdog decrement every `CYCLES[4]` cycles of clk_ref (datasheet
     /// §8.5); an unknown rate falls back to the emulator's 1 µs tick.
     pub fn set_watchdog_tick_rate(
         &mut self,
