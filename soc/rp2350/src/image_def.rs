@@ -202,7 +202,8 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
         // broken loop, not an address to wrap around to.
         cursor = usize::try_from(i64::try_from(cursor).ok()? + i64::from(link)).ok()?;
     }
-    if !closed {
+    // The last permitted block's link may be the one that closes the loop.
+    if !closed && cursor != first {
         return None;
     }
     let image = image?;
@@ -413,6 +414,22 @@ mod tests {
             block(&mut img, 0x40 + 0x40 * i, &[&[0xFE, 1, 0, 0]], 0x40);
         }
         assert_eq!(boot_target(&img), None);
+    }
+
+    #[test]
+    fn loop_closing_on_the_last_permitted_block_is_accepted() {
+        let mut img = vec![0; 2 * SEARCH_WINDOW + 0x40 * MAX_ITEMS];
+        minimal_vectors(&mut img, 0, 0x2008_2000, 0x1000_015B);
+        block(&mut img, 0x40, &[&image_type(ARM_RP2350_EXE)], 0x40);
+        for i in 1..MAX_ITEMS {
+            let link = if i + 1 == MAX_ITEMS {
+                -(0x40 * i as i32)
+            } else {
+                0x40
+            };
+            block(&mut img, 0x40 + 0x40 * i, &[&[0xFE, 1, 0, 0]], link);
+        }
+        assert_eq!(boot_target(&img).map(|t| t.pc), Some(0x1000_015A));
     }
 
     #[test]
