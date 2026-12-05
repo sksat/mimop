@@ -18,6 +18,7 @@ const LED_PIN: u8 = 5;
 pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
     host_drive: essiun_core::board_io::GpioDrive,
+    host_adc: [Option<u32>; 6],
 }
 
 impl ArduinoUnoSystem {
@@ -25,6 +26,7 @@ impl ArduinoUnoSystem {
         let mut board = Self {
             system: Atmega328pSystem::new(),
             host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_adc: [None; 6],
         };
         board.apply_host_drive();
         board
@@ -70,6 +72,7 @@ impl Default for ArduinoUnoSystem {
 impl BoardSystem for ArduinoUnoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system = Atmega328pSystem::new();
+        self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         Ok(LoadResult {
@@ -149,6 +152,7 @@ impl BoardSystem for ArduinoUnoSystem {
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
             self.system = Atmega328pSystem::new();
+            self.host_adc = [None; 6];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             Ok(LoadResult {
@@ -220,10 +224,25 @@ impl BoardControl for ArduinoUnoSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use essiun_core::board_io::{BoardInput, BoardSignals};
 
     /// UCSR0B (0xC1) bit 4 = RXEN0.
     fn enable_rx(sys: &mut ArduinoUnoSystem) {
         sys.system.usart0.io_write(0xC1, 1 << 4);
+    }
+
+    #[test]
+    fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
+        let mut board = ArduinoUnoSystem::new();
+        assert_eq!(board.host_adc_millivolts(0), None);
+        board.set_adc_voltage(0, 1.650).unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        assert!(board.set_adc_voltage(6, 2.0).is_err());
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        assert!(board.set_adc_voltage(0, f64::NAN).is_err());
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        board.reset().unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
     }
 
     #[test]
@@ -486,9 +505,9 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
                 "ADC {channel} voltage {volts}"
             )));
         }
-        self.system
-            .adc
-            .set_channel_input_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+        let mv = (volts * 1000.0 + 0.5) as u32;
+        self.system.adc.set_channel_input_mv(channel as usize, mv);
+        self.host_adc[channel as usize] = Some(mv);
         Ok(())
     }
 }
@@ -504,6 +523,9 @@ impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
     }
     fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
         self.host_drive
+    }
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
     }
     fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
         (port == 0)

@@ -232,6 +232,7 @@ pub struct PicoSystem {
     usb_attached: bool,
     circuit: Option<ExternalCircuit>,
     host_drive: essiun_core::board_io::GpioDrive,
+    host_adc: [Option<u32>; 4],
     button_labels: Vec<(String, usize)>,
 }
 
@@ -260,6 +261,7 @@ impl PicoSystem {
             usb_attached: false,
             circuit: None,
             host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_adc: [None; 4],
             button_labels: Vec::new(),
         }
     }
@@ -274,6 +276,7 @@ impl PicoSystem {
             usb_attached: false,
             circuit: None,
             host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_adc: [None; 4],
             button_labels: Vec::new(),
         }
     }
@@ -689,10 +692,9 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
                 "ADC {channel} voltage {volts}"
             )));
         }
-        self.system
-            .periph
-            .adc
-            .set_channel_mv(channel as usize, (volts * 1000.0 + 0.5) as u32);
+        let mv = (volts * 1000.0 + 0.5) as u32;
+        self.system.periph.adc.set_channel_mv(channel as usize, mv);
+        self.host_adc[channel as usize] = Some(mv);
         Ok(())
     }
 }
@@ -703,6 +705,9 @@ impl essiun_core::board_io::BoardSignals for PicoSystem {
     }
     fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
         self.host_drive
+    }
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
     }
     fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
         match port {
@@ -922,6 +927,20 @@ mod board_io_detail_tests {
         assert_eq!(rx.bit_ticks_den, 9600);
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
     }
+    #[test]
+    fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
+        let mut board = PicoSystem::new();
+        assert_eq!(board.host_adc_millivolts(0), None);
+        board.set_adc_voltage(0, 1.650).unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        assert!(board.set_adc_voltage(4, 2.0).is_err());
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        assert!(board.set_adc_voltage(0, f64::NAN).is_err());
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        board.reset().unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+    }
+
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {
         let mut board = super::PicoSystem::new();

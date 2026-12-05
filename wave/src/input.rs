@@ -313,6 +313,27 @@ mod tests {
             script
         );
     }
+    #[test]
+    fn adc_export_floats_parse_to_exact_millivolts() {
+        for (volts, mv) in [
+            ("0.0", 0),
+            ("0.001", 1),
+            ("1.65", 1650),
+            ("3.0", 3000),
+            ("3.3", 3300),
+            ("5.0", 5000),
+        ] {
+            let script = InputScript::from_toml(&format!(
+                "version = 1\n[[event]]\ntick = 0\nadc = 0\nvolts = {volts}\n"
+            ))
+            .unwrap();
+            let Action::Adc { volts, .. } = &script.events[0].action else {
+                panic!("expected ADC");
+            };
+            assert_eq!((volts * 1000.0 + 0.5) as u32, mv);
+        }
+    }
+
     proptest! { #[test] fn gpio_round_trip(tick in any::<u64>(),pin in any::<u8>(),high in any::<bool>()) {
         let s=InputScript{version:1,events:vec![InputEvent{at:At::Tick(tick),action:Action::Gpio{pin:PinRef::Number(pin),level:if high {Level::High}else{Level::Low}}}]};
         prop_assert_eq!(InputScript::from_toml(&s.to_toml().unwrap()).unwrap(),s);

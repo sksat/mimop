@@ -199,6 +199,16 @@ impl WebSystem {
         self.board.drive_gpio(pin, level).map_err(|e| e.to_string())
     }
 
+    pub fn set_adc_millivolts(&mut self, channel: u8, mv: u32) -> Result<(), String> {
+        let mask = self.board.input_capabilities().adc_channels;
+        if channel >= 32 || mask & (1u32 << channel) == 0 {
+            return Err(format!("ADC channel {channel} cannot be driven"));
+        }
+        self.board
+            .set_adc_voltage(channel, mv as f64 / 1000.0)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), String> {
         if name.eq_ignore_ascii_case("bootsel") {
             return Err("BOOTSEL has no SoC-visible effect".into());
@@ -583,6 +593,34 @@ mod tests {
             .map(|key| json.find(&format!("\"{key}\"")).unwrap())
             .collect();
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{name}");
+        }
+    }
+
+    #[test]
+    fn adc_inputs_obey_capabilities_and_round_trip_millivolts() {
+        for (name, channels) in [
+            ("pico", 4),
+            ("xiao-rp2040", 4),
+            ("arduino-uno", 6),
+            ("pico2", 0),
+            ("xiao-rp2350", 0),
+        ] {
+            let mut sys = WebSystem::new(name).unwrap();
+            for channel in 0..channels {
+                for mv in [0, 1, 1650, 3300, 5000] {
+                    assert!(
+                        sys.set_adc_millivolts(channel, mv).is_ok(),
+                        "{name} ADC{channel}"
+                    );
+                    #[cfg(feature = "scenario")]
+                    assert_eq!(
+                        sys.scenario_board_ref().host_adc_millivolts(channel),
+                        Some(mv)
+                    );
+                }
+            }
+            assert!(sys.set_adc_millivolts(channels, 1).is_err(), "{name}");
+            assert!(sys.set_adc_millivolts(32, 1).is_err(), "{name}");
         }
     }
 

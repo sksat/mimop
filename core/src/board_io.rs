@@ -104,6 +104,10 @@ pub trait BoardSignals {
     fn external_gpio_drive(&self) -> GpioDrive {
         GpioDrive::default()
     }
+    /// Last host-injected ADC input in mV since board construction; host inputs survive warm reset.
+    fn host_adc_millivolts(&self, _channel: u8) -> Option<u32> {
+        None
+    }
     fn uart_tx_line_config(&self, _port: u8) -> Option<UartLineConfig> {
         None
     }
@@ -133,6 +137,7 @@ mod tests {
             Err(InputError::Unsupported(_))
         ));
         assert_eq!(board.gpio_pad_levels(), None);
+        assert_eq!(board.host_adc_millivolts(0), None);
         assert_eq!(board.pin_by_name("GpIo_42"), Some(42));
         assert_eq!(board.pin_by_name("P3"), Some(3));
         assert_eq!(board.pin_by_name("D3"), None);

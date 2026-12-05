@@ -193,6 +193,38 @@ impl EmulatorBridge {
         result
     }
 
+    #[cfg(feature = "scenario")]
+    pub fn host_adc_inputs_json(&self) -> String {
+        let board = self.system.scenario_board_ref();
+        let mask = board.input_capabilities().adc_channels;
+        let mut result = String::from("{");
+        for channel in 0..32 {
+            if mask & (1u32 << channel) == 0 {
+                continue;
+            }
+            if let Some(mv) = board.host_adc_millivolts(channel) {
+                if result.len() > 1 {
+                    result.push(',');
+                }
+                result.push_str(&format!("\"{channel}\":{mv}"));
+            }
+        }
+        result.push('}');
+        result
+    }
+
+    pub fn set_adc_millivolts(&mut self, channel: u32, mv: u32) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        let channel =
+            u8::try_from(channel).map_err(|_| input_js_error("ADC channel exceeds 255"))?;
+        self.system
+            .set_adc_millivolts(channel, mv)
+            .map_err(|e| input_js_error(&e))
+    }
+
     pub fn drive_gpio(&mut self, pin: u32, level: i32) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
@@ -587,6 +619,16 @@ mod tests {
 
     #[cfg(feature = "scenario")]
     #[test]
+    fn host_adc_inputs_follow_injection() {
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        assert_eq!(bridge.host_adc_inputs_json(), "{}");
+        bridge.set_adc_millivolts(0, 1650).unwrap();
+        bridge.set_adc_millivolts(2, 3300).unwrap();
+        assert_eq!(bridge.host_adc_inputs_json(), "{\"0\":1650,\"2\":3300}");
+    }
+
+    #[cfg(feature = "scenario")]
+    #[test]
     fn host_gpio_drives_follow_drive_and_release() {
         let mut bridge = EmulatorBridge::new("pico").unwrap();
         bridge.drive_gpio(2, 1).unwrap();
@@ -631,6 +673,7 @@ mod tests {
         assert_eq!(summary["rejected"], 5);
         assert!(!bridge.set_uart_rx_baud_override(0, 9600));
         assert!(bridge.drive_gpio(2, 1).is_err());
+        assert!(bridge.set_adc_millivolts(0, 1650).is_err());
         assert!(bridge.set_button("bootsel", true).is_err());
         assert!(bridge.board_reset().is_err());
         assert_eq!(bridge.current_tick(), tick);
