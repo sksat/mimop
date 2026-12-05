@@ -4364,7 +4364,6 @@ impl Rp2040System {
     }
 
     /// RP2040 §2.3.1.4 and §2.3.2: both FIFO lines reach both NVICs.
-    #[inline(never)]
     fn settle_sio_fifo_irqs(&mut self) {
         // A blocked ROM write implies a full core 0 RX FIFO, so line 15 is
         // high whenever it is pending: retrying it here costs no tick test.
