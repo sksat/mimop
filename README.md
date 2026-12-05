@@ -64,8 +64,11 @@ silicon yet (hardware-in-the-loop testing is planned).
   before delivery instead.
 - FreeRTOS: FreeRTOS-Kernel V11.3.3 with the generic `GCC/ARM_CM0` port runs
   single-core on RP2040 (tasks, queues, mutexes, software timers, task
-  notifications from ISRs, idle `WFI`) as an end-to-end test subject. SMP
-  FreeRTOS on both cores is not tested yet.
+  notifications from ISRs, idle `WFI`) as an end-to-end test subject. The
+  upstream RP2040 SMP port (`configNUMBER_OF_CORES = 2`) also runs on both
+  cores: pinned and floating tasks, runtime affinity changes, cross-core
+  yields over the SIO FIFO IRQs, SMP spinlock critical sections and per-core
+  idle `WFI`, with `step_one` and `run_until` replays compared bit for bit.
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
   TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
   machines).
