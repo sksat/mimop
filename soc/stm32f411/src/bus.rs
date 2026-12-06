@@ -134,6 +134,35 @@ impl Drop for RccGuard<'_> {
 }
 
 impl Stm32f411Bus {
+    fn check_flash_voltage_limits(&mut self) {
+        // Nucleo VDD=3.3 V (UM1724); RM0383 §3.4 Table 6 and §5.1.3.
+        let hclk = self.rcc.clocks().hclk_hz;
+        let latency = self.flash_if.read(crate::flash_interface::reg::ACR) & 0xf;
+        let flash_limit = match latency {
+            0 => 30_000_000,
+            1 => 64_000_000,
+            2 => 90_000_000,
+            _ => 100_000_000,
+        };
+        if hclk > flash_limit {
+            self.unsupported = Some("unsupported: FLASH latency below HCLK requirement");
+            return;
+        }
+        let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
+        let vos = self.pwr.read(0, pll_on) >> 14 & 3;
+        let scale_limit = if pll_on {
+            match vos {
+                3 => 100_000_000,
+                2 => 84_000_000,
+                _ => 64_000_000,
+            }
+        } else {
+            64_000_000
+        };
+        if hclk > scale_limit {
+            self.unsupported = Some("unsupported: HCLK exceeds voltage scale limit");
+        }
+    }
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut bus = Self {
@@ -726,7 +755,10 @@ impl Stm32f411Bus {
             Target::Dbg(offset) => self.dbg.read(offset & !3),
             Target::Syscfg(offset) => self.syscfg.read(offset & !3),
             Target::Exti(offset) => self.exti.read(offset & !3),
-            Target::Pwr(offset) => self.pwr.read(offset & !3),
+            Target::Pwr(offset) => self.pwr.read(
+                offset & !3,
+                self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0,
+            ),
             Target::Tim(index, offset) => {
                 let old_lines = (self.tim[index].update_irq(), self.tim[index].compare_irq());
                 let (v, changed) = self.tim[index].read_with_change(offset & !3, self.now);
@@ -767,8 +799,19 @@ impl Stm32f411Bus {
             Target::Rcc(offset) => {
                 self.rcc.write(offset & !3, value, lanes);
                 self.refresh_rcc();
+                if matches!(
+                    offset & !3,
+                    crate::rcc::reg::CR | crate::rcc::reg::CFGR | crate::rcc::reg::PLLCFGR
+                ) {
+                    self.check_flash_voltage_limits();
+                }
             }
-            Target::FlashIf(offset) => self.flash_if.write(offset & !3, value, lanes),
+            Target::FlashIf(offset) => {
+                self.flash_if.write(offset & !3, value, lanes);
+                if offset & !3 == crate::flash_interface::reg::ACR {
+                    self.check_flash_voltage_limits();
+                }
+            }
             Target::Gpio(index, offset) => {
                 self.exti_sample_dirty = true;
                 let old_output = self
@@ -825,7 +868,13 @@ impl Stm32f411Bus {
                 self.exti_irq_dirty |=
                     self.exti.read(0) != old_mask || self.exti.read(0x14) != old_pending;
             }
-            Target::Pwr(offset) => self.pwr.write(offset & !3, value, lanes),
+            Target::Pwr(offset) => {
+                let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
+                self.pwr.write(offset & !3, value, lanes, pll_on);
+                if offset & !3 == 0 {
+                    self.check_flash_voltage_limits();
+                }
+            }
             Target::Tim(index, offset) => {
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason);

@@ -105,6 +105,7 @@ const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[
         "RM0383 §6.3.20 reserved bit 26 resets set",
     ),
     ("FLASH", "OPTCR", 0x14, 0x0fff_aaed, "RM0383 §3.8"),
+    ("PWR", "CR", 0, 0x8000, "RM0383 §5.4.1 VOS reset scale 2"),
     ("GPIOA", "OSPEEDR", 0, 0x0c00_0000, "RM0383 §8.4"),
     (
         "USART1",
@@ -136,6 +137,12 @@ const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[
     ),
 ];
 const FIELD_DEVIATIONS: &[(&str, &str, u32, &str)] = &[
+    (
+        "PWR",
+        "CR",
+        (1 << 10) | (1 << 11) | (1 << 20) | (1 << 21),
+        "RM0383 §5.4.1 LPLVDS, MRLVDS, FMSSR, FISSR",
+    ),
     ("SYSCFG", "CMPCR", 1, "RM0383 §7.2.7 CMP_PD is writable"),
     (
         "RCC",
@@ -183,6 +190,29 @@ const FIELD_DEVIATIONS: &[(&str, &str, u32, &str)] = &[
     ),
 ];
 const SVD_ONLY_FIELDS: &[(&str, &str, u32, &str)] = &[
+    ("PWR", "CSR", 1 << 14, "RM0383 §5.4.2 VOSRDY is read-only"),
+    ("TIM3", "CNT", 0xffff_0000, "RM0383 §13.4 16-bit counter"),
+    (
+        "TIM3",
+        "ARR",
+        0xffff_0000,
+        "RM0383 §13.4 16-bit auto-reload",
+    ),
+    ("TIM3", "CCR1", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM3", "CCR2", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM3", "CCR3", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM3", "CCR4", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM4", "CNT", 0xffff_0000, "RM0383 §13.4 16-bit counter"),
+    (
+        "TIM4",
+        "ARR",
+        0xffff_0000,
+        "RM0383 §13.4 16-bit auto-reload",
+    ),
+    ("TIM4", "CCR1", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM4", "CCR2", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM4", "CCR3", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
+    ("TIM4", "CCR4", 0xffff_0000, "RM0383 §13.4 16-bit compare"),
     (
         "FLASH",
         "OPTCR",
@@ -469,10 +499,14 @@ fn pwr_and_timer_register_contract_matches_svd() {
             let model = if let Some(id) = id {
                 Tim::new(id).peek(offset)
             } else {
-                Pwr::new().read(offset)
+                Pwr::new().read(offset, false)
             };
-            let expected = if name == "PWR" && label == "CSR" {
-                reset | 1 << 14
+            let deviation = RESET_DEVIATIONS
+                .iter()
+                .find(|(p, r, _, _, _)| *p == name && *r == label);
+            let expected = if let Some((_, _, svd, modeled, section)) = deviation {
+                assert_eq!(reset, *svd, "stale deviation {name}.{label} ({section})");
+                *modeled
             } else {
                 reset
             };
@@ -492,21 +526,24 @@ fn pwr_and_timer_register_contract_matches_svd() {
             } else {
                 Pwr::writable_mask(offset)
             };
-            let mut expected_mask = if name == "PWR" && label == "CSR" {
-                fields & !(1 << 14)
-            } else {
-                fields
-            };
-            // RM0383 §13.4 assigns 16-bit counters to TIM3/4 despite the SVD's TIM2-derived 32-bit fields.
-            if matches!(id, Some(TimId::Three | TimId::Four))
-                && matches!(label, "CNT" | "ARR" | "CCR1" | "CCR2" | "CCR3" | "CCR4")
-            {
-                expected_mask &= 0xffff;
-            }
-            if matches!(id, Some(TimId::Ten | TimId::Eleven)) && label == "CCMR1_Output" {
-                expected_mask |= 0x80;
-            }
-            assert_eq!(writable, expected_mask, "{name}.{label} writable fields");
+            let extra = FIELD_DEVIATIONS
+                .iter()
+                .filter(|(p, r, _, _)| *p == name && *r == label)
+                .fold(0, |m, (_, _, bits, _)| m | bits);
+            let absent = SVD_ONLY_FIELDS
+                .iter()
+                .filter(|(p, r, _, _)| *p == name && *r == label)
+                .fold(0, |m, (_, _, bits, _)| m | bits);
+            assert_eq!(
+                writable & !(fields | extra),
+                0,
+                "{name}.{label} model-only bits"
+            );
+            assert_eq!(
+                fields & !(writable | absent),
+                0,
+                "{name}.{label} SVD-only bits"
+            );
         }
     }
 }

@@ -254,7 +254,7 @@ impl Tim {
                 if self.id == TimId::Nine {
                     0x7f7f
                 } else if matches!(self.id, TimId::Ten | TimId::Eleven) {
-                    0xff
+                    0x7f
                 } else {
                     0xffff
                 }
@@ -410,6 +410,9 @@ impl Tim {
                     .any(|i| self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)))
     }
     fn advance_steps(&mut self, mut steps: u64) {
+        if self.active_arr == 0 {
+            return;
+        }
         while steps > 0 && self.get(reg::CR1) & 1 != 0 {
             let cnt = self.get(reg::CNT) as u64;
             let arr = self.active_arr as u64;
@@ -483,12 +486,23 @@ impl Tim {
         if !self.enabled || self.get(reg::CR1) & 1 == 0 {
             return false;
         }
+        // RM0383 TIMx_ARR: a null active ARR blocks counting, including pending ARPE preloads.
+        if self.active_arr == 0 {
+            return false;
+        }
         let clocks = self.hclk_phase + dt;
         let kernel = clocks / self.divider;
         self.hclk_phase = clocks % self.divider;
         let prescale = self.active_psc as u64 + 1;
         let to_update = self.steps_to_update();
         let first = to_update * prescale - self.psc_phase;
+        if self.get(reg::ARR) == 0 && self.get(reg::CR1) & 2 == 0 && kernel >= first {
+            // RM0383 TIMx_ARR: clocks after the update loading zero cannot advance the phase.
+            self.psc_phase = 0;
+            self.hclk_phase = 0;
+            self.advance_steps(to_update);
+            return self.event_state() != before;
+        }
         if self.active_psc != self.get(reg::PSC) && kernel >= first {
             self.psc_phase = 0;
             self.advance_steps(to_update);
@@ -607,8 +621,11 @@ impl Tim {
         }
         for i in 0..self.id.channels() {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            if ccmr >> ((i % 2) * 8) & 3 != 0 && self.get(reg::CCER) & (1 << (i * 4)) != 0 {
-                return Some("unsupported: TIM input capture");
+            if self.get(reg::CCER) & (1 << (i * 4)) != 0 {
+                if ccmr >> ((i % 2) * 8) & 3 != 0 {
+                    return Some("unsupported: TIM input capture");
+                }
+                return Some("unsupported: TIM output compare / PWM pin output");
             }
         }
         None
@@ -635,7 +652,7 @@ impl Tim {
     }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
             return None;
         }
         if self.preload_pending() {

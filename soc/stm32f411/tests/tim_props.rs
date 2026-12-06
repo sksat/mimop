@@ -84,6 +84,9 @@ impl Reference {
         if self.cr1 & 1 == 0 {
             return false;
         }
+        if self.active_arr == 0 {
+            return false;
+        }
         self.clock_phase += 1;
         if self.clock_phase < self.divider {
             return false;
@@ -123,7 +126,7 @@ impl Reference {
                 (reg::PSC, self.psc)
             }
             1 => {
-                self.arr = 1 + raw % 8;
+                self.arr = raw % 9;
                 if self.cr1 & 128 == 0 {
                     self.active_arr = self.arr;
                 }

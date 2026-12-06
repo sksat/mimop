@@ -27,6 +27,64 @@ fn ug_urs_udis_and_prescaler_preload() {
 }
 
 #[test]
+fn zero_active_arr_blocks_until_loaded() {
+    let mut t = Tim::new(TimId::Three);
+    t.set_clock(true, 1, Tick(0));
+    t.write(reg::DIER, 1, !0, Tick(0));
+    t.write(reg::CR1, 1, !0, Tick(0));
+    assert_eq!(t.next_event(), None);
+    t.sync(Tick(10));
+    assert_eq!(t.read(reg::SR, Tick(10)), 0);
+    assert_eq!(t.read(reg::CNT, Tick(10)), 0);
+    t.write(reg::ARR, 3, !0, Tick(10));
+    assert_eq!(t.next_event(), Some(Tick(14)));
+    t.sync(Tick(14));
+    assert_eq!(t.read(reg::SR, Tick(14)) & 1, 1);
+}
+
+#[test]
+fn zero_preloaded_arr_requires_ug() {
+    let mut t = Tim::new(TimId::Three);
+    t.set_clock(true, 1, Tick(0));
+    t.write(reg::DIER, 1, !0, Tick(0));
+    t.write(reg::CR1, 0x81, !0, Tick(0));
+    t.write(reg::ARR, 3, !0, Tick(0));
+    assert_eq!(t.next_event(), None);
+    t.sync(Tick(10));
+    assert_eq!(t.read(reg::CNT, Tick(10)), 0);
+    t.write(reg::EGR, 1, !0, Tick(10));
+    assert_eq!(t.read(reg::SR, Tick(10)) & 1, 1);
+    t.write(reg::SR, 0, !0, Tick(10));
+    assert_eq!(t.next_event(), Some(Tick(14)));
+}
+
+#[test]
+fn loading_zero_arr_mid_batch_freezes_prescaler_phase() {
+    let mut t = Tim::new(TimId::Nine);
+    t.set_clock(true, 1, Tick(0));
+    t.write(reg::PSC, 2, !0, Tick(0));
+    t.write(reg::ARR, 1, !0, Tick(0));
+    t.write(reg::CR1, 0x85, !0, Tick(0));
+    t.sync(Tick(3));
+    t.write(reg::ARR, 0, !0, Tick(3));
+    t.sync(Tick(9));
+    assert_eq!(t.read(reg::CNT, Tick(9)), 0);
+    t.write(reg::PSC, 0, !0, Tick(9));
+    t.write(reg::CR1, 9, !0, Tick(9));
+    t.write(reg::ARR, 1, !0, Tick(9));
+    assert_eq!(t.next_event(), Some(Tick(15)));
+}
+
+#[test]
+fn enabled_output_compare_pin_halts() {
+    let mut t = Tim::new(TimId::Three);
+    assert_eq!(
+        t.write(reg::CCER, 1, !0, Tick(0)),
+        Some("unsupported: TIM output compare / PWM pin output")
+    );
+}
+
+#[test]
 fn ug_with_udis_resets_phase_without_transferring_preloads() {
     let mut t = Tim::new(TimId::One);
     t.set_clock(true, 1, Tick(0));
@@ -157,9 +215,10 @@ fn pwr_gate_reset_and_ready() {
         b.read32(&(), base).unwrap() & ((1 << 14) | (1 << 8)),
         (1 << 14) | (1 << 8)
     );
-    assert_ne!(b.read32(&(), base + 4).unwrap() & (1 << 14), 0);
+    assert_eq!(b.read32(&(), base + 4).unwrap() & (1 << 14), 0);
     b.write32(&(), 0x4002_3820, 1 << 28).unwrap();
-    assert_eq!(b.read32(&(), base).unwrap(), 0);
+    b.write32(&(), 0x4002_3820, 0).unwrap();
+    assert_eq!(b.read32(&(), base).unwrap(), 0x8000);
 }
 
 #[test]
