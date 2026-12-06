@@ -156,7 +156,7 @@ firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 221268648
+ir = 224220907
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -166,7 +166,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 175616302
+ir = 180566457
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -176,7 +176,7 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 180204490
+ir = 185134950
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
@@ -196,7 +196,7 @@ firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 370900603
+ir = 372829405
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
@@ -221,17 +221,17 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 200459451
+ir = 202230238
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 305421219
+ir = 307082508
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 450013136
+ir = 462012735
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
@@ -246,18 +246,18 @@ firmware = "c404405dee8f71f7"
 
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
-ir = 200923799
+ir = 204917964
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
 ticks = 500000
-ir = 134517211
+ir = 135517211
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 82441
-firmware = "719516c2a8815265"
+ir = 82816
+firmware = "4586d0805d583f8a"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
@@ -266,5 +266,5 @@ firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 596151623
-firmware = "37d35b9e668ce8bd"
+ir = 599485331
+firmware = "d1d8cf256d93b9f2"
