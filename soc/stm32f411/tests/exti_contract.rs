@@ -154,7 +154,7 @@ fn output_pad_edges_and_wfe_external_events() {
     s.bus_mut().load_flash(0x40, &0xbf20u16.to_le_bytes());
     s.bus_mut().load_flash(0x42, &0xbf00u16.to_le_bytes());
     s.bus_mut().load_flash(0x44, &0xe7feu16.to_le_bytes());
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     s.step_one();
     assert!(s.is_sleeping());
     s.cpu_write32(m::GPIOA_BASE + 0x18, 1).unwrap();
@@ -223,7 +223,7 @@ fn firmware_bsrr_store_uses_live_output_input_path() {
     s.cpu_write32(m::GPIOA_BASE, 1).unwrap();
     s.cpu_write32(m::EXTI_BASE + 0x08, 1).unwrap();
     s.bus_mut().load_flash(0x40, &0x6008u16.to_le_bytes());
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     s.cpu_mut().r[0] = 1;
     s.cpu_mut().r[1] = m::GPIOA_BASE + 0x18;
     s.step_one();
@@ -236,7 +236,7 @@ fn swier_event_wakes_wfe_and_pr_clear_rearms_software_line() {
     let mut s = machine();
     s.bus_mut().load_flash(0x40, &0xbf20u16.to_le_bytes());
     s.bus_mut().load_flash(0x42, &0xbf00u16.to_le_bytes());
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     s.cpu_write32(m::EXTI_BASE + 4, 1).unwrap();
     s.step_one();
     assert!(s.is_sleeping());

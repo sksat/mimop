@@ -39,7 +39,7 @@ fn svc_enters_without_a_tick_for_entry_and_primask_escalates() {
     s.bus_mut().load_flash(0x40, &0xdf00u16.to_le_bytes());
     assert!(s.step_one());
     assert_eq!(s.current_tick(), Tick(1));
-    assert_eq!(s.cpu().pc, 0x0800_0058);
+    assert_eq!(s.cpu().pc(), 0x0800_0058);
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 11);
 
     let mut masked = machine();
@@ -100,7 +100,7 @@ fn unmapped_load_is_precise_busfault_and_real_unmodelled_peripheral_halts() {
 fn unprivileged_ppb_read_is_precise_busfault() {
     let mut s = machine();
     s.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
-    s.cpu_mut().control = 1;
+    s.cpu_mut().set_control(1);
     s.cpu_mut().r[1] = 0xe000_ed04;
     s.cpu_write32(0xe000_ed24, 1 << 17).unwrap();
     assert!(s.step_one());
@@ -112,20 +112,20 @@ fn unprivileged_ppb_read_is_precise_busfault() {
 #[test]
 fn failed_stacking_derives_hardfault_and_latches_stkerr() {
     let mut s = machine();
-    s.cpu_mut().sp_main = 0x6000_0020;
+    s.cpu_mut().set_sp_main(0x6000_0020);
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 3);
     assert_ne!(s.snapshot().scs.cfsr & (1 << 12), 0);
     assert_ne!(s.snapshot().scs.hfsr & (1 << 30), 0);
-    assert_eq!(s.cpu().sp_main, 0x6000_0000);
+    assert_eq!(s.cpu().sp_main(), 0x6000_0000);
 }
 
 #[test]
 fn enabled_busfault_from_failed_stacking_does_not_force_hardfault() {
     let mut s = machine();
     s.cpu_write32(0xe000_ed24, 1 << 17).unwrap();
-    s.cpu_mut().sp_main = 0x6000_0020;
+    s.cpu_mut().set_sp_main(0x6000_0020);
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 5);
@@ -146,15 +146,15 @@ fn invalid_stacked_ipsr_on_handler_return_preserves_frame_and_faults() {
     s.cpu_write32(0xe000_e200, 2).unwrap();
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 17);
-    let sp = s.cpu().sp_main;
+    let sp = s.cpu().sp_main();
     s.cpu_write32(sp + 28, 0x0100_0000).unwrap();
-    s.cpu_mut().lr = 0xffff_fff1;
+    s.cpu_mut().set_lr(0xffff_fff1);
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
     assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
     assert_eq!(s.peek(sp + 28, 4), Some(0x0100_0000));
-    assert_eq!(s.cpu().sp_main, sp - 32);
-    assert_eq!(s.peek(s.cpu().sp_main + 20, 4), Some(0xffff_fff1));
+    assert_eq!(s.cpu().sp_main(), sp - 32);
+    assert_eq!(s.peek(s.cpu().sp_main() + 20, 4), Some(0xffff_fff1));
 }
 
 #[test]
@@ -165,13 +165,13 @@ fn invalid_stacked_ipsr_on_thread_return_faults() {
     s.cpu_write32(0xe000_ed20, 0x0080_0000).unwrap();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    let sp = s.cpu().sp_main;
+    let sp = s.cpu().sp_main();
     s.cpu_write32(sp + 28, 0x0100_000e).unwrap();
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
     assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
     assert_eq!(s.peek(sp + 28, 4), Some(0x0100_000e));
-    assert_eq!(s.peek(s.cpu().sp_main + 20, 4), Some(0xffff_fff9));
+    assert_eq!(s.peek(s.cpu().sp_main() + 20, 4), Some(0xffff_fff9));
 }
 
 #[test]
@@ -190,9 +190,9 @@ fn nonbasethrdena_controls_thread_return_with_another_active_exception() {
         assert!(s.step_one());
         s.cpu_write32(0xe000_e200, 2).unwrap();
         assert!(s.step_one());
-        let sp = s.cpu().sp_main;
+        let sp = s.cpu().sp_main();
         s.cpu_write32(sp + 28, 0x0100_0000).unwrap();
-        s.cpu_mut().lr = 0xffff_fff9;
+        s.cpu_mut().set_lr(0xffff_fff9);
         assert!(s.step_one());
         if enabled {
             assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
@@ -213,18 +213,18 @@ fn basepri_max_only_strengthens_mask_and_blocks_preemption() {
     s.cpu_mut().r[0] = 0x80;
     assert!(s.step_one());
     assert_eq!(s.cpu().basepri, 0x40);
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     s.cpu_mut().r[0] = 0x20;
     assert!(s.step_one());
     assert_eq!(s.cpu().basepri, 0x20);
     s.cpu_write32(0xe000_ed20, 0x0030_0000).unwrap();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
     s.cpu_write32(0xe000_ed04, 1 << 27).unwrap();
     s.cpu_mut().basepri = 0;
-    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().set_pc(0x0800_0040);
     s.cpu_mut().r[0] = 0x40;
     assert!(s.step_one());
     assert_eq!(s.cpu().basepri, 0x40);
@@ -247,18 +247,19 @@ fn nmi_pending_survives_both_masks_and_clears_on_entry() {
 fn stkalign_padding_tracks_original_sp() {
     for offset in [0, 4] {
         let mut s = machine();
-        s.cpu_mut().sp_main -= offset;
-        let original = s.cpu().sp_main;
+        let sp = s.cpu().sp_main();
+        s.cpu_mut().set_sp_main(sp - offset);
+        let original = s.cpu().sp_main();
         s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
         assert!(s.step_one());
-        let frame = s.cpu().sp_main;
+        let frame = s.cpu().sp_main();
         assert_eq!(frame & 7, 0);
         assert_eq!(
             s.peek(frame + 28, 4).unwrap() & (1 << 9),
             if offset == 4 { 1 << 9 } else { 0 }
         );
         assert!(s.step_one());
-        assert_eq!(s.cpu().sp_main, original);
+        assert_eq!(s.cpu().sp_main(), original);
     }
 }
 
@@ -274,7 +275,7 @@ fn xn_fetch_is_memmanage_but_executable_unmapped_fetch_is_busfault() {
         let mut s = machine();
         s.bus_mut().load_flash(4 * 4, &0x0800_0051u32.to_le_bytes());
         s.cpu_write32(0xe000_ed24, (1 << 16) | (1 << 17)).unwrap();
-        s.cpu_mut().pc = address;
+        s.cpu_mut().set_pc(address);
         assert!(s.step_one(), "{:?}", s.halt_reason());
         assert_eq!(s.snapshot().scs.icsr & 0x1ff, expected);
         assert_ne!(s.snapshot().scs.cfsr & (1 << bit), 0);
@@ -287,7 +288,7 @@ fn xn_fetch_is_memmanage_but_executable_unmapped_fetch_is_busfault() {
 #[test]
 fn fetch_from_unmodelled_executable_silicon_halts() {
     let mut s = machine();
-    s.cpu_mut().pc = 0x1fff_0000;
+    s.cpu_mut().set_pc(0x1fff_0000);
     assert!(!s.step_one());
     assert!(
         s.halt_reason().unwrap().contains("unmodelled silicon"),
@@ -324,9 +325,9 @@ fn unstacking_fault_tail_chains_without_a_new_frame() {
     let mut s = machine();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    s.cpu_mut().sp_main = 0x6000_0000;
+    s.cpu_mut().set_sp_main(0x6000_0000);
     assert!(s.step_one());
-    assert_eq!(s.cpu().sp_main, 0x6000_0000);
+    assert_eq!(s.cpu().sp_main(), 0x6000_0000);
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 3);
     assert_ne!(s.snapshot().scs.cfsr & (1 << 11), 0);
     assert_ne!(s.snapshot().scs.hfsr & (1 << 30), 0);
@@ -385,10 +386,10 @@ fn basepri_holds_pendsv_until_host_lowers_it() {
     s.cpu_write32(0xe000_ed20, 0x0080_0000).unwrap();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0040);
+    assert_eq!(s.cpu().pc(), 0x0800_0040);
     s.cpu_mut().basepri = 0;
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0062);
+    assert_eq!(s.cpu().pc(), 0x0800_0062);
 }
 
 #[test]
@@ -406,9 +407,9 @@ fn msr_basepri_unmasks_pendsv_at_next_instruction_boundary() {
     let mut stepped = make();
     assert!(stepped.step_one());
     assert_eq!(stepped.cpu().basepri, 0);
-    assert_eq!(stepped.cpu().pc, 0x0800_0044);
+    assert_eq!(stepped.cpu().pc(), 0x0800_0044);
     assert!(stepped.step_one());
-    assert_eq!(stepped.cpu().pc, 0x0800_0062);
+    assert_eq!(stepped.cpu().pc(), 0x0800_0062);
     let mut batched = make();
     batched.run_until(Tick(2));
     assert_eq!(batched.snapshot(), stepped.snapshot());
@@ -456,27 +457,27 @@ fn svc_can_start_a_task_with_psp_exc_return() {
     for _ in 0..6 {
         assert!(s.step_one(), "{:?}", s.halt_reason());
     }
-    assert_eq!(s.cpu().pc, 0x0800_0100);
+    assert_eq!(s.cpu().pc(), 0x0800_0100);
     assert_eq!(s.cpu().r[0], 7);
-    assert_eq!(s.cpu().sp_process, 0x2000_1020);
+    assert_eq!(s.cpu().sp_process(), 0x2000_1020);
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
 }
 
 #[test]
 fn lazy_extended_pendsv_frame_keeps_fp_context_on_return() {
     let mut s = machine();
-    s.cpu_mut().control = 4;
+    s.cpu_mut().set_control(4);
     s.cpu_mut().s[0] = 1.5f32.to_bits();
     s.cpu_mut().fpscr = 0x0100_0000;
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    assert_eq!(s.cpu().lr, 0xffff_ffe9);
-    assert_eq!(s.cpu().sp_main, 0x2001_ff98);
+    assert_eq!(s.cpu().lr(), 0xffff_ffe9);
+    assert_eq!(s.cpu().sp_main(), 0x2001_ff98);
     assert_eq!(s.snapshot().scs.fpcar, 0x2001_ffb8);
     assert_ne!(s.snapshot().scs.fpccr & 1, 0);
     assert!(s.step_one());
-    assert_eq!(s.cpu().sp_main, 0x2002_0000);
-    assert_eq!(s.cpu().control & 4, 4);
+    assert_eq!(s.cpu().sp_main(), 0x2002_0000);
+    assert_eq!(s.cpu().control() & 4, 4);
     assert_eq!(s.cpu().s[0], 1.5f32.to_bits());
     assert_eq!(s.cpu().fpscr, 0x0100_0000);
     assert_eq!(s.snapshot().scs.fpccr & 1, 0);
@@ -489,7 +490,7 @@ fn sram_vtor_and_failed_vector_read() {
     s.cpu_write32(0xe000_ed08, 0x2000_0000).unwrap();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0062);
+    assert_eq!(s.cpu().pc(), 0x0800_0062);
 
     let mut bad = machine();
     bad.cpu_write32(0xe000_ed08, 0x3000_0000).unwrap();
@@ -507,16 +508,16 @@ fn irq_priority_and_tail_chain_keep_one_stack_frame() {
     s.cpu_write32(0xe000_e200, 3).unwrap();
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 1);
-    let frame_sp = s.cpu().sp_main;
+    let frame_sp = s.cpu().sp_main();
     assert_eq!(frame_sp, 0x2001_ffe0);
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0114);
-    assert_eq!(s.cpu().sp_main, frame_sp);
+    assert_eq!(s.cpu().pc(), 0x0800_0114);
+    assert_eq!(s.cpu().sp_main(), frame_sp);
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 2);
     assert!(s.step_one());
-    assert_eq!(s.cpu().sp_main, 0x2002_0000);
-    assert_eq!(s.cpu().pc, 0x0800_0100);
+    assert_eq!(s.cpu().sp_main(), 0x2002_0000);
+    assert_eq!(s.cpu().pc(), 0x0800_0100);
 }
 
 #[test]
@@ -528,12 +529,12 @@ fn level_irq_repends_after_return_and_reserved_position_is_ignored() {
     s.scs_mut().nvic.set_line(0, true);
     assert!(s.step_one());
     assert!(s.step_one());
-    assert_eq!(s.cpu().sp_main, 0x2001_ffe0);
-    assert_eq!(s.cpu().pc, 0x0800_0110);
+    assert_eq!(s.cpu().sp_main(), 0x2001_ffe0);
+    assert_eq!(s.cpu().pc(), 0x0800_0110);
     s.scs_mut().nvic.set_line(0, false);
     assert!(s.step_one());
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0100);
+    assert_eq!(s.cpu().pc(), 0x0800_0100);
 }
 
 #[test]
@@ -547,10 +548,10 @@ fn nested_priority_preempts_but_prigroup_subpriority_does_not() {
     nested.cpu_write32(0xe000_e200, 2).unwrap();
     assert!(nested.step_one());
     assert_eq!(nested.snapshot().scs.icsr & 0x1ff, 17);
-    assert_eq!(nested.cpu().sp_main, 0x2001_ffc0);
+    assert_eq!(nested.cpu().sp_main(), 0x2001_ffc0);
     assert!(nested.step_one());
     assert_eq!(nested.snapshot().scs.icsr & 0x1ff, 16);
-    assert_eq!(nested.cpu().sp_main, 0x2001_ffe0);
+    assert_eq!(nested.cpu().sp_main(), 0x2001_ffe0);
 
     let mut grouped = irq_machine();
     grouped.cpu_write32(0xe000_ed0c, 0x05fa_0400).unwrap();
@@ -561,7 +562,7 @@ fn nested_priority_preempts_but_prigroup_subpriority_does_not() {
     grouped.cpu_write32(0xe000_e200, 2).unwrap();
     assert!(grouped.step_one());
     assert_eq!(grouped.snapshot().scs.icsr & 0x1ff, 17);
-    assert_eq!(grouped.cpu().sp_main, 0x2001_ffe0);
+    assert_eq!(grouped.cpu().sp_main(), 0x2001_ffe0);
 }
 
 #[test]
@@ -577,7 +578,7 @@ fn invalid_exc_return_fault_stacks_handler_instruction_pc() {
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
     assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
-    assert_eq!(s.peek(s.cpu().sp_main + 24, 4), Some(0x0800_0110));
+    assert_eq!(s.peek(s.cpu().sp_main() + 24, 4), Some(0x0800_0110));
 }
 
 #[test]
@@ -585,12 +586,12 @@ fn pendsv_is_taken_at_next_boundary_and_returns() {
     let mut s = machine();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0062);
+    assert_eq!(s.cpu().pc(), 0x0800_0062);
     assert_eq!(s.cpu().r[0], 1);
     assert_eq!(s.current_tick(), Tick(1));
     assert!(s.step_one());
-    assert_eq!(s.cpu().pc, 0x0800_0040);
-    assert_eq!(s.cpu().sp_main, 0x2002_0000);
+    assert_eq!(s.cpu().pc(), 0x0800_0040);
+    assert_eq!(s.cpu().sp_main(), 0x2002_0000);
 }
 
 #[test]

@@ -46,7 +46,7 @@ fn paced_board_rx_wakes_wfi_at_frame_complete_tick() {
         while b.current_tick().0 < due {
             b.run_until(Tick((b.current_tick().0 + chunk).min(due)));
         }
-        assert_eq!(b.soc().cpu().pc, 0x0800_00a0);
+        assert_eq!(b.soc().cpu().pc(), 0x0800_00a0);
         b.run_until(Tick(due + 3));
         assert_eq!(b.soc().peek(0x2000_0000, 4), Some(b'Q' as u32));
         b.snapshot()

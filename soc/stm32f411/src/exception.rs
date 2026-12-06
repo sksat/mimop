@@ -91,16 +91,16 @@ pub(crate) fn take(
     if n == 3 && requested != 3 && exec <= -1 {
         return Err(format!(
             "lockup: vector fault in exception {requested} at PC {:#010x}",
-            cpu.pc
+            cpu.pc()
         ));
     }
     let lazy = scs.fpccr() & (1 << 30) != 0;
-    let fp_active = cpu.control & 4 != 0;
+    let fp_active = cpu.control() & 4 != 0;
     let mut capture = 0;
-    if cpu.mode == ExecMode::Thread {
+    if cpu.mode() == ExecMode::Thread {
         capture |= 1 << 3;
     }
-    if cpu.mode == ExecMode::Thread && cpu.control & 1 != 0 {
+    if cpu.mode() == ExecMode::Thread && cpu.control() & 1 != 0 {
         capture |= 1 << 1;
     }
     if exec > -1 {
@@ -138,7 +138,8 @@ pub(crate) fn take(
             if target == n || exec <= scs.group_priority(scs.priority(target)) {
                 return Err(format!(
                     "lockup: stacking fault at PC {:#010x}: {:?}",
-                    cpu.pc, failure.fault
+                    cpu.pc(),
+                    failure.fault
                 ));
             }
             let (target, vector) = vector(bus, scs, target)?;
@@ -156,8 +157,8 @@ pub(crate) fn return_from(
     scs: &mut Scs,
     instruction_pc: u32,
 ) -> Result<(), String> {
-    let value = cpu.pc;
-    if !is_exc_return(value) || cpu.mode != ExecMode::Handler {
+    let value = cpu.pc();
+    if !is_exc_return(value) || cpu.mode() != ExecMode::Handler {
         return Ok(());
     }
     let current = cpu.exception_number;
@@ -166,7 +167,7 @@ pub(crate) fn return_from(
         || (value & 8 != 0 && scs.active_count() > 1 && scs.ccr() & 1 == 0)
         || (value & 8 == 0 && scs.active_count() <= 1)
     {
-        cpu.pc = instruction_pc;
+        cpu.set_pc(instruction_pc);
         return fault(cpu, bus, scs, 6, 1 << 18, None);
     }
     scs.set_system_active(current, false);
@@ -192,9 +193,9 @@ pub(crate) fn return_from(
     let retained_faultmask = cpu.faultmask;
     let before_pop = cpu.clone();
     let frame_sp = if value & 4 != 0 {
-        cpu.sp_process
+        cpu.sp_process()
     } else {
-        cpu.sp_main
+        cpu.sp_main()
     };
     let result = {
         let mut wrapper = CpuBus::new(bus, scs, true);
@@ -217,8 +218,8 @@ pub(crate) fn return_from(
             if (value & 8 == 0 && stacked_ipsr == 0) || (value & 8 != 0 && stacked_ipsr != 0) {
                 *cpu = before_pop;
                 scs.set_lspact_local(before_pop_lspact);
-                cpu.pc = instruction_pc;
-                cpu.lr = 0xf000_0000 | (value & 0x0fff_ffff);
+                cpu.set_pc(instruction_pc);
+                cpu.set_lr(0xf000_0000 | (value & 0x0fff_ffff));
                 scs.set_system_active(current, true);
                 if current >= 16 {
                     scs.nvic.set_active((current - 16) as usize, true);
@@ -275,7 +276,7 @@ pub(crate) fn fault(
     if scs.group_priority(scs.priority(target)) >= execution_priority(cpu, scs) {
         return Err(format!(
             "lockup: exception {primary} at PC {:#010x}",
-            cpu.pc
+            cpu.pc()
         ));
     }
     take(cpu, bus, scs, target)

@@ -299,7 +299,7 @@ fn usart2_tcie_wakes_at_completed_frame_tick() {
     s.run_until(Tick(duration * 2 - 1));
     assert!(s.is_sleeping());
     s.run_until(Tick(duration * 2));
-    assert_eq!(s.cpu().pc, 0x0800_00a0);
+    assert_eq!(s.cpu().pc(), 0x0800_00a0);
     let expected = s.snapshot();
     let mut stepped = tcie_machine();
     while stepped.current_tick() < Tick(duration * 2) {

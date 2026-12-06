@@ -94,8 +94,8 @@ impl Stm32f411System {
         if vector & 1 == 0 {
             return Err(format!("reset vector {vector:#010x} has Thumb bit clear"));
         }
-        self.cpu.sp_main = sp & !3;
-        self.cpu.pc = vector & !1;
+        self.cpu.set_sp_main(sp & !3);
+        self.cpu.set_pc(vector & !1);
         Ok(())
     }
     /// Execute one instruction and service due serial events.
@@ -116,8 +116,8 @@ impl Stm32f411System {
             self.service_boundary();
             return self.halt.is_none();
         }
-        let pc = self.cpu.pc;
-        let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
+        let pc = self.cpu.pc();
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
@@ -137,8 +137,8 @@ impl Stm32f411System {
             || self.cpu.wfi_requested
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
-            || (self.cpu.mode == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc));
+            || (self.cpu.mode() == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         if result.is_err() || control_exit {
@@ -179,8 +179,8 @@ impl Stm32f411System {
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
-            let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
-            let exit_flags = if self.cpu.mode == ExecMode::Handler {
+            let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+            let exit_flags = if self.cpu.mode() == ExecMode::Handler {
                 InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
             } else {
                 InsnFlags::EXIT
@@ -188,7 +188,7 @@ impl Stm32f411System {
             let cold = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
                 loop {
-                    let pc = self.cpu.pc;
+                    let pc = self.cpu.pc();
                     wrapper.tick = self.tick;
                     let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
                         &mut self.cpu,
@@ -300,7 +300,7 @@ impl Stm32f411System {
             self.sleep.event = true;
         }
         if let Some(reason) = self.bus.take_unsupported() {
-            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc));
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
         }
     }
 
@@ -351,8 +351,8 @@ impl Stm32f411System {
             };
             self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
         } else {
-            if self.cpu.mode == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc)
+            if self.cpu.mode() == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
             {
                 if let Err(reason) =
                     exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -361,7 +361,7 @@ impl Stm32f411System {
                     return;
                 }
                 self.sleep.event = true;
-                if self.cpu.mode == ExecMode::Thread
+                if self.cpu.mode() == ExecMode::Thread
                     && self.scs.active_count() == 0
                     && self.scs.scr() & (1 << 1) != 0
                 {
