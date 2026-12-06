@@ -54,6 +54,24 @@ pub struct ScsFlags {
     pub unsupported_request: Option<&'static str>,
 }
 impl Scs {
+    pub(crate) fn has_control_request(&self) -> bool {
+        self.reset_request || self.unsupported.is_some()
+    }
+    pub(crate) fn scr(&self) -> u32 {
+        self.scr
+    }
+    pub(crate) fn raw_pending(&self, n: u16) -> bool {
+        match n {
+            2 => self.nmi_pending,
+            4 => self.shcsr & (1 << 13) != 0,
+            5 => self.shcsr & (1 << 14) != 0,
+            6 => self.shcsr & (1 << 12) != 0,
+            11 => self.shcsr & (1 << 15) != 0,
+            14 => self.pendsv,
+            15 => self.pendst,
+            _ => false,
+        }
+    }
     /// Create reset system control state.
     pub fn new() -> Self {
         Self {

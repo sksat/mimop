@@ -6,6 +6,7 @@ use crate::{
     elf::{ElfError, ElfLoadResult},
     exception,
     scs::Scs,
+    sleep::{SleepKind, SleepState},
 };
 use essiun_core::{
     board::FaultPolicy,
@@ -30,6 +31,8 @@ pub struct Stm32f411System {
     executed: u64,
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
+    sleep: SleepState,
+    boundary_dirty: bool,
 }
 impl Stm32f411System {
     /// Create a machine with the optional HSE frequency.
@@ -44,6 +47,8 @@ impl Stm32f411System {
             executed: 0,
             hse_hz,
             fault_policy: FaultPolicy::Deliver,
+            sleep: SleepState::default(),
+            boundary_dirty: true,
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
@@ -55,13 +60,18 @@ impl Stm32f411System {
         self.executed = 0;
         self.reset_core();
         self.boot_vectors().map_err(ElfError::Reset)?;
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
         Ok(result)
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
         self.reset_hardware();
         self.reset_core();
-        self.boot_vectors()
+        self.boot_vectors()?;
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        Ok(())
     }
     fn reset_hardware(&mut self) {
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
@@ -71,6 +81,8 @@ impl Stm32f411System {
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();
         self.halt = None;
+        self.sleep = SleepState::default();
+        self.boundary_dirty = true;
     }
     fn boot_vectors(&mut self) -> Result<(), String> {
         let sp = self.bus.peek(0, 4).ok_or("missing initial SP vector")?;
@@ -95,8 +107,12 @@ impl Stm32f411System {
         if self.halt.is_some() {
             return false;
         }
+        if self.sleep.kind.is_some() {
+            self.tick = Tick(self.tick.0 + 1);
+            self.service_boundary();
+            return self.halt.is_none();
+        }
         let pc = self.cpu.pc;
-        self.bus.set_now(self.tick);
         let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
@@ -111,11 +127,28 @@ impl Stm32f411System {
             &mut fused,
         );
         let result = fused.finish(outcome);
+        let touched = wrapper.touched_mmio || wrapper.touched_scs;
+        let control_exit = wrapper.touched_scs
+            || self.scs.has_control_request()
+            || self.cpu.wfi_requested
+            || self.cpu.wfe_requested
+            || self.cpu.sev_requested
+            || (self.cpu.mode == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
-        self.handle_exit(result, pc);
-        self.scs.consume_systick(self.tick.0);
+        if result.is_err() || control_exit {
+            self.handle_exit(result, pc);
+        }
+        if self.scs.systick_deadline() <= self.tick.0 {
+            self.scs.consume_systick(self.tick.0);
+        }
+        let serial_due = self.bus.next_event().is_some_and(|due| due <= self.tick);
         self.bus.set_now(self.tick);
+        if touched || serial_due {
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+        }
         self.halt.is_none()
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
@@ -129,6 +162,12 @@ impl Stm32f411System {
             self.service_boundary();
             if self.halt.is_some() {
                 break;
+            }
+            if self.sleep.kind.is_some() {
+                let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
+                self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
+                self.service_boundary();
+                continue;
             }
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
@@ -157,9 +196,7 @@ impl Stm32f411System {
                     self.executed += 1;
                     let exit = outcome.is_fault()
                         || outcome.flags().has(exit_flags)
-                        || wrapper.touched_scs
-                        || self.cpu.wfi_requested
-                        || self.cpu.wfe_requested;
+                        || wrapper.touched_scs;
                     if exit {
                         break Some((pc, fused.finish(outcome)));
                     }
@@ -176,19 +213,52 @@ impl Stm32f411System {
             }
             self.scs.consume_systick(self.tick.0);
             self.bus.set_now(self.tick);
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
         }
     }
 
     fn service_boundary(&mut self) {
-        self.bus.set_now(self.tick);
-        self.scs.consume_systick(self.tick.0);
+        if !self.boundary_dirty
+            && self.sleep.kind.is_none()
+            && self.scs.systick_deadline() > self.tick.0
+            && self.bus.next_event().is_none_or(|due| due > self.tick)
+            && !self.scs.any_pending()
+        {
+            return;
+        }
+        self.boundary_dirty = false;
+        if self.bus.now() != self.tick {
+            self.bus.set_now(self.tick);
+        }
+        if self.scs.systick_deadline() <= self.tick.0 {
+            self.scs.consume_systick(self.tick.0);
+        }
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        if !self.sleep.wake(&self.cpu, &self.scs) {
+            return;
+        }
         if !self.scs.any_pending() {
             return;
         }
-        if let Some(n) = exception::choose(&self.cpu, &self.scs)
-            && let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n)
-        {
-            self.halt = Some(reason);
+        if let Some(n) = exception::choose(&self.cpu, &self.scs) {
+            if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
+                self.halt = Some(reason);
+            } else {
+                self.sleep.event = true;
+                self.sleep.observe_pending(&self.scs);
+            }
+        }
+    }
+
+    fn sample_irq_lines(&mut self) {
+        for (id, irq) in [
+            (crate::usart::UsartId::One, 37),
+            (crate::usart::UsartId::Two, 38),
+            (crate::usart::UsartId::Six, 71),
+        ] {
+            self.scs.nvic.set_line(irq, self.bus.usart(id).irq_line());
         }
     }
 
@@ -215,6 +285,8 @@ impl Stm32f411System {
                     exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
                 {
                     self.halt = Some(reason);
+                } else {
+                    self.sleep.event = true;
                 }
                 return;
             }
@@ -234,24 +306,54 @@ impl Stm32f411System {
                 _ => String::new(),
             };
             self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
-        } else if let Err(reason) =
-            exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
-        {
-            self.halt = Some(reason);
-        } else if let Some(reason) = self.scs.take_unsupported() {
+        } else {
+            if self.cpu.mode == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc)
+            {
+                if let Err(reason) =
+                    exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
+                {
+                    self.halt = Some(reason);
+                    return;
+                }
+                self.sleep.event = true;
+                if self.cpu.mode == ExecMode::Thread
+                    && self.scs.active_count() == 0
+                    && self.scs.scr() & (1 << 1) != 0
+                {
+                    self.sleep.kind = Some(SleepKind::Wfi);
+                }
+            }
+            self.handle_hint_and_control(pc);
+        }
+    }
+
+    fn handle_hint_and_control(&mut self, pc: u32) {
+        if let Some(reason) = self.scs.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
         } else if self.scs.take_reset_request() {
             if let Err(error) = self.reset() {
                 self.halt = Some(error);
             }
         } else if self.cpu.wfi_requested {
-            self.halt = Some(format!(
-                "WFI unsupported: no exception delivery yet at PC {pc:#010x}"
-            ));
+            self.cpu.wfi_requested = false;
+            if self.scs.scr() & (1 << 2) != 0 {
+                self.halt = Some(format!(
+                    "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
+                ));
+            } else {
+                self.sleep.kind = Some(SleepKind::Wfi);
+            }
         } else if self.cpu.wfe_requested {
-            self.halt = Some(format!(
-                "WFE unsupported: no exception delivery yet at PC {pc:#010x}"
-            ));
+            self.cpu.wfe_requested = false;
+            if self.sleep.event {
+                self.sleep.event = false;
+            } else {
+                self.sleep.kind = Some(SleepKind::Wfe);
+            }
+        } else if self.cpu.sev_requested {
+            self.cpu.sev_requested = false;
+            self.sleep.event = true;
         }
     }
 
@@ -262,6 +364,18 @@ impl Stm32f411System {
     /// Report whether execution has stopped.
     pub fn is_halted(&self) -> bool {
         self.halt.is_some()
+    }
+    /// Report whether the core is waiting for an event or exception.
+    pub fn is_sleeping(&self) -> bool {
+        self.sleep.kind.is_some()
+    }
+    /// Capture the architected sleep kind.
+    pub fn sleep_kind(&self) -> Option<SleepKind> {
+        self.sleep.kind
+    }
+    /// Capture the architected event register.
+    pub fn event_register(&self) -> bool {
+        self.sleep.event
     }
     /// Describe the current halt.
     pub fn halt_reason(&self) -> Option<&str> {
@@ -297,7 +411,28 @@ impl Stm32f411System {
     }
     /// Modify memory and peripherals for setup.
     pub fn bus_mut(&mut self) -> &mut Stm32f411Bus {
+        self.boundary_dirty = true;
         &mut self.bus
+    }
+    /// Inject a host byte at a routed RX pad and latch its interrupt level.
+    pub fn inject_rx_on_pin(&mut self, port: crate::gpio::PortId, pin: usize, data: u16) -> bool {
+        let accepted = self.bus.inject_rx_on_pin(port, pin, data, self.tick);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
+    }
+    /// Queue a host wire frame at a routed RX pad.
+    pub fn push_rx_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        at: Tick,
+    ) -> bool {
+        let accepted = self.bus.push_rx_on_pin(port, pin, data, at);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
     }
     /// Inspect system control state.
     pub fn scs(&self) -> &Scs {
@@ -305,6 +440,7 @@ impl Stm32f411System {
     }
     /// Allow host setup of system control state before execution.
     pub fn scs_mut(&mut self) -> &mut Scs {
+        self.boundary_dirty = true;
         &mut self.scs
     }
     /// Read current HCLK; firmware SYSCLK switches change this value.
@@ -323,6 +459,7 @@ impl Stm32f411System {
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.boundary_dirty = true;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
         wrapper.write32(&(), address, value)

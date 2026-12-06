@@ -13,6 +13,7 @@ pub mod nvic;
 pub mod rcc;
 pub mod scs;
 pub mod silicon_map;
+pub mod sleep;
 pub mod snapshot;
 pub mod system;
 pub mod usart;

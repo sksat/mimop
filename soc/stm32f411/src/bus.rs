@@ -222,6 +222,9 @@ impl Stm32f411Bus {
             self.refresh_serial_deadline();
         }
     }
+    pub(crate) fn now(&self) -> Tick {
+        self.now
+    }
 
     fn route_completed_tx(&mut self) {
         for id in UsartId::ALL {

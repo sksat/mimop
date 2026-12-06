@@ -22,7 +22,7 @@ fn fast_fetch_matches_memory_edges() {
 }
 
 #[test]
-fn cpu_executes_and_stops_on_wfi() {
+fn cpu_executes_and_sleeps_on_wfi() {
     let mut sys = Stm32f411System::new(None);
     let mut image = [0xff; 16];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -33,9 +33,9 @@ fn cpu_executes_and_stops_on_wfi() {
     sys.reset().unwrap();
     assert!(sys.step_one());
     assert_eq!(sys.cpu().r[0], 7);
-    assert!(!sys.step_one());
+    assert!(sys.step_one());
     assert_eq!(sys.current_tick(), Tick(2));
-    assert!(sys.halt_reason().unwrap().contains("WFI unsupported"));
+    assert!(sys.is_sleeping());
 }
 
 #[test]
@@ -266,6 +266,7 @@ fn sysresetreq_keeps_undrained_pin_output_and_wire_input() {
 #[test]
 fn halted_run_until_does_not_advance_future_frames() {
     let mut sys = program(&[0xbf30]);
+    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     assert!(!sys.step_one());
     assert_eq!(sys.current_tick(), Tick(1));
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
@@ -316,6 +317,7 @@ fn cpu_firmware_enables_gpio_and_toggles_pa5() {
     image[32..34].copy_from_slice(&0xbf30u16.to_le_bytes());
     sys.bus_mut().load_flash(0, &image);
     sys.reset().unwrap();
+    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     for _ in 0..9 {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
     }
@@ -330,6 +332,7 @@ fn cpu_firmware_enables_gpio_and_toggles_pa5() {
         let mut batched = Stm32f411System::new(None);
         batched.bus_mut().load_flash(0, &image);
         batched.reset().unwrap();
+        batched.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
         while !batched.is_halted() {
             batched.run_until(Tick(batched.current_tick().0 + chunk));
         }
@@ -403,9 +406,11 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
     let mut stepped = Stm32f411System::new(None);
     stepped.bus_mut().load_flash(0, &image);
     stepped.reset().unwrap();
+    stepped.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     let mut sys = Stm32f411System::new(None);
     sys.bus_mut().load_flash(0, &image);
     sys.reset().unwrap();
+    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.run_until(Tick(10_000));
     let sr = sys.cpu_read32(m::USART2_BASE).unwrap();
     assert!(
@@ -418,7 +423,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
         sys.current_tick()
     );
     assert!(
-        sys.halt_reason().unwrap().contains("WFI"),
+        sys.halt_reason().unwrap().contains("SLEEPDEEP"),
         "{:?}",
         sys.halt_reason()
     );
@@ -440,6 +445,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
         let mut batched = Stm32f411System::new(None);
         batched.bus_mut().load_flash(0, &image);
         batched.reset().unwrap();
+        batched.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
         while !batched.is_halted() {
             batched.run_until(Tick(batched.current_tick().0 + chunk));
         }
@@ -479,6 +485,7 @@ fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
     let mut insns = vec![0xbf00; 19];
     insns.push(0xbf30);
     let mut sys = program(&insns);
+    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
     sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
     sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
@@ -496,6 +503,7 @@ fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
 
 fn configured_usart_program(words: &[u16]) -> Stm32f411System {
     let mut sys = program(words);
+    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
     sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
     sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
@@ -565,11 +573,7 @@ fn serial_frame_due_exactly_at_batch_limit_is_routed() {
 
 #[test]
 fn unsupported_exception_and_debug_instructions_halt() {
-    for (insn, reason) in [
-        (0xbf20, "WFE unsupported"),
-        (0xdf01, "SvcCall"),
-        (0xbe01, "Breakpoint"),
-    ] {
+    for (insn, reason) in [(0xdf01, "SvcCall"), (0xbe01, "Breakpoint")] {
         let mut sys = program(&[insn]);
         sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         assert!(!sys.step_one());

@@ -1,0 +1,57 @@
+//! ARMv7-M event register and sleep state (DDI 0403E B1.5.17-B1.5.19).
+use crate::{cpu::CpuState, exception, scs::Scs};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepKind {
+    Wfi,
+    Wfe,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SleepState {
+    pub kind: Option<SleepKind>,
+    pub event: bool,
+    last_pending: [u32; 3],
+    last_system: [bool; 7],
+}
+
+impl SleepState {
+    pub fn observe_pending(&mut self, scs: &Scs) {
+        let pending = scs.nvic.pending_words();
+        let active = scs.nvic.active_words();
+        let system = [2, 4, 5, 6, 11, 14, 15].map(|n| scs.raw_pending(n));
+        if scs.scr() & (1 << 4) != 0
+            && (pending
+                .iter()
+                .zip(self.last_pending)
+                .zip(active)
+                .any(|((&a, b), active)| a & !b & !active != 0)
+                || system
+                    .iter()
+                    .zip(self.last_system)
+                    .zip([2, 4, 5, 6, 11, 14, 15])
+                    .any(|((&a, b), n)| a && !b && !scs.active(n)))
+        {
+            self.event = true;
+        }
+        self.last_pending = pending;
+        self.last_system = system;
+    }
+
+    pub fn wake(&mut self, cpu: &CpuState, scs: &Scs) -> bool {
+        if self.kind.is_none() {
+            return true;
+        }
+        let exception_wakes = exception::choose_for_wake(cpu, scs).is_some();
+        match self.kind {
+            Some(SleepKind::Wfi) if exception_wakes => self.kind = None,
+            Some(SleepKind::Wfe) if self.event => {
+                self.event = false;
+                self.kind = None;
+            }
+            Some(SleepKind::Wfe) if exception_wakes => self.kind = None,
+            _ => {}
+        }
+        self.kind.is_none()
+    }
+}

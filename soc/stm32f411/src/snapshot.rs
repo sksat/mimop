@@ -95,6 +95,8 @@ pub struct UsartSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stm32f411Snapshot {
+    pub sleep: Option<crate::sleep::SleepKind>,
+    pub event_register: bool,
     pub tick: Tick,
     pub executed_instructions: u64,
     pub halt_reason: Option<String>,
@@ -118,6 +120,8 @@ impl Stm32f411Snapshot {
         let csr = timer.peek(systick::SYST_CSR);
         let clocks = sys.bus().rcc().clocks();
         Self {
+            sleep: sys.sleep_kind(),
+            event_register: sys.event_register(),
             tick: sys.current_tick(),
             executed_instructions: sys.executed_instructions(),
             halt_reason: sys.halt_reason().map(str::to_owned),

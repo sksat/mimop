@@ -234,10 +234,7 @@ impl BoardSystem for NucleoF411reSystem {
 impl BoardControl for NucleoF411reSystem {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
-            let at = self.system.current_tick();
-            self.system
-                .bus_mut()
-                .inject_rx_on_pin(PortId::A, 3, u16::from(byte), at);
+            self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
         }
     }
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
@@ -257,7 +254,6 @@ impl BoardControl for NucleoF411reSystem {
         let start = now.max(self.next_rx_start);
         if self
             .system
-            .bus_mut()
             .push_rx_on_pin(PortId::A, 3, u16::from(byte), Tick(start))
         {
             self.next_rx_start = start.saturating_add(duration);

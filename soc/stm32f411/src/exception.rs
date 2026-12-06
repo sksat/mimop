@@ -38,6 +38,24 @@ pub(crate) fn choose(cpu: &CpuState, scs: &Scs) -> Option<u16> {
         .min_by_key(|&n| (scs.priority(n), n))
 }
 
+/// WFI/WFE wake ignores PRIMASK but retains BASEPRI and FAULTMASK (DDI 0403E B1.5.19).
+pub(crate) fn choose_for_wake(cpu: &CpuState, scs: &Scs) -> Option<u16> {
+    let mut priority = scs
+        .active_exceptions()
+        .map(|n| scs.group_priority(scs.priority(n)))
+        .min()
+        .unwrap_or(256);
+    if cpu.basepri != 0 {
+        priority = priority.min(scs.group_priority(cpu.basepri as i16));
+    }
+    if cpu.faultmask {
+        priority = priority.min(-1);
+    }
+    scs.pending_exceptions()
+        .filter(|&n| scs.group_priority(scs.priority(n)) < priority)
+        .min_by_key(|&n| (scs.priority(n), n))
+}
+
 fn vector(bus: &mut Stm32f411Bus, scs: &mut Scs, n: u16) -> Result<(u16, u32), String> {
     let address = scs.vtor().wrapping_add(u32::from(n) * 4);
     match bus.read32(&(), address) {

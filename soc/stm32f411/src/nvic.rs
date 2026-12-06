@@ -113,6 +113,13 @@ impl Nvic {
     pub fn any_pending(&self) -> bool {
         self.pending.iter().any(|&v| v != 0)
     }
+    /// Inspect raw pending transitions, including disabled IRQs.
+    pub(crate) fn pending_words(&self) -> [u32; 3] {
+        self.pending
+    }
+    pub(crate) fn active_words(&self) -> [u32; 3] {
+        self.active
+    }
     /// Skip arbitration when no external IRQ is deliverable.
     pub fn any_pending_enabled(&self) -> bool {
         (0..3).any(|i| self.pending[i] & self.enabled[i] != 0)
