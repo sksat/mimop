@@ -17,6 +17,15 @@ it("keeps the pin buttons out of the DOM while collapsed", () => {
   expect(screen.getByRole("button", { name: /GP3:/ })).toBeTruthy();
 });
 
+it("keeps the Nucleo B1 pin out of the drive list", () => {
+  const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive: vi.fn(), caps: { gpioDriveLo: -1, gpioDriveHi: -1, buttons: ["B1"], adcChannels: 0, uartPorts: 0, reset: true } };
+  const { container } = render(<PinInputList board="nucleo-f411re" input={input} />);
+  openList(container);
+  expect(screen.queryByRole("button", { name: /^(B1|PC13):/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /D13:/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /PA11:/ })).toBeTruthy();
+});
+
 it("offers labeled pin controls and keeps pending drives locked", () => {
   const onDrive = vi.fn();
   const input = { enabled: true, driven: new Map<number, "high" | "low">(), pending: new Map<number, "high" | "low" | "release">(), onDrive, caps: { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true } };

@@ -31,6 +31,17 @@ export function getBoardInfo(id: Board): BoardInfo {
 export const MAX_UART_PORTS = 2;
 
 /**
+ * Buttons the board drawing renders itself, with the GPIO each is wired to
+ * (Nucleo B1: PC13, UM1724). RecordedInputs and the drive-pin list leave
+ * these out so each button has a single control: a second, latched control
+ * (a held panel button or a GPIO drive on the same pin) would keep the pin
+ * asserted after the drawing's button is released.
+ */
+export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = {
+  "nucleo-f411re": { B1: 45 },
+};
+
+/**
  * WF-D: the UART ports the workbench surfaces for each board.
  *
  * Keyed on the *SoC's* UART count, deliberately not on what the
@@ -48,15 +59,6 @@ export const MAX_UART_PORTS = 2;
  * `BoardSystem::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
  */
-/**
- * Buttons the board drawing renders itself. RecordedInputs leaves these out
- * so each button has a single held state; two independent controls could
- * send a release while the other still shows the button held.
- */
-export const BOARD_ART_BUTTONS: Partial<Record<Board, readonly string[]>> = {
-  "nucleo-f411re": ["B1"],
-};
-
 export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   pico: [0, 1],
   pico2: [0, 1],

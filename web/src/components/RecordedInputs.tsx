@@ -31,8 +31,8 @@ export function RecordedInputs({
   board, recording, sysClkHz, endTick, buttons, enabled, running = false, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
-  const artButtons = BOARD_ART_BUTTONS[board] ?? [];
-  const panelButtons = buttons.filter((name) => !artButtons.includes(name));
+  const artButtons = BOARD_ART_BUTTONS[board] ?? {};
+  const panelButtons = buttons.filter((name) => !Object.hasOwn(artButtons, name));
   const reason = running ? "Pause to export the recording" : exportBlockReason(recording);
   const toml = () => toInputScriptToml(recording.entries, { board, endTick, sysClkHz });
   const copy = async () => {
