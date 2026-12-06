@@ -28,11 +28,19 @@ pub struct ErrataArgs {
     pub variant: VariantArgs,
 }
 
+fn board_name(board: Board) -> &'static str {
+    match board {
+        Board::ArduinoUno => "Arduino UNO",
+        Board::NucleoF411re => "Nucleo-F411RE",
+        _ => unreachable!(),
+    }
+}
+
 pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
     match board {
         Board::Pico | Board::XiaoRp2040 => Some(essiun_rp2040::errata::ERRATA),
         Board::Pico2 | Board::XiaoRp2350 => Some(essiun_rp2350::errata::ERRATA),
-        Board::ArduinoUno => None,
+        Board::ArduinoUno | Board::NucleoF411re => None,
     }
 }
 
@@ -42,7 +50,10 @@ pub fn resolve(
 ) -> Result<Option<(ErrataConfig, ErrataSet)>, String> {
     let Some(table) = table(board) else {
         return if args.stepping.is_some() || args.package.is_some() || !args.overrides.is_empty() {
-            Err("Arduino UNO does not support --stepping, --package, or --erratum".into())
+            Err(format!(
+                "{} does not support --stepping, --package, or --erratum",
+                board_name(board)
+            ))
         } else {
             Ok(None)
         };
@@ -52,7 +63,7 @@ pub fn resolve(
         Board::XiaoRp2040 => essiun_xiao_rp2040::DEFAULT_VARIANT,
         Board::Pico2 => essiun_rp_pico2::DEFAULT_VARIANT,
         Board::XiaoRp2350 => essiun_xiao_rp2350::DEFAULT_VARIANT,
-        Board::ArduinoUno => unreachable!(),
+        Board::ArduinoUno | Board::NucleoF411re => unreachable!(),
     };
     let stepping = args.stepping.unwrap_or(default.stepping);
     if std::mem::discriminant(&stepping) != std::mem::discriminant(&default.stepping) {
@@ -109,7 +120,10 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
             return 2;
         }
     }) else {
-        eprintln!("error: Arduino UNO has no RP errata registry");
+        eprintln!(
+            "error: {} has no RP errata registry",
+            board_name(args.board)
+        );
         return 2;
     };
     println!(

@@ -941,12 +941,14 @@ dependencies = [
  "essiun-atmega328p",
  "essiun-circuit",
  "essiun-core",
+ "essiun-nucleo-f411re",
  "essiun-rp-common",
  "essiun-rp-pico",
  "essiun-rp-pico2",
  "essiun-rp2040",
  "essiun-rp2350",
  "essiun-scenario",
+ "essiun-stm32f411",
  "essiun-testkit",
  "essiun-wave",
  "essiun-xiao-rp2040",
@@ -1033,6 +1035,16 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "essiun-nucleo-f411re"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-cortex-m",
+ "essiun-stm32f411",
+ "essiun-testkit",
 ]
 
 [[package]]

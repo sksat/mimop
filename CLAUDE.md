@@ -86,6 +86,9 @@ cargo run -p essiun -- run firmware.elf --board pico2 --stepping A2 --package qf
 
 # AVR / Arduino UNO
 cargo run -p essiun -- run firmware.elf --board arduino-uno
+
+# STM32F411RE / Nucleo-F411RE
+cargo run -p essiun -- run firmware.elf --board nucleo-f411re
 ```
 
 ## Code Quality Checks

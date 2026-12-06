@@ -12,6 +12,7 @@ use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
+use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::system::Rp2040System;
@@ -43,6 +44,9 @@ pub enum Board {
     /// Arduino UNO (ATmega328P)
     #[value(name = "arduino-uno")]
     ArduinoUno,
+    /// ST Nucleo-F411RE (STM32F411RE)
+    #[value(name = "nucleo-f411re")]
+    NucleoF411re,
 }
 
 /// `--fault-policy` values (boards with architectural fault delivery:
@@ -575,6 +579,19 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
+impl CliBoard for NucleoF411reSystem {
+    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        if !is_elf(data) {
+            return Err("Nucleo-F411RE currently accepts ELF firmware only".into());
+        }
+        BoardSystemTrait::load_elf(self, data)?;
+        if args.verbose {
+            eprintln!("Nucleo-F411RE ELF loaded: {} bytes", data.len());
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn create_board(
     board: Board,
     variant: &VariantArgs,
@@ -594,10 +611,14 @@ pub(crate) fn create_board(
             Board::XiaoRp2350 => {
                 Box::new(XiaoRp2350System::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
-            Board::ArduinoUno => unreachable!(),
+            Board::ArduinoUno | Board::NucleoF411re => unreachable!(),
         })
     } else {
-        Ok(Box::new(ArduinoUnoSystem::new()))
+        Ok(match board {
+            Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
+            Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
+            _ => unreachable!(),
+        })
     }
 }
 

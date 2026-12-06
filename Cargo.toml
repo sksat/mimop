@@ -18,6 +18,7 @@ members = [
     "board/xiao-rp2040",
     "board/xiao-rp2350",
     "board/arduino-uno",
+    "board/nucleo-f411re",
     "cli",
     "testkit",
     "perf/icount",

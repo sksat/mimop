@@ -8,11 +8,14 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-description = "STM32F411 SoC peripheral models for the essiun microcontroller emulator"
+documentation = "https://docs.rs/essiun-stm32f411"
+description = "STM32F411 SoC emulator (Cortex-M4F) for the essiun microcontroller emulator"
 keywords = ["stm32", "stm32f411", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
-# Not published until a board profile exists.
-publish = false
+# Ship the library sources only. Tests stay in the repository: they read
+# the ST SVD from the third_party/cmsis-svd-stm32 submodule.
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }

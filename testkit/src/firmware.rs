@@ -49,6 +49,40 @@ fn m33_firmware_dir(manifest_dir: &str) -> PathBuf {
     candidates[0].clone()
 }
 
+/// Build a Nucleo-F411RE Cortex-M4 assembly ELF with its flash/SRAM script.
+/// Missing ARM GCC/binutils skip locally; a present but failing toolchain panics.
+pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware"),
+        manifest.join("../../board/nucleo-f411re/tests/firmware"),
+        manifest.join("../board/nucleo-f411re/tests/firmware"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("f411.ld").exists())
+        .unwrap_or(&candidates[0]);
+    let out = build_scratch_dir();
+    let elf = out.join(format!("{name}.elf"));
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args([
+                "-mcpu=cortex-m4",
+                "-mthumb",
+                "-nostdlib",
+                "-Wl,--build-id=none",
+            ])
+            .arg(format!("-Wl,-T,{}", dir.join("f411.ld").display()))
+            .arg(dir.join(format!("{name}.s")))
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
+}
+
 /// ELFs built from the unmodified pico-sdk RP2350 examples.
 pub struct SdkElfs {
     pub hello_serial: Vec<u8>,
@@ -1212,8 +1246,7 @@ mod tests {
     const ARM_C: [&str; 3] = ["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"];
 
     /// A throwaway "crate" whose `tests/firmware/` holds the given files
-    /// plus the real RP2350 linker script (both firmware-dir resolvers
-    /// accept any directory containing `minimal.ld`).
+    /// plus the real RP2350 and F411 linker scripts.
     fn fake_manifest(files: &[(&str, &str)]) -> (crate::scratch::ScratchDir, String) {
         let scratch = build_scratch_dir();
         let root = scratch.join("manifest");
@@ -1221,6 +1254,9 @@ mod tests {
         std::fs::create_dir_all(&fw).unwrap();
         let ld = m33_firmware_dir(env!("CARGO_MANIFEST_DIR")).join("minimal.ld");
         std::fs::copy(ld, fw.join("minimal.ld")).unwrap();
+        let f411 = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../board/nucleo-f411re/tests/firmware/f411.ld");
+        std::fs::copy(f411, fw.join("f411.ld")).unwrap();
         for (name, body) in files {
             std::fs::write(fw.join(name), body).unwrap();
         }
@@ -1282,6 +1318,11 @@ mod tests {
             build_m33_asm(&m, "bad")
         });
         expect_build_panic("build_asm", "this_is_not_an_insn", || build_asm(&m, "bad"));
+        if has_tools(&ARM_C) {
+            expect_build_panic("build_m4_asm", "this_is_not_an_insn", || {
+                build_m4_asm(&m, "bad")
+            });
+        }
     }
 
     #[test]
@@ -1294,6 +1335,11 @@ mod tests {
             build_m33_asm(&m, "linkfail")
         });
         expect_build_panic("build_asm", "no_such_symbol", || build_asm(&m, "linkfail"));
+        if has_tools(&ARM_C) {
+            expect_build_panic("build_m4_asm", "no_such_symbol", || {
+                build_m4_asm(&m, "linkfail")
+            });
+        }
     }
 
     #[test]
@@ -1342,6 +1388,7 @@ mod tests {
         if has_tools(&ARM_C) {
             for elf in [
                 build_m33_asm(&m, "good"),
+                build_m4_asm(&m, "good"),
                 build_asm(&m, "good"),
                 build_m33_c(&m, "good"),
                 build_c(&m, "good"),

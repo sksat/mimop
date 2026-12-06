@@ -473,6 +473,26 @@ impl Usart {
         self.clock_enabled = clock_enabled;
     }
 
+    /// Side-effect-free register view for board VCP timing and capability checks.
+    pub fn config(&self, offset: u32) -> Option<u32> {
+        Some(match offset {
+            reg::BRR => self.brr,
+            reg::CR1 => self.cr1,
+            reg::CR2 => self.cr2,
+            _ => return None,
+        })
+    }
+
+    /// Current frame duration in HCLK ticks, if BRR is configured.
+    pub fn frame_ticks(&self) -> Option<u64> {
+        self.duration()
+    }
+
+    /// Whether the programmed receiver and its APB clock are active.
+    pub fn rx_enabled(&self) -> bool {
+        self.enabled_rx()
+    }
+
     /// Deliver a byte immediately; this host path does not raise IDLE.
     pub fn inject_rx(&mut self, data: u16, now: Tick) {
         self.sync(now);

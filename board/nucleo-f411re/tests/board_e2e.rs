@@ -1,0 +1,147 @@
+use essiun_core::board::{BoardSystem, FaultPolicy, LedStates};
+use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::time::Tick;
+use essiun_nucleo_f411re::NucleoF411reSystem;
+use essiun_stm32f411::gpio::PortId;
+
+const HELLO: &[u8] = b"Hello, Nucleo!\r\n";
+fn firmware(name: &str) -> Option<Vec<u8>> {
+    essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
+}
+fn run_trace(elf: &[u8]) -> (Vec<u8>, Vec<(u64, bool)>, u64) {
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(elf).unwrap();
+    let mut trace = Vec::new();
+    let mut previous = false;
+    for _ in 0..60_000 {
+        assert!(
+            board.step_one(),
+            "{}",
+            board.halt_reason().unwrap_or("stopped")
+        );
+        let on = board.led_on();
+        if on != previous {
+            trace.push((board.current_tick().0, on));
+            previous = on;
+        }
+    }
+    assert!(!board.is_halted());
+    assert_eq!(board.led_states(), LedStates::Single { on: false });
+    (board.drain_uart_tx(0), trace, board.current_tick().0)
+}
+#[test]
+fn hello_uart_led_trace_and_determinism() {
+    let Some(elf) = firmware("hello") else {
+        return;
+    };
+    let first = run_trace(&elf);
+    assert_eq!(first.0, HELLO);
+    assert_eq!(first.1.len(), 6);
+    for (i, &(tick, on)) in first.1.iter().enumerate() {
+        assert_eq!(on, i % 2 == 0);
+        if i > 0 {
+            let delta = tick - first.1[i - 1].0;
+            assert!((100..1000).contains(&delta), "edge {i}: {delta}");
+        }
+    }
+    assert_eq!(first, run_trace(&elf));
+}
+#[test]
+fn brr_sets_frame_period() {
+    let Some(elf) = firmware("hello") else {
+        return;
+    };
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(60_000));
+    let frames = board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2);
+    assert_eq!(frames.len(), HELLO.len());
+    for pair in frames.windows(2) {
+        assert_eq!(pair[1].end.0 - pair[0].end.0, 1390);
+    }
+    let config = board.uart_tx_line_config(0).unwrap();
+    assert_eq!(config.bit_ticks_num / config.bit_ticks_den, 139);
+}
+#[test]
+fn wrong_af_suppresses_vcp_bytes() {
+    let Some(elf) = firmware("wrong_af") else {
+        return;
+    };
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(60_000));
+    assert_eq!(board.drain_uart_tx(0), b"");
+    assert!(!board.is_halted());
+}
+#[test]
+fn board_pins_button_and_fault_policy() {
+    let mut board = NucleoF411reSystem::new();
+    for (name, pin) in [
+        ("PA5", 5),
+        ("LD2", 5),
+        ("LED", 5),
+        ("PB0", 16),
+        ("PC13", 45),
+        ("B1", 45),
+        ("PD15", 63),
+        ("TX", 2),
+        ("PA3", 3),
+    ] {
+        assert_eq!(board.pin_by_name(name), Some(pin));
+        assert_eq!(board.pin_by_name(&board.pin_label(pin)), Some(pin));
+    }
+    assert_eq!(board.pin_by_name("PE0"), None);
+    assert_eq!(board.gpio_output_state().pin_count, 64);
+    assert_ne!(board.gpio_pad_levels().unwrap() & (1u64 << 45), 0);
+    board.set_button("user", true).unwrap();
+    assert_eq!(board.gpio_pad_levels().unwrap() & (1u64 << 45), 0);
+    board.set_button("B1", false).unwrap();
+    assert_ne!(board.gpio_pad_levels().unwrap() & (1u64 << 45), 0);
+    board.drive_gpio(0, Some(true)).unwrap();
+    assert_ne!(board.gpio_pad_levels().unwrap() & 1, 0);
+    assert_eq!(board.fault_policy(), Some(FaultPolicy::HaltBeforeDelivery));
+    assert!(
+        board
+            .set_fault_policy(FaultPolicy::Deliver)
+            .unwrap_err()
+            .contains("not implemented")
+    );
+}
+
+#[test]
+fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
+    use essiun_core::board::{BoardControl, UartRxAccept};
+    let Some(elf) = firmware("hello") else {
+        return;
+    };
+    let mut board = NucleoF411reSystem::new();
+    board.drive_gpio(0, Some(true)).unwrap();
+    board.load_elf(&elf).unwrap();
+    assert_ne!(board.gpio_pad_levels().unwrap() & 1, 0);
+    board.run_until(Tick(1000));
+    board.push_uart_rx(0, b'A');
+    assert_ne!(
+        board.soc_mut().cpu_read32(0x4000_4400).unwrap() & (1 << 5),
+        0
+    );
+    assert_eq!(
+        board.soc_mut().cpu_read32(0x4000_4404).unwrap(),
+        u32::from(b'A')
+    );
+    let due = match board.push_uart_rx_paced(0, b'B') {
+        UartRxAccept::Accepted {
+            due_tick: Some(due),
+        } => due,
+        other => panic!("paced RX rejected: {other:?}"),
+    };
+    assert_eq!(due - board.current_tick().0, 1390);
+    board.run_until(Tick(due));
+    assert_ne!(
+        board.soc_mut().cpu_read32(0x4000_4400).unwrap() & (1 << 5),
+        0
+    );
+    assert_eq!(
+        board.soc_mut().cpu_read32(0x4000_4404).unwrap(),
+        u32::from(b'B')
+    );
+}

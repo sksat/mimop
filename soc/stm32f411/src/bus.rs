@@ -199,6 +199,15 @@ impl Stm32f411Bus {
         std::mem::take(&mut self.pin_tx[port.index()][pin])
     }
 
+    /// Inject an immediate byte only through a configured USART RX pad.
+    pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        self.usart[id.index()].inject_rx(data, now);
+        true
+    }
+
     /// Inject a frame only through a configured USART RX alternate function.
     pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {

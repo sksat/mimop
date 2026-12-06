@@ -25,7 +25,7 @@ impl BoardTypeInfo {
         let prefixes: &[&str] = if name == "arduino-uno" {
             &["D", "A", "PB", "PC", "PD"]
         } else {
-            &["GP", "gpio", "D", "A", "PB", "PC", "PD"]
+            &["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"]
         };
         for prefix in prefixes {
             for n in 0..64 {
@@ -79,7 +79,7 @@ fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
         .filter(|(_, pin)| *pin < gpio_count)
         .map(|(alias, _)| alias.as_str())
         .collect();
-    let families = ["GP", "gpio", "D", "A", "PB", "PC", "PD"];
+    let families = ["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"];
     aliases.sort_by_key(|alias| {
         let family = families
             .iter()
