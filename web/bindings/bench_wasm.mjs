@@ -1,43 +1,40 @@
-import { readFileSync } from "fs";
-import { fileURLToPath } from "url";
-import { dirname, join, resolve } from "path";
-import { createRequire } from "module";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { createRequire } from "node:module";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-
-// Load WASM module via Node.js target build
-const { EmulatorBridge } = require(resolve(__dirname, "pkg-node", "essiun_wasm.js"));
-
-// Load firmware
-const elfPath = join(__dirname, "..", "..", "soc", "rp2040", "tests", "firmware", "blink_simple.elf");
-const elfData = readFileSync(elfPath);
-
-// Benchmark step_batch
-const STEPS = 1_000_000;
-const ITERATIONS = 5;
-
-console.log(`Benchmarking WASM: ${STEPS} steps x ${ITERATIONS} iterations\n`);
-
-const results = [];
-for (let i = 0; i < ITERATIONS; i++) {
-  const bridge = new EmulatorBridge("pico");
-  bridge.load_elf(new Uint8Array(elfData));
-
+const { EmulatorBridge } = require(resolve(here, "pkg-node", "essiun_wasm.js"));
+const [board = "pico", firmware = resolve(here, "../../soc/rp2040/tests/firmware/blink_simple.elf"), budgetArg] = process.argv.slice(2);
+const budget = budgetArg === undefined ? 1_000_000 : Number(budgetArg);
+if (!Number.isSafeInteger(budget) || budget <= 0) {
+  throw Error("tick budget must be a positive safe integer");
+}
+const elf = readFileSync(resolve(firmware));
+const runs = [];
+for (let run = 0; run < 5; run++) {
+  const bridge = new EmulatorBridge(board);
+  bridge.load_elf(new Uint8Array(elf));
   const start = performance.now();
-  const actual = bridge.step_batch(STEPS);
-  const elapsed = performance.now() - start;
-
-  const stepsPerSec = (actual / elapsed) * 1000;
-  const pctRealtime = (stepsPerSec / 125_000_000) * 100;
-  results.push({ actual, elapsed, stepsPerSec, pctRealtime });
-
-  console.log(
-    `  Run ${i + 1}: ${actual} steps in ${elapsed.toFixed(1)}ms → ${(stepsPerSec / 1e6).toFixed(2)}M steps/sec (${pctRealtime.toFixed(1)}% of 125MHz)`
-  );
+  if (budgetArg === undefined) {
+    bridge.step_batch(budget);
+  } else {
+    for (let done = 0; done < budget; done += 4_000_000) {
+      bridge.run_slice(Math.min(4_000_000, budget - done));
+    }
+  }
+  const seconds = (performance.now() - start) / 1000;
+  const ticks = bridge.current_tick();
+  const rate = ticks / seconds;
+  runs.push(rate);
+  console.log(`Run ${run + 1}: ${ticks} ticks in ${seconds.toFixed(3)} s; ${(rate / 1e6).toFixed(2)}M ticks/s`);
   bridge.free();
 }
-
-const avgStepsPerSec = results.reduce((a, r) => a + r.stepsPerSec, 0) / results.length;
-const avgPct = (avgStepsPerSec / 125_000_000) * 100;
-console.log(`\nAverage: ${(avgStepsPerSec / 1e6).toFixed(2)}M steps/sec (${avgPct.toFixed(1)}% of 125MHz realtime)`);
+if (budgetArg === undefined) {
+  const average = runs.reduce((sum, rate) => sum + rate, 0) / runs.length;
+  console.log(`Average: ${(average / 1e6).toFixed(2)}M steps/s (${(average / 125_000_000 * 100).toFixed(1)}% of 125MHz realtime)`);
+} else {
+  runs.sort((a, b) => a - b);
+  console.log(`Median: ${(runs[2] / 1e6).toFixed(2)}M ticks/s`);
+}

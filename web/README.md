@@ -31,7 +31,7 @@ Once firmware is loaded, the GPIO pin labels on the board drawing are
 buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
-**RUN (reset)** on the Pico boards, **RESET** on the XIAO boards and the Arduino UNO and Nucleo-F411RE.
+**RUN (reset)** on the Pico boards, **RESET** on the XIAO, Arduino UNO, and Nucleo-F411RE boards. The Nucleo drawing also has a B1 control: press and hold it to keep the user button down.
 It resets the chip without reloading the firmware, and the tick keeps
 counting.
 
