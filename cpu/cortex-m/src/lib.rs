@@ -5,3 +5,7 @@
 
 pub mod mainline;
 pub mod v6m;
+
+// Macro expansions use this path to avoid requiring a fixed dependency name in SoC crates.
+#[doc(hidden)]
+pub use essiun_core as __core;

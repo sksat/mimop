@@ -1,3 +1,8 @@
+//! Armv8-M Mainline / Armv7E-M core shared by SoCs and parameterised by a
+//! [`MainlineProfile`].
+//! The fused-loop entry is provided by [`mainline_fused_entry!`](crate::mainline_fused_entry)
+//! and expanded in each SoC crate so its slow paths retain internal linkage.
+
 pub mod coproc_access;
 pub mod cortex_m4f;
 pub mod decode;

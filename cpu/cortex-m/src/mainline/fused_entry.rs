@@ -5,7 +5,7 @@
 #[doc(hidden)]
 macro_rules! mainline_fused_entry {
     ($vis:vis) => {
-        use essiun_core::bus::BusAccessor;
+        use $crate::__core::bus::BusAccessor;
         use $crate::mainline::decode::{self, DecodeError, DecodedInsn};
         use $crate::mainline::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
         use $crate::mainline::execute::{
