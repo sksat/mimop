@@ -477,6 +477,18 @@ impl Usart {
         self.rx = std::mem::take(&mut previous.rx);
     }
 
+    /// Side-effect-free status and configuration view for snapshots.
+    pub(crate) fn snapshot_registers(&self) -> (u32, u32, u32, u32, u32, bool) {
+        (
+            self.sr,
+            self.cr1,
+            self.cr2,
+            self.cr3,
+            self.brr,
+            self.shift.is_some(),
+        )
+    }
+
     /// Side-effect-free register view for board VCP timing and capability checks.
     pub fn config(&self, offset: u32) -> Option<u32> {
         Some(match offset {

@@ -63,7 +63,7 @@ impl Stm32f411System {
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
     }
     fn reset_core(&mut self) {
-        self.scs = Scs::new();
+        self.scs.reset_at(self.tick.0);
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();
         self.halt = None;
@@ -106,6 +106,7 @@ impl Stm32f411System {
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         self.handle_exit(result, pc);
+        self.check_systick();
         self.bus.set_now(self.tick);
         self.halt.is_none()
     }
@@ -118,7 +119,8 @@ impl Stm32f411System {
         self.bus.set_now(self.tick);
         while self.tick < limit && self.halt.is_none() {
             let mut fused = FusedState::new();
-            let batch_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+            let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+            let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
             let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
             let cold = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
@@ -155,7 +157,17 @@ impl Stm32f411System {
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
             }
+            self.check_systick();
             self.bus.set_now(self.tick);
+        }
+    }
+
+    fn check_systick(&mut self) {
+        if self.halt.is_none() && self.scs.advance_systick(self.tick.0) {
+            self.halt = Some(format!(
+                "unsupported: SysTick exception pend at tick {}",
+                self.tick.0
+            ));
         }
     }
 
@@ -199,6 +211,10 @@ impl Stm32f411System {
         }
     }
 
+    /// Capture a side-effect-free state view at the current virtual tick.
+    pub fn snapshot(&self) -> crate::snapshot::Stm32f411Snapshot {
+        crate::snapshot::Stm32f411Snapshot::capture(self)
+    }
     /// Report whether execution has stopped.
     pub fn is_halted(&self) -> bool {
         self.halt.is_some()

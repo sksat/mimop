@@ -10,6 +10,7 @@ pub mod gpio;
 pub mod memory_map;
 pub mod rcc;
 pub mod scs;
+pub mod snapshot;
 pub mod system;
 pub mod usart;
 

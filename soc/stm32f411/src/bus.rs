@@ -14,7 +14,7 @@
 use crate::{
     dbgmcu::Dbgmcu,
     flash_interface::FlashInterface,
-    gpio::{GpioPort, PortId},
+    gpio::{GpioPort, PinDrive, PortId},
     memory_map as m,
     rcc::{PeripheralBlock, PeripheralId, Rcc},
     usart::{Usart, UsartId},
@@ -51,6 +51,15 @@ enum Target {
     Dbg(u32),
 }
 
+/// One observed GPIO pad level transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PadEdge {
+    pub tick: Tick,
+    pub port: PortId,
+    pub pin: u8,
+    pub level: bool,
+}
+
 /// Owns flash, SRAM, and the modelled STM32F411 peripheral banks.
 pub struct Stm32f411Bus {
     flash: Vec<u8>,
@@ -65,6 +74,7 @@ pub struct Stm32f411Bus {
     next_serial_event: std::cell::Cell<Option<Tick>>,
     serial_deadline_dirty: std::cell::Cell<bool>,
     reset: HashSet<PeripheralId>,
+    pad_edges: Option<Vec<PadEdge>>,
 }
 
 /// Mutable RCC view that propagates clock and reset changes when released.
@@ -122,6 +132,7 @@ impl Stm32f411Bus {
             next_serial_event: std::cell::Cell::new(None),
             serial_deadline_dirty: std::cell::Cell::new(false),
             reset: HashSet::new(),
+            pad_edges: None,
         };
         bus.refresh_rcc();
         bus
@@ -137,6 +148,7 @@ impl Stm32f411Bus {
         let mut fresh = Self::new(hse_hz);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
+        fresh.pad_edges = self.pad_edges.take();
         for port in PortId::ALL {
             for (pin, level) in self.gpio[port.index()]
                 .external_inputs()
@@ -152,6 +164,23 @@ impl Stm32f411Bus {
         fresh.serial_deadline_dirty.set(true);
         fresh.set_now(now);
         fresh
+    }
+
+    /// Enable or disable recording of resolved GPIO pad level changes.
+    pub fn set_pad_edge_recording(&mut self, enabled: bool) {
+        if enabled {
+            self.pad_edges.get_or_insert_with(Vec::new);
+        } else {
+            self.pad_edges = None;
+        }
+    }
+
+    /// Drain recorded pad transitions.
+    pub fn take_pad_edges(&mut self) -> Vec<PadEdge> {
+        self.pad_edges
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// Load SRAM bytes relative to its base.
@@ -447,12 +476,36 @@ impl Stm32f411Bus {
             }
             Target::FlashIf(offset) => self.flash_if.write(offset & !3, value, lanes),
             Target::Gpio(index, offset) => {
+                let old_output = self
+                    .pad_edges
+                    .as_ref()
+                    .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()));
                 self.gpio[index].write(offset & !3, value, lanes);
                 if matches!(
                     offset & !3,
                     crate::gpio::reg::MODER | crate::gpio::reg::AFRL | crate::gpio::reg::AFRH
                 ) {
                     self.refresh_af_outputs();
+                }
+                if let Some((old_levels, old_drive)) = old_output {
+                    let new_levels = self.gpio[index].pad_levels();
+                    let new_drive = self.gpio[index].drive();
+                    let changed = old_levels ^ new_levels;
+                    if let Some(edges) = &mut self.pad_edges {
+                        for pin in 0..16 {
+                            if changed & (1 << pin) != 0
+                                && (matches!(old_drive[pin], PinDrive::Low | PinDrive::High)
+                                    || matches!(new_drive[pin], PinDrive::Low | PinDrive::High))
+                            {
+                                edges.push(PadEdge {
+                                    tick: self.now,
+                                    port: PortId::ALL[index],
+                                    pin: pin as u8,
+                                    level: new_levels & (1 << pin) != 0,
+                                });
+                            }
+                        }
+                    }
                 }
             }
             Target::Usart(index, offset) => {

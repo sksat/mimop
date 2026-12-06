@@ -1,10 +1,11 @@
 //! Cortex-M4 r0p1 system control registers (DDI 0403E B3.2, PM0214).
-//! Exception delivery, SysTick, NVIC, STIR, MPU and debug registers are absent:
+//! Exception delivery, NVIC, STIR, MPU and debug registers are absent:
 //! accesses to those addresses fault instead of pretending that interrupts work.
 //! Implemented registers are word only, except SHPR1–3 and CFSR lanes. A request to
 //! pend an exception is reported to the system as an unsupported halt.
 use essiun_core::bus::BusError;
 use essiun_cortex_m::mainline::exception::LazyFpContext;
+use essiun_cortex_m::v6m::systick::{self, SysTick};
 
 const BASE: u32 = 0xe000_e000;
 #[derive(Debug)]
@@ -27,6 +28,7 @@ pub struct Scs {
     fpdscr: u32,
     pend: bool,
     reset_request: bool,
+    systick: SysTick,
 }
 impl Scs {
     /// Create reset system control state.
@@ -49,7 +51,51 @@ impl Scs {
             fpdscr: 0,
             pend: false,
             reset_request: false,
+            systick: SysTick::new(8),
         }
+    }
+    /// Reset the lazy timer at the current virtual tick.
+    pub(crate) fn reset_at(&mut self, now: u64) {
+        *self = Self::new();
+        self.systick.advance(now);
+    }
+    /// Next SysTick transition that would require exception delivery.
+    pub(crate) fn systick_deadline(&self) -> u64 {
+        if self.systick.tickint() {
+            self.systick.next_fire()
+        } else {
+            systick::NEVER
+        }
+    }
+    /// Advance the counter and report an unsupported exception transition.
+    pub(crate) fn advance_systick(&mut self, now: u64) -> bool {
+        self.systick.advance(now) > 0 && self.systick.tickint()
+    }
+    /// Side-effect-free timer view at a virtual tick.
+    pub(crate) fn systick_at(&self, now: u64) -> SysTick {
+        self.systick.view_at(now).0
+    }
+    /// Read a SysTick register at the CPU access tick.
+    pub(crate) fn read_at(&mut self, address: u32, now: u64) -> Result<u32, BusError> {
+        let offset = address.wrapping_sub(BASE);
+        if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
+            self.systick.advance(now);
+            return Ok(if offset == systick::SYST_CALIB {
+                12500
+            } else {
+                self.systick.read(offset)
+            });
+        }
+        self.read(address)
+    }
+    /// Write a SysTick register at the CPU access tick.
+    pub(crate) fn write_at(&mut self, address: u32, value: u32, now: u64) -> Result<(), BusError> {
+        let offset = address.wrapping_sub(BASE);
+        if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
+            self.systick.write_on_tick(offset, value, now);
+            return Ok(());
+        }
+        self.write(address, value)
     }
     /// Consume an unsupported exception pend request.
     pub fn take_pend(&mut self) -> bool {
@@ -63,6 +109,14 @@ impl Scs {
     pub fn read(&self, address: u32) -> Result<u32, BusError> {
         let offset = address.wrapping_sub(BASE);
         let v = match offset {
+            0x010..=0x01c if offset & 3 == 0 => {
+                // RM0383 §10.1.1: TENMS = 12500 at the 12.5 MHz HCLK/8 maximum.
+                if offset == systick::SYST_CALIB {
+                    12500
+                } else {
+                    self.systick.peek(offset)
+                }
+            }
             0x004 => 2, // ICTR: 86 external IRQs occupy three groups.
             0xd00 => 0x410f_c241,
             0xd04 => 0,

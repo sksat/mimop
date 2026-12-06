@@ -1,0 +1,178 @@
+//! Side-effect-free STM32F411 point-in-time state capture.
+use crate::{
+    gpio::{PortId, reg as gpio_reg},
+    system::Stm32f411System,
+    usart::UsartId,
+};
+use essiun_core::time::Tick;
+use essiun_cortex_m::mainline::state::ExecMode;
+use essiun_cortex_m::v6m::systick;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpuSnapshot {
+    pub r: [u32; 13],
+    pub sp: u32,
+    pub lr: u32,
+    pub pc: u32,
+    pub msp: u32,
+    pub psp: u32,
+    pub xpsr: u32,
+    pub primask: bool,
+    pub basepri: u8,
+    pub faultmask: bool,
+    pub control: u8,
+    pub fpscr: u32,
+    pub s: [u32; 32],
+    pub mode: ExecMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScsSnapshot {
+    pub vtor: u32,
+    pub aircr_prigroup: u32,
+    pub scr: u32,
+    pub ccr: u32,
+    pub shpr: [u32; 3],
+    pub shcsr: u32,
+    pub cfsr: u32,
+    pub hfsr: u32,
+    pub cpacr: u32,
+    pub fpccr: u32,
+    pub fpcar: u32,
+    pub fpdscr: u32,
+    pub systick_csr: u32,
+    pub systick_rvr: u32,
+    pub systick_cvr: u32,
+    pub systick_countflag: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RccSnapshot {
+    pub sysclk_hz: u32,
+    pub hclk_hz: u32,
+    pub pclk1_hz: u32,
+    pub pclk2_hz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpioSnapshot {
+    pub port: PortId,
+    pub moder: u32,
+    pub otyper: u32,
+    pub pupdr: u32,
+    pub odr: u32,
+    pub idr: u16,
+    pub afrl: u32,
+    pub afrh: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsartSnapshot {
+    pub id: UsartId,
+    pub sr: u32,
+    pub cr1: u32,
+    pub cr2: u32,
+    pub cr3: u32,
+    pub brr: u32,
+    pub tx_in_flight: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stm32f411Snapshot {
+    pub tick: Tick,
+    pub executed_instructions: u64,
+    pub halt_reason: Option<String>,
+    pub cpu: CpuSnapshot,
+    pub scs: ScsSnapshot,
+    pub rcc: RccSnapshot,
+    pub gpio: [GpioSnapshot; 6],
+    pub usart: [UsartSnapshot; 3],
+}
+
+impl Stm32f411Snapshot {
+    pub(crate) fn capture(sys: &Stm32f411System) -> Self {
+        let cpu = sys.cpu();
+        let scs = sys.scs();
+        let read = |offset: u32| scs.read(0xe000_e000 + offset).unwrap();
+        let timer = scs.systick_at(sys.current_tick().0);
+        let csr = timer.peek(systick::SYST_CSR);
+        let clocks = sys.bus().rcc().clocks();
+        Self {
+            tick: sys.current_tick(),
+            executed_instructions: sys.executed_instructions(),
+            halt_reason: sys.halt_reason().map(str::to_owned),
+            cpu: CpuSnapshot {
+                r: cpu.r,
+                sp: if cpu.mode == ExecMode::Handler || cpu.control & 2 == 0 {
+                    cpu.sp_main
+                } else {
+                    cpu.sp_process
+                },
+                lr: cpu.lr,
+                pc: cpu.pc,
+                msp: cpu.sp_main,
+                psp: cpu.sp_process,
+                xpsr: cpu.xpsr(),
+                primask: cpu.primask,
+                basepri: cpu.basepri,
+                faultmask: cpu.faultmask,
+                control: cpu.control,
+                fpscr: cpu.fpscr,
+                s: cpu.s,
+                mode: cpu.mode,
+            },
+            scs: ScsSnapshot {
+                vtor: read(0xd08),
+                aircr_prigroup: read(0xd0c) & 0x700,
+                scr: read(0xd10),
+                ccr: read(0xd14),
+                shpr: [read(0xd18), read(0xd1c), read(0xd20)],
+                shcsr: read(0xd24),
+                cfsr: read(0xd28),
+                hfsr: read(0xd2c),
+                cpacr: read(0xd88),
+                fpccr: read(0xf34),
+                fpcar: read(0xf38),
+                fpdscr: read(0xf3c),
+                systick_csr: csr,
+                systick_rvr: timer.peek(systick::SYST_RVR),
+                systick_cvr: timer.peek(systick::SYST_CVR),
+                systick_countflag: csr & systick::csr::COUNTFLAG != 0,
+            },
+            rcc: RccSnapshot {
+                sysclk_hz: clocks.sysclk_hz,
+                hclk_hz: clocks.hclk_hz,
+                pclk1_hz: clocks.pclk1_hz,
+                pclk2_hz: clocks.pclk2_hz,
+            },
+            gpio: std::array::from_fn(|index| {
+                let port = PortId::ALL[index];
+                let g = sys.bus().gpio(port);
+                GpioSnapshot {
+                    port,
+                    moder: g.config(gpio_reg::MODER),
+                    otyper: g.config(gpio_reg::OTYPER),
+                    pupdr: g.config(gpio_reg::PUPDR),
+                    odr: g.config(gpio_reg::ODR),
+                    idr: g.pad_levels(),
+                    afrl: g.config(gpio_reg::AFRL),
+                    afrh: g.config(gpio_reg::AFRH),
+                }
+            }),
+            usart: std::array::from_fn(|index| {
+                let id = UsartId::ALL[index];
+                let (sr, cr1, cr2, cr3, brr, tx_in_flight) =
+                    sys.bus().usart(id).snapshot_registers();
+                UsartSnapshot {
+                    id,
+                    sr,
+                    cr1,
+                    cr2,
+                    cr3,
+                    brr,
+                    tx_in_flight,
+                }
+            }),
+        }
+    }
+}

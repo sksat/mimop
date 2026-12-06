@@ -75,6 +75,10 @@ impl NucleoF411reSystem {
             }
         }
     }
+    /// Capture a side-effect-free SoC state view.
+    pub fn snapshot(&self) -> essiun_stm32f411::snapshot::Stm32f411Snapshot {
+        self.system.snapshot()
+    }
     /// LD2 is active high on PA5 (UM1724).
     pub fn led_on(&self) -> bool {
         let gpio = self.system.bus().gpio(PortId::A);

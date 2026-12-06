@@ -15,7 +15,7 @@ pub struct CpuBus<'a> {
     /// Current CPU privilege for PPB accesses.
     pub privileged: bool,
     mode: CpuAccessMode,
-    /// Whether the instruction accessed system control space.
+    /// Whether the instruction wrote system control space.
     pub(crate) touched_scs: bool,
     /// Tick at the start of the instruction currently using this bus.
     pub(crate) tick: Tick,
@@ -115,9 +115,8 @@ impl<'a> CpuBus<'a> {
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         self.sync_peripheral_time(address);
         if self.ppb(address)? {
-            self.touched_scs = true;
             return match width {
-                AccessWidth::Word if address & 3 == 0 => self.scs.read(address),
+                AccessWidth::Word if address & 3 == 0 => self.scs.read_at(address, self.tick.0),
                 AccessWidth::Byte => self.scs.read_lane(address, 1),
                 AccessWidth::HalfWord if address & 1 == 0 => self.scs.read_lane(address, 2),
                 _ => Err(BusError::Alignment { address, width }),
@@ -137,7 +136,9 @@ impl<'a> CpuBus<'a> {
         if self.ppb(address)? {
             self.touched_scs = true;
             return match width {
-                AccessWidth::Word if address & 3 == 0 => self.scs.write(address, value),
+                AccessWidth::Word if address & 3 == 0 => {
+                    self.scs.write_at(address, value, self.tick.0)
+                }
                 AccessWidth::Byte => self.scs.write_lane(address, 1, value),
                 AccessWidth::HalfWord if address & 1 == 0 => self.scs.write_lane(address, 2, value),
                 _ => Err(BusError::Alignment { address, width }),
