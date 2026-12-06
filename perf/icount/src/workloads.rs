@@ -5,6 +5,7 @@ use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
+use essiun_stm32f411::system::Stm32f411System;
 use essiun_testkit::elf_fingerprint as fingerprint;
 use essiun_testkit::firmware;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,7 @@ pub enum Path {
     Fused(f64),
     FusedDual(f64),
     PollFastForward(f64),
+    SleepFastForward(f64),
     StepOne,
     Any,
 }
@@ -49,6 +51,7 @@ impl PathStats {
             | Path::Fused(v)
             | Path::FusedDual(v)
             | Path::PollFastForward(v) => v,
+            Path::SleepFastForward(v) => v,
             Path::StepOne if self.count != 0 => {
                 return Some(format!(
                     "{} moved {} ticks during step_one",
@@ -358,6 +361,30 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c_hardfp",
         Path::StepOne,
     ),
+    // Flash ALU loop isolates the Cortex-M4 instruction path from RTOS activity.
+    (
+        "stm32f411",
+        "busy_loop",
+        "run_until",
+        "m4_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32f411",
+        "busy_loop",
+        "step_one",
+        "m4_asm",
+        Path::StepOne,
+    ),
+    // SysTick/PendSV interrupt the idle task's WFI sleep. Full 2M-tick native
+    // run after 200k warmup: 97.16% fast-forwarded.
+    (
+        "stm32f411",
+        "freertos",
+        "run_until",
+        "m4_freertos",
+        Path::SleepFastForward(80.0),
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",
@@ -415,12 +442,14 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         if !built.insert((soc, name)) {
             continue;
         }
-        if kind == "m33_freertos"
+        if (kind == "m33_freertos" || kind == "m4_freertos")
             && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../third_party/freertos-kernel/tasks.c")
                 .exists()
         {
-            return Err("missing FreeRTOS-Kernel submodule for rp2350/freertos: run `git submodule update --init third_party/freertos-kernel`".to_owned());
+            return Err(format!(
+                "missing FreeRTOS-Kernel submodule for {soc}/{name}: run `git submodule update --init third_party/freertos-kernel`"
+            ));
         }
         let path = out.join(soc).join(format!("{name}.elf"));
         let manifest = env!("CARGO_MANIFEST_DIR");
@@ -431,6 +460,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m33_c" => firmware::build_m33_c(manifest, name),
             "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
             "m33_freertos" => firmware::build_rp2350_freertos(manifest),
+            "m4_asm" => firmware::build_m4_asm(manifest, name),
+            "m4_freertos" => firmware::build_f411_freertos(manifest),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })
@@ -477,6 +508,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
 enum System {
     Rp2040(Box<Rp2040System>),
     Rp2350(Box<Rp2350System>),
+    Stm32f411(Box<Stm32f411System>),
     Avr(Box<Atmega328pSystem>),
 }
 /// Emulator state passed through the measured call boundary.
@@ -507,6 +539,10 @@ impl WorkloadState {
             (System::Rp2350(s), Path::PollFastForward(_)) => {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
+            (System::Stm32f411(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32f411(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
                 s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),
@@ -523,6 +559,7 @@ impl WorkloadState {
         match &self.system {
             System::Rp2040(s) => s.current_tick.0,
             System::Rp2350(s) => s.current_tick().0,
+            System::Stm32f411(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
         }
     }
@@ -530,6 +567,7 @@ impl WorkloadState {
         match &self.system {
             System::Rp2040(s) => s.is_halted(),
             System::Rp2350(s) => s.is_halted(),
+            System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Avr(s) => s.is_halted(),
         }
     }
@@ -542,12 +580,14 @@ impl WorkloadState {
             let slice = match &self.system {
                 System::Rp2040(_) => 125_000,
                 System::Rp2350(_) => 150_000,
+                System::Stm32f411(_) => 16_000,
                 System::Avr(_) => 16_000,
             };
             let next = self.tick().saturating_add(slice).min(end);
             match &mut self.system {
                 System::Rp2040(s) => s.run_until(Tick(next)),
                 System::Rp2350(s) => s.run_until(Tick(next)),
+                System::Stm32f411(s) => s.run_until(Tick(next)),
                 System::Avr(s) => s.run_until(Tick(next)),
             }
             if self.uart_tx_drain {
@@ -559,6 +599,7 @@ impl WorkloadState {
                         s.periph.uart0.drain_tx();
                     }
                     System::Avr(_) => unreachable!(),
+                    System::Stm32f411(_) => unreachable!(),
                 }
             }
         }
@@ -573,6 +614,9 @@ impl WorkloadState {
                     s.step_one();
                 }
                 System::Rp2350(s) => {
+                    s.step_one();
+                }
+                System::Stm32f411(s) => {
                     s.step_one();
                 }
                 System::Avr(s) => {
@@ -616,6 +660,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Rp2350System::new();
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Rp2350(Box::new(s))
+        }
+        "stm32f411" => {
+            let mut s = Stm32f411System::new(None);
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            System::Stm32f411(Box::new(s))
         }
         _ => {
             let mut s = Atmega328pSystem::new();

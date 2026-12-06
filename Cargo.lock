@@ -1031,6 +1031,7 @@ dependencies = [
  "essiun-core",
  "essiun-rp2040",
  "essiun-rp2350",
+ "essiun-stm32f411",
  "essiun-testkit",
  "serde",
  "serde_json",

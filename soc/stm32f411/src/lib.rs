@@ -10,6 +10,7 @@ pub mod flash_interface;
 pub mod gpio;
 pub mod memory_map;
 pub mod nvic;
+mod path_counters;
 pub mod rcc;
 pub mod scs;
 pub mod silicon_map;

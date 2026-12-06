@@ -5,6 +5,7 @@ use crate::{
     cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
     exception,
+    path_counters::PathCounters,
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
@@ -29,6 +30,7 @@ pub struct Stm32f411System {
     tick: Tick,
     halt: Option<String>,
     executed: u64,
+    path_counters: PathCounters,
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
     sleep: SleepState,
@@ -45,6 +47,7 @@ impl Stm32f411System {
             tick: Tick(0),
             halt: None,
             executed: 0,
+            path_counters: PathCounters::default(),
             hse_hz,
             fault_policy: FaultPolicy::Deliver,
             sleep: SleepState::default(),
@@ -58,6 +61,7 @@ impl Stm32f411System {
         self.bus = staged;
         self.tick = Tick(0);
         self.executed = 0;
+        self.path_counters = PathCounters::default();
         self.reset_core();
         self.boot_vectors().map_err(ElfError::Reset)?;
         self.sample_irq_lines();
@@ -165,10 +169,13 @@ impl Stm32f411System {
             }
             if self.sleep.kind.is_some() {
                 let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
+                let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
+                self.path_counters.record_sleep(self.tick.0 - before);
                 self.service_boundary();
                 continue;
             }
+            let before = self.executed;
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
@@ -208,6 +215,7 @@ impl Stm32f411System {
                     }
                 }
             };
+            self.path_counters.record_batch(self.executed - before);
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
             }
@@ -388,6 +396,14 @@ impl Stm32f411System {
     /// Count executed instructions since construction or the last ELF load.
     pub fn executed_instructions(&self) -> u64 {
         self.executed
+    }
+    /// Instructions executed through multi-instruction `run_until` batches.
+    pub fn batched_ticks(&self) -> u64 {
+        self.path_counters.batched_ticks
+    }
+    /// Virtual ticks skipped while sleeping inside `run_until`.
+    pub fn sleep_ff_ticks(&self) -> u64 {
+        self.path_counters.sleep_ff_ticks
     }
     /// Inspect CPU state.
     pub fn cpu(&self) -> &CpuState {

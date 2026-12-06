@@ -139,7 +139,9 @@ Path guards also require the expected emulator fast path: single-core RP
 `run_until` workloads use fused quiet ticks, RP2040 and RP2350 `pio_uart_tx` and
 `pio_ws2812` must fast-forward their PIO polling loops, RP2040
 `timer_busy_wait` and `timer_busy_wait64` must fast-forward their TIMER
-busy-wait loops, RP2350 `freertos` uses CPU-only batches, RP2040 and RP2350
+busy-wait loops, RP2350 `freertos` uses CPU-only batches, STM32F411's flash
+`busy_loop` uses multi-instruction batches and its `freertos` idle task
+fast-forwards WFI sleep, RP2040 and RP2350
 dual-core workloads use the fused dual-core loop, AVR blink and
 `millis_compute` use the CPU window, `adc_compute` executes its I/O polling
 inside that window, and `step_one` must leave batch

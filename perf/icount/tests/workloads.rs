@@ -19,6 +19,7 @@ fn tiny_native_runs() {
             "rp2350/dualcore_compute/run_until"
                 | "rp2350/dualcore_pio/run_until"
                 | "rp2350/freertos/run_until"
+                | "stm32f411/freertos/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
@@ -42,6 +43,40 @@ fn tiny_native_runs() {
             );
         }
         assert!(result.ticks > 0, "{id}");
+        assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+    }
+}
+
+#[test]
+fn f411_workload_contract() {
+    let ids = essiun_icount::workloads::ids();
+    for id in [
+        "stm32f411/busy_loop/run_until",
+        "stm32f411/busy_loop/step_one",
+        "stm32f411/freertos/run_until",
+    ] {
+        assert!(ids.iter().any(|candidate| candidate == id), "{id}");
+    }
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-f411-test");
+    if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
+        if e.contains("missing toolchain") || e.contains("missing FreeRTOS-Kernel submodule") {
+            essiun_testkit::toolchain::require_toolchain_or_skip(&e);
+            return;
+        }
+        panic!("{e}");
+    }
+    for (id, expected_counter, min_pct) in [
+        ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
+        ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
+        ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
+    ] {
+        let result = essiun_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();
+        assert_eq!(result.path.counter, expected_counter, "{id}");
+        assert!(
+            result.path.ratio_pct() >= min_pct,
+            "{id}: {:?}",
+            result.path
+        );
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
     }
 }
