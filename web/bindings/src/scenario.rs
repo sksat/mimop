@@ -182,6 +182,13 @@ mod tests {
     }
 
     #[test]
+    fn nucleo_f411re_types_include_board_and_button() {
+        let text = types("nucleo-f411re").unwrap();
+        assert!(text.contains("nucleo-f411re"));
+        assert!(text.contains("B1"));
+    }
+
+    #[test]
     fn sliced_run_matches_one_shot_and_streams_uart() {
         let Some(elf) = uart_firmware() else { return };
         let source = "export default async function(s) { await s.sleep('1ms'); }";

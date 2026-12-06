@@ -15,6 +15,7 @@ use essiun_core::board_io::BoardInput;
 use essiun_core::board_io::BoardSignals;
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
+use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -151,8 +152,9 @@ impl WebSystem {
             "xiao-rp2040" => Ok(Box::new(XiaoRp2040System::new())),
             "xiao-rp2350" => Ok(Box::new(XiaoRp2350System::new())),
             "arduino-uno" => Ok(Box::new(ArduinoUnoSystem::new())),
+            "nucleo-f411re" => Ok(Box::new(NucleoF411reSystem::new())),
             _ => Err(format!(
-                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\""
+                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\""
             )),
         }
     }
@@ -564,6 +566,7 @@ mod tests {
             ("xiao-rp2040", (1u64 << 30) - 1, true),
             ("xiao-rp2350", (1u64 << 30) - 1, false),
             ("arduino-uno", (1u64 << 23) - 1, true),
+            ("nucleo-f411re", u64::MAX, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
             let json = sys.input_capabilities_json();
@@ -571,6 +574,10 @@ mod tests {
             assert_eq!(caps["gpioDriveLo"], mask as u32, "{name}");
             assert_eq!(caps["gpioDriveHi"], (mask >> 32) as u32, "{name}");
             assert_eq!(caps["reset"], reset, "{name}");
+            if name == "nucleo-f411re" {
+                assert_eq!(caps["buttons"], serde_json::json!(["B1"]));
+                assert_eq!(caps["uartPorts"], 1);
+            }
             assert!(
                 caps["buttons"]
                     .as_array()
@@ -604,6 +611,7 @@ mod tests {
             ("arduino-uno", 6),
             ("pico2", 0),
             ("xiao-rp2350", 0),
+            ("nucleo-f411re", 0),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
             for channel in 0..channels {
@@ -651,13 +659,19 @@ mod tests {
 
     #[test]
     fn reset_and_button_follow_board_contracts() {
-        for name in ["pico", "arduino-uno"] {
+        for name in ["pico", "arduino-uno", "nucleo-f411re"] {
             assert!(
                 WebSystem::new(name).unwrap().board_reset().is_ok(),
                 "{name}"
             );
         }
         assert!(WebSystem::new("pico2").unwrap().board_reset().is_err());
+        assert!(
+            WebSystem::new("nucleo-f411re")
+                .unwrap()
+                .set_button("B1", true)
+                .is_ok()
+        );
         assert!(
             WebSystem::new("pico")
                 .unwrap()
@@ -703,6 +717,15 @@ mod tests {
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
         assert_eq!(sys.sys_clk_hz(), 16_000_000);
+    }
+
+    #[test]
+    fn new_nucleo_f411re() {
+        let sys = WebSystem::new("nucleo-f411re").unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), Some(false));
+        assert!(!sys.has_rtt());
     }
 
     #[test]
@@ -803,6 +826,20 @@ mod tests {
         let mut sys = WebSystem::new("arduino-uno").unwrap();
         assert!(sys.drain_uart_tx(0).is_empty());
         assert!(sys.drain_uart_tx(1).is_empty());
+    }
+
+    #[test]
+    fn nucleo_f411re_port1_is_absent() {
+        let mut sys = WebSystem::new("nucleo-f411re").unwrap();
+        assert!(sys.drain_uart_tx(0).is_empty());
+        assert!(sys.drain_uart_tx(1).is_empty());
+        sys.push_uart_rx(0, b'A');
+        sys.push_uart_rx(1, b'B');
+        assert!(sys.drain_uart_tx(0).is_empty());
+        assert_eq!(
+            sys.push_uart_rx_bytes(1, b"ab").reason,
+            UartRxAccept::UnknownPort.reject_reason()
+        );
     }
 
     #[test]
@@ -994,7 +1031,14 @@ mod tests {
     /// reachable: `soc/rp2040/tests/e2e.rs` and `peripheral-ip/src/pl011.rs`.)
     #[test]
     fn set_uart_rx_baud_override_is_safe_on_every_board_and_port() {
-        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+        for board in [
+            "pico",
+            "pico2",
+            "xiao-rp2040",
+            "xiao-rp2350",
+            "arduino-uno",
+            "nucleo-f411re",
+        ] {
             let mut sys = WebSystem::new(board).unwrap();
             sys.set_uart_rx_baud_override(0, Some(9600));
             sys.set_uart_rx_baud_override(1, Some(115_200));
@@ -1017,6 +1061,12 @@ mod tests {
         LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_uart_tx"));
     static STORE42_ELF: LazyLock<Option<Vec<u8>>> =
         LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "store42"));
+    static NUCLEO_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+        firmware::build_m4_asm(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f411re"),
+            "hello",
+        )
+    });
 
     macro_rules! require_elf {
         ($elf:expr) => {
@@ -1030,6 +1080,50 @@ mod tests {
                 }
             }
         };
+    }
+
+    #[test]
+    fn nucleo_f411re_hello_uart_led_and_button() {
+        let elf = require_elf!(NUCLEO_HELLO_ELF);
+        let mut sys = WebSystem::new("nucleo-f411re").unwrap();
+        sys.load_elf(elf).unwrap();
+        let mut uart = Vec::new();
+        let mut slow_edges = Vec::new();
+        let mut fast_edges = Vec::new();
+        let mut previous = sys.led_on();
+        let mut seen_on = false;
+        let mut seen_off = false;
+        let mut button_pressed = false;
+        for _ in 0..200 {
+            sys.run_slice(512);
+            uart.extend(sys.drain_uart_tx(0));
+            let led = sys.led_on();
+            seen_on |= led == Some(true);
+            seen_off |= led == Some(false);
+            if led != previous {
+                if sys.current_tick() < 60_000 {
+                    slow_edges.push(sys.current_tick());
+                } else {
+                    fast_edges.push(sys.current_tick());
+                }
+                previous = led;
+            }
+            if !button_pressed && sys.current_tick() >= 60_000 {
+                sys.set_button("B1", true).unwrap();
+                button_pressed = true;
+            }
+        }
+        assert_eq!(uart, b"Hello, Nucleo!\r\n");
+        assert!(!sys.is_halted());
+        assert!(seen_on && seen_off);
+        assert!(slow_edges.len() >= 2, "{slow_edges:?}");
+        assert!(fast_edges.len() >= 3, "{fast_edges:?}");
+        let slow_period = slow_edges[1] - slow_edges[0];
+        let fast_period = fast_edges[fast_edges.len() - 1] - fast_edges[fast_edges.len() - 2];
+        assert!(
+            fast_period < slow_period / 2,
+            "slow={slow_period}, fast={fast_period}"
+        );
     }
 
     #[test]
@@ -1196,6 +1290,15 @@ mod tests {
     }
 
     #[test]
+    fn gpio_snapshot_json_nucleo_f411re_has_hi_and_lo_keys() {
+        let sys = WebSystem::new("nucleo-f411re").unwrap();
+        assert_eq!(
+            sys.gpio_snapshot_json(),
+            r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
+        );
+    }
+
+    #[test]
     fn gpio_snapshot_json_xiao_rp2350_has_hi_and_lo_keys() {
         // xiao-rp2350: same 48-pin RP2350 shape (UI-6 also fixed the
         // hard-coded 0 return so it now mirrors the SoC).
@@ -1211,7 +1314,14 @@ mod tests {
     fn gpio_snapshot_json_is_valid_json_for_all_boards() {
         // Sanity: every board's JSON is parseable and carries alphabetical
         // key ordering (matches the UI-5 envelope convention).
-        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+        for board in [
+            "pico",
+            "pico2",
+            "xiao-rp2040",
+            "xiao-rp2350",
+            "arduino-uno",
+            "nucleo-f411re",
+        ] {
             let sys = WebSystem::new(board).unwrap();
             let json = sys.gpio_snapshot_json();
             let v: serde_json::Value = serde_json::from_str(&json)
@@ -1262,7 +1372,14 @@ mod tests {
             "schema_version",
             "tick",
         ];
-        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+        for board in [
+            "pico",
+            "pico2",
+            "xiao-rp2040",
+            "xiao-rp2350",
+            "arduino-uno",
+            "nucleo-f411re",
+        ] {
             let mut sys = WebSystem::new(board).unwrap();
             // Check both the reset state and a state with some ticks on
             // the clock, so a section whose shape changes once the core
@@ -1363,7 +1480,14 @@ mod tests {
         // disagree — that split is exactly what UI-4.5 (c) removes. A
         // board either advertises both halves or neither; `arduino-uno`
         // is the canonical `None` case (Trap F).
-        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+        for board in [
+            "pico",
+            "pico2",
+            "xiao-rp2040",
+            "xiao-rp2350",
+            "arduino-uno",
+            "nucleo-f411re",
+        ] {
             let mut sys = WebSystem::new(board).unwrap();
             let live = sys.rtt_capability().is_some();
             assert_eq!(

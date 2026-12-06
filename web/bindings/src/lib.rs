@@ -108,7 +108,7 @@ impl EmulatorBridge {
     /// Create a new emulator for the given board.
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
-    /// `"xiao-rp2350"`, `"arduino-uno"`.
+    /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -746,6 +746,13 @@ mod tests {
     #[test]
     fn drain_uart_tx_string_arduino_uno_port1_is_empty() {
         let mut bridge = EmulatorBridge::new("arduino-uno").unwrap();
+        assert_eq!(bridge.drain_uart_tx_string(0), "");
+        assert_eq!(bridge.drain_uart_tx_string(1), "");
+    }
+
+    #[test]
+    fn drain_uart_tx_string_nucleo_f411re_port1_is_empty() {
+        let mut bridge = EmulatorBridge::new("nucleo-f411re").unwrap();
         assert_eq!(bridge.drain_uart_tx_string(0), "");
         assert_eq!(bridge.drain_uart_tx_string(1), "");
     }
