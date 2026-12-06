@@ -11,6 +11,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
   { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
+  { id: "nucleo-f411re", displayName: "ST Nucleo-F411RE" },
 ];
 
 export function getBoardInfo(id: Board): BoardInfo {
@@ -40,6 +41,9 @@ export const MAX_UART_PORTS = 2;
  * worker never drains it — the bytes vanish from the UI with no error,
  * and the 32-byte TX FIFO wedges once it fills.
  *
+ * `nucleo-f411re` is `[0]` because USART2 is the board's only
+ * exposed UART, connected to the ST-LINK VCP on PA2/PA3.
+ *
  * `arduino-uno` is `[0]` because the ATmega328P genuinely has one USART;
  * `BoardSystem::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
@@ -50,6 +54,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "xiao-rp2040": [0, 1],
   "xiao-rp2350": [0, 1],
   "arduino-uno": [0],
+  "nucleo-f411re": [0],
 };
 
 /**

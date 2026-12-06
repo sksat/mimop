@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 
-export function MomentaryButton({ name, enabled, onButton }: {
+export function MomentaryButton({ name, label, className, enabled, onButton }: {
   name: string;
+  label?: string;
+  className?: string;
   enabled: boolean;
   onButton: (name: string, pressed: boolean) => void;
 }) {
@@ -21,6 +23,8 @@ export function MomentaryButton({ name, enabled, onButton }: {
   return (
     <button
       type="button"
+      aria-label={label}
+      className={className}
       disabled={!enabled}
       onPointerDown={() => set(true)}
       onPointerUp={() => set(false)}

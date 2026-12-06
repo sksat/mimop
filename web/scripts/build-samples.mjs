@@ -17,6 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
+const f411 = "board/nucleo-f411re/tests/firmware/";
 const avr = "soc/atmega328p/tests/firmware/";
 const scenario = "cli/tests/fixtures/scenario/";
 
@@ -76,6 +77,22 @@ const catalog = [
     description: "Writes Hello to USART0 once.",
     source: [avr + "uart_hello.S"],
     recipe: "avr",
+  },
+  {
+    id: "nucleo-blink",
+    boards: ["nucleo-f411re"],
+    title: "Nucleo LD2 blink and hello",
+    description: "Prints Hello, Nucleo! on the ST-LINK VCP, then blinks LD2 every 16,384 HSI cycles; holding B1 makes it four times faster.",
+    source: [f411 + "hello.s", f411 + "f411.ld"],
+    recipe: "f411-asm",
+  },
+  {
+    id: "nucleo-uart-irq",
+    boards: ["nucleo-f411re"],
+    title: "Nucleo interrupt UART echo",
+    description: "Prints IRQ ready, echoes VCP input in a USART2 interrupt, blinks LD2 from SysTick while sleeping in WFI, and prints B and speeds the blink on a B1 press.",
+    source: [f411 + "irq_demo.s", f411 + "f411.ld"],
+    recipe: "f411-asm",
   },
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
@@ -202,6 +219,9 @@ try {
         obj,
       ]);
       run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
+    } else if (recipe === "f411-asm") {
+      run("arm-none-eabi-as", ["-mcpu=cortex-m4", "-mthumb", src[0], "-o", obj]);
+      run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     } else {
       const cpu = recipe === "rp2040-asm" ? "cortex-m0plus" : "cortex-m33";
       const args = [`-mcpu=${cpu}`, "-mthumb"];

@@ -281,6 +281,12 @@ describe("App board routing", () => {
     expect(boardArt(container)).toBe("xiao-rp2350");
   });
 
+  it("renders the Nucleo art from the board picker", () => {
+    const { container } = render(<App />);
+    fireEvent.change(screen.getByLabelText("Board"), { target: { value: "nucleo-f411re" } });
+    expect(boardArt(container)).toBe("nucleo-f411re");
+  });
+
   it("renders the Arduino UNO art for arduino-uno", () => {
     localStorage.setItem(STORAGE_KEY, "arduino-uno");
     const { container } = render(<App />);
@@ -344,6 +350,7 @@ describe("App board routing", () => {
       // The UNO has hand-rolled markup with no BoardRenderer, so it
       // carries no data-board-art attribute; its D13 pin stands in.
       "arduino-uno": null,
+      "nucleo-f411re": "nucleo-f411re",
     };
 
     // The map keys are `Board`, the picker offers `BOARDS` — a board in

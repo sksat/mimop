@@ -18,6 +18,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["pico", "xiao-rp2040"],
     ["pico2", "xiao-rp2350"],
     ["arduino-uno"],
+    ["nucleo-f411re"],
   ];
   for (const sample of manifest.samples) {
     const bytes = readFileSync(`public/firmware/${sample.file}`);

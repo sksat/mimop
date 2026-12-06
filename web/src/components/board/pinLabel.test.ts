@@ -7,4 +7,9 @@ it("maps board labels to MCU pins", () => {
   expect(pinLabel("pico", 3)).toBe("GP3");
   expect(pinLabel("xiao-rp2040", 26)).toBe("D0/A0");
   expect(pinLabel("xiao-rp2350", 5)).toBe("D3");
+  expect(pinLabel("nucleo-f411re", 5)).toBe("D13");
+  expect(pinLabel("nucleo-f411re", 25)).toBe("D14");
+  expect(pinLabel("nucleo-f411re", 33)).toBe("A4");
+  expect(pinLabel("nucleo-f411re", 45)).toBe("PC13");
+  expect(pinLabel("nucleo-f411re", 23)).toBe("PB7");
 });

@@ -12,6 +12,9 @@ is React + TypeScript built with Vite.
 
 ## Using the web UI
 
+Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
+Arduino UNO, and ST Nucleo-F411RE.
+
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
 it, Step to advance it, and Reset to restart the loaded firmware. The Output
 section shows a row for each UART port; a row opens when output arrives, and
@@ -28,7 +31,7 @@ Once firmware is loaded, the GPIO pin labels on the board drawing are
 buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
-**RUN (reset)** on the Pico boards, **RESET** on the XIAO boards and the Arduino UNO.
+**RUN (reset)** on the Pico boards, **RESET** on the XIAO boards and the Arduino UNO and Nucleo-F411RE.
 It resets the chip without reloading the firmware, and the tick keeps
 counting.
 
@@ -49,7 +52,7 @@ new recording.
 Use **Analog inputs** below the board to set ADC channels in integer millivolts.
 Release the slider or commit the number field to send one input; the applied
 voltage appears beside the pin and is included in recording exports and firmware share links.
-Pico 2 and XIAO RP2350 hide this panel because the RP2350 SoC has no ADC model yet.
+Pico 2 and XIAO RP2350 hide this panel because the RP2350 SoC has no ADC model yet; Nucleo-F411RE exposes no ADC input channels.
 Shared-link ADC values are clamped to the board's ADC reference before application.
 
 On a phone the pins on the drawing are too small to tap, so use

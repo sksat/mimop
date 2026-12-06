@@ -50,7 +50,8 @@ if (samples.length > 0) {
     await page.goto("/");
     await page.getByRole("combobox", { name: "Board" })
       .selectOption(sample.boards[0]);
-    await page.getByRole("button", { name: new RegExp(sample.title) }).click();
+    await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample.id);
+    await page.getByRole("button", { name: "Load sample" }).click();
     await fetchStarted;
     await expect(page.getByRole("button", { name: "Open ELF…" }))
       .toHaveAttribute("aria-disabled", "true");
@@ -77,6 +78,7 @@ for (const board of [
   "pico2",
   "xiao-rp2350",
   "arduino-uno",
+  "nucleo-f411re",
 ]) {
   for (const sample of samples.filter((entry) =>
     entry.boards.includes(board),
@@ -87,12 +89,15 @@ for (const board of [
       const status = page.getByRole("status", { name: "Emulator state" });
       await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
       await expect(status).toHaveText("No firmware");
-      await page.getByRole("button", { name: new RegExp(sample.title) }).click();
+      await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample.id);
+      await page.getByRole("button", { name: "Load sample" }).click();
       await expect(status).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
 
       if (sample.id.endsWith("blink")) {
-        if (board === "xiao-rp2040") {
+        if (board === "nucleo-f411re") {
+          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/Hello, Nucleo!/, { timeout: 15000 });
+        } else if (board === "xiao-rp2040") {
           await expect(page.locator(".xiao-led-indicator")).toHaveCount(3);
           await expect(
             page.locator(".xiao-led-indicator").filter({ hasText: "B" }),
@@ -121,7 +126,8 @@ for (const board of [
           await expect(status).toHaveText("Running");
         }
       } else {
-        const expected = sample.id === "rp2040-uart-echo"
+        const expected = sample.id === "nucleo-uart-irq" ? /IRQ ready/
+          : sample.id === "rp2040-uart-echo"
           ? /port0 ready/
           : sample.id === "rp2350-uart-hi"
             ? /hi/
@@ -136,7 +142,7 @@ for (const board of [
         }
       }
 
-      await page.getByRole("button", { name: "Reset", exact: true }).click();
+      await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Reset", exact: true }).click();
       await expect(status).toHaveText("Ready");
       await expect(page.getByText("0 ticks")).toBeVisible();
       await expect(page.locator(".elf-file-name")).toHaveText(

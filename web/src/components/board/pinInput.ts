@@ -15,6 +15,7 @@ export interface BoardInputProps {
   onDrive: (pin: number, level: DriveLevel) => void;
   caps?: InputCapabilities;
   onReset?: () => void;
+  onButton?: (name: string, pressed: boolean) => void;
 }
 export function nextDrive(level: "high" | "low" | undefined): DriveLevel {
   return level === "high" ? "low" : level === "low" ? "release" : "high";

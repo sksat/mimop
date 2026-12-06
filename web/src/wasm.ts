@@ -6,7 +6,8 @@ export type Board =
   | "pico2"
   | "xiao-rp2040"
   | "xiao-rp2350"
-  | "arduino-uno";
+  | "arduino-uno"
+  | "nucleo-f411re";
 
 let initialized = false;
 

@@ -23,6 +23,7 @@ import { PicoBoard } from "./components/board/Pico";
 import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
+import { NucleoF411reBoard } from "./components/board/NucleoF411re";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { PinInputList } from "./components/board/PinInputList";
 import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
@@ -69,6 +70,8 @@ function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
       return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
+    case "nucleo-f411re":
+      return <NucleoF411reBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2350":
       // UI-10: the XIAO RP2350 runs firmware now, so it has a picker
       // entry and dedicated art instead of the old `null` placeholder.
@@ -149,6 +152,7 @@ function Workbench({
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
+    onButton: (name, pressed) => emu.sendBoardInput({ kind: "button", name, pressed }),
   };
   const openRecordedScenario = useCallback((source: string) => {
     showShared(source);

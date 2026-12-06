@@ -30,3 +30,10 @@ it("maps only supported applied ADC channels to drawing pins", () => {
     .toEqual([[8, 750], [13, 2500]]);
   expect(analogByPin("pico", undefined, analog).size).toBe(0);
 });
+
+it("has no Nucleo ADC inputs and uses the 3.3 V board scale", () => {
+  expect(adcChannels({ ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0 })).toEqual([]);
+  expect(adcChannelGpio("nucleo-f411re", 0)).toBeUndefined();
+  expect(adcFullScaleMillivolts("nucleo-f411re")).toBe(3300);
+  expect(analogByPin("nucleo-f411re", EMPTY_INPUT_CAPABILITIES, new Map([[0, 1000]])).size).toBe(0);
+});

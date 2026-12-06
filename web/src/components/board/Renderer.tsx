@@ -54,6 +54,7 @@ export interface BoardConfig {
   rightPins: PinDef[];
   bottomPins: PinDef[];
   boardBadge?: React.ReactNode;
+  buttons?: React.ReactNode;
   pinLayout: PinLayout;
   /** Optional: transform SVG string when LED is on (board-specific glow effects) */
   ledSvgTransform?: (svg: string) => string;
@@ -339,6 +340,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
 
         {/* One row, so the reset control does not add height to the bounded mobile board. */}
         <div className="pico-board-footer-actions">
+          {config.buttons}
           {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>{config.resetLabel ?? "Reset"}</button>}
           <button
             className="btn pico-label-toggle"
