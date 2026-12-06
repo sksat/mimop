@@ -410,10 +410,9 @@ impl Tim {
                     .any(|i| self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)))
     }
     fn advance_steps(&mut self, mut steps: u64) {
-        if self.active_arr == 0 {
-            return;
-        }
-        while steps > 0 && self.get(reg::CR1) & 1 != 0 {
+        // A null shadow ARR blocks the counter (RM0383 TIMx_ARR), also after an
+        // update inside this loop loads one.
+        while steps > 0 && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0 {
             let cnt = self.get(reg::CNT) as u64;
             let arr = self.active_arr as u64;
             let period = arr + 1;
@@ -496,14 +495,17 @@ impl Tim {
         let prescale = self.active_psc as u64 + 1;
         let to_update = self.steps_to_update();
         let first = to_update * prescale - self.psc_phase;
-        if self.get(reg::ARR) == 0 && self.get(reg::CR1) & 2 == 0 && kernel >= first {
+        // Both preload cases below need the update inside this sync; polling
+        // syncs rarely reach it, so test that first.
+        let reaches_update = kernel >= first;
+        if reaches_update && self.get(reg::ARR) == 0 && self.get(reg::CR1) & 2 == 0 {
             // RM0383 TIMx_ARR: clocks after the update loading zero cannot advance the phase.
             self.psc_phase = 0;
             self.hclk_phase = 0;
             self.advance_steps(to_update);
             return self.event_state() != before;
         }
-        if self.active_psc != self.get(reg::PSC) && kernel >= first {
+        if reaches_update && self.active_psc != self.get(reg::PSC) {
             self.psc_phase = 0;
             self.advance_steps(to_update);
             if self.get(reg::CR1) & 1 == 0 {
@@ -518,9 +520,13 @@ impl Tim {
         } else {
             let total = self.psc_phase + kernel;
             self.psc_phase = total % prescale;
-            self.advance_steps(total / prescale);
-            if self.get(reg::CR1) & 1 == 0 {
-                self.psc_phase = 0;
+            // SR polling usually syncs between prescaled ticks; skip the counter walk then.
+            let steps = total / prescale;
+            if steps > 0 {
+                self.advance_steps(steps);
+                if self.get(reg::CR1) & 1 == 0 {
+                    self.psc_phase = 0;
+                }
             }
         }
         self.event_state() != before
