@@ -605,21 +605,39 @@ impl WorkloadState {
         }
     }
     fn steps(&mut self, count: u64) {
-        for _ in 0..count {
-            if self.halted() {
-                break;
+        // Dispatch once per call, not per step: the per-step cost then
+        // measures only the SoC's step_one, independent of how many SoCs the
+        // harness knows about.
+        match &mut self.system {
+            System::Rp2040(s) => {
+                for _ in 0..count {
+                    if s.is_halted() {
+                        break;
+                    }
+                    s.step_one();
+                }
             }
-            match &mut self.system {
-                System::Rp2040(s) => {
+            System::Rp2350(s) => {
+                for _ in 0..count {
+                    if s.is_halted() {
+                        break;
+                    }
                     s.step_one();
                 }
-                System::Rp2350(s) => {
+            }
+            System::Stm32f411(s) => {
+                for _ in 0..count {
+                    if s.halt_reason().is_some() {
+                        break;
+                    }
                     s.step_one();
                 }
-                System::Stm32f411(s) => {
-                    s.step_one();
-                }
-                System::Avr(s) => {
+            }
+            System::Avr(s) => {
+                for _ in 0..count {
+                    if s.is_halted() {
+                        break;
+                    }
                     s.step_one();
                 }
             }

@@ -221,7 +221,7 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 204487384
+ir = 200459451
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
@@ -246,15 +246,15 @@ firmware = "c404405dee8f71f7"
 
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
-ir = 227269838
+ir = 203336650
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
 ticks = 500000
-ir = 154998601
+ir = 148017211
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
-ir = 25048005
+ir = 24563378
 firmware = "52d04464e5861711"
