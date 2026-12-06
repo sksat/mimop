@@ -12,9 +12,9 @@
 //!   read nor written). VLSTM/VLLDM (Secure lazy FP state save/restore)
 //!   decode as `Undefined`: ARMv8-M decodes them `if !IsSecure() then
 //!   UNDEFINED`, and without a Security Extension model the core is never
-//!   Secure. RP2350 silicon runs Secure and executes them, so the executor
+//!   Secure. A SoC running Secure executes them, so the executor
 //!   stops the emulator on them as an unmodelled instruction
-//!   (`cpu::unmodelled`) rather than delivering UNDEFINSTR. Every other row
+//!   (`mainline::unmodelled`) rather than delivering UNDEFINSTR. Every other row
 //!   is UNDEFINED.
 //! * 64-bit transfers `VMOV Rt, Rt2, Dm` / `VMOV Rt, Rt2, Sm, Sm1` and the
 //!   reverse ([`DecodedInsn::Vmov2`]).
@@ -133,7 +133,7 @@ pub(super) fn decode_ldst(hw1: u16, hw2: u16) -> DecodedInsn {
         // VLSTM (L = 0) / VLLDM (L = 1): `1110 1100 001L Rn | 0000 1010
         // 0000 0000`. Secure-only (`if !IsSecure() then UNDEFINED`), and
         // IsSecure() is FALSE without the Security Extension (the executor
-        // then halts on them as unmodelled, see `cpu::unmodelled`); the
+        // then halts on them as unmodelled, see `mainline::unmodelled`); the
         // rest of the row is unallocated.
         return undef(hw1);
     }
@@ -265,7 +265,7 @@ pub(super) fn decode_scalar_transfer(hw1: u16, hw2: u16) -> DecodedInsn {
 }
 
 /// T = 0 two-register "other" group members not handled by `decode_vfp`
-/// (opc2 = hw1[3:0] ∈ {0010, 0011, 0110, 0111, 1001, 1010, 1011, 1110,
+/// (opc2 = `hw1[3:0]` ∈ {0010, 0011, 0110, 0111, 1001, 1010, 1011, 1110,
 /// 1111}, plus the VCVTR half of 1100/1101). `hw2[6] = 1`, `hw2[4] = 0`.
 pub(super) fn decode_other_2reg(hw1: u16, hw2: u16) -> DecodedInsn {
     let double = hw2 & 0x0100 != 0;
@@ -331,10 +331,10 @@ pub(super) fn decode_other_2reg(hw1: u16, hw2: u16) -> DecodedInsn {
     }
 }
 
-/// CP10/CP11 encodings with hw1[12] (T) = 1 (0xFx prefix): the ARMv8 FP
+/// CP10/CP11 encodings with `hw1[12]` (T) = 1 (0xFx prefix): the ARMv8 FP
 /// data-processing extension (VSEL, VMAXNM/VMINNM, VRINT{A,N,P,M},
-/// VCVT{A,N,P,M}) in the data-processing shape (hw1[11:8] = 1110,
-/// hw2[4] = 0), single precision only. Every other T = 1 CP10/CP11 shape
+/// VCVT{A,N,P,M}) in the data-processing shape (`hw1[11:8]` = 1110,
+/// `hw2[4]` = 0), single precision only. Every other T = 1 CP10/CP11 shape
 /// (the MCR2/MRC2/MCRR2/MRRC2/LDC2/STC2 rows), every double-precision
 /// (`sz = 1`) twin and every reserved field combination is UNDEFINED.
 ///

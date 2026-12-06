@@ -28,7 +28,7 @@
 //!
 //! Implementation: operands unpack to `sig * 2^exp` integers; sums,
 //! products, quotients and square roots are formed exactly or with a
-//! sticky bit far below the rounding point in a `u128`, and [`round`]
+//! sticky bit far below the rounding point in a `u128`, and `round`
 //! is FPRound on that representation. The common case — RN, FZ = 0,
 //! DN = 0, zero/normal operands and a normal result — uses the host's
 //! IEEE round-to-nearest f32 arithmetic plus an exactness check for IXC,
@@ -353,7 +353,7 @@ fn round32(fpscr: &mut u32, sign: bool, sig: u128, exp: i32, sticky: bool) -> u3
 
 /// `(-1)^sa * ma * 2^ea + (-1)^sb * mb * 2^eb` for nonzero `ma`, `mb`
 /// below 2^63. Returns `None` for an exact zero, else
-/// `(sign, sig, exp, sticky)` for [`round`].
+/// `(sign, sig, exp, sticky)` for `round`.
 fn add_core(
     sa: bool,
     ma: u64,

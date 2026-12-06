@@ -6,8 +6,8 @@
 //!
 //! Kept in its own file so the (large) main decoder only gains dispatch
 //! lines. The DSP-extension rows sharing these encoding groups (SXTB16
-//! family, SMLA<x><y>/SMLAD/SMMUL/USAD8, SMLAL<x><y>/SMLALD/SMLSLD,
-//! SSAT16/USAT16) are decoded by `cpu::dsp`, which `decode.rs` consults
+//! family, `SMLA<x><y>`/SMLAD/SMMUL/USAD8, `SMLAL<x><y>`/SMLALD/SMLSLD,
+//! SSAT16/USAT16) are decoded by `mainline::dsp`, which `decode.rs` consults
 //! first. Every function here returns `Undefined` for encodings that are
 //! UNDEFINED or UNPREDICTABLE (by register choice or register-list size; ARMv8-M ARM,
 //! DDI0553): the decoder's policy is to refuse UNPREDICTABLE forms rather
@@ -33,7 +33,7 @@ fn bad(r: u8) -> bool {
     r == 13 || r == 15
 }
 
-/// Data-processing (register), hw1 = 1111 1010 0xxx xxxx, hw2[15:12] = 1111:
+/// Data-processing (register), hw1 = 1111 1010 0xxx xxxx, `hw2[15:12]` = 1111:
 /// LSL/LSR/ASR/ROR (register) and the (accumulating) extends.
 ///
 /// ```text
@@ -98,7 +98,7 @@ pub(super) fn decode_shift_extend_reg(hw1: u16, hw2: u16) -> DecodedInsn {
 /// REV/REV16/REVSH.W from the "miscellaneous operations" row
 /// (hw1 = 1111 1010 1001 Rm, hw2 = 1111 Rd 10 op2 Rm). Returns `None` for
 /// anything else so the caller keeps its CLZ/RBIT handling. Rm is encoded
-/// twice (hw1[3:0] and hw2[3:0]); unlike the pre-R-4 CLZ/RBIT decode
+/// twice (`hw1[3:0]` and `hw2[3:0]`); unlike the pre-R-4 CLZ/RBIT decode
 /// (HIL-gated slice), a mismatching copy is refused (`!Consistent(Rm)` is
 /// UNPREDICTABLE and these words were `Undefined` before R-4).
 pub(super) fn decode_reverse(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
@@ -121,7 +121,7 @@ pub(super) fn decode_reverse(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 
 /// Multiply / multiply-accumulate, hw1 = 1111 1011 0 op1(3) Rn,
 /// hw2 = Ra Rd op2(4) Rm. Only op1 = 000 (MUL/MLA/MLS) is base Mainline;
-/// the rest of the row (SMLA<x><y>, SMLAD, SMMUL, USAD8, ...) is DSP and
+/// the rest of the row (`SMLA<x><y>`, SMLAD, SMMUL, USAD8, ...) is DSP and
 /// is decoded by `dsp::decode_mul` first.
 pub(super) fn decode_mul_acc(hw1: u16, hw2: u16) -> DecodedInsn {
     let op1 = (hw1 >> 4) & 0x7;
@@ -178,8 +178,8 @@ pub(super) fn decode_long_mul(hw1: u16, hw2: u16) -> DecodedInsn {
     }
 }
 
-/// hw1[15:9] = 1110100: load/store multiple (hw1[6] = 0) or load/store
-/// dual / exclusive / table branch (hw1[6] = 1).
+/// `hw1[15:9]` = 1110100: load/store multiple (`hw1[6]` = 0) or load/store
+/// dual / exclusive / table branch (`hw1[6]` = 1).
 pub(super) fn decode_ldm_stm_dual_excl(hw1: u16, hw2: u16) -> DecodedInsn {
     if hw1 & 0x0040 == 0 {
         decode_ldm_stm(hw1, hw2)
@@ -337,7 +337,7 @@ fn decode_dual_excl(hw1: u16, hw2: u16) -> DecodedInsn {
     }
 }
 
-/// hw1 = 1110 1000 110L Rn (0xE8Cx / 0xE8Dx), op3 = hw2[7:4].
+/// hw1 = 1110 1000 110L Rn (0xE8Cx / 0xE8Dx), op3 = `hw2[7:4]`.
 fn decode_excl_op3(hw1: u16, hw2: u16, load: bool) -> DecodedInsn {
     let rn = (hw1 & 0xF) as u8;
     let rt = ((hw2 >> 12) & 0xF) as u8;
@@ -425,7 +425,7 @@ fn decode_excl_op3(hw1: u16, hw2: u16, load: bool) -> DecodedInsn {
 }
 
 /// 32-bit hints: hw1 = 0xF3AF, hw2 = 10(0)0 (0)000 hint(8). Callers check
-/// the fixed and should-be-zero bits (hw2[15:8] == 0x80). Unallocated hint numbers (DBG, CSDB, ESB, ...) execute
+/// the fixed and should-be-zero bits (`hw2[15:8]` == 0x80). Unallocated hint numbers (DBG, CSDB, ESB, ...) execute
 /// as NOP per the ARM ARM.
 pub(super) fn decode_hint(hw2: u16) -> DecodedInsn {
     let op = match hw2 & 0xFF {
@@ -442,7 +442,7 @@ pub(super) fn decode_hint(hw2: u16) -> DecodedInsn {
 /// U 0 sh 0 Rn, hw2 = 0 imm3 Rd imm2 (0) sat_imm(5). `sh = 1` with
 /// imm3:imm2 = 0 is SSAT16/USAT16, decoded by `dsp::decode_sat16` before
 /// this function is reached (refused here defensively). Words with the
-/// should-be-zero hw1[10] / hw2[5] set are refused.
+/// should-be-zero `hw1[10]` / `hw2[5]` set are refused.
 pub(super) fn decode_sat(hw1: u16, hw2: u16) -> DecodedInsn {
     if hw1 & 0x0400 != 0 || hw2 & 0x0020 != 0 {
         return undef(hw1);

@@ -1,5 +1,5 @@
 pub mod coproc;
-pub mod cortex_m4f;
+pub use mainline::cortex_m4f;
 pub mod dcp;
 pub mod exception;
 pub(crate) mod fetch_window;

@@ -9,9 +9,19 @@ macro_rules! mainline_fused_entry {
         use $crate::cpu::mainline::decode::{self, DecodeError, DecodedInsn};
         use $crate::cpu::mainline::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
         use $crate::cpu::mainline::execute::{
-            CpuError as CoreCpuError, FusedOutcome as CoreFusedOutcome, FusedState as CoreFusedState,
-            eval_condition as Coreeval_condition, execute_cold_body as Coreexecute_cold_body, execute_fp_check as Coreexecute_fp_check, execute_hot_body as Coreexecute_hot_body, execute_insn as Coreexecute_insn,
-            execute_resolved as Coreexecute_resolved, fetch as Corefetch, fpu_enabled as Corefpu_enabled, in_it_block as Corein_it_block, it_advance as Coreit_advance,
+            CpuError as CoreCpuError,
+            FusedOutcome as CoreFusedOutcome,
+            FusedState as CoreFusedState,
+            eval_condition as core_eval_condition,
+            execute_cold_body as core_execute_cold_body,
+            execute_fp_check as core_execute_fp_check,
+            execute_hot_body as core_execute_hot_body,
+            execute_insn as core_execute_insn,
+            execute_resolved as core_execute_resolved,
+            fetch as core_fetch,
+            fpu_enabled as core_fpu_enabled,
+            in_it_block as core_in_it_block,
+            it_advance as core_it_advance,
         };
         use $crate::cpu::mainline::fetch_policy::FetchPolicy;
         #[cfg(debug_assertions)]
@@ -61,7 +71,7 @@ macro_rules! mainline_fused_entry {
         ) -> CoreFusedOutcome {
             let hw1 = match first {
                 Some(hw) => hw,
-                None => match Corefetch(bus, ctx, state.pc) {
+                None => match core_fetch(bus, ctx, state.pc) {
                     Ok(hw) => hw,
                     Err(e) => return fused.fault(e),
                 },
@@ -77,7 +87,7 @@ macro_rules! mainline_fused_entry {
                 };
                 match fast {
                     Some(hw) => hw,
-                    None => match Corefetch(bus, ctx, addr) {
+                    None => match core_fetch(bus, ctx, addr) {
                         Ok(hw) => hw,
                         Err(e) => return fused.fault(e),
                     },
@@ -147,7 +157,7 @@ macro_rules! mainline_fused_entry {
                 Ok(resolved) => resolved,
                 Err(error) => return fused.fault(CoreCpuError::DecodeError(error)),
             };
-            if resolved.flags.has(InsnFlags::FAST) && !Corein_it_block(state) {
+            if resolved.flags.has(InsnFlags::FAST) && !core_in_it_block(state) {
                 #[cfg(debug_assertions)]
                 let saved = CoreIntRegisters::save(&state.reg);
                 #[cfg(debug_assertions)]
@@ -155,9 +165,9 @@ macro_rules! mainline_fused_entry {
                 #[cfg(debug_assertions)]
                 let monitor = state.local_monitor;
                 let result = if INLINE_HOT {
-                    Coreexecute_hot_body(state, bus, ctx, ports, &resolved.insn)
+                    core_execute_hot_body(state, bus, ctx, ports, &resolved.insn)
                 } else {
-                    Coreexecute_insn(state, bus, ctx, ports, &resolved.insn)
+                    core_execute_insn(state, bus, ctx, ports, &resolved.insn)
                 };
                 #[cfg(debug_assertions)]
                 {
@@ -194,18 +204,18 @@ macro_rules! mainline_fused_entry {
             if fp_ready {
                 #[cfg(debug_assertions)]
                 {
-                    debug_assert!(Corefpu_enabled(state, bus, ctx));
+                    debug_assert!(core_fpu_enabled(state, bus, ctx));
                     let fpccr = bus.read_sysreg32(ctx, CoreFPCCR_ADDR).unwrap_or(fpccr::ASPEN);
                     debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
                     debug_assert!(state.control & CoreCONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
                 }
             } else {
-                if !Corefpu_enabled(state, bus, ctx) {
+                if !core_fpu_enabled(state, bus, ctx) {
                     return Err(CoreCpuError::NoCoprocessor);
                 }
-                Coreexecute_fp_check(state, bus, ctx)?;
+                core_execute_fp_check(state, bus, ctx)?;
             }
-            Coreexecute_cold_body(state, bus, ctx, ports, insn)
+            core_execute_cold_body(state, bus, ctx, ports, insn)
         }
 
         #[inline(never)]
@@ -217,7 +227,7 @@ macro_rules! mainline_fused_entry {
             resolved: &Entry,
             fused: &mut CoreFusedState<P>,
         ) -> CoreFusedOutcome {
-            let was_in_it = Corein_it_block(state);
+            let was_in_it = core_in_it_block(state);
             let fast_vfp = resolved.flags.has(InsnFlags::FAST_VFP)
                 && (fused.fp_ready || !resolved.flags.fp_ready_commit());
             if fast_vfp && !was_in_it {
@@ -237,8 +247,8 @@ macro_rules! mainline_fused_entry {
             }
             let executes = !was_in_it
                 || resolved.flags.has(InsnFlags::IT)
-                || Coreeval_condition((state.it_state >> 4) & 0xf, &state.apsr);
-            let result = Coreexecute_resolved(state, bus, ctx, ports, resolved);
+                || core_eval_condition((state.it_state >> 4) & 0xf, &state.apsr);
+            let result = core_execute_resolved(state, bus, ctx, ports, resolved);
             if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
                 fused.fp_ready = true;
             }
@@ -255,9 +265,9 @@ macro_rules! mainline_fused_entry {
             fused: &mut CoreFusedState<P>,
         ) -> CoreFusedOutcome {
             let is_it = resolved.flags.has(InsnFlags::IT);
-            if !is_it && !Coreeval_condition((state.it_state >> 4) & 0xf, &state.apsr) {
+            if !is_it && !core_eval_condition((state.it_state >> 4) & 0xf, &state.apsr) {
                 state.pc = state.pc.wrapping_add(u32::from(resolved.width));
-                Coreit_advance(state);
+                core_it_advance(state);
                 return CoreFusedOutcome::success(resolved.flags);
             }
             #[cfg(debug_assertions)]
@@ -269,7 +279,7 @@ macro_rules! mainline_fused_entry {
             let result = if resolved.flags.has(InsnFlags::FAST_VFP) {
                 execute_fast_vfp(state, bus, ctx, ports, &resolved.insn, fused.fp_ready)
             } else {
-                Coreexecute_insn(state, bus, ctx, ports, &resolved.insn)
+                core_execute_insn(state, bus, ctx, ports, &resolved.insn)
             };
             #[cfg(debug_assertions)]
             {
@@ -293,7 +303,7 @@ macro_rules! mainline_fused_entry {
                 state.pc = state.pc.wrapping_add(u32::from(resolved.width));
             }
             if !is_it {
-                Coreit_advance(state);
+                core_it_advance(state);
             }
             if resolved.flags.has(InsnFlags::VFP) {
                 fused.fp_ready = true;

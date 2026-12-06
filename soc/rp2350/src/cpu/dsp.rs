@@ -1,14 +1,13 @@
 //! Armv8-M DSP extension (Phase R-4): decode + execute of the Thumb-32
-//! DSP instructions. The RP2350 Cortex-M33 implements the DSP extension
-//! and `gcc -mcpu=cortex-m33` enables it by default (`+dsp`), so ACLE
-//! intrinsics (`arm_acle.h`) and auto-vectorised / saturating C emit these.
+//! DSP instructions. Profiles with the DSP extension admit these
+//! encodings, including ACLE intrinsics and saturating arithmetic.
 //!
 //! Covered (ARMv8-M ARM, DDI0553, C2.4):
 //! * parallel add/subtract, prefixes S/Q/SH/U/UQ/UH x ADD16/ASX/SAX/SUB16/
 //!   ADD8/SUB8;
 //! * QADD/QSUB/QDADD/QDSUB, SSAT16/USAT16;
 //! * SEL, USAD8/USADA8, PKHBT/PKHTB, SXTB16/SXTAB16/UXTB16/UXTAB16;
-//! * SMUL<x><y>/SMLA<x><y>, SMULW<y>/SMLAW<y>, SMLAL<x><y>,
+//! * `SMUL<x><y>`/`SMLA<x><y>`, `SMULW<y>`/`SMLAW<y>`, `SMLAL<x><y>`,
 //!   SMUAD/SMUSD/SMLAD/SMLSD{X}, SMLALD/SMLSLD{X}, SMMUL/SMMLA/SMMLS{R}.
 //!   (UMAAL, also DSP, lives with the long multiplies in `decode_int.rs`.)
 //!
@@ -207,9 +206,9 @@ fn dsp(insn: DspInsn) -> Option<DecodedInsn> {
 }
 
 /// Data-processing (register) with hw1 = 11111010 1xxx Rn and
-/// hw2[15:12] = 1111: parallel add/subtract (hw2[7] = 0), QADD/QDADD/
-/// QSUB/QDSUB (hw1[6:4] = 000, hw2[7:6] = 10) and SEL (hw1[6:4] = 010,
-/// hw2[7:4] = 1000). `None` for the REV/RBIT/CLZ rows and the rest.
+/// `hw2[15:12]` = 1111: parallel add/subtract (`hw2[7]` = 0), QADD/QDADD/
+/// QSUB/QDSUB (`hw1[6:4]` = 000, `hw2[7:6]` = 10) and SEL (`hw1[6:4]` = 010,
+/// `hw2[7:4]` = 1000). `None` for the REV/RBIT/CLZ rows and the rest.
 ///
 /// ```text
 /// parallel: 11111010 1 op1(3) Rn | 1111 Rd 0 U op2(2) Rm
@@ -279,7 +278,7 @@ pub(super) fn decode_reg_misc(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     }
 }
 
-/// SXTAB16/SXTB16 (hw1[6:4] = 010) and UXTAB16/UXTB16 (011) from the
+/// SXTAB16/SXTB16 (`hw1[6:4]` = 010) and UXTAB16/UXTB16 (011) from the
 /// data-processing (register) row hw1 = 11111010 0xxx Rn, hw2 = 1111 Rd
 /// 1 (0) rot Rm. `None` for the rest of the row (shifts, other extends).
 pub(super) fn decode_extend16(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
@@ -305,7 +304,7 @@ pub(super) fn decode_extend16(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 }
 
 /// SSAT16 / USAT16 from the plain-binary-immediate group (caller checks
-/// hw1[15:11] = 11110, hw1[9] = 1, hw2[15] = 0):
+/// `hw1[15:11]` = 11110, `hw1[9]` = 1, `hw2[15]` = 0):
 /// hw1 = 11110 (0) 11 U 01 0 Rn, hw2 = 0 000 Rd 00 (0)(0) sat_imm(4).
 /// `None` unless op = 1U010 with imm3:imm2 = 0 (other shifts are SSAT/USAT).
 pub(super) fn decode_sat16(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
@@ -330,7 +329,7 @@ pub(super) fn decode_sat16(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 }
 
 /// PKHBT / PKHTB: data-processing (shifted register) op = 0110 (caller
-/// checks hw1[15:9] = 1110101 and hw2[15] = 0):
+/// checks `hw1[15:9]` = 1110101 and `hw2[15]` = 0):
 /// hw1 = 1110101 0110 S Rn, hw2 = (0) imm3 Rd imm2 tb T Rm. S = 1 or
 /// T = 1 is UNDEFINED. `None` for every other op.
 pub(super) fn decode_pkh(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
@@ -429,7 +428,7 @@ pub(super) fn decode_mul(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 }
 
 /// Long multiply row hw1 = 11111011 1 op1(3) Rn, hw2 = RdLo RdHi op2(4)
-/// Rm: SMLAL<x><y> (op1 = 100, op2 = 10xy), SMLALD{X} (100, 110x) and
+/// Rm: `SMLAL<x><y>` (op1 = 100, op2 = 10xy), SMLALD{X} (100, 110x) and
 /// SMLSLD{X} (101, 110x). `None` for everything else (SMULL, UMAAL, ...).
 pub(super) fn decode_long_mul(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     let op1 = (hw1 >> 4) & 0x7;

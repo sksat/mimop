@@ -165,21 +165,17 @@ impl InsnFlags {
     pub(crate) fn from_bits(bits: u8) -> Self {
         Self(bits)
     }
-    pub(crate) const MEM: u8 = 1;
-    pub(crate) const EXIT: u8 = 2;
-    #[doc(hidden)]
+    pub const MEM: u8 = 1;
+    pub const EXIT: u8 = 2;
     pub const VFP: u8 = 4;
-    #[doc(hidden)]
     pub const IT: u8 = 8;
     /// VFP body eligible for fast execution: rollback-free, or safe to commit
     /// without a snapshot only when the loop's `fp_ready` fact is set.
-    #[doc(hidden)]
     pub const FAST_VFP: u8 = 16;
-    pub(crate) const MAY_WRITE_PC: u8 = 32;
-    pub(crate) const ROLLBACK_FREE: u8 = 64;
+    pub const MAY_WRITE_PC: u8 = 32;
+    pub const ROLLBACK_FREE: u8 = 64;
 
     /// Rollback-free non-VFP instruction eligible for fast execution.
-    #[doc(hidden)]
     pub const FAST: u8 = 128;
 
     #[inline]
@@ -687,6 +683,7 @@ impl Entry {
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
 pub struct DecodeCache<P: MainlineProfile> {
+    /// Public for the fused-loop macro expanded in each SoC crate.
     #[doc(hidden)]
     pub entries: Box<[Entry; ENTRIES]>,
     profile: PhantomData<P>,
@@ -791,6 +788,7 @@ impl<P: MainlineProfile> DecodeCache<P> {
 
     /// Tag of the slot `pc` maps to (tests: proves the executor actually
     /// fills the cache instead of bypassing it).
+    #[doc(hidden)]
     #[cfg(test)]
     pub fn tag_at(&self, pc: u32) -> u32 {
         self.peek(pc).1
@@ -927,7 +925,8 @@ mod tests {
             resolve_word(cache, pc, word)
         }
     }
-    use crate::cpu::decode_cache::DecodeCache;
+    use crate::cpu::mainline::test_profile::TestProfile;
+    type DecodeCache = super::DecodeCache<TestProfile>;
     use proptest::prelude::*;
 
     /// `movs r0, #1` / `movs r0, #2` (16-bit).

@@ -3,7 +3,7 @@
 //!
 //! The decoder returns [`DecodedInsn::Undefined`](super::decode::DecodedInsn)
 //! both for encodings that are UNDEFINED on the Cortex-M33 and for encodings
-//! that real RP2350 silicon executes but the emulator has not implemented.
+//! that an implementing SoC executes but the emulator has not implemented.
 //! Since fault step F1 the former are delivered as an UNDEFINSTR UsageFault;
 //! delivering the latter the same way would make an emulator gap look like a
 //! firmware bug (the firmware's HardFault handler, typically `b .` or
@@ -13,7 +13,7 @@
 //! emulator halt, never delivered) instead.
 //!
 //! The DSP extension used to be listed here; it is now decoded
-//! (`cpu::dsp`), so a DSP-space word that still decodes as `Undefined` is an
+//! (`mainline::dsp`), so a DSP-space word that still decodes as `Undefined` is an
 //! UNPREDICTABLE register choice or a should-be-zero violation and is
 //! delivered as UNDEFINSTR like any other refused encoding.
 //!
@@ -31,7 +31,7 @@
 //! * VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`): Secure lazy
 //!   FP state save/restore. The decoder returns `Undefined` because the
 //!   pseudocode is `if !IsSecure() then UNDEFINED` and this model has no
-//!   Security Extension, but RP2350 silicon runs Secure and executes them
+//!   Security Extension, but SoCs running Secure execute them
 //!   (e.g. libgcc's CMSE `__gnu_cmse_nonsecure_call`). Delivering
 //!   UNDEFINSTR would make that emulator gap look like a firmware bug, so
 //!   they stop the emulator instead.
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn dsp_encodings_are_not_unmodelled() {
-        // Decoded by `cpu::dsp`; only refused (UNPREDICTABLE) DSP words reach
+        // Decoded by `mainline::dsp`; only refused (UNPREDICTABLE) DSP words reach
         // the classifier, and those must be UNDEFINSTR, not an emulator halt.
         for (hw1, hw2, name) in [
             (0xFA90, 0xF000, "sadd16 r0, r0, r0"),

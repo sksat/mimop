@@ -221,49 +221,49 @@ pub enum DecodedInsn {
     },
 
     // --- Thumb-16: Load/Store (register offset) ---
-    /// STR Rt, [Rn, Rm]
+    /// STR Rt, `[Rn, Rm]`
     StrReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// STRH Rt, [Rn, Rm]
+    /// STRH Rt, `[Rn, Rm]`
     StrhReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// STRB Rt, [Rn, Rm]
+    /// STRB Rt, `[Rn, Rm]`
     StrbReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// LDRSB Rt, [Rn, Rm] (sign-extend byte)
+    /// LDRSB Rt, `[Rn, Rm]` (sign-extend byte)
     LdrsbReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// LDR Rt, [Rn, Rm]
+    /// LDR Rt, `[Rn, Rm]`
     LdrReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// LDRH Rt, [Rn, Rm]
+    /// LDRH Rt, `[Rn, Rm]`
     LdrhReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// LDRB Rt, [Rn, Rm]
+    /// LDRB Rt, `[Rn, Rm]`
     LdrbReg {
         rt: u8,
         rn: u8,
         rm: u8,
     },
-    /// LDRSH Rt, [Rn, Rm] (sign-extend halfword)
+    /// LDRSH Rt, `[Rn, Rm]` (sign-extend halfword)
     LdrshReg {
         rt: u8,
         rn: u8,
@@ -271,37 +271,37 @@ pub enum DecodedInsn {
     },
 
     // --- Thumb-16: Load/Store (immediate offset) ---
-    /// STR Rt, [Rn, #imm5*4]
+    /// STR Rt, `[Rn, #imm5*4]`
     StrImm {
         rt: u8,
         rn: u8,
         imm5: u8,
     },
-    /// LDR Rt, [Rn, #imm5*4]
+    /// LDR Rt, `[Rn, #imm5*4]`
     LdrImm {
         rt: u8,
         rn: u8,
         imm5: u8,
     },
-    /// STRB Rt, [Rn, #imm5]
+    /// STRB Rt, `[Rn, #imm5]`
     StrbImm {
         rt: u8,
         rn: u8,
         imm5: u8,
     },
-    /// LDRB Rt, [Rn, #imm5]
+    /// LDRB Rt, `[Rn, #imm5]`
     LdrbImm {
         rt: u8,
         rn: u8,
         imm5: u8,
     },
-    /// STRH Rt, [Rn, #imm5*2]
+    /// STRH Rt, `[Rn, #imm5*2]`
     StrhImm {
         rt: u8,
         rn: u8,
         imm5: u8,
     },
-    /// LDRH Rt, [Rn, #imm5*2]
+    /// LDRH Rt, `[Rn, #imm5*2]`
     LdrhImm {
         rt: u8,
         rn: u8,
@@ -309,19 +309,19 @@ pub enum DecodedInsn {
     },
 
     // --- Thumb-16: Load/Store (SP-relative) ---
-    /// STR Rt, [SP, #imm8*4]
+    /// STR Rt, `[SP, #imm8*4]`
     StrSpImm {
         rt: u8,
         imm8: u8,
     },
-    /// LDR Rt, [SP, #imm8*4]
+    /// LDR Rt, `[SP, #imm8*4]`
     LdrSpImm {
         rt: u8,
         imm8: u8,
     },
 
     // --- Thumb-16: Load literal (PC-relative) ---
-    /// LDR Rt, [PC, #imm8*4]
+    /// LDR Rt, `[PC, #imm8*4]`
     LdrLiteral {
         rt: u8,
         imm8: u8,
@@ -372,7 +372,7 @@ pub enum DecodedInsn {
     },
 
     // --- Thumb-16: Branch ---
-    /// B<cond> label  (T1, 8-bit signed offset, pre-scaled to bytes)
+    /// B`<cond>` label  (T1, 8-bit signed offset, pre-scaled to bytes)
     BranchCond {
         cond: u8,
         imm8: i32,
@@ -397,7 +397,7 @@ pub enum DecodedInsn {
     },
 
     // --- Thumb-32: Wide branches ---
-    /// B<cond>.W label (T3): 21-bit signed offset for conditional branch,
+    /// B`<cond>`.W label (T3): 21-bit signed offset for conditional branch,
     /// wider range than the 16-bit BranchCond form. 4-byte-wide instruction.
     BranchCondWide {
         cond: u8,
@@ -466,7 +466,7 @@ pub enum DecodedInsn {
         rd: u8,
         sysm: u8,
     },
-    /// MSR <spec_reg>, Rn  (write special register). `mask` is hw2[11:10]
+    /// MSR <spec_reg>, Rn  (write special register). `mask` is `hw2[11:10]`
     /// (bit 1 = `nzcvq`, bit 0 = `g`); it is `0b10` for every register
     /// except the APSR forms (SYSm 0..=3), where `APSR_g` (01) and
     /// `APSR_nzcvqg` (11) are valid with the DSP extension.
@@ -509,7 +509,7 @@ pub enum DecodedInsn {
     /// A data-processing operation whose second operand is a ThumbExpandImm
     /// 12-bit immediate. The raw `imm12` is stored verbatim so the executor
     /// can re-expand it with the *current* APSR.C as carry_in (the special
-    /// case imm12[11:10]==00 returns carry_out = carry_in unchanged).
+    /// case `imm12[11:10]`==00 returns carry_out = carry_in unchanged).
     ///
     /// `op` selects the ALU operation; move/compare variants (MOV/MVN/TST/
     /// TEQ/CMP/CMN) are produced by the decoder from the canonical encoding
@@ -645,7 +645,7 @@ pub enum DecodedInsn {
     // UNPREDICTABLE register choices (SP/PC where the ARMv8-M ARM says
     // UNPREDICTABLE, overlapping destinations, ...) decode as `Undefined`,
     // like the existing T4 load/store `Rt == Rn` writeback rule.
-    /// LSL/LSR/ASR/ROR{S}.W Rd, Rn, Rm — shift amount is Rm[7:0].
+    /// LSL/LSR/ASR/ROR{S}.W Rd, Rn, Rm — shift amount is `Rm[7:0]`.
     ShiftRegW {
         shift_type: ShiftType,
         rd: u8,
@@ -712,7 +712,7 @@ pub enum DecodedInsn {
         index: bool,
         wback: bool,
     },
-    /// LDRD Rt, Rt2, [PC, #±imm] — base is Align(PC, 4).
+    /// LDRD Rt, Rt2, `[PC, #±imm]` — base is Align(PC, 4).
     LdrdLiteral {
         rt: u8,
         rt2: u8,
@@ -751,7 +751,7 @@ pub enum DecodedInsn {
     },
     /// CLREX — clear the local exclusive monitor.
     Clrex,
-    /// TBB [Rn, Rm] / TBH [Rn, Rm, LSL #1].
+    /// TBB `[Rn, Rm]` / TBH `[Rn, Rm, LSL #1]`.
     TableBranch {
         half: bool,
         rn: u8,
@@ -788,20 +788,19 @@ pub enum DecodedInsn {
     },
     /// DSP extension instruction (parallel add/subtract, saturating
     /// arithmetic, SEL/USAD8/PKH/SXTB16 family and the DSP multiplies);
-    /// see `cpu::dsp`.
+    /// see `mainline::dsp`.
     Dsp(super::dsp::DspInsn),
 
     /// Residual coprocessor-space stub: LDC/STC on the non-FP
     /// coprocessors and the `op1 = 00000x` / `11xxxx` rows of the non-FP
     /// coprocessor space. Every CP10/CP11 word decodes to a VFP variant or
-    /// `Undefined` (see `cpu::fp`; VLSTM / VLLDM are UNDEFINED without the
+    /// `Undefined` (see `mainline::fp`; VLSTM / VLLDM are UNDEFINED without the
     /// Security Extension).
     ///
     /// Register transfers / data processing on the *non-FP* coprocessors
     /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
     /// into [`DecodedInsn::Mcr`] and friends instead (Phase R-4 coproc
-    /// Step 0). RP2350 assigns CP0 = GPIOC, CP4/CP5 = DCP (Secure /
-    /// Non-secure), CP7 = RCP and CP10/CP11 = FPU (RP2350 datasheet §3.6).
+    /// Step 0). The profile supplies SoC-specific coprocessor wiring.
     ///
     /// Execution is a silent no-op: any destination register listed in
     /// `rt` / `rt2` is overwritten with zero (the "no-op result" of the
@@ -820,12 +819,13 @@ pub enum DecodedInsn {
     // Lossless decode of the ARMv8-M coprocessor instructions routed to
     // the Cortex-M33 external coprocessor interface. Every encoded field
     // is kept so the executor can dispatch by `coproc` number (see
-    // `cpu::coproc`). `two` is the encoding's hw1[12] bit: `false` for
+    // the SoC coprocessor interface). `two` is the encoding's hw1[12] bit:
+    // `false` for
     // MCR/MRC/MCRR/MRRC/CDP (0xEx prefix), `true` for the `2` variants
     // MCR2/MRC2/MCRR2/MRRC2/CDP2 (0xFx prefix). CP10/CP11 never decode
     // into these variants — that space belongs to the FPU (`decode_vfp`
     // for T = 0, `fp::decode_t1` for T = 1).
-    /// MCR{2} p<coproc>, #opc1, Rt, CRn, CRm, #opc2 — core register → CP.
+    /// MCR{2} p`<coproc>`, #opc1, Rt, CRn, CRm, #opc2 — core register → CP.
     Mcr {
         two: bool,
         coproc: u8,
@@ -835,8 +835,8 @@ pub enum DecodedInsn {
         opc2: u8, // 3 bits
         crm: u8,
     },
-    /// MRC{2} p<coproc>, #opc1, Rt, CRn, CRm, #opc2 — CP → core register.
-    /// `rt == 15` is the `APSR_nzcv` form: bits [31:28] of the transferred
+    /// MRC{2} p`<coproc>`, #opc1, Rt, CRn, CRm, #opc2 — CP → core register.
+    /// `rt == 15` is the `APSR_nzcv` form: bits `[31:28]` of the transferred
     /// value are written to APSR.NZCV instead of a general register.
     Mrc {
         two: bool,
@@ -847,7 +847,7 @@ pub enum DecodedInsn {
         opc2: u8, // 3 bits
         crm: u8,
     },
-    /// MCRR{2} p<coproc>, #opc1, Rt, Rt2, CRm — two core registers → CP.
+    /// MCRR{2} p`<coproc>`, #opc1, Rt, Rt2, CRm — two core registers → CP.
     Mcrr {
         two: bool,
         coproc: u8,
@@ -856,7 +856,7 @@ pub enum DecodedInsn {
         rt2: u8,
         crm: u8,
     },
-    /// MRRC{2} p<coproc>, #opc1, Rt, Rt2, CRm — CP → two core registers.
+    /// MRRC{2} p`<coproc>`, #opc1, Rt, Rt2, CRm — CP → two core registers.
     Mrrc {
         two: bool,
         coproc: u8,
@@ -865,7 +865,7 @@ pub enum DecodedInsn {
         rt2: u8,
         crm: u8,
     },
-    /// CDP{2} p<coproc>, #opc1, CRd, CRn, CRm, #opc2 — CP-internal data
+    /// CDP{2} p`<coproc>`, #opc1, CRd, CRn, CRm, #opc2 — CP-internal data
     /// processing; no core register is read or written.
     Cdp {
         two: bool,
@@ -883,7 +883,7 @@ pub enum DecodedInsn {
     // the same shapes decode as `Undefined` (FPv5-SP is single-only); the
     // FPv5-SP-D16 completeness variants follow further down, and no
     // CP10/CP11 word is left on `CoprocStub` (see `decode_vfp` /
-    // `cpu::fp`). Every VFP instruction is gated on
+    // `mainline::fp`). Every VFP instruction is gated on
     // `CPACR.CP10` at execution time.
     /// VMOV between an ARM core register and a single-precision register.
     /// `to_arm == true`: `Rt <- Sn`; `false`: `Sn <- Rt`. Bit-exact copy.
@@ -892,13 +892,13 @@ pub enum DecodedInsn {
         sn: u8,
         rt: u8,
     },
-    /// VLDR.32 Sd, [Rn, #+/-imm8*4] (Rn==15 → PC-relative literal).
+    /// VLDR.32 Sd, `[Rn, #+/-imm8*4]` (Rn==15 → PC-relative literal).
     Vldr {
         sd: u8,
         rn: u8,
         imm: i32,
     },
-    /// VSTR.32 Sd, [Rn, #+/-imm8*4].
+    /// VSTR.32 Sd, `[Rn, #+/-imm8*4]`.
     Vstr {
         sd: u8,
         rn: u8,
@@ -929,7 +929,7 @@ pub enum DecodedInsn {
         sm: u8,
     },
     /// VMOV.F32 Sd, #imm — VFP modified immediate already expanded to its
-    /// 32-bit bit pattern by [`vfp_expand_imm32`].
+    /// 32-bit bit pattern by `vfp_expand_imm32`.
     VmovImmF32 {
         sd: u8,
         imm32: u32,
@@ -1075,17 +1075,17 @@ pub enum DecodedInsn {
         sm: u8,
     },
 
-    // --- FPv5-SP-D16 completeness (see `cpu::fp`) -----------------------
+    // --- FPv5-SP-D16 completeness (see `mainline::fp`) -----------------------
     //
     // D registers only exist as S-register pairs (D<n> = S<2n+1>:S<2n>), so
     // every D-register operand is stored as its S-register index.
-    /// VLDR.64 Dd, [Rn, #+/-imm8*4] (Rn == 15 → literal). Low word → S(2d).
+    /// VLDR.64 Dd, `[Rn, #+/-imm8*4]` (Rn == 15 → literal). Low word → S(2d).
     Vldr64 {
         dd: u8,
         rn: u8,
         imm: i32,
     },
-    /// VSTR.64 Dd, [Rn, #+/-imm8*4].
+    /// VSTR.64 Dd, `[Rn, #+/-imm8*4]`.
     Vstr64 {
         dd: u8,
         rn: u8,
@@ -1158,7 +1158,7 @@ pub enum DecodedInsn {
         to_half: bool,
         top: bool,
     },
-    /// VSEL<cond>.F32 Sd, Sn, Sm — `Sd = cond ? Sn : Sm` (bit-exact copy).
+    /// VSEL`<cond>`.F32 Sd, Sn, Sm — `Sd = cond ? Sn : Sm` (bit-exact copy).
     /// `cond` is the ARM condition code (EQ/VS/GE/GT).
     VselF32 {
         sd: u8,
@@ -2028,7 +2028,7 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Decode a T = 0 CP10/CP11 word (FPv5-SP-D16). Total over that space:
 /// the F1-F5 single-precision core is decoded here, the load/store space,
 /// the CP11 scalar transfers and the remaining two-register group members
-/// are delegated to `cpu::fp`, and every reserved / double-precision data-
+/// are delegated to `mainline::fp`, and every reserved / double-precision data-
 /// processing shape is `Undefined` (FPv5-SP has no D-pipe).
 ///
 /// Single-precision register numbers use the ARM ARM split-bit layout, so
@@ -2062,7 +2062,7 @@ fn decode_vfp(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Handles the F1-F5 single-precision core inline and routes the
 /// FPv5-SP-D16 completeness shapes (extension register load/store, 64-bit
 /// and scalar VMOV, VCVTR / VCVTB / VCVTT / VRINT* / fixed-point VCVT) to
-/// `cpu::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
+/// `mainline::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
 /// variant or `Undefined` (VLSTM/VLLDM included: Secure-only).
 fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     // T = 0 (0xEx prefix) only: the field checks below ignore hw1[12], so
@@ -2382,13 +2382,13 @@ fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 /// Lossless decode of the coprocessor register-transfer / data-processing
 /// rows (ARMv8-M ARM "Coprocessor instructions", T32 `111x 11xx` space):
 ///
-/// | op1 = hw1[9:4] | hw2[4] | instruction          |
+/// | op1 = `hw1[9:4]` | `hw2[4]` | instruction          |
 /// |----------------|--------|----------------------|
 /// | `00010L`       | x      | MCRR (L=0) / MRRC (L=1) |
 /// | `10xxxL`       | 1      | MCR (L=0) / MRC (L=1) |
 /// | `10xxxx`       | 0      | CDP                  |
 ///
-/// hw1[12] selects the `2` variant (0xFx prefix). Returns `None` for the
+/// `hw1[12]` selects the `2` variant (0xFx prefix). Returns `None` for the
 /// remaining rows (LDC/STC `0xxxxx`, reserved `00000x`, `11xxxx`), which
 /// the caller keeps on [`decode_coproc_stub`]. Field layout:
 ///
@@ -2483,7 +2483,7 @@ fn decode_coproc_insn(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 /// * **MCRR / MRRC** shape (`hw1 = 111x 1100 010L Rt2`, i.e. op1 =
 ///   `00010L`): `MRRC` (e.g. the CP11 64-bit `VMOV Rt,Rt2,Dm`) writes
 ///   both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR` writes nothing.
-///   (Before Phase R-4 coproc Step 0 the P bit hw1[8] was not checked, so
+///   (Before Phase R-4 coproc Step 0 the P bit `hw1[8]` was not checked, so
 ///   the `P=1 U=0 D=1 W=0` LDC/STC rows were misread as MRRC and zeroed
 ///   two unrelated registers.)
 /// * **MCR / MRC / CDP / VMSR / VMRS** (top byte 0xEE / 0xFE,
@@ -2548,12 +2548,12 @@ fn decode_coproc_stub(hw1: u16, hw2: u16) -> DecodedInsn {
 
 /// Decode Thumb-2 32-bit load/store single data item.
 ///
-/// hw1 layout (bits [15:9] = 1111100):
+/// hw1 layout (bits `[15:9]` = 1111100):
 ///   bit 8: S (sign-extend load)
 ///   bit 7: U bit — 1 = T3 (imm12 unsigned), 0 = T4/T2 (imm8+PUW or register)
-///   bits [6:5]: size (00 byte, 01 halfword, 10 word)
+///   bits `[6:5]`: size (00 byte, 01 halfword, 10 word)
 ///   bit 4: L (1 load, 0 store)
-///   bits [3:0]: Rn
+///   bits `[3:0]`: Rn
 ///
 /// hw2 layout for T3 (imm12): Rt : imm12 (16 bits)
 /// hw2 layout for T4 (imm8+PUW): Rt : 1 : P : U : W : imm8
@@ -2683,7 +2683,7 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
     }
 }
 
-/// Map an op4 (bits [8:5] of hw1) + S bit + Rn + Rd to a `DataProcOp`,
+/// Map an op4 (bits `[8:5]` of hw1) + S bit + Rn + Rd to a `DataProcOp`,
 /// applying the canonical Rn=15 / Rd=15+S re-encodings (MOV/MVN/TST/TEQ/
 /// CMP/CMN). Returns `None` for reserved op4 values.
 fn data_proc_op_from_op4(op4: u16, setflags: bool, rn: u8, rd: u8) -> Option<DataProcOp> {
@@ -2741,9 +2741,9 @@ fn data_proc_op_from_op4(op4: u16, setflags: bool, rn: u8, rd: u8) -> Option<Dat
 /// Decode Thumb-2 data processing (shifted register).
 ///
 /// Encoding:
-///   hw1 = 11101 01 op4 S Rn           (bits [15:9]=1110101, [8:5]=op, [4]=S, [3:0]=Rn)
-///   hw2 = 0 imm3 Rd imm2 type Rm      (bit [15]=0, [14:12]=imm3, [11:8]=Rd,
-///                                      [7:6]=imm2, [5:4]=type, [3:0]=Rm)
+///   hw1 = 11101 01 op4 S Rn           (bits `[15:9]`=1110101, `[8:5]`=op, `[4]`=S, `[3:0]`=Rn)
+///   hw2 = 0 imm3 Rd imm2 type Rm      (bit `[15]`=0, `[14:12]`=imm3, `[11:8]`=Rd,
+///                                      `[7:6]`=imm2, `[5:4]`=type, `[3:0]`=Rm)
 ///   imm5 = imm3:imm2
 fn decode_data_proc_shifted_reg(hw1: u16, hw2: u16) -> DecodedInsn {
     let op4 = (hw1 >> 5) & 0x0F;
@@ -2780,7 +2780,7 @@ fn decode_data_proc_shifted_reg(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Encoding (ARMv8-M ARM C2.4.18 / C2.4.118):
 ///   CLZ:  hw1 = 1111 1010 1011 Rm,  hw2 = 1111 Rd 1000 Rm
 ///   RBIT: hw1 = 1111 1010 1001 Rm,  hw2 = 1111 Rd 1010 Rm
-/// Both repeat Rm in hw1[3:0] and hw2[3:0].
+/// Both repeat Rm in `hw1[3:0]` and `hw2[3:0]`.
 fn decode_data_proc_reg_misc(hw1: u16, hw2: u16) -> DecodedInsn {
     let op1 = (hw1 >> 4) & 0x0F;
     let rm = (hw1 & 0x0F) as u8;
@@ -2797,8 +2797,8 @@ fn decode_data_proc_reg_misc(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Decode Thumb-2 data processing (modified immediate).
 ///
 /// Encoding:
-///   hw1 = 11110 i 0 op4 S Rn         (bits [15:11]=11110, [9]=0, [8:5]=op, [4]=S, [3:0]=Rn)
-///   hw2 = 0 imm3 Rd imm8              (bits [15]=0, [14:12]=imm3, [11:8]=Rd, [7:0]=imm8)
+///   hw1 = 11110 i 0 op4 S Rn         (bits `[15:11]`=11110, `[9]`=0, `[8:5]`=op, `[4]`=S, `[3:0]`=Rn)
+///   hw2 = 0 imm3 Rd imm8              (bits `[15]`=0, `[14:12]`=imm3, `[11:8]`=Rd, `[7:0]`=imm8)
 ///   imm12 = i : imm3 : imm8
 fn decode_data_proc_modified_imm(hw1: u16, hw2: u16) -> DecodedInsn {
     let op4 = (hw1 >> 5) & 0x0F;
@@ -2993,8 +2993,8 @@ fn decode_16bit(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Load/store register offset (bits [15:10] = 010 1xx).
-/// Encoding: `0101 ooom mmnn nttt` where opcode is bits [11:9].
+/// Load/store register offset (bits `[15:10]` = 010 1xx).
+/// Encoding: `0101 ooom mmnn nttt` where opcode is bits `[11:9]`.
 fn decode_load_store_reg(hw: u16) -> DecodedInsn {
     let opcode = (hw >> 9) & 0x07;
     let rm = ((hw >> 6) & 0x07) as u8;
@@ -3040,7 +3040,7 @@ fn decode_ls_imm5_half(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:13] = 000: Shift (imm), Add, Sub
+/// Bits `[15:13]` = 000: Shift (imm), Add, Sub
 fn decode_shift_add_sub(hw: u16) -> DecodedInsn {
     let op = (hw >> 11) & 0x03; // bits [12:11]
     let rd = (hw & 0x07) as u8;
@@ -3091,7 +3091,7 @@ fn decode_shift_add_sub(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:13] = 001: MOV/CMP/ADD/SUB imm8
+/// Bits `[15:13]` = 001: MOV/CMP/ADD/SUB imm8
 fn decode_mov_cmp_add_sub_imm8(hw: u16) -> DecodedInsn {
     let op = (hw >> 11) & 0x03; // bits [12:11]
     let rd = ((hw >> 8) & 0x07) as u8; // bits [10:8]
@@ -3106,7 +3106,7 @@ fn decode_mov_cmp_add_sub_imm8(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:13] = 010: Data processing, special data, branch
+/// Bits `[15:13]` = 010: Data processing, special data, branch
 fn decode_data_special_branch(hw: u16) -> DecodedInsn {
     let top6 = hw >> 10; // bits [15:10]
 
@@ -3117,9 +3117,9 @@ fn decode_data_special_branch(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:10] = 010000: Data processing (register).
+/// Bits `[15:10]` = 010000: Data processing (register).
 ///
-/// Field layout: `[9:6]=opcode [5:3]=Rm/Rs [2:0]=Rdn/Rn/Rd`
+/// Field layout: `[9:6]` = opcode, `[5:3]` = Rm/Rs, `[2:0]` = Rdn/Rn/Rd
 fn decode_data_processing_reg(hw: u16) -> DecodedInsn {
     let opcode = (hw >> 6) & 0x0F; // bits [9:6]
     let rdn = (hw & 0x07) as u8; // bits [2:0]
@@ -3146,7 +3146,7 @@ fn decode_data_processing_reg(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:12] = 1011: Miscellaneous 16-bit instructions.
+/// Bits `[15:12]` = 1011: Miscellaneous 16-bit instructions.
 ///
 /// Handles SP adjust, PUSH/POP, extend, byte-reverse. CBZ/CBNZ, IT,
 /// and hints are deferred to later steps.
@@ -3263,7 +3263,7 @@ fn decode_misc_16bit(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:10] = 010001: Special data instructions and branch
+/// Bits `[15:10]` = 010001: Special data instructions and branch
 fn decode_special_data_branch(hw: u16) -> DecodedInsn {
     let op = (hw >> 8) & 0x03; // bits [9:8]
     // Low 3 bits of Rd (for ADD/MOV) or Rn (for CMP).

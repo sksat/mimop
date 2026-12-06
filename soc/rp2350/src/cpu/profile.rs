@@ -7,7 +7,7 @@ use std::fmt::Debug;
 
 /// Static Mainline implementation profile. ISA options (FPU, DSP,
 /// Security Extension) and SoC coprocessors plug in here without `dyn`.
-/// Future STM32 M3/M4F/M7/M33 profiles can select their own options.
+/// SoC profiles select their own architecture, FP, and coprocessor options.
 /// Generic code is monomorphized in the SoC crate; non-generic dependency
 /// code only reaches its fused loops through thin-LTO import (DESIGN.md §10.13).
 pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {

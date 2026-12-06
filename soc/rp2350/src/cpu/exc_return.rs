@@ -23,7 +23,7 @@ pub const EXC_RETURN_FTYPE_BIT: u32 = 1 << 4;
 
 /// True if `value` is in the EXC_RETURN range (`0xFFFF_FFE0` upwards).
 ///
-/// The prefix is `0xFFFF_FFE0` (bits[31:5] all ones) rather than the narrower
+/// The prefix is `0xFFFF_FFE0` (`bits[31:5]` all ones) rather than the narrower
 /// `0xFFFF_FFF0` so the FType=0 *extended-frame* EXC_RETURN values
 /// (0xFFFF_FFE1 / E9 / ED) are also recognised — clearing bit 4 (FType) drops
 /// the value out of the old 0xFFFF_FFF0 window. Bit 5 (DCRS) is RES1 in our

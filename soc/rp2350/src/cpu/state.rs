@@ -11,7 +11,7 @@ pub enum ExecMode {
 
 /// APSR (Application Program Status Register) flags for Cortex-M33.
 ///
-/// Extends M0+ with Q (saturation) and GE[3:0] (SIMD/DSP).
+/// Extends M0+ with Q (saturation) and `GE[3:0]` (SIMD/DSP).
 // Match the concrete core's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
 #[derive(Copy, Eq, Default)]
 pub struct Apsr<P: MainlineProfile> {
@@ -57,7 +57,7 @@ impl<P: MainlineProfile> std::fmt::Debug for Apsr<P> {
 impl<P: MainlineProfile> Apsr<P> {
     /// Pack APSR flags into xPSR bits.
     ///
-    /// Layout: N[31] Z[30] C[29] V[28] Q[27] — GE[19:16]
+    /// Layout: `N[31]` `Z[30]` `C[29]` `V[28]` `Q[27]` — `GE[19:16]`
     pub fn to_xpsr_bits(self) -> u32 {
         let mut bits = 0u32;
         if self.n {
@@ -106,7 +106,7 @@ impl<P: MainlineProfile> Apsr<P> {
 /// Differences from M0+:
 /// - BASEPRI / FAULTMASK (ARMv8-M)
 /// - CONTROL has 4 bits (nPRIV, SPSEL, FPCA, SFPA)
-/// - Apsr includes Q flag and GE[3:0]
+/// - Apsr includes Q flag and `GE[3:0]`
 /// - ITSTATE tracks If-Then block progress
 #[derive(Debug, Eq)]
 #[repr(C)]
@@ -123,7 +123,7 @@ pub struct Registers<P: MainlineProfile> {
     pub control: u8,     // bit 0: nPRIV, bit 1: SPSEL, bit 2: FPCA, bit 3: SFPA
     pub mode: ExecMode,
     pub it_state: u8, // ITSTATE from EPSR (bits 26:25, 15:10)
-    /// IPSR exception number (ARMv8-M xPSR[8:0]). 0 = Thread mode.
+    /// IPSR exception number (ARMv8-M `xPSR[8:0]`). 0 = Thread mode.
     /// Updated on exception entry/return so MRS / xPSR readers see the
     /// running exception number without depending on an out-of-band hook.
     pub exception_number: u16,
@@ -131,10 +131,10 @@ pub struct Registers<P: MainlineProfile> {
     /// 1 in every sane state; it becomes 0 only when exception entry
     /// vectors to a handler address with bit 0 clear, or an exception
     /// return unstacks an xPSR with T=0. Executing any instruction with
-    /// T=0 raises an INVSTATE UsageFault (see `cpu::execute`).
+    /// T=0 raises an INVSTATE UsageFault (see `mainline::execute`).
     pub epsr_t: bool,
     /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
-    /// F2). Bits [2:0] are RES0. An SP write (instruction or exception
+    /// F2). Bits `[2:0]` are RES0. An SP write (instruction or exception
     /// stacking) that would take the MSP / PSP below its limit raises a
     /// UsageFault STKOF. With the Security Extension these are banked
     /// Secure / Non-secure; the emulator runs everything Secure and models
@@ -148,7 +148,7 @@ pub struct Registers<P: MainlineProfile> {
     /// converts via `f32::from_bits` / `f32::to_bits` only at the point of
     /// computation (deferred to FPU step F1+). D0-D15 are not stored
     /// separately: each Dn is the little-endian view of the pair
-    /// (S[2n], S[2n+1]) (low word = even S). Helpers for the D view land
+    /// (`S[2n]`, `S[2n+1]`) (low word = even S). Helpers for the D view land
     /// with the first VFP double-handling instruction (F1+).
     pub s: [u32; 32],
     /// FPSCR — floating-point status and control register.
@@ -301,7 +301,7 @@ impl<P: MainlineProfile> Registers<P> {
         self.pc.wrapping_add(4)
     }
 
-    /// Base address for PC-relative loads (LDR Rd, [PC, #imm]).
+    /// Base address for PC-relative loads (LDR Rd, `[PC, #imm]`).
     pub fn literal_base_pc(&self) -> u32 {
         self.architectural_pc() & !3
     }
@@ -309,13 +309,13 @@ impl<P: MainlineProfile> Registers<P> {
     /// Pack xPSR for exception stacking.
     ///
     /// Layout:
-    ///   [31:28] NZCV
-    ///   [27]    Q
-    ///   [26:25] ITSTATE[1:0]
-    ///   [24]    T (EPSR.T, `epsr_t`)
-    ///   [19:16] GE[3:0]
-    ///   [15:10] ITSTATE[7:2]
-    ///   [8:0]   exception number (IPSR — packed in from `self.exception_number`)
+    ///   `[31:28]` NZCV
+    ///   `[27]`    Q
+    ///   `[26:25]` `ITSTATE[1:0]`
+    ///   `[24]`    T (EPSR.T, `epsr_t`)
+    ///   `[19:16]` `GE[3:0]`
+    ///   `[15:10]` `ITSTATE[7:2]`
+    ///   `[8:0]`   exception number (IPSR — packed in from `self.exception_number`)
     pub fn xpsr(&self) -> u32 {
         let mut v = self.apsr.to_xpsr_bits();
         if self.epsr_t {
@@ -572,9 +572,9 @@ impl<P: MainlineProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::rp2350_profile::Rp2350M33;
-    type Apsr = super::Apsr<Rp2350M33>;
-    type CpuState = super::CpuState<Rp2350M33>;
+    use crate::cpu::mainline::test_profile::TestProfile;
+    type Apsr = super::Apsr<TestProfile>;
+    type CpuState = super::CpuState<TestProfile>;
 
     #[test]
     fn default_state() {

@@ -17,7 +17,7 @@ use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 pub enum CpuError<P: MainlineProfile> {
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
-    /// (`the SoC exception handler::classify`), anything else an emulator stop. The
+    /// (the SoC fault classifier), anything else an emulator stop. The
     /// instruction does not retire. A failed preflight performs no real data
     /// access; a later real access may still fail after an earlier one
     /// succeeded, since the default probe makes no guarantee.
@@ -40,7 +40,7 @@ pub enum CpuError<P: MainlineProfile> {
     /// SVC instruction. Unlike every other variant this is returned *after*
     /// the SVC retired: PC already points at the next instruction and
     /// ITSTATE has advanced, so the system layer stacks the correct return
-    /// address when it takes the SVCall exception (`the SoC exception handler`).
+    /// address when it takes the SVCall exception (the SoC exception handler).
     SvcCall {
         imm8: u8,
     },
@@ -50,17 +50,14 @@ pub enum CpuError<P: MainlineProfile> {
     },
     /// A coprocessor/FPU instruction was attempted while `CPACR` did not
     /// grant the current privilege level access to the targeted
-    /// coprocessor (CP10 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
-    /// see `cpu::coproc`). The system layer delivers it as a `NOCP`
-    /// UsageFault (`the SoC exception handler`); the instruction does not retire.
+    /// coprocessor (CP10 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP).
+    /// The system layer delivers it as a `NOCP`
+    /// UsageFault; the instruction does not retire.
     NoCoprocessor,
-    /// The redundancy coprocessor (CP7) raised an RCP fault (see
-    /// `cpu::rcp`). Silicon asserts NMI on both cores and stalls the
-    /// coprocessor port; the system layer pends NMI on both cores and
-    /// latches the stall (`FaultPolicy::Deliver`, fault step F3), or halts
-    /// (`HaltBeforeDelivery`). `RcpFaultKind::PortStalled` (an RCP
-    /// instruction after the fault) always halts. The faulting
-    /// instruction does not retire.
+    /// A profile coprocessor raised a fault. The SoC system layer decides
+    /// whether to deliver its exception or halt; the instruction does not
+    /// retire. RP2350's redundancy coprocessor uses this path for its
+    /// NMI and port-stall behavior.
     CoprocessorFault {
         kind: P::CoprocFaultKind,
     },
@@ -83,7 +80,7 @@ pub enum CpuError<P: MainlineProfile> {
     /// architecturally unmapped, and as MemManage IACCVIOL (no MMFAR) for
     /// `BusError::AccessViolation` — the MPU, or with the MPU off the
     /// default memory map's execute-never regions ([`is_execute_never`]),
-    /// refused it before any bus access (`the SoC MPU::MpuCheckedBus`).
+    /// refused it before any bus access (the SoC bus access policy).
     /// Data-access failures are [`CpuError::BusError`] (precise BusFault
     /// PRECISERR with BFAR, UsageFault UNALIGNED for `BusError::Alignment`,
     /// MemManage DACCVIOL with MMFAR for `BusError::AccessViolation`).
@@ -104,7 +101,7 @@ pub enum CpuError<P: MainlineProfile> {
     /// instruction while FPCCR.LSPACT = 1) failed. The FP instruction does
     /// not retire and nothing was written. The system layer delivers it
     /// with the FPCCR-captured escalation rules
-    /// (`the SoC exception handler::deliver_lazy_fp_fault`).
+    /// (the SoC lazy-FP fault handler).
     LazyFpSave(LazyFpFault),
 }
 
@@ -127,7 +124,7 @@ impl<P: MainlineProfile> From<BusError> for CpuError<P> {
 
 /// True when `address` lies in an Execute-Never region of the ARMv8-M
 /// default memory map (ARMv8-M ARM B8.1; applied with the MPU off or as
-/// the PRIVDEFENA background map, `the SoC MPU`): Peripheral
+/// the PRIVDEFENA background map): Peripheral
 /// `0x4000_0000..=0x5FFF_FFFF`, the Device regions
 /// `0xA000_0000..=0xDFFF_FFFF`, and the PPB / vendor System space
 /// `0xE000_0000..=0xFFFF_FFFF`. Code, SRAM and the RAM regions
@@ -139,9 +136,9 @@ pub fn is_execute_never(address: u32) -> bool {
 
 /// Instruction fetch of the halfword at `address`. A bus without an
 /// access policy (bare `MockBus`, test harnesses) gets the default memory
-/// map's execute-never check here; an access-policy decorator (the RP2350
-/// MPU, `the SoC MPU`) makes that decision itself in `fetch16`, since an
-/// MPU region may differ from the default map.
+/// map's execute-never check here; a SoC access-policy decorator makes
+/// that decision itself in `fetch16`, since an MPU region may differ
+/// from the default map.
 #[inline]
 #[doc(hidden)]
 pub fn fetch<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
@@ -221,7 +218,7 @@ fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
 /// `value < limit` is a STKOF violation, unless CCR.STKOFHFNMIGN is set
 /// and the execution priority is negative (HardFault / NMI handler, or
 /// FAULTMASK set). MSR MSP / PSP and exception return are not checked
-/// (ARMv8-M); exception stacking checks its frame in `cpu::exception`.
+/// (ARMv8-M); exception stacking checks its frame in `mainline::exception`.
 pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &CpuState<P>,
     bus: &mut B,
@@ -336,7 +333,7 @@ pub fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// stored but LSPACT still clears. The area is preflighted so a bus error
 /// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
 /// system layer decides between retrying and abandoning the save
-/// (`the SoC exception handler::deliver_lazy_fp_fault`). The registers keep their
+/// (the SoC lazy-FP fault handler). The registers keep their
 /// values afterwards (architecturally UNKNOWN). The recorded privilege and
 /// priority (FPCCR.USER / HFRDY) also select the MPU check of the stores
 /// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
@@ -387,7 +384,7 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
 /// CPACR. Kept narrow so the enforcement branch never runs for ordinary
 /// (non-coprocessor) instructions.
-pub(crate) fn is_vfp_insn(insn: &DecodedInsn) -> bool {
+pub fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::VmovSingleReg { .. }
@@ -419,7 +416,7 @@ pub(crate) fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     ) || is_fp_ext_insn(insn)
 }
 
-/// The FPv5-SP-D16 completeness instructions executed by `cpu::fp`.
+/// The FPv5-SP-D16 completeness instructions executed by `mainline::fp`.
 fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
@@ -517,7 +514,7 @@ pub fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
 /// Covers the M0+-compatible subset (xPSR, MSP/PSP, PRIMASK, CONTROL)
 /// plus the ARMv8-M Mainline boost registers: BASEPRI (sysm=17/18) and
 /// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
-/// value (lower nibble RES0 on RP2350).
+/// value; the SoC's implemented priority width determines RES0 bits.
 fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
     // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
@@ -575,7 +572,8 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// follow ARMv8-M B5.2 semantics. BASEPRI_MAX is conditional: the write
 /// only takes effect if it makes BASEPRI *more* restrictive (i.e. the new
 /// value is non-zero and numerically lower than the current value, or the
-/// current value is zero). The lower 4 bits of BASEPRI are RES0 on RP2350.
+/// current value is zero). The SoC's implemented priority width determines
+/// the RES0 bits of BASEPRI.
 fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
     match sysm {
         0..=3 => {
@@ -844,7 +842,7 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// Advance ITSTATE per ARMv7-M / ARMv8-M pseudocode ITAdvance().
 ///
 /// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
-/// ITSTATE to 0. Otherwise shift ITSTATE[4:0] left by 1 (bit 0 becomes 0).
+/// ITSTATE to 0. Otherwise shift `ITSTATE[4:0]` left by 1 (bit 0 becomes 0).
 #[inline(always)]
 #[doc(hidden)]
 pub fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
@@ -874,8 +872,8 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// [`execute_one`] with the coprocessor side-band context attached (the
-/// RCP, which is system-owned state — see `cpu::rcp`). `Rp2350System`
-/// uses this; bare CPU harnesses use [`execute_one`] (no RCP attached).
+/// coprocessor ports are system-owned state). The system layer supplies the
+/// ports; bare CPU harnesses use [`execute_one`] with default ports.
 pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -924,7 +922,7 @@ impl<P: MainlineProfile> Default for FusedState<P> {
 }
 
 impl<P: MainlineProfile> FusedState<P> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             fp_ready: false,
             error: None,
@@ -948,7 +946,7 @@ impl<P: MainlineProfile> FusedState<P> {
     }
 
     /// Called only after the fused loop has chosen its exit path.
-    pub(crate) fn finish(&mut self, outcome: FusedOutcome) -> Result<(), CpuError<P>> {
+    pub fn finish(&mut self, outcome: FusedOutcome) -> Result<(), CpuError<P>> {
         if outcome.is_fault() {
             Err(self.error.take().expect("fault outcome without error"))
         } else {
@@ -966,7 +964,7 @@ pub struct FusedOutcome(u16);
 impl FusedOutcome {
     const FAULT: Self = Self(0x100);
 
-    pub(crate) fn exit_mask(mode: ExecMode) -> u16 {
+    pub fn exit_mask(mode: ExecMode) -> u16 {
         let mut flags = InsnFlags::EXIT | InsnFlags::MEM;
         if mode == ExecMode::Handler {
             flags |= InsnFlags::MAY_WRITE_PC;
@@ -975,7 +973,7 @@ impl FusedOutcome {
     }
 
     #[inline(always)]
-    pub(crate) fn intersects(self, mask: u16) -> bool {
+    pub fn intersects(self, mask: u16) -> bool {
         self.0 & mask != 0
     }
 
@@ -1902,7 +1900,7 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
         DecodedInsn::Bx { rm } => {
             // BXWritePC: an EXC_RETURN value is kept intact so the system
-            // loop (`Rp2350System::step_one`) performs exception return;
+            // loop (the SoC step loop) performs exception return;
             // otherwise bit 0 = 0 is INVSTATE (no silent Thumb-bit clear).
             let addr = state.read_reg(rm);
             bx_write_pc(state, addr)?;
@@ -2750,7 +2748,7 @@ pub fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         }
 
         // Non-FP coprocessor transfers / CDP: CPACR gate + dispatch by
-        // coprocessor number (Phase R-4 coproc Step 0, see `cpu::coproc`).
+        // coprocessor number (Phase R-4 coproc Step 0, see the SoC coprocessor interface).
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
@@ -3122,7 +3120,8 @@ fn execute_data_proc_imm<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
-    use crate::cpu::decode_cache::DecodeCache;
+    use crate::cpu::mainline::test_profile::TestProfile;
+    type DecodeCache = super::DecodeCache<TestProfile>;
 
     #[allow(dead_code)]
     mod fused_entry_test {
@@ -3141,7 +3140,7 @@ mod tests {
         state: &mut CpuState,
         bus: &mut B,
         ctx: &Ctx,
-        ports: &mut crate::cpu::coproc::CoprocPorts<'_>,
+        ports: &mut (),
         cache: &mut DecodeCache,
         fast_fetch: &mut impl FetchPolicy<Ctx, B>,
         fp_ready: &mut bool,
@@ -3158,8 +3157,9 @@ mod tests {
         fused.finish(outcome).map(|()| outcome.flags())
     }
     use super::*;
-    use crate::cpu::execute::CpuError;
-    use crate::cpu::{CpuState, Registers};
+    type CpuError = super::CpuError<TestProfile>;
+    type CpuState = super::CpuState<TestProfile>;
+    type Registers = super::Registers<TestProfile>;
     use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
@@ -3349,14 +3349,14 @@ mod tests {
                     &mut state,
                     &mut reference_bus,
                     &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
+                    &mut (),
                     &mut DecodeCache::new(),
                 );
                 let actual = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
+                    &mut (),
                     &mut DecodeCache::new(),
                     &mut DirectFetch,
                     &mut true,
@@ -3423,14 +3423,14 @@ mod tests {
                         &mut reference,
                         &mut reference_bus,
                         &(),
-                        &mut crate::cpu::coproc::CoprocPorts::default(),
+                        &mut (),
                         &mut DecodeCache::new(),
                     );
                     let actual = execute_one_cached_classified_result::<true, _, _>(
                         &mut fused,
                         &mut fused_bus,
                         &(),
-                        &mut crate::cpu::coproc::CoprocPorts::default(),
+                        &mut (),
                         &mut DecodeCache::new(),
                         &mut DirectFetch,
                         &mut false,
@@ -3508,14 +3508,14 @@ mod tests {
                 &mut reference,
                 &mut reference_bus,
                 &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
+                &mut (),
                 &mut DecodeCache::new(),
             );
             let actual = execute_one_cached_classified_result::<true, _, _>(
                 &mut fused,
                 &mut fused_bus,
                 &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
+                &mut (),
                 &mut DecodeCache::new(),
                 &mut DirectFetch,
                 &mut false,
@@ -3950,18 +3950,13 @@ mod tests {
                     ready_vfp_it_covered[usize::from(eval_condition(cond, &state.apsr))] = true;
                     ready_vfp_it_last_covered |= state.it_state & 0xf == 0x8;
                 }
-                let reference = execute_one_cached(
-                    &mut state,
-                    &mut bus,
-                    &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
-                    &mut reference_cache,
-                );
+                let reference =
+                    execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut reference_cache);
                 let result = execute_one_cached_classified_result::<true, _, _>(
                     &mut fused,
                     &mut fused_bus,
                     &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
+                    &mut (),
                     &mut fused_cache,
                     &mut fetch,
                     &mut fused_ready,
@@ -3970,7 +3965,7 @@ mod tests {
                     &mut unfused,
                     &mut unfused_bus,
                     &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
+                    &mut (),
                     &mut unfused_cache,
                     &mut fetch,
                     &mut unfused_ready,
@@ -4055,7 +4050,7 @@ mod tests {
                 &mut state,
                 &mut bus,
                 &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
+                &mut (),
                 &mut DecodeCache::new(),
                 &mut fetch,
                 &mut fp_ready,
@@ -4128,7 +4123,7 @@ mod tests {
                     &mut state,
                     &mut bus,
                     &(),
-                    &mut crate::cpu::coproc::CoprocPorts::default(),
+                    &mut (),
                     &mut cache,
                     &mut TestFetch,
                     &mut false,
@@ -4277,7 +4272,7 @@ mod tests {
                 &mut state,
                 &mut bus,
                 &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
+                &mut (),
                 &mut cache,
                 &mut DirectFetch,
                 &mut class_flags.fp_ready_commit(),
@@ -4338,18 +4333,13 @@ mod tests {
             bus: &mut B,
         ) -> Result<InsnFlags, CpuError> {
             let mut reference = state.clone();
-            let expected = execute_one_cached(
-                &mut reference,
-                bus,
-                &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
-                &mut DecodeCache::new(),
-            );
+            let expected =
+                execute_one_cached(&mut reference, bus, &(), &mut (), &mut DecodeCache::new());
             let result = execute_one_cached_classified_result::<true, _, _>(
                 state,
                 bus,
                 &(),
-                &mut crate::cpu::coproc::CoprocPorts::default(),
+                &mut (),
                 &mut DecodeCache::new(),
                 &mut DirectFetch,
                 &mut false,
@@ -4386,7 +4376,7 @@ mod tests {
             &mut state,
             &mut allowed,
             &(),
-            &mut crate::cpu::coproc::CoprocPorts::default(),
+            &mut (),
             &mut DecodeCache::new(),
             &mut DirectFetch,
             &mut false,
@@ -4814,7 +4804,7 @@ mod tests {
     //
     // MCR/MRC/MCRR/MRRC/CDP on the non-FP coprocessors are no longer the
     // stub: they decode losslessly and run behind the CPACR gate (tests in
-    // `cpu::coproc`). LDC/STC stays a silent, ungated stub.
+    // the SoC coprocessor interface). LDC/STC stays a silent, ungated stub.
 
     #[test]
     fn coproc_stc_executes_as_nop() {

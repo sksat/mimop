@@ -11,9 +11,8 @@
 //! bus as an exclusive read ([`BusAccessor::read_exclusive`]); a
 //! store-exclusive whose local check passes goes out as an exclusive write
 //! ([`BusAccessor::write_exclusive`]) and succeeds only if the bus fabric
-//! reports success too. On `Rp2350System` that is the RP2350 Global
-//! Exclusive Monitor (`the SoC exclusive monitor`), which snoops every other
-//! master's writes; a local-check failure never reaches the bus.
+//! reports success too. The SoC exclusive monitor snoops other
+//! masters' writes; a local-check failure never reaches the bus.
 
 use super::profile::MainlineProfile;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -443,8 +442,8 @@ fn shifted<P: MainlineProfile>(
 /// * S, SREGION, SRVALID, IREGION, IRVALID, NSR, NSRW = 0.
 ///
 /// TTA/TTAT are architecturally UNDEFINED without the Security Extension
-/// (and Secure-only with it). The RP2350 M33 implements TrustZone but the
-/// emulator models neither SAU nor security states, so A is accepted and
+/// (and Secure-only with it). This emulator models neither SAU nor
+/// security states, so A is accepted and
 /// only affects the privilege gate above (never halts).
 fn tt_response<P: MainlineProfile>(
     state: &CpuState<P>,

@@ -1,10 +1,10 @@
 //! Armv7E-M with FPv4-SP-D16, independent of any SoC coprocessor wiring.
 
-use super::mainline::decode::DecodedInsn;
-use super::mainline::execute::CpuError;
-use super::mainline::profile::MainlineProfile;
-use super::mainline::state::CpuState;
-use super::mainline::{FpExtension, MainlineArch};
+use super::decode::DecodedInsn;
+use super::execute::CpuError;
+use super::profile::MainlineProfile;
+use super::state::CpuState;
+use super::{FpExtension, MainlineArch};
 use essiun_core::bus::BusAccessor;
 
 /// Static Cortex-M4F instruction and FP profile for an SoC to reuse.
