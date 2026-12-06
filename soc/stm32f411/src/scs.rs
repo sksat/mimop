@@ -92,8 +92,8 @@ impl Scs {
             0xd68 => 0x2123_2231,
             0xd6c => 0x0111_1131,
             0xd70 => 0x0131_0132,
-            0xd7c => 0x1011_0021,
-            0xd80 => 0x1100_0011,
+            0xf40 => 0x1011_0021,
+            0xf44 => 0x1100_0011,
             0x008 => 0, // ACTLR
             0xf34 => self.fpccr,
             0xf38 => self.fpcar,
@@ -132,7 +132,7 @@ impl Scs {
             0xd38 => self.bfar = value,
             0xd3c | 0x008 => {}
             0xd88 => self.cpacr = value & 0x00f0_0000,
-            0xf34 => self.fpccr = (self.fpccr & !0xc000_0000) | (value & 0xc000_0000),
+            0xf34 => self.fpccr = value & 0xc000_017b,
             0xf38 => self.fpcar = value & !7,
             0xf3c => self.fpdscr = value & 0x07c0_0000,
             _ => {
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(scs.read(0xe000_ef34), Ok(0xc000_0000));
     }
     #[test]
-    fn fault_status_is_write_one_to_clear_and_fp_status_is_hardware_owned() {
+    fn fault_status_is_write_one_to_clear_and_fp_status_is_writable() {
         let mut scs = Scs::new();
         scs.cfsr = 0x1234;
         scs.hfsr = 0x4000_0002;
@@ -209,9 +209,10 @@ mod tests {
         assert_eq!(scs.read(0xe000_ed28), Ok(0x1204));
         assert_eq!(scs.read(0xe000_ed2c), Ok(0x4000_0000));
         assert_eq!(scs.read(0xe000_ed30), Ok(0x1a));
-        scs.fpccr |= 1 << 3;
+        scs.write(0xe000_ef34, u32::MAX).unwrap();
+        assert_eq!(scs.read(0xe000_ef34), Ok(0xc000_017b));
         scs.write(0xe000_ef34, 0).unwrap();
-        assert_eq!(scs.read(0xe000_ef34), Ok(1 << 3));
+        assert_eq!(scs.read(0xe000_ef34), Ok(0));
     }
 }
 

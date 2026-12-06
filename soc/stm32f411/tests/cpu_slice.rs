@@ -600,8 +600,8 @@ fn scs_identity_and_absent_interrupt_blocks() {
         (0xe000_ed68, 0x2123_2231),
         (0xe000_ed6c, 0x0111_1131),
         (0xe000_ed70, 0x0131_0132),
-        (0xe000_ed7c, 0x1011_0021),
-        (0xe000_ed80, 0x1100_0011),
+        (0xe000_ef40, 0x1011_0021),
+        (0xe000_ef44, 0x1100_0011),
         (0xe000_ef34, 0xc000_0000),
     ] {
         assert_eq!(sys.cpu_read32(address), Ok(expected), "{address:#x}");
@@ -613,6 +613,8 @@ fn scs_identity_and_absent_interrupt_blocks() {
         0xe000_ef00,
         0xe000_ed90,
         0xe000_edf0,
+        0xe000_ed7c,
+        0xe000_ed80,
     ] {
         assert!(
             matches!(sys.cpu_read32(address), Err(BusError::Unmapped { .. })),
@@ -620,6 +622,298 @@ fn scs_identity_and_absent_interrupt_blocks() {
         );
     }
     assert_eq!(sys.sys_clk_hz(), 16_000_000);
+}
+
+#[test]
+fn reset_masks_initial_stack_pointer_low_bits() {
+    let mut sys = program(&[0xbf00]);
+    sys.bus_mut().load_flash(0, &0x2001_ffffu32.to_le_bytes());
+    sys.reset().unwrap();
+    assert_eq!(sys.cpu().sp_main, 0x2001_fffc);
+}
+
+#[test]
+fn architectural_sysreg_reads_bypass_ppb_privilege() {
+    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    let mut bus = Stm32f411Bus::new(None);
+    let mut scs = Scs::new();
+    scs.write(0xe000_ed88, 0x00f0_0000).unwrap();
+    scs.write(0xe000_ed14, 0x210).unwrap();
+    let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, false);
+    for (address, value) in [
+        (0xe000_ed88, 0x00f0_0000),
+        (0xe000_ed14, 0x210),
+        (0xe000_ef34, 0xc000_0000),
+        (0xe000_ef38, 0),
+        (0xe000_ef3c, 0),
+    ] {
+        assert_eq!(cpu_bus.read_sysreg32(&(), address), Ok(value));
+    }
+    assert!(matches!(
+        cpu_bus.read32(&(), 0xe000_ed88),
+        Err(BusError::PrivilegeViolation { .. })
+    ));
+}
+
+#[test]
+fn unprivileged_fp_and_divide_obey_system_registers() {
+    for fused in [false, true] {
+        let mut fp = program(&[0xf380, 0x8814, 0xee30, 0x0a00]); // msr CONTROL,r0; vadd.f32
+        fp.cpu_mut().r[0] = 1;
+        fp.cpu_mut().s[0] = 1.5f32.to_bits();
+        fp.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+        if fused {
+            fp.run_until(Tick(2));
+        } else {
+            assert!(fp.step_one(), "{:?}", fp.halt_reason());
+            assert!(fp.step_one(), "{:?}", fp.halt_reason());
+        }
+        assert!(!fp.is_halted(), "{:?}", fp.halt_reason());
+        assert_eq!(f32::from_bits(fp.cpu().s[0]), 3.0);
+        for trap in [false, true] {
+            let mut div = program(&[0xf380, 0x8814, 0xfb91, 0xf0f2]);
+            div.cpu_mut().r[0] = 1;
+            div.cpu_mut().r[1] = 17;
+            if trap {
+                div.cpu_write32(0xe000_ed14, 0x210).unwrap();
+            }
+            if fused {
+                div.run_until(Tick(2));
+            } else {
+                div.step_one();
+                div.step_one();
+            }
+            assert_eq!(div.is_halted(), trap);
+            if trap {
+                assert!(div.halt_reason().unwrap().contains("DivideByZero"));
+            } else {
+                assert_eq!(div.cpu().r[0], 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
+    for fused in [false, true] {
+        let mut unaligned = program(&[0xf380, 0x8814, 0x6808]);
+        unaligned.cpu_mut().r[0] = 1;
+        unaligned.cpu_mut().r[1] = m::SRAM_BASE + 1;
+        unaligned.cpu_write32(0xe000_ed14, 0x208).unwrap();
+        if fused {
+            unaligned.run_until(Tick(2));
+        } else {
+            unaligned.step_one();
+            unaligned.step_one();
+        }
+        assert!(
+            unaligned.halt_reason().unwrap().contains("Alignment"),
+            "{:?}",
+            unaligned.halt_reason()
+        );
+        let mut ppb = program(&[0xf380, 0x8814, 0x6808]);
+        ppb.cpu_mut().r[0] = 1;
+        ppb.cpu_mut().r[1] = 0xe000_ed88;
+        if fused {
+            ppb.run_until(Tick(2));
+        } else {
+            ppb.step_one();
+            ppb.step_one();
+        }
+        assert!(ppb.halt_reason().unwrap().contains("PrivilegeViolation"));
+    }
+}
+
+#[test]
+fn device_unaligned_loads_and_stores_fault_before_side_effects() {
+    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    let mut bus = Stm32f411Bus::new(None);
+    bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    let mut scs = Scs::new();
+    let cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
+    for width in [
+        essiun_core::bus::AccessWidth::HalfWord,
+        essiun_core::bus::AccessWidth::Word,
+    ] {
+        for kind in [
+            essiun_core::bus::BusAccessKind::Read,
+            essiun_core::bus::BusAccessKind::Write,
+        ] {
+            assert!(matches!(
+                cpu_bus.probe(&(), m::USART2_BASE + 5, width, kind),
+                Err(BusError::Alignment { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn unaligned_device_instructions_fault_in_both_loops() {
+    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    for fused in [false, true] {
+        for (insn, address) in [
+            (0x6808, m::USART2_BASE + 5),
+            (0x6008, m::USART2_BASE + 5),
+            (0x8808, m::USART2_BASE + 5),
+            (0x8008, m::USART2_BASE + 5),
+        ] {
+            let mut sys = program(&[insn]);
+            sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+            sys.cpu_write32(m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)
+                .unwrap();
+            sys.bus_mut()
+                .usart_mut(UsartId::Two)
+                .inject_rx(0x55, Tick(0));
+            sys.cpu_mut().r[1] = address;
+            if fused {
+                sys.run_until(Tick(1));
+            } else {
+                sys.step_one();
+            }
+            assert!(
+                sys.halt_reason().is_some_and(|r| r.contains("Alignment")),
+                "{insn:#x}: {:?}",
+                sys.halt_reason()
+            );
+            assert_ne!(
+                sys.cpu_read32(m::USART2_BASE + reg::SR).unwrap() & bit::SR_RXNE,
+                0
+            );
+            assert_eq!(sys.cpu_read32(m::USART2_BASE + reg::BRR), Ok(0));
+            assert_eq!(
+                sys.cpu_read32(m::USART2_BASE + reg::CR1),
+                Ok(bit::CR1_UE | bit::CR1_RE)
+            );
+        }
+    }
+}
+
+#[test]
+fn unaligned_normal_memory_loads_work_when_trap_is_clear() {
+    for address in [m::SRAM_BASE + 1, m::FLASH_BASE + 0x21] {
+        for fused in [false, true] {
+            let mut sys = program(&[0x6808]);
+            if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+                sys.bus_mut().load_sram(1, &[1, 2, 3, 4]);
+            } else {
+                sys.bus_mut().load_flash(0x21, &[1, 2, 3, 4]);
+            }
+            sys.cpu_mut().r[1] = address;
+            if fused {
+                sys.run_until(Tick(1));
+            } else {
+                sys.step_one();
+            }
+            assert_eq!(sys.cpu().r[0], 0x0403_0201);
+            assert!(!sys.is_halted());
+        }
+    }
+}
+
+#[test]
+fn fpccr_change_between_fp_instructions_matches_steps() {
+    fn make() -> Stm32f411System {
+        let mut sys = program(&[0xee30, 0x0a00, 0x6008, 0xee30, 0x0a00]);
+        sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+        sys.cpu_write32(0xe000_ef38, m::SRAM_BASE + 0x100).unwrap();
+        sys.cpu_mut().r[1] = 0xe000_ef34;
+        sys.cpu_mut().r[0] = 1; // LSPACT
+        sys.cpu_mut().s[0] = 1.0f32.to_bits();
+        sys
+    }
+    let mut stepped = make();
+    let mut fused = make();
+    for _ in 0..3 {
+        stepped.step_one();
+    }
+    fused.run_until(Tick(3));
+    assert_eq!(fused.halt_reason(), stepped.halt_reason());
+    assert_eq!(fused.cpu(), stepped.cpu());
+    assert_eq!(
+        fused.cpu_read32(0xe000_ef34),
+        stepped.cpu_read32(0xe000_ef34)
+    );
+    assert_eq!(
+        fused.peek(m::SRAM_BASE + 0x100, 4),
+        stepped.peek(m::SRAM_BASE + 0x100, 4)
+    );
+    assert_eq!(stepped.cpu_read32(0xe000_ef34), Ok(0));
+    assert_eq!(
+        stepped.peek(m::SRAM_BASE + 0x100, 4),
+        Some(2.0f32.to_bits())
+    );
+}
+
+#[test]
+fn cpacr_revocation_ends_fused_fp_batch() {
+    for fused in [false, true] {
+        let mut sys = program(&[0xee30, 0x0a00, 0x6008, 0xee30, 0x0a00]);
+        sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+        sys.cpu_mut().r[1] = 0xe000_ed88;
+        sys.cpu_mut().r[0] = 0;
+        sys.cpu_mut().s[0] = 1.0f32.to_bits();
+        if fused {
+            sys.run_until(Tick(3));
+        } else {
+            for _ in 0..3 {
+                sys.step_one();
+            }
+        }
+        assert!(
+            sys.halt_reason()
+                .is_some_and(|r| r.contains("NoCoprocessor")),
+            "{:?}",
+            sys.halt_reason()
+        );
+        assert_eq!(sys.cpu().s[0], 2.0f32.to_bits());
+    }
+}
+
+#[test]
+fn sysresetreq_clears_fp_batch_fact_before_reboot() {
+    fn make() -> Stm32f411System {
+        let mut sys = program(&[0xee30, 0x0a00, 0x6008]);
+        sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+        sys.cpu_mut().r[0] = 0x05fa_0004;
+        sys.cpu_mut().r[1] = 0xe000_ed0c;
+        sys
+    }
+    let mut stepped = make();
+    let mut fused = make();
+    for _ in 0..3 {
+        stepped.step_one();
+    }
+    fused.run_until(Tick(3));
+    assert_eq!(stepped.halt_reason(), fused.halt_reason());
+    assert!(stepped.halt_reason().unwrap().contains("NoCoprocessor"));
+    assert_eq!(stepped.cpu(), fused.cpu());
+}
+
+#[test]
+fn byte_bitband_write_does_not_write_neighboring_usart_dr_lane() {
+    use essiun_stm32f411::{
+        cpu_bus::CpuBus,
+        scs::Scs,
+        usart::{UsartId, bit, reg},
+    };
+    let mut bus = Stm32f411Bus::new(None);
+    bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    bus.write32(&(), m::USART2_BASE + reg::BRR, 16).unwrap();
+    bus.write32(
+        &(),
+        m::USART2_BASE + reg::CR1,
+        bit::CR1_UE | bit::CR1_TE | bit::CR1_RE,
+    )
+    .unwrap();
+    bus.set_now(Tick(1000));
+    bus.usart_mut(UsartId::Two).take_tx();
+    bus.usart_mut(UsartId::Two).inject_rx(0x55, Tick(1000));
+    let mut scs = Scs::new();
+    let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
+    let alias = 0x4200_0000 + ((m::USART2_BASE + reg::DR + 1 - 0x4000_0000) * 32) + 7 * 4;
+    cpu_bus.write8(&(), alias, 1).unwrap();
+    cpu_bus.bus.set_now(Tick(2000));
+    assert!(cpu_bus.bus.usart_mut(UsartId::Two).take_tx().is_empty());
 }
 
 #[test]

@@ -65,8 +65,8 @@ pub trait BusAccessor<Ctx> {
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>;
 
     /// Executor-internal read of a side-effect-free System Control Block
-    /// register (CCR, CPACR, FPCCR, FPCAR, or FPDSCR). The value and error
-    /// must match `read32`; implementations may skip MMIO bookkeeping.
+    /// register (CCR, CPACR, FPCCR, FPCAR, or FPDSCR). Implementations may
+    /// bypass the privilege check for architectural reads and skip MMIO bookkeeping.
     fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         self.read32(ctx, address)
     }
@@ -87,6 +87,20 @@ pub trait BusAccessor<Ctx> {
     /// real access can still fail. Buses that back fault-precise cores
     /// (RP2350 `SystemBus`, `SimpleBus`, [`MockBus`]) override it.
     fn probe(
+        &self,
+        _ctx: &Ctx,
+        _address: u32,
+        _width: AccessWidth,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Ok(())
+    }
+
+    /// Preflight a whole unaligned transfer before the executor splits it
+    /// into bytes (each of which it also probes). ARMv7-M / ARMv8-M support
+    /// unaligned access only to Normal memory, so a bus with Device regions
+    /// overrides this to fault there before any byte has a side effect.
+    fn probe_unaligned(
         &self,
         _ctx: &Ctx,
         _address: u32,

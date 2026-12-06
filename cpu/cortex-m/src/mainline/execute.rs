@@ -192,8 +192,8 @@ pub fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
 
 /// Unaligned MemU access of `bytes` bytes at `addr` (LDR / STR / LDRH /
 /// STRH / LDRSH / TBH): with CCR.UNALIGN_TRP = 1 it is a UsageFault
-/// UNALIGNED (`BusError::Alignment`); otherwise every byte of the split is
-/// probed before any is performed.
+/// UNALIGNED (`BusError::Alignment`); otherwise the bus preflights the
+/// unaligned transfer and every byte of the split before any is performed.
 fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
@@ -207,6 +207,7 @@ fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
             width,
         });
     }
+    bus.probe_unaligned(ctx, addr, width, kind)?;
     let bytes = essiun_core::bus::width_bytes(width);
     for i in 0..bytes {
         bus.probe(ctx, addr.wrapping_add(i), AccessWidth::Byte, kind)?;
@@ -2837,7 +2838,7 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 // an unaligned transfer — which is why `BusAccessor` keeps its
 // aligned-only contract and the split lives here in the executor.
 //
-// Every byte of a split access is probed before the first is performed
+// The bus preflights the transfer and every byte of a split access before the first is performed
 // (fault step F2), so a split access crossing into unmapped memory faults
 // without a partial store or a consumed read side effect.
 //
@@ -2846,13 +2847,10 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 // there: UNALIGNED regardless of UNALIGN_TRP), and the M0+ core (rp2040) is untouched
 // (real M0+ HardFaults on any unaligned access).
 //
-// R-2 forward-plan (smart-friend review, 2026-06): once the RP2350 SoC
-// bus lands, unaligned accesses to Device/MMIO memory must fault rather
-// than be split into byte reads. The memory-map knowledge belongs in the
-// bus layer, not here — at that point these helpers should delegate to a
-// bus-side unaligned-aware data-access API instead of splitting
-// unconditionally. With the RAM-only MockBus of Phase R-1 the
-// unconditional split is faithful.
+// `BusAccessor::probe_unaligned` lets a SoC reject unaligned Device/MMIO
+// transfers before any byte has a peripheral side effect; the memory-map
+// knowledge stays in the bus. STM32F411 overrides it; RP2350 still uses the
+// no-op default and splits Device accesses.
 
 pub(super) fn read16_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,

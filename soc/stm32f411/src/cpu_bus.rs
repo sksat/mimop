@@ -1,6 +1,6 @@
 //! CPU view of STM32 memory, including PPB and ARMv7-M bit-band aliases.
-//! Peripheral bit-band writes perform a word read then word write, including
-//! both register side effects. Unprivileged PPB accesses are BusFaults.
+//! Peripheral bit-band accesses use the alias transfer width, including
+//! register side effects. Unprivileged PPB accesses are BusFaults.
 use crate::memory_map as m;
 use crate::{bus::Stm32f411Bus, scs::Scs};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
@@ -68,6 +68,50 @@ impl<'a> CpuBus<'a> {
         let offset = address - base;
         Some((target + (offset >> 5), (offset >> 2) & 7))
     }
+    fn alias_lane(target: u32, bit: u32, width: AccessWidth) -> (u32, u32) {
+        let bytes = essiun_core::bus::width_bytes(width);
+        let aligned = target & !(bytes - 1);
+        (aligned, 1 << ((target - aligned) * 8 + bit))
+    }
+    fn normal_memory(address: u32, bytes: u32) -> bool {
+        let end = address.saturating_add(bytes);
+        end <= m::FLASH_SIZE
+            || (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address)
+                && end <= m::FLASH_BASE + m::FLASH_SIZE
+            || (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address)
+                && end <= m::SRAM_BASE + m::SRAM_SIZE
+            || (0x2200_0000..0x2200_0000 + m::SRAM_SIZE * 32).contains(&address)
+                && end <= 0x2200_0000 + m::SRAM_SIZE * 32
+    }
+    fn read_alias(&mut self, target: u32, bit: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let (aligned, mask) = Self::alias_lane(target, bit, width);
+        let value = match width {
+            AccessWidth::Byte => u32::from(self.bus.read8(&(), aligned)?),
+            AccessWidth::HalfWord => u32::from(self.bus.read16(&(), aligned)?),
+            AccessWidth::Word => self.bus.read32(&(), aligned)?,
+        };
+        Ok(u32::from(value & mask != 0))
+    }
+    fn write_alias(
+        &mut self,
+        target: u32,
+        bit: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), BusError> {
+        let (aligned, mask) = Self::alias_lane(target, bit, width);
+        let old = match width {
+            AccessWidth::Byte => u32::from(self.bus.read8(&(), aligned)?),
+            AccessWidth::HalfWord => u32::from(self.bus.read16(&(), aligned)?),
+            AccessWidth::Word => self.bus.read32(&(), aligned)?,
+        };
+        let updated = (old & !mask) | (if value & 1 != 0 { mask } else { 0 });
+        match width {
+            AccessWidth::Byte => self.bus.write8(&(), aligned, updated as u8),
+            AccessWidth::HalfWord => self.bus.write16(&(), aligned, updated as u16),
+            AccessWidth::Word => self.bus.write32(&(), aligned, updated),
+        }
+    }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         self.sync_peripheral_time(address);
         if self.ppb(address)? {
@@ -80,10 +124,7 @@ impl<'a> CpuBus<'a> {
             };
         }
         if let Some((target, bit)) = Self::alias(address) {
-            return self
-                .bus
-                .read32(&(), target & !3)
-                .map(|v| (v >> (((target & 3) * 8) + bit)) & 1);
+            return self.read_alias(target, bit, width);
         }
         match width {
             AccessWidth::Byte => self.bus.read8(&(), address).map(u32::from),
@@ -103,14 +144,7 @@ impl<'a> CpuBus<'a> {
             };
         }
         if let Some((target, bit)) = Self::alias(address) {
-            let aligned = target & !3;
-            let mask = 1 << (((target & 3) * 8) + bit);
-            let old = self.bus.read32(&(), aligned)?;
-            return self.bus.write32(
-                &(),
-                aligned,
-                (old & !mask) | (if value & 1 != 0 { mask } else { 0 }),
-            );
+            return self.write_alias(target, bit, width, value);
         }
         match width {
             AccessWidth::Byte => self.bus.write8(&(), address, value as u8),
@@ -139,7 +173,10 @@ impl BusAccessor<()> for CpuBus<'_> {
         self.write(a, AccessWidth::Word, v)
     }
     fn read_sysreg32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
-        self.read(a, AccessWidth::Word)
+        match a {
+            0xe000_ed14 | 0xe000_ed88 | 0xe000_ef34 | 0xe000_ef38 | 0xe000_ef3c => self.scs.read(a),
+            _ => self.read(a, AccessWidth::Word),
+        }
     }
     fn fetch16_fast(&self, _: &(), a: u32) -> Option<u16> {
         self.bus.fetch16_fast(&(), a)
@@ -148,6 +185,21 @@ impl BusAccessor<()> for CpuBus<'_> {
         std::mem::replace(&mut self.mode, mode)
     }
     fn probe(&self, _: &(), a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
+        let bytes = essiun_core::bus::width_bytes(w);
+        if !a.is_multiple_of(bytes) && !Self::normal_memory(a, bytes) {
+            return Err(BusError::Alignment {
+                address: a,
+                width: w,
+            });
+        }
+        if !a.is_multiple_of(bytes) {
+            for offset in 0..bytes {
+                let address = a + offset;
+                let target = Self::alias(address).map_or(address, |(target, _)| target);
+                self.bus.probe(&(), target, AccessWidth::Byte, kind)?;
+            }
+            return Ok(());
+        }
         if self.ppb(a)? {
             match w {
                 AccessWidth::Word if a & 3 == 0 => self.scs.read(a).map(|_| ()),
@@ -159,9 +211,35 @@ impl BusAccessor<()> for CpuBus<'_> {
                 }),
             }
         } else if let Some((target, _)) = Self::alias(a) {
-            self.bus.probe(&(), target & !3, AccessWidth::Word, kind)
+            let (aligned, _) = Self::alias_lane(target, 0, w);
+            self.bus.probe(&(), aligned, w, kind)
         } else {
             self.bus.probe(&(), a, w, kind)
         }
+    }
+    fn probe_unaligned(
+        &self,
+        ctx: &(),
+        a: u32,
+        w: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        self.probe(ctx, a, w, kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn architectural_sysreg_read_keeps_batch_bookkeeping_clear() {
+        let mut bus = Stm32f411Bus::new(None);
+        let mut scs = Scs::new();
+        let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, false);
+        cpu_bus.tick = Tick(7);
+        assert_eq!(cpu_bus.read_sysreg32(&(), 0xe000_ef34), Ok(0xc000_0000));
+        assert!(!cpu_bus.touched_scs);
+        assert!(!cpu_bus.touched_mmio);
     }
 }

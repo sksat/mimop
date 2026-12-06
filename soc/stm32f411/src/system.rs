@@ -74,7 +74,7 @@ impl Stm32f411System {
         if vector & 1 == 0 {
             return Err(format!("reset vector {vector:#010x} has Thumb bit clear"));
         }
-        self.cpu.sp_main = sp;
+        self.cpu.sp_main = sp & !3;
         self.cpu.pc = vector & !1;
         Ok(())
     }
@@ -116,8 +116,8 @@ impl Stm32f411System {
             return;
         }
         self.bus.set_now(self.tick);
-        let mut fused = FusedState::new();
         while self.tick < limit && self.halt.is_none() {
+            let mut fused = FusedState::new();
             let batch_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
             let cold = {
