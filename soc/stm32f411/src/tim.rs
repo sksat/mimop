@@ -313,14 +313,19 @@ impl Tim {
     }
     /// Read a timer register at the given tick.
     pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
-        self.sync(now);
-        if offset == reg::EGR {
+        self.read_with_change(offset, now).0
+    }
+    /// Read and report whether synchronization changed deadline or interrupt state.
+    pub fn read_with_change(&mut self, offset: u32, now: Tick) -> (u32, bool) {
+        let changed = self.sync(now);
+        let value = if offset == reg::EGR {
             0
         } else if offset <= reg::OR && self.mask(offset) != 0 {
             self.get(offset)
         } else {
             0
-        }
+        };
+        (value, changed)
     }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
@@ -468,14 +473,15 @@ impl Tim {
         }
     }
     /// Advance timer state through the given tick.
-    pub fn sync(&mut self, now: Tick) {
+    pub fn sync(&mut self, now: Tick) -> bool {
         if now <= self.anchor {
-            return;
+            return false;
         }
+        let before = self.event_state();
         let dt = now.0 - self.anchor.0;
         self.anchor = now;
         if !self.enabled || self.get(reg::CR1) & 1 == 0 {
-            return;
+            return false;
         }
         let clocks = self.hclk_phase + dt;
         let kernel = clocks / self.divider;
@@ -488,7 +494,7 @@ impl Tim {
             self.advance_steps(to_update);
             if self.get(reg::CR1) & 1 == 0 {
                 self.psc_phase = 0;
-                return;
+                return self.event_state() != before;
             }
             let remaining = kernel - first;
             let total = self.psc_phase + remaining;
@@ -503,6 +509,18 @@ impl Tim {
                 self.psc_phase = 0;
             }
         }
+        self.event_state() != before
+    }
+    // Counter and phase advance preserve the absolute deadline before an event.
+    fn event_state(&self) -> (u32, u32, u32, u32, [u32; 4], u32) {
+        (
+            self.get(reg::SR),
+            self.get(reg::CR1),
+            self.active_psc,
+            self.active_arr,
+            self.active_ccr,
+            self.repetition,
+        )
     }
     /// Write a timer register at the given tick.
     pub fn write(

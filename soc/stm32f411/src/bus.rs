@@ -83,7 +83,8 @@ pub struct Stm32f411Bus {
     pwr: Pwr,
     tim: [Tim; 8],
     next_tim_event: std::cell::Cell<Option<Tick>>,
-    tim_deadline_dirty: std::cell::Cell<bool>,
+    tim_events: [std::cell::Cell<Option<Tick>>; 8],
+    tim_deadline_dirty: std::cell::Cell<u8>,
     next_event: std::cell::Cell<Option<Tick>>,
     events_dirty: std::cell::Cell<bool>,
     tim_irq_dirty: bool,
@@ -156,7 +157,8 @@ impl Stm32f411Bus {
             pwr: Pwr::new(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
             next_tim_event: std::cell::Cell::new(None),
-            tim_deadline_dirty: std::cell::Cell::new(true),
+            tim_events: std::array::from_fn(|_| std::cell::Cell::new(None)),
+            tim_deadline_dirty: std::cell::Cell::new(u8::MAX),
             next_event: std::cell::Cell::new(None),
             events_dirty: std::cell::Cell::new(true),
             tim_irq_dirty: true,
@@ -248,8 +250,15 @@ impl Stm32f411Bus {
         self.serial_irq_dirty = true;
     }
 
-    fn invalidate_tim_deadline(&mut self) {
-        self.tim_deadline_dirty.set(true);
+    fn invalidate_tim_deadline(&mut self, index: usize) {
+        self.tim_deadline_dirty
+            .set(self.tim_deadline_dirty.get() | (1 << index));
+        self.events_dirty.set(true);
+        self.tim_irq_dirty = true;
+    }
+
+    fn invalidate_all_tim_deadlines(&mut self) {
+        self.tim_deadline_dirty.set(u8::MAX);
         self.events_dirty.set(true);
         self.tim_irq_dirty = true;
     }
@@ -260,9 +269,19 @@ impl Stm32f411Bus {
             self.next_serial_event
                 .set(self.usart.iter().filter_map(Usart::next_event).min());
         }
-        if self.tim_deadline_dirty.replace(false) {
-            self.next_tim_event
-                .set(self.tim.iter().filter_map(Tim::next_event).min());
+        let dirty = self.tim_deadline_dirty.replace(0);
+        if dirty != 0 {
+            for index in 0..self.tim.len() {
+                if dirty & (1 << index) != 0 {
+                    self.tim_events[index].set(self.tim[index].next_event());
+                }
+            }
+            self.next_tim_event.set(
+                self.tim_events
+                    .iter()
+                    .filter_map(std::cell::Cell::get)
+                    .min(),
+            );
         }
         let next = match (self.next_serial_event.get(), self.next_tim_event.get()) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -300,10 +319,13 @@ impl Stm32f411Bus {
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
         if self.next_tim_event.get().is_some_and(|due| now >= due) {
-            for tim in &mut self.tim {
-                tim.sync(now);
+            for index in 0..self.tim.len() {
+                if self.tim[index].sync(now)
+                    || self.tim_events[index].get().is_some_and(|due| now >= due)
+                {
+                    self.invalidate_tim_deadline(index);
+                }
             }
-            self.invalidate_tim_deadline();
         }
         if self.next_serial_event.get().is_some_and(|due| now >= due) {
             for usart in &mut self.usart {
@@ -667,7 +689,7 @@ impl Stm32f411Bus {
                 self.now,
             );
         }
-        self.invalidate_tim_deadline();
+        self.invalidate_all_tim_deadlines();
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
         self.usart[2].set_apb_divider(clocks.apb2_div, self.now);
@@ -694,8 +716,11 @@ impl Stm32f411Bus {
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
             Target::Usart(index, offset) => {
+                let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
-                self.invalidate_serial_deadline();
+                if before != (self.usart[index].next_event(), self.usart[index].irq_line()) {
+                    self.invalidate_serial_deadline();
+                }
                 value
             }
             Target::Dbg(offset) => self.dbg.read(offset & !3),
@@ -703,8 +728,15 @@ impl Stm32f411Bus {
             Target::Exti(offset) => self.exti.read(offset & !3),
             Target::Pwr(offset) => self.pwr.read(offset & !3),
             Target::Tim(index, offset) => {
-                let v = self.tim[index].read(offset & !3, self.now);
-                self.invalidate_tim_deadline();
+                let old_lines = (self.tim[index].update_irq(), self.tim[index].compare_irq());
+                let (v, changed) = self.tim[index].read_with_change(offset & !3, self.now);
+                if changed {
+                    let irq_dirty = self.tim_irq_dirty;
+                    self.invalidate_tim_deadline(index);
+                    self.tim_irq_dirty = irq_dirty
+                        || old_lines
+                            != (self.tim[index].update_irq(), self.tim[index].compare_irq());
+                }
                 v
             }
         };
@@ -798,7 +830,7 @@ impl Stm32f411Bus {
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason);
                 }
-                self.invalidate_tim_deadline();
+                self.invalidate_tim_deadline(index);
             }
             _ => {}
         }

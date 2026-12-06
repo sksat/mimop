@@ -261,6 +261,22 @@ proptest! {
             }
             check_state(&mut timer, &reference)?;
             check_deadline(&timer, &reference)?;
+            if let Some(due) = timer.next_event().filter(|due| due.0 > reference.now) {
+                let at = Tick(reference.now + (raw as u64 % (due.0 - reference.now)));
+                let expected_irq = timer.irq();
+                let mut synced = timer.clone();
+                synced.sync(at);
+                prop_assert_eq!(synced.next_event(), Some(due));
+                prop_assert_eq!(synced.irq(), expected_irq);
+                let mut read_sr = timer.clone();
+                read_sr.read(reg::SR, at);
+                prop_assert_eq!(read_sr.next_event(), Some(due));
+                prop_assert_eq!(read_sr.irq(), expected_irq);
+                let mut read_cnt = timer.clone();
+                read_cnt.read(reg::CNT, at);
+                prop_assert_eq!(read_cnt.next_event(), Some(due));
+                prop_assert_eq!(read_cnt.irq(), expected_irq);
+            }
         }
     }
 }
