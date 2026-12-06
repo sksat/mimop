@@ -85,6 +85,42 @@ fn wfe_sev_and_sevonpend_disabled_irq() {
 }
 
 #[test]
+fn wfe_primask_requires_sevonpend_event_for_masked_irq() {
+    for sevonpend in [false, true] {
+        let mut s = machine(&[0xbf20, 0x2001]);
+        s.cpu_mut().primask = true;
+        s.cpu_write32(0xe000_e104, 1 << 6).unwrap();
+        if sevonpend {
+            s.cpu_write32(0xe000_ed10, 1 << 4).unwrap();
+        }
+        assert!(s.step_one());
+        assert!(s.is_sleeping());
+        s.cpu_write32(0xe000_e204, 1 << 6).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.is_sleeping(), !sevonpend);
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+    }
+}
+
+#[test]
+fn sleeponexit_with_sleepdeep_halts() {
+    let mut s = machine(&[0xe7fe]);
+    s.cpu_write32(0xe000_ed10, (1 << 1) | (1 << 2)).unwrap();
+    s.cpu_write32(0xe000_e014, 3).unwrap();
+    s.cpu_write32(0xe000_e010, 7).unwrap();
+    for _ in 0..8 {
+        if !s.step_one() {
+            break;
+        }
+    }
+    assert!(
+        s.halt_reason()
+            .unwrap()
+            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
+    );
+}
+
+#[test]
 fn exception_entry_and_return_set_wfe_event_register() {
     let mut s = machine(&[0xdf00, 0xbf20, 0xbf20]);
     s.bus_mut()

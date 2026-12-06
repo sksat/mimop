@@ -394,5 +394,7 @@ fn nvic_implemented_positions_match_svd_interrupts() {
         assert!(irq < IRQ_COUNT);
         actual[irq / 32] |= 1 << (irq % 32);
     }
+    // RM0383 Table 37 includes FPU_IRQn=81; STM32F411.svd omits it.
+    actual[81 / 32] |= 1 << (81 % 32);
     assert_eq!(IMPLEMENTED, actual);
 }

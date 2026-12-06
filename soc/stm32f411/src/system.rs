@@ -280,6 +280,8 @@ impl Stm32f411System {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
                 && crate::silicon_map::unmodelled_slave(*address)
+                && !(matches!(error, CpuError::FetchError(_))
+                    && exception::default_map_xn(*address))
             {
                 self.halt = Some(format!(
                     "unmodelled silicon address {address:#010x} at PC {pc:#010x}"
@@ -329,7 +331,13 @@ impl Stm32f411System {
                     && self.scs.active_count() == 0
                     && self.scs.scr() & (1 << 1) != 0
                 {
-                    self.sleep.kind = Some(SleepKind::Wfi);
+                    if self.scs.scr() & (1 << 2) != 0 {
+                        self.halt = Some(format!(
+                            "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
+                        ));
+                    } else {
+                        self.sleep.kind = Some(SleepKind::Wfi);
+                    }
                 }
             }
             self.handle_hint_and_control(pc);

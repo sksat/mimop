@@ -175,6 +175,42 @@ fn nmi_and_systick_software_pends_latch() {
 }
 
 #[test]
+fn fpu_position_81_has_nvic_register_bits() {
+    let mut nvic = essiun_stm32f411::nvic::Nvic::new();
+    let bit = 1 << (81 - 64);
+    nvic.write(0xe000_e108, bit).unwrap();
+    nvic.write(0xe000_e208, bit).unwrap();
+    assert_eq!(nvic.read(0xe000_e108).unwrap() & bit, bit);
+    assert_eq!(nvic.read(0xe000_e208).unwrap() & bit, bit);
+}
+
+#[test]
+fn mmfar_and_bfar_alias() {
+    let mut scs = Scs::new();
+    scs.write(0xe000_ed34, 0x1234).unwrap();
+    assert_eq!(scs.read(0xe000_ed38), Ok(0x1234));
+    scs.write(0xe000_ed38, 0x5678).unwrap();
+    assert_eq!(scs.read(0xe000_ed34), Ok(0x5678));
+}
+
+#[test]
+fn disabled_irq_is_raw_pending_without_vectpending() {
+    // DDI 0403E B3.2.4: ISRPENDING is raw; VECTPENDING is eligible pending priority.
+    let mut scs = Scs::new();
+    scs.nvic.set_pending(0);
+    let icsr = scs.read(0xe000_ed04).unwrap();
+    assert_ne!(icsr & (1 << 22), 0);
+    assert_eq!(icsr & (0x1ff << 12), 0);
+}
+
+#[test]
+fn bfhfnmign_write_halts_as_unsupported() {
+    let mut sys = store_program(0xe000_ed14, (1 << 9) | (1 << 8));
+    assert!(!sys.step_one());
+    assert!(sys.halt_reason().unwrap().contains("CCR.BFHFNMIGN"));
+}
+
+#[test]
 fn pending_irq_snapshot_matches_batched_execution() {
     use essiun_core::time::Tick;
     let mut stepped = store_program(0xe000_e200, 1);

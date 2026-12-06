@@ -13,12 +13,16 @@ use essiun_cortex_m::mainline::{
 
 /// Compute the current preemption ceiling from active handlers and masks.
 pub(crate) fn execution_priority(cpu: &CpuState, scs: &Scs) -> i16 {
+    execution_priority_with(cpu, scs, true)
+}
+
+fn execution_priority_with(cpu: &CpuState, scs: &Scs, honour_primask: bool) -> i16 {
     let mut priority = scs
         .active_exceptions()
         .map(|n| scs.group_priority(scs.priority(n)))
         .min()
         .unwrap_or(256);
-    if cpu.primask {
+    if honour_primask && cpu.primask {
         priority = priority.min(0);
     }
     if cpu.basepri != 0 {
@@ -38,19 +42,9 @@ pub(crate) fn choose(cpu: &CpuState, scs: &Scs) -> Option<u16> {
         .min_by_key(|&n| (scs.priority(n), n))
 }
 
-/// WFI/WFE wake ignores PRIMASK but retains BASEPRI and FAULTMASK (DDI 0403E B1.5.19).
+/// WFI wake ignores PRIMASK but retains BASEPRI and FAULTMASK (DDI 0403E B1.5.19).
 pub(crate) fn choose_for_wake(cpu: &CpuState, scs: &Scs) -> Option<u16> {
-    let mut priority = scs
-        .active_exceptions()
-        .map(|n| scs.group_priority(scs.priority(n)))
-        .min()
-        .unwrap_or(256);
-    if cpu.basepri != 0 {
-        priority = priority.min(scs.group_priority(cpu.basepri as i16));
-    }
-    if cpu.faultmask {
-        priority = priority.min(-1);
-    }
+    let priority = execution_priority_with(cpu, scs, false);
     scs.pending_exceptions()
         .filter(|&n| scs.group_priority(scs.priority(n)) < priority)
         .min_by_key(|&n| (scs.priority(n), n))
@@ -134,13 +128,13 @@ pub(crate) fn take(
             Ok(())
         }
         Err(failure) => {
-            scs.latch_fault(1 << 12, None, n != 5 || !scs.fault_enabled(5));
             let target =
                 if n != 5 && scs.fault_enabled(5) && scs.group_priority(scs.priority(5)) < exec {
                     5
                 } else {
                     3
                 };
+            scs.latch_fault(1 << 12, None, target == 3);
             if target == n || exec <= scs.group_priority(scs.priority(target)) {
                 return Err(format!(
                     "lockup: stacking fault at PC {:#010x}: {:?}",
@@ -194,7 +188,14 @@ pub(crate) fn return_from(
         return Ok(());
     }
     let mut lazy = LazyFlag(scs.fpccr() & 1 != 0);
+    let before_pop_lspact = lazy.0;
     let retained_faultmask = cpu.faultmask;
+    let before_pop = cpu.clone();
+    let frame_sp = if value & 4 != 0 {
+        cpu.sp_process
+    } else {
+        cpu.sp_main
+    };
     let result = {
         let mut wrapper = CpuBus::new(bus, scs, true);
         let result = exception_return(cpu, &mut wrapper, &(), &mut lazy, value);
@@ -206,6 +207,25 @@ pub(crate) fn return_from(
     }
     match result.0 {
         Ok(true) => {
+            let stacked_ipsr = bus
+                .read32(&(), frame_sp.wrapping_add(28))
+                .map_err(|error| format!("stacked xPSR at {frame_sp:#010x}: {error:?}"))?
+                & 0x1ff;
+            // DDI 0403E B1.5.8 negates the pop and raises INVPC; as for the other
+            // INVPC returns, the UsageFault frame carries the returning
+            // instruction's PC (Cortex-M4 Devices Generic User Guide, UFSR.INVPC).
+            if (value & 8 == 0 && stacked_ipsr == 0) || (value & 8 != 0 && stacked_ipsr != 0) {
+                *cpu = before_pop;
+                scs.set_lspact_local(before_pop_lspact);
+                cpu.pc = instruction_pc;
+                cpu.lr = 0xf000_0000 | (value & 0x0fff_ffff);
+                scs.set_system_active(current, true);
+                if current >= 16 {
+                    scs.nvic.set_active((current - 16) as usize, true);
+                }
+                scs.set_vectactive(current);
+                return fault(cpu, bus, scs, 6, 1 << 18, None);
+            }
             scs.set_vectactive(cpu.exception_number);
             Ok(())
         }
@@ -274,7 +294,17 @@ pub(crate) fn classify(error: &CpuError<CortexM4F>) -> Option<(u16, u32, Option<
             Some((5, 1 << 9, Some(*address)))
         }
         CpuError::BusError(BusError::Unmapped { address }) => Some((5, 1 << 9, Some(*address))),
+        CpuError::FetchError(
+            BusError::Unmapped { address } | BusError::AccessViolation { address },
+        ) if default_map_xn(*address) => Some((4, 1, None)),
         CpuError::FetchError(BusError::Unmapped { .. }) => Some((5, 1 << 8, None)),
         _ => None,
     }
+}
+
+/// Peripheral, Device and System regions are XN in the ARMv7-M default
+/// memory map (DDI 0403E B3.1 Table B3-1), so fetches there are MemManage
+/// IACCVIOL whether or not a slave decodes the address.
+pub(crate) fn default_map_xn(address: u32) -> bool {
+    (0x4000_0000..=0x5fff_ffff).contains(&address) || address >= 0xa000_0000
 }

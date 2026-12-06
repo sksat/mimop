@@ -19,7 +19,6 @@ pub struct Scs {
     hfsr: u32,
     dfsr: u32,
     mmfar: u32,
-    bfar: u32,
     cpacr: u32,
     fpccr: u32,
     fpcar: u32,
@@ -85,7 +84,6 @@ impl Scs {
             hfsr: 0,
             dfsr: 0,
             mmfar: 0,
-            bfar: 0,
             cpacr: 0,
             fpccr: 0xc000_0000,
             fpcar: 0,
@@ -268,7 +266,8 @@ impl Scs {
     pub(crate) fn latch_fault(&mut self, cfsr: u32, bfar: Option<u32>, forced: bool) {
         self.cfsr |= cfsr;
         if let Some(address) = bfar {
-            self.bfar = address;
+            self.mmfar = address;
+            self.cfsr &= !(1 << 7);
             self.cfsr |= 1 << 15;
         }
         if forced {
@@ -413,7 +412,7 @@ impl Scs {
             0xd2c => self.hfsr,
             0xd30 => self.dfsr,
             0xd34 => self.mmfar,
-            0xd38 => self.bfar,
+            0xd38 => self.mmfar,
             0xd3c => 0,
             0xd88 => self.cpacr,
             0xd40 => 0x0000_0030,
@@ -475,6 +474,9 @@ impl Scs {
                 if value & 0x200 == 0 {
                     self.unsupported = Some("unsupported: CCR.STKALIGN=0");
                 }
+                if value & (1 << 8) != 0 {
+                    self.unsupported = Some("unsupported: CCR.BFHFNMIGN=1");
+                }
                 self.ccr = value & 0x31b;
             }
             0xd18..=0xd20 if offset & 3 == 0 => {
@@ -490,7 +492,7 @@ impl Scs {
             0xd2c => self.hfsr &= !value,
             0xd30 => self.dfsr &= !value,
             0xd34 => self.mmfar = value,
-            0xd38 => self.bfar = value,
+            0xd38 => self.mmfar = value,
             0xd3c | 0x008 => {}
             0xd88 => self.cpacr = value & 0x00f0_0000,
             0xf34 => self.fpccr = value & 0xc000_017b,

@@ -10,6 +10,7 @@
 //! APB or USART configuration changes. Parity is not synthesized, and break,
 //! LIN, smartcard, IrDA, half-duplex, and hardware flow control have no wire
 //! effects yet. CTS, LBD, PE, FE, and NF are never raised by this model.
+//! RM0383 Table 92 EIE can signal modelled ORE with DMAR; PEIE has no modelled source.
 //! Clearing TE during a frame aborts it (RM0383 §19.3.2), including an idle
 //! preamble; TC remains low after an abort until a later frame completes.
 //! Clearing UE lets the current byte finish but starts no next byte until
@@ -57,6 +58,7 @@ pub mod bit {
     pub const SR_ORE: u32 = 1 << 3;
     pub const CR3_DMAT: u32 = 1 << 7;
     pub const CR3_DMAR: u32 = 1 << 6;
+    pub const CR3_EIE: u32 = 1;
 }
 
 // RM0383 §19.6: writable bits of each register.
@@ -553,6 +555,8 @@ impl Usart {
             || (self.cr1 & bit::CR1_TCIE != 0 && self.sr & bit::SR_TC != 0)
             || (self.cr1 & bit::CR1_RXNEIE != 0 && self.sr & (bit::SR_RXNE | bit::SR_ORE) != 0)
             || (self.cr1 & bit::CR1_IDLEIE != 0 && self.sr & bit::SR_IDLE != 0)
+            || (self.cr3 & (bit::CR3_EIE | bit::CR3_DMAR) == (bit::CR3_EIE | bit::CR3_DMAR)
+                && self.sr & bit::SR_ORE != 0)
     }
 
     /// TX DMA request.

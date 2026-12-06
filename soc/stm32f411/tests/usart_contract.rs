@@ -26,6 +26,18 @@ fn paced_receive_overrun_and_idle() {
     u.sync(Tick(300));
     assert_ne!(u.read(reg::SR, Tick(300)) & (1 << 4), 0)
 }
+
+#[test]
+fn eie_with_dmar_raises_overrun_interrupt() {
+    let mut u = Usart::new();
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_RE, !0, Tick(0));
+    u.write(reg::CR3, bit::CR3_DMAR | 1, !0, Tick(0));
+    u.inject_rx(0x41, Tick(0));
+    assert!(!u.irq_line());
+    u.inject_rx(0x42, Tick(0));
+    assert_ne!(u.read(reg::SR, Tick(0)) & bit::SR_ORE, 0);
+    assert!(u.irq_line());
+}
 #[test]
 fn irq_dma_and_zero_baud() {
     let mut u = Usart::new();

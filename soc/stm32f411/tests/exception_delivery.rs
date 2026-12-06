@@ -122,6 +122,204 @@ fn failed_stacking_derives_hardfault_and_latches_stkerr() {
 }
 
 #[test]
+fn enabled_busfault_from_failed_stacking_does_not_force_hardfault() {
+    let mut s = machine();
+    s.cpu_write32(0xe000_ed24, 1 << 17).unwrap();
+    s.cpu_mut().sp_main = 0x6000_0020;
+    s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 5);
+    assert_ne!(s.snapshot().scs.cfsr & (1 << 12), 0);
+    assert_eq!(s.snapshot().scs.hfsr & (1 << 30), 0);
+}
+
+#[test]
+fn invalid_stacked_ipsr_on_handler_return_preserves_frame_and_faults() {
+    let mut s = irq_machine();
+    s.bus_mut().load_flash(6 * 4, &0x0800_0115u32.to_le_bytes());
+    s.cpu_write32(0xe000_ed24, 1 << 18).unwrap();
+    s.cpu_write32(0xe000_ed18, 0x0010_0000).unwrap();
+    s.cpu_write32(0xe000_e400, 0x0000_4080).unwrap();
+    s.cpu_write32(0xe000_e100, 3).unwrap();
+    s.cpu_write32(0xe000_e200, 1).unwrap();
+    assert!(s.step_one());
+    s.cpu_write32(0xe000_e200, 2).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 17);
+    let sp = s.cpu().sp_main;
+    s.cpu_write32(sp + 28, 0x0100_0000).unwrap();
+    s.cpu_mut().lr = 0xffff_fff1;
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
+    assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
+    assert_eq!(s.peek(sp + 28, 4), Some(0x0100_0000));
+    assert_eq!(s.cpu().sp_main, sp - 32);
+    assert_eq!(s.peek(s.cpu().sp_main + 20, 4), Some(0xffff_fff1));
+}
+
+#[test]
+fn invalid_stacked_ipsr_on_thread_return_faults() {
+    let mut s = machine();
+    s.cpu_write32(0xe000_ed24, 1 << 18).unwrap();
+    s.cpu_write32(0xe000_ed18, 0x0010_0000).unwrap();
+    s.cpu_write32(0xe000_ed20, 0x0080_0000).unwrap();
+    s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    assert!(s.step_one());
+    let sp = s.cpu().sp_main;
+    s.cpu_write32(sp + 28, 0x0100_000e).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
+    assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
+    assert_eq!(s.peek(sp + 28, 4), Some(0x0100_000e));
+    assert_eq!(s.peek(s.cpu().sp_main + 20, 4), Some(0xffff_fff9));
+}
+
+#[test]
+fn nonbasethrdena_controls_thread_return_with_another_active_exception() {
+    for enabled in [false, true] {
+        let mut s = irq_machine();
+        s.bus_mut().load_flash(6 * 4, &0x0800_0115u32.to_le_bytes());
+        s.cpu_write32(0xe000_ed24, 1 << 18).unwrap();
+        s.cpu_write32(0xe000_ed18, 0x0010_0000).unwrap();
+        s.cpu_write32(0xe000_e400, 0x0000_4080).unwrap();
+        if enabled {
+            s.cpu_write32(0xe000_ed14, (1 << 9) | 1).unwrap();
+        }
+        s.cpu_write32(0xe000_e100, 3).unwrap();
+        s.cpu_write32(0xe000_e200, 1).unwrap();
+        assert!(s.step_one());
+        s.cpu_write32(0xe000_e200, 2).unwrap();
+        assert!(s.step_one());
+        let sp = s.cpu().sp_main;
+        s.cpu_write32(sp + 28, 0x0100_0000).unwrap();
+        s.cpu_mut().lr = 0xffff_fff9;
+        assert!(s.step_one());
+        if enabled {
+            assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+            assert_ne!(s.snapshot().scs.nvic_active[0] & 1, 0);
+        } else {
+            assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
+            assert_ne!(s.snapshot().scs.cfsr & (1 << 18), 0);
+        }
+    }
+}
+
+#[test]
+fn basepri_max_only_strengthens_mask_and_blocks_preemption() {
+    let mut s = machine();
+    s.bus_mut().load_flash(0x40, &0xf380u16.to_le_bytes());
+    s.bus_mut().load_flash(0x42, &0x8812u16.to_le_bytes());
+    s.cpu_mut().basepri = 0x40;
+    s.cpu_mut().r[0] = 0x80;
+    assert!(s.step_one());
+    assert_eq!(s.cpu().basepri, 0x40);
+    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().r[0] = 0x20;
+    assert!(s.step_one());
+    assert_eq!(s.cpu().basepri, 0x20);
+    s.cpu_write32(0xe000_ed20, 0x0030_0000).unwrap();
+    s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    s.cpu_mut().pc = 0x0800_0040;
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+    s.cpu_write32(0xe000_ed04, 1 << 27).unwrap();
+    s.cpu_mut().basepri = 0;
+    s.cpu_mut().pc = 0x0800_0040;
+    s.cpu_mut().r[0] = 0x40;
+    assert!(s.step_one());
+    assert_eq!(s.cpu().basepri, 0x40);
+}
+
+#[test]
+fn nmi_pending_survives_both_masks_and_clears_on_entry() {
+    let mut s = irq_machine();
+    s.bus_mut().load_flash(2 * 4, &0x0800_0115u32.to_le_bytes());
+    s.cpu_mut().primask = true;
+    s.cpu_mut().faultmask = true;
+    s.cpu_write32(0xe000_ed04, 1 << 31).unwrap();
+    assert_ne!(s.cpu_read32(0xe000_ed04).unwrap() & (1 << 31), 0);
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 2);
+    assert_eq!(s.snapshot().scs.icsr & (1 << 31), 0);
+}
+
+#[test]
+fn stkalign_padding_tracks_original_sp() {
+    for offset in [0, 4] {
+        let mut s = machine();
+        s.cpu_mut().sp_main -= offset;
+        let original = s.cpu().sp_main;
+        s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+        assert!(s.step_one());
+        let frame = s.cpu().sp_main;
+        assert_eq!(frame & 7, 0);
+        assert_eq!(
+            s.peek(frame + 28, 4).unwrap() & (1 << 9),
+            if offset == 4 { 1 << 9 } else { 0 }
+        );
+        assert!(s.step_one());
+        assert_eq!(s.cpu().sp_main, original);
+    }
+}
+
+#[test]
+fn xn_fetch_is_memmanage_but_executable_unmapped_fetch_is_busfault() {
+    for (address, expected, bit) in [
+        (0x4000_0000, 4, 0),
+        (0x5000_1000, 4, 0),
+        (0xa000_0000, 4, 0),
+        (0xe000_0000, 4, 0),
+        (0x3000_0000, 5, 8),
+    ] {
+        let mut s = machine();
+        s.bus_mut().load_flash(4 * 4, &0x0800_0051u32.to_le_bytes());
+        s.cpu_write32(0xe000_ed24, (1 << 16) | (1 << 17)).unwrap();
+        s.cpu_mut().pc = address;
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, expected);
+        assert_ne!(s.snapshot().scs.cfsr & (1 << bit), 0);
+        assert_eq!(s.snapshot().scs.cfsr & (1 << 7), 0);
+    }
+}
+
+// System memory is executable silicon that is not modelled, so a fetch there
+// must stop visibly instead of reporting a fault real hardware would not raise.
+#[test]
+fn fetch_from_unmodelled_executable_silicon_halts() {
+    let mut s = machine();
+    s.cpu_mut().pc = 0x1fff_0000;
+    assert!(!s.step_one());
+    assert!(
+        s.halt_reason().unwrap().contains("unmodelled silicon"),
+        "{:?}",
+        s.halt_reason()
+    );
+}
+
+#[test]
+fn busfault_address_uses_shared_mmfar_bfar_storage() {
+    let mut s = machine();
+    s.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
+    s.cpu_mut().r[1] = 0x6000_0000;
+    s.cpu_write32(0xe000_ed34, 0x1234).unwrap();
+    s.cpu_write32(0xe000_ed24, 1 << 17).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.cpu_read32(0xe000_ed34), Ok(0x6000_0000));
+    assert_eq!(s.cpu_read32(0xe000_ed38), Ok(0x6000_0000));
+    assert_eq!(s.snapshot().scs.cfsr & ((1 << 15) | (1 << 7)), 1 << 15);
+}
+
+#[test]
+fn enabled_usagefault_is_not_forced_hardfault() {
+    let mut s = machine();
+    s.bus_mut().load_flash(0x40, &0xde00u16.to_le_bytes());
+    s.cpu_write32(0xe000_ed24, 1 << 18).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 6);
+    assert_eq!(s.snapshot().scs.hfsr & (1 << 30), 0);
+}
+
+#[test]
 fn unstacking_fault_tail_chains_without_a_new_frame() {
     let mut s = machine();
     s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();

@@ -1,30 +1,28 @@
 //! STM32F411 NVIC register state (DDI 0403E B3.4; RM0383 Table 37).
 use essiun_core::bus::BusError;
 
-/// Bound STM32F411 external interrupt positions.
+/// External interrupt vector positions 0..86, including reserved gaps (RM0383 Table 37).
 pub const IRQ_COUNT: usize = 86;
-// The ST SVD interrupt list is the implemented-position oracle; its gaps
-// occupy reserved vector positions in RM0383 Table 37.
-/// Mask interrupt positions present in the STM32F411 SVD.
-pub const IMPLEMENTED: [u32; 3] = [0xff87_ffff, 0x1f0e_877f, 0x0030_03f8];
+/// The 57 implemented positions include FPU position 81 (RM0383 Table 37); FPSCR sources are not wired.
+pub const IMPLEMENTED: [u32; 3] = [0xff87_ffff, 0x1f0e_877f, 0x0032_03f8];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Capture NVIC state for deterministic snapshots.
+/// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
 pub struct NvicState {
-    /// Preserve IRQ enable state across snapshots.
+    /// ISER/ICER enable bits (DDI 0403E B3.4.4).
     pub enabled: [u32; 3],
-    /// Preserve IRQ pending state across snapshots.
+    /// ISPR/ICPR pending bits (DDI 0403E B3.4.5).
     pub pending: [u32; 3],
-    /// Preserve IRQ handler occupancy across snapshots.
+    /// IABR active bits (DDI 0403E B3.4.6).
     pub active: [u32; 3],
-    /// Preserve external IRQ line levels across snapshots.
+    /// Sampled peripheral line levels retained across returns (DDI 0403E B1.5.5).
     pub line: [u32; 3],
-    /// Preserve programmed IRQ priorities across snapshots.
+    /// IPR priority bytes, with unimplemented low bits zero (DDI 0403E B3.4.7).
     pub priority: [u8; IRQ_COUNT],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Model STM32F411 external interrupt control.
+/// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for RM0383 Table 37 positions (DDI 0403E B3.4).
 pub struct Nvic {
     enabled: [u32; 3],
     pending: [u32; 3],
@@ -33,7 +31,7 @@ pub struct Nvic {
     priority: [u8; IRQ_COUNT],
 }
 impl Nvic {
-    /// Create NVIC state after reset.
+    /// Reset all interrupt enables, pending, active, lines and priorities (DDI 0403E B3.4).
     pub fn new() -> Self {
         Self {
             enabled: [0; 3],
@@ -47,35 +45,35 @@ impl Nvic {
         (irq < IRQ_COUNT && IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0)
             .then_some((irq / 32, 1 << (irq % 32)))
     }
-    /// Gate external exception delivery by enable state.
+    /// Report the ISER enable bit; reserved positions read false (DDI 0403E B3.4.4).
     pub fn is_enabled(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
     }
-    /// Inspect an external exception request.
+    /// Report the ISPR pending bit independent of enable (DDI 0403E B3.4.5).
     pub fn is_pending(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
     }
-    /// Check external handler occupancy.
+    /// Report the IABR active bit; reserved positions read false (DDI 0403E B3.4.6).
     pub fn is_active(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
     }
-    /// Supply programmed IRQ priority to exception arbitration.
+    /// Return the implemented IPR priority byte, or zero out of range (DDI 0403E B3.4.7).
     pub fn priority(&self, irq: usize) -> u8 {
         self.priority.get(irq).copied().unwrap_or(0)
     }
-    /// Accept a software or peripheral IRQ request.
+    /// Set the ISPR bit for an implemented position (DDI 0403E B3.4.5).
     pub fn set_pending(&mut self, irq: usize) {
         if let Some((i, b)) = Self::bit(irq) {
             self.pending[i] |= b;
         }
     }
-    /// Consume an IRQ request on entry.
+    /// Clear the ISPR bit on exception entry (DDI 0403E B1.5.6).
     pub fn clear_pending(&mut self, irq: usize) {
         if let Some((i, b)) = Self::bit(irq) {
             self.pending[i] &= !b;
         }
     }
-    /// Track external handler entry and return.
+    /// Set or clear the IABR bit as handler activity changes (DDI 0403E B3.4.6).
     pub fn set_active(&mut self, irq: usize, active: bool) {
         if let Some((i, b)) = Self::bit(irq) {
             if active {
@@ -85,7 +83,7 @@ impl Nvic {
             }
         }
     }
-    /// Latch level-sensitive external IRQ requests.
+    /// Sample a peripheral line and pend it when asserted outside its handler (DDI 0403E B1.5.5).
     pub fn set_line(&mut self, irq: usize, level: bool) {
         if let Some((i, b)) = Self::bit(irq) {
             if level {
@@ -98,18 +96,18 @@ impl Nvic {
             }
         }
     }
-    /// Re-pend a held line after exception return.
+    /// Report whether a held peripheral line requires re-pending on return (DDI 0403E B1.5.8).
     pub fn line_level(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
     }
-    /// Supply the ICSR pending vector candidate.
+    /// Return the highest-priority enabled pending IRQ for ICSR.VECTPENDING (DDI 0403E B3.2.4).
     pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {
         (0..IRQ_COUNT)
             .filter(|&irq| self.is_pending(irq) && self.is_enabled(irq))
             .min_by_key(|&irq| (self.priority(irq), irq))
             .map(|irq| (irq, self.priority(irq)))
     }
-    /// Supply the ICSR external pending indication.
+    /// Report any raw pending IRQ for ICSR.ISRPENDING, regardless of enable (DDI 0403E B3.2.4).
     pub fn any_pending(&self) -> bool {
         self.pending.iter().any(|&v| v != 0)
     }
@@ -120,7 +118,7 @@ impl Nvic {
     pub(crate) fn active_words(&self) -> [u32; 3] {
         self.active
     }
-    /// Skip arbitration when no external IRQ is deliverable.
+    /// Report whether pending and enable intersect at any implemented position (DDI 0403E B3.4.4-B3.4.5).
     pub fn any_pending_enabled(&self) -> bool {
         (0..3).any(|i| self.pending[i] & self.enabled[i] != 0)
     }
@@ -144,7 +142,7 @@ impl Nvic {
             })
         })
     }
-    /// Capture NVIC registers without MMIO side effects.
+    /// Capture register and line state without changing pending bits (DDI 0403E B3.4).
     pub fn snapshot(&self) -> NvicState {
         NvicState {
             enabled: self.enabled,
@@ -154,11 +152,11 @@ impl Nvic {
             priority: self.priority,
         }
     }
-    /// Validate nested exception returns.
+    /// Count active external handlers for exception-return integrity (DDI 0403E B1.5.8).
     pub fn active_count(&self) -> u32 {
         self.active.iter().map(|v| v.count_ones()).sum()
     }
-    /// Expose architected NVIC MMIO registers.
+    /// Read ISER/ICER, ISPR/ICPR, IABR and IPR; STIR reads fault (DDI 0403E B3.4).
     pub fn read(&self, address: u32) -> Result<u32, BusError> {
         let off = address.wrapping_sub(0xe000_e000);
         let idx = ((off & 0x7f) / 4) as usize;
@@ -181,7 +179,7 @@ impl Nvic {
         };
         Ok(v)
     }
-    /// Apply architected NVIC MMIO writes.
+    /// Apply set/clear register semantics, IPR masking and STIR requests (DDI 0403E B3.4).
     pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         let off = address.wrapping_sub(0xe000_e000);
         let idx = ((off & 0x7f) / 4) as usize;
@@ -221,7 +219,7 @@ impl Nvic {
         }
         Ok(())
     }
-    /// Support byte and halfword priority register reads.
+    /// Read an aligned IPR byte or halfword, faulting outside IPR (DDI 0403E B3.4.7).
     pub fn read_lane(&self, address: u32, bytes: u32) -> Result<u32, BusError> {
         if !(0xe000_e400..0xe000_e800).contains(&address)
             || address & (bytes - 1) != 0
@@ -231,7 +229,7 @@ impl Nvic {
         }
         Ok((self.read(address & !3)? >> ((address & 3) * 8)) & (u32::MAX >> (32 - bytes * 8)))
     }
-    /// Support byte and halfword priority register writes.
+    /// Write an aligned IPR byte or halfword with low priority bits masked (DDI 0403E B3.4.7).
     pub fn write_lane(&mut self, address: u32, bytes: u32, value: u32) -> Result<(), BusError> {
         if !(0xe000_e400..0xe000_e800).contains(&address)
             || address & (bytes - 1) != 0
