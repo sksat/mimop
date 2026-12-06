@@ -1,0 +1,529 @@
+use essiun_core::bus::{BusAccessor, BusError};
+use essiun_core::time::Tick;
+use essiun_stm32f411::{bus::Stm32f411Bus, memory_map as m, system::Stm32f411System};
+
+#[test]
+fn fast_fetch_matches_memory_edges() {
+    let mut bus = Stm32f411Bus::new(None);
+    bus.load_flash(m::FLASH_SIZE as usize - 2, &[0x34, 0x12]);
+    assert_eq!(
+        bus.fetch16_fast(&(), m::FLASH_BASE + m::FLASH_SIZE - 2),
+        Some(0x1234)
+    );
+    assert_eq!(bus.fetch16_fast(&(), m::FLASH_SIZE - 2), Some(0x1234));
+    assert_eq!(bus.fetch16_fast(&(), m::FLASH_BASE + m::FLASH_SIZE), None);
+    assert_eq!(bus.fetch16_fast(&(), m::FLASH_SIZE), None);
+    bus.load_sram(m::SRAM_SIZE as usize - 2, &[0x78, 0x56]);
+    assert_eq!(
+        bus.fetch16_fast(&(), m::SRAM_BASE + m::SRAM_SIZE - 2),
+        Some(0x5678)
+    );
+    assert_eq!(bus.fetch16_fast(&(), m::SRAM_BASE + m::SRAM_SIZE), None);
+}
+
+#[test]
+fn cpu_executes_and_stops_on_wfi() {
+    let mut sys = Stm32f411System::new(None);
+    let mut image = [0xff; 16];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0x2007u16.to_le_bytes()); // movs r0, #7
+    image[10..12].copy_from_slice(&0xbf30u16.to_le_bytes()); // wfi
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    assert!(sys.step_one());
+    assert_eq!(sys.cpu().r[0], 7);
+    assert!(!sys.step_one());
+    assert_eq!(sys.current_tick(), Tick(2));
+    assert!(sys.halt_reason().unwrap().contains("WFI unsupported"));
+}
+
+#[test]
+fn scs_is_routed_and_unknown_register_faults() {
+    let mut sys = Stm32f411System::new(None);
+    assert_eq!(sys.cpu_read32(0xe000_ed00).unwrap(), 0x410f_c241);
+    assert_eq!(sys.cpu_read32(0xe000_ed14).unwrap(), 0x200);
+    assert_eq!(sys.cpu_read32(0xe000_e004).unwrap(), 2);
+    assert!(matches!(
+        sys.cpu_read32(0xe000_ed90),
+        Err(BusError::Unmapped { .. })
+    ));
+    assert!(matches!(
+        sys.cpu_read32(0xe000_e010),
+        Err(BusError::Unmapped { .. })
+    ));
+    assert_eq!(sys.cpu_read32(m::DBGMCU_BASE).unwrap(), 0x1000_6431);
+}
+
+#[test]
+fn scs_masks_keys_and_w1c() {
+    let mut sys = Stm32f411System::new(None);
+    sys.cpu_write32(0xe000_ed88, u32::MAX).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed88).unwrap(), 0x00f0_0000);
+    sys.cpu_write32(0xe000_ed14, u32::MAX).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed14).unwrap(), 0x31b);
+    sys.cpu_write32(0xe000_ed0c, 0x1234_0704).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed0c).unwrap(), 0xfa05_0000);
+    sys.cpu_write32(0xe000_ed0c, 0x05fa_0300).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed0c).unwrap(), 0xfa05_0300);
+    sys.cpu_write32(0xe000_ed18, u32::MAX).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed18).unwrap(), 0x00f0_f0f0);
+    sys.cpu_write32(0xe000_ed28, u32::MAX).unwrap();
+    assert_eq!(sys.cpu_read32(0xe000_ed28).unwrap(), 0);
+}
+
+#[test]
+fn sram_and_peripheral_bitband() {
+    let mut sys = Stm32f411System::new(None);
+    sys.cpu_write32(0x2200_000c, 1).unwrap();
+    assert_eq!(sys.peek(m::SRAM_BASE, 4), Some(8));
+    assert_eq!(sys.cpu_read32(0x2200_000c).unwrap(), 1);
+    sys.cpu_write32(0x2200_000c, 2).unwrap();
+    assert_eq!(sys.peek(m::SRAM_BASE, 4), Some(0));
+    assert!(matches!(
+        sys.cpu_read32(0x2240_0000),
+        Err(BusError::Unmapped { .. })
+    ));
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    let odr_bit5 = 0x4200_0000 + ((m::GPIOA_BASE + 0x14 - 0x4000_0000) * 32) + 5 * 4;
+    sys.cpu_write32(odr_bit5, 1).unwrap();
+    assert_eq!(sys.cpu_read32(m::GPIOA_BASE + 0x14).unwrap() & 0x20, 0x20);
+}
+
+#[test]
+fn usart_frames_follow_af_routing_at_completion() {
+    use essiun_stm32f411::gpio::PortId;
+    let mut bus = Stm32f411Bus::new(None);
+    bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    let moder = bus.read32(&(), m::GPIOA_BASE).unwrap();
+    bus.write32(&(), m::GPIOA_BASE, (moder & !(3 << 4)) | 2 << 4)
+        .unwrap();
+    bus.write32(&(), m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    bus.write32(&(), m::USART2_BASE + 8, 10).unwrap();
+    bus.write32(&(), m::USART2_BASE + 12, 0x2008).unwrap();
+    bus.set_now(Tick(100));
+    bus.write32(&(), m::USART2_BASE + 4, b'A' as u32).unwrap();
+    bus.set_now(Tick(200));
+    assert_eq!(bus.take_tx_on_pin(PortId::A, 2)[0].data, b'A' as u16);
+    bus.write32(&(), m::GPIOA_BASE + 0x20, 8 << 8).unwrap();
+    bus.write32(&(), m::USART2_BASE + 4, b'B' as u32).unwrap();
+    bus.set_now(Tick(300));
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+}
+
+#[test]
+fn fused_and_step_execution_agree_and_sram_code_rechecks_encoding() {
+    fn make() -> Stm32f411System {
+        let mut sys = Stm32f411System::new(None);
+        let mut image = [0xff; 12];
+        image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+        sys.bus_mut().load_flash(0, &image);
+        sys.bus_mut().load_sram(0, &0x2001u16.to_le_bytes());
+        sys.reset().unwrap();
+        sys.bus_mut().load_sram(0, &0x2001u16.to_le_bytes());
+        sys
+    }
+    let mut stepped = make();
+    let mut fused = make();
+    assert!(stepped.step_one());
+    fused.run_until(Tick(1));
+    assert_eq!(stepped.cpu().r[0], fused.cpu().r[0]);
+    assert_eq!(stepped.current_tick(), fused.current_tick());
+    stepped.bus_mut().load_sram(0, &0x2002u16.to_le_bytes());
+    fused.bus_mut().load_sram(0, &0x2002u16.to_le_bytes());
+    stepped.cpu_mut().pc = m::SRAM_BASE;
+    fused.cpu_mut().pc = m::SRAM_BASE;
+    assert!(stepped.step_one());
+    fused.run_until(Tick(2));
+    assert_eq!(stepped.cpu().r[0], 2);
+    assert_eq!(stepped.cpu().r[0], fused.cpu().r[0]);
+}
+
+fn program(words: &[u16]) -> Stm32f411System {
+    let mut sys = Stm32f411System::new(None);
+    let mut image = vec![0xff; 8 + words.len() * 2];
+    image[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    for (i, word) in words.iter().enumerate() {
+        image[8 + i * 2..10 + i * 2].copy_from_slice(&word.to_le_bytes());
+    }
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    sys
+}
+
+#[test]
+fn fp_access_and_divide_trap_use_scs_settings() {
+    let mut no_fp = program(&[0xee30, 0x0a00]);
+    assert!(!no_fp.step_one());
+    assert!(no_fp.halt_reason().unwrap().contains("NoCoprocessor"));
+    let mut fp = program(&[0xee30, 0x0a00]);
+    fp.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+    fp.cpu_mut().s[0] = 1.5f32.to_bits();
+    assert!(fp.step_one());
+    assert_eq!(f32::from_bits(fp.cpu().s[0]), 3.0);
+
+    let mut no_trap = program(&[0xfb91, 0xf0f2]); // sdiv r0,r1,r2
+    no_trap.cpu_mut().r[1] = 17;
+    assert!(no_trap.step_one());
+    assert_eq!(no_trap.cpu().r[0], 0);
+    let mut trap = program(&[0xfb91, 0xf0f2]);
+    trap.cpu_mut().r[1] = 17;
+    trap.cpu_write32(0xe000_ed14, 0x200 | (1 << 4)).unwrap();
+    assert!(!trap.step_one());
+    assert!(trap.halt_reason().unwrap().contains("DivideByZero"));
+}
+
+#[test]
+fn unsupported_pend_reset_request_and_fault_are_visible() {
+    let mut pend = program(&[0x6008]); // str r0,[r1,#0]
+    pend.cpu_mut().r[1] = 0xe000_ed04;
+    pend.cpu_mut().r[0] = 1 << 28;
+    assert!(!pend.step_one());
+    assert!(pend.halt_reason().unwrap().contains("exception pend"));
+    let mut fault = program(&[0x6808]); // ldr r0,[r1,#0]
+    fault.cpu_mut().r[1] = 0x6000_0000;
+    assert!(!fault.step_one());
+    let reason = fault.halt_reason().unwrap();
+    assert!(
+        reason.contains("0x60000000") && reason.contains("0x08000008"),
+        "{reason}"
+    );
+    let mut reset = program(&[0x6008]);
+    reset.cpu_mut().r[1] = 0xe000_ed0c;
+    reset.cpu_mut().r[0] = 0x05fa_0004;
+    assert!(reset.step_one());
+    assert_eq!(reset.cpu().pc, 0x0800_0008);
+    assert_eq!(reset.current_tick(), Tick(0));
+}
+
+#[test]
+fn halted_run_until_does_not_advance_future_frames() {
+    let mut sys = program(&[0xbf30]);
+    assert!(!sys.step_one());
+    assert_eq!(sys.current_tick(), Tick(1));
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 8, 1).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 12, 0x2008).unwrap();
+    sys.bus_mut().set_now(Tick(0)); // ignored rewind
+    sys.cpu_write32(m::USART2_BASE + 4, b'X' as u32).unwrap();
+    sys.run_until(Tick(100));
+    assert_eq!(sys.current_tick(), Tick(1));
+    assert_eq!(sys.bus().next_event(), Some(Tick(11)));
+    assert!(
+        sys.bus_mut()
+            .take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)
+            .is_empty()
+    );
+}
+
+#[test]
+fn cpu_firmware_enables_gpio_and_toggles_pa5() {
+    use essiun_stm32f411::gpio::{PinDrive, PortId};
+    let mut sys = Stm32f411System::new(None);
+    let mut image = vec![0xff; 0x60];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    let writes = [
+        (m::RCC_BASE + 0x30, 1u32),
+        (m::GPIOA_BASE, 0xa800_0400),
+        (m::GPIOA_BASE + 0x18, 1 << 5),
+        (m::GPIOA_BASE + 0x18, 1 << 21),
+    ];
+    for (i, (addr, value)) in writes.iter().enumerate() {
+        let pc = 8 + i * 6;
+        let lit_addr = 0x40 + i * 8;
+        let imm0 = (lit_addr - ((pc + 4) & !3)) / 4;
+        let imm1 = (lit_addr + 4 - ((pc + 6) & !3)) / 4;
+        for (j, insn) in [0x4800 | imm0 as u16, 0x4900 | imm1 as u16, 0x6001]
+            .iter()
+            .enumerate()
+        {
+            image[pc + j * 2..pc + j * 2 + 2].copy_from_slice(&insn.to_le_bytes());
+        }
+        image[lit_addr..lit_addr + 4].copy_from_slice(&addr.to_le_bytes());
+        image[lit_addr + 4..lit_addr + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    image[32..34].copy_from_slice(&0xbf30u16.to_le_bytes());
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    for _ in 0..9 {
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    }
+    assert_eq!(sys.bus().gpio(PortId::A).drive()[5], PinDrive::High);
+    for _ in 0..3 {
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    }
+    assert_eq!(sys.bus().gpio(PortId::A).drive()[5], PinDrive::Low);
+    assert_eq!(sys.current_tick().0, sys.executed_instructions());
+    assert!(!sys.step_one());
+    for chunk in [1, 7, 1000, 10_000] {
+        let mut batched = Stm32f411System::new(None);
+        batched.bus_mut().load_flash(0, &image);
+        batched.reset().unwrap();
+        while !batched.is_halted() {
+            batched.run_until(Tick(batched.current_tick().0 + chunk));
+        }
+        assert_eq!(batched.current_tick(), sys.current_tick());
+        assert_eq!(batched.cpu(), sys.cpu());
+        assert_eq!(
+            batched.bus().gpio(PortId::A).drive(),
+            sys.bus().gpio(PortId::A).drive()
+        );
+    }
+}
+
+#[test]
+fn unprivileged_ppb_and_shpr_byte_lanes() {
+    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    let mut bus = Stm32f411Bus::new(None);
+    let mut scs = Scs::new();
+    let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
+    cpu_bus.write8(&(), 0xe000_ed18, 0xaf).unwrap();
+    assert_eq!(cpu_bus.read8(&(), 0xe000_ed18).unwrap(), 0xa0);
+    assert_eq!(cpu_bus.read32(&(), 0xe000_ed18).unwrap(), 0xa0);
+    assert!(matches!(
+        cpu_bus.read8(&(), 0xe000_ed14),
+        Err(BusError::Unmapped { .. })
+    ));
+    let mut unprivileged = CpuBus::new(&mut bus, &mut scs, false);
+    assert!(matches!(
+        unprivileged.read32(&(), 0xe000_ed00),
+        Err(BusError::PrivilegeViolation { .. })
+    ));
+}
+
+#[test]
+fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
+    use essiun_stm32f411::gpio::PortId;
+    let mut image = vec![0xff; 0x140];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    let settings = [
+        (m::RCC_BASE + 0x30, 1u32),
+        (m::RCC_BASE + 0x40, 1 << 17),
+        (m::GPIOA_BASE, 0xa800_0020),
+        (m::GPIOA_BASE + 0x20, 0x700),
+        (m::USART2_BASE + 8, 0x8b),
+        (m::USART2_BASE + 12, 0x2008),
+    ];
+    let mut code = Vec::<u16>::new();
+    let literal = |reg: u16, offset: usize, code: &mut Vec<u16>| {
+        let pc = 8 + code.len() * 2;
+        let imm = (offset - ((pc + 4) & !3)) / 4;
+        code.push(0x4800 | (reg << 8) | imm as u16);
+    };
+    for (i, (address, value)) in settings.iter().enumerate() {
+        let off = 0x100 + i * 8;
+        image[off..off + 4].copy_from_slice(&address.to_le_bytes());
+        image[off + 4..off + 8].copy_from_slice(&value.to_le_bytes());
+        literal(0, off, &mut code);
+        literal(1, off + 4, &mut code);
+        code.push(0x6001); // STR r1,[r0]
+    }
+    image[0x130..0x134].copy_from_slice(&m::USART2_BASE.to_le_bytes());
+    literal(0, 0x130, &mut code);
+    for byte in b"Hi\r\n" {
+        code.push(0x2100 | u16::from(*byte)); // MOVS r1,#byte
+        code.extend_from_slice(&[0x6803, 0x061b, 0xd5fc, 0x6041]); // wait TXE; STR r1,[r0,#4]
+    }
+    code.extend_from_slice(&[0x6803, 0x065b, 0xd5fc, 0xbf30]); // wait TC; WFI
+    for (i, word) in code.iter().enumerate() {
+        image[8 + i * 2..10 + i * 2].copy_from_slice(&word.to_le_bytes());
+    }
+    let mut stepped = Stm32f411System::new(None);
+    stepped.bus_mut().load_flash(0, &image);
+    stepped.reset().unwrap();
+    let mut sys = Stm32f411System::new(None);
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    sys.run_until(Tick(10_000));
+    let sr = sys.cpu_read32(m::USART2_BASE).unwrap();
+    assert!(
+        sys.is_halted(),
+        "firmware did not halt pc={:#x} r0={:#x} r3={:#x} sr={:#x} tick={:?}",
+        sys.cpu().pc,
+        sys.cpu().r[0],
+        sys.cpu().r[3],
+        sr,
+        sys.current_tick()
+    );
+    assert!(
+        sys.halt_reason().unwrap().contains("WFI"),
+        "{:?}",
+        sys.halt_reason()
+    );
+    let frames = sys.bus_mut().take_tx_on_pin(PortId::A, 2);
+    assert_eq!(
+        frames.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
+        b"Hi\r\n"
+    );
+    assert_eq!(
+        frames.iter().map(|f| f.end).collect::<Vec<_>>(),
+        [Tick(2797), Tick(4187), Tick(5577), Tick(6967)]
+    );
+    assert_eq!(sys.current_tick().0, sys.executed_instructions());
+    while stepped.step_one() {}
+    assert_eq!(stepped.current_tick(), sys.current_tick());
+    assert_eq!(stepped.cpu().pc, sys.cpu().pc);
+    assert_eq!(stepped.bus_mut().take_tx_on_pin(PortId::A, 2), frames);
+    for chunk in [1, 7, 1000, 10_000] {
+        let mut batched = Stm32f411System::new(None);
+        batched.bus_mut().load_flash(0, &image);
+        batched.reset().unwrap();
+        while !batched.is_halted() {
+            batched.run_until(Tick(batched.current_tick().0 + chunk));
+        }
+        assert_eq!(batched.current_tick(), stepped.current_tick());
+        assert_eq!(batched.cpu(), stepped.cpu());
+        assert_eq!(batched.bus_mut().take_tx_on_pin(PortId::A, 2), frames);
+        assert_eq!(
+            batched.bus().gpio(PortId::A).drive(),
+            stepped.bus().gpio(PortId::A).drive()
+        );
+    }
+}
+
+#[test]
+fn wrong_pin_mode_blocks_tx_and_rx_routing() {
+    use essiun_stm32f411::gpio::PortId;
+    let mut bus = Stm32f411Bus::new(None);
+    bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    bus.write32(&(), m::GPIOA_BASE + 0x20, 0x7700).unwrap();
+    assert!(!bus.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(0)));
+    bus.write32(&(), m::GPIOA_BASE, 0xa800_00a0).unwrap(); // PA2/PA3 alternate function
+    assert!(bus.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(0)));
+    bus.write32(&(), m::USART2_BASE + 8, 10).unwrap();
+    bus.write32(&(), m::USART2_BASE + 12, 0x2008).unwrap();
+    bus.set_now(Tick(100));
+    bus.write32(&(), m::GPIOA_BASE, 0xa800_0090).unwrap(); // PA2 ordinary output
+    bus.write32(&(), m::USART2_BASE + 4, b'A' as u32).unwrap();
+    bus.set_now(Tick(200));
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+}
+
+#[test]
+fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
+    use essiun_stm32f411::gpio::PortId;
+    let mut insns = vec![0xbf00; 19];
+    insns.push(0xbf30);
+    let mut sys = program(&insns);
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 8, 1).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 12, 0x2008).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 4, b'Q' as u32).unwrap();
+    sys.run_until(Tick(100));
+    assert_eq!(sys.current_tick(), Tick(20));
+    assert!(sys.is_halted());
+    sys.run_until(Tick(200));
+    assert_eq!(sys.current_tick(), Tick(20));
+    assert_eq!(sys.bus_mut().take_tx_on_pin(PortId::A, 2)[0].end, Tick(20));
+}
+
+#[test]
+fn unsupported_exception_and_debug_instructions_halt() {
+    for (insn, reason) in [
+        (0xbf20, "WFE unsupported"),
+        (0xdf01, "SvcCall"),
+        (0xbe01, "Breakpoint"),
+    ] {
+        let mut sys = program(&[insn]);
+        assert!(!sys.step_one());
+        assert!(
+            sys.halt_reason().unwrap().contains(reason),
+            "{:?}",
+            sys.halt_reason()
+        );
+    }
+}
+
+#[test]
+fn scs_identity_and_absent_interrupt_blocks() {
+    let mut sys = Stm32f411System::new(None);
+    for (address, expected) in [
+        (0xe000_e008, 0),
+        (0xe000_ed04, 0),
+        (0xe000_ed00, 0x410f_c241),
+        (0xe000_ed40, 0x30),
+        (0xe000_ed44, 0x200),
+        (0xe000_ed48, 0x0010_0000),
+        (0xe000_ed4c, 0),
+        (0xe000_ed50, 0x0010_0030),
+        (0xe000_ed54, 0),
+        (0xe000_ed58, 0x0100_0000),
+        (0xe000_ed5c, 0),
+        (0xe000_ed60, 0x0110_1110),
+        (0xe000_ed64, 0x0211_2000),
+        (0xe000_ed68, 0x2123_2231),
+        (0xe000_ed6c, 0x0111_1131),
+        (0xe000_ed70, 0x0131_0132),
+        (0xe000_ed7c, 0x1011_0021),
+        (0xe000_ed80, 0x1100_0011),
+        (0xe000_ef34, 0xc000_0000),
+    ] {
+        assert_eq!(sys.cpu_read32(address), Ok(expected), "{address:#x}");
+    }
+    for address in [
+        0xe000_e010,
+        0xe000_e100,
+        0xe000_e4f0,
+        0xe000_ef00,
+        0xe000_ed90,
+        0xe000_edf0,
+    ] {
+        assert!(
+            matches!(sys.cpu_read32(address), Err(BusError::Unmapped { .. })),
+            "{address:#x}"
+        );
+    }
+    assert_eq!(sys.sys_clk_hz(), 16_000_000);
+}
+
+#[test]
+fn reset_keeps_flash_and_clears_cpu_scs_and_peripherals() {
+    let mut sys = program(&[0x2005]);
+    sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE + 0x14, 0x20).unwrap();
+    assert!(sys.step_one());
+    sys.reset().unwrap();
+    assert_eq!(sys.current_tick(), Tick(0));
+    assert_eq!(sys.cpu().pc, 0x0800_0008);
+    assert_eq!(sys.cpu().r[0], 0);
+    assert_eq!(sys.cpu_read32(0xe000_ed88).unwrap(), 0);
+    assert_eq!(sys.cpu_read32(m::RCC_BASE + 0x30).unwrap(), 0);
+    assert_eq!(sys.peek(0x0800_0008, 2), Some(0x2005));
+    assert_eq!(sys.peek(m::GPIOA_BASE, 4), None);
+}
+
+#[test]
+fn bitband_subword_aliases_select_one_bit() {
+    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    let mut bus = Stm32f411Bus::new(None);
+    let mut scs = Scs::new();
+    let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
+    for width in [1, 2, 4] {
+        cpu_bus.write32(&(), m::SRAM_BASE, 0).unwrap();
+        match width {
+            1 => cpu_bus.write8(&(), 0x2200_000d, 3).unwrap(),
+            2 => cpu_bus.write16(&(), 0x2200_000e, 3).unwrap(),
+            _ => cpu_bus.write32(&(), 0x2200_000c, 3).unwrap(),
+        }
+        assert_eq!(cpu_bus.read32(&(), m::SRAM_BASE).unwrap(), 8);
+        assert_eq!(cpu_bus.read8(&(), 0x2200_000f).unwrap(), 1);
+        assert_eq!(cpu_bus.read16(&(), 0x2200_000e).unwrap(), 1);
+        cpu_bus.write8(&(), 0x2200_000c, 2).unwrap();
+        assert_eq!(cpu_bus.read32(&(), m::SRAM_BASE).unwrap(), 0);
+    }
+}

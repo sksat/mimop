@@ -3,7 +3,6 @@ use essiun_stm32f411::{
     bus::Stm32f411Bus,
     gpio::{PinDrive, PortId},
     memory_map as m,
-    usart::UsartId,
 };
 
 #[test]
@@ -21,8 +20,6 @@ fn hsi_blink_and_hello_on_usart2() {
     b.write32(&(), m::GPIOA_BASE + 0x20, 0x7700).unwrap();
     b.write32(&(), m::USART2_BASE + 8, 0x8b).unwrap();
     b.write32(&(), m::USART2_BASE + 12, 0x200c).unwrap();
-    assert_eq!(b.gpio(PortId::A).drive()[2], PinDrive::Undriven);
-    b.gpio_mut(PortId::A).set_af_output(2, Some(true));
     assert_eq!(b.gpio(PortId::A).drive()[2], PinDrive::High);
     b.write32(&(), m::GPIOA_BASE + 0x18, 1 << 5).unwrap();
     assert_eq!(b.gpio(PortId::A).drive()[5], PinDrive::High);
@@ -33,7 +30,7 @@ fn hsi_blink_and_hello_on_usart2() {
         b.write32(&(), m::USART2_BASE + 4, byte as u32).unwrap();
     }
     b.set_now(Tick(6950));
-    let frames = b.usart_mut(UsartId::Two).take_tx();
+    let frames = b.take_tx_on_pin(PortId::A, 2);
     assert_eq!(
         frames.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
         b"Hi\r\n"

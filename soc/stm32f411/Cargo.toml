@@ -11,11 +11,13 @@ readme.workspace = true
 description = "STM32F411 SoC peripheral models for the essiun microcontroller emulator"
 keywords = ["stm32", "stm32f411", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
-# Not published until the SoC has a CPU and a board profile.
+# Not published until a board profile exists.
 publish = false
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

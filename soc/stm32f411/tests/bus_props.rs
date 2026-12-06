@@ -8,6 +8,9 @@ use proptest::prelude::*;
 
 fn run(ops: &[(u8, u8)], fine: bool) -> (Vec<essiun_stm32f411::usart::TxFrame>, [u32; 5]) {
     let mut bus = Stm32f411Bus::new(None);
+    bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    bus.write32(&(), m::GPIOA_BASE, 0xa800_0020).unwrap();
+    bus.write32(&(), m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     bus.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
     bus.write32(
@@ -70,7 +73,10 @@ fn run(ops: &[(u8, u8)], fine: bool) -> (Vec<essiun_stm32f411::usart::TxFrame>, 
         bus.read32(&(), m::USART2_BASE + reg::CR1).unwrap(),
         bus.read32(&(), m::RCC_BASE + 8).unwrap(),
     ];
-    (bus.usart_mut(UsartId::Two).take_tx(), values)
+    (
+        bus.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2),
+        values,
+    )
 }
 
 proptest! {

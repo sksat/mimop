@@ -453,6 +453,11 @@ impl Usart {
         std::mem::take(&mut self.tx)
     }
 
+    /// Whether UE and TE are both enabled.
+    pub fn tx_enabled(&self) -> bool {
+        self.clock_enabled && self.enabled_tx()
+    }
+
     /// Restore peripheral state while retaining external wire input and completed output.
     pub fn reset(&mut self) {
         let tx = std::mem::take(&mut self.tx);

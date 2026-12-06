@@ -1,10 +1,16 @@
-//! STM32F411 peripherals and memory bus, without a CPU. One tick is one HCLK cycle.
+//! STM32F411 SoC. One executed instruction is one HCLK tick.
+pub mod af;
 pub mod bus;
+pub mod cpu;
+pub mod cpu_bus;
 pub mod dbgmcu;
+pub mod elf;
 pub mod flash_interface;
 pub mod gpio;
 pub mod memory_map;
 pub mod rcc;
+pub mod scs;
+pub mod system;
 pub mod usart;
 
 /// Merge writable register bits selected by byte lanes; reserved bits retain their old value.

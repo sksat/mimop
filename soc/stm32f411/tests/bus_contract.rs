@@ -1,3 +1,11 @@
+fn route_pa2(bus: &mut Stm32f411Bus) {
+    use essiun_stm32f411::gpio::PortId;
+    bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    bus.write32(&(), m::GPIOA_BASE, 0xa800_0020).unwrap();
+    bus.write32(&(), m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+}
+
 use essiun_core::bus::BusAccessor;
 use essiun_stm32f411::{bus::Stm32f411Bus, memory_map as m};
 #[test]
@@ -42,8 +50,9 @@ fn subword_sram_and_gpio_lanes() {
 #[test]
 fn usart_gate_and_apb_divider_from_rcc() {
     use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::UsartId;
+
     let mut b = Stm32f411Bus::new(None);
+    route_pa2(&mut b);
     b.write32(&(), m::USART2_BASE + 8, 10).unwrap();
     assert_eq!(b.read32(&(), m::USART2_BASE).unwrap(), 0);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -52,14 +61,18 @@ fn usart_gate_and_apb_divider_from_rcc() {
     b.write32(&(), m::USART2_BASE + 12, 0x2008).unwrap();
     b.write32(&(), m::USART2_BASE + 4, 0x41).unwrap();
     b.set_now(Tick(400));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].end, Tick(400));
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        Tick(400)
+    );
 }
 
 #[test]
 fn rcc_gate_stalls_queued_usart_tx() {
     use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    use essiun_stm32f411::usart::{bit, reg};
     let mut b = Stm32f411Bus::new(None);
+    route_pa2(&mut b);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
     b.write32(&(), m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_TE)
@@ -73,7 +86,7 @@ fn rcc_gate_stalls_queued_usart_tx() {
     b.set_now(Tick(150));
     b.write32(&(), m::RCC_BASE + 0x40, 0).unwrap();
     b.set_now(Tick(300));
-    let completed = b.usart_mut(UsartId::Two).take_tx();
+    let completed = b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2);
     assert_eq!(
         completed
             .iter()
@@ -84,15 +97,19 @@ fn rcc_gate_stalls_queued_usart_tx() {
     assert_eq!(b.next_event(), None);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.set_now(Tick(400));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].end, Tick(400));
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        Tick(400)
+    );
 }
 
 #[test]
 fn usart_dr_writes_require_data_lanes() {
     use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    use essiun_stm32f411::usart::{bit, reg};
 
     let mut b = Stm32f411Bus::new(None);
+    route_pa2(&mut b);
     let dr = m::USART2_BASE + reg::DR;
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
@@ -110,10 +127,16 @@ fn usart_dr_writes_require_data_lanes() {
 
     b.write8(&(), dr, 0xa5).unwrap();
     b.set_now(Tick(220));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].data, 0xa5);
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        0xa5
+    );
     b.write16(&(), dr, 0x1ab).unwrap();
     b.set_now(Tick(330));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].data, 0x1ab);
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        0x1ab
+    );
 }
 
 #[test]
@@ -180,15 +203,19 @@ fn reserved_mmio_offsets_read_zero_and_ignore_writes() {
 #[test]
 fn mutable_rcc_accessor_propagates_clock_changes() {
     use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::UsartId;
+
     let mut b = Stm32f411Bus::new(None);
+    route_pa2(&mut b);
     b.rcc_mut().write(0x40, 1 << 17, !0);
     b.rcc_mut().write(8, 4 << 10, !0);
     b.write32(&(), m::USART2_BASE + 8, 10).unwrap();
     b.write32(&(), m::USART2_BASE + 12, 0x2008).unwrap();
     b.write32(&(), m::USART2_BASE + 4, 0x41).unwrap();
     b.set_now(Tick(400));
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].end, Tick(400));
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        Tick(400)
+    );
 }
 
 #[test]
@@ -221,6 +248,7 @@ fn usart_reset_keeps_completed_output_and_wire_input() {
     use essiun_core::time::Tick;
     use essiun_stm32f411::usart::{UsartId, bit, reg};
     let mut b = Stm32f411Bus::new(None);
+    route_pa2(&mut b);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
     b.write32(&(), m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_TE)
@@ -229,7 +257,10 @@ fn usart_reset_keeps_completed_output_and_wire_input() {
     b.usart_mut(UsartId::Two).push_rx(0x55, Tick(1100));
     b.set_now(Tick(1000));
     b.write32(&(), m::RCC_BASE + 0x20, 1 << 17).unwrap();
-    assert_eq!(b.usart_mut(UsartId::Two).take_tx()[0].data, 0x41);
+    assert_eq!(
+        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        0x41
+    );
     b.write32(&(), m::RCC_BASE + 0x20, 0).unwrap();
     b.write32(&(), m::USART2_BASE + reg::BRR, 10).unwrap();
     b.write32(&(), m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)

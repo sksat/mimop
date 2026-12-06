@@ -7,6 +7,8 @@
 //! A sub-word read of a USART register still has that register's read side
 //! effects, whichever lane it selects: AMBA APB has no read strobes, so the
 //! bridge reads the whole register and selects the lane afterwards.
+//! USART alternate-function pads are idle-high while enabled; individual data
+//! bit transitions are represented by completed frames, not GPIO edges.
 //! Byte accesses to DBGMCU (RM0383 §23.16), USART (§19.6), and GPIO IDR
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
@@ -57,8 +59,11 @@ pub struct Stm32f411Bus {
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
     usart: [Usart; 3],
+    pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
     dbg: Dbgmcu,
     now: Tick,
+    next_serial_event: std::cell::Cell<Option<Tick>>,
+    serial_deadline_dirty: std::cell::Cell<bool>,
     reset: HashSet<PeripheralId>,
 }
 
@@ -111,8 +116,11 @@ impl Stm32f411Bus {
                 GpioPort::new(PortId::H),
             ],
             usart: std::array::from_fn(|_| Usart::new()),
+            pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dbg: Dbgmcu::new(),
             now: Tick(0),
+            next_serial_event: std::cell::Cell::new(None),
+            serial_deadline_dirty: std::cell::Cell::new(false),
             reset: HashSet::new(),
         };
         bus.refresh_rcc();
@@ -124,20 +132,112 @@ impl Stm32f411Bus {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)
     }
 
-    /// Advance virtual HCLK time and service due serial events; rewinds are ignored.
+    pub(crate) fn flash_image(&self) -> Vec<u8> {
+        self.flash.clone()
+    }
+
+    /// Load SRAM bytes relative to its base.
+    pub fn load_sram(&mut self, offset: usize, bytes: &[u8]) {
+        self.sram[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+
+    /// Inspect side-effect-free memory.
+    pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        let (bytes, offset) = match Self::decode(address)? {
+            Target::Flash(i) => (&self.flash, i),
+            Target::Sram(i) => (&self.sram, i),
+            _ => return None,
+        };
+        (width <= 4 && offset.checked_add(width)? <= bytes.len())
+            .then(|| read_bytes(bytes, offset, width))
+    }
+
+    fn refresh_serial_deadline(&self) {
+        if self.serial_deadline_dirty.replace(false) {
+            self.next_serial_event
+                .set(self.usart.iter().filter_map(Usart::next_event).min());
+        }
+    }
+
+    /// Advance HCLK time and route completed frames only when a serial event is due.
     pub fn set_now(&mut self, now: Tick) {
         if now < self.now {
             return;
         }
         self.now = now;
-        for usart in &mut self.usart {
-            usart.sync(now)
+        self.refresh_serial_deadline();
+        if self.next_serial_event.get().is_some_and(|due| now >= due) {
+            for usart in &mut self.usart {
+                usart.sync(now);
+            }
+            self.route_completed_tx();
+            self.serial_deadline_dirty.set(true);
+            self.refresh_serial_deadline();
+        }
+    }
+
+    fn route_completed_tx(&mut self) {
+        for id in UsartId::ALL {
+            for frame in self.usart[id.index()].take_tx() {
+                // A frame without a routed output pad never left the chip.
+                for port in PortId::ALL {
+                    for pin in 0..16 {
+                        if self.routed(port, pin, crate::af::Signal::Tx) == Some(id) {
+                            self.pin_tx[port.index()][pin].push(frame);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Drain frames observed on one routed output pad.
+    pub fn take_tx_on_pin(&mut self, port: PortId, pin: usize) -> Vec<crate::usart::TxFrame> {
+        if pin >= 16 {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.pin_tx[port.index()][pin])
+    }
+
+    /// Inject a frame only through a configured USART RX alternate function.
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        let accepted = self.usart[id.index()].push_rx(data, at);
+        self.serial_deadline_dirty.set(true);
+        accepted
+    }
+
+    fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
+        let (id, af) = crate::af::route(port, pin, signal)?;
+        let gpio = &self.gpio[port.index()];
+        if (gpio.config(crate::gpio::reg::MODER) >> (pin * 2)) & 3 != 2 {
+            return None;
+        }
+        let offset = if pin < 8 {
+            crate::gpio::reg::AFRL
+        } else {
+            crate::gpio::reg::AFRH
+        };
+        ((gpio.config(offset) >> ((pin % 8) * 4)) & 15 == af).then_some(id)
+    }
+
+    fn refresh_af_outputs(&mut self) {
+        for port in PortId::ALL {
+            for pin in 0..16 {
+                let enabled = self
+                    .routed(port, pin, crate::af::Signal::Tx)
+                    .is_some_and(|id| self.usart[id.index()].tx_enabled());
+                self.gpio[port.index()].set_af_output(pin, enabled.then_some(true));
+            }
         }
     }
 
     /// First pending serial event.
     pub fn next_event(&self) -> Option<Tick> {
-        self.usart.iter().filter_map(Usart::next_event).min()
+        self.refresh_serial_deadline();
+        self.next_serial_event.get()
     }
 
     /// Inspect a GPIO port.
@@ -157,6 +257,7 @@ impl Stm32f411Bus {
 
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        self.serial_deadline_dirty.set(true);
         &mut self.usart[id.index()]
     }
 
@@ -266,6 +367,9 @@ impl Stm32f411Bus {
                 self.now,
             );
         }
+        self.refresh_af_outputs();
+        self.route_completed_tx();
+        self.serial_deadline_dirty.set(true);
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -278,7 +382,11 @@ impl Stm32f411Bus {
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
-            Target::Usart(index, offset) => self.usart[index].read(offset & !3, self.now),
+            Target::Usart(index, offset) => {
+                let value = self.usart[index].read(offset & !3, self.now);
+                self.serial_deadline_dirty.set(true);
+                value
+            }
             Target::Dbg(offset) => self.dbg.read(offset & !3),
         };
         Ok((word & lanes) >> ((address & 3) * 8))
@@ -310,9 +418,21 @@ impl Stm32f411Bus {
                 self.refresh_rcc();
             }
             Target::FlashIf(offset) => self.flash_if.write(offset & !3, value, lanes),
-            Target::Gpio(index, offset) => self.gpio[index].write(offset & !3, value, lanes),
+            Target::Gpio(index, offset) => {
+                self.gpio[index].write(offset & !3, value, lanes);
+                if matches!(
+                    offset & !3,
+                    crate::gpio::reg::MODER | crate::gpio::reg::AFRL | crate::gpio::reg::AFRH
+                ) {
+                    self.refresh_af_outputs();
+                }
+            }
             Target::Usart(index, offset) => {
-                self.usart[index].write(offset & !3, value, lanes, self.now)
+                self.usart[index].write(offset & !3, value, lanes, self.now);
+                self.serial_deadline_dirty.set(true);
+                if offset & !3 == crate::usart::reg::CR1 {
+                    self.refresh_af_outputs();
+                }
             }
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
             _ => {}
@@ -346,6 +466,13 @@ impl BusAccessor<()> for Stm32f411Bus {
 
     fn write32(&mut self, _: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.write(address, AccessWidth::Word, value)
+    }
+
+    fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
+        if address & 1 != 0 {
+            return None;
+        }
+        self.peek(address, 2).map(|x| x as u16)
     }
 
     fn probe(

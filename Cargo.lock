@@ -1133,6 +1133,8 @@ name = "essiun-stm32f411"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-cortex-m",
+ "object 0.38.1",
  "proptest",
  "roxmltree",
 ]

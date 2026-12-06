@@ -165,6 +165,11 @@ impl GpioPort {
         self.locked = false;
     }
 
+    /// Side-effect-free configuration register view for alternate-function routing.
+    pub fn config(&self, offset: u32) -> u32 {
+        self.regs[offset as usize / 4]
+    }
+
     /// Register read; IDR follows resolved pad levels and BSRR is write-only.
     pub fn read(&mut self, offset: u32) -> u32 {
         self.read_lanes(offset, u32::MAX)
