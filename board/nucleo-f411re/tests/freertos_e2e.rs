@@ -9,18 +9,32 @@ const MARKERS: u32 = 0x2001_f000;
 const DONE: u32 = 0x444f_4e45;
 const PREFIX: u64 = 400_000;
 const END: u64 = 800_000;
-const KNOWN: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "b125dd9e793aeaff",
-    toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
-    values: &[
-        ("done", 690_861),
-        ("first_systick_entry", 51_231),
-        ("first_rx_entry", 100_001),
-        ("fp_iters_0", 24),
-        ("fp_iters_1", 41),
-        ("idle_at_done", 31),
-    ],
-}];
+const KNOWN: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "b125dd9e793aeaff",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[
+            ("done", 690_861),
+            ("first_systick_entry", 51_231),
+            ("first_rx_entry", 100_001),
+            ("fp_iters_0", 24),
+            ("fp_iters_1", 41),
+            ("idle_at_done", 31),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "52d04464e5861711",
+        toolchain: "arm-none-eabi-gcc 13.2.1 (ubuntu-24.04 15:13.2.rel1-2, CI)",
+        values: &[
+            ("done", 690_980),
+            ("first_systick_entry", 51_314),
+            ("first_rx_entry", 100_001),
+            ("fp_iters_0", 24),
+            ("fp_iters_1", 41),
+            ("idle_at_done", 31),
+        ],
+    },
+];
 // Word offsets must match struct markers in firmware-freertos/markers.h.
 mod word {
     pub const FAIL: usize = 0;
