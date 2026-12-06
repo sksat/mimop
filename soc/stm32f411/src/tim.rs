@@ -549,6 +549,10 @@ impl Tim {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
                     }
                 }
+                self.set(
+                    reg::SR,
+                    self.get(reg::SR) | (value & lanes & self.mask(reg::EGR) & 0xe0),
+                );
             }
             reg::ARR => {
                 self.set(offset, n);
@@ -611,7 +615,15 @@ impl Tim {
     }
     /// Whether any enabled timer interrupt is pending.
     pub fn irq(&self) -> bool {
-        self.get(reg::SR) & self.get(reg::DIER) & 0x1f != 0
+        self.get(reg::SR) & self.get(reg::DIER) & 0xff != 0
+    }
+    /// Whether the break interrupt is pending.
+    pub fn break_irq(&self) -> bool {
+        self.get(reg::SR) & self.get(reg::DIER) & (1 << 7) != 0
+    }
+    /// Whether the trigger or commutation interrupt is pending.
+    pub fn trigger_commutation_irq(&self) -> bool {
+        self.get(reg::SR) & self.get(reg::DIER) & 0x60 != 0
     }
     /// Whether the update interrupt is pending.
     pub fn update_irq(&self) -> bool {

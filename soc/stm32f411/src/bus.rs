@@ -469,9 +469,9 @@ impl Stm32f411Bus {
     pub fn tim_irq(&self, irq: usize) -> bool {
         let t = |id: TimId| self.tim[id.index()].irq();
         match irq {
-            24 => t(TimId::Nine),
+            24 => self.tim[0].break_irq() || t(TimId::Nine),
             25 => self.tim[0].update_irq() || t(TimId::Ten),
-            26 => t(TimId::Eleven),
+            26 => self.tim[0].trigger_commutation_irq() || t(TimId::Eleven),
             27 => self.tim[0].compare_irq(),
             28 => t(TimId::Two),
             29 => t(TimId::Three),

@@ -365,3 +365,108 @@ fn all_timer_irq_lines_follow_enabled_flags() {
         .unwrap();
     assert!(b.tim_irq(27));
 }
+
+#[test]
+fn software_break_trigger_and_commutation_flags_gate_their_irq_lines() {
+    for (id, egr_bit, irq) in [
+        (TimId::One, 7, 24),
+        (TimId::One, 6, 26),
+        (TimId::One, 5, 26),
+        (TimId::Two, 6, 28),
+        (TimId::Three, 6, 29),
+        (TimId::Four, 6, 30),
+        (TimId::Five, 6, 50),
+        (TimId::Nine, 6, 24),
+    ] {
+        let mut b = Stm32f411Bus::new(None);
+        b.write32(&(), 0x4002_3840, 0b1111).unwrap();
+        b.write32(&(), 0x4002_3844, (1 << 0) | (0b111 << 16))
+            .unwrap();
+        let flag = 1 << egr_bit;
+        b.write32(&(), id.base() + reg::EGR, flag).unwrap();
+        assert_eq!(
+            b.read32(&(), id.base() + reg::SR).unwrap() & flag,
+            flag,
+            "{id:?}"
+        );
+        assert!(!b.tim_irq(irq), "{id:?} disabled source");
+        b.write32(&(), id.base() + reg::DIER, flag).unwrap();
+        assert!(b.tim_irq(irq), "{id:?} enabled source");
+        for other in [24, 25, 26, 27, 28, 29, 30, 50] {
+            if other != irq {
+                assert!(!b.tim_irq(other), "{id:?} source {egr_bit} on IRQ {other}");
+            }
+        }
+        b.write32(&(), id.base() + reg::SR, !flag).unwrap();
+        assert_eq!(b.read32(&(), id.base() + reg::SR).unwrap() & flag, 0);
+        assert!(!b.tim_irq(irq), "{id:?} cleared source");
+    }
+}
+
+#[test]
+fn tim10_and_tim11_have_no_software_trigger_flag() {
+    for id in [TimId::Ten, TimId::Eleven] {
+        let mut t = Tim::new(id);
+        t.write(reg::DIER, 1 << 6, !0, Tick(0));
+        t.write(reg::EGR, 1 << 6, !0, Tick(0));
+        assert_eq!(t.read(reg::SR, Tick(0)) & (1 << 6), 0);
+        assert!(!t.irq());
+    }
+}
+
+#[test]
+fn tim1_shared_lines_or_each_timer_source() {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), 0x4002_3844, (1 << 0) | (0b111 << 16))
+        .unwrap();
+    for (tim1_flag, other, irq) in [
+        (1 << 7, TimId::Nine, 24),
+        (1, TimId::Ten, 25),
+        (1 << 6, TimId::Eleven, 26),
+        (1 << 5, TimId::Eleven, 26),
+    ] {
+        b.write32(&(), TimId::One.base() + reg::DIER, tim1_flag)
+            .unwrap();
+        b.write32(&(), other.base() + reg::DIER, 1).unwrap();
+        b.write32(&(), TimId::One.base() + reg::EGR, tim1_flag)
+            .unwrap();
+        b.write32(&(), other.base() + reg::EGR, 1).unwrap();
+        assert!(b.tim_irq(irq));
+        b.write32(&(), other.base() + reg::SR, 0).unwrap();
+        assert!(b.tim_irq(irq), "TIM1 source {tim1_flag:#x}");
+        b.write32(&(), other.base() + reg::EGR, 1).unwrap();
+        b.write32(&(), TimId::One.base() + reg::SR, 0).unwrap();
+        assert!(b.tim_irq(irq), "shared source {other:?}");
+        b.write32(&(), other.base() + reg::SR, 0).unwrap();
+        assert!(!b.tim_irq(irq));
+    }
+}
+
+#[test]
+fn tim1_software_events_reach_nvic_lines_at_system_boundary() {
+    use essiun_stm32f411::system::Stm32f411System;
+
+    for (flag, irq) in [(1 << 7, 24), (1 << 6, 26), (1 << 5, 26)] {
+        let mut s = Stm32f411System::new(None);
+        let mut image = [0; 16];
+        image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+        for instruction in image[8..].chunks_exact_mut(2) {
+            instruction.copy_from_slice(&0xbf00u16.to_le_bytes());
+        }
+        s.bus_mut().load_flash(0, &image);
+        s.reset().unwrap();
+        s.cpu_write32(0x4002_3844, 1).unwrap();
+        s.cpu_write32(TimId::One.base() + reg::DIER, flag).unwrap();
+        s.cpu_write32(TimId::One.base() + reg::EGR, flag).unwrap();
+        assert!(s.step_one());
+        assert_ne!(s.snapshot().scs.nvic_line[irq / 32] & (1 << (irq % 32)), 0);
+        assert_ne!(
+            s.snapshot().scs.nvic_pending[irq / 32] & (1 << (irq % 32)),
+            0
+        );
+        s.cpu_write32(TimId::One.base() + reg::SR, !flag).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.snapshot().scs.nvic_line[irq / 32] & (1 << (irq % 32)), 0);
+    }
+}
