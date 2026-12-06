@@ -51,9 +51,7 @@ fn run_help_lists_every_input_format() {
 }
 
 #[test]
-fn run_help_marks_debug_options_as_rp2040_only() {
-    // --gdb / --rtt / --bmp are rejected on RP2350 and AVR boards; the help
-    // text must say so instead of letting the user hit the error.
+fn run_help_marks_board_support_for_debug_options() {
     let (ok, stdout) = essiun(&["run", "--help"]);
     assert!(ok, "essiun run --help failed");
     for flag in ["--gdb", "--rtt", "--bmp"] {
@@ -66,8 +64,12 @@ fn run_help_marks_debug_options_as_rp2040_only() {
             .join("\n");
         assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
         assert!(
-            section.contains("RP2040 boards only"),
-            "{flag} help does not say RP2040 only:\n{section}"
+            section.contains(if flag == "--rtt" {
+                "RP2040 boards and Nucleo-F411RE only"
+            } else {
+                "RP2040 boards only"
+            }),
+            "{flag} help has the wrong board support:\n{section}"
         );
     }
 }

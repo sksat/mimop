@@ -1,5 +1,51 @@
 use std::process::Command;
 #[test]
+fn rejects_rtt_on_pico2() {
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-pico2-rtt-gate");
+    let path = scratch.join("hello.elf");
+    std::fs::write(&path, elf).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(["run", path.to_str().unwrap(), "--board", "pico2", "--rtt"])
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("--rtt is only supported for RP2040 boards and Nucleo-F411RE")
+    );
+}
+
+#[test]
+fn runs_nucleo_hal_serial() {
+    let Some(fw) = essiun_testkit::firmware::build_f411_hal(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-hal-serial");
+    let path = scratch.join("serial.elf");
+    std::fs::write(&path, fw.serial).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--timeout",
+            "250000",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run.stdout).contains("value: 00"));
+}
+#[test]
 fn runs_nucleo_embassy_blinky_with_rtt() {
     let Some(fw) = essiun_testkit::firmware::build_f411_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;

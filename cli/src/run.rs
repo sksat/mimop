@@ -172,7 +172,7 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
-    /// RP2040 boards only.
+    /// RP2040 boards and Nucleo-F411RE only.
     #[arg(long)]
     pub rtt: bool,
 
@@ -820,6 +820,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     }
 
+    if args.rtt && sys.as_rp2040().is_none() && !matches!(args.board, Board::NucleoF411re) {
+        return Err("--rtt is only supported for RP2040 boards and Nucleo-F411RE".to_string());
+    }
+
     // Load firmware (board-specific format detection). Fully qualified:
     // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
     CliBoard::load_firmware(&mut *sys, &data, args)?;
@@ -905,7 +909,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         // of restating the RP2040 literals here, so the range cannot drift
         // away from the board that will be polled. `scan_range` is `Copy`,
         // so the `&mut sys` borrow ends on this statement.
-        //
         let scan_range = sys
             .rtt_capability()
             .map(|cap| cap.scan_range)

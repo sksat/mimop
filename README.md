@@ -129,8 +129,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   UF2 RP2350 images.
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
   configurations; SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU, OTP;
-  HSTX TMDS encoding; the CLI's `--gdb`, `--rtt` and `--bmp` debug options
-  (RP2040 only).
+  HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
+  and `--rtt` (RP2040 / Nucleo-F411RE only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -147,8 +147,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   directly into flash; the ATmega16U2 USB-serial bridge is not emulated
   (USART0 is observed directly); the ADC auto-trigger supports Free Running
   mode only (the timer, comparator and INT0 trigger sources are not
-  modelled); the CLI's `--gdb`, `--rtt` and `--bmp` debug options are RP2040
-  only.
+  modelled); the CLI's `--gdb` and `--bmp` debug options are RP2040 only,
+  and `--rtt` is RP2040 / Nucleo-F411RE only.
 
 **STM32F411RE / Nucleo-F411RE**
 
@@ -246,7 +246,7 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB, or read RTT / defmt logs (RP2040 boards only)
+# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE only)
 essiun run firmware.elf --gdb 1234
 essiun run firmware.elf --rtt
 

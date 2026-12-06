@@ -9,6 +9,188 @@ use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_stm32f411::gpio::PortId;
 use essiun_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
+use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
+
+const PIN_EMBASSY_USART_BUFFERED: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "5f559b1000864964",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("uptime_1", 19042),
+            ("uptime_2", 25115),
+            ("sleep_ff_ticks", 692248),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "1e7f41906f493437",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("uptime_1", 19042),
+            ("uptime_2", 25115),
+            ("sleep_ff_ticks", 692248),
+        ],
+    },
+];
+const PIN_EMBASSY_BUTTON_EXTI: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "8a3b81865c7a8289",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("uptime_2", 18707),
+            ("uptime_3", 31188),
+            ("sleep_ff_ticks", 694445),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "41bf7d9195c1b575",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("uptime_2", 18707),
+            ("uptime_3", 31188),
+            ("sleep_ff_ticks", 694445),
+        ],
+    },
+];
+const PIN_EMBASSY_BLINKY: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "719516c2a8815265",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("edge_0", 1920),
+            ("edge_1", 4801224),
+            ("edge_2", 9599728),
+            ("edge_3", 14398232),
+            ("edge_4", 19196736),
+            ("edge_5", 23995240),
+            ("edge_6", 28793744),
+            ("edge_7", 33592248),
+            ("edge_8", 38390752),
+            ("edge_9", 43189256),
+            ("edge_10", 47987760),
+            ("edge_11", 52786264),
+            ("edge_12", 57584768),
+            ("edge_13", 62383272),
+            ("edge_14", 67181776),
+            ("uptime_1", 61),
+            ("uptime_2", 300109),
+            ("uptime_3", 600189),
+            ("uptime_4", 900268),
+            ("uptime_5", 1200347),
+            ("uptime_6", 1500427),
+            ("uptime_7", 1800506),
+            ("uptime_8", 2100585),
+            ("uptime_9", 2400665),
+            ("uptime_10", 2700744),
+            ("uptime_11", 3000823),
+            ("uptime_12", 3300903),
+            ("uptime_13", 3600982),
+            ("uptime_14", 3901062),
+            ("uptime_15", 4201141),
+            ("sleep_ff_ticks", 69976216),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "99b18e2300e61dec",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("edge_0", 1920),
+            ("edge_1", 4801224),
+            ("edge_2", 9599728),
+            ("edge_3", 14398232),
+            ("edge_4", 19196736),
+            ("edge_5", 23995240),
+            ("edge_6", 28793744),
+            ("edge_7", 33592248),
+            ("edge_8", 38390752),
+            ("edge_9", 43189256),
+            ("edge_10", 47987760),
+            ("edge_11", 52786264),
+            ("edge_12", 57584768),
+            ("edge_13", 62383272),
+            ("edge_14", 67181776),
+            ("uptime_1", 61),
+            ("uptime_2", 300109),
+            ("uptime_3", 600189),
+            ("uptime_4", 900268),
+            ("uptime_5", 1200347),
+            ("uptime_6", 1500427),
+            ("uptime_7", 1800506),
+            ("uptime_8", 2100585),
+            ("uptime_9", 2400665),
+            ("uptime_10", 2700744),
+            ("uptime_11", 3000823),
+            ("uptime_12", 3300903),
+            ("uptime_13", 3600982),
+            ("uptime_14", 3901062),
+            ("uptime_15", 4201141),
+            ("sleep_ff_ticks", 69976216),
+        ],
+    },
+];
+const PIN_EMBASSY_USART: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "e81926029c055605",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("frame_0", 4830),
+            ("frame_1", 6220),
+            ("frame_2", 7610),
+            ("frame_3", 9000),
+            ("frame_4", 10390),
+            ("frame_5", 11780),
+            ("frame_6", 13170),
+            ("frame_7", 14560),
+            ("frame_8", 15950),
+            ("frame_9", 17340),
+            ("frame_10", 18730),
+            ("frame_11", 20120),
+            ("frame_12", 21510),
+            ("frame_13", 22900),
+            ("frame_14", 24290),
+            ("frame_15", 25680),
+            ("frame_16", 27070),
+            ("frame_17", 28460),
+            ("frame_18", 29850),
+            ("frame_19", 31240),
+            ("frame_20", 32630),
+            ("frame_21", 34020),
+            ("frame_22", 502850),
+            ("frame_23", 552860),
+            ("sleep_ff_ticks", 0),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "445e4d6dbe6d11f1",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("frame_0", 4830),
+            ("frame_1", 6220),
+            ("frame_2", 7610),
+            ("frame_3", 9000),
+            ("frame_4", 10390),
+            ("frame_5", 11780),
+            ("frame_6", 13170),
+            ("frame_7", 14560),
+            ("frame_8", 15950),
+            ("frame_9", 17340),
+            ("frame_10", 18730),
+            ("frame_11", 20120),
+            ("frame_12", 21510),
+            ("frame_13", 22900),
+            ("frame_14", 24290),
+            ("frame_15", 25680),
+            ("frame_16", 27070),
+            ("frame_17", 28460),
+            ("frame_18", 29850),
+            ("frame_19", 31240),
+            ("frame_20", 32630),
+            ("frame_21", 34020),
+            ("frame_22", 502850),
+            ("frame_23", 552860),
+            ("sleep_ff_ticks", 0),
+        ],
+    },
+];
 
 static FIRMWARE: OnceLock<Option<F411EmbassyElfs>> = OnceLock::new();
 fn firmware() -> Option<&'static F411EmbassyElfs> {
@@ -62,7 +244,11 @@ fn replay(
             .min(next_rx)
             .min(poll_tick)
             .min(now.saturating_add(partition.max(1)));
-        board.run_until(Tick(target));
+        if partition == 0 {
+            assert!(board.step_one(), "{:?}", board.halt_reason());
+        } else {
+            board.run_until(Tick(target));
+        }
         assert!(
             !board.is_halted(),
             "halt at {}: {:?}",
@@ -117,6 +303,41 @@ fn check_replay(elf: &[u8], end: u64, events: &[(u64, bool)], rx: &[(u64, u8)]) 
     baseline
 }
 
+fn pin(name: &str, elf: &[u8], trace: &Trace, known: &[KnownBuild<'_>]) {
+    let mut values = Vec::new();
+    for (i, edge) in trace
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.port == PortId::A && e.pin == 5)
+    {
+        values.push((format!("edge_{i}"), edge.tick.0));
+    }
+    for (i, frame) in trace.frames.iter().enumerate() {
+        values.push((format!("frame_{i}"), frame.end.0));
+    }
+    for (i, line) in trace.lines.iter().enumerate() {
+        if [
+            "Pressed!",
+            "Released!",
+            "Received:",
+            " INFO high",
+            " INFO low",
+        ]
+        .iter()
+        .any(|part| line.contains(part))
+        {
+            values.push((format!("uptime_{i}"), uptime_us(line)));
+        }
+    }
+    values.push(("sleep_ff_ticks".to_string(), trace.sleep_ticks));
+    let observed = values
+        .iter()
+        .map(|(name, value)| (name.as_str(), *value))
+        .collect::<Vec<_>>();
+    check_pin(name, elf, known, &observed);
+}
+
 #[test]
 fn embassy_blinky() {
     let Some(fw) = firmware() else { return };
@@ -145,19 +366,20 @@ fn embassy_blinky() {
     let states: Vec<_> = t
         .lines
         .iter()
-        .filter(|s| s.contains(" INFO high ") || s.contains(" INFO low "))
+        .filter(|s| s.contains(" INFO high") || s.contains(" INFO low"))
         .collect();
     assert!(states.len() >= 14);
     for pair in states.windows(2) {
         assert_ne!(
-            pair[0].contains(" INFO high "),
-            pair[1].contains(" INFO high ")
+            pair[0].contains(" INFO high"),
+            pair[1].contains(" INFO high")
         );
         // The defmt timestamp uses 32,768 Hz ticks, rounded to microseconds.
         let us = uptime_us(pair[1]) - uptime_us(pair[0]);
         assert!((300_000..=300_200).contains(&us), "{us}");
         assert!((9831..=9836).contains(&(us * 32_768 / 1_000_000)));
     }
+    pin("embassy_blinky", &fw.blinky, &t, PIN_EMBASSY_BLINKY);
 }
 
 #[test]
@@ -196,6 +418,12 @@ fn embassy_button_exti() {
             "{tick} after {edge}"
         );
     }
+    pin(
+        "embassy_button_exti",
+        &fw.button_exti,
+        &t,
+        PIN_EMBASSY_BUTTON_EXTI,
+    );
 }
 
 #[test]
@@ -205,11 +433,16 @@ fn embassy_usart() {
     let t = check_replay(&fw.usart, 900_000, &[], &rx);
     let bytes: Vec<u8> = t.frames.iter().map(|f| f.data as u8).collect();
     assert_eq!(bytes, b"Hello Embassy World!\r\nAB");
+    let frame_ticks = 10 * u64::from(t.snapshot.usart[1].brr);
+    for pair in t.frames[..22].windows(2) {
+        assert_eq!(pair[1].end.0 - pair[0].end.0, frame_ticks);
+    }
     assert!(
         t.lines
             .iter()
             .any(|s| s.contains("wrote Hello, starting echo"))
     );
+    pin("embassy_usart", &fw.usart, &t, PIN_EMBASSY_USART);
 }
 
 #[test]
@@ -235,4 +468,39 @@ fn embassy_usart_buffered() {
         .filter_map(|number| number.parse().ok())
         .collect();
     assert_eq!(received, b"ABCD");
+    let received_lines = t
+        .lines
+        .iter()
+        .filter(|line| line.contains("Received:"))
+        .collect::<Vec<_>>();
+    assert_eq!(received_lines.len(), 2);
+    for (line, rx_tick) in received_lines.into_iter().zip([300_000, 400_000]) {
+        assert!((rx_tick..=rx_tick + 16_000).contains(&(uptime_us(line) * 16)));
+    }
+    pin(
+        "embassy_usart_buffered",
+        &fw.usart_buffered,
+        &t,
+        PIN_EMBASSY_USART_BUFFERED,
+    );
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release-only: full step_one run")]
+fn embassy_blinky_full_step_one_equivalence() {
+    let Some(fw) = firmware() else { return };
+    let start = Instant::now();
+    let step = replay(&fw.blinky, 25_000_000, 0, &[], &[], 0);
+    let fast = replay(&fw.blinky, 25_000_000, u64::MAX, &[], &[], 0);
+    assert_eq!(step.snapshot, fast.snapshot);
+    assert_eq!(step.edges, fast.edges);
+    assert_eq!(step.frames, fast.frames);
+    assert_eq!(step.lines, fast.lines);
+    // Check the path counter separately because step_one does not fast-forward WFE.
+    assert_eq!(step.sleep_ticks, 0);
+    assert!(fast.sleep_ticks > 0);
+    eprintln!(
+        "embassy blinky full step_one: {:.2}s",
+        start.elapsed().as_secs_f64()
+    );
 }

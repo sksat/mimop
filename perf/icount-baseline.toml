@@ -257,7 +257,7 @@ firmware = "4d274e1ae1e618da"
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
 ir = 82441
-firmware = "4586d0805d583f8a"
+firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
@@ -266,5 +266,5 @@ firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 594734969
-firmware = "d1d8cf256d93b9f2"
+ir = 596151623
+firmware = "37d35b9e668ce8bd"

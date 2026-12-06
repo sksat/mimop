@@ -110,6 +110,7 @@ pub struct Stm32f411Snapshot {
     pub syscfg: [u32; 7],
     pub exti: [u32; 6],
     pub pwr: crate::pwr::Pwr,
+    pub flash_acr: u32,
     pub tim: [crate::tim::Tim; 8],
 }
 
@@ -223,6 +224,10 @@ impl Stm32f411Snapshot {
             syscfg: [0, 4, 8, 12, 16, 20, 32].map(|offset| sys.bus().syscfg().read(offset)),
             exti: [0, 4, 8, 12, 16, 20].map(|offset| sys.bus().exti().read(offset)),
             pwr: sys.bus().pwr().clone(),
+            flash_acr: sys
+                .bus()
+                .flash_interface()
+                .read(crate::flash_interface::reg::ACR),
             tim: std::array::from_fn(|index| {
                 sys.bus()
                     .tim_at(crate::tim::TimId::ALL[index], sys.current_tick())
