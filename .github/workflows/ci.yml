@@ -44,7 +44,7 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/freertos-kernel
+          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
       # the tests read only the F411 file.
@@ -95,6 +95,7 @@ jobs:
             soc/rp2040/tests/firmware-rtt -> target
             soc/rp2040/tests/firmware-defmt -> target
             soc/rp2040/tests/firmware-embassy -> target
+            board/nucleo-f411re/tests/firmware-hal -> target
       # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
       # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
       # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs
@@ -103,7 +104,7 @@ jobs:
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr clang lld lldb clang-20 lld-20
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
-        run: rustup target add thumbv6m-none-eabi
+        run: rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
         uses: astral-sh/setup-uv@v8.2.0
         with:

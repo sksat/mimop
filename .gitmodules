@@ -18,3 +18,7 @@
 	path = third_party/cmsis-svd-stm32
 	url = https://github.com/modm-io/cmsis-svd-stm32.git
 	shallow = true
+[submodule "third_party/stm32f4xx-hal"]
+	path = third_party/stm32f4xx-hal
+	url = https://github.com/stm32-rs/stm32f4xx-hal.git
+	shallow = true

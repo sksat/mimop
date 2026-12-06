@@ -1218,8 +1218,17 @@ pub struct EmbassyElfs {
 /// Whether the thumbv6m-none-eabi rust-std is installed. `rustc --print
 /// target-libdir` prints a path even when it is absent, so look for libcore.
 pub fn thumbv6m_rust_std_installed() -> bool {
+    rust_std_installed("thumbv6m-none-eabi")
+}
+
+/// Whether the Cortex-M4F target has its prebuilt core library.
+pub fn thumbv7em_rust_std_installed() -> bool {
+    rust_std_installed("thumbv7em-none-eabihf")
+}
+
+fn rust_std_installed(target: &str) -> bool {
     let libdir = Command::new("rustc")
-        .args(["--print", "target-libdir", "--target", "thumbv6m-none-eabi"])
+        .args(["--print", "target-libdir", "--target", target])
         .output()
         .expect("failed to query rustc target libdir");
     assert!(
@@ -1270,6 +1279,59 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
     Some(EmbassyElfs {
         hello: read_elf(&elf_dir.join("embassy_hello")),
         uart_irq: read_elf(&elf_dir.join("embassy_uart_irq")),
+    })
+}
+
+/// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
+pub struct F411HalElfs {
+    pub blinky: Vec<u8>,
+    pub delay_syst_blinky: Vec<u8>,
+    pub delay_timer_blinky: Vec<u8>,
+    pub blinky_timer_irq: Vec<u8>,
+    pub serial: Vec<u8>,
+}
+
+/// Build the standalone HAL workspace. Only an absent target may skip locally.
+pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for HAL firmware");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-hal"),
+        manifest.join("../../board/nucleo-f411re/tests/firmware-hal"),
+        manifest.join("../board/nucleo-f411re/tests/firmware-hal"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|path| path.join("Cargo.toml").exists())
+        .unwrap_or(&candidates[0]);
+    // Two bins are the unmodified upstream examples, compiled in place from the submodule.
+    if !dir
+        .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
+        .exists()
+    {
+        require_toolchain_or_skip(
+            "missing third_party/stm32f4xx-hal submodule: run `git submodule update --init third_party/stm32f4xx-hal`",
+        );
+        return None;
+    }
+    run_step(
+        Command::new("cargo")
+            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
+            .arg(dir.join("target"))
+            .current_dir(dir)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_NET_OFFLINE"),
+    );
+    let elf_dir = dir.join("target/thumbv7em-none-eabihf/release");
+    Some(F411HalElfs {
+        blinky: read_elf(&elf_dir.join("blinky")),
+        delay_syst_blinky: read_elf(&elf_dir.join("delay-syst-blinky")),
+        delay_timer_blinky: read_elf(&elf_dir.join("delay-timer-blinky")),
+        blinky_timer_irq: read_elf(&elf_dir.join("blinky-timer-irq")),
+        serial: read_elf(&elf_dir.join("serial")),
     })
 }
 

@@ -1,0 +1,29 @@
+[package]
+name = "essiun-test-fw-f411-hal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "delay-syst-blinky"
+path = "../../../../third_party/stm32f4xx-hal/examples/delay-syst-blinky.rs"
+
+[[bin]]
+name = "blinky-timer-irq"
+path = "../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs"
+
+[dependencies]
+stm32f4xx-hal = { version = "=0.23.0", features = ["stm32f411"] }
+cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.7"
+panic-halt = "=1.0.0"
+
+[profile.release]
+opt-level = "s"
+debug = true
+strip = false
+lto = false
+codegen-units = 1
+panic = "abort"

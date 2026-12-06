@@ -181,3 +181,13 @@ Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `README.md` lists its STM32F4 files as ST's SVD package v2.0) is read, by the STM32F411 peripheral tests
 (`soc/stm32f411/tests/`), which check the models' register offsets and reset
 values against it. The submodule is not part of any crate or build artifact.
+
+## stm32f4xx-hal (0BSD)
+
+`third_party/stm32f4xx-hal/` is a git submodule pinned to tag `v0.23.0`
+(commit `b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f`), licensed 0BSD.
+It is used only as test input. Two Nucleo-compatible examples are compiled
+directly from the submodule; three ported examples under
+`board/nucleo-f411re/tests/firmware-hal/src/bin/` are derived from it.
+Each port records its upstream SHA-256 and exact board-specific changes.
+The upstream license is in `third_party/stm32f4xx-hal/LICENSE-0BSD.txt`.

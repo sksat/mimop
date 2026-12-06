@@ -161,8 +161,11 @@ silicon yet (hardware-in-the-loop testing is planned).
   USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events; FreeRTOS
   ARM_CM4F runs in an E2E test.
 - Limitations: SLEEPDEEP (Stop/Standby), CCR.BFHFNMIGN and STKALIGN=0 halt.
-  MPU and debug registers halt as unmodelled. TIM, DMA and PWR are not
-  modelled.
+  MPU and debug registers halt as unmodelled. DMA is not modelled.
+- HAL E2E: stm32f4xx-hal 0.23.0 `delay-syst-blinky` and `blinky-timer-irq`
+  run directly from upstream; `blinky`, `delay-timer-blinky`, and `serial`
+  use Nucleo PA5/USART2 and HSI ports. Tests compare clock rates, LED edge
+  times, USART2 frames, and deterministic replay.
 
 ## Install
 
