@@ -215,17 +215,17 @@ fn thumb32_dataproc_gap_breakdown() {
 /// Pin down the uniform ~213,109/op structural gap in the
 /// shifted-register data-processing form (see THUMB32_COVERAGE.md). For
 /// `op == Add` with all-low registers (rd,rn,rm ≤ 12), bucket the
-/// decoder-only words by `(setflags, shift_type, shift_amount)` to expose
+/// decoder-only words by `(setflags, shift, amount)` to expose
 /// exactly which shift configurations no spec models.
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_reg_shift_gap() {
-    use essiun_rp2350::cpu::decode::{DataProcOp, ShiftType};
+    use essiun_rp2350::cpu::decode::{DataProcOp, ImmShift};
     let all = all_rp2350_specs();
     let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
 
-    // (setflags, shift_type, shift_amount) -> count, for op=Add, all-low regs.
+    // (setflags, shift, amount) -> count, for op=Add, all-low regs.
     let mut cfg: std::collections::BTreeMap<(bool, String, u8), usize> =
         std::collections::BTreeMap::new();
 
@@ -237,8 +237,7 @@ fn thumb32_dataproc_reg_shift_gap() {
                 rd,
                 rn,
                 rm,
-                shift_type,
-                shift_amount,
+                shift,
                 setflags,
             }) = decode(hw1, Some(hw2))
             else {
@@ -250,12 +249,26 @@ fn thumb32_dataproc_reg_shift_gap() {
             if matches_any_prepared(word, &prepared) {
                 continue;
             }
-            let st = match shift_type {
-                ShiftType::Lsl => "LSL",
-                ShiftType::Lsr => "LSR",
-                ShiftType::Asr => "ASR",
-                ShiftType::Ror => "ROR",
-                ShiftType::Rrx => "RRX",
+            let imm5 = (((hw2 >> 12) & 7) << 2 | ((hw2 >> 6) & 3)) as u8;
+            let expected = match ((hw2 >> 4) & 3, imm5) {
+                (0, 0) => ImmShift::None,
+                (0, n) => ImmShift::Lsl(n),
+                (1, 0) => ImmShift::Lsr(32),
+                (1, n) => ImmShift::Lsr(n),
+                (2, 0) => ImmShift::Asr(32),
+                (2, n) => ImmShift::Asr(n),
+                (3, 0) => ImmShift::Rrx,
+                (3, n) => ImmShift::Ror(n),
+                _ => unreachable!(),
+            };
+            assert_eq!(shift, expected, "word={word:#010x}");
+            let (st, shift_amount) = match shift {
+                ImmShift::None => ("LSL", 0),
+                ImmShift::Lsl(n) => ("LSL", n),
+                ImmShift::Lsr(n) => ("LSR", n),
+                ImmShift::Asr(n) => ("ASR", n),
+                ImmShift::Ror(n) => ("ROR", n),
+                ImmShift::Rrx => ("RRX", 1),
             };
             *cfg.entry((setflags, st.to_string(), shift_amount))
                 .or_default() += 1;

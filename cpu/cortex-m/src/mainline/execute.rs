@@ -3,7 +3,7 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAcc
 use super::MainlineArch;
 use super::coproc_access;
 use super::decode::{
-    self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
+    self, DataProcOp, DecodedInsn, HintOp, ImmShift, LoadStoreOp, ShiftType, thumb_expand_imm_c,
 };
 use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, NoCache};
 use super::exc_return;
@@ -735,6 +735,21 @@ pub(super) fn apply_shift_c(
         ShiftType::Asr => asr_c(value, amount, carry_in),
         ShiftType::Ror => ror_c(value, amount, carry_in),
         ShiftType::Rrx => (((carry_in as u32) << 31) | (value >> 1), value & 1 != 0),
+    }
+}
+
+/// Evaluate an immediate-shift operand after decode has resolved zero encodings.
+fn apply_imm_shift_c(shift: ImmShift, value: u32, carry_in: bool) -> (u32, bool) {
+    match shift {
+        ImmShift::None => (value, carry_in),
+        ImmShift::Lsl(n) => (value << n, value >> (32 - n) & 1 != 0),
+        ImmShift::Lsr(n) => ((u64::from(value) >> n) as u32, value >> (n - 1) & 1 != 0),
+        ImmShift::Asr(n) => {
+            let signed = i64::from(value as i32);
+            ((signed >> n) as u32, signed >> (n - 1) & 1 != 0)
+        }
+        ImmShift::Ror(n) => (value.rotate_right(u32::from(n)), value >> (n - 1) & 1 != 0),
+        ImmShift::Rrx => (((carry_in as u32) << 31) | (value >> 1), value & 1 != 0),
     }
 }
 
@@ -1971,7 +1986,16 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // (imm12[11:10] == 00) correctly preserves C on flag-setting
             // logical ops.
             let (imm32, carry_out) = thumb_expand_imm_c(imm12 as u32, state.apsr.c);
-            execute_data_proc_imm(state, op, rd, rn, imm32, carry_out, setflags);
+            execute_data_proc(
+                state,
+                op,
+                rd,
+                rn,
+                imm32,
+                ImmShift::None,
+                carry_out,
+                setflags,
+            );
             Ok(true)
         }
 
@@ -1981,17 +2005,11 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             rd,
             rn,
             rm,
-            shift_type,
-            shift_amount,
+            shift,
             setflags,
         } => {
-            // Apply the shift to Rm using the current APSR.C as carry_in,
-            // then feed (operand, carry_out) into the same logic as the
-            // immediate form.
             let rm_val = state.read_reg(rm);
-            let (shifted, carry_out) =
-                apply_shift_c(shift_type, rm_val, shift_amount as u32, state.apsr.c);
-            execute_data_proc_imm(state, op, rd, rn, shifted, carry_out, setflags);
+            execute_data_proc(state, op, rd, rn, rm_val, shift, state.apsr.c, setflags);
             Ok(true)
         }
 
@@ -2981,20 +2999,28 @@ fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     Ok(())
 }
 
-/// Execute a Thumb-2 data-processing instruction (modified immediate form).
+/// Execute a Thumb-2 data-processing instruction, modified immediate
+/// (`shift = None`, `carry_in` = ThumbExpandImm's carry) or shifted register
+/// (`operand` = Rm, `carry_in` = APSR.C).
 ///
-/// Logical ops (AND/BIC/ORR/ORN/EOR/MOV/MVN/TST/TEQ) use the carry_out from
-/// ThumbExpandImm when S=1. Arithmetic ops (ADD/ADC/SBC/SUB/RSB/CMP/CMN)
+/// The shift is applied here rather than by the caller so the shifted
+/// register form costs the fused loop one call like the immediate form,
+/// whether or not the compiler inlines the shifter.
+///
+/// Logical ops (AND/BIC/ORR/ORN/EOR/MOV/MVN/TST/TEQ) use the shifter's
+/// carry-out when S=1. Arithmetic ops (ADD/ADC/SBC/SUB/RSB/CMP/CMN)
 /// compute their own carry and overflow via AddWithCarry.
-fn execute_data_proc_imm<P: MainlineProfile>(
+fn execute_data_proc<P: MainlineProfile>(
     state: &mut CpuState<P>,
     op: DataProcOp,
     rd: u8,
     rn: u8,
-    imm: u32,
-    carry_from_imm: bool,
+    operand: u32,
+    shift: ImmShift,
+    carry_in: bool,
     setflags: bool,
 ) {
+    let (imm, carry_from_imm) = apply_imm_shift_c(shift, operand, carry_in);
     let n = state.read_reg(rn);
     let c = state.apsr.c;
 
@@ -3118,6 +3144,43 @@ fn execute_data_proc_imm<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn immediate_shift_matches_register_shifter_for_legal_amounts() {
+        let words = [
+            0,
+            1,
+            0x8000_0000,
+            u32::MAX,
+            0x7fff_ffff,
+            0x1234_5678,
+            0xdead_beef,
+            0xa5c3_17e9,
+        ];
+        let mut shifts = vec![
+            (ImmShift::None, ShiftType::Lsl, 0),
+            (ImmShift::Rrx, ShiftType::Rrx, 1),
+        ];
+        for n in 1..=31 {
+            shifts.push((ImmShift::Lsl(n), ShiftType::Lsl, n));
+            shifts.push((ImmShift::Ror(n), ShiftType::Ror, n));
+        }
+        for n in 1..=32 {
+            shifts.push((ImmShift::Lsr(n), ShiftType::Lsr, n));
+            shifts.push((ImmShift::Asr(n), ShiftType::Asr, n));
+        }
+        for (shift, kind, amount) in shifts {
+            for value in words {
+                for carry in [false, true] {
+                    assert_eq!(
+                        apply_imm_shift_c(shift, value, carry),
+                        apply_shift_c(kind, value, amount as u32, carry),
+                        "{shift:?} {value:#x} C={carry}"
+                    );
+                }
+            }
+        }
+    }
+
     use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
 

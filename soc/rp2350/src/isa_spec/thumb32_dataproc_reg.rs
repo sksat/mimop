@@ -1565,7 +1565,7 @@ fn prop_ands_w_c_preserved(
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
     // For LSL with imm5 = 0, lsl_c returns carry_in unchanged, so
-    // execute_data_proc_imm copies pre.APSR.C to post.APSR.C.
+    // execute_data_proc copies pre.APSR.C to post.APSR.C.
     if post.reg.apsr.c == pre.reg.apsr.c {
         Ok(())
     } else {

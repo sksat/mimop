@@ -524,9 +524,8 @@ pub enum DecodedInsn {
 
     // --- Thumb-32: Data processing (shifted register) ---
     /// A data-processing operation whose second operand is a shifted
-    /// register (`Rm SHIFT #imm5`). Shares `DataProcOp` with the modified
-    /// immediate form; the executor evaluates the shift (using the
-    /// barrel-shifter helpers) before dispatching on `op`.
+    /// register (`Rm SHIFT #imm5`). The shift is resolved at decode time so
+    /// execution can use the immediate-shift path.
     ///
     /// MOV.W with type=LSL and imm5=0 is the plain register move; the other
     /// shift types produce LSL.W/LSR.W/ASR.W/ROR.W immediate mnemonics when
@@ -536,8 +535,7 @@ pub enum DecodedInsn {
         rd: u8,
         rn: u8,
         rm: u8,
-        shift_type: ShiftType,
-        shift_amount: u8,
+        shift: ImmShift,
         setflags: bool,
     },
 
@@ -1584,6 +1582,40 @@ pub enum ShiftType {
     /// Rotate right with extend by one bit (C -> bit 31, bit 0 -> C).
     /// Only produced by `DecodeImmShift(0b11, 0)`; the amount is ignored.
     Rrx,
+}
+
+/// `DecodeImmShift` resolved at decode time. Only the amounts an immediate
+/// can encode exist, so the executor needs none of the register-shift cases
+/// (amount 0 keeping C, amounts of 32 and above).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImmShift {
+    /// LSL #0: the operand is Rm and the carry-out is APSR.C.
+    None,
+    /// 1..=31
+    Lsl(u8),
+    /// 1..=32 (imm5 = 0 encodes 32)
+    Lsr(u8),
+    /// 1..=32 (imm5 = 0 encodes 32)
+    Asr(u8),
+    /// 1..=31 (imm5 = 0 encodes RRX)
+    Ror(u8),
+    Rrx,
+}
+
+impl ImmShift {
+    fn decode(type_bits: u8, imm5: u8) -> Self {
+        match (type_bits & 3, imm5) {
+            (0, 0) => Self::None,
+            (0, n) => Self::Lsl(n),
+            (1, 0) => Self::Lsr(32),
+            (1, n) => Self::Lsr(n),
+            (2, 0) => Self::Asr(32),
+            (2, n) => Self::Asr(n),
+            (3, 0) => Self::Rrx,
+            (3, n) => Self::Ror(n),
+            _ => unreachable!(),
+        }
+    }
 }
 
 /// Extend operation for [`DecodedInsn::ExtendW`].
@@ -2761,16 +2793,14 @@ fn decode_data_proc_shifted_reg(hw1: u16, hw2: u16) -> DecodedInsn {
         return DecodedInsn::Undefined { halfword: hw1 };
     };
 
-    // ROR #0 encodes RRX (decode_imm_shift maps it to ShiftType::Rrx).
-    let (shift_type, shift_amount) = decode_imm_shift(type_bits, imm5);
+    let shift = ImmShift::decode(type_bits, imm5);
 
     DecodedInsn::DataProcReg {
         op,
         rd,
         rn,
         rm,
-        shift_type,
-        shift_amount,
+        shift,
         setflags,
     }
 }
@@ -3337,6 +3367,35 @@ pub fn thumb_expand_imm(imm12: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoded_insn_size() {
+        assert_eq!(std::mem::size_of::<DecodedInsn>(), 12);
+    }
+
+    #[test]
+    fn data_proc_reg_resolves_every_immediate_shift_encoding() {
+        for type_bits in 0..4u16 {
+            for imm5 in 0..32u16 {
+                let hw2 = ((imm5 >> 2) << 12) | ((imm5 & 3) << 6) | (type_bits << 4);
+                let DecodedInsn::DataProcReg { shift, .. } =
+                    decode_data_proc_shifted_reg(0xea00, hw2)
+                else {
+                    panic!("expected DataProcReg for type={type_bits} imm5={imm5}");
+                };
+                let (kind, amount) = decode_imm_shift(type_bits as u8, imm5 as u8);
+                let expected = match (kind, amount) {
+                    (ShiftType::Lsl, 0) => ImmShift::None,
+                    (ShiftType::Lsl, n) => ImmShift::Lsl(n),
+                    (ShiftType::Lsr, n) => ImmShift::Lsr(n),
+                    (ShiftType::Asr, n) => ImmShift::Asr(n),
+                    (ShiftType::Ror, n) => ImmShift::Ror(n),
+                    (ShiftType::Rrx, _) => ImmShift::Rrx,
+                };
+                assert_eq!(shift, expected, "type={type_bits} imm5={imm5}");
+            }
+        }
+    }
 
     #[test]
     fn decode_movs_r0_42() {
