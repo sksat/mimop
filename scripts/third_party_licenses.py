@@ -164,11 +164,17 @@ def cmd_cli(args) -> int:
 def cmd_web(args) -> int:
     rust = cargo_about(REPO / "web" / "bindings" / "Cargo.toml")
     npm = render_npm(npm_licenses(REPO / "web"))
+    kernel_license = REPO / "third_party/freertos-kernel/LICENSE.md"
+    if not kernel_license.is_file():
+        raise LicenseError("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel")
     text = (
         rust.rstrip()
         + "\n\n\nnpm packages bundled into the web version\n"
         + "=========================================\n\n"
         + npm
+        + "\n\n\nFreeRTOS-Kernel (MIT)\n"
+        + "=====================\n\n"
+        + kernel_license.read_text(encoding="utf-8")
     )
     write(args.out, text)
     return 0

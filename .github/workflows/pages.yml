@@ -54,6 +54,8 @@ jobs:
         with:
           # The commit CI just checked, not whatever main points at now.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

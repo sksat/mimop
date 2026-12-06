@@ -402,6 +402,9 @@ jobs:
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       # samples.manifest.test.ts requires the built samples under CI.
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
+        working-directory: .
       - run: pnpm build:samples
       - run: pnpm test
       # Same build as .github/workflows/pages.yml, so a change that breaks the
@@ -446,6 +449,9 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
+        working-directory: .
       - run: pnpm build:samples
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@v7.0.0
@@ -496,6 +502,8 @@ jobs:
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Initialise FreeRTOS-Kernel submodule
+        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

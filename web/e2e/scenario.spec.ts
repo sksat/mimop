@@ -48,6 +48,12 @@ test("Arduino UNO example passes", async ({ page }) => {
   await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
+test("Nucleo interrupt example passes", async ({ page }) => {
+  await openScenario(page, "nucleo-f411re", "nucleo_irq_echo_b1", "nucleo-uart-irq");
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
 test("recursive script failure leaves Pico controls usable", async ({ page }) => {
   await openScenario(page, "pico", "s1_ready_press", "scenario-s1");
   await replaceSource(page, "export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }");

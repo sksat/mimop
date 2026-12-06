@@ -36,7 +36,10 @@
 .equ SYST_ENABLE, (1 << 0)
 .equ SYST_CLKSOURCE, (1 << 2)
 .equ SYST_COUNTFLAG, (1 << 16)
+@ Tests rely on this default; the web sample overrides it for a visible blink.
+.ifndef RELOAD
 .equ RELOAD,      4096
+.endif
 .equ K_SLOW,      4
 .equ K_FAST,      1
 /* HSI 16 MHz, OVER8=0, 115200: USARTDIV=16e6/(16*115200)=8.68;

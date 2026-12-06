@@ -25,7 +25,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(bytes.length, sample.id).toBe(sample.size);
     expect(createHash("sha256").update(bytes).digest("hex"), sample.id)
       .toBe(sample.sha256);
-    expect(sample.license, sample.id).toBe("MPL-2.0");
+    expect(sample.license, sample.id).toBe(sample.id === "nucleo-freertos" ? "MPL-2.0 AND MIT" : "MPL-2.0");
     for (const board of sample.boards) {
       expect(BOARDS.map((entry) => entry.id)).toContain(board);
     }
@@ -39,7 +39,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }
-  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno"]) {
+  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos"]) {
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });
