@@ -1117,48 +1117,65 @@ STM32F411 は `essiun-rp2350` に依存せず、RP2350 と同じく自身の `cp
 
 各段階で基準値を下げる方向に更新し、71b6cf5 の値に戻った workload から順に、この項にその段階の数値を記録する。
 
-**性能回復の実施 (2026-12-06)**: 外部レビュー (gpt-6-sol) の指摘を受けて、順序を 1. → 5. → 3. → 2. に変え、4. は見送った。5. を先にしたのは、dual core の差が `run_dual_quiet` の中だけにあり、構造で直せる候補がほかに無かったためである。
+**性能回復の実施 (2026-12-06〜07)**: 外部レビュー (gpt-6-sol) の指摘を受けて、順序を 1. → 5. → 3. → 2. に変え、4. は見送った。5. を先にしたのは、dual core の差が `run_dual_quiet` の中だけにあり、構造で直せる候補がほかに無かったためである。ここまでで single core の DMA の workload が Ir で 71b6cf5 より 3〜5% 遅いままだったので、2 回目のレビューの後に 6. として SP の表現を変えた。
 
-1. 判定の手段: `perf/icount/scripts/placement.py` は、各 source tree を linker の `--shuffle-sections` で seed ごとにリンクし (最後の crate だけを再リンクする)、tree を交互に 1 core に固定して実行して、ユーザー CPU 時間の比を配置ごとと平均で出す。`perf/icount/scripts/perturb.py` は tree を複製し、指定した関数をファイルの末尾 (macro の本体の中なら本体の末尾) に移す。動作を変えない並べ替えなので、icount gate の Ir が許容幅の中に収まるかで、定義の順序への感度を見られる。
+1. 判定の手段: `perf/icount/scripts/placement.py` は、各 source tree を linker の `--shuffle-sections` で seed ごとにリンクし (最後の crate だけを再リンクする)、tree を交互に 1 core に固定して実行して、ユーザー CPU 時間の比を配置ごとと平均で出す。`perf/icount/scripts/perturb.py` は tree を複製し、指定した関数をファイルの末尾 (macro の本体の中なら本体の末尾) に移す。動作を変えない並べ替えなので、icount gate の Ir が許容幅の中に収まるかで、定義の順序への感度を見られる。関数の範囲は、同じ字下げの閉じ括弧と括弧の対応の両方で決め、両者が食い違う (1 行の関数、閉じ括弧の後の comment) か、名前が複数あるときは失敗する。
 2. dual core (5. に当たる): Callgrind で見ると、dualcore_idle の 216 Ir / tick のうち 47 が、core の境界で bus の binding を差し替える `mem::swap` (1 tick に 2 回) だった。71b6cf5 でも 51 Ir / tick あり、移動による後退ではなく表現の費用である。bus を window の間 1 つ保持し、core ごとの部分を配列で持って、bus の context 型 `CoreCtx<CORE>` で選ぶ形にした (§12.1 の「RP2350 の dual core の fused loop」の 1.)。Mainline の fused path は `BusAccessor<Ctx>`、`FetchPolicy`、`WindowFetch` を通して context を運ぶので、core の選択は型で決まり、実行時の index も差し替えも無い。最初の試作は、core ごとに bus を毎命令組み立てる関数を挟む形で、その関数が inline されずに dualcore_idle が +33% になった。組み立て直しは差し替えの別の形にすぎず、inline の判断にも依存するので採らなかった。
-3. decode 時の operand の解決 (3.): `DataProcReg` の `(ShiftType, amount)` を `ImmShift` (None、Lsl 1〜31、Lsr / Asr 1〜32、Ror 1〜31、Rrx) にした。即値の shift に要らない場合分け (量 0 で C を保つ、32 以上) は decode 時に消える。これだけでは、新しい小さな shifter も `run_core0_quiet` に inline されなかった (dma_uart_tx_loop で 7.5M Ir の out-of-line 呼び出し)。そこで shift を `execute_data_proc` (旧 `execute_data_proc_imm`) の中で適用するようにした。shifted register 形も modified immediate 形と同じく呼び出し 1 回になり、inline の判断に依らない。
+3. decode 時の operand の解決 (3.): `DataProcReg` の `(ShiftType, amount)` を `ImmShift` (None、Lsl 1〜31、Lsr / Asr 1〜32、Ror 1〜31、Rrx) にした。即値の shift に要らない場合分け (量 0 で C を保つ、32 以上) は decode 時に消える。これだけでは、新しい小さな shifter も `run_core0_quiet` に inline されなかった (dma_uart_tx_loop で 7.5M Ir の out-of-line 呼び出し)。そこで shift を `execute_data_proc` (旧 `execute_data_proc_imm`) の中で適用するようにした。shifted register 形も modified immediate 形と同じく呼び出し 1 回になり、inline の判断に依らない。全 type / imm5 の組み合わせは `essiun-cortex-m` の unit test (`data_proc_reg_resolves_every_immediate_shift_encoding`) が `decode_imm_shift` と比べる。`decoder_match_full.rs` で `ImmShift` を符号化の bit から独立に求めて比べるのは、ignored の診断 test (`thumb32_dataproc_reg_shift_gap`) の、どの spec にも一致しない ADD の語に限られる。release の全符号空間の sweep (`match_word_agrees_with_decoder_on_thumb32`) は decode 全体の一致を見るが、`ImmShift` を独立には求めない。
 4. inline される本体を小さくする (2.): 対象の firmware の命令の頻度 (CLI の trace と objdump から集計) で稀な 14 の arm (register の値で shift する 16 bit 命令、ADC / SBC / RSB / MVN / BIC / CMN、CMP の high register、ADR、BLX、MOVT) を `execute_cold_body` に移して測った。Ir は −1.5〜+1.0% (arith_loop +0.96%) と揺れ、下の並べ替えによる揺れも +3〜+6% のまま変わらなかった。小さくすれば順序に鈍くなるという仮説は確かめられなかったので、取り込んでいない。
 5. macro を外す (4.): 見送った。fp_loop では FAST_VFP の経路が `execute_resolved_slow` を通っていて hot なので、slow path を trait object にする前に、この経路を static な経路として分ける必要がある。slow path の呼び出しの連鎖の全体を generic でなくしないと、export される generic な instance の問題は残る。
+6. SP を register の 1 slot にする (2026-12-07): Callgrind の行ごとの profile では、dma_uart_tx_loop の 109 Ir / tick のうち約 7 が `read_reg` / `write_reg` の行で、register 番号による 0..=12 / 13 / 14 / 15 の分岐を含む。r13 は読み書きのたびに Handler mode と CONTROL.SPSEL から active な stack を選んでいた。`Registers<P>` を `r: [u32; 16]` (R0〜R12、active な SP、LR、現在の命令の PC) と、非 active な SP 1 つにして、`read_reg` / `write_reg` を index 1 回の読み書きにした。`mode` と `control` は `set_mode` / `set_control` (と `set_control_bits` / `clear_control_bits`) だけで書き、実効の stack が変わるときに限って r[13] と退避した SP を入れ替える。FPCA、nPRIV、SFPA の書き込みでは入れ替えない。`sp_main()` / `sp_process()` とその setter は、その bank がいまどちらの slot にあっても読み書きするので、例外の entry と return、stacking の失敗、snapshot の復元は、SP と mode / control を書く順序に依存しない。MSR CONTROL の規則 (Handler では SPSEL の書き込みを無視する) は `execute.rs` に残した。RP2040 の v6m の状態は変えていない。test は、mode / CONTROL / MSP / PSP / SP / r13 の操作の無作為な列を architecture の規則を書いた参照モデルと比べる proptest と、既存の suite (batch_equivalence、fault と例外の E2E、snapshot) である。
+   `read_reg` / `write_reg` に渡す番号は 16 未満でなければならない。decode が作る番号は 4 bit の field だけなので、release build は bounds check の代わりに `reg & 15` で index し、範囲外の番号は debug build の `debug_assert` で止める。release でも bounds check を入れると、Ir が dma_uart_tx_loop で +3.3%、dma_ws2812 で +2.7%、blink_sio で +1.7% 増えた (dualcore_idle だけは −1.5%)。範囲外の番号を型で作れなくする (decode が 16 未満を保証する register の型を返す) と両方を満たせるが、decode の全 variant に及ぶので別の作業とする。
+   STM32F411 の branch への注意: `Registers` の `sp_main`、`sp_process`、`lr`、`pc` の field は無くなり、`mode` と `control` は `pub(super)` (`IntRegisters` の layout の検査のため) になった。accessor (`pc()`、`set_pc()`、`lr()`、`sp_main()`、`set_sp_process()`、`mode()`、`set_mode()`、`control()` など) を使う。`r` は 16 要素である。`mainline_fused_entry!` と `BusAccessor::core_id` (既定の実装あり) は source の互換を保つ。3. で `DecodedInsn::DataProcReg` の `shift_type` / `shift_amount` も `shift: ImmShift` に変わった。
 
-Callgrind の Ir / tick (icount gate の container、Ryzen 7 3700X) は次のとおりである。左から 71b6cf5、移動の取り込み後 (2252ae6)、この作業の後である。
+Callgrind の Ir / tick (icount gate の container、Ryzen 7 3700X、全 tree で同じ firmware) を段階ごとに示す。e9e2145 が 2.、daa3e59 が 3.、44f3663 が 6. の commit で、右端は 71b6cf5 との差である。RP2040 の 22 と AVR の 6 の workload は、5 つの版のすべてで同じ値だった。
 
-| workload (RP2350 `run_until`) | 71b6cf5 | 2252ae6 | 後 |
-|---|---|---|---|
-| dualcore_idle | 206.01 | 216.01 | 136.01 (−34.0%) |
-| dualcore_compute | 269.67 | 275.75 | 195.96 (−27.3%) |
-| dualcore_pio | 430.82 | 436.91 | 355.14 (−17.6%) |
-| fp_loop | 166.88 | 163.62 | 162.95 (−2.4%) |
-| multiword_loop | 157.82 | 157.82 | 156.22 (−1.0%) |
-| blink_sio / blink_sio_mpu | 89.82 / 92.13 | 89.32 / 91.63 | 89.32 / 91.61 (−0.6%) |
-| dma_memcpy_loop | 298.85 | 300.24 | 298.51 (−0.1%) |
-| arith_loop | 113.75 | 115.30 | 114.53 (+0.7%) |
-| pio_blink | 225.01 | 229.01 | 229.01 (+1.8%) |
-| dma_ws2812 | 125.35 | 131.08 | 129.35 (+3.2%) |
-| dma_uart_tx_loop | 104.64 | 111.11 | 109.37 (+4.5%) |
+| workload (RP2350) | 71b6cf5 | 2252ae6 | e9e2145 | daa3e59 | 44f3663 | 差 |
+|---|---|---|---|---|---|---|
+| dualcore_idle | 206.01 | 216.01 | 136.01 | 136.01 | 132.01 | −35.9% |
+| dualcore_compute | 269.57 | 275.75 | 196.54 | 195.96 | 185.45 | −31.2% |
+| dualcore_pio | 430.73 | 436.91 | 355.72 | 355.14 | 344.64 | −20.0% |
+| dma_uart_tx_loop | 104.63 | 111.11 | 111.11 | 109.37 | 99.39 | −5.0% |
+| dma_ws2812 | 125.35 | 131.08 | 131.09 | 129.35 | 119.36 | −4.8% |
+| dma_memcpy_loop | 298.84 | 300.24 | 300.25 | 298.51 | 288.53 | −3.5% |
+| multiword_loop | 157.82 | 158.13 | 156.97 | 156.22 | 152.71 | −3.2% |
+| arith_loop | 113.75 | 115.30 | 115.30 | 114.53 | 110.63 | −2.7% |
+| blink_sio | 89.81 | 89.32 | 89.32 | 89.32 | 87.81 | −2.2% |
+| blink_sio_mpu | 92.12 | 91.63 | 91.61 | 91.61 | 90.10 | −2.2% |
+| fp_loop | 166.88 | 163.62 | 162.91 | 162.95 | 163.31 | −2.1% |
+| freertos | 101.98 | 102.06 | 102.05 | 102.06 | 100.23 | −1.7% |
+| pio_blink | 225.01 | 229.01 | 229.01 | 229.01 | 225.01 | 0.0% |
+| pio_uart_tx | 2.16 | 2.17 | 2.17 | 2.17 | 2.16 | 0.0% |
+| pio_ws2812 | 17.87 | 17.90 | 17.90 | 17.90 | 17.85 | −0.1% |
+| arith_loop `step_one` | 452.00 | 452.00 | 451.49 | 450.80 | 445.84 | −1.4% |
+| blink_sio `step_one` | 421.85 | 421.85 | 421.85 | 421.85 | 419.35 | −0.6% |
+| fp_loop `step_one` | 526.50 | 526.50 | 525.79 | 525.82 | 526.48 | 0.0% |
 
-括弧は 71b6cf5 との差である。`step_one`、RP2040、AVR は変わらない。基準値は改善した workload だけを `--update --only` で更新した。
+表の `run_until` 以外の行は `step_one` である。RP2350 の `run_until` はすべて 71b6cf5 の値以下に戻った。基準値は、各段階で許容幅を超えて下がった workload だけを `--update --only` で更新した。3. では arith_loop、dma_uart_tx_loop、dma_ws2812、multiword_loop に加えて、許容幅の中で下がった fp_loop (−0.4%)、dualcore_compute (−0.3%)、dualcore_pio (−0.16%) も更新した。6. では上の表で 0.5% を超えて下がった 13 個 (arith_loop と blink_sio の `step_one` を含む) を更新した。freertos はこの container で firmware の fingerprint が CI と異なる (container の toolchain で build した firmware の byte が違う) ので、基準値を CI の値のまま残した。表の freertos の値は、全 tree で同じ container の firmware を使った比較である。
 
-実時間 (`placement.py`、5 配置、配置ごとに 3 つの版を交互に 3 回ずつ実行した中央値の比を 5 配置で平均、1 回 1.2〜3 秒) の 71b6cf5 に対する差は次のとおりである。左が 2252ae6、右がこの作業の後で、角括弧は後の版の配置ごとの範囲である。Zen 2 の host は計測中に他の利用者の load (load average 10〜13) があり、配置ごとに ±20% 程度振れる。
+実時間は `placement.py` で測った。5 配置 (seed 0〜4、seed 0 は並べ替えなし) について、71b6cf5、e9e2145、daa3e59、44f3663 を交互に実行し、配置ごとの中央値の比を平均した。Zen 4 (Ryzen 7 7840U、mold) は配置ごとに 3 回、Zen 2 (Ryzen 7 3700X、lld) は 5 回で、1 回は 1〜2.5 秒である。Zen 2 の host は他の利用者と共有で、load average は測定の始めの数分 (arith_loop) が 14.6〜5.3、残りは 1.6〜4.7 だった。Zen 4 の RP2040 と AVR の行と multiword_loop は、最初の測定で配置ごとの振れが ±15〜20% (Ir が同じ版どうしでも) あったので、5 回で測り直した値である。freertos は firmware が約 0.07 秒で終わり計測にならないので除いた。71b6cf5 に対する差を、daa3e59 / 44f3663 [44f3663 の配置ごとの範囲] で示す。
 
-| workload (RP2350 `run_until`) | Zen 4 (Ryzen 7 7840U、mold) | Zen 2 (Ryzen 7 3700X、lld) |
+| workload (`run_until`) | Zen 4 | Zen 2 |
 |---|---|---|
-| dualcore_idle | +4.8% / −36.4% [−40.5〜−31.2] | +1.7% / −46.6% [−48.8〜−45.1] |
-| dualcore_compute | −2.0% / −28.5% [−31.7〜−25.9] | +6.2% / −18.5% [−20.4〜−15.1] |
-| arith_loop | +2.1% / −0.5% [−11.2〜+2.6] | +9.2% / −0.2% [−5.1〜+4.2] |
-| fp_loop | −1.9% / −1.7% [−3.2〜−0.8] | +2.2% / +0.7% [−6.4〜+7.1] |
-| pio_blink | +1.0% / +0.7% [−0.8〜+2.5] | +2.7% / +2.3% [0〜+3.7] |
-| blink_sio | +5.8% / +6.7% [0〜+10.0] | 0% / −0.1% [−24.9〜+20.5] |
-| dma_ws2812 | +14.6% / +7.0% [+1.8〜+10.2] | +12.7% / +8.9% [+4.8〜+15.3] |
-| dma_uart_tx_loop | +16.2% / +10.2% [+4.7〜+16.7] | +15.1% / +21.4% [+11.1〜+42.1] |
+| rp2350 dualcore_idle | −34.3% / −35.5% [−42.5〜−33.0] | −44.0% / −45.9% [−48.7〜−41.1] |
+| rp2350 dualcore_compute | −29.1% / −27.8% [−32.0〜−22.4] | −18.8% / −28.5% [−31.3〜−25.9] |
+| rp2350 dualcore_pio | −25.3% / −19.6% [−21.5〜−18.6] | −21.6% / −26.3% [−28.8〜−22.4] |
+| rp2350 dma_ws2812 | +0.7% / −10.7% [−15.3〜−2.6] | +8.3% / −5.2% [−6.5〜−2.5] |
+| rp2350 dma_uart_tx_loop | +2.3% / −9.0% [−13.6〜−1.6] | +10.1% / −3.5% [−5.4〜−0.6] |
+| rp2350 arith_loop | +2.6% / −5.5% [−6.0〜−4.3] | +0.3% / −8.8% [−14.3〜−5.5] |
+| rp2350 fp_loop | −4.6% / −4.6% [−9.0〜−0.8] | −2.1% / −7.9% [−15.6〜+0.5] |
+| rp2350 blink_sio | +5.9% / −3.6% [−5.1〜−2.6] | −1.6% / −1.2% [−4.9〜+3.8] |
+| rp2350 blink_sio_mpu | +4.8% / −1.5% [−6.6〜+2.5] | −1.1% / −2.2% [−3.1〜−1.2] |
+| rp2350 dma_memcpy_loop | +1.1% / −2.3% [−5.3〜0.0] | +0.7% / +3.1% [−2.6〜+17.0] |
+| rp2350 pio_blink | +1.1% / +0.5% [−0.8〜+0.8] | +4.9% / −0.5% [−1.8〜+0.6] |
+| rp2350 multiword_loop | −0.1% / −8.3% [−9.2〜−7.0] | +3.8% / −5.4% [−15.7〜0.0] |
+| rp2040 arith_loop | +6.2% / +5.7% [−5.4〜+14.6] | −0.7% / −0.2% [−2.9〜+1.8] |
+| rp2040 dma_uart_tx_loop | +0.1% / +3.9% [−5.0〜+16.5] | −0.5% / −0.4% [−2.5〜+0.6] |
+| atmega328p blink | −1.6% / −0.7% [−10.1〜+5.6] | −0.1% / +0.3% [−0.7〜+0.7] |
 
-dual core の workload は 71b6cf5 より大きく速くなり、arith_loop、fp_loop、pio_blink は 71b6cf5 と同等に戻った。DMA の 2 つの workload は半分ほど戻ったが、まだ 71b6cf5 より遅い。Zen 4 の blink_sio も遅いままである。dma_uart_tx_loop の hot loop は SUBS、MLA、`EOR.W ..., LSR #13`、BNE の 4 命令である。Zen 2 の perf stat (seed 0 と 2) では、命令数が 71b6cf5 の 23.03G に対して 24.08〜24.10G (+4.6%) で、IPC が 3.53〜3.62 から 3.15〜3.40 に下がっていた。分岐予測ミスと micro-op cache の外からの dispatch は同程度で、命令数の差と、レジスタ割り当ての違いによる依存の差と考えている。
+RP2350 では、44f3663 は両方の CPU で 71b6cf5 と同等か速い。例外は Zen 2 の dma_memcpy_loop の平均 +3.1% で、1 つの配置 (+17.0%) を除く 4 配置は −2.6〜+1.0% である。Zen 4 の pio_blink の +0.5% は配置ごとの振れ (−0.8〜+0.8%) の中にあり、Ir は 71b6cf5 と同じである。Zen 4 の dualcore_pio は 44f3663 が daa3e59 より 5.7 point 遅いが、Ir では 3.0% 減っており、Zen 2 では 4.7 point 速い。3. の効果だけを見ると (e9e2145 → daa3e59)、Ir は −0.7〜−1.6%、実時間は Zen 4 で dma_uart_tx_loop +4.0% → +2.3%、dma_ws2812 +4.0% → +0.7%、Zen 2 で +14.9% → +10.1%、+12.5% → +8.3% と同じ向きに動いたが、配置ごとの範囲は重なっている。single core の後退を取り戻したのは主に 6. で、3. の寄与は小さい。RP2040 と AVR はどの版でも Ir が同じで、Zen 2 では 71b6cf5 との差が ±0.7% 以内である。Zen 4 の RP2040 の行は配置ごとに ±15% 振れ、平均も e9e2145 の段階からほぼ同じ (arith_loop で +4.9%、+6.2%、+5.7%) なので、この作業によるものではなく、RP2350 の code の大きさが変わって RP2040 の code の配置が動いた分と考えている。
 
-定義の順序への感度は残っている。この作業の後の tree で `perturb.py` により `apply_imm_shift_c`、`execute_data_proc`、`execute_hot_body` を `execute.rs` の末尾に、`execute_one_fused`、`execute_checked_fetch` を macro の本体の末尾に移すと、`run_until` の Ir が −0.6〜+5.9% (dma_uart_tx_loop +5.9%、dma_ws2812 +5.1%、blink_sio +4.5%、dualcore_idle +2.2%) 動いた。out-of-line の関数の集合は変わらないので、差は巨大な 1 つの loop 関数の中のレジスタ割り当てと命令選択である。single core の workload の 71b6cf5 との差 (+0.7〜+4.5%) はこの揺れの幅の中にあり、71b6cf5 の値自体もこの幅の中の 1 点である。残る候補は、命令ごとの仕事をさらに減らすことである。たとえば `CpuState::read_reg` / `write_reg` は SP の banking のため register 番号で分岐し、arith_loop の Ir の 11% (`state.rs`) を占める。active な SP を `r[13]` に置き、mode の切り替えで bank する表現にすると、この分岐が無くなる。ただし `sp_main` / `sp_process` を直接使う箇所が約 280 あるので、別の作業とする。
+定義の順序への感度は、この作業では小さくならなかった。`perturb.py` で、hot path の同じ役割の関数 (71b6cf5 では `soc/rp2350/src/cpu/execute.rs` の `apply_shift_c`、`execute_data_proc_imm`、`execute_hot_body`、`execute_one_fused`、`execute_checked_fetch`、後の版では `execute.rs` の前の 3 つ (daa3e59 以降は `apply_imm_shift_c`、`execute_data_proc`) と macro の本体の後の 2 つ) を末尾に移すと、RP2350 の `run_until` の Ir は次のように動いた。71b6cf5 は +0.1〜+11.9% (dma_uart_tx_loop +11.9%、dma_ws2812 +9.4%、dualcore_idle +7.8%)、e9e2145 は −0.8〜+5.4%、daa3e59 は −0.6〜+5.9%、44f3663 は 0.0〜+5.0% (dma_uart_tx_loop +5.0%、dma_ws2812 +4.4%、pio_blink +3.1%、dualcore_idle +3.0%) である。どの版でも、末尾に移すとほとんどの workload で Ir は増える。いまの定義の順序がたまたま有利な配置であり、71b6cf5 の値もそうした 1 点だった。移した後どうしで比べても、44f3663 の dma_uart_tx_loop (104.4) は移す前の 71b6cf5 (104.63) 以下である。ただし、生成コードが定義の順序に左右されにくい構造にするという計画の 2 つ目の目標は達していない。out-of-line の関数の集合は変わらないので、差は巨大な 1 つの loop 関数の中のレジスタ割り当てと命令選択である。これを減らす候補は 4. (macro を外し、slow path を generic でない関数にする) と、`Reg` 型のような decode 時の表現の変更で、どちらも別の作業として残す。
 
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 

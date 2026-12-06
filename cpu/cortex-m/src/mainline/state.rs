@@ -342,13 +342,19 @@ impl<P: MainlineProfile> Registers<P> {
     }
 
     /// Read a register by number (0-15).
+    ///
+    /// `reg` must be below 16; decode only produces 4-bit register fields.
+    /// Release builds mask instead of bounds-checking (a release bounds
+    /// check costs up to +3.3% Ir on the RP2350 fused loop, DESIGN.md
+    /// §10.13), so an out-of-range number aliases `reg & 15` there; debug
+    /// builds panic.
     #[inline(always)]
     pub fn read_reg(&self, reg: u8) -> u32 {
         debug_assert!(reg < 16, "invalid register number: {}", reg);
         self.r[(reg & 15) as usize]
     }
 
-    /// Write a register by number (0-15).
+    /// Write a register by number (0-15); same contract as [`Self::read_reg`].
     #[inline(always)]
     pub fn write_reg(&mut self, reg: u8, value: u32) {
         debug_assert!(reg < 16, "invalid register number: {}", reg);
