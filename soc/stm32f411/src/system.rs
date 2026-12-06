@@ -107,13 +107,13 @@ impl Stm32f411System {
             self.bus.set_now(self.tick);
             return false;
         }
-        self.service_boundary();
+        let deadline = self.service_boundary();
         if self.halt.is_some() {
             return false;
         }
         if self.sleep.kind.is_some() {
             self.tick = Tick(self.tick.0 + 1);
-            self.service_boundary();
+            let _ = self.service_boundary();
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
@@ -147,9 +147,8 @@ impl Stm32f411System {
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
         }
-        let serial_due = self.bus.next_event().is_some_and(|due| due <= self.tick);
-        self.bus.set_now(self.tick);
-        if touched || serial_due {
+        let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
+        if touched || event_due {
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
         }
@@ -163,7 +162,7 @@ impl Stm32f411System {
         }
         self.bus.set_now(self.tick);
         while self.tick < limit && self.halt.is_none() {
-            self.service_boundary();
+            let _ = self.service_boundary();
             if self.halt.is_some() {
                 break;
             }
@@ -172,7 +171,7 @@ impl Stm32f411System {
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
                 self.path_counters.record_sleep(self.tick.0 - before);
-                self.service_boundary();
+                let _ = self.service_boundary();
                 continue;
             }
             let before = self.executed;
@@ -226,18 +225,19 @@ impl Stm32f411System {
         }
     }
 
-    fn service_boundary(&mut self) {
+    fn service_boundary(&mut self) -> Option<Tick> {
+        let mut deadline = self.bus.next_event();
         if !self.boundary_dirty
             && self.sleep.kind.is_none()
             && self.scs.systick_deadline() > self.tick.0
-            && self.bus.next_event().is_none_or(|due| due > self.tick)
+            && deadline.is_none_or(|due| due > self.tick)
             && !self.scs.any_pending()
         {
-            return;
+            return deadline;
         }
         self.boundary_dirty = false;
-        if self.bus.now() != self.tick {
-            self.bus.set_now(self.tick);
+        if self.bus.now() != self.tick && self.bus.set_now_with_deadline(self.tick, deadline) {
+            deadline = self.bus.next_event();
         }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
@@ -245,10 +245,10 @@ impl Stm32f411System {
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         if !self.sleep.wake(&self.cpu, &self.scs) {
-            return;
+            return self.bus.next_event_if_dirty(deadline);
         }
         if !self.scs.any_pending() {
-            return;
+            return self.bus.next_event_if_dirty(deadline);
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
@@ -258,6 +258,7 @@ impl Stm32f411System {
                 self.sleep.observe_pending(&self.scs);
             }
         }
+        self.bus.next_event_if_dirty(deadline)
     }
 
     fn sample_irq_lines(&mut self) {
@@ -285,6 +286,19 @@ impl Stm32f411System {
                 self.scs.nvic.set_line(irq, exti.irq(mask));
             }
         }
+        if self.bus.serial_irq_sample_needed() {
+            self.sample_serial_irq_lines();
+        }
+        if self.bus.tim_irq_sample_needed() {
+            self.sample_tim_irq_lines();
+        }
+        if let Some(reason) = self.bus.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
+        }
+    }
+
+    #[cold]
+    fn sample_serial_irq_lines(&mut self) {
         for (id, irq) in [
             (crate::usart::UsartId::One, 37),
             (crate::usart::UsartId::Two, 38),
@@ -292,13 +306,12 @@ impl Stm32f411System {
         ] {
             self.scs.nvic.set_line(irq, self.bus.usart(id).irq_line());
         }
-        if self.bus.tim_irq_sample_needed() {
-            for irq in [24, 25, 26, 27, 28, 29, 30, 50] {
-                self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
-            }
-        }
-        if let Some(reason) = self.bus.take_unsupported() {
-            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
+    }
+
+    #[cold]
+    fn sample_tim_irq_lines(&mut self) {
+        for irq in [24, 25, 26, 27, 28, 29, 30, 50] {
+            self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
         }
     }
 

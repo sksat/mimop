@@ -84,8 +84,12 @@ pub struct Stm32f411Bus {
     tim: [Tim; 8],
     next_tim_event: std::cell::Cell<Option<Tick>>,
     tim_deadline_dirty: std::cell::Cell<bool>,
+    next_event: std::cell::Cell<Option<Tick>>,
+    events_dirty: std::cell::Cell<bool>,
     tim_irq_dirty: bool,
     tim_irq_active: bool,
+    serial_irq_dirty: bool,
+    serial_irq_active: bool,
     exti_sample_dirty: bool,
     exti_irq_dirty: bool,
     unsupported: Option<&'static str>,
@@ -153,8 +157,12 @@ impl Stm32f411Bus {
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
             next_tim_event: std::cell::Cell::new(None),
             tim_deadline_dirty: std::cell::Cell::new(true),
+            next_event: std::cell::Cell::new(None),
+            events_dirty: std::cell::Cell::new(true),
             tim_irq_dirty: true,
             tim_irq_active: false,
+            serial_irq_dirty: true,
+            serial_irq_active: false,
             exti_sample_dirty: true,
             exti_irq_dirty: true,
             unsupported: None,
@@ -191,7 +199,7 @@ impl Stm32f411Bus {
         for id in UsartId::ALL {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
-        fresh.serial_deadline_dirty.set(true);
+        fresh.invalidate_serial_deadline();
         fresh.set_now(now);
         fresh.reset_exti_sample();
         fresh
@@ -234,37 +242,77 @@ impl Stm32f411Bus {
             .then(|| read_bytes(bytes, offset, width))
     }
 
-    fn refresh_serial_deadline(&self) {
+    fn invalidate_serial_deadline(&mut self) {
+        self.serial_deadline_dirty.set(true);
+        self.events_dirty.set(true);
+        self.serial_irq_dirty = true;
+    }
+
+    fn invalidate_tim_deadline(&mut self) {
+        self.tim_deadline_dirty.set(true);
+        self.events_dirty.set(true);
+        self.tim_irq_dirty = true;
+    }
+
+    #[cold]
+    fn refresh_event_cache(&self) -> Option<Tick> {
         if self.serial_deadline_dirty.replace(false) {
             self.next_serial_event
                 .set(self.usart.iter().filter_map(Usart::next_event).min());
         }
+        if self.tim_deadline_dirty.replace(false) {
+            self.next_tim_event
+                .set(self.tim.iter().filter_map(Tim::next_event).min());
+        }
+        let next = match (self.next_serial_event.get(), self.next_tim_event.get()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, None) => a,
+            (None, b) => b,
+        };
+        self.next_event.set(next);
+        self.events_dirty.set(false);
+        next
     }
 
-    /// Advance HCLK time and route completed frames only when a serial event is due.
+    /// Advance HCLK time and service due peripheral events.
     pub fn set_now(&mut self, now: Tick) {
+        let deadline = self.next_event();
+        self.set_now_with_deadline(now, deadline);
+    }
+
+    pub(crate) fn set_now_with_deadline(&mut self, now: Tick, deadline: Option<Tick>) -> bool {
         if now < self.now {
-            return;
+            return false;
         }
         self.now = now;
-        self.refresh_tim_deadline();
+        let deadline = if self.events_dirty.get() {
+            self.next_event()
+        } else {
+            deadline
+        };
+        let due = deadline.is_some_and(|event| now >= event);
+        if due {
+            self.service_due_events(now);
+        }
+        due
+    }
+
+    #[cold]
+    fn service_due_events(&mut self, now: Tick) {
         if self.next_tim_event.get().is_some_and(|due| now >= due) {
             for tim in &mut self.tim {
                 tim.sync(now);
             }
-            self.tim_deadline_dirty.set(true);
-            self.tim_irq_dirty = true;
-            self.refresh_tim_deadline();
+            self.invalidate_tim_deadline();
         }
-        self.refresh_serial_deadline();
         if self.next_serial_event.get().is_some_and(|due| now >= due) {
             for usart in &mut self.usart {
                 usart.sync(now);
             }
             self.route_completed_tx();
-            self.serial_deadline_dirty.set(true);
-            self.refresh_serial_deadline();
+            self.invalidate_serial_deadline();
         }
+        self.next_event();
     }
     pub(crate) fn now(&self) -> Tick {
         self.now
@@ -299,7 +347,7 @@ impl Stm32f411Bus {
             return false;
         };
         self.usart[id.index()].inject_rx(data, now);
-        self.serial_deadline_dirty.set(true);
+        self.invalidate_serial_deadline();
         true
     }
 
@@ -309,7 +357,7 @@ impl Stm32f411Bus {
             return false;
         };
         let accepted = self.usart[id.index()].push_rx(data, at);
-        self.serial_deadline_dirty.set(true);
+        self.invalidate_serial_deadline();
         accepted
     }
 
@@ -339,21 +387,20 @@ impl Stm32f411Bus {
         }
     }
 
-    /// First pending serial event.
+    /// First pending peripheral event.
+    #[inline]
     pub fn next_event(&self) -> Option<Tick> {
-        self.refresh_serial_deadline();
-        self.refresh_tim_deadline();
-        self.next_serial_event
-            .get()
-            .into_iter()
-            .chain(self.next_tim_event.get())
-            .min()
-    }
-    fn refresh_tim_deadline(&self) {
-        if self.tim_deadline_dirty.replace(false) {
-            self.next_tim_event
-                .set(self.tim.iter().filter_map(Tim::next_event).min());
+        if self.events_dirty.get() {
+            return self.refresh_event_cache();
         }
+        self.next_event.get()
+    }
+
+    pub(crate) fn next_event_if_dirty(&self, previous: Option<Tick>) -> Option<Tick> {
+        if self.events_dirty.get() {
+            return self.next_event();
+        }
+        previous
     }
     /// Return the stored state of a timer instance.
     pub fn tim(&self, id: TimId) -> &Tim {
@@ -370,13 +417,31 @@ impl Stm32f411Bus {
         &self.pwr
     }
     pub(crate) fn tim_irq_sample_needed(&mut self) -> bool {
-        if std::mem::take(&mut self.tim_irq_dirty) {
-            self.tim_irq_active = [24, 25, 26, 27, 28, 29, 30, 50]
-                .iter()
-                .any(|&irq| self.tim_irq(irq));
-            return true;
+        if self.tim_irq_dirty {
+            return self.refresh_tim_irq_active();
         }
         self.tim_irq_active
+    }
+    #[cold]
+    fn refresh_tim_irq_active(&mut self) -> bool {
+        self.tim_irq_dirty = false;
+        self.tim_irq_active = [24, 25, 26, 27, 28, 29, 30, 50]
+            .iter()
+            .any(|&irq| self.tim_irq(irq));
+        true
+    }
+
+    pub(crate) fn serial_irq_sample_needed(&mut self) -> bool {
+        if self.serial_irq_dirty {
+            return self.refresh_serial_irq_active();
+        }
+        self.serial_irq_active
+    }
+    #[cold]
+    fn refresh_serial_irq_active(&mut self) -> bool {
+        self.serial_irq_dirty = false;
+        self.serial_irq_active = self.usart.iter().any(Usart::irq_line);
+        true
     }
     /// Return whether a timer interrupt line is active.
     pub fn tim_irq(&self, irq: usize) -> bool {
@@ -409,7 +474,9 @@ impl Stm32f411Bus {
     }
     /// Take the latest unsupported peripheral operation, if any.
     pub fn take_unsupported(&mut self) -> Option<&'static str> {
-        self.unsupported.take()
+        let reason = self.unsupported?;
+        self.unsupported = None;
+        Some(reason)
     }
     /// MEMRMP requests ride on the same flag because every SYSCFG write sets it.
     pub(crate) fn exti_sample_pending(&self) -> bool {
@@ -449,7 +516,7 @@ impl Stm32f411Bus {
 
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
-        self.serial_deadline_dirty.set(true);
+        self.invalidate_serial_deadline();
         &mut self.usart[id.index()]
     }
 
@@ -600,8 +667,7 @@ impl Stm32f411Bus {
                 self.now,
             );
         }
-        self.tim_deadline_dirty.set(true);
-        self.tim_irq_dirty = true;
+        self.invalidate_tim_deadline();
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
         self.usart[2].set_apb_divider(clocks.apb2_div, self.now);
@@ -614,7 +680,7 @@ impl Stm32f411Bus {
         }
         self.refresh_af_outputs();
         self.route_completed_tx();
-        self.serial_deadline_dirty.set(true);
+        self.invalidate_serial_deadline();
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -629,7 +695,7 @@ impl Stm32f411Bus {
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
             Target::Usart(index, offset) => {
                 let value = self.usart[index].read(offset & !3, self.now);
-                self.serial_deadline_dirty.set(true);
+                self.invalidate_serial_deadline();
                 value
             }
             Target::Dbg(offset) => self.dbg.read(offset & !3),
@@ -638,7 +704,7 @@ impl Stm32f411Bus {
             Target::Pwr(offset) => self.pwr.read(offset & !3),
             Target::Tim(index, offset) => {
                 let v = self.tim[index].read(offset & !3, self.now);
-                self.tim_deadline_dirty.set(true);
+                self.invalidate_tim_deadline();
                 v
             }
         };
@@ -707,7 +773,7 @@ impl Stm32f411Bus {
             }
             Target::Usart(index, offset) => {
                 self.usart[index].write(offset & !3, value, lanes, self.now);
-                self.serial_deadline_dirty.set(true);
+                self.invalidate_serial_deadline();
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.refresh_af_outputs();
                 }
@@ -732,8 +798,7 @@ impl Stm32f411Bus {
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason);
                 }
-                self.tim_deadline_dirty.set(true);
-                self.tim_irq_dirty = true;
+                self.invalidate_tim_deadline();
             }
             _ => {}
         }

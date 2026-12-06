@@ -246,15 +246,15 @@ firmware = "c404405dee8f71f7"
 
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
-ir = 203336650
+ir = 200923799
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
 ticks = 500000
-ir = 148017211
+ir = 134517211
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
-ir = 24563378
+ir = 23574049
 firmware = "52d04464e5861711"
