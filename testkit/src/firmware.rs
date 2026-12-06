@@ -956,6 +956,94 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Build the Nucleo-F411RE Cortex-M4F FreeRTOS integration firmware.
+pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    let flags = [
+        "-mcpu=cortex-m4",
+        "-mthumb",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+    ];
+    let Ok(multilib) = Command::new("arm-none-eabi-gcc")
+        .args(flags)
+        .arg("-print-multi-directory")
+        .output()
+    else {
+        return None;
+    };
+    if !multilib.status.success()
+        || !String::from_utf8_lossy(&multilib.stdout)
+            .trim()
+            .ends_with("v7e-m+fp/hard")
+    {
+        require_toolchain_or_skip("missing ARM v7e-m+fp hard multilib");
+        return None;
+    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let kernel = workspace.join("third_party/freertos-kernel");
+    if !kernel.join("tasks.c").exists() {
+        require_toolchain_or_skip("FreeRTOS-Kernel submodule not initialised");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-freertos"),
+        manifest.join("../../board/nucleo-f411re/tests/firmware-freertos"),
+        manifest.join("../board/nucleo-f411re/tests/firmware-freertos"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("minimal.ld").exists())
+        .unwrap_or(&candidates[0]);
+    let port = kernel.join("portable/GCC/ARM_CM4F");
+    let sources = [
+        dir.join("startup.s"),
+        dir.join("main.c"),
+        dir.join("board.c"),
+        dir.join("libc_min.c"),
+        kernel.join("tasks.c"),
+        kernel.join("list.c"),
+        kernel.join("queue.c"),
+        kernel.join("timers.c"),
+        port.join("port.c"),
+        kernel.join("portable/MemMang/heap_4.c"),
+    ];
+    let out = build_scratch_dir();
+    let mut objects = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let object = out.join(format!("source-{index}.o"));
+        let mut cmd = Command::new("arm-none-eabi-gcc");
+        cmd.args(flags)
+            .args(["-Os", "-ffreestanding", "-nostdlib", "-c"])
+            .arg(repo_prefix_map())
+            .arg("-I")
+            .arg(dir)
+            .arg("-I")
+            .arg(kernel.join("include"))
+            .arg("-I")
+            .arg(&port)
+            .arg(canonical(source))
+            .arg("-o")
+            .arg(&object);
+        run_step(&mut cmd);
+        objects.push(object);
+    }
+    let elf = out.join("firmware.elf");
+    let mut link = Command::new("arm-none-eabi-gcc");
+    link.args(flags)
+        .args(["-nostdlib", "-T"])
+        .arg(dir.join("minimal.ld"));
+    for object in &objects {
+        link.arg(object);
+    }
+    link.args(["-lgcc", "-o"]).arg(&elf);
+    run_step(&mut link);
+    Some(read_elf(&elf))
+}
+
 /// Build the RP2350 FreeRTOS integration firmware for tests and perf workloads.
 pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

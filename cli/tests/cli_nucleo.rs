@@ -1,5 +1,33 @@
 use std::process::Command;
 #[test]
+fn runs_nucleo_freertos_first_tasks() {
+    let Some(elf) = essiun_testkit::firmware::build_f411_freertos(env!("CARGO_MANIFEST_DIR"))
+    else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-freertos");
+    let path = scratch.join("freertos.elf");
+    std::fs::write(&path, elf).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--timeout",
+            "120000",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.starts_with("A 1\nQ 1\nB 1\n"), "{stdout}");
+}
+#[test]
 fn runs_nucleo_firmware_and_checks_registers() {
     let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {

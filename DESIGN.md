@@ -1183,6 +1183,8 @@ STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点
 
 E2E firmware は USART2 の TC を待ってから割り込みなしの SysTick を開始し、COUNTFLAG を数えて LD2 を点滅させる。B1 の PC13 を半周期の開始時に poll し、押下中は周期を短くする。board test は BRR と APB1 分周から UART frame tick、RVR から edge 間隔を導出し、正確な frame 完了 tick と edge tick は ELF fingerprint ごとに pin する。送信開始から押下・解放後まで、`step_one` と複数の `run_until` 分割で全 snapshot と pin trace を比較する。CLI の `--trace` / `--trace-regs` は F411 の PC と register を他の ARM board と同じ形式で表示する。
 
+**FreeRTOS E2E (2026-12-07)**: `board/nucleo-f411re/tests/firmware-freertos/` は FreeRTOS-Kernel V11.3.3 の汎用 `portable/GCC/ARM_CM4F` port を HSI 16 MHz、1 kHz tick で動かす。`testkit/src/firmware.rs` の `build_f411_freertos` が hard-float multilib を確認して起動コード、kernel、port、heap_4 を ELF にする。`board/nucleo-f411re/tests/freertos_e2e.rs` は task A/B、queue、mutex、software timer、tick hook からの通知、USART2 RX の FromISR queue、同一優先度の FP task、BASEPRI 中の SPI4/SPI5 pending 順序、idle WFI、LD2 の 5 tick 間隔を確認する。host は固定の仮想 tick に `ok\n` を注入し、PA2 の transcript を期待ファイルと照合する。最初の 400,000 tick は `step_one` と異なる `run_until` 分割で snapshot、UART frame、GPIO edge を一致させる。DONE tick、最初の SysTick / RX handler entry、FP 反復数、DONE 時の idle count は ELF fingerprint ごとに `firmware_pins::check` で固定する。未知の toolchain fingerprint は RP2350 と同じく strict mode 以外では診断を表示して通す。CLI smoke は `cli/tests/cli_nucleo.rs` にある。
+
 **CPU の接続 (2026-12-06)**: 構成は 2026-12-06 の smart-friend の設計レビューで決めた。
 
 - CPU: `essiun_cortex_m::mainline::CortexM4F` (§10.13) を使い、`soc/stm32f411/src/cpu.rs` で `mainline_fused_entry!(pub(crate))` を展開する。decode cache は `DecodeCache<CortexM4F>`、fetch は `DirectFetch` で、bus の `fetch16_fast` は flash (0 番地の alias を含む) と SRAM だけを返す。1 命令を HCLK の 1 tick とする (RP2350 と同じ近似)。
