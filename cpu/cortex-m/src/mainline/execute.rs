@@ -3120,7 +3120,7 @@ fn execute_data_proc_imm<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
-    use crate::cpu::mainline::test_profile::TestProfile;
+    use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
 
     #[allow(dead_code)]

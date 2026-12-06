@@ -572,7 +572,7 @@ impl<P: MainlineProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::mainline::test_profile::TestProfile;
+    use crate::mainline::test_profile::TestProfile;
     type Apsr = super::Apsr<TestProfile>;
     type CpuState = super::CpuState<TestProfile>;
 

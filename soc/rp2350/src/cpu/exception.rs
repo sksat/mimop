@@ -3,7 +3,7 @@
 //! belong to the RP2350 system layer.
 //!
 //! Profile-generic frame stacking, FP lazy-save handling, and atomic
-//! unstacking live in [`super::mainline::exception`]; this module
+//! unstacking live in [`essiun_cortex_m::mainline::exception`]; this module
 //! re-exports those helpers for the RP2350 facade.
 
 use essiun_core::bus::{BusAccessor, BusError};

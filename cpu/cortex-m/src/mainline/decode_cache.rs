@@ -789,7 +789,7 @@ impl<P: MainlineProfile> DecodeCache<P> {
     /// Tag of the slot `pc` maps to (tests: proves the executor actually
     /// fills the cache instead of bypassing it).
     #[doc(hidden)]
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn tag_at(&self, pc: u32) -> u32 {
         self.peek(pc).1
     }
@@ -925,7 +925,7 @@ mod tests {
             resolve_word(cache, pc, word)
         }
     }
-    use crate::cpu::mainline::test_profile::TestProfile;
+    use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
     use proptest::prelude::*;
 

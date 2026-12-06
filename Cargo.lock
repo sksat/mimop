@@ -1004,6 +1004,7 @@ name = "essiun-cortex-m"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "proptest",
 ]
 
 [[package]]
@@ -1094,6 +1095,7 @@ name = "essiun-rp2350"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-cortex-m",
  "essiun-hazard3",
  "essiun-peripheral-ip",
  "essiun-rp-common",

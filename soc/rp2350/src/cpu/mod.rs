@@ -1,10 +1,10 @@
 pub mod coproc;
-pub use mainline::cortex_m4f;
+pub use essiun_cortex_m::mainline::cortex_m4f;
 pub mod dcp;
 pub mod exception;
 pub(crate) mod fetch_window;
 pub mod gpioc;
-pub mod mainline;
+pub use essiun_cortex_m::mainline;
 pub mod rcp;
 pub mod rp2350_profile;
 
@@ -27,7 +27,7 @@ pub mod state {
     pub use super::{Apsr, CpuState, ExecMode, Registers};
 }
 pub mod execute {
-    crate::mainline_fused_entry!(pub(crate));
+    essiun_cortex_m::mainline_fused_entry!(pub(crate));
     pub use super::mainline::execute::*;
     pub type CpuError = super::mainline::execute::CpuError<super::Rp2350M33>;
     #[allow(hidden_glob_reexports)]

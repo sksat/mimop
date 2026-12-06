@@ -27,6 +27,7 @@ profile = ["essiun-core/profile"]
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
 essiun-hazard3 = { path = "../../cpu/hazard3", version = "0.1.0" }
@@ -34,6 +35,7 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 serde_json = { workspace = true }
 
 [dev-dependencies]
+essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0", features = ["test-support"] }
 essiun-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 num-bigint = "0.5"

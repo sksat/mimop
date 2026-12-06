@@ -6,9 +6,9 @@
 macro_rules! mainline_fused_entry {
     ($vis:vis) => {
         use essiun_core::bus::BusAccessor;
-        use $crate::cpu::mainline::decode::{self, DecodeError, DecodedInsn};
-        use $crate::cpu::mainline::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
-        use $crate::cpu::mainline::execute::{
+        use $crate::mainline::decode::{self, DecodeError, DecodedInsn};
+        use $crate::mainline::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
+        use $crate::mainline::execute::{
             CpuError as CoreCpuError,
             FusedOutcome as CoreFusedOutcome,
             FusedState as CoreFusedState,
@@ -23,16 +23,16 @@ macro_rules! mainline_fused_entry {
             in_it_block as core_in_it_block,
             it_advance as core_it_advance,
         };
-        use $crate::cpu::mainline::fetch_policy::FetchPolicy;
+        use $crate::mainline::fetch_policy::FetchPolicy;
         #[cfg(debug_assertions)]
-        use $crate::cpu::mainline::execute::{
+        use $crate::mainline::execute::{
             IntRegisters as CoreIntRegisters, CONTROL_FPCA as CoreCONTROL_FPCA,
             FPCCR_ADDR as CoreFPCCR_ADDR,
         };
         #[cfg(debug_assertions)]
-        use $crate::cpu::mainline::fp_regs::fpccr;
-        use $crate::cpu::mainline::profile::MainlineProfile;
-        use $crate::cpu::mainline::state::CpuState;
+        use $crate::mainline::fp_regs::fpccr;
+        use $crate::mainline::profile::MainlineProfile;
+        use $crate::mainline::state::CpuState;
         /// Execute one fetched instruction and return compact flags or a fault marker.
         ///
         /// `INLINE_HOT` is true in the fused loops, which inline the hot body; cold
@@ -175,7 +175,7 @@ macro_rules! mainline_fused_entry {
                     if result.is_err() {
                         debug_assert!(CoreIntRegisters::save(&state.reg) == saved);
                         debug_assert_eq!(state.local_monitor, monitor);
-                    } else if !$crate::cpu::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
+                    } else if !$crate::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
                         debug_assert_eq!(state.sp_main, saved.sp_main);
                         debug_assert_eq!(state.sp_process, saved.sp_process);
                     }
@@ -288,7 +288,7 @@ macro_rules! mainline_fused_entry {
                     debug_assert_eq!((state.s, state.fpscr), saved_fp);
                     debug_assert_eq!(state.local_monitor, saved_monitor);
                 } else {
-                    if !$crate::cpu::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
+                    if !$crate::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
                         debug_assert_eq!(state.sp_main, saved.sp_main);
                         debug_assert_eq!(state.sp_process, saved.sp_process);
                     }

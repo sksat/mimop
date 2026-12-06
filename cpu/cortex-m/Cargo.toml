@@ -9,13 +9,20 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun-cortex-m"
-description = "Cortex-M CPU cores for the essiun emulator (ARMv6-M today; ARMv8-M Mainline planned)"
-keywords = ["cortex-m", "arm", "armv6-m", "emulator", "embedded"]
+description = "Cortex-M CPU cores for the essiun emulator (ARMv6-M, ARMv7E-M, and ARMv8-M Mainline)"
+keywords = ["cortex-m", "arm", "armv6-m", "armv8-m", "embedded"]
 categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
 name = "essiun_cortex_m"
 
+[features]
+# Exposes test-only inspection helpers to dependent crate tests.
+test-support = []
+
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
+
+[dev-dependencies]
+proptest = { workspace = true }
