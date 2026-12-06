@@ -18,6 +18,9 @@ pub struct Scs {
     cfsr: u32,
     hfsr: u32,
     dfsr: u32,
+    /// Cortex-M4 implements MMFAR and BFAR as one physical register, which is
+    /// why MMARVALID and BFARVALID are mutually exclusive (PM0214 4.4.15,
+    /// Cortex-M4 Devices Generic User Guide 4.3.11).
     mmfar: u32,
     cpacr: u32,
     fpccr: u32,
@@ -487,6 +490,9 @@ impl Scs {
                         _ => 0xf0f0_0000,
                     }
             }
+            // Active bits are architecturally read/write so an RTOS can restore
+            // a saved context; keeping the stack consistent is software's job
+            // (DDI 0403E B3.2.13, PM0214 4.4.9).
             0xd24 => self.shcsr = value & 0x0007_fd8b,
             0xd28 => self.cfsr &= !value,
             0xd2c => self.hfsr &= !value,
