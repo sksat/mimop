@@ -107,6 +107,8 @@ pub struct Stm32f411Snapshot {
     pub rcc: RccSnapshot,
     pub gpio: [GpioSnapshot; 6],
     pub usart: [UsartSnapshot; 3],
+    pub syscfg: [u32; 7],
+    pub exti: [u32; 6],
 }
 
 impl Stm32f411Snapshot {
@@ -216,6 +218,8 @@ impl Stm32f411Snapshot {
                     tx_in_flight,
                 }
             }),
+            syscfg: [0, 4, 8, 12, 16, 20, 32].map(|offset| sys.bus().syscfg().read(offset)),
+            exti: [0, 4, 8, 12, 16, 20].map(|offset| sys.bus().exti().read(offset)),
         }
     }
 }

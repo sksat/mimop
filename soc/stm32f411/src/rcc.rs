@@ -94,11 +94,13 @@ pub enum PeripheralId {
     Usart2,
     /// USART6.
     Usart6,
+    /// System configuration controller.
+    Syscfg,
 }
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -108,6 +110,7 @@ impl PeripheralId {
         Self::Usart1,
         Self::Usart2,
         Self::Usart6,
+        Self::Syscfg,
     ];
 
     /// Model block driven by this RCC line.
@@ -123,6 +126,7 @@ impl PeripheralId {
             Self::Usart1 => PeripheralBlock::Usart(UsartId::One),
             Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
             Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
+            Self::Syscfg => PeripheralBlock::Syscfg,
         }
     }
 }
@@ -134,6 +138,8 @@ pub enum PeripheralBlock {
     Gpio(crate::gpio::PortId),
     /// USART instance.
     Usart(crate::usart::UsartId),
+    /// System configuration controller.
+    Syscfg,
 }
 
 /// First invalid PLL operating constraint (RM0383 §6.3.2).
@@ -462,6 +468,7 @@ impl Rcc {
             PeripheralId::Usart2 => (0x40 / 4, 17),
             PeripheralId::Usart1 => (0x44 / 4, 4),
             PeripheralId::Usart6 => (0x44 / 4, 5),
+            PeripheralId::Syscfg => (0x44 / 4, 14),
         }
     }
 

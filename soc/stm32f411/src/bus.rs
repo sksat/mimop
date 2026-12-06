@@ -13,10 +13,12 @@
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     dbgmcu::Dbgmcu,
+    exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
     memory_map as m,
     rcc::{PeripheralBlock, PeripheralId, Rcc},
+    syscfg::Syscfg,
     usart::{Usart, UsartId},
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -49,6 +51,8 @@ enum Target {
     Gpio(usize, u32),
     Usart(usize, u32),
     Dbg(u32),
+    Syscfg(u32),
+    Exti(u32),
 }
 
 /// One observed GPIO pad level transition.
@@ -70,6 +74,9 @@ pub struct Stm32f411Bus {
     usart: [Usart; 3],
     pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
     dbg: Dbgmcu,
+    syscfg: Syscfg,
+    exti: Exti,
+    unsupported: Option<&'static str>,
     now: Tick,
     next_serial_event: std::cell::Cell<Option<Tick>>,
     serial_deadline_dirty: std::cell::Cell<bool>,
@@ -128,6 +135,9 @@ impl Stm32f411Bus {
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dbg: Dbgmcu::new(),
+            syscfg: Syscfg::new(),
+            exti: Exti::new(),
+            unsupported: None,
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
             serial_deadline_dirty: std::cell::Cell::new(false),
@@ -163,6 +173,7 @@ impl Stm32f411Bus {
         }
         fresh.serial_deadline_dirty.set(true);
         fresh.set_now(now);
+        fresh.reset_exti_sample();
         fresh
     }
 
@@ -305,6 +316,28 @@ impl Stm32f411Bus {
         &self.gpio[id.index()]
     }
 
+    /// Inspect EXTI registers (RM0383 §10.3).
+    pub fn exti(&self) -> &Exti {
+        &self.exti
+    }
+    /// Inspect SYSCFG registers (RM0383 §7.2).
+    pub fn syscfg(&self) -> &Syscfg {
+        &self.syscfg
+    }
+    pub(crate) fn take_unsupported(&mut self) -> Option<&'static str> {
+        self.unsupported.take()
+    }
+    pub(crate) fn sample_exti(&mut self) -> bool {
+        let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
+        let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
+        self.exti.sample(&ports, &codes);
+        self.exti.take_event()
+    }
+    fn reset_exti_sample(&mut self) {
+        let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
+        self.exti.reset_sample(&ports);
+    }
+
     /// Mutably access GPIO pad hooks or registers.
     pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
         &mut self.gpio[id.index()]
@@ -361,6 +394,12 @@ impl Stm32f411Bus {
         if (m::RCC_BASE..m::RCC_BASE + 0x400).contains(&address) {
             return Some(Target::Rcc(address - m::RCC_BASE));
         }
+        if (m::SYSCFG_BASE..m::SYSCFG_BASE + 0x400).contains(&address) {
+            return Some(Target::Syscfg(address - m::SYSCFG_BASE));
+        }
+        if (m::EXTI_BASE..m::EXTI_BASE + 0x400).contains(&address) {
+            return Some(Target::Exti(address - m::EXTI_BASE));
+        }
         if (m::FLASH_INTERFACE_BASE..m::FLASH_INTERFACE_BASE + 0x400).contains(&address) {
             return Some(Target::FlashIf(address - m::FLASH_INTERFACE_BASE));
         }
@@ -387,6 +426,7 @@ impl Stm32f411Bus {
         match target {
             Target::Gpio(index, _) => Some(PortId::ALL[index].peripheral_id()),
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
+            Target::Syscfg(_) => Some(PeripheralId::Syscfg),
             _ => None,
         }
     }
@@ -403,6 +443,7 @@ impl Stm32f411Bus {
                 match id.block() {
                     PeripheralBlock::Gpio(port) => self.gpio[port.index()].reset_registers(port),
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
+                    PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                 }
             }
             if on {
@@ -448,6 +489,8 @@ impl Stm32f411Bus {
                 value
             }
             Target::Dbg(offset) => self.dbg.read(offset & !3),
+            Target::Syscfg(offset) => self.syscfg.read(offset & !3),
+            Target::Exti(offset) => self.exti.read(offset & !3),
         };
         Ok((word & lanes) >> ((address & 3) * 8))
     }
@@ -519,6 +562,12 @@ impl Stm32f411Bus {
                 }
             }
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
+            Target::Syscfg(offset) => {
+                if self.syscfg.write(offset & !3, value, lanes) {
+                    self.unsupported = Some("unsupported: SYSCFG MEMRMP non-flash alias");
+                }
+            }
+            Target::Exti(offset) => self.exti.write(offset & !3, value, lanes),
             _ => {}
         }
         Ok(())

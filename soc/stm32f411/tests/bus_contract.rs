@@ -280,10 +280,13 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
             essiun_stm32f411::rcc::PeripheralBlock::Usart(usart) => {
                 assert_eq!(usart.peripheral_id(), id);
             }
+            essiun_stm32f411::rcc::PeripheralBlock::Syscfg => {
+                assert_eq!(id, PeripheralId::Syscfg);
+            }
         }
     }
     assert_eq!(
-        PortId::ALL.len() + UsartId::ALL.len(),
+        PortId::ALL.len() + UsartId::ALL.len() + 1,
         PeripheralId::ALL.len()
     );
 }

@@ -1,12 +1,14 @@
 use essiun_core::time::Tick;
 use essiun_stm32f411::{
     dbgmcu::Dbgmcu,
+    exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PortId},
     memory_map as map,
     rcc::Rcc,
     rcc::bit as rcc_bit,
     silicon_map,
+    syscfg::Syscfg,
     usart::Usart,
 };
 
@@ -132,6 +134,7 @@ const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[
     ),
 ];
 const FIELD_DEVIATIONS: &[(&str, &str, u32, &str)] = &[
+    ("SYSCFG", "CMPCR", 1, "RM0383 §7.2.7 CMP_PD is writable"),
     (
         "RCC",
         "APB2ENR",
@@ -235,7 +238,7 @@ fn offsets_resets_and_writable_field_masks() {
         .collect::<Vec<_>>();
     for name in [
         "RCC", "FLASH", "GPIOA", "GPIOB", "GPIOC", "GPIOD", "GPIOE", "GPIOH", "USART1", "USART2",
-        "USART6", "DBG",
+        "USART6", "DBG", "SYSCFG", "EXTI",
     ] {
         let p = peripherals
             .iter()
@@ -264,6 +267,8 @@ fn offsets_resets_and_writable_field_masks() {
             "USART2" => map::USART2_BASE,
             "USART6" => map::USART6_BASE,
             "DBG" => map::DBGMCU_BASE,
+            "SYSCFG" => map::SYSCFG_BASE,
+            "EXTI" => map::EXTI_BASE,
             _ => unreachable!(),
         };
         assert_eq!(value(p, "baseAddress"), Some(base), "{name} baseAddress");
@@ -275,6 +280,8 @@ fn offsets_resets_and_writable_field_masks() {
             ],
             "FLASH" => &[0, 4, 8, 12, 16, 20],
             "DBG" => &[0, 4, 8, 12],
+            "SYSCFG" => &[0, 4, 8, 12, 16, 20, 32],
+            "EXTI" => &[0, 4, 8, 12, 16, 20],
             n if n.starts_with("GPIO") => &[0, 4, 8, 12, 16, 20, 24, 28, 32, 36],
             _ => &[0, 4, 8, 12, 16, 20, 24],
         };
@@ -305,6 +312,8 @@ fn offsets_resets_and_writable_field_masks() {
                 "GPIOE" => GpioPort::new(PortId::E).read(o),
                 "GPIOH" => GpioPort::new(PortId::H).read(o),
                 "DBG" => Dbgmcu::new().read(o),
+                "SYSCFG" => Syscfg::new().read(o),
+                "EXTI" => Exti::new().read(o),
                 _ => Usart::new().read(o, Tick(0)),
             };
             if rn == "IDR" {
@@ -345,6 +354,8 @@ fn offsets_resets_and_writable_field_masks() {
                     GpioPort::writable_mask(o)
                 }
                 "DBG" => Dbgmcu::writable_mask(o),
+                "SYSCFG" => Syscfg::writable_mask(o),
+                "EXTI" => Exti::writable_mask(o),
                 _ => Usart::writable_mask(o),
             };
             let allowed_extra = FIELD_DEVIATIONS

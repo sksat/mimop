@@ -23,6 +23,10 @@ pub const GPIOE_BASE: u32 = 0x4002_1000;
 pub const GPIOH_BASE: u32 = 0x4002_1c00;
 /// RCC base.
 pub const RCC_BASE: u32 = 0x4002_3800;
+/// SYSCFG base (RM0383 §7.2).
+pub const SYSCFG_BASE: u32 = 0x4001_3800;
+/// EXTI base (RM0383 §10.3).
+pub const EXTI_BASE: u32 = 0x4001_3c00;
 /// Flash interface base.
 pub const FLASH_INTERFACE_BASE: u32 = 0x4002_3c00;
 /// USART2 base.

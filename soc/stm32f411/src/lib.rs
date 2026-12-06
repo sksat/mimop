@@ -6,6 +6,7 @@ pub mod cpu_bus;
 pub mod dbgmcu;
 pub mod elf;
 pub(crate) mod exception;
+pub mod exti;
 pub mod flash_interface;
 pub mod gpio;
 pub mod memory_map;
@@ -16,6 +17,7 @@ pub mod scs;
 pub mod silicon_map;
 pub mod sleep;
 pub mod snapshot;
+pub mod syscfg;
 pub mod system;
 pub mod usart;
 

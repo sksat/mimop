@@ -261,6 +261,29 @@ impl Stm32f411System {
     }
 
     fn sample_irq_lines(&mut self) {
+        if self.bus.sample_exti() {
+            self.sleep.event = true;
+        }
+        if let Some(reason) = self.bus.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc));
+        }
+        let exti = self.bus.exti();
+        for (irq, mask) in [
+            (1, 1 << 16),
+            (2, 1 << 21),
+            (3, 1 << 22),
+            (6, 1 << 0),
+            (7, 1 << 1),
+            (8, 1 << 2),
+            (9, 1 << 3),
+            (10, 1 << 4),
+            (23, 0x3e0),
+            (40, 0xfc00),
+            (41, 1 << 17),
+            (42, 1 << 18),
+        ] {
+            self.scs.nvic.set_line(irq, exti.irq(mask));
+        }
         for (id, irq) in [
             (crate::usart::UsartId::One, 37),
             (crate::usart::UsartId::Two, 38),
