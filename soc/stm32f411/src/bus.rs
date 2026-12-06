@@ -76,6 +76,8 @@ pub struct Stm32f411Bus {
     dbg: Dbgmcu,
     syscfg: Syscfg,
     exti: Exti,
+    exti_sample_dirty: bool,
+    exti_irq_dirty: bool,
     unsupported: Option<&'static str>,
     now: Tick,
     next_serial_event: std::cell::Cell<Option<Tick>>,
@@ -137,6 +139,8 @@ impl Stm32f411Bus {
             dbg: Dbgmcu::new(),
             syscfg: Syscfg::new(),
             exti: Exti::new(),
+            exti_sample_dirty: true,
+            exti_irq_dirty: true,
             unsupported: None,
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
@@ -201,10 +205,14 @@ impl Stm32f411Bus {
 
     /// Inspect side-effect-free memory.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
-        let (bytes, offset) = match Self::decode(address)? {
-            Target::Flash(i) => (&self.flash, i),
-            Target::Sram(i) => (&self.sram, i),
-            _ => return None,
+        let (bytes, offset) = if address < m::FLASH_SIZE {
+            (&self.flash, address as usize)
+        } else if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
+            (&self.flash, (address - m::FLASH_BASE) as usize)
+        } else if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+            (&self.sram, (address - m::SRAM_BASE) as usize)
+        } else {
+            return None;
         };
         (width <= 4 && offset.checked_add(width)? <= bytes.len())
             .then(|| read_bytes(bytes, offset, width))
@@ -295,6 +303,7 @@ impl Stm32f411Bus {
     }
 
     fn refresh_af_outputs(&mut self) {
+        self.exti_sample_dirty = true;
         for port in PortId::ALL {
             for pin in 0..16 {
                 let enabled = self
@@ -327,11 +336,24 @@ impl Stm32f411Bus {
     pub(crate) fn take_unsupported(&mut self) -> Option<&'static str> {
         self.unsupported.take()
     }
+    /// MEMRMP requests ride on the same flag because every SYSCFG write sets it.
+    pub(crate) fn exti_sample_pending(&self) -> bool {
+        self.exti_sample_dirty
+    }
     pub(crate) fn sample_exti(&mut self) -> bool {
+        self.exti_sample_dirty = false;
+        let old_pending = self.exti.read(0x14);
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
         self.exti.sample(&ports, &codes);
+        self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
         self.exti.take_event()
+    }
+    pub(crate) fn take_exti_irq_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.exti_irq_dirty)
+    }
+    pub(crate) fn invalidate_exti_irq(&mut self) {
+        self.exti_irq_dirty = true;
     }
     fn reset_exti_sample(&mut self) {
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
@@ -340,6 +362,8 @@ impl Stm32f411Bus {
 
     /// Mutably access GPIO pad hooks or registers.
     pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
+        // Mutable host GPIO access may change an EXTI input before the next boundary.
+        self.exti_sample_dirty = true;
         &mut self.gpio[id.index()]
     }
 
@@ -415,11 +439,9 @@ impl Stm32f411Bus {
         if !address.is_multiple_of(len) {
             return Err(BusError::Alignment { address, width });
         }
-        let target = Self::decode(address).ok_or(BusError::Unmapped { address })?;
-        if Self::decode(address + len - 1).is_none() {
-            return Err(BusError::Unmapped { address });
-        }
-        Ok(target)
+        // Every block starts on and spans a multiple of 4 bytes, so an access
+        // aligned to its own width cannot straddle a block boundary.
+        Self::decode(address).ok_or(BusError::Unmapped { address })
     }
 
     fn id(target: Target) -> Option<PeripheralId> {
@@ -436,6 +458,8 @@ impl Stm32f411Bus {
     }
 
     fn refresh_rcc(&mut self) {
+        // Clock and reset writes can change GPIO and SYSCFG routing state.
+        self.exti_sample_dirty = true;
         let clocks = self.rcc.clocks();
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
@@ -522,6 +546,7 @@ impl Stm32f411Bus {
             }
             Target::FlashIf(offset) => self.flash_if.write(offset & !3, value, lanes),
             Target::Gpio(index, offset) => {
+                self.exti_sample_dirty = true;
                 let old_output = self
                     .pad_edges
                     .as_ref()
@@ -563,11 +588,19 @@ impl Stm32f411Bus {
             }
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
             Target::Syscfg(offset) => {
+                self.exti_sample_dirty = true;
                 if self.syscfg.write(offset & !3, value, lanes) {
                     self.unsupported = Some("unsupported: SYSCFG MEMRMP non-flash alias");
                 }
             }
-            Target::Exti(offset) => self.exti.write(offset & !3, value, lanes),
+            Target::Exti(offset) => {
+                let old_mask = self.exti.read(0);
+                let old_pending = self.exti.read(0x14);
+                self.exti.write(offset & !3, value, lanes);
+                self.exti_sample_dirty = true;
+                self.exti_irq_dirty |=
+                    self.exti.read(0) != old_mask || self.exti.read(0x14) != old_pending;
+            }
             _ => {}
         }
         Ok(())

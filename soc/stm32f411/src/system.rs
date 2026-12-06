@@ -261,28 +261,29 @@ impl Stm32f411System {
     }
 
     fn sample_irq_lines(&mut self) {
-        if self.bus.sample_exti() {
-            self.sleep.event = true;
+        if self.bus.exti_sample_pending() {
+            self.sample_exti_inputs();
         }
-        if let Some(reason) = self.bus.take_unsupported() {
-            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc));
-        }
-        let exti = self.bus.exti();
-        for (irq, mask) in [
-            (1, 1 << 16),
-            (2, 1 << 21),
-            (3, 1 << 22),
-            (6, 1 << 0),
-            (7, 1 << 1),
-            (8, 1 << 2),
-            (9, 1 << 3),
-            (10, 1 << 4),
-            (23, 0x3e0),
-            (40, 0xfc00),
-            (41, 1 << 17),
-            (42, 1 << 18),
-        ] {
-            self.scs.nvic.set_line(irq, exti.irq(mask));
+        // An asserted line is re-applied every time, like the USART lines, so
+        // an ICPR clear while EXTI PR & IMR still hold the level re-pends it.
+        if self.bus.take_exti_irq_dirty() || self.bus.exti().irq(0x7f_ffff) {
+            let exti = self.bus.exti();
+            for (irq, mask) in [
+                (1, 1 << 16),
+                (2, 1 << 21),
+                (3, 1 << 22),
+                (6, 1 << 0),
+                (7, 1 << 1),
+                (8, 1 << 2),
+                (9, 1 << 3),
+                (10, 1 << 4),
+                (23, 0x3e0),
+                (40, 0xfc00),
+                (41, 1 << 17),
+                (42, 1 << 18),
+            ] {
+                self.scs.nvic.set_line(irq, exti.irq(mask));
+            }
         }
         for (id, irq) in [
             (crate::usart::UsartId::One, 37),
@@ -290,6 +291,16 @@ impl Stm32f411System {
             (crate::usart::UsartId::Six, 71),
         ] {
             self.scs.nvic.set_line(irq, self.bus.usart(id).irq_line());
+        }
+    }
+
+    #[cold]
+    fn sample_exti_inputs(&mut self) {
+        if self.bus.sample_exti() {
+            self.sleep.event = true;
+        }
+        if let Some(reason) = self.bus.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc));
         }
     }
 
@@ -488,6 +499,7 @@ impl Stm32f411System {
     /// Allow host setup of system control state before execution.
     pub fn scs_mut(&mut self) -> &mut Scs {
         self.boundary_dirty = true;
+        self.bus.invalidate_exti_irq();
         &mut self.scs
     }
     /// Read current HCLK; firmware SYSCLK switches change this value.

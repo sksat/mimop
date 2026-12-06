@@ -207,6 +207,16 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
 }
 
 #[test]
+fn host_pad_change_between_run_until_calls_is_sampled() {
+    let mut s = machine();
+    s.cpu_write32(m::EXTI_BASE + 0x08, 1).unwrap();
+    s.run_until(essiun_core::time::Tick(10));
+    s.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
+    s.run_until(essiun_core::time::Tick(11));
+    assert_eq!(s.cpu_read32(m::EXTI_BASE + 0x14).unwrap() & 1, 1);
+}
+
+#[test]
 fn firmware_bsrr_store_uses_live_output_input_path() {
     let mut s = machine();
     s.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
@@ -248,4 +258,19 @@ fn non_flash_memrmp_request_halts_visibly() {
     s.cpu_write32(m::SYSCFG_BASE, 2).unwrap();
     assert!(!s.step_one());
     assert!(s.halt_reason().unwrap().contains("SYSCFG MEMRMP"));
+}
+
+// EXTI drives NVIC by level: clearing ICPR while PR & IMR still hold the line
+// must re-pend at the next boundary even though no EXTI register changed.
+#[test]
+fn held_exti_line_repends_after_icpr_clear() {
+    let mut s = machine();
+    s.cpu_write32(m::EXTI_BASE, 1).unwrap();
+    s.cpu_write32(m::EXTI_BASE + 0x10, 1).unwrap();
+    s.step_one();
+    assert_ne!(s.snapshot().scs.nvic_pending[0] & (1 << 6), 0);
+    s.cpu_write32(0xe000_e280, 1 << 6).unwrap();
+    assert_eq!(s.snapshot().scs.nvic_pending[0] & (1 << 6), 0);
+    s.step_one();
+    assert_ne!(s.snapshot().scs.nvic_pending[0] & (1 << 6), 0);
 }
