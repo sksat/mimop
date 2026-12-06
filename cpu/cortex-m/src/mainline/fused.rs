@@ -1,3 +1,14 @@
+//! Shared fused-loop entry for the Mainline core.
+//!
+//! The SoC crates inline `execute_one_cached_classified` into their fused
+//! loops. Every `#[inline(never)]` function here becomes an upstream generic
+//! instance exported from the SoC crate, so those slow paths must stay rare:
+//! a hot instruction class belongs in the inlined arms, not behind them.
+//! rustc places upstream instances in the SoC codegen unit by symbol name, so
+//! the fused loop's code does not depend on the definition order in this
+//! file. That rests on rustc's ordering, not on this crate: re-run the
+//! reorder and rename probes when the toolchain changes (DESIGN.md §10.13).
+
 use super::decode::{self, DecodeError, DecodedInsn};
 use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
 #[cfg(debug_assertions)]
