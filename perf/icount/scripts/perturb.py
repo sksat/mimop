@@ -15,7 +15,8 @@ usage: perturb.py SRC_TREE OUT_TREE FILE:FN[,FN...] [FILE:FN...]
 FILE is relative to the tree. A function is located by its `fn NAME` line
 (any visibility, any indentation, so items inside a macro body work too)
 together with the doc comments and attributes directly above it, and ends
-at the first line that closes its brace at the same indentation. Missing
+at the first line that closes its brace at the same indentation; the span
+must also balance its braces there. Missing, duplicated or ambiguous
 functions are an error so a stale probe fails loudly.
 """
 import re
@@ -26,21 +27,37 @@ from pathlib import Path
 
 def cut(lines, name):
     pat = re.compile(rf"^(\s*)(pub(\([^)]*\))?\s+)?(const\s+)?(unsafe\s+)?fn\s+{re.escape(name)}\b")
-    for i, line in enumerate(lines):
-        m = pat.match(line)
-        if not m:
-            continue
-        indent = m.group(1)
-        start = i
-        while start > 0 and re.match(rf"^{indent}(///|#\[|//)", lines[start - 1]):
-            start -= 1
-        end = i
-        while lines[end].rstrip("\n") != f"{indent}}}":
-            end += 1
-            if end == len(lines):
-                sys.exit(f"{name}: no closing brace at indentation {len(indent)}")
-        return lines[:start] + lines[end + 1:], lines[start:end + 1], indent, start
-    sys.exit(f"{name}: not found")
+    hits = [i for i, line in enumerate(lines) if pat.match(line)]
+    if not hits:
+        sys.exit(f"{name}: not found")
+    if len(hits) > 1:
+        sys.exit(f"{name}: defined {len(hits)} times; the probe would move the wrong one")
+    i = hits[0]
+    indent = pat.match(lines[i]).group(1)
+    start = i
+    while start > 0 and re.match(rf"^{indent}(///|#\[|//)", lines[start - 1]):
+        start -= 1
+    above = lines[start - 1].rstrip() if start > 0 else ""
+    if above.endswith("]") or above.endswith(")]") or above.endswith(","):
+        sys.exit(f"{name}: the line above looks like the tail of a multi-line attribute")
+    end = i
+    while lines[end].rstrip("\n") != f"{indent}}}":
+        end += 1
+        if end == len(lines):
+            sys.exit(f"{name}: no closing brace at indentation {len(indent)}")
+    # Cross-check the indentation rule with brace balance so a one-line
+    # item or a brace followed by a comment cannot silently drag the
+    # following items along.
+    depth = 0
+    for k in range(i, end + 1):
+        code = lines[k].split("//", 1)[0]
+        depth += code.count("{") - code.count("}")
+        if depth == 0 and "{" in "".join(lines[i:k + 1]):
+            if k != end:
+                sys.exit(f"{name}: braces balance at line {k + 1}, before the closing "
+                         f"line {end + 1}; refusing to move an ambiguous span")
+            break
+    return lines[:start] + lines[end + 1:], lines[start:end + 1], indent, start
 
 
 def main():

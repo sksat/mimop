@@ -3393,8 +3393,11 @@ impl Rp2350System {
         true
     }
 
-    /// Core-local bindings must stay distinct while CPU0 and CPU1 share
-    /// one ordered stream of bus effects within each tick.
+    /// Run CPU0 then CPU1 with one bus; the context type `CoreCtx<CORE>`
+    /// selects each core's bindings, so there is no per-core swap. Core-local
+    /// bindings must stay distinct while both cores share one ordered stream
+    /// of bus effects within each tick. Sleeping cores are skipped; exit
+    /// instructions finish outside the bus borrow, preserving same-tick order.
     #[inline(never)]
     fn run_dual_quiet<const INLINE_DMA: bool>(&mut self, end: Tick, inline_pio: bool) -> bool {
         self.quiet_loop_entries += 1;

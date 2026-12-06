@@ -168,7 +168,10 @@ pub struct Rcp {
 /// The RCP as seen by one executing core.
 pub struct RcpPort<'a> {
     pub rcp: &'a mut Rcp,
-    /// Executing core (0 or 1).
+    /// Executing core (0 or 1) for buses without a core context. The dual
+    /// quiet loop shares one port between both cores and leaves this at 0,
+    /// so CP7 dispatch must prefer `BusAccessor::core_id(ctx)` and call
+    /// [`execute_on`]; [`execute`] is only correct for single-core callers.
     pub core_id: usize,
 }
 
@@ -378,6 +381,7 @@ fn check(cond: bool, kind: RcpFaultKind) -> Result<(), RcpFaultKind> {
 }
 
 /// Execute a CP7 request on core `port.core_id` (CPACR already passed).
+/// Not for the dual quiet loop, whose port does not track the running core.
 /// On `Err` no RCP state has changed.
 pub fn execute(
     port: &mut RcpPort<'_>,
