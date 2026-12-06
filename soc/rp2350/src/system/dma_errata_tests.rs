@@ -12,12 +12,14 @@ fn mmio_write(sys: &mut Rp2350System, offset: u32, value: u32) {
         bus: &mut sys.bus,
         periph: &mut sys.periph,
         dma: &mut sys.dma,
-        nvic: &mut sys.nvic0,
-        scs: &mut sys.scs0,
-        irq_mask: crate::nvic::IrqMask::default(),
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
-        core_id: 0,
+        local: CoreBusBinding {
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            core_id: 0,
+        },
         effects: &mut effects,
     };
     bus.write32(&(), DMA + offset, value).unwrap();
@@ -29,12 +31,14 @@ fn mmio_read(sys: &mut Rp2350System, offset: u32) -> u32 {
         bus: &mut sys.bus,
         periph: &mut sys.periph,
         dma: &mut sys.dma,
-        nvic: &mut sys.nvic0,
-        scs: &mut sys.scs0,
-        irq_mask: crate::nvic::IrqMask::default(),
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
-        core_id: 0,
+        local: CoreBusBinding {
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            core_id: 0,
+        },
         effects: &mut effects,
     };
     bus.read32(&(), DMA + offset).unwrap()

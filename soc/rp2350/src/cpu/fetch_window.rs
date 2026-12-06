@@ -51,9 +51,9 @@ impl FetchWindow {
     }
 }
 
-pub(crate) trait WindowFetch {
+pub(crate) trait WindowFetch<Ctx> {
     /// Return a window containing the requested halfword, or EMPTY.
-    fn fetch_window(&self, pc: u32) -> FetchWindow;
+    fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow;
     fn fetch_memory(&self, memory: Memory) -> &FlatMemory;
     #[cfg(test)]
     fn window_read16(&self, window: &FetchWindow, addr: u32) -> u16;
@@ -78,7 +78,7 @@ impl CachedFetchWindow {
 
 pub use super::mainline::fetch_policy::{DirectFetch, FetchPolicy};
 
-impl<Ctx, B: WindowFetch + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetchWindow {
+impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetchWindow {
     #[inline(always)]
     fn word(&mut self, bus: &B, _: &Ctx, addr: u32) -> Option<u32> {
         if addr & 1 != 0 || addr.wrapping_sub(self.window.lo) >= self.word_starts {
@@ -92,7 +92,7 @@ impl<Ctx, B: WindowFetch + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetch
     #[inline(always)]
     fn halfword(&mut self, bus: &B, ctx: &Ctx, addr: u32) -> Option<u16> {
         if !self.window.contains(addr) {
-            self.window = bus.fetch_window(addr);
+            self.window = bus.fetch_window(ctx, addr);
             self.word_starts = self.window.len.saturating_sub(3);
             if self.window.len == 0 {
                 return bus.fetch16_fast(ctx, addr);

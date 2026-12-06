@@ -71,25 +71,30 @@ struct QuietExpected {
     identity: Option<(*const Nvic, *const Scs, *const Mpu)>,
 }
 
-/// Execute against the already bound core view; leave exits to the shared tail.
+/// Select the core through `Ctx`; leave exits to the shared tail.
 #[inline(always)]
-fn quiet_step<const CORE: usize>(
+fn quiet_step<'a, 'm, const CORE: usize, Ctx, L, P>(
     state: &mut crate::cpu::CpuState,
-    cpu_bus: &mut MpuCheckedBus<'_, SystemBus<'_>>,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     decode_cache: &mut DecodeCache,
     window: &mut crate::cpu::fetch_window::CachedFetchWindow,
     fused: &mut crate::cpu::execute::FusedState,
     profile: &mut ProfileCounters,
     expected: &QuietExpected,
-) -> Option<QuietExit> {
+) -> Option<QuietExit>
+where
+    L: CoreBusStorage<'a, Ctx>,
+    P: crate::mpu::MpuPolicyStorage<'m, Ctx>,
+{
     use crate::cpu::decode_cache::InsnFlags;
     debug_assert_eq!(state.mode, expected.mode);
     let (pc_before, it_before) = (state.pc, state.it_state);
     let result = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
         state,
         cpu_bus,
-        &(),
+        ctx,
         ports,
         decode_cache,
         window,
@@ -110,7 +115,7 @@ fn quiet_step<const CORE: usize>(
                     && state.mode == crate::cpu::ExecMode::Handler
                     && crate::cpu::exception::is_exc_return(state.pc))
                 || (flags.has(InsnFlags::MEM)
-                    && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
+                    && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written_for(ctx)))
         };
         if must_exit {
             return Some((fused.finish(result), pc_before, it_before));
@@ -119,27 +124,37 @@ fn quiet_step<const CORE: usize>(
     debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
     debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
     debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
-    debug_assert!(!cpu_bus.regs_written());
+    debug_assert!(!cpu_bus.regs_written_for(ctx));
     debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
     debug_assert_eq!(
         crate::cpu::coproc::is_privileged(state),
         expected.privileged
     );
     debug_assert_eq!(
-        mpu_negative_priority(cpu_bus.mpu(), state, cpu_bus.inner().scs),
+        mpu_negative_priority(
+            cpu_bus.mpu_for(ctx),
+            state,
+            cpu_bus.inner().local.core(ctx).scs
+        ),
         expected.negative
     );
     debug_assert_eq!(crate::sysexc::icsr_mask_of(state), expected.irq_mask);
     profile.inc_cpu_steps();
 
     if let Some(identity) = expected.identity {
-        debug_assert_eq!(cpu_bus.inner().irq_mask, expected.irq_mask);
-        debug_assert_eq!(ports.rcp.as_ref().unwrap().core_id, CORE);
-        cpu_bus.debug_assert_policy(expected.privileged, expected.negative);
-        debug_assert_eq!(cpu_bus.inner().core_id, CORE as u32);
-        debug_assert_eq!(cpu_bus.inner().nvic as *const Nvic, identity.0);
-        debug_assert_eq!(cpu_bus.inner().scs as *const Scs, identity.1);
-        debug_assert_eq!(cpu_bus.mpu() as *const Mpu, identity.2);
+        debug_assert_eq!(cpu_bus.inner().local.core(ctx).irq_mask, expected.irq_mask);
+        debug_assert_eq!(cpu_bus.core_id(ctx), Some(CORE));
+        cpu_bus.debug_assert_policy_for(ctx, expected.privileged, expected.negative);
+        debug_assert_eq!(cpu_bus.inner().local.core(ctx).core_id, CORE as u32);
+        debug_assert_eq!(
+            cpu_bus.inner().local.core(ctx).nvic as *const Nvic,
+            identity.0
+        );
+        debug_assert_eq!(
+            cpu_bus.inner().local.core(ctx).scs as *const Scs,
+            identity.1
+        );
+        debug_assert_eq!(cpu_bus.mpu_for(ctx) as *const Mpu, identity.2);
     }
     None
 }
@@ -308,7 +323,11 @@ fn step_dma_with<const INLINE: bool>(
 }
 
 #[inline(never)]
-fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick, batch_dma_next: &mut u64) -> bool {
+fn step_quiet_dma_slot<L>(
+    inner: &mut SystemBus<'_, L>,
+    tick: Tick,
+    batch_dma_next: &mut u64,
+) -> bool {
     let outcome = step_dma_with::<true>(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
     // An inline slot never leaves settle work behind (pending work escapes
     // before the slot runs), so an idle outcome means nothing is ready.
@@ -323,8 +342,8 @@ fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick, batch_dma_next: &m
 
 /// Settle the quiet peripherals after advancing a complete tick.
 #[inline(always)]
-fn quiet_tick_tail<const INLINE_DMA: bool>(
-    inner: &mut SystemBus<'_>,
+fn quiet_tick_tail<const INLINE_DMA: bool, L>(
+    inner: &mut SystemBus<'_, L>,
     tick: Tick,
     inline_pio: bool,
     resolved_gpio: &mut GpioState,
@@ -911,7 +930,7 @@ fn pio_poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32>
         return None;
     }
     let word_address = address & !3;
-    let index = SystemBus::direct_pio_index(word_address)?;
+    let index = SystemBus::<CoreBusBinding<'_>>::direct_pio_index(word_address)?;
     let offset = word_address & 0xFFF;
     let block = match index {
         0 => &periph.pio0,
@@ -1952,12 +1971,14 @@ impl Rp2350System {
                 bus,
                 periph,
                 dma,
-                nvic,
-                scs,
-                irq_mask: crate::sysexc::icsr_mask_of(state),
                 monitor,
                 tick: self.current_tick,
-                core_id,
+                local: CoreBusBinding {
+                    nvic,
+                    scs,
+                    irq_mask: crate::sysexc::icsr_mask_of(state),
+                    core_id,
+                },
                 effects: &mut effects,
             };
             let mut ports = CoprocPorts {
@@ -3132,7 +3153,7 @@ fn poll_fast_forward(
         while *next_pio <= t {
             // Not inside `debug_assert!`: the tail must run in release too.
             let next_pio_before = *next_pio;
-            let escaped = quiet_tick_tail::<false>(
+            let escaped = quiet_tick_tail::<false, _>(
                 cpu_bus.inner_mut(),
                 Tick(*next_pio),
                 true,
@@ -3218,12 +3239,14 @@ impl Rp2350System {
                 bus: &mut self.bus,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
-                nvic: &mut self.nvic0,
-                scs: &mut self.scs0,
-                irq_mask,
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut self.nvic0,
+                    scs: &mut self.scs0,
+                    irq_mask,
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             let mut ports = CoprocPorts {
@@ -3269,9 +3292,10 @@ impl Rp2350System {
                 }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
-                let result = quiet_step::<0>(
+                let result = quiet_step::<0, _, _, _>(
                     state,
                     &mut cpu_bus,
+                    &(),
                     &mut ports,
                     &mut self.decode_cache,
                     &mut window,
@@ -3285,7 +3309,7 @@ impl Rp2350System {
                     break;
                 }
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail::<INLINE_DMA>(
+                if quiet_tick_tail::<INLINE_DMA, _>(
                     cpu_bus.inner_mut(),
                     tick,
                     INLINE_PIO,
@@ -3369,9 +3393,8 @@ impl Rp2350System {
         true
     }
 
-    /// Run CPU0 then CPU1 with one bus and a monomorphic site for each core.
-    /// Sleeping cores are skipped; complete ticks restore the CPU0 binding.
-    /// Exit instructions finish outside the bus borrow, preserving same-tick order.
+    /// Core-local bindings must stay distinct while CPU0 and CPU1 share
+    /// one ordered stream of bus effects within each tick.
     #[inline(never)]
     fn run_dual_quiet<const INLINE_DMA: bool>(&mut self, end: Tick, inline_pio: bool) -> bool {
         self.quiet_loop_entries += 1;
@@ -3417,33 +3440,41 @@ impl Rp2350System {
                 identity: Some(identities[core]),
             });
             let [state0, state1] = states;
-            let mut other = CoreBusBinding {
-                nvic: &mut self.nvic1,
-                scs: &mut self.scs1,
-                irq_mask: irq_masks[1],
-                core_id: 1,
-            };
-            let mut policy = crate::mpu::MpuPolicy::new(&mut self.mpu1, privileged[1], negative[1]);
             let sys_bus = SystemBus {
                 bus: &mut self.bus,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
-                nvic: &mut self.nvic0,
-                scs: &mut self.scs0,
-                irq_mask: irq_masks[0],
+                local: [
+                    CoreBusBinding {
+                        nvic: &mut self.nvic0,
+                        scs: &mut self.scs0,
+                        irq_mask: irq_masks[0],
+                        core_id: 0,
+                    },
+                    CoreBusBinding {
+                        nvic: &mut self.nvic1,
+                        scs: &mut self.scs1,
+                        irq_mask: irq_masks[1],
+                        core_id: 1,
+                    },
+                ],
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
-                core_id: 0,
                 effects: &mut effects,
             };
+            let mut cpu_bus = MpuCheckedBus::from_policies(
+                sys_bus,
+                [
+                    crate::mpu::MpuPolicy::new(&mut self.mpu0, privileged[0], negative[0]),
+                    crate::mpu::MpuPolicy::new(&mut self.mpu1, privileged[1], negative[1]),
+                ],
+            );
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
                     rcp: &mut self.rcp,
                     core_id: 0,
                 }),
             };
-            let mut cpu_bus =
-                MpuCheckedBus::new(sys_bus, &mut self.mpu0, privileged[0], negative[0]);
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
@@ -3484,9 +3515,10 @@ impl Rp2350System {
                 cpu_bus.inner_mut().tick = tick;
                 fused_ticks += 1;
                 if awake0
-                    && let Some((result, pc_before, it_before)) = quiet_step::<0>(
+                    && let Some((result, pc_before, it_before)) = quiet_step::<0, _, _, _>(
                         state0,
                         &mut cpu_bus,
+                        &CoreCtx::<0>,
                         &mut ports,
                         &mut self.decode_cache,
                         &mut windows[0],
@@ -3498,13 +3530,11 @@ impl Rp2350System {
                     slow = Some((0, result, pc_before, it_before));
                     break;
                 }
-                cpu_bus.inner_mut().swap_binding(&mut other);
-                cpu_bus.swap_policy(&mut policy);
-                ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
                 if awake1
-                    && let Some((result, pc_before, it_before)) = quiet_step::<1>(
+                    && let Some((result, pc_before, it_before)) = quiet_step::<1, _, _, _>(
                         state1,
                         &mut cpu_bus,
+                        &CoreCtx::<1>,
                         &mut ports,
                         &mut self.decode_cache,
                         &mut windows[1],
@@ -3516,11 +3546,8 @@ impl Rp2350System {
                     slow = Some((1, result, pc_before, it_before));
                     break;
                 }
-                cpu_bus.inner_mut().swap_binding(&mut other);
-                cpu_bus.swap_policy(&mut policy);
-                ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail::<INLINE_DMA>(
+                if quiet_tick_tail::<INLINE_DMA, _>(
                     cpu_bus.inner_mut(),
                     tick,
                     inline_pio,
@@ -3539,7 +3566,6 @@ impl Rp2350System {
                 self.profile.inc_timer_settles();
                 self.profile.inc_irq_checks();
             }
-            let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks, dma_escaped)
         };
         self.fused_dual_ticks += fused_ticks;
@@ -4520,27 +4546,18 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
 
 /// CPU view of the RP2350 bus fabric: memory regions via `SimpleBus`,
 /// peripherals via [`decode_mmio`] routing.
-struct SystemBus<'a> {
+struct SystemBus<'a, L = CoreBusBinding<'a>> {
     bus: &'a mut SimpleBus,
-    /// SIO / IO_BANK0 / UART / TIMER / PIO / HSTX, behind one `&mut`
-    /// (the view is rebuilt per instruction; see [`Peripherals`]).
+    /// SIO / IO_BANK0 / UART / TIMER / PIO / HSTX, behind one `&mut`.
     periph: &'a mut Peripherals,
     /// DMA controller (16 channels, RP2350): register-level R/W.
     dma: &'a mut DmaControllerN<16>,
-    nvic: &'a mut Nvic,
-    scs: &'a mut Scs,
-    /// This core's BASEPRI / FAULTMASK at the start of the instruction,
-    /// for ICSR.VECTPENDING (`crate::sysexc::icsr_mask_of`; PRIMASK is
-    /// left clear, VECTPENDING ignores it). One `SystemBus` serves a
-    /// single instruction, and no instruction both writes a mask register
-    /// and loads ICSR.
-    irq_mask: crate::nvic::IrqMask,
     /// Global exclusive monitor: every SRAM write by this core is reported
     /// to it, and LDREX/STREX go through `read_exclusive` /
     /// `write_exclusive`.
     monitor: &'a mut GlobalMonitor,
     tick: Tick,
-    core_id: u32,
+    local: L,
     /// Side effects of this instruction's bus accesses, behind one `&mut`.
     effects: &'a mut BusEffects,
 }
@@ -4549,18 +4566,38 @@ struct SystemBus<'a> {
 struct CoreBusBinding<'a> {
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
+    /// BASEPRI / FAULTMASK captured at the start of the instruction.
     irq_mask: crate::nvic::IrqMask,
     core_id: u32,
 }
 
-impl<'a> SystemBus<'a> {
-    /// Switch the PPB view at a quiet instruction boundary.
-    #[inline(always)]
-    fn swap_binding(&mut self, other: &mut CoreBusBinding<'a>) {
-        std::mem::swap(&mut self.nvic, &mut other.nvic);
-        std::mem::swap(&mut self.scs, &mut other.scs);
-        std::mem::swap(&mut self.irq_mask, &mut other.irq_mask);
-        std::mem::swap(&mut self.core_id, &mut other.core_id);
+/// Bus context naming the executing core at the type level. The dual quiet
+/// loop keeps one bus for both cores and reaches each core's binding at a
+/// constant offset, instead of rebinding the bus twice per tick (DESIGN.md
+/// §10.13).
+pub(crate) struct CoreCtx<const CORE: usize>;
+
+/// Where a system bus finds the core-local binding named by `Ctx`.
+trait CoreBusStorage<'a, Ctx> {
+    fn core(&self, ctx: &Ctx) -> &CoreBusBinding<'a>;
+    fn core_mut(&mut self, ctx: &Ctx) -> &mut CoreBusBinding<'a>;
+}
+
+impl<'a> CoreBusStorage<'a, ()> for CoreBusBinding<'a> {
+    fn core(&self, _: &()) -> &CoreBusBinding<'a> {
+        self
+    }
+    fn core_mut(&mut self, _: &()) -> &mut CoreBusBinding<'a> {
+        self
+    }
+}
+
+impl<'a, const CORE: usize> CoreBusStorage<'a, CoreCtx<CORE>> for [CoreBusBinding<'a>; 2] {
+    fn core(&self, _: &CoreCtx<CORE>) -> &CoreBusBinding<'a> {
+        &self[CORE]
+    }
+    fn core_mut(&mut self, _: &CoreCtx<CORE>) -> &mut CoreBusBinding<'a> {
+        &mut self[CORE]
     }
 }
 
@@ -4590,7 +4627,7 @@ struct BusEffects {
     poll_hint: bool,
 }
 
-impl<'a> SystemBus<'a> {
+impl<'a, L> SystemBus<'a, L> {
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         let relative = address.wrapping_sub(PIO0_BASE);
@@ -4630,7 +4667,11 @@ impl<'a> SystemBus<'a> {
         }
     }
 
-    fn route_read32(&mut self, address: u32) -> Option<u32> {
+    fn route_read32<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Option<u32>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        let local = self.local.core_mut(ctx);
         if let Some(index) = Self::direct_pio_index(address) {
             let offset = address & 0xFFF;
             let pio = match index {
@@ -4650,21 +4691,21 @@ impl<'a> SystemBus<'a> {
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
                 // push spin. Detect by sampling has_rx before the pop.
-                if offset == 0x058 && self.periph.sio.fifo.has_rx(self.core_id) {
+                if offset == 0x058 && self.periph.sio.fifo.has_rx(local.core_id) {
                     self.effects.fifo_drained = true;
                 }
                 let value = match offset & !3 {
                     0x004 => {
                         self.periph.sysctrl.pads.input_read_lo = true;
                         sio_pad_input(self.periph, offset)
-                            .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset))
+                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset))
                     }
                     0x008 => {
                         self.periph.sysctrl.pads.input_read_hi = true;
                         sio_pad_input(self.periph, offset)
-                            .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset))
+                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset))
                     }
-                    _ => self.periph.sio.read(self.core_id, offset),
+                    _ => self.periph.sio.read(local.core_id, offset),
                 };
                 Some(value)
             }
@@ -4672,23 +4713,24 @@ impl<'a> SystemBus<'a> {
             // SYST_CSR clears COUNTFLAG.
             MmioRegion::Scs {
                 offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
-            } => Some(self.scs.systick_read(offset & !3, self.tick.0)),
+            } => Some(local.scs.systick_read(offset & !3, self.tick.0)),
             // ICSR: VECTPENDING / ISRPENDING need this core's NVIC.
             MmioRegion::Scs {
                 offset: 0xD04..=0xD07,
             } => Some(
-                self.scs.read(0xD04)
-                    | crate::sysexc::icsr_status(self.scs, self.nvic, self.irq_mask),
+                local.scs.read(0xD04)
+                    | crate::sysexc::icsr_status(local.scs, local.nvic, local.irq_mask),
             ),
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
                 // hosted by `Scs`.
-                self.nvic
+                local
+                    .nvic
                     .read_reg(offset)
-                    .unwrap_or_else(|| self.scs.read(offset)),
+                    .unwrap_or_else(|| local.scs.read(offset)),
             ),
-            MmioRegion::Eppb { offset } => Some(self.scs.eppb_read(offset & !3)),
+            MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
@@ -4739,13 +4781,17 @@ impl<'a> SystemBus<'a> {
         }
     }
 
-    fn route_write32(&mut self, address: u32, value: u32) -> bool {
+    fn route_write32<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u32) -> bool
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        let local = self.local.core_mut(ctx);
         let region = decode_mmio(address);
         let mmio_before = self.effects.mmio_accessed;
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
-                match self.periph.sio.write(self.core_id, offset, value) {
+                match self.periph.sio.write(local.core_id, offset, value) {
                     SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     SioWriteEffect::FifoEvent { target_core } => {
                         self.effects.fifo_event = Some(target_core);
@@ -4757,17 +4803,17 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Scs {
                 offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
             } => {
-                self.scs.systick_write(offset & !3, value, self.tick.0);
+                local.scs.systick_write(offset & !3, value, self.tick.0);
                 true
             }
             MmioRegion::Scs { offset } => {
-                if self.nvic.write_reg(offset, value) {
+                if local.nvic.write_reg(offset, value) {
                     return true;
                 }
-                self.scs.write(offset, value)
+                local.scs.write(offset, value)
             }
             MmioRegion::Eppb { offset } => {
-                self.scs.eppb_write(offset & !3, value);
+                local.scs.eppb_write(offset & !3, value);
                 true
             }
             MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
@@ -4864,9 +4910,13 @@ impl<'a> SystemBus<'a> {
 
     /// Native sub-word write for side-effect registers (UART DR): must not
     /// go through read-modify-write because read_dr pops the RX FIFO.
-    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+    fn route_write_native<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u32) -> bool
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         let region = decode_mmio(address);
         self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, true);
+        let local = self.local.core_mut(ctx);
         match region {
             MmioRegion::Uart {
                 index, offset: 0, ..
@@ -4895,7 +4945,8 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Scs {
                 offset: 0xD28..=0xD2F,
             } => {
-                self.scs
+                local
+                    .scs
                     .write(address & 0xFFC, value << ((address & 3) * 8));
                 true
             }
@@ -4921,7 +4972,7 @@ impl<'a> SystemBus<'a> {
                 let _ =
                     self.periph
                         .sio
-                        .write(self.core_id, offset & !3, value << ((address & 3) * 8));
+                        .write(local.core_id, offset & !3, value << ((address & 3) * 8));
                 true
             }
             MmioRegion::Other { addr, write_kind }
@@ -4934,7 +4985,7 @@ impl<'a> SystemBus<'a> {
     }
 }
 
-impl WindowFetch for SystemBus<'_> {
+impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
         self.bus.memory(memory as usize)
@@ -4942,14 +4993,14 @@ impl WindowFetch for SystemBus<'_> {
 
     #[cold]
     #[inline(never)]
-    fn fetch_window(&self, pc: u32) -> FetchWindow {
+    fn fetch_window(&self, _ctx: &Ctx, pc: u32) -> FetchWindow {
         let memory = match pc >> 28 {
             0 => Memory::Rom,
             1 => Memory::Xip,
             2 => Memory::Sram,
             _ => return FetchWindow::EMPTY,
         };
-        let mem = self.fetch_memory(memory);
+        let mem = self.bus.memory(memory as usize);
         let w = FetchWindow {
             lo: mem.base(),
             len: mem.size() as u32,
@@ -4967,19 +5018,22 @@ impl WindowFetch for SystemBus<'_> {
 
     #[cfg(test)]
     fn window_read16(&self, w: &FetchWindow, addr: u32) -> u16 {
-        let mem = self.fetch_memory(w.memory);
+        let mem = self.bus.memory(w.memory as usize);
         let off = (addr - mem.base()) as usize;
         u16::from_le_bytes(mem.as_slice()[off..off + 2].try_into().unwrap())
     }
 }
 
-impl SystemBus<'_> {
+impl<'a, L> SystemBus<'a, L> {
     #[inline(never)]
-    fn read8_slow(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+    fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
         }
-        if let Some(word) = self.route_read32(address & !3) {
+        if let Some(word) = self.route_read32(ctx, address & !3) {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
@@ -4987,21 +5041,24 @@ impl SystemBus<'_> {
     }
 
     #[inline(never)]
-    fn write8_slow(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+    fn write8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         if self.bus.write8(ctx, address, value).is_ok() {
             self.monitor
-                .observe_write(Master::Core(self.core_id), address, 1);
+                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 1);
             return Ok(());
         }
-        if self.route_write_native(address, value as u32) {
+        if self.route_write_native(ctx, address, value as u32) {
             return Ok(());
         }
         let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
+        if let Some(current) = self.route_read32(ctx, word_addr) {
             let byte_idx = address & 3;
             let mask = 0xFFu32 << (byte_idx * 8);
             let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
-            if self.route_write32(word_addr, new_val) {
+            if self.route_write32(ctx, word_addr, new_val) {
                 return Ok(());
             }
         }
@@ -5009,7 +5066,10 @@ impl SystemBus<'_> {
     }
 
     #[inline(never)]
-    fn read16_slow(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+    fn read16_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         match self.bus.read16(ctx, address) {
             Ok(v) => return Ok(v),
             // A strict access to a misaligned address faults; MMIO routing
@@ -5017,7 +5077,7 @@ impl SystemBus<'_> {
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if let Some(word) = self.route_read32(address & !3) {
+        if let Some(word) = self.route_read32(ctx, address & !3) {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
@@ -5025,25 +5085,28 @@ impl SystemBus<'_> {
     }
 
     #[inline(never)]
-    fn write16_slow(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+    fn write16_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         match self.bus.write16(ctx, address, value) {
             Ok(()) => {
                 self.monitor
-                    .observe_write(Master::Core(self.core_id), address, 2);
+                    .observe_write(Master::Core(self.local.core(ctx).core_id), address, 2);
                 return Ok(());
             }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if self.route_write_native(address, value as u32) {
+        if self.route_write_native(ctx, address, value as u32) {
             return Ok(());
         }
         let word_addr = address & !3;
-        if let Some(current) = self.route_read32(word_addr) {
+        if let Some(current) = self.route_read32(ctx, word_addr) {
             let hw_idx = (address >> 1) & 1;
             let mask = 0xFFFFu32 << (hw_idx * 16);
             let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
-            if self.route_write32(word_addr, new_val) {
+            if self.route_write32(ctx, word_addr, new_val) {
                 return Ok(());
             }
         }
@@ -5051,41 +5114,50 @@ impl SystemBus<'_> {
     }
 
     #[inline(never)]
-    fn read32_slow(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+    fn read32_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         match self.bus.read32(ctx, address) {
             Ok(v) => return Ok(v),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        self.route_read32(address)
+        self.route_read32(ctx, address)
             .ok_or(BusError::Unmapped { address })
     }
 
     #[inline(never)]
-    fn write32_slow(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+    fn write32_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         match self.bus.write32(ctx, address, value) {
             Ok(()) => {
                 self.monitor
-                    .observe_write(Master::Core(self.core_id), address, 4);
+                    .observe_write(Master::Core(self.local.core(ctx).core_id), address, 4);
                 return Ok(());
             }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if self.route_write32(address, value) {
+        if self.route_write32(ctx, address, value) {
             return Ok(());
         }
         Err(BusError::Unmapped { address })
     }
 
     #[inline(never)]
-    fn probe_words_slow(
+    fn probe_words_slow<Ctx>(
         &self,
-        ctx: &(),
+        ctx: &Ctx,
         addr: u32,
         count: u32,
         kind: BusAccessKind,
-    ) -> Result<(), BusError> {
+    ) -> Result<(), BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
         for i in 0..count {
             self.probe(
                 ctx,
@@ -5098,11 +5170,14 @@ impl SystemBus<'_> {
     }
 }
 
-impl<'a> BusAccessor<()> for SystemBus<'a> {
+impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> {
+    fn core_id(&self, ctx: &Ctx) -> Option<usize> {
+        Some(self.local.core(ctx).core_id as usize)
+    }
     #[inline(always)]
     fn probe_words(
         &self,
-        ctx: &(),
+        ctx: &Ctx,
         addr: u32,
         count: u32,
         kind: BusAccessKind,
@@ -5122,12 +5197,12 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     /// there is final), then MMIO routing of the containing word.
     fn probe(
         &self,
-        ctx: &(),
+        ctx: &Ctx,
         address: u32,
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        match BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind) {
+        match BusAccessor::<Ctx>::probe(&*self.bus, ctx, address, width, kind) {
             Ok(()) => return Ok(()),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
@@ -5140,7 +5215,7 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     #[inline(always)]
-    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+    fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
         if let Some(value) = self.bus.read8_memory(address) {
             Ok(value)
         } else {
@@ -5149,7 +5224,7 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     #[inline(always)]
-    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+    fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
         if let Some(value) = self.bus.read16_memory(address) {
             Ok(value)
         } else {
@@ -5159,17 +5234,17 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 
     /// The MPU decorator has already checked execute permission.
     #[inline(always)]
-    fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+    fn fetch16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
         self.read16(ctx, address)
     }
 
     #[inline(always)]
-    fn fetch16_fast(&self, _ctx: &(), address: u32) -> Option<u16> {
+    fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
         self.bus.read16_memory(address)
     }
 
     #[inline(always)]
-    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+    fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         if let Some(value) = self.bus.read32_memory(address) {
             Ok(value)
         } else {
@@ -5178,24 +5253,25 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     #[inline(always)]
-    fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+    fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         match address {
             0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {
                 let offset = address - 0xE000_E000;
-                Ok(self
+                let local = self.local.core_mut(ctx);
+                Ok(local
                     .nvic
                     .read_reg(offset)
-                    .unwrap_or_else(|| self.scs.read(offset)))
+                    .unwrap_or_else(|| local.scs.read(offset)))
             }
             _ => self.read32(ctx, address),
         }
     }
 
     #[inline(always)]
-    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+    fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
         if self.bus.write8_memory(address, value) {
             self.monitor
-                .observe_write(Master::Core(self.core_id), address, 1);
+                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 1);
             Ok(())
         } else {
             self.write8_slow(ctx, address, value)
@@ -5203,10 +5279,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     #[inline(always)]
-    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+    fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
         if self.bus.write16_memory(address, value) {
             self.monitor
-                .observe_write(Master::Core(self.core_id), address, 2);
+                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 2);
             Ok(())
         } else {
             self.write16_slow(ctx, address, value)
@@ -5214,10 +5290,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     #[inline(always)]
-    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+    fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
         if self.bus.write32_memory(address, value) {
             self.monitor
-                .observe_write(Master::Core(self.core_id), address, 4);
+                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 4);
             Ok(())
         } else {
             self.write32_slow(ctx, address, value)
@@ -5229,7 +5305,7 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     /// leaves the monitor untouched.
     fn read_exclusive(
         &mut self,
-        ctx: &(),
+        ctx: &Ctx,
         address: u32,
         width: AccessWidth,
     ) -> Result<u32, BusError> {
@@ -5239,7 +5315,7 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             AccessWidth::Word => self.read32(ctx, address)?,
         };
         self.monitor.exclusive_read(
-            self.core_id,
+            self.local.core(ctx).core_id,
             address,
             essiun_core::bus::width_bytes(width) as u8,
         );
@@ -5254,14 +5330,16 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     /// rejected before the monitor changes state.
     fn write_exclusive(
         &mut self,
-        ctx: &(),
+        ctx: &Ctx,
         address: u32,
         width: AccessWidth,
         value: u32,
     ) -> Result<bool, BusError> {
-        BusAccessor::<()>::probe(self, ctx, address, width, BusAccessKind::Write)?;
+        BusAccessor::<Ctx>::probe(self, ctx, address, width, BusAccessKind::Write)?;
         let size = essiun_core::bus::width_bytes(width) as u8;
-        let verdict = self.monitor.exclusive_write(self.core_id, address, size);
+        let verdict = self
+            .monitor
+            .exclusive_write(self.local.core(ctx).core_id, address, size);
         if verdict == ExclusiveWrite::ShotDown {
             return Ok(false);
         }
@@ -5351,12 +5429,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects,
         }
     }
@@ -5499,12 +5579,14 @@ mod tests {
                                 bus: &mut sys.bus,
                                 periph: &mut sys.periph,
                                 dma: &mut sys.dma,
-                                nvic,
-                                scs,
-                                irq_mask: Default::default(),
                                 monitor: &mut sys.global_monitor,
                                 tick: sys.current_tick,
-                                core_id: core,
+                                local: CoreBusBinding {
+                                    nvic,
+                                    scs,
+                                    irq_mask: Default::default(),
+                                    core_id: core,
+                                },
                                 effects: &mut effects,
                             };
                             let mut checked =
@@ -5618,12 +5700,14 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             for alias in 0..4u32 {
@@ -5636,7 +5720,7 @@ mod tests {
                         _ => WriteKind::Clr,
                     };
                     let value = 0x9248_3615u32.rotate_left((offset / 4) & 31);
-                    assert!(bus.route_write32(address, value), "{address:#010x}");
+                    assert!(bus.route_write32(&(), address, value), "{address:#010x}");
                     old.write_reg(offset, value, kind, Tick(0));
                     let actual = match index {
                         0 => &mut bus.periph.pio0,
@@ -5712,12 +5796,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         for (index, base) in [(0, PIO0_BASE), (1, PIO1_BASE), (2, PIO2_BASE)] {
@@ -5739,7 +5825,11 @@ mod tests {
                 };
                 assert_eq!(decoded, index);
                 let expected = old.read_reg_mut(offset);
-                assert_eq!(bus.route_read32(address), Some(expected), "{address:#010x}");
+                assert_eq!(
+                    bus.route_read32(&(), address),
+                    Some(expected),
+                    "{address:#010x}"
+                );
                 for lane in 0..4u32 {
                     let address = address + lane;
                     let expected = (old.read_reg_mut(offset) >> (lane * 8)) as u8;
@@ -5840,12 +5930,14 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             prove_poll_lap(
@@ -5906,12 +5998,14 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             let (lap, code) = prove_poll_lap(
@@ -6045,12 +6139,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         // Reads must return 0 at reset (FPU disabled) and never raise
@@ -6210,12 +6306,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         // Write ALARM0 at TIMER0 base + 0x10, then read it back through INTE/ARMED.
@@ -6241,12 +6339,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         // DMA base = 0x5000_0000, RP2350 N_CHANNELS offset = 0x468.
@@ -6274,12 +6374,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -6323,12 +6425,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -6527,12 +6631,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         sb.write32(&(), addr, value).expect("DMA MMIO write32");
@@ -7805,12 +7911,14 @@ mod tests {
                             bus: &mut sys.bus,
                             periph: &mut sys.periph,
                             dma: &mut sys.dma,
-                            nvic: &mut sys.nvic0,
-                            scs: &mut sys.scs0,
-                            irq_mask: crate::nvic::IrqMask::default(),
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
-                            core_id: 0,
+                            local: CoreBusBinding {
+                                nvic: &mut sys.nvic0,
+                                scs: &mut sys.scs0,
+                                irq_mask: crate::nvic::IrqMask::default(),
+                                core_id: 0,
+                            },
                             effects: &mut effects,
                         };
                         let probed = sb.probe(&(), addr, width, kind);
@@ -8245,12 +8353,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -8281,12 +8391,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -8320,12 +8432,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -8357,12 +8471,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -8392,12 +8508,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
 
@@ -9621,12 +9739,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         sb.read32(&(), addr).expect("MMIO read32")
@@ -9946,12 +10066,14 @@ mod tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         sb.write8(&(), addr, value).expect("MMIO write8");
@@ -10972,12 +11094,14 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             let read = sb.read16(&(), addr);
@@ -11037,17 +11161,19 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             let mut bus = MpuCheckedBus::new(inner, &mut mpu, true, false);
             let fast = bus.fetch16_fast(&(), address);
-            let window = bus.fetch_window(address);
+            let window = bus.fetch_window(&(), address);
             assert_eq!(window.contains(address), fast_expected);
             if window.contains(address) {
                 assert_eq!(Some(bus.window_read16(&window, address)), fast);
@@ -11098,16 +11224,18 @@ mod tests {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
-                nvic: &mut sys.nvic0,
-                scs: &mut sys.scs0,
-                irq_mask: crate::nvic::IrqMask::default(),
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                core_id: 0,
+                local: CoreBusBinding {
+                    nvic: &mut sys.nvic0,
+                    scs: &mut sys.scs0,
+                    irq_mask: crate::nvic::IrqMask::default(),
+                    core_id: 0,
+                },
                 effects: &mut effects,
             };
             let mut bus = MpuCheckedBus::new(inner, &mut mpu, false, negative_priority);
-            let window = bus.fetch_window(address);
+            let window = bus.fetch_window(&(), address);
             assert_eq!(window.contains(address), expected.is_some());
             if let Some(value) = expected {
                 assert_eq!(bus.window_read16(&window, address), value);
@@ -11129,12 +11257,14 @@ mod host_input_contract_tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects,
         }
     }
@@ -11144,12 +11274,14 @@ mod host_input_contract_tests {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
-            nvic: &mut sys.nvic0,
-            scs: &mut sys.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick::ZERO,
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         bus.read32(&(), SIO_BASE + offset).unwrap()
@@ -11311,12 +11443,14 @@ mod host_input_contract_tests {
             bus: &mut system.bus,
             periph: &mut system.periph,
             dma: &mut system.dma,
-            nvic: &mut system.nvic0,
-            scs: &mut system.scs0,
-            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut system.global_monitor,
             tick: Tick(0),
-            core_id: 0,
+            local: CoreBusBinding {
+                nvic: &mut system.nvic0,
+                scs: &mut system.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                core_id: 0,
+            },
             effects: &mut effects,
         };
         bus.read32(&(), TIMER0_BASE + 0x0c).unwrap();

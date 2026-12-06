@@ -2472,6 +2472,21 @@ fn dual_core_batch_path_is_taken() {
     }
 }
 
+#[test]
+fn fused_core1_rcp_uses_its_own_port() {
+    let make = || {
+        dual(&[0xE7FE], &[0xEE30, 0x3710, 0xE7FE], |sys| {
+            sys.scs1.write(0xD88, 0x0000_C000);
+            sys.rcp.cores[1].salt_valid = true;
+        })
+    };
+    compare_every_tick_n(make, 16);
+    let mut sys = make();
+    sys.run_until(Tick(16));
+    assert!(sys.fused_dual_ticks() > 0);
+    assert_eq!(reg(&mut sys, 1, 3), essiun_rp2350::cpu::rcp::RCP_TRUE);
+}
+
 // Check launch boundaries, several hash/FIFO rounds, and the driver's warmup.
 fn dual_core_compute_firmware(name: &str, pio: bool) {
     use object::{Object, ObjectSymbol};

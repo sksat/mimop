@@ -183,7 +183,8 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
             )
         }
         7 => match ports.rcp.as_mut() {
-            Some(port) => rcp::execute(port, &request).map_err(CoprocFault::Rcp),
+            Some(port) => rcp::execute_on(port, bus.core_id(ctx).unwrap_or(port.core_id), &request)
+                .map_err(CoprocFault::Rcp),
             None => Ok(CoprocResponse::Stub),
         },
         _ => Ok(CoprocResponse::Stub),

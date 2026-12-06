@@ -60,6 +60,10 @@ pub enum CpuAccessMode {
 /// Core bus access abstraction, generic over access context.
 /// `Ctx` is SoC-specific (e.g., RP2040 provides MasterId).
 pub trait BusAccessor<Ctx> {
+    /// Executing core for side-band coprocessor state, when the bus has one.
+    fn core_id(&self, _ctx: &Ctx) -> Option<usize> {
+        None
+    }
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>;
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError>;
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>;

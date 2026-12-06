@@ -364,11 +364,9 @@ impl Mpu {
     }
 }
 
-/// CPU-side access-policy decorator: applies `mpu` (and the privileged-only
-/// MPU registers, which it hosts) to every access a core makes through
-/// `inner`. See the module docs.
-pub struct MpuCheckedBus<'m, B> {
-    inner: B,
+/// Core-local MPU state. The dual-core quiet loop keeps one per core for
+/// the whole window, so selecting a core needs no per-tick rebinding.
+pub struct MpuPolicy<'m> {
     mpu: &'m mut Mpu,
     /// Privilege of the context the accesses are made for.
     privileged: bool,
@@ -382,24 +380,89 @@ pub struct MpuCheckedBus<'m, B> {
     regs_written: bool,
 }
 
-impl<B: WindowFetch> WindowFetch for MpuCheckedBus<'_, B> {
+impl<'m> MpuPolicy<'m> {
+    pub fn new(mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
+        let enabled = mpu.enabled();
+        Self {
+            mpu,
+            privileged,
+            negative_priority,
+            mode: CpuAccessMode::Current,
+            enabled,
+            regs_written: false,
+        }
+    }
+}
+
+/// Where a checked bus finds the policy of the core named by `Ctx`: inline
+/// for a single-core bus (`Ctx = ()`), or a per-core array indexed by the
+/// const core of `CoreCtx` in the dual-core quiet loop.
+pub trait MpuPolicyStorage<'m, Ctx> {
+    fn policy(&self, ctx: &Ctx) -> &MpuPolicy<'m>;
+    fn policy_mut(&mut self, ctx: &Ctx) -> &mut MpuPolicy<'m>;
+    fn set_mode_all(&mut self, mode: CpuAccessMode) -> CpuAccessMode;
+}
+
+impl<'m> MpuPolicyStorage<'m, ()> for MpuPolicy<'m> {
+    fn policy(&self, _: &()) -> &MpuPolicy<'m> {
+        self
+    }
+    fn policy_mut(&mut self, _: &()) -> &mut MpuPolicy<'m> {
+        self
+    }
+    fn set_mode_all(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
+        std::mem::replace(&mut self.mode, mode)
+    }
+}
+
+impl<'m, const CORE: usize> MpuPolicyStorage<'m, crate::system::CoreCtx<CORE>>
+    for [MpuPolicy<'m>; 2]
+{
+    fn policy(&self, _: &crate::system::CoreCtx<CORE>) -> &MpuPolicy<'m> {
+        &self[CORE]
+    }
+    fn policy_mut(&mut self, _: &crate::system::CoreCtx<CORE>) -> &mut MpuPolicy<'m> {
+        &mut self[CORE]
+    }
+    fn set_mode_all(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
+        // Access-mode overrides are restored within one instruction.
+        let previous = self[0].mode;
+        debug_assert_eq!(self[1].mode, previous);
+        self[0].mode = mode;
+        self[1].mode = mode;
+        previous
+    }
+}
+
+/// CPU-side access-policy decorator: applies the selected MPU policy to
+/// each access through `inner`.
+pub struct MpuCheckedBus<'m, B, P = MpuPolicy<'m>> {
+    inner: B,
+    policy: P,
+    marker: std::marker::PhantomData<&'m mut Mpu>,
+}
+
+impl<'m, Ctx, B: WindowFetch<Ctx>, P: MpuPolicyStorage<'m, Ctx>> WindowFetch<Ctx>
+    for MpuCheckedBus<'m, B, P>
+{
     #[cold]
     #[inline(never)]
-    fn fetch_window(&self, pc: u32) -> FetchWindow {
-        let mut w = self.inner.fetch_window(pc);
-        if w.contains(pc) && self.enabled {
-            w = self
+    fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow {
+        let mut w = self.inner.fetch_window(ctx, pc);
+        let policy = self.policy.policy(ctx);
+        if w.contains(pc) && policy.enabled {
+            w = policy
                 .mpu
-                .execute_window(w, pc, self.privileged, self.negative_priority);
+                .execute_window(w, pc, policy.privileged, policy.negative_priority);
         }
         #[cfg(debug_assertions)]
         if w.len != 0 {
             for addr in [w.lo, w.lo + w.len - 1] {
-                debug_assert!(self.mpu.permits(
+                debug_assert!(policy.mpu.permits(
                     addr,
                     Access::Execute,
-                    self.privileged,
-                    self.negative_priority
+                    policy.privileged,
+                    policy.negative_priority
                 ));
             }
         }
@@ -420,83 +483,71 @@ impl<B: WindowFetch> WindowFetch for MpuCheckedBus<'_, B> {
     }
 }
 
-/// Saved per-core policy for switching a checked bus between quiet instructions.
-/// Includes the temporary access mode so lazy FP and unprivileged accesses stay local.
-pub struct MpuPolicy<'m> {
-    mpu: &'m mut Mpu,
-    privileged: bool,
-    negative_priority: bool,
-    enabled: bool,
-    mode: CpuAccessMode,
-}
-
-impl<'m> MpuPolicy<'m> {
-    pub fn new(mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
-        let enabled = mpu.enabled();
-        Self {
-            mpu,
-            privileged,
-            negative_priority,
-            enabled,
-            mode: CpuAccessMode::Current,
-        }
-    }
-}
-
 impl<'m, B> MpuCheckedBus<'m, B> {
     pub fn new(inner: B, mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
-        let enabled = mpu.enabled();
         Self {
             inner,
-            mpu,
-            privileged,
-            negative_priority,
-            mode: CpuAccessMode::Current,
-            enabled,
-            regs_written: false,
+            policy: MpuPolicy::new(mpu, privileged, negative_priority),
+            marker: std::marker::PhantomData,
         }
-    }
-
-    /// Exchange all per-core access policy at an instruction boundary.
-    /// Register writes require leaving the quiet loop before another swap.
-    #[inline(always)]
-    pub fn swap_policy(&mut self, other: &mut MpuPolicy<'m>) {
-        std::mem::swap(&mut self.mpu, &mut other.mpu);
-        std::mem::swap(&mut self.privileged, &mut other.privileged);
-        std::mem::swap(&mut self.negative_priority, &mut other.negative_priority);
-        std::mem::swap(&mut self.enabled, &mut other.enabled);
-        std::mem::swap(&mut self.mode, &mut other.mode);
-    }
-
-    /// Check the cached policy against the bound core at a quiet boundary.
-    #[inline(always)]
-    pub fn debug_assert_policy(&self, privileged: bool, negative_priority: bool) {
-        debug_assert_eq!(self.privileged, privileged);
-        debug_assert_eq!(self.negative_priority, negative_priority);
-        debug_assert_eq!(self.enabled, self.mpu.enabled());
-        debug_assert_eq!(self.mode, CpuAccessMode::Current);
-    }
-
-    pub fn inner_mut(&mut self) -> &mut B {
-        &mut self.inner
-    }
-
-    pub fn inner(&self) -> &B {
-        &self.inner
     }
 
     pub fn mpu(&self) -> &Mpu {
-        self.mpu
+        self.policy.mpu
     }
-
     pub fn regs_written(&self) -> bool {
-        self.regs_written
+        self.policy.regs_written
     }
+    pub fn debug_assert_policy(&self, privileged: bool, negative_priority: bool) {
+        debug_assert_eq!(self.policy.privileged, privileged);
+        debug_assert_eq!(self.policy.negative_priority, negative_priority);
+        debug_assert_eq!(self.policy.enabled, self.policy.mpu.enabled());
+        debug_assert_eq!(self.policy.mode, CpuAccessMode::Current);
+    }
+}
 
+impl<'m, B, P> MpuCheckedBus<'m, B, P> {
+    pub fn from_policies(inner: B, policy: P) -> Self {
+        Self {
+            inner,
+            policy,
+            marker: std::marker::PhantomData,
+        }
+    }
+    pub fn inner_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+    pub fn inner(&self) -> &B {
+        &self.inner
+    }
     pub fn into_inner(self) -> B {
         self.inner
     }
+    pub fn mpu_for<Ctx>(&self, ctx: &Ctx) -> &Mpu
+    where
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        self.policy.policy(ctx).mpu
+    }
+    pub fn regs_written_for<Ctx>(&self, ctx: &Ctx) -> bool
+    where
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        self.policy.policy(ctx).regs_written
+    }
+    pub fn debug_assert_policy_for<Ctx>(&self, ctx: &Ctx, privileged: bool, negative_priority: bool)
+    where
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        let p = self.policy.policy(ctx);
+        debug_assert_eq!(p.privileged, privileged);
+        debug_assert_eq!(p.negative_priority, negative_priority);
+        debug_assert_eq!(p.enabled, p.mpu.enabled());
+        debug_assert_eq!(p.mode, CpuAccessMode::Current);
+    }
+}
 
+impl MpuPolicy<'_> {
     /// Privilege the next data access is checked with.
     #[inline]
     fn access_privileged(&self) -> bool {
@@ -580,7 +631,7 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     }
 }
 
-impl<'m, B> MpuCheckedBus<'m, B> {
+impl<'m, B, P> MpuCheckedBus<'m, B, P> {
     /// Policy check that keeps the inner bus's alignment fault first: a
     /// strict access to a misaligned address is UsageFault UNALIGNED
     /// before any permission check (MemA alignment precedes the MPU).
@@ -593,8 +644,9 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     ) -> Result<(), BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
-        if !self.enabled {
+        if !self.policy.policy(ctx).enabled {
             return Ok(());
         }
         let bytes = width_bytes(width);
@@ -609,13 +661,13 @@ impl<'m, B> MpuCheckedBus<'m, B> {
                 return Err(e);
             }
         }
-        self.check_data(address, bytes, access)
+        self.policy.policy(ctx).check_data(address, bytes, access)
     }
 }
 
 /// Slow paths of the data accesses (MPU enabled, or an MPU register),
 /// kept out of line so the MPU-off fast path stays a pass-through.
-impl<'m, B> MpuCheckedBus<'m, B> {
+impl<'m, B, P> MpuCheckedBus<'m, B, P> {
     #[inline(never)]
     fn probe_words_slow<Ctx>(
         &self,
@@ -626,6 +678,7 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     ) -> Result<(), BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         for i in 0..count {
             self.probe(
@@ -642,13 +695,18 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
             return self
+                .policy
+                .policy(ctx)
                 .register_read(address, AccessWidth::Byte)
                 .map(|v| v as u8);
         }
-        self.check_data(address, 1, Access::Read)?;
+        self.policy
+            .policy(ctx)
+            .check_data(address, 1, Access::Read)?;
         self.inner.read8(ctx, address)
     }
 
@@ -656,9 +714,12 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn read16_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
             return self
+                .policy
+                .policy(ctx)
                 .register_read(address, AccessWidth::HalfWord)
                 .map(|v| v as u16);
         }
@@ -670,9 +731,13 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn read32_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
-            return self.register_read(address, AccessWidth::Word);
+            return self
+                .policy
+                .policy(ctx)
+                .register_read(address, AccessWidth::Word);
         }
         self.check_data_aligned(ctx, address, AccessWidth::Word, Access::Read)?;
         self.inner.read32(ctx, address)
@@ -682,11 +747,17 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn write8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
-            return self.register_write(address, value as u32, 1);
+            return self
+                .policy
+                .policy_mut(ctx)
+                .register_write(address, value as u32, 1);
         }
-        self.check_data(address, 1, Access::Write)?;
+        self.policy
+            .policy(ctx)
+            .check_data(address, 1, Access::Write)?;
         self.inner.write8(ctx, address, value)
     }
 
@@ -694,9 +765,13 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn write16_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
-            return self.register_write(address, value as u32, 2);
+            return self
+                .policy
+                .policy_mut(ctx)
+                .register_write(address, value as u32, 2);
         }
         self.check_data_aligned(ctx, address, AccessWidth::HalfWord, Access::Write)?;
         self.inner.write16(ctx, address, value)
@@ -706,9 +781,13 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     fn write32_slow<Ctx>(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError>
     where
         B: BusAccessor<Ctx>,
+        P: MpuPolicyStorage<'m, Ctx>,
     {
         if is_mpu_register(address) {
-            return self.register_write(address, value, 4);
+            return self
+                .policy
+                .policy_mut(ctx)
+                .register_write(address, value, 4);
         }
         self.check_data_aligned(ctx, address, AccessWidth::Word, Access::Write)?;
         self.inner.write32(ctx, address, value)
@@ -718,15 +797,23 @@ impl<'m, B> MpuCheckedBus<'m, B> {
     /// is off (every data access is allowed by the default map) and the
     /// address is not an MPU register.
     #[inline(always)]
-    fn slow_path(&self, address: u32) -> bool {
-        self.enabled || is_mpu_register(address)
+    fn slow_path<Ctx>(&self, ctx: &Ctx, address: u32) -> bool
+    where
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        self.policy.policy(ctx).enabled || is_mpu_register(address)
     }
 }
 
-impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
+impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx>
+    for MpuCheckedBus<'m, B, P>
+{
+    fn core_id(&self, ctx: &Ctx) -> Option<usize> {
+        self.inner.core_id(ctx)
+    }
     #[inline(always)]
     fn read8(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.read8_slow(ctx, address);
         }
         self.inner.read8(ctx, address)
@@ -734,7 +821,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline(always)]
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.read16_slow(ctx, address);
         }
         self.inner.read16(ctx, address)
@@ -742,7 +829,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline(always)]
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.read32_slow(ctx, address);
         }
         self.inner.read32(ctx, address)
@@ -758,7 +845,12 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
             0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C
         ) {
             debug_assert!(!is_mpu_register(address));
-            debug_assert!(self.check_data(address, 4, Access::Read).is_ok());
+            debug_assert!(
+                self.policy
+                    .policy(ctx)
+                    .check_data(address, 4, Access::Read)
+                    .is_ok()
+            );
             self.inner.read_sysreg32(ctx, address)
         } else {
             self.read32(ctx, address)
@@ -767,7 +859,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.write8_slow(ctx, address, value);
         }
         self.inner.write8(ctx, address, value)
@@ -775,7 +867,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.write16_slow(ctx, address, value);
         }
         self.inner.write16(ctx, address, value)
@@ -783,7 +875,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
-        if self.slow_path(address) {
+        if self.slow_path(ctx, address) {
             return self.write32_slow(ctx, address, value);
         }
         self.inner.write32(ctx, address, value)
@@ -797,13 +889,15 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
         if is_mpu_register(address) {
-            return self.check_register(address, width);
+            return self.policy.policy(ctx).check_register(address, width);
         }
         let inner = self.inner.probe(ctx, address, width, kind);
         if let Err(e @ BusError::Alignment { .. }) = inner {
             return Err(e);
         }
-        self.check_data(address, width_bytes(width), kind.into())?;
+        self.policy
+            .policy(ctx)
+            .check_data(address, width_bytes(width), kind.into())?;
         inner
     }
 
@@ -815,7 +909,9 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         count: u32,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        if !self.enabled || self.mode == CpuAccessMode::VectorTable {
+        if !self.policy.policy(ctx).enabled
+            || self.policy.policy(ctx).mode == CpuAccessMode::VectorTable
+        {
             let end = u64::from(addr) + 4 * u64::from(count);
             if end <= u64::from(MPU_BASE) || (addr >= MPU_END && end <= 1u64 << 32) {
                 return self.inner.probe_words(ctx, addr, count, kind);
@@ -829,12 +925,12 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
     /// context's privilege.
     #[inline(always)]
     fn fetch16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
-        let allowed = if self.enabled {
-            self.mpu.permits(
+        let allowed = if self.policy.policy(ctx).enabled {
+            self.policy.policy(ctx).mpu.permits(
                 address,
                 Access::Execute,
-                self.privileged,
-                self.negative_priority,
+                self.policy.policy(ctx).privileged,
+                self.policy.policy(ctx).negative_priority,
             )
         } else {
             !is_execute_never(address)
@@ -852,12 +948,12 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         // The inner shortcut has no side effects, so checking permission
         // after its read does not expose a denied access to the bus.
         let value = self.inner.fetch16_fast(ctx, address)?;
-        if self.enabled
-            && !self.mpu.permits(
+        if self.policy.policy(ctx).enabled
+            && !self.policy.policy(ctx).mpu.permits(
                 address,
                 Access::Execute,
-                self.privileged,
-                self.negative_priority,
+                self.policy.policy(ctx).privileged,
+                self.policy.policy(ctx).negative_priority,
             )
         {
             return None;
@@ -872,7 +968,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
 
     #[inline]
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
-        std::mem::replace(&mut self.mode, mode)
+        self.policy.set_mode_all(mode)
     }
 
     /// Checked before the inner bus records the reservation, so a denied
@@ -884,7 +980,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         width: AccessWidth,
     ) -> Result<u32, BusError> {
         if is_mpu_register(address) {
-            self.check_register(address, width)?;
+            self.policy.policy(ctx).check_register(address, width)?;
         } else {
             self.check_data_aligned(ctx, address, width, Access::Read)?;
         }
@@ -901,7 +997,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         value: u32,
     ) -> Result<bool, BusError> {
         if is_mpu_register(address) {
-            self.check_register(address, width)?;
+            self.policy.policy(ctx).check_register(address, width)?;
         } else {
             self.check_data_aligned(ctx, address, width, Access::Write)?;
         }

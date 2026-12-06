@@ -383,11 +383,19 @@ pub fn execute(
     port: &mut RcpPort<'_>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
+    execute_on(port, port.core_id, request)
+}
+
+/// Execute using the core selected by the bus context.
+pub fn execute_on(
+    port: &mut RcpPort<'_>,
+    core_id: usize,
+    request: &CoprocRequest,
+) -> Result<CoprocResponse, RcpFaultKind> {
     if port.rcp.fault.is_some() {
         return Err(RcpFaultKind::PortStalled);
     }
     let op = RcpOp::decode(request).ok_or(RcpFaultKind::InvalidInstruction)?;
-    let core_id = port.core_id;
     let me = port.rcp.cores[core_id];
     if !me.salt_valid && !op.allowed_without_salt() {
         return Err(RcpFaultKind::SaltUninitialized);
