@@ -269,8 +269,8 @@ jobs:
     # `continue-on-error` to make the whole gate blocking.
     steps:
       - uses: actions/checkout@v6.0.2
-      - name: Initialise FreeRTOS-Kernel submodule
-        run: git submodule update --init third_party/freertos-kernel
+      - name: Initialise firmware submodules
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -279,9 +279,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: thumbv7em-none-eabihf
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: icount
+          workspaces: |
+            . -> target
+            board/nucleo-f411re/tests/firmware-hal -> target
+            board/nucleo-f411re/tests/firmware-embassy -> target
       - name: Install firmware toolchains and Valgrind
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
       - run: valgrind --version

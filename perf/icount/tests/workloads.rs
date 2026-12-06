@@ -2,7 +2,10 @@
 fn tiny_native_runs() {
     let out = essiun_testkit::scratch::ScratchDir::new("icount-test");
     if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
-        if e.contains("missing toolchain") || e.contains("missing FreeRTOS-Kernel submodule") {
+        if e.contains("missing toolchain")
+            || e.contains("missing FreeRTOS-Kernel submodule")
+            || e.contains("missing third_party/stm32f4xx-hal submodule")
+        {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
@@ -20,6 +23,8 @@ fn tiny_native_runs() {
                 | "rp2350/dualcore_pio/run_until"
                 | "rp2350/freertos/run_until"
                 | "stm32f411/freertos/run_until"
+                | "stm32f411/hal_tim_delay/run_until"
+                | "stm32f411/embassy_blinky/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
@@ -54,12 +59,17 @@ fn f411_workload_contract() {
         "stm32f411/busy_loop/run_until",
         "stm32f411/busy_loop/step_one",
         "stm32f411/freertos/run_until",
+        "stm32f411/hal_tim_delay/run_until",
+        "stm32f411/embassy_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
     let out = essiun_testkit::scratch::ScratchDir::new("icount-f411-test");
     if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
-        if e.contains("missing toolchain") || e.contains("missing FreeRTOS-Kernel submodule") {
+        if e.contains("missing toolchain")
+            || e.contains("missing FreeRTOS-Kernel submodule")
+            || e.contains("missing third_party/stm32f4xx-hal submodule")
+        {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
@@ -69,6 +79,16 @@ fn f411_workload_contract() {
         ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
+        (
+            "stm32f411/hal_tim_delay/run_until",
+            "batched_ticks/ticks",
+            90.0,
+        ),
+        (
+            "stm32f411/embassy_blinky/run_until",
+            "sleep_ff_ticks/ticks",
+            95.0,
+        ),
     ] {
         let result = essiun_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();
         assert_eq!(result.path.counter, expected_counter, "{id}");

@@ -385,6 +385,22 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m4_freertos",
         Path::SleepFastForward(80.0),
     ),
+    // TIM5 polling delay after HAL clock and GPIO initialization.
+    (
+        "stm32f411",
+        "hal_tim_delay",
+        "run_until",
+        "f411_hal",
+        Path::Batched(90.0),
+    ),
+    // TIM4 time driver and WFE after Embassy initialization.
+    (
+        "stm32f411",
+        "embassy_blinky",
+        "run_until",
+        "f411_embassy",
+        Path::SleepFastForward(95.0),
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",
@@ -451,6 +467,15 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing FreeRTOS-Kernel submodule for {soc}/{name}: run `git submodule update --init third_party/freertos-kernel`"
             ));
         }
+        if kind == "f411_hal"
+            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
+                .exists()
+        {
+            return Err(format!(
+                "missing third_party/stm32f4xx-hal submodule for {soc}/{name}: run `git submodule update --init third_party/stm32f4xx-hal`"
+            ));
+        }
         let path = out.join(soc).join(format!("{name}.elf"));
         let manifest = env!("CARGO_MANIFEST_DIR");
         let elf = std::panic::catch_unwind(|| match kind {
@@ -462,6 +487,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m33_freertos" => firmware::build_rp2350_freertos(manifest),
             "m4_asm" => firmware::build_m4_asm(manifest, name),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
+            "f411_hal" => firmware::build_f411_hal(manifest).map(|elves| elves.delay_timer_blinky),
+            "f411_embassy" => firmware::build_f411_embassy(manifest).map(|elves| elves.blinky),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })
@@ -478,6 +505,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing toolchain for {soc}/{name}: {}",
                 if soc == "atmega328p" {
                     "clang with AVR target and avr-ld"
+                } else if kind == "f411_hal" || kind == "f411_embassy" {
+                    "thumbv7em-none-eabihf rust-std"
                 } else {
                     "arm-none-eabi assembler/linker/GCC"
                 }
