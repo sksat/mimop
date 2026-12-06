@@ -473,6 +473,10 @@ impl Usart {
         self.clock_enabled = clock_enabled;
     }
 
+    pub(crate) fn inherit_wire_input(&mut self, previous: &mut Self) {
+        self.rx = std::mem::take(&mut previous.rx);
+    }
+
     /// Side-effect-free register view for board VCP timing and capability checks.
     pub fn config(&self, offset: u32) -> Option<u32> {
         Some(match offset {

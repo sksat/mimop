@@ -42,33 +42,30 @@ impl Stm32f411System {
             hse_hz,
         }
     }
-    /// Load an ARM ELF and boot its reset vector.
+    /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = Stm32f411Bus::new(self.hse_hz);
-        staged.load_flash(0, &self.bus.flash_image());
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
+        self.tick = Tick(0);
+        self.executed = 0;
         self.reset_core();
         self.boot_vectors().map_err(ElfError::Reset)?;
         Ok(result)
     }
-    /// Reset hardware and restart from flash vectors.
+    /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
         self.reset_hardware();
         self.reset_core();
         self.boot_vectors()
     }
     fn reset_hardware(&mut self) {
-        let flash = self.bus.flash_image();
-        self.bus = Stm32f411Bus::new(self.hse_hz);
-        self.bus.load_flash(0, &flash);
+        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
     }
     fn reset_core(&mut self) {
         self.scs = Scs::new();
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();
-        self.tick = Tick(0);
-        self.executed = 0;
         self.halt = None;
     }
     fn boot_vectors(&mut self) -> Result<(), String> {
@@ -214,7 +211,7 @@ impl Stm32f411System {
     pub fn current_tick(&self) -> Tick {
         self.tick
     }
-    /// Count executed instructions since reset.
+    /// Count executed instructions since construction or the last ELF load.
     pub fn executed_instructions(&self) -> u64 {
         self.executed
     }

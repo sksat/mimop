@@ -132,8 +132,26 @@ impl Stm32f411Bus {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)
     }
 
-    pub(crate) fn flash_image(&self) -> Vec<u8> {
-        self.flash.clone()
+    /// Rebuild MCU state while retaining already routed output and external wire inputs.
+    pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
+        let mut fresh = Self::new(hse_hz);
+        fresh.flash = std::mem::take(&mut self.flash);
+        fresh.pin_tx = std::mem::take(&mut self.pin_tx);
+        for port in PortId::ALL {
+            for (pin, level) in self.gpio[port.index()]
+                .external_inputs()
+                .into_iter()
+                .enumerate()
+            {
+                fresh.gpio[port.index()].set_external(pin, level);
+            }
+        }
+        for id in UsartId::ALL {
+            fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
+        }
+        fresh.serial_deadline_dirty.set(true);
+        fresh.set_now(now);
+        fresh
     }
 
     /// Load SRAM bytes relative to its base.

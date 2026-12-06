@@ -1,3 +1,4 @@
+use essiun_core::time::Tick;
 use essiun_stm32f411::{elf::ElfError, system::Stm32f411System};
 
 fn elf32(machine: u16, paddr: u32, payload: &[u8], memsz: u32) -> Vec<u8> {
@@ -35,6 +36,24 @@ fn vectors() -> Vec<u8> {
     v.extend_from_slice(&0x0800_0009u32.to_le_bytes());
     v.extend_from_slice(&0x200au16.to_le_bytes());
     v
+}
+
+fn elf_with_sram(flash: &[u8], sram: &[u8], sram_memsz: u32) -> Vec<u8> {
+    let mut elf = elf32(40, 0x0800_0000, flash, flash.len() as u32);
+    let payload = elf.split_off(84);
+    elf[44..46].copy_from_slice(&2u16.to_le_bytes());
+    elf[56..60].copy_from_slice(&116u32.to_le_bytes());
+    elf.extend_from_slice(&1u32.to_le_bytes());
+    elf.extend_from_slice(&(116u32 + flash.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&0x2000_0000u32.to_le_bytes());
+    elf.extend_from_slice(&0x2000_0000u32.to_le_bytes());
+    elf.extend_from_slice(&(sram.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&sram_memsz.to_le_bytes());
+    elf.extend_from_slice(&5u32.to_le_bytes());
+    elf.extend_from_slice(&4u32.to_le_bytes());
+    elf.extend_from_slice(&payload);
+    elf.extend_from_slice(sram);
+    elf
 }
 
 #[test]
@@ -86,13 +105,30 @@ fn sram_segment_zero_fills_and_survives_initial_cpu_boot() {
     let mut vectors = Vec::new();
     vectors.extend_from_slice(&0x2002_0000u32.to_le_bytes());
     vectors.extend_from_slice(&0x2000_0001u32.to_le_bytes());
-    sys.bus_mut().load_flash(0, &vectors);
     let result = sys
-        .load_elf(&elf32(40, 0x2000_0000, &0x2005u16.to_le_bytes(), 8))
+        .load_elf(&elf_with_sram(&vectors, &0x2005u16.to_le_bytes(), 8))
         .unwrap();
-    assert_eq!(result.bytes_loaded, 2);
+    assert_eq!(result.bytes_loaded, 10);
     assert_eq!(sys.peek(0x2000_0000, 4), Some(0x2005));
     assert_eq!(sys.peek(0x2000_0004, 4), Some(0));
     assert!(sys.step_one());
     assert_eq!(sys.cpu().r[0], 5);
+}
+
+#[test]
+fn second_elf_erases_old_flash_tail_and_restarts_time() {
+    let mut sys = Stm32f411System::new(None);
+    let mut long = vectors();
+    long.extend_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+    sys.load_elf(&elf32(40, 0x0800_0000, &long, long.len() as u32))
+        .unwrap();
+    assert!(sys.step_one());
+    assert_eq!(sys.current_tick(), Tick(1));
+    assert_eq!(sys.peek(0x0800_000a, 4), Some(0x7856_3412));
+    let short = vectors();
+    sys.load_elf(&elf32(40, 0x0800_0000, &short, short.len() as u32))
+        .unwrap();
+    assert_eq!(sys.current_tick(), Tick(0));
+    assert_eq!(sys.executed_instructions(), 0);
+    assert_eq!(sys.peek(0x0800_000a, 4), Some(0xffff_ffff));
 }

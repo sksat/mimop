@@ -274,6 +274,10 @@ impl GpioPort {
         }
     }
 
+    pub(crate) fn external_inputs(&self) -> [Option<bool>; 16] {
+        self.external
+    }
+
     /// Set an alternate-function output level, or release it.
     pub fn set_af_output(&mut self, pin: usize, level: Option<bool>) {
         if pin < 16 && (self.id != PortId::H || pin < 2) {

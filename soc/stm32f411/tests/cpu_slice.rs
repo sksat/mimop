@@ -197,7 +197,70 @@ fn unsupported_pend_reset_request_and_fault_are_visible() {
     reset.cpu_mut().r[0] = 0x05fa_0004;
     assert!(reset.step_one());
     assert_eq!(reset.cpu().pc, 0x0800_0008);
-    assert_eq!(reset.current_tick(), Tick(0));
+    assert_eq!(reset.current_tick(), Tick(1));
+    assert_eq!(reset.executed_instructions(), 1);
+}
+
+fn resetting_program() -> Stm32f411System {
+    let mut sys = program(&[0x4801, 0x4902, 0x6001, 0xbf00]);
+    sys.bus_mut().load_flash(16, &0xe000_ed0cu32.to_le_bytes());
+    sys.bus_mut().load_flash(20, &0x05fa_0004u32.to_le_bytes());
+    sys
+}
+
+#[test]
+fn repeated_sysresetreq_reaches_run_limit_and_matches_steps() {
+    let mut stepped = resetting_program();
+    let mut batched = resetting_program();
+    for _ in 0..31 {
+        assert!(stepped.step_one());
+    }
+    batched.run_until(Tick(31));
+    assert_eq!(stepped.current_tick(), Tick(31));
+    assert_eq!(batched.current_tick(), Tick(31));
+    assert_eq!(batched.executed_instructions(), 31);
+    assert_eq!(batched.cpu(), stepped.cpu());
+    assert_eq!(batched.bus().next_event(), stepped.bus().next_event());
+}
+
+#[test]
+fn sysresetreq_keeps_undrained_pin_output_and_wire_input() {
+    use essiun_stm32f411::{
+        gpio::PortId,
+        usart::{UsartId, bit, reg},
+    };
+    let mut words = vec![0xbf00; 40];
+    words.push(0x6008);
+    let mut sys = program(&words);
+    sys.cpu_mut().r[1] = 0xe000_ed0c;
+    sys.cpu_mut().r[0] = 0x05fa_0004;
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    sys.cpu_write32(m::USART2_BASE + reg::BRR, 1).unwrap();
+    sys.cpu_write32(m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_TE)
+        .unwrap();
+    sys.cpu_write32(m::USART2_BASE + reg::DR, b'X' as u32)
+        .unwrap();
+    sys.bus_mut()
+        .usart_mut(UsartId::Two)
+        .push_rx(0x55, Tick(70));
+    for _ in 0..40 {
+        assert!(sys.step_one());
+    }
+    assert!(sys.step_one());
+    assert_eq!(sys.current_tick(), Tick(41));
+    let frames = sys.bus_mut().take_tx_on_pin(PortId::A, 2);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].data, b'X' as u16);
+    assert_eq!(frames[0].end, Tick(20));
+    sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    sys.cpu_write32(m::USART2_BASE + reg::BRR, 1).unwrap();
+    sys.cpu_write32(m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)
+        .unwrap();
+    sys.bus_mut().set_now(Tick(81));
+    assert_eq!(sys.cpu_read32(m::USART2_BASE + reg::DR).unwrap(), 0x55);
 }
 
 #[test]
@@ -567,7 +630,8 @@ fn reset_keeps_flash_and_clears_cpu_scs_and_peripherals() {
     sys.cpu_write32(m::GPIOA_BASE + 0x14, 0x20).unwrap();
     assert!(sys.step_one());
     sys.reset().unwrap();
-    assert_eq!(sys.current_tick(), Tick(0));
+    assert_eq!(sys.current_tick(), Tick(1));
+    assert_eq!(sys.executed_instructions(), 1);
     assert_eq!(sys.cpu().pc, 0x0800_0008);
     assert_eq!(sys.cpu().r[0], 0);
     assert_eq!(sys.cpu_read32(0xe000_ed88).unwrap(), 0);

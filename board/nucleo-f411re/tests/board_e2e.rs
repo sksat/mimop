@@ -109,6 +109,25 @@ fn board_pins_button_and_fault_policy() {
 }
 
 #[test]
+fn firmware_sysresetreq_keeps_external_button_and_host_pin_levels() {
+    let mut board = NucleoF411reSystem::new();
+    board.drive_gpio(0, Some(true)).unwrap();
+    let mut image = [0xff; 10];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0x6008u16.to_le_bytes());
+    board.soc_mut().bus_mut().load_flash(0, &image);
+    board.soc_mut().reset().unwrap();
+    board.soc_mut().cpu_mut().r[1] = 0xe000_ed0c;
+    board.soc_mut().cpu_mut().r[0] = 0x05fa_0004;
+    assert!(board.step_one());
+    assert_eq!(board.current_tick(), Tick(1));
+    let levels = board.gpio_pad_levels().unwrap();
+    assert_ne!(levels & (1u64 << 45), 0);
+    assert_ne!(levels & 1, 0);
+}
+
+#[test]
 fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
     use essiun_core::board::{BoardControl, UartRxAccept};
     let Some(elf) = firmware("hello") else {
