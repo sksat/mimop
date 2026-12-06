@@ -231,3 +231,28 @@ fn paced_host_rx_between_run_chunks_matches_step_one() {
         u32::from(b'R')
     );
 }
+
+#[test]
+fn paced_rx_keeps_wire_order_across_board_reset() {
+    use essiun_core::board::{BoardControl, UartRxAccept};
+    let Some(elf) = firmware("hello") else {
+        return;
+    };
+    let due = |accept| match accept {
+        UartRxAccept::Accepted {
+            due_tick: Some(due),
+        } => due,
+        other => panic!("paced RX rejected: {other:?}"),
+    };
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(1000));
+    let first = due(board.push_uart_rx_paced(0, b'A'));
+    let second = due(board.push_uart_rx_paced(0, b'B'));
+    BoardInput::reset(&mut board).unwrap();
+    let now = board.current_tick().0;
+    board.run_until(Tick(now + 100));
+    // The wire still carries the queued bytes, so a new byte follows them.
+    let third = due(board.push_uart_rx_paced(0, b'C'));
+    assert!(first < second && second < third, "{first} {second} {third}");
+}

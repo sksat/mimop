@@ -309,8 +309,9 @@ impl BoardInput for NucleoF411reSystem {
         Ok(())
     }
     fn reset(&mut self) -> Result<(), InputError> {
+        // The SoC keeps the queued wire input and virtual time across a
+        // reset, so the paced-RX cursor must keep following that queue.
         self.system.reset().map_err(InputError::InvalidArgument)?;
-        self.next_rx_start = 0;
         self.apply_inputs();
         Ok(())
     }
