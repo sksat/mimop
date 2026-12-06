@@ -15,6 +15,7 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
 use essiun_stm32f411::gpio::{PortId, reg as gpio_reg};
 use essiun_stm32f411::system::Stm32f411System;
@@ -230,6 +231,42 @@ impl BoardSystem for NucleoF411reSystem {
         self.system.set_fault_policy(policy);
         Ok(())
     }
+    fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+        Some(RttCapability {
+            scan_range: RttScanRange::stm32f411re(),
+            memory: self,
+        })
+    }
+}
+impl RttMemory for NucleoF411reSystem {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let range = RttScanRange::stm32f411re();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = buf
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        for (index, byte) in buf[..count].iter_mut().enumerate() {
+            *byte = self.system.peek(addr + index as u32, 1).unwrap() as u8;
+        }
+        count
+    }
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let range = RttScanRange::stm32f411re();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = data
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        if count != 0 {
+            self.system
+                .bus_mut()
+                .load_sram(offset as usize, &data[..count]);
+        }
+        count
+    }
 }
 impl BoardControl for NucleoF411reSystem {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
@@ -372,5 +409,35 @@ impl BoardSignals for NucleoF411reSystem {
         } else {
             format!("gpio{pin}")
         }
+    }
+}
+
+#[cfg(test)]
+mod rtt_tests {
+    use super::*;
+
+    #[test]
+    fn rtt_capability_round_trips_entire_f411_sram_window() {
+        let mut board = NucleoF411reSystem::new();
+        let cap = board.rtt_capability().unwrap();
+        assert_eq!(cap.scan_range, RttScanRange::stm32f411re());
+        for addr in [0x2000_0000, 0x2001_fff8] {
+            assert_eq!(cap.memory.write_memory(addr, b"defmt-cb"), 8);
+            let mut out = [0; 8];
+            assert_eq!(cap.memory.read_memory(addr, &mut out), 8);
+            assert_eq!(&out, b"defmt-cb");
+        }
+        let mut out = [0; 8];
+        assert_eq!(cap.memory.read_memory(0x1fff_ffff, &mut out), 0);
+        assert_eq!(cap.memory.write_memory(0x2002_0000, b"x"), 0);
+    }
+
+    #[test]
+    fn rtt_capability_is_available_via_board_trait_object() {
+        let mut board: Box<dyn BoardSystem> = Box::new(NucleoF411reSystem::new());
+        assert_eq!(
+            board.rtt_capability().unwrap().scan_range,
+            RttScanRange::stm32f411re()
+        );
     }
 }

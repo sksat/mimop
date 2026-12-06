@@ -96,6 +96,7 @@ jobs:
             soc/rp2040/tests/firmware-defmt -> target
             soc/rp2040/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
+            board/nucleo-f411re/tests/firmware-embassy -> target
       # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
       # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
       # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs

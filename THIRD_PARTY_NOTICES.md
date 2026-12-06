@@ -191,3 +191,42 @@ directly from the submodule; three ported examples under
 `board/nucleo-f411re/tests/firmware-hal/src/bin/` are derived from it.
 Each port records its upstream SHA-256 and exact board-specific changes.
 The upstream license is in `third_party/stm32f4xx-hal/LICENSE-0BSD.txt`.
+
+## Embassy STM32F4 examples (MIT OR Apache-2.0)
+
+`board/nucleo-f411re/tests/firmware-embassy/src/bin/` ports `blinky`,
+`button_exti`, `usart`, and `usart_buffered` from Embassy commit
+`84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
+`embassy-stm32-v0.6.0`, `examples/stm32f4`). Each port records its source
+SHA-256 and Nucleo-F411RE pin or button polarity changes. The upstream
+examples are dual licensed under MIT OR Apache-2.0; essiun uses them under
+the MIT terms. The text below is verbatim from Embassy's `LICENSE-MIT` at
+that commit:
+
+```text
+Copyright (c) Embassy project contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```

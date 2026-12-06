@@ -1335,6 +1335,47 @@ pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     })
 }
 
+/// ELFs ported from embassy-stm32 v0.6.0 examples/stm32f4.
+pub struct F411EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub button_exti: Vec<u8>,
+    pub usart: Vec<u8>,
+    pub usart_buffered: Vec<u8>,
+}
+
+/// Build the standalone F411 Embassy workspace (DEFMT_LOG comes from its .cargo/config.toml).
+pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for Embassy firmware");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-embassy"),
+        manifest.join("../../board/nucleo-f411re/tests/firmware-embassy"),
+        manifest.join("../board/nucleo-f411re/tests/firmware-embassy"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("Cargo.toml").exists())
+        .unwrap_or(&candidates[0]);
+    run_step(
+        Command::new("cargo")
+            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
+            .arg(dir.join("target"))
+            .current_dir(dir)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_NET_OFFLINE"),
+    );
+    let elves = dir.join("target/thumbv7em-none-eabihf/release");
+    Some(F411EmbassyElfs {
+        blinky: read_elf(&elves.join("blinky")),
+        button_exti: read_elf(&elves.join("button_exti")),
+        usart: read_elf(&elves.join("usart")),
+        usart_buffered: read_elf(&elves.join("usart_buffered")),
+    })
+}
+
 /// Resolve the firmware-rs project directory.
 fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);

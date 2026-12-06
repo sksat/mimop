@@ -1,5 +1,35 @@
 use std::process::Command;
 #[test]
+fn runs_nucleo_embassy_blinky_with_rtt() {
+    let Some(fw) = essiun_testkit::firmware::build_f411_embassy(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-embassy-rtt");
+    let path = scratch.join("blinky.elf");
+    std::fs::write(&path, fw.blinky).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--rtt",
+            "--timeout",
+            "5000000",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("Hello World!"), "{stderr}");
+    assert!(stderr.contains("high"), "{stderr}");
+    assert!(stderr.contains("low"), "{stderr}");
+}
+#[test]
 fn runs_nucleo_freertos_first_tasks() {
     let Some(elf) = essiun_testkit::firmware::build_f411_freertos(env!("CARGO_MANIFEST_DIR"))
     else {

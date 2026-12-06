@@ -792,10 +792,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         return Err("--press-button requires --circuit".to_string());
     }
 
-    if args.rtt && sys.as_rp2040().is_none() {
-        return Err("--rtt is only supported for RP2040 boards".to_string());
-    }
-
     let mut pressed_labels = Vec::new();
     for &btn_idx in &args.press_button {
         sys.press_button(btn_idx)
@@ -895,7 +891,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let default_limit = 100_000;
     let limit = Tick(args.timeout.unwrap_or(default_limit));
 
-    // RTT reader — initialized if --rtt is set (already validated for RP2040 only)
+    // RTT reader uses the board's advertised SRAM window.
     let mut rtt_reader = if args.rtt {
         if args.verbose {
             let sym_addr = RttReader::find_rtt_symbol(&data);
@@ -910,9 +906,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         // away from the board that will be polled. `scan_range` is `Copy`,
         // so the `&mut sys` borrow ends on this statement.
         //
-        // `--rtt` is already gated to RP2040 boards above, so this is
-        // `Some` in practice; the explicit error keeps the failure loud
-        // (rather than a silently wrong window) if that gate ever moves.
         let scan_range = sys
             .rtt_capability()
             .map(|cap| cap.scan_range)

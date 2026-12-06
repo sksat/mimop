@@ -166,6 +166,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   run directly from upstream; `blinky`, `delay-timer-blinky`, and `serial`
   use Nucleo PA5/USART2 and HSI ports. Tests compare clock rates, LED edge
   times, USART2 frames, and deterministic replay.
+- Embassy E2E: embassy-stm32 0.6.0 `blinky`, `button_exti`, `usart`, and
+  `usart_buffered` run with TIM4 as the 32,768 Hz time driver. The board
+  advertises its 128 KiB SRAM for RTT, so `--rtt` decodes their defmt logs.
 
 ## Install
 

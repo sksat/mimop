@@ -205,6 +205,8 @@ pub trait BoardSystem {
     ///   (520 KB @ `0x2000_0000`, so control blocks in the upper SRAM half
     ///   are not silently dropped) plus `&mut Rp2350System`, which
     ///   implements `RttMemory` directly.
+    /// - Nucleo-F411RE: [`RttScanRange::stm32f411re`](crate::rtt_poller::RttScanRange::stm32f411re)
+    ///   (128 KB @ `0x2000_0000`) plus its direct SRAM accessor.
     ///
     /// **Why one method instead of two.** This used to be a pair —
     /// `rtt_memory()` and `rtt_scan_range()` — which let a board override

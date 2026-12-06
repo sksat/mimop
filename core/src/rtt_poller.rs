@@ -137,6 +137,14 @@ pub struct RttScanRange {
 }
 
 impl RttScanRange {
+    /// STM32F411RE SRAM window (RM0383, 128 KiB at 0x2000_0000).
+    pub fn stm32f411re() -> Self {
+        Self {
+            sram_base: 0x2000_0000,
+            sram_size: 128 * 1024,
+        }
+    }
+
     /// RP2040 / Pico / XIAO RP2040 geometry (264 KB SRAM at 0x2000_0000).
     pub fn rp2040() -> Self {
         Self {
