@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Board } from "../wasm";
 import type { RecordingState } from "../recording/log";
 import { exportBlockReason } from "../recording/log";
 import { describeAction } from "../recording/describe";
 import { formatTick, toInputScriptToml, toScenarioTs } from "../recording/export";
 import { pinLabel } from "./board/pinLabel";
+import { MomentaryButton } from "./MomentaryButton";
 
 interface Props {
   board: Board;
@@ -23,47 +24,6 @@ function statusText(recording: RecordingState): string {
   if (recording.status === "invalid") return recording.reason ?? "Recording invalid";
   if (recording.status === "recording") return "Recording since load";
   return "Load firmware to record inputs";
-}
-
-function MomentaryButton({ name, enabled, onButton }: {
-  name: string;
-  enabled: boolean;
-  onButton: Props["onButton"];
-}) {
-  const down = useRef(false);
-  useEffect(() => {
-    if (!enabled && down.current) {
-      down.current = false;
-      onButton(name, false);
-    }
-  }, [enabled, name, onButton]);
-  const set = (pressed: boolean) => {
-    if (pressed && (!enabled || down.current)) return;
-    if (!pressed && !down.current) return;
-    down.current = pressed;
-    onButton(name, pressed);
-  };
-  return (
-    <button
-      type="button"
-      disabled={!enabled}
-      onPointerDown={() => set(true)}
-      onPointerUp={() => set(false)}
-      onPointerLeave={() => set(false)}
-      onKeyDown={(event) => {
-        if (event.key === " " || event.key === "Enter") {
-          event.preventDefault();
-          set(true);
-        }
-      }}
-      onKeyUp={(event) => {
-        if (event.key === " " || event.key === "Enter") set(false);
-      }}
-      onBlur={() => set(false)}
-    >
-      {name}
-    </button>
-  );
 }
 
 export function RecordedInputs({
