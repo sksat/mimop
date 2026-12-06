@@ -1,10 +1,12 @@
 //! Implemented silicon peripheral blocks from STM32F411.svd and RM0383 Table 1.
+use crate::{memory_map as m, tim::TimId};
+
 /// SVD peripheral bases used to cross-check the RM0383 bus map.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
-    (0x40000000, "TIM2"),
-    (0x40000400, "TIM3"),
-    (0x40000800, "TIM4"),
-    (0x40000c00, "TIM5"),
+    (TimId::Two.base(), "TIM2"),
+    (TimId::Three.base(), "TIM3"),
+    (TimId::Four.base(), "TIM4"),
+    (TimId::Five.base(), "TIM5"),
     (0x40002800, "RTC"),
     (0x40002c00, "WWDG"),
     (0x40003000, "IWDG"),
@@ -16,8 +18,8 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x40005400, "I2C1"),
     (0x40005800, "I2C2"),
     (0x40005c00, "I2C3"),
-    (0x40007000, "PWR"),
-    (0x40010000, "TIM1"),
+    (m::PWR_BASE, "PWR"),
+    (TimId::One.base(), "TIM1"),
     (0x40010400, "TIM8"),
     (0x40011000, "USART1"),
     (0x40011400, "USART6"),
@@ -28,9 +30,9 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x40013400, "SPI4"),
     (0x40013800, "SYSCFG"),
     (0x40013c00, "EXTI"),
-    (0x40014000, "TIM9"),
-    (0x40014400, "TIM10"),
-    (0x40014800, "TIM11"),
+    (TimId::Nine.base(), "TIM9"),
+    (TimId::Ten.base(), "TIM10"),
+    (TimId::Eleven.base(), "TIM11"),
     (0x40015000, "SPI5"),
     (0x40020000, "GPIOA"),
     (0x40020400, "GPIOB"),
@@ -53,19 +55,10 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
 /// Distinguish an unmodelled silicon slave from an unpopulated bus hole.
 pub fn unmodelled_slave(address: u32) -> bool {
     if (0x4001_3800..0x4001_4000).contains(&address)
-        || [
-            0x4000_0000,
-            0x4000_0400,
-            0x4000_0800,
-            0x4000_0c00,
-            0x4000_7000,
-            0x4001_0000,
-            0x4001_4000,
-            0x4001_4400,
-            0x4001_4800,
-        ]
-        .iter()
-        .any(|&base| (base..base + 0x400).contains(&address))
+        || (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address)
+        || TimId::ALL
+            .iter()
+            .any(|tim| (tim.base()..tim.base() + 0x400).contains(&address))
     {
         return false;
     }

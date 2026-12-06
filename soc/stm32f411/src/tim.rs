@@ -1,5 +1,5 @@
 //! General-purpose timer IP shared by STM32F411 TIM1–5 and TIM9–11 (RM0383 §12–14).
-use crate::merge;
+use crate::{memory_map as map, merge};
 use essiun_core::time::Tick;
 
 /// Timer register offsets.
@@ -108,14 +108,14 @@ impl TimId {
     /// Peripheral MMIO base address.
     pub const fn base(self) -> u32 {
         match self {
-            Self::One => 0x4001_0000,
-            Self::Two => 0x4000_0000,
-            Self::Three => 0x4000_0400,
-            Self::Four => 0x4000_0800,
-            Self::Five => 0x4000_0c00,
-            Self::Nine => 0x4001_4000,
-            Self::Ten => 0x4001_4400,
-            Self::Eleven => 0x4001_4800,
+            Self::One => map::TIM1_BASE,
+            Self::Two => map::TIM2_BASE,
+            Self::Three => map::TIM3_BASE,
+            Self::Four => map::TIM4_BASE,
+            Self::Five => map::TIM5_BASE,
+            Self::Nine => map::TIM9_BASE,
+            Self::Ten => map::TIM10_BASE,
+            Self::Eleven => map::TIM11_BASE,
         }
     }
     /// Whether the timer uses APB2.

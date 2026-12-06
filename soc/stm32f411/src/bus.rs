@@ -585,8 +585,8 @@ impl Stm32f411Bus {
                 return Some(Target::Tim(index, address - base));
             }
         }
-        if (0x4000_7000..0x4000_7400).contains(&address) {
-            return Some(Target::Pwr(address - 0x4000_7000));
+        if (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address) {
+            return Some(Target::Pwr(address - m::PWR_BASE));
         }
         if (m::RCC_BASE..m::RCC_BASE + 0x400).contains(&address) {
             return Some(Target::Rcc(address - m::RCC_BASE));

@@ -29,6 +29,26 @@ pub const SYSCFG_BASE: u32 = 0x4001_3800;
 pub const EXTI_BASE: u32 = 0x4001_3c00;
 /// Flash interface base.
 pub const FLASH_INTERFACE_BASE: u32 = 0x4002_3c00;
+/// TIM2 base (RM0383 Table 1).
+pub const TIM2_BASE: u32 = 0x4000_0000;
+/// TIM3 base (RM0383 Table 1).
+pub const TIM3_BASE: u32 = 0x4000_0400;
+/// TIM4 base (RM0383 Table 1).
+pub const TIM4_BASE: u32 = 0x4000_0800;
+/// TIM5 base (RM0383 Table 1).
+pub const TIM5_BASE: u32 = 0x4000_0c00;
+/// PWR base (RM0383 Table 1).
+pub const PWR_BASE: u32 = 0x4000_7000;
+/// PWR MMIO window size.
+pub const PWR_SIZE: u32 = 0x400;
+/// TIM1 base (RM0383 Table 1).
+pub const TIM1_BASE: u32 = 0x4001_0000;
+/// TIM9 base (RM0383 Table 1).
+pub const TIM9_BASE: u32 = 0x4001_4000;
+/// TIM10 base (RM0383 Table 1).
+pub const TIM10_BASE: u32 = 0x4001_4400;
+/// TIM11 base (RM0383 Table 1).
+pub const TIM11_BASE: u32 = 0x4001_4800;
 /// USART2 base.
 pub const USART2_BASE: u32 = 0x4000_4400;
 /// USART1 base.
