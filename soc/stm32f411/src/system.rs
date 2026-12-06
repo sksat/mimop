@@ -94,6 +94,7 @@ impl Stm32f411System {
         self.bus.set_now(self.tick);
         let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        wrapper.tick = self.tick;
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<FUSED, _, _, _>(
             &mut self.cpu,
@@ -120,11 +121,13 @@ impl Stm32f411System {
         self.bus.set_now(self.tick);
         let mut fused = FusedState::new();
         while self.tick < limit && self.halt.is_none() {
+            let batch_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
             let cold = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
                 loop {
                     let pc = self.cpu.pc;
+                    wrapper.tick = self.tick;
                     let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
                         &mut self.cpu,
                         &mut wrapper,
@@ -144,16 +147,18 @@ impl Stm32f411System {
                     if exit {
                         break Some((pc, fused.finish(outcome)));
                     }
-                    wrapper.bus.set_now(self.tick);
-                    if self.tick >= limit {
+                    if outcome.flags().has(InsnFlags::MEM) && wrapper.touched_mmio {
+                        break None;
+                    }
+                    if self.tick >= batch_end {
                         break None;
                     }
                 }
             };
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
-                self.bus.set_now(self.tick);
             }
+            self.bus.set_now(self.tick);
         }
     }
 
@@ -243,11 +248,15 @@ impl Stm32f411System {
     }
     /// Read a word through the CPU memory view.
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
-        CpuBus::new(&mut self.bus, &mut self.scs, true).read32(&(), address)
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        wrapper.read32(&(), address)
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
-        CpuBus::new(&mut self.bus, &mut self.scs, true).write32(&(), address, value)
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        wrapper.write32(&(), address, value)
     }
 }
 fn fresh_cpu() -> CpuState {

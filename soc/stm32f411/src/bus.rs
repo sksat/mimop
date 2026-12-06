@@ -205,6 +205,7 @@ impl Stm32f411Bus {
             return false;
         };
         self.usart[id.index()].inject_rx(data, now);
+        self.serial_deadline_dirty.set(true);
         true
     }
 

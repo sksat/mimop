@@ -145,3 +145,57 @@ fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
         u32::from(b'B')
     );
 }
+
+#[test]
+fn paced_host_rx_between_run_chunks_matches_step_one() {
+    use essiun_core::board::{BoardControl, UartRxAccept};
+    let Some(elf) = firmware("hello") else {
+        return;
+    };
+    let mut stepped = NucleoF411reSystem::new();
+    let mut batched = NucleoF411reSystem::new();
+    stepped.load_elf(&elf).unwrap();
+    batched.load_elf(&elf).unwrap();
+    for &limit in &[1000, 2390, 2400, 3800] {
+        if limit == 2390 {
+            for board in [&mut stepped, &mut batched] {
+                assert_eq!(
+                    board.push_uart_rx_paced(0, b'R'),
+                    UartRxAccept::Accepted {
+                        due_tick: Some(2390)
+                    }
+                );
+            }
+        }
+        while stepped.current_tick().0 < limit {
+            assert!(stepped.step_one());
+        }
+        batched.run_until(Tick(limit));
+        assert_eq!(batched.current_tick(), stepped.current_tick());
+        assert_eq!(batched.soc().cpu(), stepped.soc().cpu());
+        assert_eq!(
+            batched.soc().bus().next_event(),
+            stepped.soc().bus().next_event()
+        );
+        assert_eq!(
+            batched.soc_mut().cpu_read32(0x4000_4400),
+            stepped.soc_mut().cpu_read32(0x4000_4400)
+        );
+        assert_eq!(
+            batched.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2),
+            stepped.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2)
+        );
+    }
+    assert_ne!(
+        batched.soc_mut().cpu_read32(0x4000_4400).unwrap() & (1 << 5),
+        0
+    );
+    assert_eq!(
+        batched.soc_mut().cpu_read32(0x4000_4404).unwrap(),
+        u32::from(b'R')
+    );
+    assert_eq!(
+        stepped.soc_mut().cpu_read32(0x4000_4404).unwrap(),
+        u32::from(b'R')
+    );
+}

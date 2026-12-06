@@ -431,6 +431,75 @@ fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
     assert_eq!(sys.bus_mut().take_tx_on_pin(PortId::A, 2)[0].end, Tick(20));
 }
 
+fn configured_usart_program(words: &[u16]) -> Stm32f411System {
+    let mut sys = program(words);
+    sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
+    sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
+    sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 8, 1).unwrap();
+    sys.cpu_write32(m::USART2_BASE + 12, 0x2008).unwrap();
+    sys
+}
+
+#[test]
+fn txe_and_tc_polling_match_step_one_with_queued_frames() {
+    use essiun_stm32f411::gpio::PortId;
+    // r2 = USART2; poll TXE before each DR write, then poll TC.
+    let words = [
+        0x6810, 0x0600, 0xd5fc, 0x6051, // first byte
+        0x2159, 0x6810, 0x0600, 0xd5fc, 0x6051, // second byte
+        0x6810, 0x0640, 0xd5fc, 0xbf30, // TC then WFI
+    ];
+    let make = || {
+        let mut sys = configured_usart_program(&words);
+        sys.cpu_mut().r[1] = u32::from(b'X');
+        sys.cpu_mut().r[2] = m::USART2_BASE;
+        sys
+    };
+    let mut stepped = make();
+    while stepped.step_one() {}
+    let frames = stepped.bus_mut().take_tx_on_pin(PortId::A, 2);
+    assert_eq!(
+        frames.iter().map(|f| f.data).collect::<Vec<_>>(),
+        [b'X' as u16, b'Y' as u16]
+    );
+    assert_eq!(frames[1].end.0 - frames[0].end.0, 10);
+    for chunk in [1, 7, 10, 11, 100] {
+        let mut batched = make();
+        while !batched.is_halted() {
+            batched.run_until(Tick(batched.current_tick().0 + chunk));
+        }
+        assert_eq!(batched.current_tick(), stepped.current_tick());
+        assert_eq!(batched.cpu(), stepped.cpu());
+        assert_eq!(batched.bus_mut().take_tx_on_pin(PortId::A, 2), frames);
+    }
+}
+
+#[test]
+fn serial_frame_due_exactly_at_batch_limit_is_routed() {
+    use essiun_stm32f411::gpio::PortId;
+    let make = || {
+        let mut sys = configured_usart_program(&[0xbf00; 20]);
+        sys.cpu_write32(m::USART2_BASE + 4, u32::from(b'Q'))
+            .unwrap();
+        sys
+    };
+    let mut stepped = make();
+    for _ in 0..10 {
+        assert!(stepped.step_one());
+    }
+    let mut batched = make();
+    batched.run_until(Tick(10));
+    assert_eq!(batched.current_tick(), Tick(10));
+    assert_eq!(batched.cpu(), stepped.cpu());
+    assert_eq!(batched.bus().next_event(), stepped.bus().next_event());
+    assert_eq!(
+        batched.bus_mut().take_tx_on_pin(PortId::A, 2),
+        stepped.bus_mut().take_tx_on_pin(PortId::A, 2)
+    );
+}
+
 #[test]
 fn unsupported_exception_and_debug_instructions_halt() {
     for (insn, reason) in [

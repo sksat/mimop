@@ -1,8 +1,10 @@
 //! CPU view of STM32 memory, including PPB and ARMv7-M bit-band aliases.
 //! Peripheral bit-band writes perform a word read then word write, including
 //! both register side effects. Unprivileged PPB accesses are BusFaults.
+use crate::memory_map as m;
 use crate::{bus::Stm32f411Bus, scs::Scs};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
+use essiun_core::time::Tick;
 
 /// CPU memory view with PPB and bit-band mapping.
 pub struct CpuBus<'a> {
@@ -15,6 +17,10 @@ pub struct CpuBus<'a> {
     mode: CpuAccessMode,
     /// Whether the instruction accessed system control space.
     pub(crate) touched_scs: bool,
+    /// Tick at the start of the instruction currently using this bus.
+    pub(crate) tick: Tick,
+    /// Whether the current instruction reached a peripheral or system register.
+    pub(crate) touched_mmio: bool,
 }
 impl<'a> CpuBus<'a> {
     /// Bind CPU-visible buses for one execution batch.
@@ -25,6 +31,18 @@ impl<'a> CpuBus<'a> {
             privileged,
             mode: CpuAccessMode::Current,
             touched_scs: false,
+            tick: Tick(0),
+            touched_mmio: false,
+        }
+    }
+    fn sync_peripheral_time(&mut self, address: u32) {
+        let memory = address < m::FLASH_SIZE
+            || (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address)
+            || (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address)
+            || (0x2200_0000..0x2200_0000 + m::SRAM_SIZE * 32).contains(&address);
+        if !memory {
+            self.touched_mmio = true;
+            self.bus.set_now(self.tick);
         }
     }
     fn ppb(&self, address: u32) -> Result<bool, BusError> {
@@ -51,6 +69,7 @@ impl<'a> CpuBus<'a> {
         Some((target + (offset >> 5), (offset >> 2) & 7))
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        self.sync_peripheral_time(address);
         if self.ppb(address)? {
             self.touched_scs = true;
             return match width {
@@ -73,6 +92,7 @@ impl<'a> CpuBus<'a> {
         }
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        self.sync_peripheral_time(address);
         if self.ppb(address)? {
             self.touched_scs = true;
             return match width {
