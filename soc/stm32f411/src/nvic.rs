@@ -1,21 +1,30 @@
 //! STM32F411 NVIC register state (DDI 0403E B3.4; RM0383 Table 37).
 use essiun_core::bus::BusError;
 
+/// Bound STM32F411 external interrupt positions.
 pub const IRQ_COUNT: usize = 86;
 // The ST SVD interrupt list is the implemented-position oracle; its gaps
 // occupy reserved vector positions in RM0383 Table 37.
+/// Mask interrupt positions present in the STM32F411 SVD.
 pub const IMPLEMENTED: [u32; 3] = [0xff87_ffff, 0x1f0e_877f, 0x0030_03f8];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Capture NVIC state for deterministic snapshots.
 pub struct NvicState {
+    /// Preserve IRQ enable state across snapshots.
     pub enabled: [u32; 3],
+    /// Preserve IRQ pending state across snapshots.
     pub pending: [u32; 3],
+    /// Preserve IRQ handler occupancy across snapshots.
     pub active: [u32; 3],
+    /// Preserve external IRQ line levels across snapshots.
     pub line: [u32; 3],
+    /// Preserve programmed IRQ priorities across snapshots.
     pub priority: [u8; IRQ_COUNT],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Model STM32F411 external interrupt control.
 pub struct Nvic {
     enabled: [u32; 3],
     pending: [u32; 3],
@@ -24,6 +33,7 @@ pub struct Nvic {
     priority: [u8; IRQ_COUNT],
 }
 impl Nvic {
+    /// Create NVIC state after reset.
     pub fn new() -> Self {
         Self {
             enabled: [0; 3],
@@ -37,28 +47,35 @@ impl Nvic {
         (irq < IRQ_COUNT && IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0)
             .then_some((irq / 32, 1 << (irq % 32)))
     }
+    /// Gate external exception delivery by enable state.
     pub fn is_enabled(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
     }
+    /// Inspect an external exception request.
     pub fn is_pending(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
     }
+    /// Check external handler occupancy.
     pub fn is_active(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
     }
+    /// Supply programmed IRQ priority to exception arbitration.
     pub fn priority(&self, irq: usize) -> u8 {
         self.priority.get(irq).copied().unwrap_or(0)
     }
+    /// Accept a software or peripheral IRQ request.
     pub fn set_pending(&mut self, irq: usize) {
         if let Some((i, b)) = Self::bit(irq) {
             self.pending[i] |= b;
         }
     }
+    /// Consume an IRQ request on entry.
     pub fn clear_pending(&mut self, irq: usize) {
         if let Some((i, b)) = Self::bit(irq) {
             self.pending[i] &= !b;
         }
     }
+    /// Track external handler entry and return.
     pub fn set_active(&mut self, irq: usize, active: bool) {
         if let Some((i, b)) = Self::bit(irq) {
             if active {
@@ -68,6 +85,7 @@ impl Nvic {
             }
         }
     }
+    /// Latch level-sensitive external IRQ requests.
     pub fn set_line(&mut self, irq: usize, level: bool) {
         if let Some((i, b)) = Self::bit(irq) {
             if level {
@@ -80,21 +98,46 @@ impl Nvic {
             }
         }
     }
+    /// Re-pend a held line after exception return.
     pub fn line_level(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
     }
+    /// Supply the ICSR pending vector candidate.
     pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {
         (0..IRQ_COUNT)
             .filter(|&irq| self.is_pending(irq) && self.is_enabled(irq))
             .min_by_key(|&irq| (self.priority(irq), irq))
             .map(|irq| (irq, self.priority(irq)))
     }
+    /// Supply the ICSR external pending indication.
     pub fn any_pending(&self) -> bool {
         self.pending.iter().any(|&v| v != 0)
     }
+    /// Skip arbitration when no external IRQ is deliverable.
     pub fn any_pending_enabled(&self) -> bool {
         (0..3).any(|i| self.pending[i] & self.enabled[i] != 0)
     }
+    /// Iterate deliverable external exception numbers in vector order.
+    pub(crate) fn pending_enabled_exceptions(&self) -> impl Iterator<Item = u16> + '_ {
+        Self::set_exceptions(std::array::from_fn(|i| self.pending[i] & self.enabled[i]))
+    }
+    /// Iterate active external exception numbers in vector order.
+    pub(crate) fn active_exceptions(&self) -> impl Iterator<Item = u16> + '_ {
+        Self::set_exceptions(self.active)
+    }
+    fn set_exceptions(words: [u32; 3]) -> impl Iterator<Item = u16> {
+        words.into_iter().enumerate().flat_map(|(index, mut bits)| {
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let bit = bits.trailing_zeros();
+                bits &= bits - 1;
+                Some(16 + (index as u16) * 32 + bit as u16)
+            })
+        })
+    }
+    /// Capture NVIC registers without MMIO side effects.
     pub fn snapshot(&self) -> NvicState {
         NvicState {
             enabled: self.enabled,
@@ -104,9 +147,11 @@ impl Nvic {
             priority: self.priority,
         }
     }
+    /// Validate nested exception returns.
     pub fn active_count(&self) -> u32 {
         self.active.iter().map(|v| v.count_ones()).sum()
     }
+    /// Expose architected NVIC MMIO registers.
     pub fn read(&self, address: u32) -> Result<u32, BusError> {
         let off = address.wrapping_sub(0xe000_e000);
         let idx = ((off & 0x7f) / 4) as usize;
@@ -129,6 +174,7 @@ impl Nvic {
         };
         Ok(v)
     }
+    /// Apply architected NVIC MMIO writes.
     pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         let off = address.wrapping_sub(0xe000_e000);
         let idx = ((off & 0x7f) / 4) as usize;
@@ -168,6 +214,7 @@ impl Nvic {
         }
         Ok(())
     }
+    /// Support byte and halfword priority register reads.
     pub fn read_lane(&self, address: u32, bytes: u32) -> Result<u32, BusError> {
         if !(0xe000_e400..0xe000_e800).contains(&address)
             || address & (bytes - 1) != 0
@@ -177,6 +224,7 @@ impl Nvic {
         }
         Ok((self.read(address & !3)? >> ((address & 3) * 8)) & (u32::MAX >> (32 - bytes * 8)))
     }
+    /// Support byte and halfword priority register writes.
     pub fn write_lane(&mut self, address: u32, bytes: u32, value: u32) -> Result<(), BusError> {
         if !(0xe000_e400..0xe000_e800).contains(&address)
             || address & (bytes - 1) != 0

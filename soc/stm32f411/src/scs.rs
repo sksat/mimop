@@ -1,6 +1,4 @@
 //! Cortex-M4 r0p1 system control registers (DDI 0403E B3.2, PM0214).
-//! Exception delivery remains unsupported. Pending state is latched so the next
-//! delivery step can consume it; the current system halts on a pend request.
 //! MPU and debug registers remain absent.
 use crate::nvic::Nvic;
 use essiun_core::bus::BusError;
@@ -26,7 +24,6 @@ pub struct Scs {
     fpccr: u32,
     fpcar: u32,
     fpdscr: u32,
-    pend: bool,
     unsupported: Option<&'static str>,
     pendsv: bool,
     pendst: bool,
@@ -34,9 +31,27 @@ pub struct Scs {
     vectactive: u16,
     nmi_active: bool,
     hardfault_active: bool,
+    /// Share external IRQ state with the exception driver.
     pub nvic: Nvic,
     reset_request: bool,
     systick: SysTick,
+}
+/// Side-effect-free flags needed by system snapshots.
+pub struct ScsFlags {
+    /// PendSV request at the captured boundary.
+    pub pendsv: bool,
+    /// SysTick request at the captured boundary.
+    pub pendst: bool,
+    /// NMI request at the captured boundary.
+    pub nmi_pending: bool,
+    /// NMI handler occupancy at the captured boundary.
+    pub nmi_active: bool,
+    /// HardFault handler occupancy at the captured boundary.
+    pub hardfault_active: bool,
+    /// Software reset request at the captured boundary.
+    pub reset_request: bool,
+    /// Unsupported access requiring a deterministic halt.
+    pub unsupported_request: Option<&'static str>,
 }
 impl Scs {
     /// Create reset system control state.
@@ -57,7 +72,6 @@ impl Scs {
             fpccr: 0xc000_0000,
             fpcar: 0,
             fpdscr: 0,
-            pend: false,
             unsupported: None,
             pendsv: false,
             pendst: false,
@@ -82,13 +96,6 @@ impl Scs {
         } else {
             systick::NEVER
         }
-    }
-    /// Whether a TICKINT transition is due by `now`. Pure on purpose: the live
-    /// counter is advanced only by CPU accesses, which both execution loops
-    /// make at the same ticks, so the per-step check cannot shift its base
-    /// relative to the batched loop.
-    pub(crate) fn systick_exception_due(&self, now: u64) -> bool {
-        self.systick_deadline() <= now
     }
     /// Side-effect-free timer view at a virtual tick.
     pub(crate) fn systick_at(&self, now: u64) -> SysTick {
@@ -116,13 +123,162 @@ impl Scs {
         }
         self.write(address, value)
     }
-    /// Consume an unsupported exception pend request.
-    pub fn take_pend(&mut self) -> bool {
-        std::mem::take(&mut self.pend) || self.nvic.any_pending_enabled()
+    /// Latch SysTick exceptions due at the virtual-time boundary.
+    pub(crate) fn consume_systick(&mut self, now: u64) {
+        while self.systick_deadline() <= now {
+            self.systick.advance(self.systick_deadline());
+            self.pendst = true;
+        }
     }
+    /// Supply the configured exception priority for arbitration.
+    pub(crate) fn priority(&self, n: u16) -> i16 {
+        match n {
+            2 => -2,
+            3 => -1,
+            4..=6 => ((self.shpr[0] >> (8 * (n - 4))) & 0xf0) as i16,
+            11 => ((self.shpr[1] >> 24) & 0xf0) as i16,
+            14..=15 => ((self.shpr[2] >> (16 + 8 * (n - 14))) & 0xf0) as i16,
+            16..=101 => self.nvic.priority((n - 16) as usize) as i16,
+            _ => 256,
+        }
+    }
+    /// Apply AIRCR priority grouping before preemption comparison.
+    pub(crate) fn group_priority(&self, priority: i16) -> i16 {
+        if priority < 0 {
+            return priority;
+        }
+        let sub_bits = (self.prigroup >> 8).saturating_sub(3).min(4);
+        priority & !((1 << (sub_bits + 4)) - 1)
+    }
+    /// Report deliverable pending state for one exception.
+    pub(crate) fn pending(&self, n: u16) -> bool {
+        match n {
+            2 => self.nmi_pending,
+            4 => self.shcsr & (1 << 13 | 1 << 16) == (1 << 13 | 1 << 16),
+            5 => self.shcsr & (1 << 14 | 1 << 17) == (1 << 14 | 1 << 17),
+            6 => self.shcsr & (1 << 12 | 1 << 18) == (1 << 12 | 1 << 18),
+            11 => self.shcsr & (1 << 15) != 0,
+            14 => self.pendsv,
+            15 => self.pendst,
+            16..=101 => {
+                self.nvic.is_pending((n - 16) as usize) && self.nvic.is_enabled((n - 16) as usize)
+            }
+            _ => false,
+        }
+    }
+    /// Report whether any exception can enter arbitration at this boundary.
+    pub(crate) fn any_pending(&self) -> bool {
+        self.nmi_pending
+            || self.pendsv
+            || self.pendst
+            || self.shcsr & (1 << 15) != 0
+            || self.shcsr & (1 << 13 | 1 << 16) == (1 << 13 | 1 << 16)
+            || self.shcsr & (1 << 14 | 1 << 17) == (1 << 14 | 1 << 17)
+            || self.shcsr & (1 << 12 | 1 << 18) == (1 << 12 | 1 << 18)
+            || self.nvic.any_pending_enabled()
+    }
+    /// Iterate system and external exceptions eligible for arbitration.
+    pub(crate) fn pending_exceptions(&self) -> impl Iterator<Item = u16> + '_ {
+        [2, 4, 5, 6, 11, 14, 15]
+            .into_iter()
+            .filter(|&n| self.pending(n))
+            .chain(self.nvic.pending_enabled_exceptions())
+    }
+    /// Iterate active system and external exceptions.
+    pub(crate) fn active_exceptions(&self) -> impl Iterator<Item = u16> + '_ {
+        [2, 3, 4, 5, 6, 11, 14, 15]
+            .into_iter()
+            .filter(|&n| self.active(n))
+            .chain(self.nvic.active_exceptions())
+    }
+    /// Consume an exception request on entry.
+    pub(crate) fn clear_pending(&mut self, n: u16) {
+        match n {
+            2 => self.nmi_pending = false,
+            4 => self.shcsr &= !(1 << 13),
+            5 => self.shcsr &= !(1 << 14),
+            6 => self.shcsr &= !(1 << 12),
+            11 => self.shcsr &= !(1 << 15),
+            14 => self.pendsv = false,
+            15 => self.pendst = false,
+            16..=101 => self.nvic.clear_pending((n - 16) as usize),
+            _ => {}
+        }
+    }
+    /// Report handler occupancy for return integrity checks.
+    pub(crate) fn active(&self, n: u16) -> bool {
+        match n {
+            2 => self.nmi_active,
+            3 => self.hardfault_active,
+            4 => self.shcsr & 1 != 0,
+            5 => self.shcsr & 2 != 0,
+            6 => self.shcsr & 8 != 0,
+            11 => self.shcsr & (1 << 7) != 0,
+            14 => self.shcsr & (1 << 10) != 0,
+            15 => self.shcsr & (1 << 11) != 0,
+            16..=101 => self.nvic.is_active((n - 16) as usize),
+            _ => false,
+        }
+    }
+    /// Count nested handlers for exception return validation.
+    pub(crate) fn active_count(&self) -> u32 {
+        u32::from(self.nmi_active)
+            + u32::from(self.hardfault_active)
+            + (self.shcsr & 0x0000_0d8b).count_ones()
+            + self.nvic.active_count()
+    }
+    /// Supply the vector table base for exception entry.
+    pub(crate) fn vtor(&self) -> u32 {
+        self.vtor
+    }
+    /// Supply exception return configuration.
+    pub(crate) fn ccr(&self) -> u32 {
+        self.ccr
+    }
+    /// Check whether a configurable fault can preempt.
+    pub(crate) fn fault_enabled(&self, n: u16) -> bool {
+        self.shcsr
+            & (1 << match n {
+                4 => 16,
+                5 => 17,
+                6 => 18,
+                _ => return false,
+            })
+            != 0
+    }
+    /// Preserve precise fault status for guest software.
+    pub(crate) fn latch_fault(&mut self, cfsr: u32, bfar: Option<u32>, forced: bool) {
+        self.cfsr |= cfsr;
+        if let Some(address) = bfar {
+            self.bfar = address;
+            self.cfsr |= 1 << 15;
+        }
+        if forced {
+            self.hfsr |= 1 << 30;
+        }
+    }
+    /// Record a vector fetch fault for HardFault diagnosis.
+    pub(crate) fn latch_vecttbl(&mut self) {
+        self.hfsr |= 1 << 1;
+    }
+    /// Supply lazy FP stacking configuration to the core.
+    pub(crate) fn fpccr(&self) -> u32 {
+        self.fpccr
+    }
+    /// Keep lazy FP state synchronized after exception return.
+    pub(crate) fn set_lspact_local(&mut self, active: bool) {
+        self.fpccr = (self.fpccr & !1) | u32::from(active);
+    }
+    /// Preserve ARMv7-M lazy FP capture state.
+    pub(crate) fn record_lazy_fp(&mut self, address: u32, bits: u32) {
+        self.fpcar = address;
+        self.fpccr = (self.fpccr & !0x0000_017b) | (bits & 0x0000_017a) | 1;
+    }
+    /// Consume a pending deterministic unsupported-operation halt.
     pub fn take_unsupported(&mut self) -> Option<&'static str> {
         self.unsupported.take()
     }
+    /// Apply the CCR permission gate to software IRQ pending.
     pub fn usersetmpend(&self) -> bool {
         self.ccr & 2 != 0
     }
@@ -130,6 +286,7 @@ impl Scs {
     pub fn set_vectactive(&mut self, exception: u16) {
         self.vectactive = exception;
     }
+    /// Keep SHCSR handler occupancy synchronized with entry and return.
     pub fn set_system_active(&mut self, exception: u16, active: bool) {
         let bit = match exception {
             4 => 0,
@@ -197,16 +354,17 @@ impl Scs {
             | (u32::from(self.pendsv) << 28)
             | (u32::from(self.nmi_pending) << 31)
     }
-    pub fn snapshot_flags(&self) -> (bool, bool, bool, bool, bool, bool, Option<&'static str>) {
-        (
-            self.pendsv,
-            self.pendst,
-            self.nmi_pending,
-            self.nmi_active,
-            self.hardfault_active,
-            self.reset_request,
-            self.unsupported,
-        )
+    /// Capture flags that have no MMIO read side effects.
+    pub fn snapshot_flags(&self) -> ScsFlags {
+        ScsFlags {
+            pendsv: self.pendsv,
+            pendst: self.pendst,
+            nmi_pending: self.nmi_pending,
+            nmi_active: self.nmi_active,
+            hardfault_active: self.hardfault_active,
+            reset_request: self.reset_request,
+            unsupported_request: self.unsupported,
+        }
     }
     /// Consume a system reset request.
     pub fn take_reset_request(&mut self) -> bool {
@@ -270,21 +428,18 @@ impl Scs {
             0xd04 => {
                 if value & (1 << 28) != 0 {
                     self.pendsv = true;
-                    self.pend = true;
                 }
                 if value & (1 << 27) != 0 {
                     self.pendsv = false;
                 }
                 if value & (1 << 26) != 0 {
                     self.pendst = true;
-                    self.pend = true;
                 }
                 if value & (1 << 25) != 0 {
                     self.pendst = false;
                 }
                 if value & (1 << 31) != 0 {
                     self.nmi_pending = true;
-                    self.pend = true;
                 }
             }
             0xd08 => self.vtor = value & 0x3fff_fe00,
@@ -399,8 +554,39 @@ mod tests {
         assert_eq!(scs.read(0xe000_ed30), Ok(0x1a));
         scs.write(0xe000_ef34, u32::MAX).unwrap();
         assert_eq!(scs.read(0xe000_ef34), Ok(0xc000_017b));
+        assert_eq!(scs.read(0xe000_ef34).unwrap() & (1 << 10), 0);
         scs.write(0xe000_ef34, 0).unwrap();
         assert_eq!(scs.read(0xe000_ef34), Ok(0));
+    }
+
+    #[test]
+    fn lazy_fp_capture_ignores_reserved_bit_ten() {
+        let mut scs = Scs::new();
+        scs.record_lazy_fp(0x2000_0100, 1 << 10 | 1 << 8 | 1 << 4);
+        assert_eq!(scs.read(0xe000_ef34), Ok(0xc000_0111));
+    }
+
+    #[test]
+    fn pending_gate_requires_enabled_irq_or_deliverable_system_exception() {
+        let mut scs = Scs::new();
+        assert!(!scs.any_pending());
+        scs.nvic.set_pending(0);
+        assert!(!scs.any_pending());
+        scs.nvic.write(0xe000_e100, 1).unwrap();
+        assert!(scs.any_pending());
+        scs.nvic.clear_pending(0);
+        scs.write(0xe000_ed24, 1 << 13).unwrap();
+        assert!(!scs.any_pending());
+        scs.write(0xe000_ed24, 1 << 13 | 1 << 16).unwrap();
+        assert!(scs.any_pending());
+    }
+    #[test]
+    fn shcsr_active_bits_support_context_restore_writes() {
+        let mut scs = Scs::new();
+        scs.write(0xe000_ed24, 0x0000_0d8b).unwrap();
+        assert_eq!(scs.read(0xe000_ed24), Ok(0x0000_0d8b));
+        scs.write(0xe000_ed24, 0).unwrap();
+        assert_eq!(scs.read(0xe000_ed24), Ok(0));
     }
 }
 

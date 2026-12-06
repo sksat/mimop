@@ -6,8 +6,67 @@ use essiun_stm32f411::{
     memory_map as map,
     rcc::Rcc,
     rcc::bit as rcc_bit,
+    silicon_map,
     usart::Usart,
 };
+
+#[test]
+fn silicon_slave_table_matches_svd() {
+    let xml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"
+    ))
+    .unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let peripherals = doc
+        .descendants()
+        .find(|n| n.has_tag_name("peripherals"))
+        .unwrap();
+    let mut expected: Vec<_> = peripherals
+        .children()
+        .filter(|n| n.has_tag_name("peripheral"))
+        .map(|p| {
+            let name = p
+                .children()
+                .find(|n| n.has_tag_name("name"))
+                .unwrap()
+                .text()
+                .unwrap();
+            let address = p
+                .children()
+                .find(|n| n.has_tag_name("baseAddress"))
+                .unwrap()
+                .text()
+                .unwrap();
+            (
+                u32::from_str_radix(
+                    address.trim_start_matches("0x").trim_start_matches("0X"),
+                    16,
+                )
+                .unwrap(),
+                name,
+            )
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(silicon_map::PERIPHERAL_BASES, expected);
+}
+
+#[test]
+fn silicon_slave_ranges_follow_rm0383_table_1() {
+    assert!(silicon_map::unmodelled_slave(0x5000_1000));
+    assert!(silicon_map::unmodelled_slave(0x5003_ffff));
+    assert!(!silicon_map::unmodelled_slave(0x5004_0000));
+    assert!(silicon_map::unmodelled_slave(0x4002_67ff));
+    assert!(!silicon_map::unmodelled_slave(0x4002_6800));
+    for base in [0x4001_2000, 0x4002_6400] {
+        assert!(silicon_map::unmodelled_slave(base + 0x3ff));
+        assert!(!silicon_map::unmodelled_slave(base + 0x400));
+    }
+    for base in [0x4002_3000, 0x4002_3800, 0x4002_3c00] {
+        assert!(silicon_map::unmodelled_slave(base + 0x3ff));
+    }
+}
 
 // The ST SVD values below conflict with RM0383 §6.3, §3.8, §8.4, §19.6, §23.6.
 const RESET_DEVIATIONS: &[(&str, &str, u32, u32, &str)] = &[

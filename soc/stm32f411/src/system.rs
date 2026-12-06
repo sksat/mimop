@@ -1,12 +1,14 @@
-//! Single-core Cortex-M4F machine. Faults halt before exception delivery.
+//! Single-core Cortex-M4F machine.
 use crate::{
     bus::Stm32f411Bus,
     cpu::{CpuState, DecodeCache},
     cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
+    exception,
     scs::Scs,
 };
 use essiun_core::{
+    board::FaultPolicy,
     bus::{BusAccessor, BusError},
     time::Tick,
 };
@@ -27,6 +29,7 @@ pub struct Stm32f411System {
     halt: Option<String>,
     executed: u64,
     hse_hz: Option<u32>,
+    fault_policy: FaultPolicy,
 }
 impl Stm32f411System {
     /// Create a machine with the optional HSE frequency.
@@ -40,6 +43,7 @@ impl Stm32f411System {
             halt: None,
             executed: 0,
             hse_hz,
+            fault_policy: FaultPolicy::Deliver,
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
@@ -74,8 +78,8 @@ impl Stm32f411System {
         if vector & 1 == 0 {
             return Err(format!("reset vector {vector:#010x} has Thumb bit clear"));
         }
-        self.cpu.set_sp_main(sp & !3);
-        self.cpu.set_pc(vector & !1);
+        self.cpu.sp_main = sp & !3;
+        self.cpu.pc = vector & !1;
         Ok(())
     }
     /// Execute one instruction and service due serial events.
@@ -87,9 +91,13 @@ impl Stm32f411System {
             self.bus.set_now(self.tick);
             return false;
         }
-        let pc = self.cpu.pc();
+        self.service_boundary();
+        if self.halt.is_some() {
+            return false;
+        }
+        let pc = self.cpu.pc;
         self.bus.set_now(self.tick);
-        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
@@ -106,7 +114,7 @@ impl Stm32f411System {
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         self.handle_exit(result, pc);
-        self.check_systick();
+        self.scs.consume_systick(self.tick.0);
         self.bus.set_now(self.tick);
         self.halt.is_none()
     }
@@ -118,14 +126,23 @@ impl Stm32f411System {
         }
         self.bus.set_now(self.tick);
         while self.tick < limit && self.halt.is_none() {
+            self.service_boundary();
+            if self.halt.is_some() {
+                break;
+            }
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
-            let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+            let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
+            let exit_flags = if self.cpu.mode == ExecMode::Handler {
+                InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
+            } else {
+                InsnFlags::EXIT
+            };
             let cold = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
                 loop {
-                    let pc = self.cpu.pc();
+                    let pc = self.cpu.pc;
                     wrapper.tick = self.tick;
                     let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
                         &mut self.cpu,
@@ -139,7 +156,7 @@ impl Stm32f411System {
                     self.tick = Tick(self.tick.0 + 1);
                     self.executed += 1;
                     let exit = outcome.is_fault()
-                        || outcome.flags().has(InsnFlags::EXIT)
+                        || outcome.flags().has(exit_flags)
                         || wrapper.touched_scs
                         || self.cpu.wfi_requested
                         || self.cpu.wfe_requested;
@@ -157,17 +174,21 @@ impl Stm32f411System {
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
             }
-            self.check_systick();
+            self.scs.consume_systick(self.tick.0);
             self.bus.set_now(self.tick);
         }
     }
 
-    fn check_systick(&mut self) {
-        if self.halt.is_none() && self.scs.systick_exception_due(self.tick.0) {
-            self.halt = Some(format!(
-                "unsupported: SysTick exception pend at tick {}",
-                self.tick.0
-            ));
+    fn service_boundary(&mut self) {
+        self.bus.set_now(self.tick);
+        self.scs.consume_systick(self.tick.0);
+        if !self.scs.any_pending() {
+            return;
+        }
+        if let Some(n) = exception::choose(&self.cpu, &self.scs)
+            && let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n)
+        {
+            self.halt = Some(reason);
         }
     }
 
@@ -178,6 +199,25 @@ impl Stm32f411System {
         pc: u32,
     ) {
         if let Err(error) = result {
+            if let CpuError::BusError(BusError::Unmapped { address })
+            | CpuError::FetchError(BusError::Unmapped { address }) = &error
+                && crate::silicon_map::unmodelled_slave(*address)
+            {
+                self.halt = Some(format!(
+                    "unmodelled silicon address {address:#010x} at PC {pc:#010x}"
+                ));
+                return;
+            }
+            if self.fault_policy == FaultPolicy::Deliver
+                && let Some((n, bits, bfar)) = exception::classify(&error)
+            {
+                if let Err(reason) =
+                    exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
+                {
+                    self.halt = Some(reason);
+                }
+                return;
+            }
             let address = match &error {
                 CpuError::BusError(BusError::Unmapped { address })
                 | CpuError::BusError(BusError::Alignment { address, .. })
@@ -194,10 +234,12 @@ impl Stm32f411System {
                 _ => String::new(),
             };
             self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
+        } else if let Err(reason) =
+            exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
+        {
+            self.halt = Some(reason);
         } else if let Some(reason) = self.scs.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
-        } else if self.scs.take_pend() {
-            self.halt = Some(format!("unsupported: exception pend at PC {pc:#010x}"));
         } else if self.scs.take_reset_request() {
             if let Err(error) = self.reset() {
                 self.halt = Some(error);
@@ -241,6 +283,14 @@ impl Stm32f411System {
     pub fn cpu_mut(&mut self) -> &mut CpuState {
         &mut self.cpu
     }
+    /// Expose synchronous fault delivery policy for snapshots.
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+    /// Select whether synchronous faults halt before delivery.
+    pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
+        self.fault_policy = policy;
+    }
     /// Inspect memory and peripherals.
     pub fn bus(&self) -> &Stm32f411Bus {
         &self.bus
@@ -252,6 +302,10 @@ impl Stm32f411System {
     /// Inspect system control state.
     pub fn scs(&self) -> &Scs {
         &self.scs
+    }
+    /// Allow host setup of system control state before execution.
+    pub fn scs_mut(&mut self) -> &mut Scs {
+        &mut self.scs
     }
     /// Read current HCLK; firmware SYSCLK switches change this value.
     pub fn sys_clk_hz(&self) -> u32 {

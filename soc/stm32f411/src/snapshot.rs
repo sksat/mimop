@@ -4,6 +4,7 @@ use crate::{
     system::Stm32f411System,
     usart::UsartId,
 };
+use essiun_core::board::FaultPolicy;
 use essiun_core::time::Tick;
 use essiun_cortex_m::mainline::state::ExecMode;
 use essiun_cortex_m::v6m::systick;
@@ -47,6 +48,10 @@ pub struct ScsSnapshot {
     pub unsupported_request: Option<&'static str>,
     pub cfsr: u32,
     pub hfsr: u32,
+    pub dfsr: u32,
+    pub mmfar: u32,
+    pub bfar: u32,
+    pub afsr: u32,
     pub cpacr: u32,
     pub fpccr: u32,
     pub fpcar: u32,
@@ -93,6 +98,8 @@ pub struct Stm32f411Snapshot {
     pub tick: Tick,
     pub executed_instructions: u64,
     pub halt_reason: Option<String>,
+    pub lockup: bool,
+    pub fault_policy: FaultPolicy,
     pub cpu: CpuSnapshot,
     pub scs: ScsSnapshot,
     pub rcc: RccSnapshot,
@@ -106,6 +113,7 @@ impl Stm32f411Snapshot {
         let scs = sys.scs();
         let read = |offset: u32| scs.read(0xe000_e000 + offset).unwrap();
         let nvic = scs.nvic.snapshot();
+        let flags = scs.snapshot_flags();
         let timer = scs.systick_at(sys.current_tick().0);
         let csr = timer.peek(systick::SYST_CSR);
         let clocks = sys.bus().rcc().clocks();
@@ -113,6 +121,10 @@ impl Stm32f411Snapshot {
             tick: sys.current_tick(),
             executed_instructions: sys.executed_instructions(),
             halt_reason: sys.halt_reason().map(str::to_owned),
+            lockup: sys
+                .halt_reason()
+                .is_some_and(|reason| reason.starts_with("lockup:")),
+            fault_policy: sys.fault_policy(),
             cpu: CpuSnapshot {
                 r: std::array::from_fn(|i| cpu.r[i]),
                 sp: if cpu.mode() == ExecMode::Handler || cpu.control() & 2 == 0 {
@@ -146,17 +158,17 @@ impl Stm32f411Snapshot {
                 nvic_active: nvic.active,
                 nvic_line: nvic.line,
                 nvic_priority: nvic.priority.to_vec(),
-                system_pending: [
-                    scs.snapshot_flags().0,
-                    scs.snapshot_flags().1,
-                    scs.snapshot_flags().2,
-                ],
-                nmi_active: scs.snapshot_flags().3,
-                hardfault_active: scs.snapshot_flags().4,
-                reset_request: scs.snapshot_flags().5,
-                unsupported_request: scs.snapshot_flags().6,
+                system_pending: [flags.pendsv, flags.pendst, flags.nmi_pending],
+                nmi_active: flags.nmi_active,
+                hardfault_active: flags.hardfault_active,
+                reset_request: flags.reset_request,
+                unsupported_request: flags.unsupported_request,
                 cfsr: read(0xd28),
                 hfsr: read(0xd2c),
+                dfsr: read(0xd30),
+                mmfar: read(0xd34),
+                bfar: read(0xd38),
+                afsr: read(0xd3c),
                 cpacr: read(0xd88),
                 fpccr: read(0xf34),
                 fpcar: read(0xf38),

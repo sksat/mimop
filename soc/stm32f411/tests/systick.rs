@@ -47,21 +47,22 @@ fn register_contract_and_reference_clock() {
 }
 
 #[test]
-fn tickint_halts_at_same_tick_for_all_batch_sizes() {
+fn tickint_pends_at_same_tick_for_all_batch_sizes() {
     for chunk in [1, 3, 17, 1000] {
         let mut s = machine();
         s.cpu_write32(RVR, 3).unwrap();
         s.cpu_write32(CSR, 7).unwrap();
-        while !s.is_halted() && s.current_tick().0 < 20 {
-            s.run_until(Tick(s.current_tick().0 + chunk));
+        while s.current_tick().0 < 4 {
+            s.run_until(Tick((s.current_tick().0 + chunk).min(4)));
         }
-        assert_eq!(s.current_tick(), Tick(4));
-        assert!(s.halt_reason().unwrap().contains("SysTick"));
+        assert_ne!(s.snapshot().scs.icsr & (1 << 26), 0);
     }
     let mut s = machine();
     s.cpu_write32(RVR, 3).unwrap();
     s.cpu_write32(CSR, 7).unwrap();
-    while s.step_one() {}
+    for _ in 0..4 {
+        s.step_one();
+    }
     assert_eq!(s.current_tick(), Tick(4));
 }
 

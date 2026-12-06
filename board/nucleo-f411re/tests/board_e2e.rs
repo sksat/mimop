@@ -5,6 +5,40 @@ use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_stm32f411::gpio::PortId;
 
 const HELLO: &[u8] = b"Hello, Nucleo!\r\n";
+
+#[test]
+fn freertos_style_lazy_fp_pendsv_switches_psp_contexts() {
+    let Some(elf) = firmware("fp_context_switch") else {
+        return;
+    };
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(&elf).unwrap();
+    let soc = board.soc_mut();
+    for (address, value) in [
+        (0x2000_1000, 0),
+        (0x2000_1018, 0x0800_00c0),
+        (0x2000_101c, 0x0100_0000),
+        (0x2000_2000, 0x33),
+        (0x2000_2040, 0),
+        (0x2000_2058, 0x0800_0100),
+        (0x2000_205c, 0x0100_0000),
+        (0x2000_2060, 0x22),
+    ] {
+        soc.cpu_write32(address, value).unwrap();
+    }
+    board.run_until(Tick(150));
+    assert!(board.is_halted(), "{:?}", board.snapshot());
+    assert!(
+        board.halt_reason().unwrap().contains("Breakpoint"),
+        "{:?}",
+        board.halt_reason()
+    );
+    assert_eq!(board.soc().peek(0x2000_3000, 4), Some(0x22));
+    assert_eq!(board.soc().peek(0x2000_3004, 4), Some(0x33));
+    assert_eq!(board.soc().peek(0x2000_3008, 4), Some(0x11));
+    assert_eq!(board.soc().peek(0x2000_300c, 4), Some(0x11));
+    assert_eq!(board.soc().peek(0x2000_0fd8, 4), Some(0x11));
+}
 fn firmware(name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
@@ -244,13 +278,11 @@ fn board_pins_button_and_fault_policy() {
     assert_ne!(board.gpio_pad_levels().unwrap() & (1u64 << 45), 0);
     board.drive_gpio(0, Some(true)).unwrap();
     assert_ne!(board.gpio_pad_levels().unwrap() & 1, 0);
+    assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
+    board
+        .set_fault_policy(FaultPolicy::HaltBeforeDelivery)
+        .unwrap();
     assert_eq!(board.fault_policy(), Some(FaultPolicy::HaltBeforeDelivery));
-    assert!(
-        board
-            .set_fault_policy(FaultPolicy::Deliver)
-            .unwrap_err()
-            .contains("not implemented")
-    );
 }
 
 #[test]

@@ -58,7 +58,7 @@ fn scb_status_latches_and_unsupported_requests() {
         (1 << 28) | (1 << 26)
     );
     assert_eq!((scs.read(0xe000_ed04).unwrap() >> 12) & 0x1ff, 14);
-    assert!(scs.take_pend());
+    assert_ne!(scs.read(0xe000_ed04).unwrap() & (1 << 28), 0);
     scs.write(0xe000_ed04, (1 << 27) | (1 << 25)).unwrap();
     assert_eq!(scs.read(0xe000_ed04).unwrap() & ((1 << 28) | (1 << 26)), 0);
     scs.write(0xe000_ed14, 0).unwrap();
@@ -82,15 +82,10 @@ fn store_program(address: u32, value: u32) -> essiun_stm32f411::system::Stm32f41
 }
 
 #[test]
-fn pending_enabled_irq_and_unsupported_scb_writes_halt() {
+fn pending_enabled_irq_and_unsupported_scb_writes() {
     let mut irq = store_program(0xe000_e200, 1);
     irq.cpu_write32(0xe000_e100, 1).unwrap();
-    assert!(!irq.step_one());
-    assert!(
-        irq.halt_reason()
-            .unwrap()
-            .contains("unsupported: exception pend")
-    );
+    assert!(irq.step_one());
     assert_eq!(irq.snapshot().scs.nvic_pending[0] & 1, 1);
     for (address, value, reason) in [
         (0xe000_ed14, 0, "CCR.STKALIGN=0"),
@@ -171,15 +166,10 @@ fn reserved_priority_and_excess_registers_are_raz_wi() {
 }
 
 #[test]
-fn nmi_and_systick_software_pends_halt() {
+fn nmi_and_systick_software_pends_latch() {
     for bit in [26, 31] {
         let mut sys = store_program(0xe000_ed04, 1 << bit);
-        assert!(!sys.step_one());
-        assert!(
-            sys.halt_reason()
-                .unwrap()
-                .contains("unsupported: exception pend")
-        );
+        assert!(sys.step_one());
         assert_ne!(sys.snapshot().scs.icsr & (1 << bit), 0);
     }
 }

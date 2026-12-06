@@ -129,7 +129,9 @@ impl Default for NucleoF411reSystem {
 
 impl BoardSystem for NucleoF411reSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        let policy = self.system.fault_policy();
         self.system = Stm32f411System::new(None);
+        self.system.set_fault_policy(policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.apply_inputs();
@@ -222,14 +224,11 @@ impl BoardSystem for NucleoF411reSystem {
             .map(u64::from)
     }
     fn fault_policy(&self) -> Option<FaultPolicy> {
-        Some(FaultPolicy::HaltBeforeDelivery)
+        Some(self.system.fault_policy())
     }
     fn set_fault_policy(&mut self, policy: FaultPolicy) -> Result<(), String> {
-        if policy == FaultPolicy::HaltBeforeDelivery {
-            Ok(())
-        } else {
-            Err("STM32F411 fault delivery is not implemented yet".into())
-        }
+        self.system.set_fault_policy(policy);
+        Ok(())
     }
 }
 impl BoardControl for NucleoF411reSystem {

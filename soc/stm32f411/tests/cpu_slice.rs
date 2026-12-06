@@ -155,6 +155,7 @@ fn program(words: &[u16]) -> Stm32f411System {
 #[test]
 fn fp_access_and_divide_trap_use_scs_settings() {
     let mut no_fp = program(&[0xee30, 0x0a00]);
+    no_fp.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
     assert!(!no_fp.step_one());
     assert!(no_fp.halt_reason().unwrap().contains("NoCoprocessor"));
     let mut fp = program(&[0xee30, 0x0a00]);
@@ -168,6 +169,7 @@ fn fp_access_and_divide_trap_use_scs_settings() {
     assert!(no_trap.step_one());
     assert_eq!(no_trap.cpu().r[0], 0);
     let mut trap = program(&[0xfb91, 0xf0f2]);
+    trap.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
     trap.cpu_mut().r[1] = 17;
     trap.cpu_write32(0xe000_ed14, 0x200 | (1 << 4)).unwrap();
     assert!(!trap.step_one());
@@ -175,13 +177,14 @@ fn fp_access_and_divide_trap_use_scs_settings() {
 }
 
 #[test]
-fn unsupported_pend_reset_request_and_fault_are_visible() {
+fn pend_reset_request_and_fault_are_visible() {
     let mut pend = program(&[0x6008]); // str r0,[r1,#0]
     pend.cpu_mut().r[1] = 0xe000_ed04;
     pend.cpu_mut().r[0] = 1 << 28;
-    assert!(!pend.step_one());
-    assert!(pend.halt_reason().unwrap().contains("exception pend"));
+    assert!(pend.step_one());
+    assert_ne!(pend.snapshot().scs.icsr & (1 << 28), 0);
     let mut fault = program(&[0x6808]); // ldr r0,[r1,#0]
+    fault.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
     fault.cpu_mut().r[1] = 0x6000_0000;
     assert!(!fault.step_one());
     let reason = fault.halt_reason().unwrap();
@@ -568,6 +571,7 @@ fn unsupported_exception_and_debug_instructions_halt() {
         (0xbe01, "Breakpoint"),
     ] {
         let mut sys = program(&[insn]);
+        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         assert!(!sys.step_one());
         assert!(
             sys.halt_reason().unwrap().contains(reason),
@@ -660,6 +664,7 @@ fn unprivileged_fp_and_divide_obey_system_registers() {
         assert_eq!(f32::from_bits(fp.cpu().s[0]), 3.0);
         for trap in [false, true] {
             let mut div = program(&[0xf380, 0x8814, 0xfb91, 0xf0f2]);
+            div.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
             div.cpu_mut().r[0] = 1;
             div.cpu_mut().r[1] = 17;
             if trap {
@@ -685,6 +690,7 @@ fn unprivileged_fp_and_divide_obey_system_registers() {
 fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
     for fused in [false, true] {
         let mut unaligned = program(&[0xf380, 0x8814, 0x6808]);
+        unaligned.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         unaligned.cpu_mut().r[0] = 1;
         unaligned.cpu_mut().r[1] = m::SRAM_BASE + 1;
         unaligned.cpu_write32(0xe000_ed14, 0x208).unwrap();
@@ -700,6 +706,7 @@ fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
             unaligned.halt_reason()
         );
         let mut ppb = program(&[0xf380, 0x8814, 0x6808]);
+        ppb.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         ppb.cpu_mut().r[0] = 1;
         ppb.cpu_mut().r[1] = 0xe000_ed88;
         if fused {
@@ -746,6 +753,7 @@ fn unaligned_device_instructions_fault_in_both_loops() {
             (0x8008, m::USART2_BASE + 5),
         ] {
             let mut sys = program(&[insn]);
+            sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
             sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
             sys.cpu_write32(m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)
                 .unwrap();
@@ -836,6 +844,7 @@ fn fpccr_change_between_fp_instructions_matches_steps() {
 fn cpacr_revocation_ends_fused_fp_batch() {
     for fused in [false, true] {
         let mut sys = program(&[0xee30, 0x0a00, 0x6008, 0xee30, 0x0a00]);
+        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
         sys.cpu_mut().r[1] = 0xe000_ed88;
         sys.cpu_mut().r[0] = 0;
@@ -861,6 +870,7 @@ fn cpacr_revocation_ends_fused_fp_batch() {
 fn sysresetreq_clears_fp_batch_fact_before_reboot() {
     fn make() -> Stm32f411System {
         let mut sys = program(&[0xee30, 0x0a00, 0x6008]);
+        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
         sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
         sys.cpu_mut().r[0] = 0x05fa_0004;
         sys.cpu_mut().r[1] = 0xe000_ed0c;

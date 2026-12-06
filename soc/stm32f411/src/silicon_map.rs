@@ -1,0 +1,71 @@
+//! Implemented silicon peripheral blocks from STM32F411.svd and RM0383 Table 1.
+/// SVD peripheral bases used to cross-check the RM0383 bus map.
+pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
+    (0x40000000, "TIM2"),
+    (0x40000400, "TIM3"),
+    (0x40000800, "TIM4"),
+    (0x40000c00, "TIM5"),
+    (0x40002800, "RTC"),
+    (0x40002c00, "WWDG"),
+    (0x40003000, "IWDG"),
+    (0x40003400, "I2S2ext"),
+    (0x40003800, "SPI2"),
+    (0x40003c00, "SPI3"),
+    (0x40004000, "I2S3ext"),
+    (0x40004400, "USART2"),
+    (0x40005400, "I2C1"),
+    (0x40005800, "I2C2"),
+    (0x40005c00, "I2C3"),
+    (0x40007000, "PWR"),
+    (0x40010000, "TIM1"),
+    (0x40010400, "TIM8"),
+    (0x40011000, "USART1"),
+    (0x40011400, "USART6"),
+    (0x40012000, "ADC1"),
+    (0x40012300, "ADC_Common"),
+    (0x40012c00, "SDIO"),
+    (0x40013000, "SPI1"),
+    (0x40013400, "SPI4"),
+    (0x40013800, "SYSCFG"),
+    (0x40013c00, "EXTI"),
+    (0x40014000, "TIM9"),
+    (0x40014400, "TIM10"),
+    (0x40014800, "TIM11"),
+    (0x40015000, "SPI5"),
+    (0x40020000, "GPIOA"),
+    (0x40020400, "GPIOB"),
+    (0x40020800, "GPIOC"),
+    (0x40020c00, "GPIOD"),
+    (0x40021000, "GPIOE"),
+    (0x40021c00, "GPIOH"),
+    (0x40023000, "CRC"),
+    (0x40023800, "RCC"),
+    (0x40023c00, "FLASH"),
+    (0x40026000, "DMA1"),
+    (0x40026400, "DMA2"),
+    (0x50000000, "OTG_FS_GLOBAL"),
+    (0x50000400, "OTG_FS_HOST"),
+    (0x50000800, "OTG_FS_DEVICE"),
+    (0x50000e00, "OTG_FS_PWRCLK"),
+    (0xe0042000, "DBG"),
+];
+
+/// Distinguish an unmodelled silicon slave from an unpopulated bus hole.
+pub fn unmodelled_slave(address: u32) -> bool {
+    PERIPHERAL_BASES
+        .iter()
+        .any(|&(base, _)| (base..base + block_size(base)).contains(&address))
+        || (0x0808_0000..0x0820_0000).contains(&address)
+        || (0x1fff_0000..0x2000_0000).contains(&address)
+        || (0xe000_0000..0xe004_0000).contains(&address)
+}
+
+fn block_size(base: u32) -> u32 {
+    match base {
+        // RM0383 Table 1 assigns the whole 256 KiB AHB2 window to OTG FS.
+        0x5000_0000 => 0x40000,
+        // ADC common registers occupy the last quarter of the ADC1 block.
+        0x4001_2300 => 0x100,
+        _ => 0x400,
+    }
+}
