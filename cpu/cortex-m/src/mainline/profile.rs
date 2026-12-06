@@ -8,8 +8,9 @@ use std::fmt::Debug;
 /// Static Mainline implementation profile. ISA options (FPU, DSP,
 /// Security Extension) and SoC coprocessors plug in here without `dyn`.
 /// SoC profiles select their own architecture, FP, and coprocessor options.
-/// Generic code is monomorphized in the SoC crate; non-generic dependency
-/// code only reaches its fused loops through thin-LTO import (DESIGN.md §10.13).
+/// The shared fused entry lives in `mainline::fused`; generic code is
+/// monomorphized in the SoC crate, while non-generic dependency code reaches
+/// its fused loops through thin-LTO import (DESIGN.md §10.13).
 pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {
     const ARCH: MainlineArch;
     const FPU: FpExtension;

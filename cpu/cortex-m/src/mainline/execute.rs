@@ -140,8 +140,7 @@ pub fn is_execute_never(address: u32) -> bool {
 /// that decision itself in `fetch16`, since an MPU region may differ
 /// from the default map.
 #[inline]
-#[doc(hidden)]
-pub fn fetch<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn fetch<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
     address: u32,
@@ -264,8 +263,7 @@ fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// `0b01` is privileged-only (Handler mode or `CONTROL.nPRIV == 0`),
 /// anything else denies. A bus without the SCS (bare `MockBus`) reads as
 /// "FPU disabled".
-#[doc(hidden)]
-pub fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -275,11 +273,9 @@ pub fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// CONTROL.FPCA (bit 2): an FP context is active.
-#[doc(hidden)]
-pub const CONTROL_FPCA: u8 = 0x04;
+pub(crate) const CONTROL_FPCA: u8 = 0x04;
 /// FPCCR / FPCAR / FPDSCR (SCB), read over the bus like CPACR and CCR.
-#[doc(hidden)]
-pub const FPCCR_ADDR: u32 = 0xE000_EF34;
+pub(crate) const FPCCR_ADDR: u32 = 0xE000_EF34;
 const FPCAR_ADDR: u32 = 0xE000_EF38;
 const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 
@@ -305,8 +301,7 @@ const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 /// `ExecuteFPCheck` precedes the memory access and FPCA stays set. A
 /// completed lazy save is *not* undone (memory and FPCCR.LSPACT live
 /// outside the register file), which matches silicon.
-#[doc(hidden)]
-pub fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -488,8 +483,7 @@ fn read_reg_or_pc<P: MainlineProfile>(state: &CpuState<P>, reg: u8) -> u32 {
 
 /// Evaluate an ARM condition code (4 bits) against the APSR flags.
 #[inline(always)]
-#[doc(hidden)]
-pub fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
+pub(crate) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ
         0b0001 => !apsr.z,                       // NE
@@ -864,8 +858,7 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
 /// ITSTATE to 0. Otherwise shift `ITSTATE[4:0]` left by 1 (bit 0 becomes 0).
 #[inline(always)]
-#[doc(hidden)]
-pub fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
+pub(crate) fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
     if state.it_state & 0b111 == 0 {
         state.it_state = 0;
     } else {
@@ -876,8 +869,7 @@ pub fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
 
 /// True if ITSTATE indicates the current instruction is inside an IT block.
 #[inline(always)]
-#[doc(hidden)]
-pub fn in_it_block<P: MainlineProfile>(state: &CpuState<P>) -> bool {
+pub(crate) fn in_it_block<P: MainlineProfile>(state: &CpuState<P>) -> bool {
     state.it_state & 0x0F != 0
 }
 
@@ -930,8 +922,7 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// stays separate so this small state does not extend its live range.
 #[doc(hidden)]
 pub struct FusedState<P: MainlineProfile> {
-    #[doc(hidden)]
-    pub fp_ready: bool,
+    pub(crate) fp_ready: bool,
     error: Option<CpuError<P>>,
 }
 
@@ -950,15 +941,13 @@ impl<P: MainlineProfile> FusedState<P> {
     }
 
     #[inline(always)]
-    #[doc(hidden)]
-    pub fn fault(&mut self, error: CpuError<P>) -> FusedOutcome {
+    pub(crate) fn fault(&mut self, error: CpuError<P>) -> FusedOutcome {
         self.error = Some(error);
         FusedOutcome::FAULT
     }
 
     #[inline]
-    #[doc(hidden)]
-    pub fn record_result(&mut self, result: Result<InsnFlags, CpuError<P>>) -> FusedOutcome {
+    pub(crate) fn record_result(&mut self, result: Result<InsnFlags, CpuError<P>>) -> FusedOutcome {
         match result {
             Ok(flags) => FusedOutcome::success(flags),
             Err(error) => self.fault(error),
@@ -998,8 +987,7 @@ impl FusedOutcome {
     }
 
     #[inline(always)]
-    #[doc(hidden)]
-    pub fn success(flags: InsnFlags) -> Self {
+    pub(crate) fn success(flags: InsnFlags) -> Self {
         Self(u16::from(flags.bits()))
     }
 
@@ -1023,8 +1011,7 @@ impl FusedOutcome {
 // Match the concrete snapshot's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
 #[derive(Copy, Eq)]
 #[repr(C)]
-#[doc(hidden)]
-pub struct IntRegisters<P: MainlineProfile> {
+pub(crate) struct IntRegisters<P: MainlineProfile> {
     r: [u32; 16],
     inactive_sp: u32,
     apsr: Apsr<P>,
@@ -1181,8 +1168,7 @@ fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
 impl<P: MainlineProfile> IntRegisters<P> {
     #[inline(always)]
     #[allow(clippy::let_unit_value)]
-    #[doc(hidden)]
-    pub fn save(reg: &Registers<P>) -> Self {
+    pub(crate) fn save(reg: &Registers<P>) -> Self {
         let _ = Self::LAYOUT;
         // SAFETY: Both types use repr(C) with identical prefix fields in
         // identical order. The assertion above proves the prefix ends at s.
@@ -1278,8 +1264,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfi
 }
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1493,8 +1478,7 @@ pub fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// Returns `true` if PC should advance by instruction width (fallthrough),
 /// `false` if the instruction set PC directly (branch).
 #[inline(never)]
-#[doc(hidden)]
-pub fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1506,8 +1490,7 @@ pub fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
 // Only the common instruction bodies are inlined into the fused loop.
 #[inline(always)]
-#[doc(hidden)]
-pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2116,8 +2099,7 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(never)]
-#[doc(hidden)]
-pub fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3200,18 +3182,7 @@ mod tests {
         }
     }
 
-    #[allow(dead_code)]
-    mod fused_entry_test {
-        crate::mainline_fused_entry!(pub(super));
-
-        pub(super) fn resolve_word_for_test<P: MainlineProfile>(
-            cache: &mut DecodeCache<P>,
-            pc: u32,
-            word: u32,
-        ) -> Result<&Entry, decode::DecodeError> {
-            resolve_word(cache, pc, word)
-        }
-    }
+    use crate::mainline::fused;
 
     fn execute_one_cached_classified_result<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
         state: &mut CpuState,
@@ -3227,7 +3198,7 @@ mod tests {
         }
         let mut fused = FusedState::new();
         fused.fp_ready = *fp_ready;
-        let outcome = fused_entry_test::execute_one_cached_classified::<INLINE_HOT, _, _, _>(
+        let outcome = fused::execute_one_cached_classified::<INLINE_HOT, _, _, _>(
             state, bus, ctx, ports, cache, fast_fetch, &mut fused,
         );
         *fp_ready = fused.fp_ready;
@@ -4247,7 +4218,7 @@ mod tests {
         let mut cache = DecodeCache::new();
         for (hw1, hw2) in encoding_sweep() {
             let word = u32::from(hw1) | (u32::from(hw2) << 16);
-            if let Ok(entry) = fused_entry_test::resolve_word_for_test(&mut cache, BUS_BASE, word) {
+            if let Ok(entry) = fused::resolve_word_for_test(&mut cache, BUS_BASE, word) {
                 let flags = entry.flags;
                 if matches!(entry.insn, DecodedInsn::It { .. }) {
                     assert!(flags.has(InsnFlags::IT) && flags.has(InsnFlags::FAST));

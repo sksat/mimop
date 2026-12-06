@@ -27,8 +27,8 @@ pub mod state {
     pub use super::{Apsr, CpuState, ExecMode, Registers};
 }
 pub mod execute {
-    essiun_cortex_m::mainline_fused_entry!(pub(crate));
     pub use super::mainline::execute::*;
+    pub(crate) use super::mainline::fused::execute_one_cached_classified;
     pub type CpuError = super::mainline::execute::CpuError<super::Rp2350M33>;
     #[allow(hidden_glob_reexports)]
     pub(crate) type FusedState = super::mainline::execute::FusedState<super::Rp2350M33>;

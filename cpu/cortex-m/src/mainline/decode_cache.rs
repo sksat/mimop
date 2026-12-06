@@ -187,14 +187,12 @@ impl InsnFlags {
     /// The body needs no snapshot once the FP gate is known to be a no-op,
     /// but may not skip it otherwise (FAST_VFP without ROLLBACK_FREE).
     #[inline]
-    #[doc(hidden)]
-    pub fn fp_ready_commit(self) -> bool {
+    pub(crate) fn fp_ready_commit(self) -> bool {
         self.0 & (Self::FAST_VFP | Self::ROLLBACK_FREE) == Self::FAST_VFP
     }
 
     /// A checked instruction fetch may itself have accessed MMIO.
-    #[doc(hidden)]
-    pub fn with_bus_access(self) -> Self {
+    pub(crate) fn with_bus_access(self) -> Self {
         Self(self.0 | Self::MEM)
     }
 
@@ -432,8 +430,7 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
 /// SP writes whose in-body precheck covers the generic post-body limit check.
 /// T16 LDM/STM use a low base register, so only PUSH/POP can write SP.
 #[cfg(any(debug_assertions, test))]
-#[doc(hidden)]
-pub fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
+pub(crate) fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::Push { .. }
@@ -650,23 +647,16 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
 /// Each slot holds a tag, instruction, flags, byte width and encoding mask (24 B total),
 /// so the 96 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
 pub const ENTRIES: usize = 4096;
-#[doc(hidden)]
-pub const MASK: usize = ENTRIES - 1;
+pub(crate) const MASK: usize = ENTRIES - 1;
 
 #[derive(Debug, Clone, Copy)]
-#[doc(hidden)]
-pub struct Entry {
+pub(crate) struct Entry {
     /// Little-endian instruction bytes, zero-extended for a narrow encoding.
-    #[doc(hidden)]
-    pub tag: u32,
-    #[doc(hidden)]
-    pub mask: u32,
-    #[doc(hidden)]
-    pub insn: DecodedInsn,
-    #[doc(hidden)]
-    pub flags: InsnFlags,
-    #[doc(hidden)]
-    pub width: u8,
+    pub(crate) tag: u32,
+    pub(crate) mask: u32,
+    pub(crate) insn: DecodedInsn,
+    pub(crate) flags: InsnFlags,
+    pub(crate) width: u8,
 }
 
 const _: () = assert!(size_of::<Entry>() <= 24);
@@ -683,9 +673,8 @@ impl Entry {
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
 pub struct DecodeCache<P: MainlineProfile> {
-    /// Public for the fused-loop macro expanded in each SoC crate.
-    #[doc(hidden)]
-    pub entries: Box<[Entry; ENTRIES]>,
+    /// Direct-mapped slots used by the shared fused entry.
+    pub(crate) entries: Box<[Entry; ENTRIES]>,
     profile: PhantomData<P>,
 }
 
@@ -797,8 +786,11 @@ impl<P: MainlineProfile> DecodeCache<P> {
     /// Miss: decode and (on success) refill the slot. Out of line so the
     /// decoder does not bloat the executor's hit path.
     #[inline(never)]
-    #[doc(hidden)]
-    pub fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
+    pub(crate) fn fill(
+        entry: &mut Entry,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<&Entry, DecodeError> {
         let insn = decode_for::<P>(hw1, hw2)?;
         // IT skip must advance by fetched width even after admission rejects
         // the instruction.
@@ -820,8 +812,7 @@ impl<P: MainlineProfile> DecodeCache<P> {
 /// so the uncached executor carries no lookup code. Crate-private: its
 /// callers guarantee the executor's fetch shape (`hw2` exactly for a
 /// 32-bit prefix).
-#[doc(hidden)]
-pub trait Decoder {
+pub(crate) trait Decoder {
     /// What [`Self::peek`] read ahead of the fetch.
     type Slot: Copy;
 
@@ -913,18 +904,7 @@ impl<P: MainlineProfile> Decoder for DecodeCache<P> {
 mod tests {
     use super::*;
 
-    #[allow(dead_code)]
-    mod fused_entry_test {
-        crate::mainline_fused_entry!(pub(super));
-
-        pub(super) fn resolve_word_for_test<P: MainlineProfile>(
-            cache: &mut DecodeCache<P>,
-            pc: u32,
-            word: u32,
-        ) -> Result<&Entry, decode::DecodeError> {
-            resolve_word(cache, pc, word)
-        }
-    }
+    use crate::mainline::fused;
     use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
     use proptest::prelude::*;
@@ -1025,7 +1005,7 @@ mod tests {
             for high in [hw2, hw2, following] {
                 let word = u32::from(hw1) | (u32::from(high) << 16);
                 let expected = decode::decode(hw1, hw2_for(hw1, high));
-                let actual = fused_entry_test::resolve_word_for_test(&mut cache, 0, word).map(|entry| entry.insn);
+                let actual = fused::resolve_word_for_test(&mut cache, 0, word).map(|entry| entry.insn);
                 prop_assert_eq!(actual, expected);
                 let entry = &cache.entries[0];
                 prop_assert_eq!(word & entry.mask, entry.tag);
