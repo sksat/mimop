@@ -12,6 +12,7 @@ pub mod gpio;
 pub mod memory_map;
 pub mod nvic;
 mod path_counters;
+pub mod pwr;
 pub mod rcc;
 pub mod scs;
 pub mod silicon_map;
@@ -19,6 +20,7 @@ pub mod sleep;
 pub mod snapshot;
 pub mod syscfg;
 pub mod system;
+pub mod tim;
 pub mod usart;
 
 /// Merge writable register bits selected by byte lanes; reserved bits retain their old value.

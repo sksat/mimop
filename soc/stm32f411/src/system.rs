@@ -292,6 +292,14 @@ impl Stm32f411System {
         ] {
             self.scs.nvic.set_line(irq, self.bus.usart(id).irq_line());
         }
+        if self.bus.tim_irq_sample_needed() {
+            for irq in [24, 25, 26, 27, 28, 29, 30, 50] {
+                self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+            }
+        }
+        if let Some(reason) = self.bus.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
+        }
     }
 
     #[cold]

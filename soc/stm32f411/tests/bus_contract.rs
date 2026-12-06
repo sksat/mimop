@@ -283,10 +283,26 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
             essiun_stm32f411::rcc::PeripheralBlock::Syscfg => {
                 assert_eq!(id, PeripheralId::Syscfg);
             }
+            essiun_stm32f411::rcc::PeripheralBlock::Pwr => {
+                assert_eq!(id, PeripheralId::Pwr);
+            }
+            essiun_stm32f411::rcc::PeripheralBlock::Tim(tim) => {
+                assert!(matches!(
+                    tim,
+                    essiun_stm32f411::tim::TimId::One
+                        | essiun_stm32f411::tim::TimId::Two
+                        | essiun_stm32f411::tim::TimId::Three
+                        | essiun_stm32f411::tim::TimId::Four
+                        | essiun_stm32f411::tim::TimId::Five
+                        | essiun_stm32f411::tim::TimId::Nine
+                        | essiun_stm32f411::tim::TimId::Ten
+                        | essiun_stm32f411::tim::TimId::Eleven
+                ));
+            }
         }
     }
     assert_eq!(
-        PortId::ALL.len() + UsartId::ALL.len() + 1,
+        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 8,
         PeripheralId::ALL.len()
     );
 }

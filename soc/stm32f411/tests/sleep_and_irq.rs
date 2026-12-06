@@ -43,6 +43,43 @@ fn wfi_systick_fast_forward_matches_steps() {
 }
 
 #[test]
+fn tim9_sleep_deadline_matches_step_and_run_partitions() {
+    for hint in [0xbf30, 0xbf20] {
+        let setup = || {
+            let mut s = machine(&[hint, 0x2001, 0xe7fe]);
+            s.bus_mut()
+                .load_flash((16 + 24) * 4, &0x0800_0101u32.to_le_bytes());
+            s.bus_mut().load_flash(0x100, &0x4770u16.to_le_bytes());
+            let tim = 0x4001_4000;
+            s.cpu_write32(0x4002_3844, 1 << 16).unwrap();
+            s.cpu_write32(tim + 0x2c, 7).unwrap();
+            s.cpu_write32(tim + 0x14, 1).unwrap();
+            s.cpu_write32(tim + 0x10, 0).unwrap();
+            s.cpu_write32(tim + 0x0c, 1).unwrap();
+            s.cpu_write32(tim, 1).unwrap();
+            s.cpu_write32(0xe000_e100, 1 << 24).unwrap();
+            s
+        };
+        let mut stepped = setup();
+        let mut wake = setup();
+        wake.run_until(Tick(7));
+        assert!(wake.is_sleeping());
+        wake.run_until(Tick(8));
+        assert!(!wake.is_sleeping());
+        while stepped.current_tick() < Tick(20) {
+            assert!(stepped.step_one());
+        }
+        for chunk in [1, 2, 7, 20] {
+            let mut s = setup();
+            while s.current_tick() < Tick(20) {
+                s.run_until(Tick((s.current_tick().0 + chunk).min(20)));
+            }
+            assert_eq!(s.snapshot(), stepped.snapshot(), "chunk={chunk}");
+        }
+    }
+}
+
+#[test]
 fn wfi_primask_wakes_without_taking_and_basepri_holds_sleep() {
     let mut masked = machine(&[0xbf30, 0x2001, 0xe7fe]);
     masked.cpu_mut().primask = true;

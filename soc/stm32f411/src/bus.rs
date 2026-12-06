@@ -17,8 +17,10 @@ use crate::{
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
     memory_map as m,
+    pwr::Pwr,
     rcc::{PeripheralBlock, PeripheralId, Rcc},
     syscfg::Syscfg,
+    tim::{Tim, TimId},
     usart::{Usart, UsartId},
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -53,6 +55,8 @@ enum Target {
     Dbg(u32),
     Syscfg(u32),
     Exti(u32),
+    Pwr(u32),
+    Tim(usize, u32),
 }
 
 /// One observed GPIO pad level transition.
@@ -76,6 +80,12 @@ pub struct Stm32f411Bus {
     dbg: Dbgmcu,
     syscfg: Syscfg,
     exti: Exti,
+    pwr: Pwr,
+    tim: [Tim; 8],
+    next_tim_event: std::cell::Cell<Option<Tick>>,
+    tim_deadline_dirty: std::cell::Cell<bool>,
+    tim_irq_dirty: bool,
+    tim_irq_active: bool,
     exti_sample_dirty: bool,
     exti_irq_dirty: bool,
     unsupported: Option<&'static str>,
@@ -139,6 +149,12 @@ impl Stm32f411Bus {
             dbg: Dbgmcu::new(),
             syscfg: Syscfg::new(),
             exti: Exti::new(),
+            pwr: Pwr::new(),
+            tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
+            next_tim_event: std::cell::Cell::new(None),
+            tim_deadline_dirty: std::cell::Cell::new(true),
+            tim_irq_dirty: true,
+            tim_irq_active: false,
             exti_sample_dirty: true,
             exti_irq_dirty: true,
             unsupported: None,
@@ -231,6 +247,15 @@ impl Stm32f411Bus {
             return;
         }
         self.now = now;
+        self.refresh_tim_deadline();
+        if self.next_tim_event.get().is_some_and(|due| now >= due) {
+            for tim in &mut self.tim {
+                tim.sync(now);
+            }
+            self.tim_deadline_dirty.set(true);
+            self.tim_irq_dirty = true;
+            self.refresh_tim_deadline();
+        }
         self.refresh_serial_deadline();
         if self.next_serial_event.get().is_some_and(|due| now >= due) {
             for usart in &mut self.usart {
@@ -317,7 +342,56 @@ impl Stm32f411Bus {
     /// First pending serial event.
     pub fn next_event(&self) -> Option<Tick> {
         self.refresh_serial_deadline();
-        self.next_serial_event.get()
+        self.refresh_tim_deadline();
+        self.next_serial_event
+            .get()
+            .into_iter()
+            .chain(self.next_tim_event.get())
+            .min()
+    }
+    fn refresh_tim_deadline(&self) {
+        if self.tim_deadline_dirty.replace(false) {
+            self.next_tim_event
+                .set(self.tim.iter().filter_map(Tim::next_event).min());
+        }
+    }
+    /// Return the stored state of a timer instance.
+    pub fn tim(&self, id: TimId) -> &Tim {
+        &self.tim[id.index()]
+    }
+    /// Return a timer snapshot advanced to the given tick.
+    pub fn tim_at(&self, id: TimId, now: Tick) -> Tim {
+        let mut tim = self.tim[id.index()].clone();
+        tim.sync(now);
+        tim
+    }
+    /// Return the power control registers.
+    pub fn pwr(&self) -> &Pwr {
+        &self.pwr
+    }
+    pub(crate) fn tim_irq_sample_needed(&mut self) -> bool {
+        if std::mem::take(&mut self.tim_irq_dirty) {
+            self.tim_irq_active = [24, 25, 26, 27, 28, 29, 30, 50]
+                .iter()
+                .any(|&irq| self.tim_irq(irq));
+            return true;
+        }
+        self.tim_irq_active
+    }
+    /// Return whether a timer interrupt line is active.
+    pub fn tim_irq(&self, irq: usize) -> bool {
+        let t = |id: TimId| self.tim[id.index()].irq();
+        match irq {
+            24 => t(TimId::Nine),
+            25 => self.tim[0].update_irq() || t(TimId::Ten),
+            26 => t(TimId::Eleven),
+            27 => self.tim[0].compare_irq(),
+            28 => t(TimId::Two),
+            29 => t(TimId::Three),
+            30 => t(TimId::Four),
+            50 => t(TimId::Five),
+            _ => false,
+        }
     }
 
     /// Inspect a GPIO port.
@@ -333,7 +407,8 @@ impl Stm32f411Bus {
     pub fn syscfg(&self) -> &Syscfg {
         &self.syscfg
     }
-    pub(crate) fn take_unsupported(&mut self) -> Option<&'static str> {
+    /// Take the latest unsupported peripheral operation, if any.
+    pub fn take_unsupported(&mut self) -> Option<&'static str> {
         self.unsupported.take()
     }
     /// MEMRMP requests ride on the same flag because every SYSCFG write sets it.
@@ -415,6 +490,15 @@ impl Stm32f411Bus {
                 return Some(Target::Usart(index, address - base));
             }
         }
+        for (index, tim) in TimId::ALL.iter().enumerate() {
+            let base = tim.base();
+            if (base..base + 0x400).contains(&address) {
+                return Some(Target::Tim(index, address - base));
+            }
+        }
+        if (0x4000_7000..0x4000_7400).contains(&address) {
+            return Some(Target::Pwr(address - 0x4000_7000));
+        }
         if (m::RCC_BASE..m::RCC_BASE + 0x400).contains(&address) {
             return Some(Target::Rcc(address - m::RCC_BASE));
         }
@@ -449,6 +533,17 @@ impl Stm32f411Bus {
             Target::Gpio(index, _) => Some(PortId::ALL[index].peripheral_id()),
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
             Target::Syscfg(_) => Some(PeripheralId::Syscfg),
+            Target::Pwr(_) => Some(PeripheralId::Pwr),
+            Target::Tim(index, _) => Some(match TimId::ALL[index] {
+                TimId::One => PeripheralId::Tim1,
+                TimId::Two => PeripheralId::Tim2,
+                TimId::Three => PeripheralId::Tim3,
+                TimId::Four => PeripheralId::Tim4,
+                TimId::Five => PeripheralId::Tim5,
+                TimId::Nine => PeripheralId::Tim9,
+                TimId::Ten => PeripheralId::Tim10,
+                TimId::Eleven => PeripheralId::Tim11,
+            }),
             _ => None,
         }
     }
@@ -468,6 +563,8 @@ impl Stm32f411Bus {
                     PeripheralBlock::Gpio(port) => self.gpio[port.index()].reset_registers(port),
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
+                    PeripheralBlock::Pwr => self.pwr = Pwr::new(),
+                    PeripheralBlock::Tim(tim) => self.tim[tim.index()].reset(self.now),
                 }
             }
             if on {
@@ -482,6 +579,29 @@ impl Stm32f411Bus {
                 usart.set_clock_enabled(false, self.now);
             }
         }
+        for (index, tim) in self.tim.iter_mut().enumerate() {
+            let id = Self::id(Target::Tim(index, 0)).unwrap();
+            let apb = if TimId::ALL[index].apb2() {
+                clocks.apb2_div
+            } else {
+                clocks.apb1_div
+            };
+            let timpre = self.rcc.read(crate::rcc::reg::DCKCFGR) & (1 << 24) != 0;
+            let divider = if timpre {
+                if apb <= 4 { 1 } else { apb / 4 }
+            } else if apb == 1 {
+                1
+            } else {
+                apb / 2
+            };
+            tim.set_clock(
+                self.rcc.clock_enabled(id) && !self.rcc.in_reset(id),
+                divider as u64,
+                self.now,
+            );
+        }
+        self.tim_deadline_dirty.set(true);
+        self.tim_irq_dirty = true;
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
         self.usart[2].set_apb_divider(clocks.apb2_div, self.now);
@@ -515,6 +635,12 @@ impl Stm32f411Bus {
             Target::Dbg(offset) => self.dbg.read(offset & !3),
             Target::Syscfg(offset) => self.syscfg.read(offset & !3),
             Target::Exti(offset) => self.exti.read(offset & !3),
+            Target::Pwr(offset) => self.pwr.read(offset & !3),
+            Target::Tim(index, offset) => {
+                let v = self.tim[index].read(offset & !3, self.now);
+                self.tim_deadline_dirty.set(true);
+                v
+            }
         };
         Ok((word & lanes) >> ((address & 3) * 8))
     }
@@ -600,6 +726,14 @@ impl Stm32f411Bus {
                 self.exti_sample_dirty = true;
                 self.exti_irq_dirty |=
                     self.exti.read(0) != old_mask || self.exti.read(0x14) != old_pending;
+            }
+            Target::Pwr(offset) => self.pwr.write(offset & !3, value, lanes),
+            Target::Tim(index, offset) => {
+                if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
+                    self.unsupported = Some(reason);
+                }
+                self.tim_deadline_dirty.set(true);
+                self.tim_irq_dirty = true;
             }
             _ => {}
         }

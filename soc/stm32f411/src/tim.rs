@@ -1,0 +1,668 @@
+//! General-purpose timer IP shared by STM32F411 TIM1–5 and TIM9–11 (RM0383 §12–14).
+use crate::merge;
+use essiun_core::time::Tick;
+
+/// Timer register offsets.
+pub mod reg {
+    /// CR1 register offset.
+    pub const CR1: u32 = 0;
+    /// CR2 register offset.
+    pub const CR2: u32 = 4;
+    /// SMCR register offset.
+    pub const SMCR: u32 = 8;
+    /// DIER register offset.
+    pub const DIER: u32 = 12;
+    /// SR register offset.
+    pub const SR: u32 = 16;
+    /// EGR register offset.
+    pub const EGR: u32 = 20;
+    /// CCMR1 register offset.
+    pub const CCMR1: u32 = 24;
+    /// CCMR2 register offset.
+    pub const CCMR2: u32 = 28;
+    /// CCER register offset.
+    pub const CCER: u32 = 32;
+    /// CNT register offset.
+    pub const CNT: u32 = 36;
+    /// PSC register offset.
+    pub const PSC: u32 = 40;
+    /// ARR register offset.
+    pub const ARR: u32 = 44;
+    /// RCR register offset.
+    pub const RCR: u32 = 48;
+    /// CCR1 register offset.
+    pub const CCR1: u32 = 52;
+    /// CCR2 register offset.
+    pub const CCR2: u32 = 56;
+    /// CCR3 register offset.
+    pub const CCR3: u32 = 60;
+    /// CCR4 register offset.
+    pub const CCR4: u32 = 64;
+    /// BDTR register offset.
+    pub const BDTR: u32 = 68;
+    /// DCR register offset.
+    pub const DCR: u32 = 72;
+    /// DMAR register offset.
+    pub const DMAR: u32 = 76;
+    /// OR register offset.
+    pub const OR: u32 = 80;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// STM32 timer instance.
+pub enum TimId {
+    /// TIM1.
+    One,
+    /// TIM2.
+    Two,
+    /// TIM3.
+    Three,
+    /// TIM4.
+    Four,
+    /// TIM5.
+    Five,
+    /// TIM9.
+    Nine,
+    /// TIM10.
+    Ten,
+    /// TIM11.
+    Eleven,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Hardware capabilities of a timer instance.
+pub struct TimCapabilities {
+    /// Counter width in bits.
+    pub counter_bits: u8,
+    /// Number of capture and compare channels.
+    pub channels: u8,
+    /// Whether repetition and break registers are present.
+    pub advanced: bool,
+    /// Whether the timer uses APB2.
+    pub apb2: bool,
+}
+impl TimId {
+    /// All supported timer instances.
+    pub const ALL: [Self; 8] = [
+        Self::One,
+        Self::Two,
+        Self::Three,
+        Self::Four,
+        Self::Five,
+        Self::Nine,
+        Self::Ten,
+        Self::Eleven,
+    ];
+    /// Index in the SoC timer array.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::One => 0,
+            Self::Two => 1,
+            Self::Three => 2,
+            Self::Four => 3,
+            Self::Five => 4,
+            Self::Nine => 5,
+            Self::Ten => 6,
+            Self::Eleven => 7,
+        }
+    }
+    /// Peripheral MMIO base address.
+    pub const fn base(self) -> u32 {
+        match self {
+            Self::One => 0x4001_0000,
+            Self::Two => 0x4000_0000,
+            Self::Three => 0x4000_0400,
+            Self::Four => 0x4000_0800,
+            Self::Five => 0x4000_0c00,
+            Self::Nine => 0x4001_4000,
+            Self::Ten => 0x4001_4400,
+            Self::Eleven => 0x4001_4800,
+        }
+    }
+    /// Whether the timer uses APB2.
+    pub const fn apb2(self) -> bool {
+        self.capabilities().apb2
+    }
+    const fn channels(self) -> usize {
+        self.capabilities().channels as usize
+    }
+    const fn width(self) -> u32 {
+        if self.capabilities().counter_bits == 32 {
+            u32::MAX
+        } else {
+            0xffff
+        }
+    }
+    /// Hardware capabilities of this instance.
+    pub const fn capabilities(self) -> TimCapabilities {
+        match self {
+            Self::One => TimCapabilities {
+                counter_bits: 16,
+                channels: 4,
+                advanced: true,
+                apb2: true,
+            },
+            Self::Two | Self::Five => TimCapabilities {
+                counter_bits: 32,
+                channels: 4,
+                advanced: false,
+                apb2: false,
+            },
+            Self::Three | Self::Four => TimCapabilities {
+                counter_bits: 16,
+                channels: 4,
+                advanced: false,
+                apb2: false,
+            },
+            Self::Nine => TimCapabilities {
+                counter_bits: 16,
+                channels: 2,
+                advanced: false,
+                apb2: true,
+            },
+            Self::Ten | Self::Eleven => TimCapabilities {
+                counter_bits: 16,
+                channels: 1,
+                advanced: false,
+                apb2: true,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// Timer register and counter state.
+pub struct Tim {
+    id: TimId,
+    regs: [u32; 21],
+    active_psc: u32,
+    active_arr: u32,
+    active_ccr: [u32; 4],
+    psc_phase: u64,
+    hclk_phase: u64,
+    anchor: Tick,
+    divider: u64,
+    enabled: bool,
+    repetition: u32,
+}
+impl Tim {
+    /// Create a reset timer.
+    pub fn new(id: TimId) -> Self {
+        let regs = [0; 21];
+        Self {
+            id,
+            regs,
+            active_psc: 0,
+            active_arr: 0,
+            active_ccr: [0; 4],
+            psc_phase: 0,
+            hclk_phase: 0,
+            anchor: Tick(0),
+            divider: 1,
+            enabled: false,
+            repetition: 0,
+        }
+    }
+    /// Reset timer registers at the given tick.
+    pub fn reset(&mut self, now: Tick) {
+        let id = self.id;
+        let divider = self.divider;
+        *self = Self::new(id);
+        self.anchor = now;
+        self.divider = divider;
+    }
+    fn mask(&self, offset: u32) -> u32 {
+        match offset {
+            reg::CR1 => {
+                if matches!(self.id, TimId::Ten | TimId::Eleven) {
+                    0x387
+                } else if self.id == TimId::Nine {
+                    0x38f
+                } else {
+                    0x3ff
+                }
+            }
+            reg::CR2 => match self.id {
+                TimId::One => 0x7ffd,
+                TimId::Nine => 0x70,
+                TimId::Ten | TimId::Eleven => 0,
+                _ => 0xf8,
+            },
+            reg::SMCR => match self.id {
+                TimId::Nine => 0xf7,
+                TimId::Ten | TimId::Eleven => 0,
+                _ => 0xfff7,
+            },
+            reg::DIER => match self.id {
+                TimId::One => 0x7fff,
+                TimId::Nine => 0x47,
+                TimId::Ten | TimId::Eleven => 3,
+                _ => 0x5f5f,
+            },
+            reg::SR => match self.id {
+                TimId::One => 0x1eff,
+                TimId::Nine => 0x647,
+                TimId::Ten | TimId::Eleven => 0x203,
+                _ => 0x1e5f,
+            },
+            reg::EGR => match self.id {
+                TimId::One => 0xff,
+                TimId::Nine => 0x47,
+                TimId::Ten | TimId::Eleven => 3,
+                _ => 0x5f,
+            },
+            reg::CCMR1 => {
+                if self.id == TimId::Nine {
+                    0x7f7f
+                } else if matches!(self.id, TimId::Ten | TimId::Eleven) {
+                    0xff
+                } else {
+                    0xffff
+                }
+            }
+            reg::CCMR2 => {
+                if self.id.channels() == 4 {
+                    0xffff
+                } else {
+                    0
+                }
+            }
+            reg::CCER => match self.id {
+                TimId::One => 0x3fff,
+                TimId::Nine => 0xbb,
+                TimId::Ten | TimId::Eleven => 0xb,
+                _ => 0xbbbb,
+            },
+            reg::CNT | reg::ARR | reg::CCR1 | reg::CCR2 | reg::CCR3 | reg::CCR4 => {
+                if offset >= reg::CCR1 && (offset - reg::CCR1) / 4 >= self.id.channels() as u32 {
+                    0
+                } else {
+                    self.id.width()
+                }
+            }
+            reg::PSC => 0xffff,
+            reg::RCR if self.id.capabilities().advanced => 0xff,
+            reg::BDTR if self.id.capabilities().advanced => 0xffff,
+            reg::DCR | reg::DMAR if self.id.channels() == 4 => {
+                if offset == reg::DCR {
+                    0x1f1f
+                } else {
+                    0xffff
+                }
+            }
+            reg::OR => match self.id {
+                TimId::Two => 0xc00,
+                TimId::Five => 0xc0,
+                TimId::Eleven => 3,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+    /// Writable bits at a register offset.
+    pub fn writable_mask(&self, offset: u32) -> u32 {
+        self.mask(offset)
+    }
+    fn idx(offset: u32) -> usize {
+        (offset / 4) as usize
+    }
+    fn get(&self, offset: u32) -> u32 {
+        self.regs[Self::idx(offset)]
+    }
+    fn set(&mut self, offset: u32, value: u32) {
+        self.regs[Self::idx(offset)] = value;
+    }
+    /// Read a timer register at the given tick.
+    pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
+        self.sync(now);
+        if offset == reg::EGR {
+            0
+        } else if offset <= reg::OR && self.mask(offset) != 0 {
+            self.get(offset)
+        } else {
+            0
+        }
+    }
+    /// Read a timer register without advancing time.
+    pub fn peek(&self, offset: u32) -> u32 {
+        if offset <= reg::OR && self.mask(offset) != 0 {
+            self.get(offset)
+        } else {
+            0
+        }
+    }
+    /// Set the timer kernel clock gate and HCLK divider.
+    pub fn set_clock(&mut self, enabled: bool, divider: u64, now: Tick) {
+        self.sync(now);
+        if self.enabled != enabled || self.divider != divider.max(1) {
+            self.hclk_phase = 0;
+        }
+        self.enabled = enabled;
+        self.divider = divider.max(1);
+    }
+    fn update(&mut self, software: bool) {
+        if self.get(reg::CR1) & 2 != 0 {
+            return;
+        }
+        if !software && self.id.capabilities().advanced && self.repetition > 0 {
+            self.repetition -= 1;
+            return;
+        }
+        self.active_psc = self.get(reg::PSC);
+        self.active_arr = self.get(reg::ARR);
+        for i in 0..self.id.channels() {
+            self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
+        }
+        self.repetition = self.get(reg::RCR);
+        if !software || self.get(reg::CR1) & 4 == 0 {
+            self.set(reg::SR, self.get(reg::SR) | 1);
+        }
+        if !software && self.get(reg::CR1) & 8 != 0 {
+            self.set(reg::CR1, self.get(reg::CR1) & !1);
+        }
+    }
+    fn steps_to_update(&self) -> u64 {
+        let cnt = self.get(reg::CNT) as u64;
+        let arr = self.active_arr as u64;
+        let first = if cnt > arr {
+            self.id.width() as u64 - cnt + 1 + arr + 1
+        } else {
+            arr - cnt + 1
+        };
+        first
+            + if self.get(reg::CR1) & 2 == 0 {
+                self.repetition as u64 * (arr + 1)
+            } else {
+                0
+            }
+    }
+    fn steps_to_compare(&self, channel: usize) -> Option<u64> {
+        let mode = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
+        if mode >> ((channel % 2) * 8) & 3 != 0 {
+            return None;
+        }
+        let cnt = self.get(reg::CNT) as u64;
+        let arr = self.active_arr as u64;
+        let c = self.active_ccr[channel] as u64;
+        if cnt > arr {
+            if c > cnt {
+                Some(c - cnt)
+            } else if c <= arr {
+                Some(self.id.width() as u64 - cnt + 1 + c)
+            } else {
+                None
+            }
+        } else if c <= arr {
+            Some(if c > cnt { c - cnt } else { arr - cnt + 1 + c })
+        } else {
+            None
+        }
+    }
+    fn preload_pending(&self) -> bool {
+        self.get(reg::CR1) & 2 == 0
+            && (self.active_psc != self.get(reg::PSC)
+                || self.active_arr != self.get(reg::ARR)
+                || (0..self.id.channels())
+                    .any(|i| self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)))
+    }
+    fn advance_steps(&mut self, mut steps: u64) {
+        while steps > 0 && self.get(reg::CR1) & 1 != 0 {
+            let cnt = self.get(reg::CNT) as u64;
+            let arr = self.active_arr as u64;
+            let period = arr + 1;
+            if cnt == 0
+                && steps >= period
+                && self.get(reg::CR1) & 8 == 0
+                && (self.get(reg::CR1) & 2 != 0
+                    || (self.get(reg::RCR) == 0 && self.repetition == 0 && !self.preload_pending()))
+            {
+                let cycles = steps / period;
+                steps -= cycles * period;
+                if self.get(reg::CR1) & 2 == 0 {
+                    self.set(reg::SR, self.get(reg::SR) | 1);
+                }
+                for i in 0..self.id.channels() {
+                    let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                    if self.active_ccr[i] as u64 <= arr && mode >> ((i % 2) * 8) & 3 == 0 {
+                        self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                    }
+                }
+                continue;
+            }
+            let above_arr = cnt > arr;
+            let to_wrap = if above_arr {
+                self.id.width() as u64 - cnt + 1
+            } else {
+                arr - cnt + 1
+            };
+            let take = steps.min(to_wrap);
+            for i in 0..self.id.channels() {
+                let c = self.active_ccr[i] as u64;
+                let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                if mode >> ((i % 2) * 8) & 3 == 0
+                    && c <= if above_arr {
+                        self.id.width() as u64
+                    } else {
+                        arr
+                    }
+                    && c > cnt
+                    && c <= cnt + take
+                {
+                    self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                }
+            }
+            steps -= take;
+            if take == to_wrap {
+                self.set(reg::CNT, 0);
+                if !above_arr {
+                    self.update(false);
+                }
+                for i in 0..self.id.channels() {
+                    let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                    if self.active_ccr[i] == 0 && mode >> ((i % 2) * 8) & 3 == 0 {
+                        self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                    }
+                }
+            } else {
+                self.set(reg::CNT, (cnt + take) as u32);
+            }
+        }
+    }
+    /// Advance timer state through the given tick.
+    pub fn sync(&mut self, now: Tick) {
+        if now <= self.anchor {
+            return;
+        }
+        let dt = now.0 - self.anchor.0;
+        self.anchor = now;
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 {
+            return;
+        }
+        let clocks = self.hclk_phase + dt;
+        let kernel = clocks / self.divider;
+        self.hclk_phase = clocks % self.divider;
+        let prescale = self.active_psc as u64 + 1;
+        let to_update = self.steps_to_update();
+        let first = to_update * prescale - self.psc_phase;
+        if self.active_psc != self.get(reg::PSC) && kernel >= first {
+            self.psc_phase = 0;
+            self.advance_steps(to_update);
+            if self.get(reg::CR1) & 1 == 0 {
+                self.psc_phase = 0;
+                return;
+            }
+            let remaining = kernel - first;
+            let total = self.psc_phase + remaining;
+            let divisor = self.active_psc as u64 + 1;
+            self.psc_phase = total % divisor;
+            self.advance_steps(total / divisor);
+        } else {
+            let total = self.psc_phase + kernel;
+            self.psc_phase = total % prescale;
+            self.advance_steps(total / prescale);
+            if self.get(reg::CR1) & 1 == 0 {
+                self.psc_phase = 0;
+            }
+        }
+    }
+    /// Write a timer register at the given tick.
+    pub fn write(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+        now: Tick,
+    ) -> Option<&'static str> {
+        self.sync(now);
+        if offset > reg::OR {
+            return None;
+        }
+        let old = self.get(offset);
+        let n = merge(old, value, lanes, self.mask(offset));
+        match offset {
+            reg::SR => self.set(offset, old & (value | !lanes)),
+            reg::EGR => {
+                if value & lanes & 1 != 0 {
+                    self.set(reg::CNT, 0);
+                    self.psc_phase = 0;
+                    self.update(true);
+                }
+                for i in 0..self.id.channels() {
+                    if value & lanes & (1 << (i + 1)) != 0 {
+                        self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                    }
+                }
+            }
+            reg::ARR => {
+                self.set(offset, n);
+                if self.get(reg::CR1) & (1 << 7) == 0 {
+                    self.active_arr = n;
+                }
+            }
+            reg::CCR1 | reg::CCR2 | reg::CCR3 | reg::CCR4 => {
+                self.set(offset, n);
+                let i = ((offset - reg::CCR1) / 4) as usize;
+                let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                if ccmr & (1 << ((i % 2) * 8 + 3)) == 0 {
+                    self.active_ccr[i] = n;
+                }
+            }
+            reg::CCMR1 | reg::CCMR2 => {
+                self.set(offset, n);
+                for i in 0..self.id.channels() {
+                    if (i < 2) == (offset == reg::CCMR1) && n & (1 << ((i % 2) * 8 + 3)) == 0 {
+                        self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
+                    }
+                }
+            }
+            reg::CNT => {
+                self.set(offset, n);
+            }
+            reg::CR1 => {
+                self.set(offset, n);
+                if old & 1 == 0 && n & 1 != 0 {
+                    self.hclk_phase = 0;
+                }
+                if old & (1 << 7) != 0 && n & (1 << 7) == 0 {
+                    self.active_arr = self.get(reg::ARR);
+                }
+            }
+            _ => self.set(offset, n),
+        }
+        if self.get(reg::CR1) & 0x70 != 0 {
+            return Some("unsupported: TIM down-counting or center-aligned mode");
+        }
+        if self.get(reg::SMCR) & 7 != 0 {
+            return Some("unsupported: TIM slave mode");
+        }
+        if self.get(reg::CR2) & 0x70 != 0 {
+            return Some("unsupported: TIM master mode");
+        }
+        if self.get(reg::DIER) & 0x7f00 != 0 {
+            return Some("unsupported: TIM DMA request");
+        }
+        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 15) != 0 {
+            return Some("unsupported: TIM1 output enable");
+        }
+        for i in 0..self.id.channels() {
+            let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if ccmr >> ((i % 2) * 8) & 3 != 0 && self.get(reg::CCER) & (1 << (i * 4)) != 0 {
+                return Some("unsupported: TIM input capture");
+            }
+        }
+        None
+    }
+    /// Whether any enabled timer interrupt is pending.
+    pub fn irq(&self) -> bool {
+        self.get(reg::SR) & self.get(reg::DIER) & 0x1f != 0
+    }
+    /// Whether the update interrupt is pending.
+    pub fn update_irq(&self) -> bool {
+        self.get(reg::SR) & self.get(reg::DIER) & 1 != 0
+    }
+    /// Whether a compare interrupt is pending.
+    pub fn compare_irq(&self) -> bool {
+        self.get(reg::SR) & self.get(reg::DIER) & 0x1e != 0
+    }
+    /// Tick of the next enabled interrupt or one-pulse stop.
+    pub fn next_event(&self) -> Option<Tick> {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 {
+            return None;
+        }
+        if self.preload_pending() {
+            let to_update = self.steps_to_update();
+            let due = self.anchor.0
+                + (to_update * (self.active_psc as u64 + 1) - self.psc_phase) * self.divider
+                - self.hclk_phase;
+            let mut early = None;
+            for i in 0..self.id.channels() {
+                if self.get(reg::DIER) & (1 << (i + 1)) == 0 {
+                    continue;
+                }
+                if let Some(d) = self.steps_to_compare(i).filter(|&d| d < to_update) {
+                    let tick = self.anchor.0
+                        + (d * (self.active_psc as u64 + 1) - self.psc_phase) * self.divider
+                        - self.hclk_phase;
+                    early = Some(early.map_or(tick, |v: u64| v.min(tick)));
+                }
+            }
+            if let Some(tick) = early {
+                return Some(Tick(tick));
+            }
+            let mut future = self.clone();
+            future.sync(Tick(due));
+            if self.get(reg::DIER) & 1 != 0
+                || self.get(reg::CR1) & 8 != 0
+                || (0..self.id.channels()).any(|i| {
+                    self.get(reg::DIER) & (1 << (i + 1)) != 0
+                        && future.active_ccr[i] == 0
+                        && future.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((i % 2) * 8)
+                            & 3
+                            == 0
+                })
+            {
+                return Some(Tick(due));
+            }
+            // The first update transfers every pending preload, so this recurses at most once.
+            return future.next_event();
+        }
+        let mut steps = if self.get(reg::CR1) & 2 == 0
+            && (self.get(reg::DIER) & 1 != 0 || self.get(reg::CR1) & 8 != 0)
+        {
+            Some(self.steps_to_update())
+        } else {
+            None
+        };
+        for i in 0..self.id.channels() {
+            if self.get(reg::DIER) & (1 << (i + 1)) != 0
+                && let Some(d) = self.steps_to_compare(i)
+            {
+                steps = Some(steps.map_or(d, |v| v.min(d)));
+            }
+        }
+        let steps = steps?;
+        let clocks = steps * (self.active_psc as u64 + 1) - self.psc_phase;
+        Some(Tick(
+            self.anchor.0 + clocks * self.divider - self.hclk_phase,
+        ))
+    }
+}

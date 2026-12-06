@@ -96,11 +96,29 @@ pub enum PeripheralId {
     Usart6,
     /// System configuration controller.
     Syscfg,
+    /// Pwr peripheral clock and reset line.
+    Pwr,
+    /// Tim1 peripheral clock and reset line.
+    Tim1,
+    /// Tim2 peripheral clock and reset line.
+    Tim2,
+    /// Tim3 peripheral clock and reset line.
+    Tim3,
+    /// Tim4 peripheral clock and reset line.
+    Tim4,
+    /// Tim5 peripheral clock and reset line.
+    Tim5,
+    /// Tim9 peripheral clock and reset line.
+    Tim9,
+    /// Tim10 peripheral clock and reset line.
+    Tim10,
+    /// Tim11 peripheral clock and reset line.
+    Tim11,
 }
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 19] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -111,6 +129,15 @@ impl PeripheralId {
         Self::Usart2,
         Self::Usart6,
         Self::Syscfg,
+        Self::Pwr,
+        Self::Tim1,
+        Self::Tim2,
+        Self::Tim3,
+        Self::Tim4,
+        Self::Tim5,
+        Self::Tim9,
+        Self::Tim10,
+        Self::Tim11,
     ];
 
     /// Model block driven by this RCC line.
@@ -127,6 +154,15 @@ impl PeripheralId {
             Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
             Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
             Self::Syscfg => PeripheralBlock::Syscfg,
+            Self::Pwr => PeripheralBlock::Pwr,
+            Self::Tim1 => PeripheralBlock::Tim(crate::tim::TimId::One),
+            Self::Tim2 => PeripheralBlock::Tim(crate::tim::TimId::Two),
+            Self::Tim3 => PeripheralBlock::Tim(crate::tim::TimId::Three),
+            Self::Tim4 => PeripheralBlock::Tim(crate::tim::TimId::Four),
+            Self::Tim5 => PeripheralBlock::Tim(crate::tim::TimId::Five),
+            Self::Tim9 => PeripheralBlock::Tim(crate::tim::TimId::Nine),
+            Self::Tim10 => PeripheralBlock::Tim(crate::tim::TimId::Ten),
+            Self::Tim11 => PeripheralBlock::Tim(crate::tim::TimId::Eleven),
         }
     }
 }
@@ -140,6 +176,10 @@ pub enum PeripheralBlock {
     Usart(crate::usart::UsartId),
     /// System configuration controller.
     Syscfg,
+    /// Power control block.
+    Pwr,
+    /// Timer block.
+    Tim(crate::tim::TimId),
 }
 
 /// First invalid PLL operating constraint (RM0383 §6.3.2).
@@ -469,6 +509,15 @@ impl Rcc {
             PeripheralId::Usart1 => (0x44 / 4, 4),
             PeripheralId::Usart6 => (0x44 / 4, 5),
             PeripheralId::Syscfg => (0x44 / 4, 14),
+            PeripheralId::Pwr => (0x40 / 4, 28),
+            PeripheralId::Tim1 => (0x44 / 4, 0),
+            PeripheralId::Tim2 => (0x40 / 4, 0),
+            PeripheralId::Tim3 => (0x40 / 4, 1),
+            PeripheralId::Tim4 => (0x40 / 4, 2),
+            PeripheralId::Tim5 => (0x40 / 4, 3),
+            PeripheralId::Tim9 => (0x44 / 4, 16),
+            PeripheralId::Tim10 => (0x44 / 4, 17),
+            PeripheralId::Tim11 => (0x44 / 4, 18),
         }
     }
 

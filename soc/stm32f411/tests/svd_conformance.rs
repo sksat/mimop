@@ -5,10 +5,12 @@ use essiun_stm32f411::{
     flash_interface::FlashInterface,
     gpio::{GpioPort, PortId},
     memory_map as map,
+    pwr::Pwr,
     rcc::Rcc,
     rcc::bit as rcc_bit,
     silicon_map,
     syscfg::Syscfg,
+    tim::{Tim, TimId},
     usart::Usart,
 };
 
@@ -408,4 +410,103 @@ fn nvic_implemented_positions_match_svd_interrupts() {
     // RM0383 Table 37 includes FPU_IRQn=81; STM32F411.svd omits it.
     actual[81 / 32] |= 1 << (81 % 32);
     assert_eq!(IMPLEMENTED, actual);
+}
+
+#[test]
+fn pwr_and_timer_register_contract_matches_svd() {
+    let xml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"
+    ))
+    .unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let instances = [
+        ("TIM1", TimId::One),
+        ("TIM2", TimId::Two),
+        ("TIM3", TimId::Three),
+        ("TIM4", TimId::Four),
+        ("TIM5", TimId::Five),
+        ("TIM9", TimId::Nine),
+        ("TIM10", TimId::Ten),
+        ("TIM11", TimId::Eleven),
+    ];
+    for (name, id) in [("PWR", None)]
+        .into_iter()
+        .chain(instances.map(|(n, id)| (n, Some(id))))
+    {
+        let peripheral = doc
+            .descendants()
+            .find(|n| {
+                n.has_tag_name("peripheral")
+                    && child(*n, "name").and_then(|x| x.text()) == Some(name)
+            })
+            .unwrap();
+        assert_eq!(
+            value(peripheral, "baseAddress"),
+            Some(id.map_or(0x4000_7000, TimId::base))
+        );
+        let source = peripheral
+            .attribute("derivedFrom")
+            .map_or(peripheral, |parent| {
+                doc.descendants()
+                    .find(|n| {
+                        n.has_tag_name("peripheral")
+                            && child(*n, "name").and_then(|x| x.text()) == Some(parent)
+                    })
+                    .unwrap()
+            });
+        for register in child(source, "registers")
+            .unwrap()
+            .children()
+            .filter(|n| n.has_tag_name("register"))
+        {
+            let offset = value(register, "addressOffset").unwrap();
+            let label = child(register, "name").unwrap().text().unwrap();
+            if label.ends_with("_Input") {
+                continue;
+            }
+            let reset = value(register, "resetValue").unwrap_or(0);
+            let model = if let Some(id) = id {
+                Tim::new(id).peek(offset)
+            } else {
+                Pwr::new().read(offset)
+            };
+            let expected = if name == "PWR" && label == "CSR" {
+                reset | 1 << 14
+            } else {
+                reset
+            };
+            assert_eq!(model, expected, "{name}.{label} reset");
+            let fields = child(register, "fields")
+                .unwrap()
+                .children()
+                .filter(|n| n.has_tag_name("field"))
+                .filter(|f| child(*f, "access").and_then(|n| n.text()) != Some("read-only"))
+                .fold(0u32, |mask, f| {
+                    let b = value(f, "bitOffset").unwrap();
+                    let w = value(f, "bitWidth").unwrap();
+                    mask | (((1u64 << w) - 1) as u32) << b
+                });
+            let writable = if let Some(id) = id {
+                Tim::new(id).writable_mask(offset)
+            } else {
+                Pwr::writable_mask(offset)
+            };
+            let mut expected_mask = if name == "PWR" && label == "CSR" {
+                fields & !(1 << 14)
+            } else {
+                fields
+            };
+            // RM0383 §13.4 assigns 16-bit counters to TIM3/4 despite the SVD's TIM2-derived 32-bit fields.
+            if matches!(id, Some(TimId::Three | TimId::Four))
+                && matches!(label, "CNT" | "ARR" | "CCR1" | "CCR2" | "CCR3" | "CCR4")
+            {
+                expected_mask &= 0xffff;
+            }
+            if matches!(id, Some(TimId::Ten | TimId::Eleven)) && label == "CCMR1_Output" {
+                expected_mask |= 0x80;
+            }
+            assert_eq!(writable, expected_mask, "{name}.{label} writable fields");
+        }
+    }
 }
