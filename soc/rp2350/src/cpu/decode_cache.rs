@@ -152,7 +152,8 @@ macro_rules! low_register_alu_or_transfer {
 
 /// Facts fixed by the decoded encoding, shared by cached and uncached execution.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct InsnFlags(u8);
+#[doc(hidden)]
+pub struct InsnFlags(u8);
 
 impl InsnFlags {
     #[inline(always)]
@@ -166,31 +167,38 @@ impl InsnFlags {
     }
     pub(crate) const MEM: u8 = 1;
     pub(crate) const EXIT: u8 = 2;
-    pub(crate) const VFP: u8 = 4;
-    pub(crate) const IT: u8 = 8;
+    #[doc(hidden)]
+    pub const VFP: u8 = 4;
+    #[doc(hidden)]
+    pub const IT: u8 = 8;
     /// VFP body eligible for fast execution: rollback-free, or safe to commit
     /// without a snapshot only when the loop's `fp_ready` fact is set.
-    pub(crate) const FAST_VFP: u8 = 16;
+    #[doc(hidden)]
+    pub const FAST_VFP: u8 = 16;
     pub(crate) const MAY_WRITE_PC: u8 = 32;
     pub(crate) const ROLLBACK_FREE: u8 = 64;
 
     /// Rollback-free non-VFP instruction eligible for fast execution.
-    pub(crate) const FAST: u8 = 128;
+    #[doc(hidden)]
+    pub const FAST: u8 = 128;
 
     #[inline]
-    pub(crate) fn has(self, bit: u8) -> bool {
+    #[doc(hidden)]
+    pub fn has(self, bit: u8) -> bool {
         self.0 & bit != 0
     }
 
     /// The body needs no snapshot once the FP gate is known to be a no-op,
     /// but may not skip it otherwise (FAST_VFP without ROLLBACK_FREE).
     #[inline]
-    pub(crate) fn fp_ready_commit(self) -> bool {
+    #[doc(hidden)]
+    pub fn fp_ready_commit(self) -> bool {
         self.0 & (Self::FAST_VFP | Self::ROLLBACK_FREE) == Self::FAST_VFP
     }
 
     /// A checked instruction fetch may itself have accessed MMIO.
-    pub(crate) fn with_bus_access(self) -> Self {
+    #[doc(hidden)]
+    pub fn with_bus_access(self) -> Self {
         Self(self.0 | Self::MEM)
     }
 
@@ -428,7 +436,8 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
 /// SP writes whose in-body precheck covers the generic post-body limit check.
 /// T16 LDM/STM use a low base register, so only PUSH/POP can write SP.
 #[cfg(any(debug_assertions, test))]
-pub(crate) fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
+#[doc(hidden)]
+pub fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::Push { .. }
@@ -645,16 +654,23 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
 /// Each slot holds a tag, instruction, flags, byte width and encoding mask (24 B total),
 /// so the 96 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
 pub const ENTRIES: usize = 4096;
-const MASK: usize = ENTRIES - 1;
+#[doc(hidden)]
+pub const MASK: usize = ENTRIES - 1;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Entry {
+#[doc(hidden)]
+pub struct Entry {
     /// Little-endian instruction bytes, zero-extended for a narrow encoding.
-    tag: u32,
-    mask: u32,
-    pub(crate) insn: DecodedInsn,
-    pub(crate) flags: InsnFlags,
-    pub(crate) width: u8,
+    #[doc(hidden)]
+    pub tag: u32,
+    #[doc(hidden)]
+    pub mask: u32,
+    #[doc(hidden)]
+    pub insn: DecodedInsn,
+    #[doc(hidden)]
+    pub flags: InsnFlags,
+    #[doc(hidden)]
+    pub width: u8,
 }
 
 const _: () = assert!(size_of::<Entry>() <= 24);
@@ -671,7 +687,8 @@ impl Entry {
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
 pub struct DecodeCache<P: MainlineProfile> {
-    entries: Box<[Entry; ENTRIES]>,
+    #[doc(hidden)]
+    pub entries: Box<[Entry; ENTRIES]>,
     profile: PhantomData<P>,
 }
 
@@ -772,23 +789,6 @@ impl<P: MainlineProfile> DecodeCache<P> {
         Self::fill(&mut self.entries[index], hw1, wide.then_some(hw2))
     }
 
-    #[inline(always)]
-    pub(crate) fn resolve_word(&mut self, pc: u32, word: u32) -> Result<&Entry, DecodeError> {
-        let entry = &mut self.entries[((pc >> 1) as usize) & MASK];
-        if word & entry.mask == entry.tag {
-            return Ok(entry);
-        }
-        Self::fill_word(entry, word)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn fill_word(entry: &mut Entry, word: u32) -> Result<&Entry, DecodeError> {
-        let hw1 = word as u16;
-        let hw2 = decode::is_32bit_prefix(hw1).then_some((word >> 16) as u16);
-        Self::fill(entry, hw1, hw2)
-    }
-
     /// Tag of the slot `pc` maps to (tests: proves the executor actually
     /// fills the cache instead of bypassing it).
     #[cfg(test)]
@@ -799,7 +799,8 @@ impl<P: MainlineProfile> DecodeCache<P> {
     /// Miss: decode and (on success) refill the slot. Out of line so the
     /// decoder does not bloat the executor's hit path.
     #[inline(never)]
-    fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
+    #[doc(hidden)]
+    pub fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
         let insn = decode_for::<P>(hw1, hw2)?;
         // IT skip must advance by fetched width even after admission rejects
         // the instruction.
@@ -821,7 +822,8 @@ impl<P: MainlineProfile> DecodeCache<P> {
 /// so the uncached executor carries no lookup code. Crate-private: its
 /// callers guarantee the executor's fetch shape (`hw2` exactly for a
 /// 32-bit prefix).
-pub(crate) trait Decoder {
+#[doc(hidden)]
+pub trait Decoder {
     /// What [`Self::peek`] read ahead of the fetch.
     type Slot: Copy;
 
@@ -912,6 +914,19 @@ impl<P: MainlineProfile> Decoder for DecodeCache<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[allow(dead_code)]
+    mod fused_entry_test {
+        crate::mainline_fused_entry!(pub(super));
+
+        pub(super) fn resolve_word_for_test<P: MainlineProfile>(
+            cache: &mut DecodeCache<P>,
+            pc: u32,
+            word: u32,
+        ) -> Result<&Entry, decode::DecodeError> {
+            resolve_word(cache, pc, word)
+        }
+    }
     use crate::cpu::decode_cache::DecodeCache;
     use proptest::prelude::*;
 
@@ -1011,7 +1026,7 @@ mod tests {
             for high in [hw2, hw2, following] {
                 let word = u32::from(hw1) | (u32::from(high) << 16);
                 let expected = decode::decode(hw1, hw2_for(hw1, high));
-                let actual = cache.resolve_word(0, word).map(|entry| entry.insn);
+                let actual = fused_entry_test::resolve_word_for_test(&mut cache, 0, word).map(|entry| entry.insn);
                 prop_assert_eq!(actual, expected);
                 let entry = &cache.entries[0];
                 prop_assert_eq!(word & entry.mask, entry.tag);

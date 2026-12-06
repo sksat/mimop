@@ -20,6 +20,8 @@ pub mod fetch_policy;
 pub mod fp;
 #[path = "../fp_regs.rs"]
 pub mod fp_regs;
+#[path = "../fused_entry.rs"]
+mod fused_entry;
 #[path = "../profile.rs"]
 pub mod profile;
 #[path = "../softfp.rs"]

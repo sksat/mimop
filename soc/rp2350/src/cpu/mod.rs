@@ -27,7 +27,9 @@ pub mod state {
     pub use super::{Apsr, CpuState, ExecMode, Registers};
 }
 pub mod execute {
+    crate::mainline_fused_entry!(pub(crate));
     pub use super::mainline::execute::*;
     pub type CpuError = super::mainline::execute::CpuError<super::Rp2350M33>;
+    #[allow(hidden_glob_reexports)]
     pub(crate) type FusedState = super::mainline::execute::FusedState<super::Rp2350M33>;
 }
