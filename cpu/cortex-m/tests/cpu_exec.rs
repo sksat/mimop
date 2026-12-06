@@ -1,6 +1,8 @@
 use essiun_core::bus::MockBus;
-use essiun_rp2350::cpu::execute::{CpuError, execute_one};
-use essiun_rp2350::cpu::state::{CpuState, Registers};
+use essiun_cortex_m::mainline::CortexM33;
+use essiun_cortex_m::mainline::execute::{CpuError, execute_one};
+use essiun_cortex_m::mainline::state::{CpuState as GenericCpuState, Registers};
+type CpuState = GenericCpuState<CortexM33>;
 use essiun_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;
 use std::path::Path;

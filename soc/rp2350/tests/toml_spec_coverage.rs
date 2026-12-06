@@ -1,7 +1,7 @@
 //! Phase S-4 (c) PoC: integrate the TOML CPU fixtures with the
 //! spec-matcher system.
 //!
-//! Each `[[test]]` in `tests/fixtures/cpu/*.toml` pins one concrete
+//! Each `[[test]]` in `cpu/cortex-m/tests/fixtures/cpu/*.toml` pins one concrete
 //! instruction word as ground truth. The existing `cpu_exec.rs` runs
 //! these words through the decoder + executor and verifies the
 //! `[test.expected]` state. This new gate adds a complementary
@@ -22,7 +22,7 @@
 //!   `[test.expected]` state. That cross-check is a richer integration
 //!   (would require running the spec's `setup` + property eval with
 //!   the fixture's `[test.initial]`) and is the natural next step.
-//! - Only walks RP2350 fixtures (no equivalent dir for RP2040 / AVR
+//! - Walks Cortex-M Mainline fixtures (no equivalent dir for RP2040 / AVR
 //!   yet).
 
 use essiun_core::isa_spec::matcher::{matches_any_prepared, prepare_matcher};
@@ -49,7 +49,8 @@ fn every_toml_fixture_word_is_accepted_by_some_spec() {
         .collect();
     let prepared = prepare_matcher(&entries);
 
-    let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpu");
+    let fixtures_dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cpu/cortex-m/tests/fixtures/cpu");
     let mut total = 0usize;
     let mut uncovered: Vec<(String, String, u32)> = Vec::new();
 
@@ -187,18 +188,18 @@ fn every_toml_fixture_word_is_accepted_by_some_spec() {
     }
 }
 
-/// Companion gate for `tests/fixtures/cpu_spec_pending/`: fixtures for
+/// Companion gate for `cpu/cortex-m/tests/fixtures/cpu_spec_pending/`: fixtures for
 /// Thumb-32 instruction families that the decoder implements but that
 /// have **no isa_spec entry yet** (the "decode-only, spec pending"
 /// STRUCTURAL_ALLOWLIST slices of the Thumb-32 sweep gate, R-4 integer
-/// ISA completion). They are kept out of `tests/fixtures/cpu/` so the
+/// ISA completion). They are kept out of `cpu/cortex-m/tests/fixtures/cpu/` so the
 /// gate above stays a pure spec-coverage check, and this test keeps them
 /// honest in both directions:
 ///
 /// * every word must decode (not `Undefined`) — they pin real decoder
 ///   behaviour, run by `cpu_exec.rs`;
 /// * no word may be accepted by a spec — once a spec lands for a family,
-///   this fails and the fixture must be promoted to `tests/fixtures/cpu/`
+///   this fails and the fixture must be promoted to `cpu/cortex-m/tests/fixtures/cpu/`
 ///   (where the main gate then checks it).
 #[test]
 fn spec_pending_fixture_words_decode_and_have_no_spec_yet() {
@@ -209,7 +210,8 @@ fn spec_pending_fixture_words_decode_and_have_no_spec_yet() {
         .flat_map(|family| family.iter().copied())
         .collect();
     let prepared = prepare_matcher(&entries);
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpu_spec_pending");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../cpu/cortex-m/tests/fixtures/cpu_spec_pending");
 
     let mut total = 0usize;
     let mut problems = Vec::new();
@@ -239,7 +241,7 @@ fn spec_pending_fixture_words_decode_and_have_no_spec_yet() {
             if matches_any_prepared(word, &prepared) {
                 problems.push(format!(
                     "[{file}] {}: {word:#010X} is now covered by a spec — promote the \
-                     fixture to tests/fixtures/cpu/",
+                     fixture to cpu/cortex-m/tests/fixtures/cpu/",
                     tc.name
                 ));
             }

@@ -2,7 +2,7 @@
 // (arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -O2 -nostdlib
 // -ffreestanding; cortex-m33 enables +dsp by default) and run on
 // Rp2350System by tests/dsp_e2e.rs, which recomputes every value with the
-// ARM ARM pseudocode model in tests/support/dsp_ref.rs.
+// ARM ARM pseudocode model in cpu/cortex-m/tests/support/dsp_ref.rs.
 //
 // ACLE intrinsics (arm_acle.h) are used wherever one exists: all 36
 // parallel add/subtract forms, SEL, QADD/QSUB/QDBL, SSAT16/USAT16,

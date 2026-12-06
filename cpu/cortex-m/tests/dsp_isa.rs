@@ -20,9 +20,11 @@ mod dsp_ref;
 
 use dsp_ref::*;
 use essiun_core::bus::MockBus;
-use essiun_rp2350::cpu::decode::{DecodedInsn, decode};
-use essiun_rp2350::cpu::execute::execute_one;
-use essiun_rp2350::cpu::state::{CpuState, Registers};
+use essiun_cortex_m::mainline::CortexM33;
+use essiun_cortex_m::mainline::decode::{DecodedInsn, decode};
+use essiun_cortex_m::mainline::execute::execute_one;
+use essiun_cortex_m::mainline::state::{CpuState as GenericCpuState, Registers};
+type CpuState = GenericCpuState<CortexM33>;
 use proptest::prelude::*;
 
 const BASE: u32 = 0x2000_0000;

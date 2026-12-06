@@ -322,9 +322,9 @@ remaining work safely across parallel agents.
     semantic spec extension (not just a domain widen) to retire.
     Decoder-only total **144,568,785** after merging with the FPv5-SP-D16 completeness change (151,162,932 on the integer branch alone), Narrowed* sum **11,365,101**,
     over-claim 0, gate green. The single-instruction
-    fixtures for these families live in `tests/fixtures/cpu_spec_pending/`
+    fixtures for these families live in `cpu/cortex-m/tests/fixtures/cpu_spec_pending/`
     (checked by `toml_spec_coverage.rs` to decode and to have no spec;
-    promote them to `tests/fixtures/cpu/` when a spec lands).
+    promote them to `cpu/cortex-m/tests/fixtures/cpu/` when a spec lands).
   - **DSP extension (Phase R-4, 2026-09)**: `cpu/dsp.rs` decodes and
     executes every Thumb-32 DSP instruction (parallel add/subtract x36,
     QADD/QSUB/QDADD/QDSUB, SSAT16/USAT16, SEL, USAD8/USADA8, PKHBT/PKHTB,
@@ -349,8 +349,8 @@ remaining work safely across parallel agents.
     the `MSR_APSR` / `MSR_XPSR` specs encoded that bug — fixed to "GE
     preserved"). Decoder-only total **145,780,906**, Narrowed* sum
     **11,364,701**, over-claim 0, gate green. Semantics: proptests vs an
-    independent ARM-ARM-pseudocode model (`tests/dsp_isa.rs`,
-    `tests/support/dsp_ref.rs`), `cpu_spec_pending/dsp_32.toml`, and the
+    independent ARM-ARM-pseudocode model (`cpu/cortex-m/tests/dsp_isa.rs`,
+    `cpu/cortex-m/tests/support/dsp_ref.rs`), `cpu_spec_pending/dsp_32.toml`, and the
     gcc `arm_acle.h` E2E `tests/dsp_e2e.rs`.
 
 ## Decoder permissiveness policy (revised 2026-06)

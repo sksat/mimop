@@ -2,8 +2,8 @@
 //! single-instruction TOML fixture cannot express — multi-instruction
 //! exclusive-monitor sequences, IT-block conditional execution of the new
 //! 32-bit forms, faulting interworking loads, and the decoder's refusal of
-//! UNPREDICTABLE encodings (DSP: `tests/dsp_isa.rs`). Single-instruction semantics live in
-//! `tests/fixtures/cpu_spec_pending/*.toml` (run by `cpu_exec.rs`).
+//! UNPREDICTABLE encodings (DSP: `cpu/cortex-m/tests/dsp_isa.rs`). Single-instruction semantics live in
+//! `cpu/cortex-m/tests/fixtures/cpu_spec_pending/*.toml` (run by `cpu/cortex-m/tests/cpu_exec.rs`).
 //!
 //! All encodings were produced with `arm-none-eabi-as -mcpu=cortex-m33`.
 
@@ -311,7 +311,7 @@ fn ldrd_misaligned_faults_even_though_ldr_would_not() {
 
 /// UNPREDICTABLE register choices decode as `Undefined` (the decoder
 /// refuses to pick an UNPREDICTABLE behaviour). The DSP extension's
-/// refusals are in `tests/dsp_isa.rs`.
+/// refusals are in `cpu/cortex-m/tests/dsp_isa.rs`.
 #[test]
 fn unpredictable_encodings_are_undefined() {
     let cases: &[(&str, u16, u16)] = &[

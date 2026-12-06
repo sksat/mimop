@@ -3,13 +3,13 @@
 //! instructions without one) running on the full `Rp2350System`. Every
 //! result, including the GE flags (observed via SEL) and the Q flag
 //! (observed via `__saturation_occurred` / MRS), is recomputed by the
-//! independent ARM ARM pseudocode model in `support/dsp_ref.rs`.
+//! independent ARM ARM pseudocode model in `cpu/cortex-m/tests/support/dsp_ref.rs`.
 //!
 //! Firmware: `tests/firmware/dsp_c.c` + `dsp_c_startup.s`, built by
 //! testkit (`build_m33_c`). Skips only when the arm-none-eabi toolchain is
 //! missing (a build failure panics).
 
-#[path = "support/dsp_ref.rs"]
+#[path = "../../../cpu/cortex-m/tests/support/dsp_ref.rs"]
 mod dsp_ref;
 
 use dsp_ref::*;

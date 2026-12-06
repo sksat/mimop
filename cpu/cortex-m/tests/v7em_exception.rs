@@ -1,8 +1,9 @@
 use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_rp2350::cpu::mainline::MainlineProfile;
-use essiun_rp2350::cpu::mainline::exc_return::{exc_return_integrity, is_exc_return};
-use essiun_rp2350::cpu::mainline::state::{CpuState, ExclusiveTag, Registers};
-use essiun_rp2350::cpu::{CortexM4F, ExecMode, Rp2350M33, exception};
+use essiun_cortex_m::mainline::MainlineProfile;
+use essiun_cortex_m::mainline::exc_return::{exc_return_integrity, is_exc_return};
+use essiun_cortex_m::mainline::state::ExecMode;
+use essiun_cortex_m::mainline::state::{CpuState, ExclusiveTag, Registers};
+use essiun_cortex_m::mainline::{CortexM4F, CortexM33, exception};
 
 const BASE: u32 = 0x2000_0000;
 const HANDLER: u32 = BASE + 0x201;
@@ -146,7 +147,7 @@ fn m4f_exc_return_integrity_is_pure_and_exact() {
             exc_return_integrity::<CortexM4F>(value).is_ok(),
             valid.contains(&value)
         );
-        assert!(exc_return_integrity::<Rp2350M33>(value).is_ok());
+        assert!(exc_return_integrity::<CortexM33>(value).is_ok());
         assert!(is_exc_return(value));
     }
     for value in [
@@ -174,7 +175,7 @@ fn m4f_and_m33_frames_and_cpu_state_match() {
     ] {
         for (fp, lazy) in [(false, false), (true, false), (true, true)] {
             let (m4_frame, m4) = round_trip::<CortexM4F>(mode, psp, fp, lazy, true);
-            let (m33_frame, m33) = round_trip::<Rp2350M33>(mode, psp, fp, lazy, true);
+            let (m33_frame, m33) = round_trip::<CortexM33>(mode, psp, fp, lazy, true);
             assert_eq!(m4_frame, m33_frame);
             assert_eq!(m4.reg.r, m33.reg.r);
             assert_eq!(m4.sp_main, m33.sp_main);

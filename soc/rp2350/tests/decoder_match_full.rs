@@ -682,7 +682,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
             Some("coproc: residual stub — LDC/STC, reserved op1 rows (Phase R-4)")
         }
         // Thumb-32 integer ISA completion (Phase R-4): families the decoder
-        // now implements (and executes; tests/fixtures/cpu_spec_pending +
+        // now implements (and executes; cpu/cortex-m/tests/fixtures/cpu_spec_pending +
         // tests/thumb32_int.rs + tests/int_isa_e2e.rs) but that have no
         // isa_spec entry yet. Pinned per family so spec authoring moves an
         // exact count. The decoder enforces SBO/SBZ bits and refuses
@@ -721,8 +721,8 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
             Some("t32-int: SSAT/USAT, decode-only, spec pending (R-4)")
         }
         // DSP extension (Phase R-4, `cpu::dsp`): decoded and executed
-        // (tests/dsp_isa.rs proptests against an ARM ARM pseudocode model,
-        // tests/fixtures/cpu_spec_pending/dsp_32.toml, tests/dsp_e2e.rs)
+        // (cpu/cortex-m/tests/dsp_isa.rs proptests against an ARM ARM pseudocode model,
+        // cpu/cortex-m/tests/fixtures/cpu_spec_pending/dsp_32.toml, tests/dsp_e2e.rs)
         // but no isa_spec yet. Same guarantees as the t32-int slices: SP/PC
         // operands, Ra = SP, RdLo == RdHi, SMMLS Ra = PC, unallocated rows
         // and SBZ violations are `Undefined`, so every word here is a

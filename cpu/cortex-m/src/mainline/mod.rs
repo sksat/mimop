@@ -4,6 +4,7 @@
 //! and expanded in each SoC crate so its slow paths retain internal linkage.
 
 pub mod coproc_access;
+pub mod cortex_m33;
 pub mod cortex_m4f;
 pub mod decode;
 pub mod decode_cache;
@@ -23,6 +24,7 @@ pub mod state;
 pub mod unmodelled;
 
 pub use cortex_m4f::CortexM4F;
+pub use cortex_m33::CortexM33;
 pub use profile::MainlineProfile;
 
 /// Mainline architecture selection for instruction admission (Arm ARM
@@ -43,26 +45,5 @@ pub enum FpExtension {
 
 #[cfg(test)]
 mod test_profile {
-    use super::*;
-    use essiun_core::bus::BusAccessor;
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    pub struct TestProfile;
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum NoCoprocFault {}
-    impl MainlineProfile for TestProfile {
-        const ARCH: MainlineArch = MainlineArch::V8MMainline;
-        const FPU: FpExtension = FpExtension::FPv5Sp;
-        type CoprocState = ();
-        type CoprocFaultKind = NoCoprocFault;
-        type Ports<'a> = ();
-        fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
-            _state: &mut state::CpuState<Self>,
-            _bus: &mut B,
-            _ctx: &Ctx,
-            _ports: &mut Self::Ports<'_>,
-            _insn: &decode::DecodedInsn,
-        ) -> Result<bool, execute::CpuError<Self>> {
-            Err(execute::CpuError::NoCoprocessor)
-        }
-    }
+    pub use super::CortexM33 as TestProfile;
 }
