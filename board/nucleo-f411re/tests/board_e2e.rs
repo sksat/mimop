@@ -11,33 +11,53 @@ fn freertos_style_lazy_fp_pendsv_switches_psp_contexts() {
     let Some(elf) = firmware("fp_context_switch") else {
         return;
     };
-    let mut board = NucleoF411reSystem::new();
-    board.load_elf(&elf).unwrap();
-    let soc = board.soc_mut();
-    for (address, value) in [
-        (0x2000_1000, 0),
-        (0x2000_1018, 0x0800_00c0),
-        (0x2000_101c, 0x0100_0000),
-        (0x2000_2000, 0x33),
-        (0x2000_2040, 0),
-        (0x2000_2058, 0x0800_0100),
-        (0x2000_205c, 0x0100_0000),
-        (0x2000_2060, 0x22),
-    ] {
-        soc.cpu_write32(address, value).unwrap();
-    }
-    board.run_until(Tick(150));
-    assert!(board.is_halted(), "{:?}", board.snapshot());
-    assert!(
-        board.halt_reason().unwrap().contains("Breakpoint"),
-        "{:?}",
-        board.halt_reason()
+    let run = |chunk: Option<u64>| {
+        let mut board = NucleoF411reSystem::new();
+        board.load_elf(&elf).unwrap();
+        let soc = board.soc_mut();
+        for (address, value) in [
+            (0x2000_1000, 0),
+            (0x2000_1018, 0x0800_00c0),
+            (0x2000_101c, 0x0100_0000),
+            (0x2000_2000, 0x33),
+            (0x2000_2040, 0),
+            (0x2000_2058, 0x0800_0100),
+            (0x2000_205c, 0x0100_0000),
+            (0x2000_2060, 0x22),
+        ] {
+            soc.cpu_write32(address, value).unwrap();
+        }
+        while !board.is_halted() && board.current_tick().0 < 150 {
+            if let Some(size) = chunk {
+                board.run_until(Tick((board.current_tick().0 + size).min(150)));
+            } else {
+                board.step_one();
+            }
+        }
+        assert!(board.is_halted(), "{:?}", board.snapshot());
+        assert!(
+            board.halt_reason().unwrap().contains("Breakpoint"),
+            "{:?}",
+            board.halt_reason()
+        );
+        let words = [
+            0x2000_3000,
+            0x2000_3004,
+            0x2000_3008,
+            0x2000_300c,
+            0x2000_0fd8,
+        ]
+        .map(|address| board.soc().peek(address, 4));
+        (board.snapshot(), words)
+    };
+    let reference = run(None);
+    assert_eq!(
+        reference.1,
+        [Some(0x22), Some(0x33), Some(0x11), Some(0x11), Some(0x11)]
     );
-    assert_eq!(board.soc().peek(0x2000_3000, 4), Some(0x22));
-    assert_eq!(board.soc().peek(0x2000_3004, 4), Some(0x33));
-    assert_eq!(board.soc().peek(0x2000_3008, 4), Some(0x11));
-    assert_eq!(board.soc().peek(0x2000_300c, 4), Some(0x11));
-    assert_eq!(board.soc().peek(0x2000_0fd8, 4), Some(0x11));
+    for chunk in [1, 7, 150] {
+        assert_eq!(run(Some(chunk)), reference, "chunk={chunk}");
+    }
 }
 fn firmware(name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)

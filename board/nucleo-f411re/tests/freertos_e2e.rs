@@ -7,8 +7,13 @@ use std::sync::OnceLock;
 
 const MARKERS: u32 = 0x2001_f000;
 const DONE: u32 = 0x444f_4e45;
-const PREFIX: u64 = 400_000;
 const END: u64 = 800_000;
+// main.c blink() delays 5 ticks; FreeRTOSConfig.h sets configTICK_RATE_HZ to 1000.
+const HSI_HZ: u64 = 16_000_000;
+const RTOS_TICK_HZ: u64 = 1_000;
+const BLINK_PERIOD_TICKS: u64 = 5 * HSI_HZ / RTOS_TICK_HZ;
+// A ready task can switch after the SysTick handler and PendSV path complete.
+const SWITCH_LATENCY_BOUND: u64 = 100;
 const KNOWN: &[KnownBuild<'_>] = &[
     KnownBuild {
         fingerprint: "b125dd9e793aeaff",
@@ -99,6 +104,7 @@ fn run(
     Option<u64>,
     Option<u64>,
     Option<u32>,
+    u32,
 ) {
     let mut board = NucleoF411reSystem::new();
     board.load_elf(elf).unwrap();
@@ -107,6 +113,8 @@ fn run(
     let mut first_rx = None;
     let mut done = None;
     let mut idle_at_done = None;
+    let mut lazy_pendsv_entries = 0;
+    let mut previous_ipsr = 0;
     let mut next_injection = 100_000;
     while board.current_tick().0 < end {
         let now = board.current_tick().0;
@@ -122,7 +130,12 @@ fn run(
         if let Some(size) = chunk {
             if size == 0 {
                 assert!(board.step_one(), "{:?}", board.halt_reason());
-                let ipsr = board.snapshot().cpu.xpsr & 0x1ff;
+                let snapshot = board.snapshot();
+                let ipsr = snapshot.cpu.xpsr & 0x1ff;
+                if ipsr == 14 && previous_ipsr != 14 && snapshot.scs.fpccr & 1 != 0 {
+                    lazy_pendsv_entries += 1;
+                }
+                previous_ipsr = ipsr;
                 if ipsr == 15 && first_systick.is_none() {
                     first_systick = Some(board.current_tick().0);
                 }
@@ -147,7 +160,14 @@ fn run(
             idle_at_done = Some(marker(&board, word::IDLE as u32));
         }
     }
-    (board, first_systick, first_rx, done, idle_at_done)
+    (
+        board,
+        first_systick,
+        first_rx,
+        done,
+        idle_at_done,
+        lazy_pendsv_entries,
+    )
 }
 fn transcript(trace: &Trace) -> String {
     String::from_utf8(trace.frames.iter().map(|f| f.data as u8).collect()).unwrap()
@@ -155,7 +175,7 @@ fn transcript(trace: &Trace) -> String {
 #[test]
 fn freertos_scheduler_uart_fp_basepri_blink_and_sleep() {
     let Some(elf) = firmware() else { return };
-    let (mut board, _, _, _, _) = run(elf, END, Some(10_000));
+    let (mut board, _, _, _, _, _) = run(elf, END, Some(10_000));
     let trace = take_trace(&mut board);
     assert_eq!(trace.markers[word::DONE], DONE);
     assert_eq!(trace.markers[word::READY], 255);
@@ -177,7 +197,7 @@ fn freertos_scheduler_uart_fp_basepri_blink_and_sleep() {
     assert_eq!(trace.edges.len(), 4);
     for pair in trace.edges.windows(2) {
         assert!(
-            pair[1].tick.0.abs_diff(pair[0].tick.0 + 80_000) < 100,
+            pair[1].tick.0.abs_diff(pair[0].tick.0 + BLINK_PERIOD_TICKS) < SWITCH_LATENCY_BOUND,
             "edges={:?}",
             trace.edges
         );
@@ -202,16 +222,19 @@ fn freertos_scheduler_uart_fp_basepri_blink_and_sleep() {
 #[test]
 fn freertos_step_and_chunking_agree() {
     let Some(elf) = firmware() else { return };
-    let (mut stepped, systick, rx, _, _) = run(elf, PREFIX, Some(0));
+    let (mut stepped, systick, rx, done, idle_at_done, lazy_pendsv_entries) =
+        run(elf, END, Some(0));
     let reference = take_trace(&mut stepped);
     assert!(systick.is_some() && rx.is_some());
-    for chunk in [1, 7, 1_000, 65_536] {
-        let (mut board, _, _, _, _) = run(elf, PREFIX, Some(chunk));
+    assert!(lazy_pendsv_entries > 0, "no PendSV entry with FPCCR.LSPACT");
+    assert_eq!(reference.markers[word::FP_BAD], 0);
+    eprintln!("PendSV entries with FPCCR.LSPACT: {lazy_pendsv_entries}");
+    for chunk in [1, 7, 1_000, 7_919, 10_000, 65_536] {
+        let (mut board, _, _, _, _, _) = run(elf, END, Some(chunk));
         assert_eq!(take_trace(&mut board), reference, "chunk={chunk}");
     }
-    let (mut board, _, _, _, _) = run(elf, PREFIX, None);
+    let (mut board, _, _, _, _, _) = run(elf, END, None);
     assert_eq!(take_trace(&mut board), reference, "one shot");
-    let (stepped, _, _, done, idle_at_done) = run(elf, END, Some(0));
     let done = done.expect("DONE marker");
     let fp0 = marker(&stepped, word::FP_ITERS as u32);
     let fp1 = marker(&stepped, word::FP_ITERS as u32 + 1);

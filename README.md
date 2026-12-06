@@ -153,12 +153,16 @@ silicon yet (hardware-in-the-loop testing is planned).
 **STM32F411RE / Nucleo-F411RE**
 
 - CPU: Cortex-M4F with HSI 16 MHz and modelled PLL clocking; the board has
-  no HSE. Firmware input is ELF only.
-- Peripherals: GPIO A–E/H, USART1/2/6, RCC, FLASH interface, DBGMCU and
-  polled SysTick. The board maps LD2 to PA5, B1 to PC13 and the virtual COM
-  port to USART2 on PA2/PA3.
-- Limitations: exception delivery and NVIC are not implemented. WFI, WFE,
-  SVC and SysTick TICKINT halt as unsupported; firmware must poll SysTick.
+  no HSE. Firmware input is ELF only. Exception delivery covers faults, SVC,
+  PendSV, SysTick interrupts and lazy FP stacking; NVIC supports 56 SVD IRQ
+  positions plus FPU position 81 (its interrupt source is not wired).
+- Peripherals: GPIO A–E/H, RCC, FLASH, DBGMCU, USART1/2/6 with IRQs, and
+  EXTI/SYSCFG. LD2 is PA5, B1 is PC13 on EXTI15_10, and virtual COM is
+  USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events; FreeRTOS
+  ARM_CM4F runs in an E2E test.
+- Limitations: SLEEPDEEP (Stop/Standby), CCR.BFHFNMIGN and STKALIGN=0 halt.
+  MPU and debug registers halt as unmodelled. TIM, DMA and PWR are not
+  modelled.
 
 ## Install
 
