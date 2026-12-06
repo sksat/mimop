@@ -63,8 +63,8 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2.9.1
-      - uses: taiki-e/install-action@v2.52.5
+      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: taiki-e/install-action@v2.90.12
         with:
           tool: wasm-pack@0.14.0
       - run: clang --version
@@ -87,7 +87,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
           pnpm build:samples
           pnpm build:pages
-      - uses: taiki-e/install-action@v2.52.5
+      - uses: taiki-e/install-action@v2.90.12
         with:
           tool: cargo-about@0.9.0
       # License notices of the bundled Rust crates and npm packages; the
