@@ -309,3 +309,31 @@ fn offsets_resets_and_writable_field_masks() {
         }
     }
 }
+
+#[test]
+fn nvic_implemented_positions_match_svd_interrupts() {
+    use essiun_stm32f411::nvic::{IMPLEMENTED, IRQ_COUNT};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"
+    );
+    let xml = std::fs::read_to_string(path).expect("STM32F411 SVD required for NVIC numbering");
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let mut actual = [0u32; 3];
+    for interrupt in doc
+        .descendants()
+        .filter(|node| node.has_tag_name("interrupt"))
+    {
+        let irq: usize = interrupt
+            .children()
+            .find(|node| node.has_tag_name("value"))
+            .unwrap()
+            .text()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(irq < IRQ_COUNT);
+        actual[irq / 32] |= 1 << (irq % 32);
+    }
+    assert_eq!(IMPLEMENTED, actual);
+}

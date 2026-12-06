@@ -8,6 +8,7 @@ pub mod elf;
 pub mod flash_interface;
 pub mod gpio;
 pub mod memory_map;
+pub mod nvic;
 pub mod rcc;
 pub mod scs;
 pub mod snapshot;

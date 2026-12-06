@@ -1,0 +1,197 @@
+//! STM32F411 NVIC register state (DDI 0403E B3.4; RM0383 Table 37).
+use essiun_core::bus::BusError;
+
+pub const IRQ_COUNT: usize = 86;
+// The ST SVD interrupt list is the implemented-position oracle; its gaps
+// occupy reserved vector positions in RM0383 Table 37.
+pub const IMPLEMENTED: [u32; 3] = [0xff87_ffff, 0x1f0e_877f, 0x0030_03f8];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NvicState {
+    pub enabled: [u32; 3],
+    pub pending: [u32; 3],
+    pub active: [u32; 3],
+    pub line: [u32; 3],
+    pub priority: [u8; IRQ_COUNT],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nvic {
+    enabled: [u32; 3],
+    pending: [u32; 3],
+    active: [u32; 3],
+    line: [u32; 3],
+    priority: [u8; IRQ_COUNT],
+}
+impl Nvic {
+    pub fn new() -> Self {
+        Self {
+            enabled: [0; 3],
+            pending: [0; 3],
+            active: [0; 3],
+            line: [0; 3],
+            priority: [0; IRQ_COUNT],
+        }
+    }
+    fn bit(irq: usize) -> Option<(usize, u32)> {
+        (irq < IRQ_COUNT && IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0)
+            .then_some((irq / 32, 1 << (irq % 32)))
+    }
+    pub fn is_enabled(&self, irq: usize) -> bool {
+        Self::bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
+    }
+    pub fn is_pending(&self, irq: usize) -> bool {
+        Self::bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
+    }
+    pub fn is_active(&self, irq: usize) -> bool {
+        Self::bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
+    }
+    pub fn priority(&self, irq: usize) -> u8 {
+        self.priority.get(irq).copied().unwrap_or(0)
+    }
+    pub fn set_pending(&mut self, irq: usize) {
+        if let Some((i, b)) = Self::bit(irq) {
+            self.pending[i] |= b;
+        }
+    }
+    pub fn clear_pending(&mut self, irq: usize) {
+        if let Some((i, b)) = Self::bit(irq) {
+            self.pending[i] &= !b;
+        }
+    }
+    pub fn set_active(&mut self, irq: usize, active: bool) {
+        if let Some((i, b)) = Self::bit(irq) {
+            if active {
+                self.active[i] |= b;
+            } else {
+                self.active[i] &= !b;
+            }
+        }
+    }
+    pub fn set_line(&mut self, irq: usize, level: bool) {
+        if let Some((i, b)) = Self::bit(irq) {
+            if level {
+                self.line[i] |= b;
+                if self.active[i] & b == 0 {
+                    self.pending[i] |= b;
+                }
+            } else {
+                self.line[i] &= !b;
+            }
+        }
+    }
+    pub fn line_level(&self, irq: usize) -> bool {
+        Self::bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
+    }
+    pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {
+        (0..IRQ_COUNT)
+            .filter(|&irq| self.is_pending(irq) && self.is_enabled(irq))
+            .min_by_key(|&irq| (self.priority(irq), irq))
+            .map(|irq| (irq, self.priority(irq)))
+    }
+    pub fn any_pending(&self) -> bool {
+        self.pending.iter().any(|&v| v != 0)
+    }
+    pub fn any_pending_enabled(&self) -> bool {
+        (0..3).any(|i| self.pending[i] & self.enabled[i] != 0)
+    }
+    pub fn snapshot(&self) -> NvicState {
+        NvicState {
+            enabled: self.enabled,
+            pending: self.pending,
+            active: self.active,
+            line: self.line,
+            priority: self.priority,
+        }
+    }
+    pub fn active_count(&self) -> u32 {
+        self.active.iter().map(|v| v.count_ones()).sum()
+    }
+    pub fn read(&self, address: u32) -> Result<u32, BusError> {
+        let off = address.wrapping_sub(0xe000_e000);
+        let idx = ((off & 0x7f) / 4) as usize;
+        let v = match off {
+            0x100..=0x17c => self.enabled.get(idx).copied().unwrap_or(0),
+            0x180..=0x1fc => self.enabled.get(idx).copied().unwrap_or(0),
+            0x200..=0x27c => self.pending.get(idx).copied().unwrap_or(0),
+            0x280..=0x2fc => self.pending.get(idx).copied().unwrap_or(0),
+            0x300..=0x37c => self.active.get(idx).copied().unwrap_or(0),
+            0x400..=0x7fc => {
+                let start = ((off - 0x400) / 4) as usize * 4;
+                (0..4)
+                    .map(|lane| {
+                        (self.priority.get(start + lane).copied().unwrap_or(0) as u32) << (lane * 8)
+                    })
+                    .fold(0, |a, b| a | b)
+            }
+            // STIR is write-only in DDI 0403E B3.4.3; retain the prior unmapped-read fault.
+            _ => return Err(BusError::Unmapped { address }),
+        };
+        Ok(v)
+    }
+    pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        let off = address.wrapping_sub(0xe000_e000);
+        let idx = ((off & 0x7f) / 4) as usize;
+        match off {
+            0x100..=0x17c => {
+                if idx < 3 {
+                    self.enabled[idx] |= value & IMPLEMENTED[idx];
+                }
+            }
+            0x180..=0x1fc => {
+                if idx < 3 {
+                    self.enabled[idx] &= !value;
+                }
+            }
+            0x200..=0x27c => {
+                if idx < 3 {
+                    self.pending[idx] |= value & IMPLEMENTED[idx];
+                }
+            }
+            0x280..=0x2fc => {
+                if idx < 3 {
+                    self.pending[idx] &= !value;
+                }
+            }
+            0x300..=0x37c => {} // IABR is read-only; writes are ignored architecturally.
+            0x400..=0x7fc => {
+                let start = ((off - 0x400) / 4) as usize * 4;
+                for lane in 0..4 {
+                    let irq = start + lane;
+                    if Self::bit(irq).is_some() {
+                        self.priority[irq] = ((value >> (lane * 8)) as u8) & 0xf0;
+                    }
+                }
+            }
+            0xf00 => self.set_pending((value & 0x1ff) as usize),
+            _ => return Err(BusError::Unmapped { address }),
+        }
+        Ok(())
+    }
+    pub fn read_lane(&self, address: u32, bytes: u32) -> Result<u32, BusError> {
+        if !(0xe000_e400..0xe000_e800).contains(&address)
+            || address & (bytes - 1) != 0
+            || (address & 3) + bytes > 4
+        {
+            return Err(BusError::Unmapped { address });
+        }
+        Ok((self.read(address & !3)? >> ((address & 3) * 8)) & (u32::MAX >> (32 - bytes * 8)))
+    }
+    pub fn write_lane(&mut self, address: u32, bytes: u32, value: u32) -> Result<(), BusError> {
+        if !(0xe000_e400..0xe000_e800).contains(&address)
+            || address & (bytes - 1) != 0
+            || (address & 3) + bytes > 4
+        {
+            return Err(BusError::Unmapped { address });
+        }
+        let base = address & !3;
+        let shift = (address & 3) * 8;
+        let mask = (u32::MAX >> (32 - bytes * 8)) << shift;
+        self.write(base, (self.read(base)? & !mask) | ((value << shift) & mask))
+    }
+}
+impl Default for Nvic {
+    fn default() -> Self {
+        Self::new()
+    }
+}

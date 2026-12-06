@@ -45,17 +45,20 @@ impl<'a> CpuBus<'a> {
             self.bus.set_now(self.tick);
         }
     }
-    fn ppb(&self, address: u32) -> Result<bool, BusError> {
+    fn ppb(&self, address: u32, write: bool) -> Result<bool, BusError> {
         let ppb = (0xe000_0000..0xe004_0000).contains(&address);
         let privileged = match self.mode {
             CpuAccessMode::Unprivileged => false,
             CpuAccessMode::LazyFp { privileged, .. } => privileged,
             _ => self.privileged,
         };
-        if ppb && !privileged {
+        if ppb && !privileged && !(write && address == 0xe000_ef00 && self.scs.usersetmpend()) {
             return Err(BusError::PrivilegeViolation { address });
         }
         Ok(ppb)
+    }
+    fn nvic_address(address: u32) -> bool {
+        (0xe000_e100..0xe000_e800).contains(&address) || address == 0xe000_ef00
     }
     fn alias(address: u32) -> Option<(u32, u32)> {
         let (base, target) = if (0x2200_0000..0x2400_0000).contains(&address) {
@@ -114,7 +117,17 @@ impl<'a> CpuBus<'a> {
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         self.sync_peripheral_time(address);
-        if self.ppb(address)? {
+        if self.ppb(address, false)? {
+            if Self::nvic_address(address) {
+                return match width {
+                    AccessWidth::Word if address & 3 == 0 => self.scs.nvic.read(address),
+                    AccessWidth::Byte => self.scs.nvic.read_lane(address, 1),
+                    AccessWidth::HalfWord if address & 1 == 0 => {
+                        self.scs.nvic.read_lane(address, 2)
+                    }
+                    _ => Err(BusError::Alignment { address, width }),
+                };
+            }
             return match width {
                 AccessWidth::Word if address & 3 == 0 => self.scs.read_at(address, self.tick.0),
                 AccessWidth::Byte => self.scs.read_lane(address, 1),
@@ -133,8 +146,18 @@ impl<'a> CpuBus<'a> {
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.sync_peripheral_time(address);
-        if self.ppb(address)? {
+        if self.ppb(address, true)? {
             self.touched_scs = true;
+            if Self::nvic_address(address) {
+                return match width {
+                    AccessWidth::Word if address & 3 == 0 => self.scs.nvic.write(address, value),
+                    AccessWidth::Byte => self.scs.nvic.write_lane(address, 1, value),
+                    AccessWidth::HalfWord if address & 1 == 0 => {
+                        self.scs.nvic.write_lane(address, 2, value)
+                    }
+                    _ => Err(BusError::Alignment { address, width }),
+                };
+            }
             return match width {
                 AccessWidth::Word if address & 3 == 0 => {
                     self.scs.write_at(address, value, self.tick.0)
@@ -201,7 +224,26 @@ impl BusAccessor<()> for CpuBus<'_> {
             }
             return Ok(());
         }
-        if self.ppb(a)? {
+        if self.ppb(a, matches!(kind, BusAccessKind::Write))? {
+            if Self::nvic_address(a) {
+                return match w {
+                    AccessWidth::Word if a & 3 == 0 => {
+                        if a == 0xe000_ef00 && matches!(kind, BusAccessKind::Write) {
+                            Ok(())
+                        } else {
+                            self.scs.nvic.read(a).map(|_| ())
+                        }
+                    }
+                    AccessWidth::Byte => self.scs.nvic.read_lane(a, 1).map(|_| ()),
+                    AccessWidth::HalfWord if a & 1 == 0 => {
+                        self.scs.nvic.read_lane(a, 2).map(|_| ())
+                    }
+                    _ => Err(BusError::Alignment {
+                        address: a,
+                        width: w,
+                    }),
+                };
+            }
             match w {
                 AccessWidth::Word if a & 3 == 0 => self.scs.read(a).map(|_| ()),
                 AccessWidth::Byte => self.scs.read_lane(a, 1).map(|_| ()),

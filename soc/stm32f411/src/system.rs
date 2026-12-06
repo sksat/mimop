@@ -194,6 +194,8 @@ impl Stm32f411System {
                 _ => String::new(),
             };
             self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
+        } else if let Some(reason) = self.scs.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {pc:#010x}"));
         } else if self.scs.take_pend() {
             self.halt = Some(format!("unsupported: exception pend at PC {pc:#010x}"));
         } else if self.scs.take_reset_request() {

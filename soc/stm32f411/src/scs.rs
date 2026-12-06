@@ -1,8 +1,8 @@
 //! Cortex-M4 r0p1 system control registers (DDI 0403E B3.2, PM0214).
-//! Exception delivery, NVIC, STIR, MPU and debug registers are absent:
-//! accesses to those addresses fault instead of pretending that interrupts work.
-//! Implemented registers are word only, except SHPR1–3 and CFSR lanes. A request to
-//! pend an exception is reported to the system as an unsupported halt.
+//! Exception delivery remains unsupported. Pending state is latched so the next
+//! delivery step can consume it; the current system halts on a pend request.
+//! MPU and debug registers remain absent.
+use crate::nvic::Nvic;
 use essiun_core::bus::BusError;
 use essiun_cortex_m::mainline::exception::LazyFpContext;
 use essiun_cortex_m::v6m::systick::{self, SysTick};
@@ -27,6 +27,14 @@ pub struct Scs {
     fpcar: u32,
     fpdscr: u32,
     pend: bool,
+    unsupported: Option<&'static str>,
+    pendsv: bool,
+    pendst: bool,
+    nmi_pending: bool,
+    vectactive: u16,
+    nmi_active: bool,
+    hardfault_active: bool,
+    pub nvic: Nvic,
     reset_request: bool,
     systick: SysTick,
 }
@@ -50,6 +58,14 @@ impl Scs {
             fpcar: 0,
             fpdscr: 0,
             pend: false,
+            unsupported: None,
+            pendsv: false,
+            pendst: false,
+            nmi_pending: false,
+            vectactive: 0,
+            nmi_active: false,
+            hardfault_active: false,
+            nvic: Nvic::new(),
             reset_request: false,
             systick: SysTick::new(8),
         }
@@ -102,7 +118,95 @@ impl Scs {
     }
     /// Consume an unsupported exception pend request.
     pub fn take_pend(&mut self) -> bool {
-        std::mem::take(&mut self.pend)
+        std::mem::take(&mut self.pend) || self.nvic.any_pending_enabled()
+    }
+    pub fn take_unsupported(&mut self) -> Option<&'static str> {
+        self.unsupported.take()
+    }
+    pub fn usersetmpend(&self) -> bool {
+        self.ccr & 2 != 0
+    }
+    /// The CPU owns IPSR; the exception driver supplies its value at entry/return.
+    pub fn set_vectactive(&mut self, exception: u16) {
+        self.vectactive = exception;
+    }
+    pub fn set_system_active(&mut self, exception: u16, active: bool) {
+        let bit = match exception {
+            4 => 0,
+            5 => 1,
+            6 => 3,
+            11 => 7,
+            12 => 8,
+            14 => 10,
+            15 => 11,
+            _ => 32,
+        };
+        if bit < 32 {
+            if active {
+                self.shcsr |= 1 << bit;
+            } else {
+                self.shcsr &= !(1 << bit);
+            }
+        }
+        if exception == 2 {
+            self.nmi_active = active;
+        }
+        if exception == 3 {
+            self.hardfault_active = active;
+        }
+    }
+    fn icsr(&self) -> u32 {
+        let active_count = u32::from(self.nmi_active)
+            + u32::from(self.hardfault_active)
+            + (self.shcsr & 0x0000_0d8b).count_ones()
+            + self.nvic.active_count();
+        let mut pending = Vec::new();
+        if self.nmi_pending {
+            pending.push((0u8, 2u32));
+        }
+        for (pending_bit, enabled_bit, exception, priority) in [
+            (13, 16, 4, self.shpr[0] as u8),
+            (14, 17, 5, (self.shpr[0] >> 8) as u8),
+            (12, 18, 6, (self.shpr[0] >> 16) as u8),
+            (15, 15, 11, (self.shpr[1] >> 24) as u8),
+        ] {
+            if self.shcsr & (1 << pending_bit) != 0
+                && (exception == 11 || self.shcsr & (1 << enabled_bit) != 0)
+            {
+                pending.push((priority, exception));
+            }
+        }
+        if self.pendsv {
+            pending.push(((self.shpr[2] >> 16) as u8, 14));
+        }
+        if self.pendst {
+            pending.push(((self.shpr[2] >> 24) as u8, 15));
+        }
+        if let Some((irq, prio)) = self.nvic.highest_pending_enabled() {
+            pending.push((prio, irq as u32 + 16));
+        }
+        let vectpending = pending
+            .into_iter()
+            .min_by_key(|&(prio, exc)| (prio, exc))
+            .map_or(0, |(_, exc)| exc);
+        u32::from(self.vectactive)
+            | (u32::from(active_count <= 1) << 11)
+            | (vectpending << 12)
+            | (u32::from(self.nvic.any_pending()) << 22)
+            | (u32::from(self.pendst) << 26)
+            | (u32::from(self.pendsv) << 28)
+            | (u32::from(self.nmi_pending) << 31)
+    }
+    pub fn snapshot_flags(&self) -> (bool, bool, bool, bool, bool, bool, Option<&'static str>) {
+        (
+            self.pendsv,
+            self.pendst,
+            self.nmi_pending,
+            self.nmi_active,
+            self.hardfault_active,
+            self.reset_request,
+            self.unsupported,
+        )
     }
     /// Consume a system reset request.
     pub fn take_reset_request(&mut self) -> bool {
@@ -122,7 +226,7 @@ impl Scs {
             }
             0x004 => 2, // ICTR: 86 external IRQs occupy three groups.
             0xd00 => 0x410f_c241,
-            0xd04 => 0,
+            0xd04 => self.icsr(),
             0xd08 => self.vtor,
             0xd0c => 0xfa05_0000 | self.prigroup,
             0xd10 => self.scr,
@@ -163,16 +267,43 @@ impl Scs {
     pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         let offset = address.wrapping_sub(BASE);
         match offset {
-            0xd04 => self.pend |= value & ((1 << 28) | (1 << 26) | (1 << 31)) != 0,
-            0xd08 => self.vtor = value & 0x3fff_ff80,
+            0xd04 => {
+                if value & (1 << 28) != 0 {
+                    self.pendsv = true;
+                    self.pend = true;
+                }
+                if value & (1 << 27) != 0 {
+                    self.pendsv = false;
+                }
+                if value & (1 << 26) != 0 {
+                    self.pendst = true;
+                    self.pend = true;
+                }
+                if value & (1 << 25) != 0 {
+                    self.pendst = false;
+                }
+                if value & (1 << 31) != 0 {
+                    self.nmi_pending = true;
+                    self.pend = true;
+                }
+            }
+            0xd08 => self.vtor = value & 0x3fff_fe00,
             0xd0c => {
                 if value >> 16 == 0x05fa {
+                    if value & 3 != 0 {
+                        self.unsupported = Some("unsupported: AIRCR debug reset");
+                    }
                     self.prigroup = value & 0x700;
                     self.reset_request |= value & (1 << 2) != 0;
                 }
             }
             0xd10 => self.scr = value & 0x16,
-            0xd14 => self.ccr = value & 0x31b,
+            0xd14 => {
+                if value & 0x200 == 0 {
+                    self.unsupported = Some("unsupported: CCR.STKALIGN=0");
+                }
+                self.ccr = value & 0x31b;
+            }
             0xd18..=0xd20 if offset & 3 == 0 => {
                 self.shpr[((offset - 0xd18) / 4) as usize] = value
                     & match offset {
@@ -181,7 +312,7 @@ impl Scs {
                         _ => 0xf0f0_0000,
                     }
             }
-            0xd24 => self.shcsr = value & 0x0007_0000,
+            0xd24 => self.shcsr = value & 0x0007_fd8b,
             0xd28 => self.cfsr &= !value,
             0xd2c => self.hfsr &= !value,
             0xd30 => self.dfsr &= !value,

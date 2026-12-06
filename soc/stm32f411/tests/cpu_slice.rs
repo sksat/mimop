@@ -578,11 +578,11 @@ fn unsupported_exception_and_debug_instructions_halt() {
 }
 
 #[test]
-fn scs_identity_and_absent_interrupt_blocks() {
+fn scs_identity_and_unimplemented_system_blocks() {
     let mut sys = Stm32f411System::new(None);
     for (address, expected) in [
         (0xe000_e008, 0),
-        (0xe000_ed04, 0),
+        (0xe000_ed04, 0x800),
         (0xe000_ed00, 0x410f_c241),
         (0xe000_ed40, 0x30),
         (0xe000_ed44, 0x200),
@@ -603,15 +603,7 @@ fn scs_identity_and_absent_interrupt_blocks() {
     ] {
         assert_eq!(sys.cpu_read32(address), Ok(expected), "{address:#x}");
     }
-    for address in [
-        0xe000_e100,
-        0xe000_e4f0,
-        0xe000_ef00,
-        0xe000_ed90,
-        0xe000_edf0,
-        0xe000_ed7c,
-        0xe000_ed80,
-    ] {
+    for address in [0xe000_ed90, 0xe000_edf0, 0xe000_ed7c, 0xe000_ed80] {
         assert!(
             matches!(sys.cpu_read32(address), Err(BusError::Unmapped { .. })),
             "{address:#x}"

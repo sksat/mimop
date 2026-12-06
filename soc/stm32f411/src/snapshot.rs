@@ -34,6 +34,17 @@ pub struct ScsSnapshot {
     pub ccr: u32,
     pub shpr: [u32; 3],
     pub shcsr: u32,
+    pub icsr: u32,
+    pub nvic_enabled: [u32; 3],
+    pub nvic_pending: [u32; 3],
+    pub nvic_active: [u32; 3],
+    pub nvic_line: [u32; 3],
+    pub nvic_priority: Vec<u8>,
+    pub system_pending: [bool; 3],
+    pub nmi_active: bool,
+    pub hardfault_active: bool,
+    pub reset_request: bool,
+    pub unsupported_request: Option<&'static str>,
     pub cfsr: u32,
     pub hfsr: u32,
     pub cpacr: u32,
@@ -94,6 +105,7 @@ impl Stm32f411Snapshot {
         let cpu = sys.cpu();
         let scs = sys.scs();
         let read = |offset: u32| scs.read(0xe000_e000 + offset).unwrap();
+        let nvic = scs.nvic.snapshot();
         let timer = scs.systick_at(sys.current_tick().0);
         let csr = timer.peek(systick::SYST_CSR);
         let clocks = sys.bus().rcc().clocks();
@@ -128,6 +140,21 @@ impl Stm32f411Snapshot {
                 ccr: read(0xd14),
                 shpr: [read(0xd18), read(0xd1c), read(0xd20)],
                 shcsr: read(0xd24),
+                icsr: read(0xd04),
+                nvic_enabled: nvic.enabled,
+                nvic_pending: nvic.pending,
+                nvic_active: nvic.active,
+                nvic_line: nvic.line,
+                nvic_priority: nvic.priority.to_vec(),
+                system_pending: [
+                    scs.snapshot_flags().0,
+                    scs.snapshot_flags().1,
+                    scs.snapshot_flags().2,
+                ],
+                nmi_active: scs.snapshot_flags().3,
+                hardfault_active: scs.snapshot_flags().4,
+                reset_request: scs.snapshot_flags().5,
+                unsupported_request: scs.snapshot_flags().6,
                 cfsr: read(0xd28),
                 hfsr: read(0xd2c),
                 cpacr: read(0xd88),
