@@ -6,6 +6,7 @@ import { describeAction } from "../recording/describe";
 import { formatTick, toInputScriptToml, toScenarioTs } from "../recording/export";
 import { pinLabel } from "./board/pinLabel";
 import { MomentaryButton } from "./MomentaryButton";
+import { BOARD_ART_BUTTONS } from "../boards";
 
 interface Props {
   board: Board;
@@ -30,6 +31,8 @@ export function RecordedInputs({
   board, recording, sysClkHz, endTick, buttons, enabled, running = false, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
+  const artButtons = BOARD_ART_BUTTONS[board] ?? [];
+  const panelButtons = buttons.filter((name) => !artButtons.includes(name));
   const reason = running ? "Pause to export the recording" : exportBlockReason(recording);
   const toml = () => toInputScriptToml(recording.entries, { board, endTick, sysClkHz });
   const copy = async () => {
@@ -93,9 +96,9 @@ export function RecordedInputs({
             )}
           </div>
           {message && <p role="status">{message}</p>}
-          {buttons.length > 0 && (
+          {panelButtons.length > 0 && (
             <div role="group" aria-label="Board buttons">
-              {buttons.map((name) => (
+              {panelButtons.map((name) => (
                 <MomentaryButton key={name} name={name} enabled={enabled} onButton={onButton} />
               ))}
             </div>

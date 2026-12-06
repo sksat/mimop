@@ -140,6 +140,10 @@ function Workbench({
   const recordingAnalog = emu.recording?.analog;
   const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
   const appliedAnalogByPin = useMemo(() => analogByPin(board, emu.inputCaps, analog), [board, emu.inputCaps, analog]);
+  const sendBoardInput = emu.sendBoardInput;
+  const onButton = useCallback((name: string, pressed: boolean) => {
+    sendBoardInput({ kind: "button", name, pressed });
+  }, [sendBoardInput]);
   const boardInput: BoardInputProps = {
     enabled: emu.loaded && emu.wasmReady && !scenarioBusy,
     disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : !emu.loaded ? "Load firmware to drive pins" : undefined,
@@ -152,7 +156,7 @@ function Workbench({
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
-    onButton: (name, pressed) => emu.sendBoardInput({ kind: "button", name, pressed }),
+    onButton,
   };
   const openRecordedScenario = useCallback((source: string) => {
     showShared(source);
@@ -447,7 +451,7 @@ function Workbench({
               buttons={emu.inputCaps?.buttons ?? []}
               enabled={boardInput.enabled}
               running={emu.running}
-              onButton={(name, pressed) => emu.sendBoardInput({ kind: "button", name, pressed })}
+              onButton={onButton}
               onOpenScenario={emu.scenario ? openRecordedScenario : undefined}
             />
             {emu.scenario && <ScenarioPanel

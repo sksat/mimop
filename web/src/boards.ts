@@ -48,6 +48,15 @@ export const MAX_UART_PORTS = 2;
  * `BoardSystem::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
  */
+/**
+ * Buttons the board drawing renders itself. RecordedInputs leaves these out
+ * so each button has a single held state; two independent controls could
+ * send a release while the other still shows the button held.
+ */
+export const BOARD_ART_BUTTONS: Partial<Record<Board, readonly string[]>> = {
+  "nucleo-f411re": ["B1"],
+};
+
 export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   pico: [0, 1],
   pico2: [0, 1],

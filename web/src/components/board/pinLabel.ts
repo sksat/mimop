@@ -14,7 +14,10 @@ export function pinLabel(board: Board, pin: number): string | undefined {
   if (board === "nucleo-f411re") {
     const header = [...NUCLEO_F411RE_PINS.leftPins, ...NUCLEO_F411RE_PINS.rightPins].find((p) => p.gpio === pin);
     if (header) return header.label.split("/")[0];
-    if (Number.isInteger(pin) && pin >= 0 && pin < 64) return `P${"ABCD"[pin >>> 4]}${pin & 15}`;
+    if (pin === 45) return "B1";
+    // DS10314 LQFP64 pinout: PB11 is not bonded (VCAP_1 takes its pad) and
+    // port D has only PD2.
+    if (Number.isInteger(pin) && pin >= 0 && pin < 64 && ((pin < 48 && pin !== 27) || pin === 50)) return `P${"ABCD"[pin >>> 4]}${pin & 15}`;
     return undefined;
   }
   const pins = board === "xiao-rp2040" ? XIAO_2040_PINS

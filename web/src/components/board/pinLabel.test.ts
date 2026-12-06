@@ -10,6 +10,14 @@ it("maps board labels to MCU pins", () => {
   expect(pinLabel("nucleo-f411re", 5)).toBe("D13");
   expect(pinLabel("nucleo-f411re", 25)).toBe("D14");
   expect(pinLabel("nucleo-f411re", 33)).toBe("A4");
-  expect(pinLabel("nucleo-f411re", 45)).toBe("PC13");
+  expect(pinLabel("nucleo-f411re", 45)).toBe("B1");
   expect(pinLabel("nucleo-f411re", 23)).toBe("PB7");
+});
+
+it("excludes unbonded Nucleo pins and keeps VCP pins distinct from CN9", () => {
+  expect(pinLabel("nucleo-f411re", 2)).toBe("PA2");
+  expect(pinLabel("nucleo-f411re", 3)).toBe("PA3");
+  expect(pinLabel("nucleo-f411re", 59)).toBeUndefined();
+  expect(pinLabel("nucleo-f411re", 27)).toBeUndefined();
+  expect(pinLabel("nucleo-f411re", 50)).toBe("PD2");
 });

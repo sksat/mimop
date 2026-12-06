@@ -82,7 +82,8 @@ export const NUCLEO_F411RE_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
     { pin: 5, label: "D4", color: "gpio", gpio: 21 },
     { pin: 4, label: "D3", color: "gpio", gpio: 19 },
     { pin: 3, label: "D2", color: "gpio", gpio: 10 },
-    { pin: 2, label: "D1/TX", color: "uart", gpio: 2 },
-    { pin: 1, label: "D0/RX", color: "uart", gpio: 3 },
+    // UM1724: stock SB62/SB63 are open and SB13/SB14 connect PA2/PA3 to ST-LINK VCP.
+    { pin: 2, label: "D1 (NC)", color: "uart" },
+    { pin: 1, label: "D0 (NC)", color: "uart" },
   ],
 };

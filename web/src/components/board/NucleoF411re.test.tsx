@@ -23,9 +23,9 @@ it("maps right labels to CN5 and CN9 physical pins", () => {
     ["D15", 10], ["D14", 9], ["AVDD", 8], ["GND", 7],
     ["D13", 6], ["D12", 5], ["D11", 4], ["D10", 3], ["D9", 2], ["D8", 1],
     ["D7", 8], ["D6", 7], ["D5", 6], ["D4", 5], ["D3", 4], ["D2", 3],
-    ["D1/TX", 2], ["D0/RX", 1],
+    ["D1 (NC)", 2], ["D0 (NC)", 1],
   ]);
-  expect(NUCLEO_F411RE_PINS.rightPins.slice(2, 4).every(({ gpio }) => gpio === undefined)).toBe(true);
+  expect(NUCLEO_F411RE_PINS.rightPins.filter(({ label }) => label.includes("NC")).every(({ gpio }) => gpio === undefined)).toBe(true);
 });
 it("cycles a header pin through high, low, and release", () => {
   const onDrive = vi.fn();
