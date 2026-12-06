@@ -61,9 +61,9 @@ fn two_cores(c0: &[u16], c1: Option<&[u16]>, regs: [u32; 8]) -> Rp2350System {
     for core in 0..2 {
         let s = arm(&mut sys, core);
         s.reg.r[..8].copy_from_slice(&regs);
-        s.reg.sp_main = 0x2007_8000 - core * 0x1000;
+        s.reg.set_sp_main(0x2007_8000 - core * 0x1000);
     }
-    arm(&mut sys, 0).reg.pc = CODE0;
+    arm(&mut sys, 0).reg.set_pc(CODE0);
     sys
 }
 
@@ -208,10 +208,10 @@ fn other_core_exception_stacking_onto_the_granule_fails_the_strex() {
             .sram_mut()
             .load(CODE0 + 11 * 4, &(SVC_HANDLER | 1).to_le_bytes());
         load(&mut sys, SVC_HANDLER, &[B_DOT]);
-        arm(&mut sys, 1).reg.sp_main = core1_sp;
+        arm(&mut sys, 1).reg.set_sp_main(core1_sp);
         run(&mut sys, 10);
         assert_eq!(
-            arm(&mut sys, 1).reg.pc,
+            arm(&mut sys, 1).reg.pc(),
             SVC_HANDLER,
             "core1 is in the SVC handler"
         );
@@ -316,11 +316,11 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     sys.load_elf(&elf).expect("ELF load");
     let done = addr("spin_done") & !1;
     let mut steps = 0u32;
-    while arm(&mut sys, 0).reg.pc != done {
+    while arm(&mut sys, 0).reg.pc() != done {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         steps += 1;
         if steps >= 2_000_000 {
-            let (pc0, pc1) = (arm(&mut sys, 0).reg.pc, arm(&mut sys, 1).reg.pc);
+            let (pc0, pc1) = (arm(&mut sys, 0).reg.pc(), arm(&mut sys, 1).reg.pc());
             panic!(
                 "firmware did not finish: pc0={pc0:#x} pc1={pc1:#x} core1 running={}",
                 sys.core1_is_running()

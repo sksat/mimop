@@ -80,13 +80,13 @@ fn prop_barrier_no_state_change(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.r != post.reg.r {
+    if pre.reg.r[..13] != post.reg.r[..13] {
         return Err(PropFailure::new("barrier must not modify any GPR"));
     }
-    if pre.reg.sp_main != post.reg.sp_main || pre.reg.sp_process != post.reg.sp_process {
+    if pre.reg.sp_main() != post.reg.sp_main() || pre.reg.sp_process() != post.reg.sp_process() {
         return Err(PropFailure::new("barrier must not modify SP"));
     }
-    if pre.reg.lr != post.reg.lr {
+    if pre.reg.lr() != post.reg.lr() {
         return Err(PropFailure::new("barrier must not modify LR"));
     }
     if pre.wfe_requested != post.wfe_requested {

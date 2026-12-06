@@ -65,12 +65,12 @@ fn asm_firmware_f3_scenarios() {
     let mut enable_tick = None;
     let mut steps = 0;
     let mut wfi_sleep_ticks = 0;
-    while arm(&sys).reg.pc != done {
+    while arm(&sys).reg.pc() != done {
         if sys.is_wfi_sleeping(0) {
             wfi_sleep_ticks += 1;
-            assert_eq!(arm(&sys).reg.pc, at("s1_wait") + 2, "asleep after WFI");
+            assert_eq!(arm(&sys).reg.pc(), at("s1_wait") + 2, "asleep after WFI");
         }
-        if arm(&sys).reg.pc == at("s1_enable") {
+        if arm(&sys).reg.pc() == at("s1_enable") {
             enable_tick = Some(sys.current_tick().0);
         }
         let before = sys.scs0.vectactive();
@@ -155,17 +155,17 @@ fn asm_firmware_wfi_timer_wake_and_icsr() {
     let mut wakes = Vec::new();
     let mut sleep_ticks = 0u64;
     let mut steps = 0;
-    while arm(&sys).reg.pc != done {
+    while arm(&sys).reg.pc() != done {
         let was_sleeping = sys.is_wfi_sleeping(0);
         if was_sleeping {
             sleep_ticks += 1;
         }
-        let before = arm(&sys).reg.pc;
+        let before = arm(&sys).reg.pc();
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         if was_sleeping && !sys.is_wfi_sleeping(0) {
             wakes.push(sys.current_tick().0);
         }
-        if before != irq0 && arm(&sys).reg.pc == irq0 {
+        if before != irq0 && arm(&sys).reg.pc() == irq0 {
             irq0_entries.push(sys.current_tick().0);
         }
         steps += 1;
@@ -252,9 +252,9 @@ fn asm_firmware_two_task_context_switch() {
         if nf != u64::MAX && fires.last() != Some(&nf) {
             fires.push(nf);
         }
-        let before = arm(&sys).reg.pc;
+        let before = arm(&sys).reg.pc();
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-        let pc = arm(&sys).reg.pc;
+        let pc = arm(&sys).reg.pc();
         let stack = sys.scs0.active_stack().to_vec();
         // PendSV is only ever the outermost active exception: it never
         // preempts SysTick (0x80) or SVCall (0x00), though SysTick may
@@ -326,11 +326,11 @@ fn asm_firmware_two_task_context_switch() {
     );
     // Thread mode on the process stack, inside one of the task stacks.
     let s = arm(&sys);
-    assert_eq!(s.control & 0x2, 0x2, "CONTROL.SPSEL = PSP");
+    assert_eq!(s.control() & 0x2, 0x2, "CONTROL.SPSEL = PSP");
     assert!(
-        (0x2002_F000..0x2003_1000).contains(&s.reg.sp_process),
+        (0x2002_F000..0x2003_1000).contains(&s.reg.sp_process()),
         "PSP = {:#x}",
-        s.reg.sp_process
+        s.reg.sp_process()
     );
     assert_eq!(sys.scs0.vectactive(), 0);
     assert!(!sys.scs0.pendsv_set());

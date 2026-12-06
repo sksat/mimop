@@ -170,7 +170,7 @@ const ADJUST_SP_OPERANDS: &[OperandDef] = &[OperandDef {
 const ADJUST_SP_BASE_OFFSET: u32 = 0x2000;
 
 fn setup_adjust_sp(state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {
-    let new_sp = state.reg.pc.wrapping_add(ADJUST_SP_BASE_OFFSET);
+    let new_sp = state.reg.pc().wrapping_add(ADJUST_SP_BASE_OFFSET);
     state.reg.set_sp(new_sp);
 }
 
@@ -331,7 +331,7 @@ fn setup_str_sp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rt = ops[STR_SP_OP_RT] as usize;
     let init_rt = ops[STR_SP_OP_INIT_RT] as u32;
     state.reg.r[rt] = init_rt;
-    let new_sp = state.reg.pc.wrapping_add(STR_SP_BASE_OFFSET);
+    let new_sp = state.reg.pc().wrapping_add(STR_SP_BASE_OFFSET);
     state.reg.set_sp(new_sp);
 }
 

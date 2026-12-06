@@ -462,10 +462,11 @@ mod tests {
 
     fn setup(hw: (u16, u16), init: GpioInit, cpacr: u32) -> (CpuState, SioBus) {
         let state = CpuState {
-            reg: Registers {
-                pc: CODE,
-                sp_main: 0x2004_0000,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_sp_main(0x2004_0000);
+                reg.set_pc(CODE);
+                reg
             },
             ..Default::default()
         };
@@ -896,7 +897,7 @@ mod tests {
             prop_assert_eq!(state.r[3], want_r3.unwrap_or(0x3333_3333), "{}", name);
             prop_assert_eq!(state.r[4], want_r4.unwrap_or(0x4444_4444), "{}", name);
             prop_assert_eq!((state.r[1], state.r[2]), (r1, r2), "{}", name);
-            prop_assert_eq!(state.pc, CODE + 4);
+            prop_assert_eq!(state.pc(), CODE + 4);
         }
     }
 
@@ -1003,7 +1004,7 @@ mod tests {
             (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
             (true, false, true, false)
         );
-        assert_eq!(state.pc, CODE + 4);
+        assert_eq!(state.pc(), CODE + 4);
     }
 
     #[test]
@@ -1027,7 +1028,7 @@ mod tests {
                 (0x3333_3333, 0x4444_4444),
                 "{asm}"
             );
-            assert_eq!(state.pc, CODE, "{asm}: faulting insn must not retire");
+            assert_eq!(state.pc(), CODE, "{asm}: faulting insn must not retire");
         }
     }
 
@@ -1052,6 +1053,6 @@ mod tests {
         let err = execute_one(&mut state, &mut bus, &()).unwrap_err();
         assert!(matches!(err, CpuError::BusError(_)), "{err:?}");
         assert_eq!(state.r[3], 0x3333_3333);
-        assert_eq!(state.pc, CODE);
+        assert_eq!(state.pc(), CODE);
     }
 }

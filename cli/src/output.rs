@@ -30,13 +30,13 @@ pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
         return;
     };
     if regs {
-        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, core.pc);
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, core.pc());
         for i in 0..13 {
             eprint!("r{}={:08X} ", i, core.reg.r[i]);
         }
-        eprintln!("SP={:08X} LR={:08X}", core.reg.sp_main, core.reg.lr);
+        eprintln!("SP={:08X} LR={:08X}", core.reg.sp_main(), core.reg.lr());
     } else {
-        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, core.pc);
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, core.pc());
     }
 }
 

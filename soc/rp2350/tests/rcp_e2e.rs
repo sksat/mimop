@@ -63,8 +63,8 @@ fn boot(hws: &[u16]) -> Rp2350System {
     let mut sys = Rp2350System::new();
     load(&mut sys, CODE_BASE, hws);
     let s = core0(&mut sys);
-    s.reg.pc = CODE_BASE;
-    s.reg.sp_main = STACK_TOP;
+    s.reg.set_pc(CODE_BASE);
+    s.reg.set_sp_main(STACK_TOP);
     sys
 }
 
@@ -93,7 +93,7 @@ fn core1(sys: &mut Rp2350System) -> &mut CpuState {
 /// Step core 0 until PC == `park` or the system halts.
 fn run_to(sys: &mut Rp2350System, park: u32) {
     for _ in 0..200 {
-        if core0(sys).reg.pc == park || !sys.step_one() {
+        if core0(sys).reg.pc() == park || !sys.step_one() {
             return;
         }
     }
@@ -141,7 +141,7 @@ fn crt0_sequence_salts_both_cores_then_skips_on_reentry() {
     // Re-enter crt0 without reset (debugger re-run): status is TRUE →
     // N and C set → bmi skips the salt writes → no double-init fault.
     let s = core0(&mut sys);
-    s.reg.pc = CODE_BASE;
+    s.reg.set_pc(CODE_BASE);
     s.apsr.z = true;
     s.apsr.v = true;
     run_to(&mut sys, park);
@@ -151,7 +151,7 @@ fn crt0_sequence_salts_both_cores_then_skips_on_reentry() {
         (s.apsr.n, s.apsr.z, s.apsr.c, s.apsr.v),
         (true, false, true, false)
     );
-    assert_eq!(s.reg.pc, park);
+    assert_eq!(s.reg.pc(), park);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn cp7_disabled_is_no_coprocessor_even_with_salt_invalid() {
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs0.cfsr(), essiun_rp2350::scs::cfsr::NOCP);
     assert_eq!(sys.scs0.vectactive(), 3, "HardFault taken");
-    let sp = core0(&mut sys).reg.sp_main;
+    let sp = core0(&mut sys).reg.sp_main();
     assert_eq!(
         sys.bus.sram().read32(sp + 24),
         Some(CODE_BASE),
@@ -204,7 +204,7 @@ fn expect_fault_after_init(tail: &[u16], kind: &str) {
     );
     assert!(reason.starts_with("core0"), "{reason}");
     let after = core0(&mut sys).clone();
-    assert_eq!(after.reg.pc, fault_pc, "faulting insn must not retire");
+    assert_eq!(after.reg.pc(), fault_pc, "faulting insn must not retire");
     assert_eq!(
         after.reg.r, before.reg.r,
         "no register writeback on a fault"
@@ -233,7 +233,7 @@ fn btrue_fault_leaves_pc_on_the_assertion() {
         }
     }
     assert!(sys.halt_reason().unwrap().contains("BoolNotTrue"));
-    assert_eq!(core0(&mut sys).reg.pc, fault_pc);
+    assert_eq!(core0(&mut sys).reg.pc(), fault_pc);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn uninitialised_salt_faults_everything_but_status_and_salt() {
         "{:?}",
         sys.halt_reason()
     );
-    assert_eq!(core0(&mut sys).reg.pc, CODE_BASE + 14);
+    assert_eq!(core0(&mut sys).reg.pc(), CODE_BASE + 14);
 }
 
 /// Launch core 1 at `CORE1_BASE` running `core1_prog` (which enables its
@@ -343,7 +343,7 @@ fn salt_write_from_core1_halts() {
     let reason = sys.halt_reason().unwrap_or("");
     assert!(reason.starts_with("core1"), "{reason}");
     assert!(reason.contains("SaltWriteFromCore1"), "{reason}");
-    assert_eq!(core1(&mut sys).reg.pc, CORE1_BASE + 14);
+    assert_eq!(core1(&mut sys).reg.pc(), CORE1_BASE + 14);
     assert!(!sys.rcp.cores[1].salt_valid);
 }
 
@@ -387,11 +387,11 @@ fn rcp_fault_pends_nmi_on_both_cores_and_the_level_re_enters_after_return() {
     // Both cores entered NMI in the same tick.
     assert_eq!(sys.scs0.vectactive(), 2);
     assert_eq!(sys.scs1.vectactive(), 2);
-    assert_eq!(core0(&mut sys).reg.pc, NMI0);
-    assert_eq!(core1(&mut sys).reg.pc, NMI1);
+    assert_eq!(core0(&mut sys).reg.pc(), NMI0);
+    assert_eq!(core1(&mut sys).reg.pc(), NMI1);
     assert!(!sys.scs0.nmi_pending() && !sys.scs1.nmi_pending());
     // The faulting instruction did not retire; it is the stacked PC.
-    let sp = core0(&mut sys).reg.sp_main;
+    let sp = core0(&mut sys).reg.sp_main();
     assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
     assert_eq!(sys.bus.sram().read32(sp), Some(before.reg.r[0]));
     assert_eq!(sys.rcp.cores, rcp_cores, "RCP state unchanged");
@@ -409,8 +409,8 @@ fn rcp_fault_pends_nmi_on_both_cores_and_the_level_re_enters_after_return() {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
         assert_eq!(sys.scs0.vectactive(), 2, "NMI re-entered");
         assert_eq!(sys.scs0.active_stack(), &[2], "not nested");
-        assert_eq!(core0(&mut sys).reg.pc, NMI0);
-        let sp = core0(&mut sys).reg.sp_main;
+        assert_eq!(core0(&mut sys).reg.pc(), NMI0);
+        let sp = core0(&mut sys).reg.sp_main();
         assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
     }
     assert_eq!(sys.scs1.vectactive(), 2, "core 1 stays in its NMI (b .)");
@@ -428,15 +428,15 @@ fn rcp_nmi_pendnmiclr_does_not_clear_the_level() {
     let (mut sys, fault_pc) = boot_nmi(&MCR_COUNT_CHECK_0X42, &handler);
     let mut entries = 0;
     for _ in 0..40 {
-        let pc_before = core0(&mut sys).reg.pc;
+        let pc_before = core0(&mut sys).reg.pc();
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
-        if core0(&mut sys).reg.pc == NMI0 && pc_before != NMI0 {
+        if core0(&mut sys).reg.pc() == NMI0 && pc_before != NMI0 {
             entries += 1;
         }
     }
     assert!(entries >= 5, "entries = {entries}");
     assert_eq!(sys.scs0.vectactive(), 2);
-    let sp = core0(&mut sys).reg.sp_main;
+    let sp = core0(&mut sys).reg.sp_main();
     assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
 }
 
@@ -470,7 +470,7 @@ fn rcp_fault_nmi_survives_a_later_core1_launch() {
     assert!(sys.scs1.nmi_pending(), "launch is not a warm reset");
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs1.vectactive(), 2);
-    assert_eq!(core1(&mut sys).reg.pc, NMI1);
+    assert_eq!(core1(&mut sys).reg.pc(), NMI1);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn bootrom_style_rcp_panic_nmi_handler_stalls() {
     let reason = sys.halt_reason().unwrap();
     assert!(reason.starts_with("core0 RCP port stalled"), "{reason}");
     assert!(reason.contains("in exception 2"), "{reason}");
-    assert_eq!(core0(&mut sys).reg.pc, NMI0);
+    assert_eq!(core0(&mut sys).reg.pc(), NMI0);
 }
 
 #[test]

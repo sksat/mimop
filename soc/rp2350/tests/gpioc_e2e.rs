@@ -66,7 +66,16 @@ fn run_firmware(elf: &[u8]) -> Rp2350System {
 fn readbacks(sys: &Rp2350System) -> [u32; 10] {
     let r = &arm(sys).reg;
     [
-        r.r[4], r.r[5], r.r[6], r.r[7], r.r[8], r.r[9], r.r[10], r.r[11], r.r[12], r.lr,
+        r.r[4],
+        r.r[5],
+        r.r[6],
+        r.r[7],
+        r.r[8],
+        r.r[9],
+        r.r[10],
+        r.r[11],
+        r.r[12],
+        r.lr(),
     ]
 }
 
@@ -138,8 +147,8 @@ fn boot_stream(halfwords: &[u16], sio_pins: &[u32]) -> Rp2350System {
             .write(IO_BANK0_BASE + 4 + pin * 8, FUNCSEL_SIO);
     }
     let state = arm_mut(&mut sys);
-    state.reg.pc = CODE_BASE;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(CODE_BASE);
+    state.reg.set_sp_main(0x2008_0000);
     sys
 }
 
@@ -261,6 +270,6 @@ fn reserved_gpioc_opcode_faults_as_undefined() {
     assert!(reason.contains("lockup"), "got: {reason}");
     assert_eq!(sys.periph.sio.gpio.out(), 0, "no SIO side effect");
     // The stacked PC of the original fault is the MCR itself.
-    let sp = arm(&sys).reg.sp_main;
+    let sp = arm(&sys).reg.sp_main();
     assert_eq!(sys.bus.sram().read32(sp + 24), Some(CODE_BASE));
 }

@@ -31,8 +31,8 @@ use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_
 /// inactive — see DESIGN.md §13.7 Exclusion K).
 fn init_rp2350_state() -> CpuState {
     let mut s = CpuState::default();
-    s.reg.pc = RUNNER_RAM_BASE;
-    s.reg.sp_main = RUNNER_RAM_BASE + 0x4000;
+    s.reg.set_pc(RUNNER_RAM_BASE);
+    s.reg.set_sp_main(RUNNER_RAM_BASE + 0x4000);
     // `it_state` defaults to 0 via `CpuState::default()`, but set it
     // explicitly to make the "Layer 1 runs outside any IT block"
     // contract from DESIGN.md §13.7 visible at the call site.

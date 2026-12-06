@@ -232,7 +232,7 @@ pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         return Ok(());
     }
     let negative_priority = state.faultmask
-        || (state.mode == ExecMode::Handler && matches!(state.exception_number, 2 | 3));
+        || (state.mode() == ExecMode::Handler && matches!(state.exception_number, 2 | 3));
     if negative_priority && read_ccr(bus, ctx) & CCR_STKOFHFNMIGN != 0 {
         return Ok(());
     }
@@ -315,10 +315,10 @@ pub fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     if fpccr & fpccr::LSPACT != 0 {
         preserve_fp_state(state, bus, ctx, fpccr)?;
     }
-    if state.control & CONTROL_FPCA == 0 && fpccr & fpccr::ASPEN != 0 {
+    if state.control() & CONTROL_FPCA == 0 && fpccr & fpccr::ASPEN != 0 {
         let fpdscr = bus.read_sysreg32(ctx, FPDSCR_ADDR).unwrap_or(0);
         state.fpscr = fpdscr & FPDSCR_MASK;
-        state.control |= CONTROL_FPCA;
+        state.set_control_bits(CONTROL_FPCA);
     }
     Ok(())
 }
@@ -536,8 +536,8 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         5 => ipsr_bits,                         // IPSR
         6 => epsr_bits,                         // EPSR
         7 => epsr_bits | ipsr_bits,             // IEPSR
-        8 => state.sp_main,                     // MSP
-        9 => state.sp_process,                  // PSP
+        8 => state.sp_main(),                   // MSP
+        9 => state.sp_process(),                // PSP
         10 => {
             if P::ARCH == MainlineArch::V7EM {
                 0
@@ -558,9 +558,9 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         19 => u32::from(state.faultmask), // FAULTMASK
         20 => {
             if P::ARCH == MainlineArch::V7EM {
-                (state.control & 0x07) as u32
+                (state.control() & 0x07) as u32
             } else {
-                state.control as u32
+                state.control() as u32
             }
         }
         _ => 0,
@@ -593,8 +593,8 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
                 state.apsr.ge = new_apsr.ge;
             }
         }
-        8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
-        9 => state.sp_process = value & !0x3, // PSP
+        8 => state.set_sp_main(value & !0x3), // MSP (force word-aligned)
+        9 => state.set_sp_process(value & !0x3), // PSP
         // MSPLIM / PSPLIM: bits [2:0] RES0. Writing a limit never faults,
         // even when the current SP is already below it (ARMv8-M).
         // Armv7E-M has no stack-limit registers: RAZ/WI keeps the limit
@@ -631,15 +631,18 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
             // and, with no TrustZone, is preserved. So FPCA must follow Rn<2>,
             // NOT be clobbered (the old `& 0x03` always-clear) nor preserved
             // (which would prevent firmware from clearing it).
-            if state.mode == ExecMode::Handler {
+            if state.mode() == ExecMode::Handler {
                 // SPSEL write ignored in Handler; write nPRIV+FPCA, keep SPSEL/SFPA.
-                state.control = (state.control & 0x0A) | (value as u8 & 0x05);
+                let value = (state.control() & 0x0A) | (value as u8 & 0x05);
+                state.set_control(value);
             } else {
                 // Thread mode: write nPRIV/SPSEL/FPCA (bits 0-2), keep SFPA.
-                state.control = (state.control & 0x08) | (value as u8 & 0x07);
+                let value = (state.control() & 0x08) | (value as u8 & 0x07);
+                state.set_control(value);
             }
             if P::ARCH == MainlineArch::V7EM {
-                state.control &= 0x07;
+                let value = state.control() & 0x07;
+                state.set_control(value);
             }
         }
         _ => {}
@@ -769,11 +772,12 @@ pub(super) fn bx_write_pc<P: MainlineProfile>(
 ) -> Result<(), CpuError<P>> {
     // BX and LoadWritePC preserve the fused loop's Thumb invariant here.
     check_interworking_target(state, value)?;
-    state.pc = if is_exc_return_branch(state, value) {
+    let pc = if is_exc_return_branch(state, value) {
         value
     } else {
         value & !1
     };
+    state.set_pc(pc);
     Ok(())
 }
 
@@ -781,7 +785,7 @@ pub(super) fn bx_write_pc<P: MainlineProfile>(
 /// Handler mode (the system layer checks the same condition on the
 /// resulting PC).
 fn is_exc_return_branch<P: MainlineProfile>(state: &CpuState<P>, value: u32) -> bool {
-    state.mode == ExecMode::Handler && exc_return::is_exc_return(value)
+    state.mode() == ExecMode::Handler && exc_return::is_exc_return(value)
 }
 
 /// Validate an interworking branch target *before* the instruction commits
@@ -810,7 +814,7 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
 /// HardFault (3) or NMI (2) handler runs. When FAULTMASK is already set the
 /// write is a no-op either way, so only the active exception matters.
 fn faultmask_settable<P: MainlineProfile>(state: &CpuState<P>) -> bool {
-    !(state.mode == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
+    !(state.mode() == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
 }
 
 /// Shared semantics of the 16- and 32-bit hint instructions.
@@ -1021,13 +1025,8 @@ impl FusedOutcome {
 #[repr(C)]
 #[doc(hidden)]
 pub struct IntRegisters<P: MainlineProfile> {
-    r: [u32; 13],
-    #[doc(hidden)]
-    pub sp_main: u32,
-    #[doc(hidden)]
-    pub sp_process: u32,
-    lr: u32,
-    pc: u32,
+    r: [u32; 16],
+    inactive_sp: u32,
     apsr: Apsr<P>,
     primask: bool,
     basepri: u8,
@@ -1050,10 +1049,7 @@ impl<P: MainlineProfile> Clone for IntRegisters<P> {
 impl<P: MainlineProfile> PartialEq for IntRegisters<P> {
     fn eq(&self, other: &Self) -> bool {
         self.r == other.r
-            && self.sp_main == other.sp_main
-            && self.sp_process == other.sp_process
-            && self.lr == other.lr
-            && self.pc == other.pc
+            && self.inactive_sp == other.inactive_sp
             && self.apsr == other.apsr
             && self.primask == other.primask
             && self.basepri == other.basepri
@@ -1072,21 +1068,29 @@ impl<P: MainlineProfile> PartialEq for IntRegisters<P> {
 // field sitting at the same offset in both types and on the prefix ending
 // where the FP state begins.
 impl<P: MainlineProfile> IntRegisters<P> {
+    #[inline(always)]
+    pub fn sp_main(&self) -> u32 {
+        if self.mode == ExecMode::Handler || self.control & 2 == 0 {
+            self.r[13]
+        } else {
+            self.inactive_sp
+        }
+    }
+
+    #[inline(always)]
+    pub fn sp_process(&self) -> u32 {
+        if self.mode == ExecMode::Handler || self.control & 2 == 0 {
+            self.inactive_sp
+        } else {
+            self.r[13]
+        }
+    }
+
     const LAYOUT: () = {
         assert!(std::mem::offset_of!(Registers<P>, r) == std::mem::offset_of!(IntRegisters<P>, r));
         assert!(
-            std::mem::offset_of!(Registers<P>, sp_main)
-                == std::mem::offset_of!(IntRegisters<P>, sp_main)
-        );
-        assert!(
-            std::mem::offset_of!(Registers<P>, sp_process)
-                == std::mem::offset_of!(IntRegisters<P>, sp_process)
-        );
-        assert!(
-            std::mem::offset_of!(Registers<P>, lr) == std::mem::offset_of!(IntRegisters<P>, lr)
-        );
-        assert!(
-            std::mem::offset_of!(Registers<P>, pc) == std::mem::offset_of!(IntRegisters<P>, pc)
+            std::mem::offset_of!(Registers<P>, inactive_sp)
+                == std::mem::offset_of!(IntRegisters<P>, inactive_sp)
         );
         assert!(
             std::mem::offset_of!(Registers<P>, apsr) == std::mem::offset_of!(IntRegisters<P>, apsr)
@@ -1141,10 +1145,7 @@ impl<P: MainlineProfile> IntRegisters<P> {
 fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
     let Registers {
         r,
-        sp_main,
-        sp_process,
-        lr,
-        pc,
+        inactive_sp,
         apsr,
         primask,
         basepri,
@@ -1162,10 +1163,7 @@ fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
     // Building the snapshot from the fields also pins each field's type.
     let _ = IntRegisters {
         r,
-        sp_main,
-        sp_process,
-        lr,
-        pc,
+        inactive_sp,
         apsr,
         primask,
         basepri,
@@ -1217,7 +1215,8 @@ fn finish_failed_instruction<P: MainlineProfile>(
         // SVC retires before the SVCall exception is taken: the stacked
         // return address is the next instruction and an SVC inside an IT
         // block advances ITSTATE.
-        state.pc = state.pc.wrapping_add(u32::from(width));
+        let value = state.pc().wrapping_add(u32::from(width));
+        state.set_pc(value);
         if was_in_it {
             it_advance(state);
         }
@@ -1246,22 +1245,22 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfi
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
     if !state.epsr_t {
-        return Err(CpuError::InvalidState { target: state.pc });
+        return Err(CpuError::InvalidState { target: state.pc() });
     }
 
     // Fetch first halfword. The fast path reads only side-effect-free memory
     // before checking execute permission. If it cannot serve the address,
     // the checked fetch rejects denied execution before accessing the bus.
-    let slot = decoder.peek(state.pc);
-    let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
+    let slot = decoder.peek(state.pc());
+    let hw1 = match fast_fetch.halfword(bus, ctx, state.pc()) {
         Some(value) => value,
-        None => fetch(bus, ctx, state.pc)?,
+        None => fetch(bus, ctx, state.pc())?,
     };
 
     // For a wide prefix, check the second halfword independently.
     let wide = decode::is_32bit_prefix(hw1);
     let hw2 = if wide {
-        let addr = state.pc.wrapping_add(2);
+        let addr = state.pc().wrapping_add(2);
         match fast_fetch.halfword(bus, ctx, addr) {
             Some(value) => value,
             None => fetch(bus, ctx, addr)?,
@@ -1388,13 +1387,14 @@ pub fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             #[cfg(debug_assertions)]
             {
                 if !super::decode_cache::sp_checked_in_body(insn) {
-                    debug_assert_eq!(state.sp_main, saved_reg.sp_main);
-                    debug_assert_eq!(state.sp_process, saved_reg.sp_process);
+                    debug_assert_eq!(state.sp_main(), saved_reg.sp_main());
+                    debug_assert_eq!(state.sp_process(), saved_reg.sp_process());
                 }
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
             }
             if advanced {
-                state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+                let value = state.pc().wrapping_add(u32::from(resolved.width));
+                state.set_pc(value);
             }
             if was_in_it && !is_it_insn {
                 it_advance(state);
@@ -1434,13 +1434,14 @@ pub fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
                         && !matches!(insn, DecodedInsn::Msr { .. })
                         && let Some(saved_reg) = saved_reg
                     {
-                        if state.sp_main != saved_reg.sp_main
-                            && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main)
+                        if state.sp_main() != saved_reg.sp_main()
+                            && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main())
                         {
                             break 'sp_limits Err(e);
                         }
-                        if state.sp_process != saved_reg.sp_process
-                            && let Err(e) = check_sp_limit(state, bus, ctx, false, state.sp_process)
+                        if state.sp_process() != saved_reg.sp_process()
+                            && let Err(e) =
+                                check_sp_limit(state, bus, ctx, false, state.sp_process())
                         {
                             break 'sp_limits Err(e);
                         }
@@ -1467,11 +1468,13 @@ pub fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             }
         };
         if pc_advanced {
-            state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+            let value = state.pc().wrapping_add(u32::from(resolved.width));
+            state.set_pc(value);
         }
     } else {
         // Conditionally skipped inside an IT block: just advance past it.
-        state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+        let value = state.pc().wrapping_add(u32::from(resolved.width));
+        state.set_pc(value);
     }
 
     // ITAdvance: only for instructions inside an existing IT block. The IT
@@ -1532,7 +1535,7 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // MOV (register, high) does NOT update flags; Rd or Rm may be PC.
             let value = read_reg_or_pc(state, rm);
             if rd == 15 {
-                state.pc = value & !1;
+                state.set_pc(value & !1);
                 Ok(false)
             } else {
                 state.write_reg(rd, value);
@@ -1562,7 +1565,7 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             let rm_val = read_reg_or_pc(state, rm);
             let result = rd_val.wrapping_add(rm_val);
             if rd == 15 {
-                state.pc = result & !1;
+                state.set_pc(result & !1);
                 Ok(false)
             } else {
                 state.write_reg(rd, result);
@@ -1858,24 +1861,29 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         // --- Branch ---
         DecodedInsn::BranchUncond { imm11 } => {
             // Target = architectural_pc + offset = (pc + 4) + offset
-            state.pc = state.architectural_pc().wrapping_add(imm11 as u32);
+            let value = state.architectural_pc().wrapping_add(imm11 as u32);
+            state.set_pc(value);
             Ok(false)
         }
 
         DecodedInsn::BranchCond { cond, imm8 } => {
             if eval_condition(cond, &state.apsr) {
-                state.pc = state.architectural_pc().wrapping_add(imm8 as u32);
+                let value = state.architectural_pc().wrapping_add(imm8 as u32);
+                state.set_pc(value);
             } else {
                 // Not taken: advance past this 16-bit instruction.
-                state.pc = state.pc.wrapping_add(2);
+                let value = state.pc().wrapping_add(2);
+                state.set_pc(value);
             }
             Ok(false)
         }
 
         DecodedInsn::Bl { offset } => {
             // LR = address of next instruction | 1 (Thumb bit)
-            state.lr = state.pc.wrapping_add(4) | 1;
-            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            let value = state.pc().wrapping_add(4) | 1;
+            state.set_lr(value);
+            let value = state.architectural_pc().wrapping_add(offset as u32);
+            state.set_pc(value);
             Ok(false)
         }
 
@@ -1883,33 +1891,40 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // 32-bit conditional branch. Unlike the 16-bit form, the
             // not-taken path must advance PC by 4.
             if eval_condition(cond, &state.apsr) {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+                let value = state.architectural_pc().wrapping_add(offset as u32);
+                state.set_pc(value);
             } else {
-                state.pc = state.pc.wrapping_add(4);
+                let value = state.pc().wrapping_add(4);
+                state.set_pc(value);
             }
             Ok(false)
         }
 
         DecodedInsn::BranchUncondWide { offset } => {
-            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            let value = state.architectural_pc().wrapping_add(offset as u32);
+            state.set_pc(value);
             Ok(false)
         }
 
         DecodedInsn::Cbz { rn, offset } => {
             // Compare and branch forward if Rn == 0. CBZ/CBNZ never modify flags.
             if state.read_reg(rn) == 0 {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+                let value = state.architectural_pc().wrapping_add(offset as u32);
+                state.set_pc(value);
             } else {
-                state.pc = state.pc.wrapping_add(2);
+                let value = state.pc().wrapping_add(2);
+                state.set_pc(value);
             }
             Ok(false)
         }
 
         DecodedInsn::Cbnz { rn, offset } => {
             if state.read_reg(rn) != 0 {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+                let value = state.architectural_pc().wrapping_add(offset as u32);
+                state.set_pc(value);
             } else {
-                state.pc = state.pc.wrapping_add(2);
+                let value = state.pc().wrapping_add(2);
+                state.set_pc(value);
             }
             Ok(false)
         }
@@ -1932,8 +1947,9 @@ pub fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
                 return Err(CpuError::InvalidState { target: addr });
             }
             // LR = address of next instruction (+2 for this 16-bit insn) | 1
-            state.lr = state.pc.wrapping_add(2) | 1;
-            state.pc = addr & !1;
+            let value = state.pc().wrapping_add(2) | 1;
+            state.set_lr(value);
+            state.set_pc(addr & !1);
             Ok(false)
         }
 
@@ -2253,7 +2269,7 @@ pub fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
                 }
             }
             if lr {
-                bus.write32(ctx, addr, state.lr)?;
+                bus.write32(ctx, addr, state.lr())?;
             }
             state.set_sp(new_sp);
             Ok(true)
@@ -3207,7 +3223,7 @@ mod tests {
         fp_ready: &mut bool,
     ) -> Result<InsnFlags, CpuError> {
         if !state.epsr_t {
-            return Err(CpuError::InvalidState { target: state.pc });
+            return Err(CpuError::InvalidState { target: state.pc() });
         }
         let mut fused = FusedState::new();
         fused.fp_ready = *fp_ready;
@@ -3389,16 +3405,19 @@ mod tests {
             assert!(InsnFlags::of(&insn).fp_ready_commit(), "{name}");
             for nth in 1..=3 {
                 let mut state = CpuState {
-                    reg: Registers {
-                        pc: BUS_BASE,
-                        sp_main: BUS_BASE + 0x800,
-                        sp_process: BUS_BASE + 0x900,
-                        ..Default::default()
+                    reg: {
+                        let mut reg = Registers {
+                            ..Default::default()
+                        };
+                        reg.set_sp_main(BUS_BASE + 0x800);
+                        reg.set_sp_process(BUS_BASE + 0x900);
+                        reg.set_pc(BUS_BASE);
+                        reg
                     },
                     ..Default::default()
                 };
                 state.r[1] = BUS_BASE + 0x100;
-                state.control |= CONTROL_FPCA;
+                state.set_control_bits(CONTROL_FPCA);
                 state.s[0..3].copy_from_slice(&[11, 22, 33]);
                 let mut fused = state.clone();
                 let mut reference_bus = FpNthAccessBus::new(nth, code);
@@ -3456,11 +3475,14 @@ mod tests {
             for probe_fault in [false, true] {
                 for nth in 1..=words {
                     let mut original = CpuState {
-                        reg: Registers {
-                            pc: BUS_BASE,
-                            sp_main: BUS_BASE + 0x300,
-                            sp_process: BUS_BASE + 0x500,
-                            ..Default::default()
+                        reg: {
+                            let mut reg = Registers {
+                                ..Default::default()
+                            };
+                            reg.set_sp_main(BUS_BASE + 0x300);
+                            reg.set_sp_process(BUS_BASE + 0x500);
+                            reg.set_pc(BUS_BASE);
+                            reg
                         },
                         ..Default::default()
                     };
@@ -3539,18 +3561,21 @@ mod tests {
                 assert!(InsnFlags::of(&insn).has(InsnFlags::MAY_WRITE_PC));
             }
             let mut state = CpuState {
-                reg: Registers {
-                    pc: BUS_BASE,
-                    sp_main: BUS_BASE + 0x300,
-                    sp_process: BUS_BASE + 0x500,
-                    ..Default::default()
+                reg: {
+                    let mut reg = Registers {
+                        ..Default::default()
+                    };
+                    reg.set_sp_main(BUS_BASE + 0x300);
+                    reg.set_sp_process(BUS_BASE + 0x500);
+                    reg.set_pc(BUS_BASE);
+                    reg
                 },
                 ..Default::default()
             };
             state.r[1] = BUS_BASE + 0x100;
             state.r[2] = 0x1234_5678;
             if name.ends_with("stkof") {
-                state.msplim = state.sp_main
+                state.msplim = state.sp_main()
                     + if name == "ldm_w_stkof" || name == "pop_stkof" {
                         0x20
                     } else {
@@ -3892,16 +3917,19 @@ mod tests {
         let mut ready_commit_covered = [0usize; 2];
         for (sample, (hw1, hw2)) in encoding_sweep().enumerate() {
             let mut state = CpuState {
-                reg: Registers {
-                    pc: BUS_BASE,
-                    sp_main: BUS_BASE + 0x400 + (random_word(&mut seed) & 0x3fc),
-                    sp_process: BUS_BASE + 0x800 + (random_word(&mut seed) & 0x3fc),
-                    lr: random_word(&mut seed),
-                    ..Default::default()
+                reg: {
+                    let mut reg = Registers {
+                        ..Default::default()
+                    };
+                    reg.set_sp_main(BUS_BASE + 0x400 + (random_word(&mut seed) & 0x3fc));
+                    reg.set_sp_process(BUS_BASE + 0x800 + (random_word(&mut seed) & 0x3fc));
+                    reg.set_lr(random_word(&mut seed));
+                    reg.set_pc(BUS_BASE);
+                    reg
                 },
                 ..Default::default()
             };
-            for r in &mut state.r {
+            for r in &mut state.r[..13] {
                 let word = random_word(&mut seed);
                 *r = if word & 1 == 0 {
                     BUS_BASE + (word & 0xffc)
@@ -3951,20 +3979,20 @@ mod tests {
                 for reg in &mut state.r[..8] {
                     *reg = base;
                 }
-                state.sp_main = BUS_BASE + 0x800 + if sample % 7 == 0 { 2 } else { 0 };
-                state.sp_process = BUS_BASE + 0x900;
+                state.set_sp_main(BUS_BASE + 0x800 + if sample % 7 == 0 { 2 } else { 0 });
+                state.set_sp_process(BUS_BASE + 0x900);
                 state.msplim = if sample % 7 == 0 {
-                    state.sp_main - 4
+                    state.sp_main() - 4
                 } else {
-                    state.sp_main - 0x100
+                    state.sp_main() - 0x100
                 };
                 state.psplim = if sample % 11 == 0 {
-                    state.sp_process - 4
+                    state.sp_process() - 4
                 } else {
-                    state.sp_process - 0x100
+                    state.sp_process() - 0x100
                 };
                 if sample % 2 == 0 {
-                    state.control |= 2; // use PSP in Thread mode
+                    state.set_control_bits(2); // use PSP in Thread mode
                 }
                 if sample % 13 == 0 {
                     state.faultmask = true; // negative execution priority
@@ -3976,9 +4004,9 @@ mod tests {
                 let mut unfused = state.clone();
                 let fpccr = if ready_case == 2 { 0 } else { fpccr::ASPEN };
                 if ready_case == 1 {
-                    state.control |= CONTROL_FPCA;
-                    fused.control |= CONTROL_FPCA;
-                    unfused.control |= CONTROL_FPCA;
+                    state.set_control_bits(CONTROL_FPCA);
+                    fused.set_control_bits(CONTROL_FPCA);
+                    unfused.set_control_bits(CONTROL_FPCA);
                 }
                 let mut bus = FpSweepBus(
                     MockBus::new(BUS_BASE, BUS_SIZE),
@@ -4090,9 +4118,12 @@ mod tests {
             ([0x3401, 0], 0, false),         // ADDS R4,#1
         ] {
             let mut state = CpuState {
-                reg: Registers {
-                    pc: BUS_BASE,
-                    ..Default::default()
+                reg: {
+                    let mut reg = Registers {
+                        ..Default::default()
+                    };
+                    reg.set_pc(BUS_BASE);
+                    reg
                 },
                 ..Default::default()
             };
@@ -4122,7 +4153,7 @@ mod tests {
             // skipping the gate (fp_ready assumed) would leave FPCA clear.
             if encoding[0] & 0xff00 == 0xee00 {
                 assert_eq!(
-                    state.control & CONTROL_FPCA != 0,
+                    state.control() & CONTROL_FPCA != 0,
                     expect_ready,
                     "{encoding:04x?} it={it_state:#x}"
                 );
@@ -4157,13 +4188,16 @@ mod tests {
                 bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
                 bus.1.set(false);
                 let mut state = CpuState {
-                    reg: Registers {
-                        pc: BUS_BASE,
-                        ..Default::default()
+                    reg: {
+                        let mut reg = Registers {
+                            ..Default::default()
+                        };
+                        reg.set_pc(BUS_BASE);
+                        reg
                     },
                     ..Default::default()
                 };
-                for reg in &mut state.r {
+                for reg in &mut state.r[..13] {
                     let word = random_word(&mut seed);
                     *reg = if trial % 2 == 0 {
                         BUS_BASE + (word & 0xffc)
@@ -4171,9 +4205,9 @@ mod tests {
                         word
                     };
                 }
-                state.lr = random_word(&mut seed);
-                state.sp_main = BUS_BASE + (random_word(&mut seed) & 0xffc);
-                state.sp_process = BUS_BASE + (random_word(&mut seed) & 0xffc);
+                state.set_lr(random_word(&mut seed));
+                state.set_sp_main(BUS_BASE + (random_word(&mut seed) & 0xffc));
+                state.set_sp_process(BUS_BASE + (random_word(&mut seed) & 0xffc));
                 state.apsr.update_nz(random_word(&mut seed));
                 state.apsr.c = random_word(&mut seed) & 1 != 0;
                 state.apsr.v = random_word(&mut seed) & 1 != 0;
@@ -4198,7 +4232,7 @@ mod tests {
                     } else {
                         BUS_BASE
                     };
-                    assert_eq!(state.pc, expected, "{hw1:04x} {hw2:04x} {insn:?}");
+                    assert_eq!(state.pc(), expected, "{hw1:04x} {hw2:04x} {insn:?}");
                 }
             }
         }
@@ -4298,15 +4332,18 @@ mod tests {
                 continue;
             }
             let mut state = CpuState {
-                reg: Registers {
-                    pc: BUS_BASE,
-                    sp_main: 0x2000_0800,
-                    sp_process: 0x2000_0900,
-                    ..Default::default()
+                reg: {
+                    let mut reg = Registers {
+                        ..Default::default()
+                    };
+                    reg.set_sp_main(0x2000_0800);
+                    reg.set_sp_process(0x2000_0900);
+                    reg.set_pc(BUS_BASE);
+                    reg
                 },
                 ..Default::default()
             };
-            for r in &mut state.r {
+            for r in &mut state.r[..13] {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
@@ -4319,7 +4356,7 @@ mod tests {
                 *s = seed;
             }
             if class_flags.fp_ready_commit() {
-                state.control |= CONTROL_FPCA;
+                state.set_control_bits(CONTROL_FPCA);
             }
             let before_state = state.clone();
             let before = state.reg.clone();
@@ -4341,8 +4378,8 @@ mod tests {
             match result {
                 Ok(_) => {
                     if !super::super::decode_cache::sp_checked_in_body(&insn) {
-                        assert_eq!(state.sp_main, before.sp_main, "{insn:?}");
-                        assert_eq!(state.sp_process, before.sp_process, "{insn:?}");
+                        assert_eq!(state.sp_main(), before.sp_main(), "{insn:?}");
+                        assert_eq!(state.sp_process(), before.sp_process(), "{insn:?}");
                     }
                     if super::super::decode_cache::InsnFlags::of(&insn)
                         .has(super::super::decode_cache::InsnFlags::VFP)
@@ -4383,9 +4420,12 @@ mod tests {
         let mut denied = MockBus::new(BUS_BASE, BUS_SIZE);
         denied.load(BUS_BASE, &[0xb0, 0xee, 0x60, 0x0a]);
         let mut state = CpuState {
-            reg: Registers {
-                pc: BUS_BASE,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers {
+                    ..Default::default()
+                };
+                reg.set_pc(BUS_BASE);
+                reg
             },
             ..Default::default()
         };
@@ -4413,7 +4453,7 @@ mod tests {
             compare(&mut state, &mut denied).unwrap_err(),
             CpuError::NoCoprocessor
         );
-        assert_eq!(state.pc, BUS_BASE);
+        assert_eq!(state.pc(), BUS_BASE);
 
         let mut allowed = FpSweepBus(
             MockBus::new(BUS_BASE, BUS_SIZE),
@@ -4429,7 +4469,7 @@ mod tests {
                 .has(InsnFlags::FAST_VFP)
         );
         assert_eq!(outside_it.s[0], outside_it.s[1]);
-        assert_eq!(outside_it.pc, BUS_BASE + 4);
+        assert_eq!(outside_it.pc(), BUS_BASE + 4);
         state.it_state = 0x08; // final instruction of IT EQ
         state.apsr.z = true;
         state.s[1] = 0x3f80_0000;
@@ -4444,22 +4484,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state.s[0], 0x3f80_0000);
-        assert_eq!(state.control & CONTROL_FPCA, CONTROL_FPCA);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.control() & CONTROL_FPCA, CONTROL_FPCA);
+        assert_eq!(state.pc(), BUS_BASE + 4);
         assert_eq!(state.it_state, 0);
     }
 
     fn setup(instruction: u16) -> (CpuState, MockBus) {
         let state = CpuState {
-            reg: super::super::state::Registers {
-                pc: BUS_BASE,
-                sp_main: 0x2004_0000,
-                ..Default::default()
+            reg: {
+                let mut reg = super::super::state::Registers {
+                    ..Default::default()
+                };
+                reg.set_sp_main(0x2004_0000);
+                reg.set_pc(BUS_BASE);
+                reg
             },
             ..Default::default()
         };
         let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
-        bus.load(state.pc, &instruction.to_le_bytes());
+        bus.load(state.pc(), &instruction.to_le_bytes());
         (state, bus)
     }
 
@@ -4522,12 +4565,12 @@ mod tests {
         // Thumb-32 LDR.W R0, [R1, #1] (T3 imm12=1) at an unaligned
         // effective address — covers the execute_load_store_at path.
         let (mut state, mut bus) = setup(0xF8D1);
-        bus.load(state.pc + 2, &0x0001u16.to_le_bytes());
+        bus.load(state.pc() + 2, &0x0001u16.to_le_bytes());
         state.r[1] = BUS_BASE + 0x100;
         bus.load(BUS_BASE + 0x101, &[0xEF, 0xBE, 0xAD, 0xDE]);
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 0xDEAD_BEEF);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]
@@ -4535,7 +4578,7 @@ mod tests {
         let (mut state, mut bus) = setup(0x202A);
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 42);
-        assert_eq!(state.pc, BUS_BASE + 2);
+        assert_eq!(state.pc(), BUS_BASE + 2);
         assert!(!state.apsr.z);
         assert!(!state.apsr.n);
     }
@@ -4596,10 +4639,13 @@ mod tests {
 
     fn setup_stream(instructions: &[u16]) -> (CpuState, MockBus) {
         let state = CpuState {
-            reg: super::super::state::Registers {
-                pc: BUS_BASE,
-                sp_main: 0x2004_0000,
-                ..Default::default()
+            reg: {
+                let mut reg = super::super::state::Registers {
+                    ..Default::default()
+                };
+                reg.set_sp_main(0x2004_0000);
+                reg.set_pc(BUS_BASE);
+                reg
             },
             ..Default::default()
         };
@@ -4660,11 +4706,11 @@ mod tests {
 
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.it_state, 0b0000_1000);
-        assert_eq!(state.pc, BUS_BASE + 2);
+        assert_eq!(state.pc(), BUS_BASE + 2);
 
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 42);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
         assert_eq!(state.it_state, 0);
     }
 
@@ -4682,7 +4728,7 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap(); // skipped MOV
 
         assert_eq!(state.r[0], 0xDEAD);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
         assert_eq!(state.it_state, 0);
     }
 
@@ -4704,7 +4750,7 @@ mod tests {
         assert_eq!(state.r[0], 11);
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 11); // second MOV skipped
-        assert_eq!(state.pc, BUS_BASE + 6);
+        assert_eq!(state.pc(), BUS_BASE + 6);
         assert_eq!(state.it_state, 0);
     }
 
@@ -4727,7 +4773,7 @@ mod tests {
         assert_eq!(state.r[0], 0xABCD);
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 22);
-        assert_eq!(state.pc, BUS_BASE + 6);
+        assert_eq!(state.pc(), BUS_BASE + 6);
         assert_eq!(state.it_state, 0);
     }
 
@@ -4775,7 +4821,7 @@ mod tests {
         assert_eq!(state.r[0], 0xA);
         assert_eq!(state.r[1], 0xB);
         assert_eq!(state.r[2], 0xC);
-        assert_eq!(state.pc, BUS_BASE + 8);
+        assert_eq!(state.pc(), BUS_BASE + 8);
         assert_eq!(state.it_state, 0);
     }
 
@@ -4793,10 +4839,10 @@ mod tests {
         state.apsr.z = true;
 
         execute_one(&mut state, &mut bus, &()).unwrap(); // IT
-        assert_eq!(state.pc, BUS_BASE + 2);
+        assert_eq!(state.pc(), BUS_BASE + 2);
         execute_one(&mut state, &mut bus, &()).unwrap(); // ADDW (taken)
         assert_eq!(state.r[0], 0x110);
-        assert_eq!(state.pc, BUS_BASE + 6); // +4 for 32-bit insn
+        assert_eq!(state.pc(), BUS_BASE + 6); // +4 for 32-bit insn
         assert_eq!(state.it_state, 0);
     }
 
@@ -4815,7 +4861,7 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap(); // IT
         execute_one(&mut state, &mut bus, &()).unwrap(); // ADDW (skipped)
         assert_eq!(state.r[0], 0xDEAD); // unchanged
-        assert_eq!(state.pc, BUS_BASE + 6); // +4 for skipped 32-bit insn
+        assert_eq!(state.pc(), BUS_BASE + 6); // +4 for skipped 32-bit insn
         assert_eq!(state.it_state, 0);
     }
 
@@ -4876,7 +4922,7 @@ mod tests {
         let r1_before = state.r[1];
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[1], r1_before, "STC must not writeback to Rn");
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     // ----- BASEPRI / FAULTMASK MRS / MSR / CPS (ARMv8-M B5.2) -------------
@@ -4888,7 +4934,7 @@ mod tests {
         assert!(!state.faultmask);
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert!(state.faultmask);
-        assert_eq!(state.pc, BUS_BASE + 2);
+        assert_eq!(state.pc(), BUS_BASE + 2);
     }
 
     #[test]
@@ -4937,17 +4983,17 @@ mod tests {
         // unconditionally (always-clear), which was wrong in both directions.
         // Source bit2=1 → FPCA set.
         let (mut state, mut bus) = setup_stream(&[0xF380, 0x8814]);
-        state.control = 0x00;
+        state.set_control(0x00);
         state.r[0] = 0x05; // nPRIV + FPCA
         execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.control & 0x04, 0x04, "FPCA set from Rn<2>=1");
-        assert_eq!(state.control & 0x01, 0x01, "nPRIV written");
+        assert_eq!(state.control() & 0x04, 0x04, "FPCA set from Rn<2>=1");
+        assert_eq!(state.control() & 0x01, 0x01, "nPRIV written");
         // Source bit2=0 → FPCA cleared (firmware clearing the FP context).
         let (mut state, mut bus) = setup_stream(&[0xF380, 0x8814]);
-        state.control = 0x04; // FPCA active
+        state.set_control(0x04); // FPCA active
         state.r[0] = 0x01; // nPRIV, FPCA bit clear
         execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.control & 0x04, 0x00, "FPCA cleared from Rn<2>=0");
+        assert_eq!(state.control() & 0x04, 0x00, "FPCA cleared from Rn<2>=0");
     }
 
     #[test]

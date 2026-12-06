@@ -382,7 +382,7 @@ fn sdk_hello_timer_full() {
     );
     let file = object::File::parse(&*fw.hello_timer).unwrap();
     let pc = match &sys.core0 {
-        CpuCore::Arm(core) => core.reg.pc,
+        CpuCore::Arm(core) => core.reg.pc(),
         _ => panic!("expected Arm core"),
     };
     let in_exit = file.symbols().any(|symbol| {

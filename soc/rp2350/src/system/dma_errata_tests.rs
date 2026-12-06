@@ -70,8 +70,8 @@ fn system(step: Rp2350Stepping, erratum: &str, off: bool) -> Rp2350System {
     let CpuCore::Arm(core) = &mut sys.core0 else {
         unreachable!()
     };
-    core.reg.pc = 0x2000_0000;
-    core.reg.sp_main = 0x2008_0000;
+    core.reg.set_pc(0x2000_0000);
+    core.reg.set_sp_main(0x2008_0000);
     sys
 }
 

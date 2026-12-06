@@ -138,8 +138,8 @@ fn each_core_owns_its_dcp_instances() {
         .collect();
     sys.bus.sram_mut().load(0x2000_0000, &code);
     let c0 = core(&mut sys, 0);
-    c0.reg.pc = 0x2000_0000;
-    c0.reg.sp_main = 0x2008_0000;
+    c0.reg.set_pc(0x2000_0000);
+    c0.reg.set_sp_main(0x2008_0000);
     c0.reg.r[3] = 0x3FF0_0000; // 1.0 = 0x3FF00000_3FF00000 → normal
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     let d = core(&mut sys, 0).coproc.dcp;

@@ -175,7 +175,7 @@ fn gcc_o2_dsp_intrinsics_run_on_rp2350() {
         let CpuCore::Arm(state) = &sys.core0 else {
             unreachable!()
         };
-        if state.reg.pc == done {
+        if state.reg.pc() == done {
             break;
         }
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());

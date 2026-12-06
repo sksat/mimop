@@ -35,8 +35,8 @@ fn run_lookup(code: u16, mask: u16, entry: bool) -> u32 {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         panic!("ARM core required");
     };
-    state.reg.pc = 0x2000_0000;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(0x2000_0000);
+    state.reg.set_sp_main(0x2008_0000);
 
     for _ in 0..500 {
         if !sys.step_one() {
@@ -99,7 +99,7 @@ fn get_sys_info_stub_halts_with_function_name() {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
-    state.reg.pc = addr & !1;
+    state.reg.set_pc(addr & !1);
     assert!(!sys.step_one());
     assert!(sys.halt_reason().unwrap().contains("'GS' (get_sys_info)"));
 }

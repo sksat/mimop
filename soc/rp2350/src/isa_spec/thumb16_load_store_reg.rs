@@ -60,11 +60,11 @@ fn setup_ldst_reg_address(state: &mut CpuState, ops: &[u64], width_align: u32) -
 
     if rn == rm {
         let half_offset = 0x400 + (width_align >> 1);
-        let v = (state.reg.pc >> 1).wrapping_add(half_offset);
+        let v = (state.reg.pc() >> 1).wrapping_add(half_offset);
         state.reg.r[rn] = v;
         v.wrapping_mul(2)
     } else {
-        let rn_base = state.reg.pc.wrapping_add(REG_RN_BASE_OFFSET);
+        let rn_base = state.reg.pc().wrapping_add(REG_RN_BASE_OFFSET);
         let rm_value = rm_idx * width_align.max(1);
         state.reg.r[rn] = rn_base;
         state.reg.r[rm] = rm_value;

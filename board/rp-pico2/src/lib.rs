@@ -320,8 +320,8 @@ mod tests {
         // Seed a few core/FPU registers so we can verify bit-exact pass-through.
         if let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[0] = 0x1234_5678;
-            state.reg.sp_main = 0x2004_0000;
-            state.reg.pc = 0x2000_1000;
+            state.reg.set_sp_main(0x2004_0000);
+            state.reg.set_pc(0x2000_1000);
             state.reg.primask = true;
             state.reg.basepri = 0xC0;
             state.reg.s[0] = 0x1234_5678;
@@ -677,8 +677,8 @@ mod tests {
             .sram_mut()
             .load(0x2000_0000, &0xDE00u16.to_le_bytes());
         if let CpuCore::Arm(state) = &mut sys.system.core0 {
-            state.reg.pc = 0x2000_0000;
-            state.reg.sp_main = 0x2004_0000;
+            state.reg.set_pc(0x2000_0000);
+            state.reg.set_sp_main(0x2004_0000);
         }
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.lockup_report().is_none());
@@ -842,8 +842,8 @@ mod board_io_detail_tests {
         let essiun_rp2350::system::CpuCore::Arm(core) = &mut board.soc_mut().core0 else {
             unreachable!()
         };
-        core.reg.pc = pc;
-        core.reg.sp_main = 0x2008_0000;
+        core.reg.set_pc(pc);
+        core.reg.set_sp_main(0x2008_0000);
         board.drive_gpio(2, Some(true)).unwrap();
         BoardSystem::step_one(&mut board);
         BoardSystem::step_one(&mut board);
@@ -939,7 +939,7 @@ mod semihosting_tests {
         let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
             panic!("ARM expected")
         };
-        cpu.reg.pc = pc;
+        cpu.reg.set_pc(pc);
         cpu.reg.r[0] = 0x10;
         let mut host = Semihost::new("", 125_000_000, 0);
         assert_eq!(

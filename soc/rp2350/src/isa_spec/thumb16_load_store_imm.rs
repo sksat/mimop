@@ -31,7 +31,7 @@ fn setup_ldr_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[LDR_IMM5_OP_RN] as usize;
     let imm5 = ops[LDR_IMM5_OP_IMM5] as u32;
     let init_mem_value = ops[LDR_IMM5_OP_INIT_MEM] as u32;
-    let rn_base = state.reg.pc.wrapping_add(LDR_IMM5_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDR_IMM5_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let effective_addr = rn_base.wrapping_add(imm5 * 4);
     bus.write32(&(), effective_addr, init_mem_value)
@@ -159,7 +159,7 @@ fn setup_str_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[STR_IMM5_OP_RN] as usize;
     let init_rt = ops[STR_IMM5_OP_INIT_RT] as u32;
     state.reg.r[rt] = init_rt;
-    let rn_base = state.reg.pc.wrapping_add(STR_IMM5_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(STR_IMM5_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
 }
 
@@ -307,7 +307,7 @@ const LDR_PC_SP_OP_INIT_MEM: usize = 2;
 fn setup_ldr_literal(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let imm8 = ops[LDR_PC_SP_OP_IMM8] as u32;
     let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
-    let base_pc = state.reg.pc.wrapping_add(4) & !3;
+    let base_pc = state.reg.pc().wrapping_add(4) & !3;
     let effective_addr = base_pc.wrapping_add(imm8 * 4);
     bus.write32(&(), effective_addr, init_mem_value)
         .expect("setup_ldr_literal: MockBus write32 must succeed");
@@ -373,7 +373,7 @@ const LDR_SP_BASE_OFFSET: u32 = 0x2000;
 fn setup_ldr_sp_imm8(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let imm8 = ops[LDR_PC_SP_OP_IMM8] as u32;
     let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
-    let sp_base = state.reg.pc.wrapping_add(LDR_SP_BASE_OFFSET);
+    let sp_base = state.reg.pc().wrapping_add(LDR_SP_BASE_OFFSET);
     state.reg.set_sp(sp_base);
     let effective_addr = sp_base.wrapping_add(imm8 * 4);
     bus.write32(&(), effective_addr, init_mem_value)
@@ -503,7 +503,7 @@ fn setup_ldrb_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[BH_OP_RN] as usize;
     let imm5 = ops[BH_OP_IMM5] as u32;
     let init_mem = ops[BH_OP_ENV] as u8;
-    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm5);
     bus.write8(&(), addr, init_mem)
@@ -587,7 +587,7 @@ fn setup_strb_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[BH_OP_RN] as usize;
     let init_rt = ops[BH_OP_ENV] as u32;
     state.reg.r[rt] = init_rt;
-    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
 }
 
@@ -685,7 +685,7 @@ fn setup_ldrh_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[BH_OP_RN] as usize;
     let imm5 = ops[BH_OP_IMM5] as u32;
     let init_mem = ops[BH_OP_ENV] as u16;
-    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm5 * 2);
     bus.write16(&(), addr, init_mem)
@@ -769,7 +769,7 @@ fn setup_strh_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[BH_OP_RN] as usize;
     let init_rt = ops[BH_OP_ENV] as u32;
     state.reg.r[rt] = init_rt;
-    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
 }
 

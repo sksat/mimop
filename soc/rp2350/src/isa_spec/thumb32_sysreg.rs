@@ -269,7 +269,7 @@ const MRS_CONTROL_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_mrs_control(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.reg.control = ops[1] as u8;
+    state.reg.set_control(ops[1] as u8);
 }
 
 fn prop_mrs_control_result(
@@ -278,7 +278,7 @@ fn prop_mrs_control_result(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rd = ops[0] as usize;
-    let expected = pre.reg.control as u32;
+    let expected = pre.reg.control() as u32;
     if post.reg.r[rd] == expected {
         Ok(())
     } else {
@@ -291,7 +291,7 @@ fn prop_mrs_control_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.control == post.reg.control {
+    if pre.reg.control() == post.reg.control() {
         Ok(())
     } else {
         Err(PropFailure::new("MRS must not modify CONTROL"))
@@ -370,7 +370,7 @@ const MSR_CONTROL_OPERANDS: &[OperandDef] = &[
 fn setup_msr_control(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[0] as usize;
     state.reg.r[rn] = ops[1] as u32;
-    state.reg.control = ops[2] as u8;
+    state.reg.set_control(ops[2] as u8);
 }
 
 fn prop_msr_control_result(
@@ -382,8 +382,8 @@ fn prop_msr_control_result(
     // Thread mode: MSR writes nPRIV (bit0), SPSEL (bit1) and FPCA (bit2) from
     // Rn (per ARMv8-M, FPCA is software-writable when the FP extension is
     // present). SFPA (bit3, Secure) is preserved.
-    let expected = (pre.reg.control & 0x08) | ((pre.reg.r[rn] as u8) & 0x07);
-    if post.reg.control == expected {
+    let expected = (pre.reg.control() & 0x08) | ((pre.reg.r[rn] as u8) & 0x07);
+    if post.reg.control() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -474,12 +474,12 @@ const MRS_MSP_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_mrs_msp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.reg.sp_main = ops[1] as u32;
+    state.reg.set_sp_main(ops[1] as u32);
 }
 
 fn prop_mrs_msp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rd = ops[0] as usize;
-    if post.reg.r[rd] == pre.reg.sp_main {
+    if post.reg.r[rd] == pre.reg.sp_main() {
         Ok(())
     } else {
         Err(PropFailure::new("MRS Rd != pre.sp_main"))
@@ -491,7 +491,7 @@ fn prop_mrs_msp_sp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+    if pre.reg.sp_main() == post.reg.sp_main() && pre.reg.sp_process() == post.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new("MRS must not modify either SP bank"))
@@ -571,7 +571,7 @@ fn setup_msr_msp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 fn prop_msr_msp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rn = ops[0] as usize;
     let expected = pre.reg.r[rn] & !0x3;
-    if post.reg.sp_main == expected {
+    if post.reg.sp_main() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("MSR sp_main != pre.Rn & !0x3"))
@@ -583,7 +583,7 @@ fn prop_msr_msp_psp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_process == post.reg.sp_process {
+    if pre.reg.sp_process() == post.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new("MSR MSP must not modify sp_process"))
@@ -677,12 +677,12 @@ const MRS_PSP_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_mrs_psp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.reg.sp_process = ops[1] as u32;
+    state.reg.set_sp_process(ops[1] as u32);
 }
 
 fn prop_mrs_psp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rd = ops[0] as usize;
-    if post.reg.r[rd] == pre.reg.sp_process {
+    if post.reg.r[rd] == pre.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new("MRS Rd != pre.sp_process"))
@@ -694,7 +694,7 @@ fn prop_mrs_psp_sp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+    if pre.reg.sp_main() == post.reg.sp_main() && pre.reg.sp_process() == post.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new("MRS must not modify either SP bank"))
@@ -774,7 +774,7 @@ fn setup_msr_psp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 fn prop_msr_psp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rn = ops[0] as usize;
     let expected = pre.reg.r[rn] & !0x3;
-    if post.reg.sp_process == expected {
+    if post.reg.sp_process() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("MSR sp_process != pre.Rn & !0x3"))
@@ -786,7 +786,7 @@ fn prop_msr_psp_msp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_main == post.reg.sp_main {
+    if pre.reg.sp_main() == post.reg.sp_main() {
         Ok(())
     } else {
         Err(PropFailure::new("MSR PSP must not modify sp_main"))

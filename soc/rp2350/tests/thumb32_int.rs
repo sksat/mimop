@@ -22,10 +22,11 @@ fn setup(halfwords: &[u16]) -> (CpuState, MockBus) {
         bus.load(BASE + 2 * i as u32, &hw.to_le_bytes());
     }
     let mut state = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: 0x2004_0000,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2004_0000);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -199,7 +200,7 @@ fn lslne_w_inside_it_block_is_conditional() {
         step(&mut s, &mut bus);
         step(&mut s, &mut bus);
         assert_eq!(s.r[0], expect_r0, "Z={z}");
-        assert_eq!(s.pc, BASE + 6, "32-bit skip advances by 4");
+        assert_eq!(s.pc(), BASE + 6, "32-bit skip advances by 4");
         step(&mut s, &mut bus);
         assert_eq!(s.r[3], 8);
     }
@@ -231,7 +232,7 @@ fn mlaeq_skipped_when_condition_fails() {
     step(&mut s, &mut bus);
     step(&mut s, &mut bus);
     assert_eq!(s.r[0], 0x55);
-    assert_eq!(s.pc, BASE + 6);
+    assert_eq!(s.pc(), BASE + 6);
     assert_eq!(s.it_state, 0);
 }
 
@@ -240,7 +241,7 @@ fn mlaeq_skipped_when_condition_fails() {
 #[test]
 fn pop_w_pc_with_bit0_clear_halts_invalid_state() {
     let (mut s, mut bus) = setup(&[0xE8BD, 0x8010]); // POP.W {R4, PC}
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     bus.load(DATA, &[4, 0, 0, 0, 0x00, 0x01, 0x00, 0x20]); // PC = 0x20000100
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(
@@ -268,23 +269,23 @@ fn ldr_w_pc_with_bit0_clear_halts_invalid_state() {
 fn pop_w_pc_exc_return_is_written_verbatim() {
     // Handler mode only: in Thread mode it is an ordinary branch.
     let (mut s, mut bus) = setup(&[0xE8BD, 0x8010]); // POP.W {R4, PC}
-    s.mode = ExecMode::Handler;
-    s.sp_main = DATA;
+    s.set_mode(ExecMode::Handler);
+    s.set_sp_main(DATA);
     bus.load(DATA, &[4, 0, 0, 0]);
     bus.load(DATA + 4, &0xFFFF_FFF9u32.to_le_bytes());
     step(&mut s, &mut bus);
-    assert_eq!(s.pc, 0xFFFF_FFF9, "system layer sees EXC_RETURN");
-    assert_eq!(s.sp_main, DATA + 8);
+    assert_eq!(s.pc(), 0xFFFF_FFF9, "system layer sees EXC_RETURN");
+    assert_eq!(s.sp_main(), DATA + 8);
 }
 
 #[test]
 fn ldr_w_pc_post_index_writes_back_before_branching() {
     let (mut s, mut bus) = setup(&[0xF85D, 0xFB04]); // LDR.W PC, [SP], #4
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     bus.load(DATA, &0x2000_0041u32.to_le_bytes());
     step(&mut s, &mut bus);
-    assert_eq!(s.pc, 0x2000_0040);
-    assert_eq!(s.sp_main, DATA + 4);
+    assert_eq!(s.pc(), 0x2000_0040);
+    assert_eq!(s.sp_main(), DATA + 4);
 }
 
 #[test]
@@ -473,22 +474,22 @@ fn dual_core_ldrex_strex_increment_loses_no_updates() {
         let CpuCore::Arm(s) = core else {
             unreachable!()
         };
-        s.reg.pc = BASE;
-        s.reg.sp_main = 0x2007_8000;
+        s.reg.set_pc(BASE);
+        s.reg.set_sp_main(0x2007_8000);
         s.reg.r[0] = COUNTER;
         s.reg.r[3] = N;
     }
     let done = |sys: &Rp2350System| {
         [&sys.core0, &sys.core1]
             .iter()
-            .all(|c| matches!(c, CpuCore::Arm(s) if s.reg.pc == BASE + 18))
+            .all(|c| matches!(c, CpuCore::Arm(s) if s.reg.pc() == BASE + 18))
     };
     let mut steps = 0;
     let mut core1_retries = 0;
     while !done(&sys) {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         if let CpuCore::Arm(s) = &sys.core1
-            && s.reg.pc == BASE + 10
+            && s.reg.pc() == BASE + 10
             && s.reg.r[2] == 1
         {
             core1_retries += 1;
@@ -512,7 +513,7 @@ fn tbh_with_odd_table_address_is_unaligned_access() {
     s.r[1] = 1;
     bus.load(DATA + 3, &[0x10, 0x00]); // entry = 0x0010
     step(&mut s, &mut bus);
-    assert_eq!(s.pc, BASE + 4 + 0x20);
+    assert_eq!(s.pc(), BASE + 4 + 0x20);
 }
 
 /// LoadWritePC from LDR requires a word-aligned address (ARM ARM: an

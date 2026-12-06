@@ -71,8 +71,8 @@ fn create_nop_loop_system() -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("default arch is ARM/ARM");
     };
-    state.reg.pc = pc;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(pc);
+    state.reg.set_sp_main(0x2008_0000);
     sys
 }
 
@@ -286,8 +286,8 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("default arch is ARM/ARM");
     };
-    state.reg.pc = a;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(a);
+    state.reg.set_sp_main(0x2008_0000);
     sys
 }
 

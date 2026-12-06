@@ -62,11 +62,11 @@ fn setup(code: &[u16], fpscr: u32, control: u8) -> Rp2350System {
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
     sys.scs0.write(0xD88, CPACR_FULL);
     let st = state_mut(&mut sys);
-    st.reg.pc = CODE_BASE;
-    st.reg.sp_main = STACK_TOP;
-    st.reg.lr = 0xFFFF_FFFF;
+    st.reg.set_pc(CODE_BASE);
+    st.reg.set_sp_main(STACK_TOP);
+    st.reg.set_lr(0xFFFF_FFFF);
     st.reg.fpscr = fpscr;
-    st.reg.control = control;
+    st.reg.set_control(control);
     sys
 }
 
@@ -80,8 +80,8 @@ fn new_context_loads_fpscr_from_fpdscr_and_sets_fpca() {
     sys.scs0.write(OFFSET_FPDSCR, AHP | DN | FZ | RZ);
     step(&mut sys);
     let st = state(&sys);
-    assert_eq!(st.reg.pc, CODE_BASE + 4);
-    assert_eq!(st.reg.control & FPCA, FPCA, "ASPEN=1 sets FPCA");
+    assert_eq!(st.reg.pc(), CODE_BASE + 4);
+    assert_eq!(st.reg.control() & FPCA, FPCA, "ASPEN=1 sets FPCA");
     assert_eq!(
         st.reg.fpscr,
         AHP | DN | FZ | RZ,
@@ -95,7 +95,7 @@ fn new_context_uses_the_fpdscr_reset_value() {
     let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], DIRTY_FPSCR | RZ | FZ, 0);
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, 0);
-    assert_eq!(state(&sys).reg.control & FPCA, FPCA);
+    assert_eq!(state(&sys).reg.control() & FPCA, FPCA);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn active_context_keeps_its_fpscr() {
     sys.scs0.write(OFFSET_FPDSCR, AHP | DN | FZ | RZ);
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, DIRTY_FPSCR, "FPCA=1: no new context");
-    assert_eq!(state(&sys).reg.control & FPCA, FPCA);
+    assert_eq!(state(&sys).reg.control() & FPCA, FPCA);
 }
 
 #[test]
@@ -114,8 +114,8 @@ fn aspen_clear_neither_sets_fpca_nor_loads_fpdscr() {
     sys.scs0.write(OFFSET_FPDSCR, AHP | DN | FZ | RZ);
     step(&mut sys);
     let st = state(&sys);
-    assert_eq!(st.reg.pc, CODE_BASE + 4, "the instruction still executes");
-    assert_eq!(st.reg.control & FPCA, 0, "ASPEN=0: FPCA not set");
+    assert_eq!(st.reg.pc(), CODE_BASE + 4, "the instruction still executes");
+    assert_eq!(st.reg.control() & FPCA, 0, "ASPEN=0: FPCA not set");
     assert_eq!(st.reg.fpscr, DIRTY_FPSCR, "ASPEN=0: FPSCR inherited");
 }
 
@@ -128,7 +128,7 @@ fn lspen_does_not_affect_context_creation() {
     sys.scs0.write(OFFSET_FPDSCR, DN);
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, DN);
-    assert_eq!(state(&sys).reg.control & FPCA, FPCA);
+    assert_eq!(state(&sys).reg.control() & FPCA, FPCA);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn vmrs_as_first_instruction_reads_the_fpdscr_value() {
     sys.scs0.write(OFFSET_FPDSCR, AHP | RZ);
     step(&mut sys);
     assert_eq!(state(&sys).reg.r[0], AHP | RZ);
-    assert_eq!(state(&sys).reg.control & FPCA, FPCA);
+    assert_eq!(state(&sys).reg.control() & FPCA, FPCA);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn vmsr_as_first_instruction_overrides_the_fpdscr_value() {
     state_mut(&mut sys).reg.r[0] = 0x8000_0000 | RP;
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, 0x8000_0000 | RP);
-    assert_eq!(state(&sys).reg.control & FPCA, FPCA);
+    assert_eq!(state(&sys).reg.control() & FPCA, FPCA);
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn nocp_instruction_does_not_open_a_context() {
     sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
     assert!(!sys.step_one(), "NOCP halts before delivery");
     let st = state(&sys);
-    assert_eq!(st.reg.control & FPCA, 0);
+    assert_eq!(st.reg.control() & FPCA, 0);
     assert_eq!(st.reg.fpscr, DIRTY_FPSCR);
 }
 
@@ -188,8 +188,8 @@ fn it_skipped_instruction_does_not_open_a_context() {
     step(&mut sys);
     step(&mut sys);
     let st = state(&sys);
-    assert_eq!(st.reg.pc, CODE_BASE + 6);
-    assert_eq!(st.reg.control & FPCA, 0);
+    assert_eq!(st.reg.pc(), CODE_BASE + 6);
+    assert_eq!(st.reg.control() & FPCA, 0);
     assert_eq!(st.reg.fpscr, DIRTY_FPSCR);
 }
 
@@ -224,7 +224,7 @@ fn asm_firmware_fp_context_creation() {
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
     let mut steps = 0;
-    while state(&sys).reg.pc != done {
+    while state(&sys).reg.pc() != done {
         step(&mut sys);
         steps += 1;
         assert!(steps < 10_000, "firmware did not finish");

@@ -163,8 +163,8 @@ impl Rp2350System {
                 } else {
                     // The ROM resumes flash boot if this vector returns;
                     // this HLE entry does not model that return path.
-                    core.reg.sp_main = watchdog.scratch(6);
-                    core.reg.pc = watchdog.scratch(7) & !1;
+                    core.reg.set_sp_main(watchdog.scratch(6));
+                    core.reg.set_pc(watchdog.scratch(7) & !1);
                 }
             } else {
                 if valid {
@@ -186,8 +186,8 @@ impl Rp2350System {
                     }
                 }
                 if let Some(target) = self.boot_target {
-                    core.reg.pc = target.pc;
-                    core.reg.sp_main = target.sp;
+                    core.reg.set_pc(target.pc);
+                    core.reg.set_sp_main(target.sp);
                     core.reg.msplim = target.msplim.unwrap_or(0);
                     self.scs0.write(0xD08, target.vtor);
                 } else if !self.halted {
@@ -316,18 +316,18 @@ mod tests {
         let CpuCore::Arm(c0) = &mut sys.core0 else {
             unreachable!()
         };
-        c0.reg.pc = 0x2000_0300;
+        c0.reg.set_pc(0x2000_0300);
         sys.periph.sysctrl.psm.write(8, 1 << 5, WriteKind::Normal);
         sys.periph
             .sysctrl
             .watchdog
             .write(0, 1 << 31, WriteKind::Set, 0);
         sys.watchdog_reset();
-        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0100);
+        assert_eq!(arm(&sys, 0).reg.pc(), 0x2000_0100);
         assert_eq!(arm(&sys, 0).reg.msplim, 0x2007_0000);
         assert_eq!(sys.scs0.read(0xD08), 0x2000_0000);
         assert!(!sys.core1_is_running());
-        assert_eq!(arm(&sys, 1).reg.pc, 0);
+        assert_eq!(arm(&sys, 1).reg.pc(), 0);
         assert_eq!(sys.periph.sysctrl.clocks.read(0x30, 0), 0);
         assert_eq!(sys.periph.sio.gpio.out(), 0);
     }
@@ -339,7 +339,7 @@ mod tests {
         let CpuCore::Arm(core) = &mut sys.core0 else {
             unreachable!()
         };
-        core.reg.pc = 0x2000_0300;
+        core.reg.set_pc(0x2000_0300);
         sys.periph.sio.gpio.set_out(7);
         sys.periph.uart0.write(0x30, 0x301);
         sys.periph.sysctrl.psm.write(8, 1 << 24, WriteKind::Normal);
@@ -348,7 +348,7 @@ mod tests {
             .watchdog
             .write(0, 1 << 31, WriteKind::Set, 0);
         sys.watchdog_reset();
-        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0300);
+        assert_eq!(arm(&sys, 0).reg.pc(), 0x2000_0300);
         assert!(!sys.core1_is_running());
         assert_eq!(sys.periph.sio.gpio.out(), 7);
         assert_eq!(sys.periph.uart0.read(0x30), 0x301);
@@ -401,13 +401,13 @@ mod tests {
         w.set_scratch(5, 0x2000_0101 ^ 0x4ff8_3f2d);
         w.set_scratch(6, 0x2008_1000);
         sys.apply_reset_domains(1 << 23, 0);
-        assert_eq!(arm(&sys, 0).reg.pc, 0x2000_0100);
-        assert_eq!(arm(&sys, 0).reg.sp_main, 0x2008_1000);
+        assert_eq!(arm(&sys, 0).reg.pc(), 0x2000_0100);
+        assert_eq!(arm(&sys, 0).reg.sp_main(), 0x2008_1000);
         assert_eq!(sys.periph.sysctrl.watchdog.scratch(4), 0);
         sys.periph.sysctrl.watchdog.set_scratch(4, 0xb007_c0d3);
         sys.periph.sysctrl.watchdog.set_scratch(5, 0);
         sys.apply_reset_domains(1 << 23, 0);
-        assert_eq!(arm(&sys, 0).reg.pc, 0x1000_0100);
+        assert_eq!(arm(&sys, 0).reg.pc(), 0x1000_0100);
         assert_eq!(arm(&sys, 0).reg.msplim, 0x2007_0000);
         assert_eq!(sys.scs0.read(0xD08), 0x1000_0000);
         for (pc, sp, expected) in [

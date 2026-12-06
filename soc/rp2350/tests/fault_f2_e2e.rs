@@ -109,7 +109,7 @@ fn asm_firmware_f2_fault_scenarios() {
     sys.load_elf(&elf).expect("ELF load");
     let done = at("all_done");
     let mut steps = 0;
-    while arm(&sys).reg.pc != done {
+    while arm(&sys).reg.pc() != done {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         steps += 1;
         assert!(steps < 10_000, "firmware did not finish");
@@ -225,7 +225,7 @@ fn asm_firmware_f2_fault_scenarios() {
 
     assert_eq!(record(&sys, 13).tag, 0, "no further exceptions");
     assert!(sys.scs0.active_stack().is_empty(), "back in Thread mode");
-    assert_eq!(arm(&sys).reg.sp_main, initial_sp);
+    assert_eq!(arm(&sys).reg.sp_main(), initial_sp);
 }
 
 #[test]
@@ -243,12 +243,12 @@ fn c_hardfault_handler_reads_bfar() {
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
     for _ in 0..2_000 {
-        if arm(&sys).reg.pc == done {
+        if arm(&sys).reg.pc() == done {
             break;
         }
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    assert_eq!(arm(&sys).reg.pc, done, "firmware did not finish");
+    assert_eq!(arm(&sys).reg.pc(), done, "firmware did not finish");
     let out = |i: u32| mem(&sys, 0x2003_F800 + 4 * i);
     assert_eq!(out(0), 1, "HardFault taken once");
     assert_eq!(out(1), cfsr::PRECISERR | cfsr::BFARVALID, "CFSR");
@@ -287,8 +287,8 @@ fn boot(code: &[u16]) -> Rp2350System {
     }
     sys.scs0.write(0xD08, VTOR);
     let s = arm_mut(&mut sys);
-    s.reg.pc = CODE;
-    s.reg.sp_main = STACK;
+    s.reg.set_pc(CODE);
+    s.reg.set_sp_main(STACK);
     sys
 }
 
@@ -334,7 +334,7 @@ fn halt_before_delivery_covers_the_f2_causes() {
         );
         assert_eq!(sys.scs0.cfsr(), 0, "{name}: nothing delivered");
         assert_eq!(sys.scs0.bfar(), 0, "{name}");
-        assert_eq!(arm(&sys).reg.pc, CODE, "{name}");
+        assert_eq!(arm(&sys).reg.pc(), CODE, "{name}");
     }
     // Exception return that cannot unstack: halts before UNSTKERR.
     // Handler-mode `bx lr` with MSP on unmapped space.
@@ -343,10 +343,10 @@ fn halt_before_delivery_covers_the_f2_causes() {
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.mode = essiun_rp2350::cpu::ExecMode::Handler;
+        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
-        s.reg.lr = EXC_RETURN_THREAD_MSP;
-        s.reg.sp_main = 0x3000_0000;
+        s.reg.set_lr(EXC_RETURN_THREAD_MSP);
+        s.reg.set_sp_main(0x3000_0000);
     }
     assert!(!sys.step_one());
     assert!(
@@ -365,19 +365,19 @@ fn deliver_unstacking_fault_on_the_full_system() {
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.mode = essiun_rp2350::cpu::ExecMode::Handler;
+        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
-        s.reg.lr = EXC_RETURN_THREAD_MSP;
-        s.reg.sp_main = 0x3000_0000;
+        s.reg.set_lr(EXC_RETURN_THREAD_MSP);
+        s.reg.set_sp_main(0x3000_0000);
     }
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs0.cfsr(), cfsr::UNSTKERR);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
     assert_eq!(sys.scs0.active_stack(), &[3]);
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, stub(3));
-    assert_eq!(s.reg.lr, EXC_RETURN_THREAD_MSP);
-    assert_eq!(s.reg.sp_main, 0x3000_0000);
+    assert_eq!(s.reg.pc(), stub(3));
+    assert_eq!(s.reg.lr(), EXC_RETURN_THREAD_MSP);
+    assert_eq!(s.reg.sp_main(), 0x3000_0000);
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn hardfault_whose_stacking_fails_locks_up() {
     assert_eq!(lockup.pc, CODE + 2);
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
-    assert_eq!(arm(&sys).reg.sp_main, 0x3000_0100, "nothing committed");
+    assert_eq!(arm(&sys).reg.sp_main(), 0x3000_0100, "nothing committed");
     assert!(sys.halt_reason().unwrap().contains("STKERR"));
 }
 
@@ -422,7 +422,7 @@ fn irq_entry_stacking_failure_is_derived_or_halts_before_delivery() {
         sys.set_fault_policy(policy);
         sys.nvic0.write_reg(0x100, 1);
         sys.nvic0.set_pending(0);
-        arm_mut(&mut sys).reg.sp_main = 0x3000_0100;
+        arm_mut(&mut sys).reg.set_sp_main(0x3000_0100);
         sys.step_one();
         match policy {
             FaultPolicy::Deliver => {
@@ -434,9 +434,9 @@ fn irq_entry_stacking_failure_is_derived_or_halts_before_delivery() {
                 assert_eq!(sys.scs0.active_stack(), &[3]);
                 assert!(sys.nvic0.is_pending(0));
                 let s = arm(&sys);
-                assert_eq!(s.reg.pc, stub(3));
-                assert_eq!(s.reg.sp_main, 0x3000_0100 - 32, "frame allocated");
-                assert_eq!(s.reg.lr, EXC_RETURN_THREAD_MSP);
+                assert_eq!(s.reg.pc(), stub(3));
+                assert_eq!(s.reg.sp_main(), 0x3000_0100 - 32, "frame allocated");
+                assert_eq!(s.reg.lr(), EXC_RETURN_THREAD_MSP);
             }
             FaultPolicy::HaltBeforeDelivery => {
                 assert!(sys.is_halted());
@@ -447,7 +447,7 @@ fn irq_entry_stacking_failure_is_derived_or_halts_before_delivery() {
                 );
                 assert_eq!(sys.scs0.cfsr(), 0, "nothing delivered or latched");
                 assert!(sys.scs0.active_stack().is_empty());
-                assert_eq!(arm(&sys).reg.sp_main, 0x3000_0100);
+                assert_eq!(arm(&sys).reg.sp_main(), 0x3000_0100);
             }
         }
     }
@@ -462,23 +462,23 @@ fn stack_in_space_silicon_answers_halts_instead_of_stkerr_or_unstkerr() {
     sys.scs0.write(0xD24, FAULTS_ENA);
     sys.nvic0.write_reg(0x100, 1);
     sys.nvic0.set_pending(0);
-    arm_mut(&mut sys).reg.sp_main = 0x1000_0100;
+    arm_mut(&mut sys).reg.set_sp_main(0x1000_0100);
     sys.step_one();
     assert!(sys.is_halted());
     assert_eq!(sys.scs0.cfsr(), 0, "no STKERR latched");
     assert!(sys.scs0.active_stack().is_empty());
     assert!(sys.nvic0.is_pending(0));
-    assert_eq!(arm(&sys).reg.sp_main, 0x1000_0100);
+    assert_eq!(arm(&sys).reg.sp_main(), 0x1000_0100);
 
     let mut sys = boot(&[0x4770]); // bx lr (Handler mode, SVCall active)
     sys.scs0.write(0xD24, FAULTS_ENA);
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.mode = essiun_rp2350::cpu::ExecMode::Handler;
+        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
-        s.reg.lr = EXC_RETURN_THREAD_MSP;
-        s.reg.sp_main = 0x1070_0000; // XIP beyond the flash image
+        s.reg.set_lr(EXC_RETURN_THREAD_MSP);
+        s.reg.set_sp_main(0x1070_0000); // XIP beyond the flash image
     }
     assert!(!sys.step_one());
     assert!(

@@ -79,14 +79,14 @@ fn setup(code: &[u16], control: u8) -> Rp2350System {
     sys.scs0.write(0xD08, VTOR);
     sys.scs0.write(0xD88, CPACR_FULL);
     let st = state_mut(&mut sys);
-    st.reg.pc = CODE_BASE;
-    st.reg.sp_main = STACK_TOP;
-    st.reg.lr = 0xFFFF_FFFF;
+    st.reg.set_pc(CODE_BASE);
+    st.reg.set_sp_main(STACK_TOP);
+    st.reg.set_lr(0xFFFF_FFFF);
     for i in 0..32 {
         st.reg.s[i] = 0x4000_0000 + i as u32;
     }
     st.reg.fpscr = 0x0040_0000;
-    st.reg.control = control;
+    st.reg.set_control(control);
     sys
 }
 
@@ -120,9 +120,9 @@ fn first_fp_instruction_saves_the_deferred_context_then_opens_its_own() {
     );
     assert!(!lspact(&sys), "LSPACT cleared");
     let st = state(&sys);
-    assert_eq!(st.reg.pc, CODE_BASE + 4, "the instruction then executes");
+    assert_eq!(st.reg.pc(), CODE_BASE + 4, "the instruction then executes");
     assert_eq!(st.reg.s[0], 0x4000_0001, "VMOV s0, s1");
-    assert_eq!(st.reg.control & FPCA, FPCA, "new FP context opened");
+    assert_eq!(st.reg.control() & FPCA, FPCA, "new FP context opened");
     assert_eq!(st.reg.fpscr, 0x0300_0000, "FPSCR = FPDSCR after the save");
 }
 
@@ -157,7 +157,7 @@ fn splimviol_skips_the_stores_but_clears_lspact() {
     step(&mut sys);
     assert_eq!(mem(&sys, AREA), 0, "nothing stored below the limit");
     assert!(!lspact(&sys));
-    assert_eq!(state(&sys).reg.pc, CODE_BASE + 4);
+    assert_eq!(state(&sys).reg.pc(), CODE_BASE + 4);
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn background_context_without_fpu_access_takes_nocp() {
     assert_eq!(mem(&sys, AREA), 0, "nothing stored");
     assert!(lspact(&sys), "abandoned instruction keeps LSPACT");
     // Stacked PC = the FP instruction (it did not retire).
-    let sp = state(&sys).reg.sp_main;
+    let sp = state(&sys).reg.sp_main();
     assert_eq!(mem(&sys, sp + 24), CODE_BASE);
 }
 
@@ -263,7 +263,7 @@ fn asm_firmware_lazy_fp_context_preservation() {
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
     let mut steps = 0;
-    while state(&sys).reg.pc != done {
+    while state(&sys).reg.pc() != done {
         step(&mut sys);
         steps += 1;
         assert!(steps < 50_000, "firmware did not finish");

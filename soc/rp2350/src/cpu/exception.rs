@@ -90,19 +90,23 @@ mod tests {
     fn setup_for_irq() -> (CpuState, MockBus, Nvic, Scs) {
         let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
         let state = CpuState {
-            reg: Registers {
-                pc: 0x2000_1000,
-                sp_main: 0x2004_0000,
-                r: {
-                    let mut r = [0u32; 13];
-                    r[0] = 0x11;
-                    r[1] = 0x22;
-                    r[2] = 0x33;
-                    r[3] = 0x44;
-                    r
-                },
-                lr: 0xAAAA,
-                ..Default::default()
+            reg: {
+                let mut reg = {
+                    let mut reg = Registers::default();
+                    reg.r = {
+                        let mut r = [0u32; 16];
+                        r[0] = 0x11;
+                        r[1] = 0x22;
+                        r[2] = 0x33;
+                        r[3] = 0x44;
+                        r
+                    };
+                    reg
+                };
+                reg.set_sp_main(0x2004_0000);
+                reg.set_lr(0xAAAA);
+                reg.set_pc(0x2000_1000);
+                reg
             },
             ..Default::default()
         };
@@ -123,15 +127,15 @@ mod tests {
     #[test]
     fn entry_stacks_and_vectors() {
         let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
-        let old_pc = state.pc;
-        let old_lr = state.lr;
+        let old_pc = state.pc();
+        let old_lr = state.lr();
         let old_sp = state.sp();
 
         exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
 
-        assert_eq!(state.pc, 0x2000_2000);
-        assert_eq!(state.mode, ExecMode::Handler);
-        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP);
+        assert_eq!(state.pc(), 0x2000_2000);
+        assert_eq!(state.mode(), ExecMode::Handler);
+        assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP);
         assert_eq!(state.sp(), old_sp - 32);
         assert_eq!(state.exception_number, 16);
 
@@ -155,10 +159,11 @@ mod tests {
     fn nested_entry_marks_handler_msp_exc_return() {
         let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
         let mut state = CpuState {
-            reg: Registers {
-                pc: 0x2000_1000,
-                sp_main: 0x2004_0000,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_sp_main(0x2004_0000);
+                reg.set_pc(0x2000_1000);
+                reg
             },
             ..Default::default()
         };
@@ -177,8 +182,8 @@ mod tests {
 
         nvic.set_pending(0);
         exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
-        assert_eq!(state.pc, 0x2000_2000);
-        assert_eq!(state.mode, ExecMode::Handler);
+        assert_eq!(state.pc(), 0x2000_2000);
+        assert_eq!(state.mode(), ExecMode::Handler);
         let sp_after_irq0 = state.sp();
 
         nvic.set_pending(1);
@@ -189,8 +194,8 @@ mod tests {
         );
 
         exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 1).unwrap();
-        assert_eq!(state.pc, 0x2000_3000);
-        assert_eq!(state.lr, EXC_RETURN_HANDLER_MSP);
+        assert_eq!(state.pc(), 0x2000_3000);
+        assert_eq!(state.lr(), EXC_RETURN_HANDLER_MSP);
         assert!(state.sp() < sp_after_irq0);
         assert_eq!(state.exception_number, 17);
     }

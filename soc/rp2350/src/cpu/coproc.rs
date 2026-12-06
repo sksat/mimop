@@ -432,10 +432,11 @@ mod tests {
 
     fn setup(hw1: u16, hw2: u16, cpacr: u32) -> (CpuState, CpacrBus) {
         let state = CpuState {
-            reg: Registers {
-                pc: BUS_BASE,
-                sp_main: 0x2004_0000,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_sp_main(0x2004_0000);
+                reg.set_pc(BUS_BASE);
+                reg
             },
             ..Default::default()
         };
@@ -485,9 +486,9 @@ mod tests {
     fn privilege_follows_mode_and_npriv() {
         let mut state = CpuState::default();
         assert!(is_privileged(&state), "reset Thread mode is privileged");
-        state.control |= 0x01; // nPRIV
+        state.set_control_bits(0x01); // nPRIV
         assert!(!is_privileged(&state));
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         assert!(is_privileged(&state), "Handler mode ignores nPRIV");
     }
 
@@ -508,7 +509,7 @@ mod tests {
             state.r[3] = 0x1234_5678;
             let err = execute_one(&mut state, &mut bus, &()).unwrap_err();
             assert_eq!(err, CpuError::NoCoprocessor, "{hw1:04X} {hw2:04X}");
-            assert_eq!(state.pc, BUS_BASE, "faulting insn must not retire");
+            assert_eq!(state.pc(), BUS_BASE, "faulting insn must not retire");
             assert_eq!(state.r[3], 0x1234_5678);
         }
     }
@@ -520,9 +521,10 @@ mod tests {
         ram.load(BUS_BASE, &MRC_P0_R3.0.to_le_bytes());
         ram.load(BUS_BASE + 2, &MRC_P0_R3.1.to_le_bytes());
         let mut state = CpuState {
-            reg: Registers {
-                pc: BUS_BASE,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_pc(BUS_BASE);
+                reg
             },
             ..Default::default()
         };
@@ -577,19 +579,19 @@ mod tests {
         assert_eq!(state.r[3], 0);
         // Unprivileged Thread mode (nPRIV=1): NOCP.
         let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_priv);
-        state.control |= 0x01;
+        state.set_control_bits(0x01);
         assert_eq!(
             execute_one(&mut state, &mut bus, &()).unwrap_err(),
             CpuError::NoCoprocessor
         );
         // Handler mode is privileged regardless of nPRIV.
         let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_priv);
-        state.control |= 0x01;
-        state.mode = ExecMode::Handler;
+        state.set_control_bits(0x01);
+        state.set_mode(ExecMode::Handler);
         execute_one(&mut state, &mut bus, &()).unwrap();
         // Full access (0b11) ignores privilege.
         let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, 0b11 << 8);
-        state.control |= 0x01;
+        state.set_control_bits(0x01);
         execute_one(&mut state, &mut bus, &()).unwrap();
     }
 
@@ -603,7 +605,7 @@ mod tests {
         state.r[3] = 0xCAFE_BABE;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0xCAFE_BABE);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]
@@ -612,7 +614,7 @@ mod tests {
         state.r[3] = 0xDEAD_BEEF;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]
@@ -622,7 +624,7 @@ mod tests {
         state.r[4] = 0xBBBB_BBBB;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!((state.r[2], state.r[4]), (0, 0));
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]
@@ -634,10 +636,10 @@ mod tests {
             for r in 0..13 {
                 state.r[r] = 0x1000 + r as u32;
             }
-            let before = state.r;
+            let before = state.r[..13].to_vec();
             execute_one(&mut state, &mut bus, &()).unwrap();
-            assert_eq!(state.r, before, "{hw1:04X} {hw2:04X}");
-            assert_eq!(state.pc, BUS_BASE + 4);
+            assert_eq!(state.r[..13], before, "{hw1:04X} {hw2:04X}");
+            assert_eq!(state.pc(), BUS_BASE + 4);
         }
     }
 
@@ -655,16 +657,16 @@ mod tests {
             (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v) = flags;
             state.apsr.q = true;
             state.apsr.ge = 0b1010;
-            let regs = state.r;
+            let regs = state.r[..13].to_vec();
             execute_one(&mut state, &mut bus, &()).unwrap();
-            assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
+            assert_eq!(state.pc(), BUS_BASE + 4, "Rt=15 must not branch");
             assert_eq!(
                 (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
                 flags
             );
             assert!(state.apsr.q);
             assert_eq!(state.apsr.ge, 0b1010);
-            assert_eq!(state.r, regs, "no general register is written");
+            assert_eq!(state.r[..13], regs, "no general register is written");
         }
     }
 
@@ -700,7 +702,7 @@ mod tests {
                 "nibble {nibble:04b}"
             );
             assert!(state.apsr.q, "Q is not part of APSR_nzcv");
-            assert_eq!(state.pc, 0);
+            assert_eq!(state.pc(), 0);
         }
     }
 
@@ -715,14 +717,15 @@ mod tests {
             crm: 0,
         };
         let mut state = CpuState {
-            reg: Registers {
-                pc: 0x1000,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_pc(0x1000);
+                reg
             },
             ..Default::default()
         };
         write_back(&mut state, &insn, CoprocResponse::Pair { lo: 1, hi: 2 });
-        assert_eq!(state.pc, 0x1000);
+        assert_eq!(state.pc(), 0x1000);
     }
 
     #[test]
@@ -813,7 +816,7 @@ mod tests {
         state.r[3] = 0x55;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0x55);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     // ----- CP4 / CP5 routing (Step 3, DCP) -----------------------------
@@ -833,7 +836,7 @@ mod tests {
     fn step(state: &mut CpuState, bus: &mut CpacrBus, insn: (u16, u16)) -> Result<(), CpuError> {
         bus.ram.load(BUS_BASE, &insn.0.to_le_bytes());
         bus.ram.load(BUS_BASE + 2, &insn.1.to_le_bytes());
-        state.pc = BUS_BASE;
+        state.set_pc(BUS_BASE);
         execute_one(state, bus, &())
     }
 
@@ -865,7 +868,7 @@ mod tests {
         step(&mut state, &mut bus, PCMP_P4_APSR).unwrap();
         assert!(state.apsr.n);
         assert!(state.coproc.dcp[0].engaged());
-        assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
+        assert_eq!(state.pc(), BUS_BASE + 4, "Rt=15 must not branch");
     }
 
     #[test]
@@ -877,7 +880,7 @@ mod tests {
                 execute_one(&mut state, &mut bus, &()).unwrap_err(),
                 CpuError::UndefinedInstruction { halfword: insn.0 }
             );
-            assert_eq!(state.pc, BUS_BASE);
+            assert_eq!(state.pc(), BUS_BASE);
             assert_eq!(state.r[3], 0x55);
             assert_eq!(state.coproc.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
         }
@@ -900,7 +903,7 @@ mod tests {
             ),
             "{err:?}"
         );
-        assert_eq!(state.pc, BUS_BASE);
+        assert_eq!(state.pc(), BUS_BASE);
         assert_eq!(state.r[1], 0x11);
     }
 
@@ -956,7 +959,7 @@ mod tests {
         let mut rcp = Rcp::default();
         run_with_rcp(&mut state, &mut bus, &mut rcp, 0).unwrap();
         assert_eq!(state.r[3], crate::cpu::rcp::RCP_FALSE);
-        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
     #[test]
@@ -971,7 +974,7 @@ mod tests {
                 kind: RcpFaultKind::InvalidInstruction
             }
         );
-        assert_eq!(state.pc, BUS_BASE);
+        assert_eq!(state.pc(), BUS_BASE);
         assert_eq!(state.r[9], 0x1234_5678);
     }
 

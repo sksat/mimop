@@ -193,7 +193,7 @@ fn asm_firmware_fault_scenarios() {
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
     assert_eq!(sys.scs0.active_stack(), &[3]);
-    assert_eq!(arm(&sys).reg.pc, at("hf_again_udf"), "lockup PC");
+    assert_eq!(arm(&sys).reg.pc(), at("hf_again_udf"), "lockup PC");
 }
 
 #[test]
@@ -210,12 +210,12 @@ fn c_hardfault_handler_reads_and_clears_cfsr() {
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
     for _ in 0..2_000 {
-        if arm(&sys).reg.pc == done {
+        if arm(&sys).reg.pc() == done {
             break;
         }
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    assert_eq!(arm(&sys).reg.pc, done, "firmware did not finish");
+    assert_eq!(arm(&sys).reg.pc(), done, "firmware did not finish");
     let out = |i: u32| mem(&sys, 0x2003_F800 + 4 * i);
     assert_eq!(out(0), 1, "HardFault taken once");
     assert_eq!(out(1), cfsr::UNDEFINSTR, "CFSR");
@@ -264,8 +264,8 @@ fn boot(code: &[u16]) -> Rp2350System {
     install_vectors(&mut sys);
     sys.scs0.write(0xD08, VTOR);
     let s = arm_mut(&mut sys);
-    s.reg.pc = CODE;
-    s.reg.sp_main = STACK;
+    s.reg.set_pc(CODE);
+    s.reg.set_sp_main(STACK);
     sys
 }
 
@@ -285,15 +285,15 @@ fn fault_on_core1_does_not_touch_core0_fault_state() {
     let CpuCore::Arm(c1) = &sys.core1 else {
         unreachable!()
     };
-    assert_eq!(c1.reg.pc, stub(3));
-    assert_eq!(mem(&sys, c1.reg.sp_main + 24), core1_entry);
+    assert_eq!(c1.reg.pc(), stub(3));
+    assert_eq!(mem(&sys, c1.reg.sp_main() + 24), core1_entry);
     // core0: untouched.
     assert_eq!(sys.scs0.cfsr(), 0);
     assert_eq!(sys.scs0.hfsr(), 0);
     assert_eq!(sys.scs0.vectactive(), 0);
     assert_eq!(sys.scs0.shcsr(), 0);
-    assert_eq!(arm(&sys).reg.pc, CODE);
-    assert_eq!(arm(&sys).reg.sp_main, STACK);
+    assert_eq!(arm(&sys).reg.pc(), CODE);
+    assert_eq!(arm(&sys).reg.sp_main(), STACK);
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn faultmask_turns_a_thread_fault_into_lockup() {
     assert_eq!(lockup.active_exception, 0, "Thread mode");
     assert_eq!(lockup.cause, FaultCause::UndefInstr);
     assert_eq!(lockup.pc, CODE + 2);
-    assert_eq!(arm(&sys).reg.sp_main, STACK, "nothing stacked");
+    assert_eq!(arm(&sys).reg.sp_main(), STACK, "nothing stacked");
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR);
     assert!(sys.halt_reason().unwrap().contains("Thread mode"));
 }
@@ -322,7 +322,7 @@ fn halt_before_delivery_keeps_the_raw_cpu_error() {
     assert!(reason.contains("UndefinedInstruction"), "{reason}");
     assert!(sys.lockup().is_none());
     assert_eq!(sys.scs0.cfsr(), 0, "nothing delivered");
-    assert_eq!(arm(&sys).reg.pc, CODE);
+    assert_eq!(arm(&sys).reg.pc(), CODE);
 }
 
 #[test]
@@ -352,8 +352,8 @@ fn usage_fault_handler_return_resumes_at_stacked_pc() {
     }
     let s = arm(&sys);
     assert_eq!(s.reg.r[0], 7, "resumed after the UDF");
-    assert_eq!(s.reg.pc, CODE + 4);
-    assert_eq!(s.reg.sp_main, STACK, "frame popped");
+    assert_eq!(s.reg.pc(), CODE + 4);
+    assert_eq!(s.reg.sp_main(), STACK, "frame popped");
     assert!(sys.scs0.active_stack().is_empty());
     assert_eq!(sys.scs0.shcsr(), shcsr::USGFAULTENA, "USGFAULTACT cleared");
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR, "sticky until W1C");
@@ -379,13 +379,13 @@ fn stacked_t_clear_faults_on_return() {
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
     assert_eq!(sys.scs0.vectactive(), 3);
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, stub(3));
+    assert_eq!(s.reg.pc(), stub(3));
     assert_eq!(
-        mem(&sys, s.reg.sp_main + 24),
+        mem(&sys, s.reg.sp_main() + 24),
         CODE + 2,
         "the MOVS after SVC"
     );
-    assert_eq!(mem(&sys, s.reg.sp_main + 28) & T_BIT, 0, "stacked T = 0");
+    assert_eq!(mem(&sys, s.reg.sp_main() + 28) & T_BIT, 0, "stacked T = 0");
     assert_eq!(s.reg.r[0], 0, "the MOVS never executed");
 }
 
@@ -447,9 +447,9 @@ fn svc_inside_it_block_enters_handler_with_itstate_cleared() {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
     }
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, 0x2001_2000, "in the SVCall handler");
+    assert_eq!(s.reg.pc(), 0x2001_2000, "in the SVCall handler");
     assert_eq!(s.it_state, 0, "exception entry clears ITSTATE");
-    let sp = s.reg.sp_main;
+    let sp = s.reg.sp_main();
     assert_eq!(mem(&sys, sp + 24), CODE + 6, "stacked PC = after the SVC");
     assert_eq!(
         mem(&sys, sp + 28) & IT_MASK,
@@ -468,7 +468,7 @@ fn svc_inside_it_block_enters_handler_with_itstate_cleared() {
     assert_eq!(s.reg.r[2], 0, "movne skipped (Z = 1)");
     assert_eq!(s.reg.r[3], 4);
     assert_eq!(s.it_state, 0);
-    assert_eq!(s.reg.pc, CODE + 10);
+    assert_eq!(s.reg.pc(), CODE + 10);
 }
 
 #[test]
@@ -484,9 +484,9 @@ fn nocp_inside_it_block_enters_handler_with_itstate_cleared() {
     assert_eq!(sys.scs0.cfsr(), cfsr::NOCP);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, 0x2001_2000);
+    assert_eq!(s.reg.pc(), 0x2001_2000);
     assert_eq!(s.it_state, 0, "exception entry clears ITSTATE");
-    let sp = s.reg.sp_main;
+    let sp = s.reg.sp_main();
     assert_eq!(mem(&sys, sp + 24), CODE + 4, "stacked PC = the VADD");
     assert_eq!(
         mem(&sys, sp + 28) & IT_MASK,
@@ -515,7 +515,7 @@ fn unmodelled_defined_encodings_halt_instead_of_undefinstr() {
         assert!(sys.lockup().is_none(), "{name}");
         assert_eq!(sys.scs0.cfsr(), 0, "{name}: no UNDEFINSTR");
         assert_eq!(sys.scs0.vectactive(), 0, "{name}");
-        assert_eq!(arm(&sys).reg.pc, CODE, "{name}: did not retire");
+        assert_eq!(arm(&sys).reg.pc(), CODE, "{name}: did not retire");
     }
 }
 
@@ -548,7 +548,7 @@ fn dcp_unimplemented_op_halts_under_deliver() {
     assert!(sys.lockup().is_none());
     assert_eq!(sys.scs0.cfsr(), 0);
     assert_eq!(sys.scs0.vectactive(), 0);
-    assert_eq!(arm(&sys).reg.pc, CODE);
+    assert_eq!(arm(&sys).reg.pc(), CODE);
 }
 
 #[test]
@@ -561,7 +561,7 @@ fn halt_before_delivery_leaves_pc_on_the_svc() {
     assert!(!sys.step_one());
     assert!(sys.halt_reason().unwrap().contains("SvcCall"));
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, CODE + 4, "PC stays on the SVC");
+    assert_eq!(s.reg.pc(), CODE + 4, "PC stays on the SVC");
     assert_eq!(s.it_state, 0x08, "ITSTATE not advanced");
     assert_eq!(sys.scs0.vectactive(), 0);
 }
@@ -576,9 +576,9 @@ fn thread_mode_exc_return_value_is_an_ordinary_branch() {
     arm_mut(&mut sys).reg.r[0] = EXC_RETURN_THREAD_MSP;
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     let s = arm(&sys);
-    assert_eq!(s.reg.pc, 0xFFFF_FFF8);
-    assert_eq!(s.reg.sp_main, STACK, "nothing unstacked");
-    assert_eq!(s.mode, essiun_rp2350::cpu::ExecMode::Thread);
+    assert_eq!(s.reg.pc(), 0xFFFF_FFF8);
+    assert_eq!(s.reg.sp_main(), STACK, "nothing unstacked");
+    assert_eq!(s.mode(), essiun_rp2350::cpu::ExecMode::Thread);
     assert!(sys.scs0.active_stack().is_empty());
 }
 
@@ -639,10 +639,10 @@ fn ldr_w_pc_and_ldm_pc_even_targets_deliver_without_retiring() {
         assert_eq!(sys.scs0.cfsr(), cfsr::INVSTATE, "{name}");
         assert_eq!(sys.scs0.hfsr(), hfsr::FORCED, "{name}");
         let s = arm(&sys);
-        assert_eq!(s.reg.pc, stub(3), "{name}");
+        assert_eq!(s.reg.pc(), stub(3), "{name}");
         assert_eq!(s.reg.r[0], base, "{name}: no base writeback");
         assert_eq!(s.reg.r[1], 0, "{name}: no register load");
-        let sp = s.reg.sp_main;
+        let sp = s.reg.sp_main();
         assert_eq!(mem(&sys, sp), base, "{name}: stacked r0");
         assert_eq!(mem(&sys, sp + 24), CODE, "{name}: stacked PC");
     }

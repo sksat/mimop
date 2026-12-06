@@ -3,8 +3,9 @@ use super::profile::MainlineProfile;
 use std::marker::PhantomData;
 
 /// CPU execution mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExecMode {
+    #[default]
     Thread,
     Handler,
 }
@@ -111,17 +112,18 @@ impl<P: MainlineProfile> Apsr<P> {
 #[derive(Debug, Eq)]
 #[repr(C)]
 pub struct Registers<P: MainlineProfile> {
-    pub r: [u32; 13], // R0-R12
-    pub sp_main: u32,
-    pub sp_process: u32,
-    pub lr: u32,
-    pub pc: u32,
+    /// `r[13]` is MSP iff Handler mode or CONTROL.SPSEL is clear.
+    pub r: [u32; 16], // R0-R12, active SP, LR, current PC
+    /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
+    pub(super) inactive_sp: u32,
     pub apsr: Apsr<P>,
     pub primask: bool,
     pub basepri: u8,     // 8-bit priority mask (upper 4 bits used on RP2350)
     pub faultmask: bool, // masks all exceptions except NMI
-    pub control: u8,     // bit 0: nPRIV, bit 1: SPSEL, bit 2: FPCA, bit 3: SFPA
-    pub mode: ExecMode,
+    /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
+    pub(super) control: u8, // bit 0: nPRIV, bit 1: SPSEL, bit 2: FPCA, bit 3: SFPA
+    /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
+    pub(super) mode: ExecMode,
     pub it_state: u8, // ITSTATE from EPSR (bits 26:25, 15:10)
     /// IPSR exception number (ARMv8-M `xPSR[8:0]`). 0 = Thread mode.
     /// Updated on exception entry/return so MRS / xPSR readers see the
@@ -166,10 +168,7 @@ impl<P: MainlineProfile> Clone for Registers<P> {
     fn clone(&self) -> Self {
         Self {
             r: self.r,
-            sp_main: self.sp_main,
-            sp_process: self.sp_process,
-            lr: self.lr,
-            pc: self.pc,
+            inactive_sp: self.inactive_sp,
             apsr: self.apsr,
             primask: self.primask,
             basepri: self.basepri,
@@ -189,11 +188,9 @@ impl<P: MainlineProfile> Clone for Registers<P> {
 
 impl<P: MainlineProfile> PartialEq for Registers<P> {
     fn eq(&self, other: &Self) -> bool {
+        // Mode and CONTROL determine which SP bank occupies r[13], so raw equality is architectural equality.
         self.r == other.r
-            && self.sp_main == other.sp_main
-            && self.sp_process == other.sp_process
-            && self.lr == other.lr
-            && self.pc == other.pc
+            && self.inactive_sp == other.inactive_sp
             && self.apsr == other.apsr
             && self.primask == other.primask
             && self.basepri == other.basepri
@@ -213,11 +210,8 @@ impl<P: MainlineProfile> PartialEq for Registers<P> {
 impl<P: MainlineProfile> Default for Registers<P> {
     fn default() -> Self {
         Self {
-            r: [0; 13],
-            sp_main: 0,
-            sp_process: 0,
-            lr: 0,
-            pc: 0,
+            r: [0; 16],
+            inactive_sp: 0,
             apsr: Apsr::default(),
             primask: false,
             basepri: 0,
@@ -236,22 +230,101 @@ impl<P: MainlineProfile> Default for Registers<P> {
 }
 
 impl<P: MainlineProfile> Registers<P> {
-    /// Get the active stack pointer value.
-    pub fn sp(&self) -> u32 {
-        if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
-            self.sp_main
-        } else {
-            self.sp_process
+    #[inline(always)]
+    pub fn mode(&self) -> ExecMode {
+        self.mode
+    }
+    #[inline(always)]
+    pub fn set_mode(&mut self, mode: ExecMode) {
+        let was_main = self.sp_is_main();
+        self.mode = mode;
+        if was_main != self.sp_is_main() {
+            std::mem::swap(&mut self.r[13], &mut self.inactive_sp);
         }
+    }
+    #[inline(always)]
+    pub fn control(&self) -> u8 {
+        self.control
+    }
+    #[inline(always)]
+    pub fn set_control(&mut self, control: u8) {
+        let was_main = self.sp_is_main();
+        self.control = control;
+        if was_main != self.sp_is_main() {
+            std::mem::swap(&mut self.r[13], &mut self.inactive_sp);
+        }
+    }
+    #[inline(always)]
+    pub fn set_control_bits(&mut self, mask: u8) {
+        self.set_control(self.control() | mask);
+    }
+    #[inline(always)]
+    pub fn clear_control_bits(&mut self, mask: u8) {
+        self.set_control(self.control() & !mask);
+    }
+    #[inline(always)]
+    pub fn sp_main(&self) -> u32 {
+        if self.sp_is_main() {
+            self.r[13]
+        } else {
+            self.inactive_sp
+        }
+    }
+    #[inline(always)]
+    pub fn sp_process(&self) -> u32 {
+        if self.sp_is_main() {
+            self.inactive_sp
+        } else {
+            self.r[13]
+        }
+    }
+    #[inline(always)]
+    pub fn set_sp_main(&mut self, value: u32) {
+        if self.sp_is_main() {
+            self.r[13] = value
+        } else {
+            self.inactive_sp = value
+        }
+    }
+    #[inline(always)]
+    pub fn set_sp_process(&mut self, value: u32) {
+        if self.sp_is_main() {
+            self.inactive_sp = value
+        } else {
+            self.r[13] = value
+        }
+    }
+    #[inline(always)]
+    pub fn pc(&self) -> u32 {
+        self.r[15]
+    }
+    #[inline(always)]
+    pub fn set_pc(&mut self, value: u32) {
+        self.r[15] = value;
+    }
+    #[inline(always)]
+    pub fn lr(&self) -> u32 {
+        self.r[14]
+    }
+    #[inline(always)]
+    pub fn set_lr(&mut self, value: u32) {
+        self.r[14] = value;
+    }
+    /// Get the active stack pointer value.
+    #[inline(always)]
+    pub fn sp(&self) -> u32 {
+        self.r[13]
     }
 
     /// True when the active stack pointer is MSP (Handler mode, or Thread
     /// mode with CONTROL.SPSEL = 0).
+    #[inline(always)]
     pub fn sp_is_main(&self) -> bool {
         self.mode == ExecMode::Handler || self.control & 0x02 == 0
     }
 
     /// Stack limit guarding the MSP (`main`) or the PSP.
+    #[inline(always)]
     pub fn sp_limit(&self, main: bool) -> u32 {
         if P::ARCH == MainlineArch::V7EM {
             0
@@ -263,45 +336,33 @@ impl<P: MainlineProfile> Registers<P> {
     }
 
     /// Set the active stack pointer value.
+    #[inline(always)]
     pub fn set_sp(&mut self, value: u32) {
-        if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
-            self.sp_main = value;
-        } else {
-            self.sp_process = value;
-        }
+        self.r[13] = value;
     }
 
     /// Read a register by number (0-15).
-    /// R13 = SP (active), R14 = LR, R15 = PC.
     #[inline(always)]
     pub fn read_reg(&self, reg: u8) -> u32 {
-        match reg {
-            0..=12 => self.r[reg as usize],
-            13 => self.sp(),
-            14 => self.lr,
-            15 => self.pc,
-            _ => invalid_register(reg),
-        }
+        debug_assert!(reg < 16, "invalid register number: {}", reg);
+        self.r[(reg & 15) as usize]
     }
 
     /// Write a register by number (0-15).
     #[inline(always)]
     pub fn write_reg(&mut self, reg: u8, value: u32) {
-        match reg {
-            0..=12 => self.r[reg as usize] = value,
-            13 => self.set_sp(value),
-            14 => self.lr = value,
-            15 => self.pc = value,
-            _ => invalid_register(reg),
-        }
+        debug_assert!(reg < 16, "invalid register number: {}", reg);
+        self.r[(reg & 15) as usize] = value;
     }
 
     /// Architectural PC value: current instruction address + 4.
+    #[inline(always)]
     pub fn architectural_pc(&self) -> u32 {
-        self.pc.wrapping_add(4)
+        self.pc().wrapping_add(4)
     }
 
     /// Base address for PC-relative loads (LDR Rd, `[PC, #imm]`).
+    #[inline(always)]
     pub fn literal_base_pc(&self) -> u32 {
         self.architectural_pc() & !3
     }
@@ -359,20 +420,14 @@ const FPU_REG_NAMES: [&str; 32] = [
     "s28", "s29", "s30", "s31",
 ];
 
-#[cold]
-#[inline(never)]
-fn invalid_register(reg: u8) -> ! {
-    panic!("invalid register number: {}", reg)
-}
-
 impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
     fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
         use essiun_core::board::RegValue;
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "sp" | "r13" => Some(RegValue::U32(self.sp())),
-            "lr" | "r14" => Some(RegValue::U32(self.lr)),
-            "pc" | "r15" => Some(RegValue::U32(self.pc)),
+            "lr" | "r14" => Some(RegValue::U32(self.lr())),
+            "pc" | "r15" => Some(RegValue::U32(self.pc())),
             "xpsr" => Some(RegValue::U32(self.xpsr())),
             "primask" => Some(RegValue::U32(u32::from(self.primask))),
             "basepri" => Some(RegValue::U32(u32::from(self.basepri))),
@@ -416,11 +471,11 @@ impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
         });
         entries.push(RegEntry {
             name: "lr",
-            value: RegValue::U32(self.lr),
+            value: RegValue::U32(self.lr()),
         });
         entries.push(RegEntry {
             name: "pc",
-            value: RegValue::U32(self.pc),
+            value: RegValue::U32(self.pc()),
         });
         entries.push(RegEntry {
             name: "xpsr",
@@ -467,7 +522,7 @@ impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
     }
 
     fn pc_byte_addr(&self) -> u32 {
-        self.pc
+        self.pc()
     }
 }
 
@@ -545,14 +600,14 @@ impl<P: MainlineProfile> std::ops::DerefMut for CpuState<P> {
 
 impl<P: MainlineProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
-        self.reg.pc as u64
+        self.reg.pc() as u64
     }
 
     fn gpr(&self, index: usize) -> Option<u64> {
         if index < 13 {
             Some(self.reg.r[index] as u64)
         } else if index == 14 {
-            Some(self.reg.lr as u64)
+            Some(self.reg.lr() as u64)
         } else {
             None
         }
@@ -573,13 +628,95 @@ impl<P: MainlineProfile> essiun_core::isa_spec::CpuSnapshot for CpuState<P> {
 mod tests {
     use super::*;
     use crate::mainline::test_profile::TestProfile;
+    use proptest::prelude::*;
     type Apsr = super::Apsr<TestProfile>;
     type CpuState = super::CpuState<TestProfile>;
+
+    #[derive(Default)]
+    struct StackModel {
+        msp: u32,
+        psp: u32,
+        mode: ExecMode,
+        control: u8,
+    }
+
+    impl StackModel {
+        fn main(&self) -> bool {
+            self.mode == ExecMode::Handler || self.control & 2 == 0
+        }
+        fn sp(&self) -> u32 {
+            if self.main() { self.msp } else { self.psp }
+        }
+        fn set_sp(&mut self, value: u32) {
+            if self.main() {
+                self.msp = value
+            } else {
+                self.psp = value
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn stack_banks_match_reference(ops in proptest::collection::vec((0u8..10, any::<u32>()), 0..300)) {
+            let mut state = CpuState::default();
+            let mut model = StackModel::default();
+            for (op, value) in ops {
+                match op {
+                    0 => { let mode = if value & 1 == 0 { ExecMode::Thread } else { ExecMode::Handler }; state.set_mode(mode); model.mode = mode; }
+                    1 => { state.set_control(value as u8); model.control = value as u8; }
+                    2 => { state.set_sp_main(value); model.msp = value; }
+                    3 => { state.set_sp_process(value); model.psp = value; }
+                    4 => { state.set_sp(value); model.set_sp(value); }
+                    5 => { state.write_reg(13, value); model.set_sp(value); }
+                    _ => {}
+                }
+                prop_assert_eq!(state.mode(), model.mode);
+                prop_assert_eq!(state.control(), model.control);
+                prop_assert_eq!(state.sp_main(), model.msp);
+                prop_assert_eq!(state.sp_process(), model.psp);
+                prop_assert_eq!(state.sp(), model.sp());
+                prop_assert_eq!(state.read_reg(13), model.sp());
+                prop_assert_eq!(state.sp_is_main(), model.main());
+            }
+        }
+    }
+
+    #[test]
+    fn stack_bank_selection_roundtrip() {
+        let mut state = CpuState::default();
+        state.set_sp_main(0x1000);
+        state.set_sp_process(0x2000);
+        state.set_control(2);
+        assert_eq!(state.sp(), 0x2000);
+        state.set_mode(ExecMode::Handler);
+        assert_eq!(state.sp(), 0x1000);
+        state.set_mode(ExecMode::Thread);
+        assert_eq!(state.sp(), 0x2000);
+        state.set_control(0);
+        assert_eq!(state.sp(), 0x1000);
+        state.set_control(0b1101);
+        assert_eq!(state.sp(), 0x1000);
+        assert_eq!((state.sp_main(), state.sp_process()), (0x1000, 0x2000));
+    }
+
+    #[test]
+    fn non_stack_control_bits_preserve_active_bank() {
+        let mut state = CpuState::default();
+        state.set_sp_main(0x1000);
+        state.set_sp_process(0x2000);
+        state.set_control(0x02);
+        for control in [0x03, 0x07, 0x0f, 0x02] {
+            state.set_control(control);
+            assert_eq!(state.read_reg(13), 0x2000);
+            assert_eq!((state.sp_main(), state.sp_process()), (0x1000, 0x2000));
+        }
+    }
 
     #[test]
     fn default_state() {
         let s = CpuState::default();
-        assert_eq!(s.pc, 0);
+        assert_eq!(s.pc(), 0);
         assert_eq!(s.sp(), 0);
         assert_eq!(s.mode, ExecMode::Thread);
         assert!(!s.primask);
@@ -591,27 +728,27 @@ mod tests {
     #[test]
     fn sp_uses_msp_in_thread_default() {
         let mut s = CpuState::default();
-        s.reg.sp_main = 0x20040000;
-        s.reg.sp_process = 0x20030000;
+        s.reg.set_sp_main(0x20040000);
+        s.reg.set_sp_process(0x20030000);
         assert_eq!(s.sp(), 0x20040000);
     }
 
     #[test]
     fn sp_uses_psp_when_spsel_set() {
         let mut s = CpuState::default();
-        s.reg.sp_main = 0x20040000;
-        s.reg.sp_process = 0x20030000;
-        s.reg.control = 0x02;
+        s.reg.set_sp_main(0x20040000);
+        s.reg.set_sp_process(0x20030000);
+        s.reg.set_control(0x02);
         assert_eq!(s.sp(), 0x20030000);
     }
 
     #[test]
     fn sp_uses_msp_in_handler_regardless_of_spsel() {
         let mut s = CpuState::default();
-        s.reg.sp_main = 0x20040000;
-        s.reg.sp_process = 0x20030000;
-        s.reg.control = 0x02;
-        s.reg.mode = ExecMode::Handler;
+        s.reg.set_sp_main(0x20040000);
+        s.reg.set_sp_process(0x20030000);
+        s.reg.set_control(0x02);
+        s.reg.set_mode(ExecMode::Handler);
         assert_eq!(s.sp(), 0x20040000);
     }
 
@@ -633,7 +770,7 @@ mod tests {
     #[test]
     fn architectural_pc_is_plus_4() {
         let mut s = CpuState::default();
-        s.reg.pc = 0x20000000;
+        s.reg.set_pc(0x20000000);
         assert_eq!(s.architectural_pc(), 0x20000004);
     }
 
@@ -725,9 +862,9 @@ mod tests {
         s.reg.r[0] = 0x1111_2222;
         s.reg.r[7] = 0xAABB_CCDD;
         s.reg.r[12] = 0xDEAD_BEEF;
-        s.reg.sp_main = 0x2004_0000;
-        s.reg.lr = 0x0000_BEEF;
-        s.reg.pc = 0x2000_1234;
+        s.reg.set_sp_main(0x2004_0000);
+        s.reg.set_lr(0x0000_BEEF);
+        s.reg.set_pc(0x2000_1234);
 
         // Lower-case and upper-case both resolve.
         assert_eq!(s.reg.get("r0"), Some(RegValue::U32(0x1111_2222)));
@@ -755,7 +892,7 @@ mod tests {
         s.reg.primask = true;
         s.reg.basepri = 0xF0;
         s.reg.faultmask = true;
-        s.reg.control = 0b1011;
+        s.reg.set_control(0b1011);
         s.reg.it_state = 0xCA; // Arbitrary ITSTATE byte.
 
         assert_eq!(s.reg.get("primask"), Some(RegValue::U32(1)));
@@ -875,8 +1012,8 @@ mod tests {
         use essiun_core::board::Registers as _;
         let mut s = CpuState::default();
         s.reg.r[5] = 0x55_5555;
-        s.reg.lr = 0xAA_AAAA;
-        s.reg.pc = 0xBB_BBBB;
+        s.reg.set_lr(0xAA_AAAA);
+        s.reg.set_pc(0xBB_BBBB);
         s.reg.primask = true;
         s.reg.basepri = 0x40;
         s.reg.s[3] = 0xDEAD_BEEF;

@@ -19,7 +19,7 @@ impl SemihostTarget for Rp2350System {
             let CpuCore::Arm(cpu) = (if core == 0 { &self.core0 } else { &self.core1 }) else {
                 continue;
             };
-            let pc = cpu.reg.pc;
+            let pc = cpu.reg.pc();
             if pc & 1 != 0 || !cpu.reg.epsr_t {
                 continue;
             }
@@ -59,7 +59,8 @@ impl SemihostTarget for Rp2350System {
             unreachable!("pending is ARM-only")
         };
         cpu.reg.r[0] = r0;
-        cpu.reg.pc = cpu.reg.pc.wrapping_add(2);
+        let value = cpu.reg.pc().wrapping_add(2);
+        cpu.reg.set_pc(value);
         if cpu.reg.it_state & 0x0f != 0 {
             // ARMv8-M ARM ITAdvance(): end the block if ITSTATE[2:0] is zero;
             // otherwise shift ITSTATE[4:0] left one bit.
@@ -86,8 +87,8 @@ mod tests {
         let mut s = Rp2350System::new();
         RttMemory::write_memory(&mut s, PC, &insn.to_le_bytes());
         if let CpuCore::Arm(c) = &mut s.core0 {
-            c.reg.pc = PC;
-            c.reg.sp_main = 0x2008_0000;
+            c.reg.set_pc(PC);
+            c.reg.set_sp_main(0x2008_0000);
         }
         s
     }
@@ -171,7 +172,7 @@ mod tests {
         s.semihost_complete(0, value);
         assert_eq!(host.take_stdout(), b"hi\n");
         if let CpuCore::Arm(c) = &mut s.core0 {
-            assert_eq!(c.reg.pc, PC + 2);
+            assert_eq!(c.reg.pc(), PC + 2);
             c.reg.r[0] = 0x18;
             c.reg.r[1] = 0x20026;
         }
@@ -222,7 +223,7 @@ mod tests {
                 panic!("ARM expected")
             };
             assert_eq!(cpu.reg.it_state, expected_after_bkpt);
-            assert_eq!(cpu.reg.pc, PC + 4);
+            assert_eq!(cpu.reg.pc(), PC + 4);
             assert!(s.step_one());
             let CpuCore::Arm(cpu) = &s.core0 else {
                 panic!("ARM expected")

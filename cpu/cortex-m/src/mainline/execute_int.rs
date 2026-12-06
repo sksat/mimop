@@ -358,7 +358,8 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             } else {
                 bus.read8(ctx, base.wrapping_add(index))? as u32
             };
-            state.pc = state.architectural_pc().wrapping_add(entry * 2);
+            let value = state.architectural_pc().wrapping_add(entry * 2);
+            state.set_pc(value);
             Ok(false)
         }
 

@@ -82,8 +82,8 @@ fn image_def_entry_point_overrides_direct_elf_and_e_entry() {
     let CpuCore::Arm(state) = &sys.core0 else {
         panic!("ARM core required");
     };
-    assert_eq!(state.reg.pc, 0x1000_0456);
-    assert_eq!(state.reg.sp_main, 0x2008_2000);
+    assert_eq!(state.reg.pc(), 0x1000_0456);
+    assert_eq!(state.reg.sp_main(), 0x2008_2000);
     assert_eq!(state.reg.msplim, 0x2008_1000);
     assert_eq!(sys.scs0.vtor(), XIP_BASE);
 }
@@ -130,8 +130,8 @@ fn sram_elf_after_image_def_uses_direct_elf_and_resets_msplim() {
     let CpuCore::Arm(state) = &sys.core0 else {
         panic!("ARM core required");
     };
-    assert_eq!(state.reg.pc, 0x2000_012A);
-    assert_eq!(state.reg.sp_main, 0x2008_3000);
+    assert_eq!(state.reg.pc(), 0x2000_012A);
+    assert_eq!(state.reg.sp_main(), 0x2008_3000);
     assert_eq!(state.reg.msplim, 0);
     assert_eq!(sys.scs0.vtor(), sram_base);
 }
@@ -155,7 +155,7 @@ fn shorter_xip_elf_after_image_def_uses_direct_elf() {
     let CpuCore::Arm(state) = &sys.core0 else {
         panic!("ARM core required");
     };
-    assert_eq!(state.reg.pc, 0x1000_018A);
-    assert_eq!(state.reg.sp_main, 0x2008_4000);
+    assert_eq!(state.reg.pc(), 0x1000_018A);
+    assert_eq!(state.reg.sp_main(), 0x2008_4000);
     assert_eq!(sys.scs0.vtor(), XIP_BASE);
 }

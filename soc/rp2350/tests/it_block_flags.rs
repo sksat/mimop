@@ -37,10 +37,11 @@ fn machine(code: &[u16], regs: [u32; 8]) -> (CpuState, MockBus) {
         bus.load(BASE + 2 * i as u32, &hw.to_le_bytes());
     }
     let mut state = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: BASE + 0x1000,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(BASE + 0x1000);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -91,7 +92,7 @@ fn outside_it_block_16bit_data_processing_sets_flags() {
     for &(name, insn, r0, r1, r2) in NON_FLAG_SETTING_IN_IT {
         let s = run(&[insn], [r0, r1, r2, 0, 0, 0, 0, 0], 1);
         assert_ne!(s.reg.apsr, INIT_FLAGS, "{name}: flags must update");
-        assert_eq!(s.reg.pc, BASE + 2, "{name}");
+        assert_eq!(s.reg.pc(), BASE + 2, "{name}");
     }
 }
 
@@ -102,10 +103,10 @@ fn inside_it_block_16bit_data_processing_leaves_flags_alone() {
         let outside = run(&[insn], regs, 1);
         let inside = run(&[IT_EQ, insn], regs, 2);
         // Same data result as the flag-setting form ...
-        assert_eq!(inside.reg.r, outside.reg.r, "{name}: result");
+        assert_eq!(inside.reg.r[..13], outside.reg.r[..13], "{name}: result");
         // ... but APSR untouched (C included, for the shifts).
         assert_eq!(inside.reg.apsr, INIT_FLAGS, "{name}: flags must not update");
-        assert_eq!(inside.reg.pc, BASE + 4, "{name}");
+        assert_eq!(inside.reg.pc(), BASE + 4, "{name}");
         assert_eq!(inside.reg.it_state, 0, "{name}");
     }
 }
@@ -130,7 +131,7 @@ fn ite_eq_conditional_increment_takes_only_the_then_arm() {
     let s = run(&code, [7, 7, 0, 0, 0, 0, 5, 0], 4);
     assert_eq!(s.reg.r[6], 6, "addeq ran, movne skipped");
     assert!(s.reg.apsr.z, "Z from the CMP survives the IT block");
-    assert_eq!(s.reg.pc, BASE + 8);
+    assert_eq!(s.reg.pc(), BASE + 8);
     assert_eq!(s.reg.it_state, 0);
 
     // r1 != r0: the else arm runs.

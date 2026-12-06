@@ -560,7 +560,7 @@ fn lockup(core: u32, state: &CpuState, scs: &Scs, cause: FaultCause) -> Lockup {
         core,
         active_exception: scs.vectactive(),
         cause,
-        pc: state.pc,
+        pc: state.pc(),
     }
 }
 
@@ -759,7 +759,7 @@ fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
     // UpdateFPCCR describes the context being interrupted: capture it
     // before the push commits the handler state.
     let capture =
-        (lspen && state.control & FPCA_BIT != 0).then(|| lazy_fp_capture(state, scs, nvic, exec));
+        (lspen && state.control() & FPCA_BIT != 0).then(|| lazy_fp_capture(state, scs, nvic, exec));
     match push_exception_frame(state, bus, ctx, target.number(), vector, lspen) {
         Ok(lazy) => {
             if let (Some(fpcar), Some(capture)) = (lazy, capture) {
@@ -800,7 +800,7 @@ fn lazy_fp_capture(state: &CpuState, scs: &Scs, nvic: &Nvic, exec: i16) -> (u32,
     if !is_privileged(state) {
         bits |= fpccr::USER;
     }
-    if state.mode == ExecMode::Thread {
+    if state.mode() == ExecMode::Thread {
         bits |= fpccr::THREAD;
     }
     if exec > -1 {
@@ -1233,11 +1233,12 @@ mod tests {
             bus.load(VTOR + 4 * n as u32, &(handler(n) | 1).to_le_bytes());
         }
         let state = CpuState {
-            reg: Registers {
-                pc: PC,
-                sp_main: SP,
-                lr: 0x1234_5679,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_sp_main(SP);
+                reg.set_lr(0x1234_5679);
+                reg.set_pc(PC);
+                reg
             },
             ..Default::default()
         };
@@ -1367,12 +1368,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(taken, Exception::UsageFault);
-        assert_eq!(state.pc, handler(6));
+        assert_eq!(state.pc(), handler(6));
         assert!(state.epsr_t);
-        assert_eq!(state.mode, ExecMode::Handler);
+        assert_eq!(state.mode(), ExecMode::Handler);
         assert_eq!(state.exception_number, 6);
-        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP);
-        let sp = state.sp_main;
+        assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP);
+        let sp = state.sp_main();
         assert_eq!(sp, SP - 32);
         assert_eq!(stacked(&mut bus, sp, 0), 0xAAAA_0000);
         assert_eq!(stacked(&mut bus, sp, 5), 0x1234_5679);
@@ -1398,7 +1399,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(taken, Exception::HardFault);
-        assert_eq!(state.pc, handler(3));
+        assert_eq!(state.pc(), handler(3));
         assert_eq!(state.exception_number, 3);
         assert_eq!(scs.cfsr(), cfsr::NOCP);
         assert_eq!(scs.hfsr(), hfsr::FORCED);
@@ -1415,7 +1416,7 @@ mod tests {
         nvic.write_reg(0x400, 0x40);
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         let taken = deliver_sync_fault(
             0,
             &mut state,
@@ -1427,7 +1428,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(taken, Exception::HardFault);
-        assert_eq!(state.lr, EXC_RETURN_HANDLER_MSP);
+        assert_eq!(state.lr(), EXC_RETURN_HANDLER_MSP);
         assert_eq!(scs.hfsr(), hfsr::FORCED);
         assert_eq!(scs.cfsr(), cfsr::INVSTATE);
         assert_eq!(scs.active_stack(), &[16, 3]);
@@ -1457,7 +1458,7 @@ mod tests {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::USGFAULTENA);
         state.faultmask = true;
-        let before_sp = state.sp_main;
+        let before_sp = state.sp_main();
         let err = deliver_sync_fault(
             0,
             &mut state,
@@ -1477,7 +1478,7 @@ mod tests {
                 pc: PC,
             }
         );
-        assert_eq!(state.sp_main, before_sp, "nothing stacked");
+        assert_eq!(state.sp_main(), before_sp, "nothing stacked");
         assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR, "cause still latched");
     }
 
@@ -1485,7 +1486,7 @@ mod tests {
     fn fault_inside_hardfault_locks_up() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.push_active(3);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         let err = deliver_sync_fault(
             1,
             &mut state,
@@ -1550,7 +1551,7 @@ mod tests {
             FaultCause::UndefInstr,
         )
         .unwrap();
-        assert_eq!(state.pc, 0x2000_3000);
+        assert_eq!(state.pc(), 0x2000_3000);
         assert!(!state.epsr_t, "EPSR.T follows vector bit 0");
     }
 
@@ -1564,7 +1565,7 @@ mod tests {
         scs.write(0xD08, vtor);
         let mut small = MockBus::new(0x2000_0000, (vtor + 16 - 0x2000_0000) as usize);
         small.load(vtor + 12, &(handler(3) | 1).to_le_bytes());
-        state.sp_main = vtor - 0x100;
+        state.set_sp_main(vtor - 0x100);
         let taken = deliver_sync_fault(
             0,
             &mut state,
@@ -1577,13 +1578,13 @@ mod tests {
         .unwrap();
         assert_eq!(taken, Exception::HardFault);
         assert_eq!(scs.hfsr(), hfsr::VECTTBL);
-        assert_eq!(state.pc, handler(3));
+        assert_eq!(state.pc(), handler(3));
     }
 
     #[test]
     fn hardfault_stacking_failure_with_busfault_disabled_locks_up_without_committing() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
-        state.sp_main = 0x3000_0000; // no slave
+        state.set_sp_main(0x3000_0000); // no slave
         let err = deliver_sync_fault(
             0,
             &mut state,
@@ -1598,9 +1599,9 @@ mod tests {
             err.cause,
             FaultCause::StackingBus { exception: 3, .. }
         ));
-        assert_eq!(state.pc, PC);
-        assert_eq!(state.sp_main, 0x3000_0000);
-        assert_eq!(state.mode, ExecMode::Thread);
+        assert_eq!(state.pc(), PC);
+        assert_eq!(state.sp_main(), 0x3000_0000);
+        assert_eq!(state.mode(), ExecMode::Thread);
         assert!(scs.active_stack().is_empty());
         assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
     }
@@ -1706,12 +1707,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(taken, Exception::BusFault);
-        assert_eq!(state.pc, handler(5));
+        assert_eq!(state.pc(), handler(5));
         assert_eq!(scs.cfsr(), cfsr::PRECISERR | cfsr::BFARVALID);
         assert_eq!(scs.bfar(), 0x3000_0010);
         assert_eq!(scs.hfsr(), 0);
         assert!(scs.shcsr() & shcsr::BUSFAULTACT != 0);
-        assert_eq!(stacked(&mut bus, state.sp_main, 6), PC);
+        assert_eq!(stacked(&mut bus, state.sp_main(), 6), PC);
     }
 
     #[test]
@@ -1805,7 +1806,7 @@ mod tests {
         nvic.write_reg(0x100, 1);
         nvic.write_reg(0x400, 0x80); // IRQ0 = 8, BusFault = 0
         nvic.set_pending(0);
-        state.sp_main = MEM_END + 8; // frame = MEM_END - 24 .. MEM_END + 8
+        state.set_sp_main(MEM_END + 8); // frame = MEM_END - 24 .. MEM_END + 8
         let taken = take_exception(
             0,
             &mut state,
@@ -1822,10 +1823,10 @@ mod tests {
         assert!(nvic.is_pending(0), "the original IRQ stays pending");
         assert!(!nvic.is_active(0));
         assert_eq!(scs.active_stack(), &[5]);
-        assert_eq!(state.pc, handler(5));
-        assert_eq!(state.mode, ExecMode::Handler);
-        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP);
-        assert_eq!(state.sp_main, MEM_END - 24, "frame allocated");
+        assert_eq!(state.pc(), handler(5));
+        assert_eq!(state.mode(), ExecMode::Handler);
+        assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP);
+        assert_eq!(state.sp_main(), MEM_END - 24, "frame allocated");
         for a in (MEM_END - 24..MEM_END).step_by(4) {
             assert_eq!(bus.peek_u32(a), 0, "no frame word written at {a:#x}");
         }
@@ -1838,7 +1839,7 @@ mod tests {
         scs.write(0xD18, 0x0000_F000); // BusFault = 15
         nvic.write_reg(0x100, 1);
         nvic.set_pending(0); // IRQ0 = 0
-        state.sp_main = MEM_END + 8;
+        state.set_sp_main(MEM_END + 8);
         let taken = take_exception(
             0,
             &mut state,
@@ -1856,7 +1857,7 @@ mod tests {
             scs.shcsr_bit(shcsr::BUSFAULTPENDED),
             "derived BusFault pended"
         );
-        assert_eq!(state.pc, handler(16));
+        assert_eq!(state.pc(), handler(16));
         assert_eq!(scs.cfsr(), cfsr::STKERR);
         // BusFault (15) cannot preempt IRQ0 (0); after it returns it can.
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
@@ -1870,8 +1871,8 @@ mod tests {
         nvic.write_reg(0x400, 0x80); // IRQ0 = 8, BusFault = 0
         nvic.set_pending(0);
         scs.write(crate::scs::OFFSET_FPCCR, fpccr::ASPEN); // eager (LSPEN = 0)
-        state.control |= 0x04; // FPCA: 104-byte extended frame
-        state.sp_main = MEM_END + 0x40; // only the FP words cross MEM_END
+        state.set_control_bits(0x04); // FPCA: 104-byte extended frame
+        state.set_sp_main(MEM_END + 0x40); // only the FP words cross MEM_END
         let taken = take_exception(
             0,
             &mut state,
@@ -1885,8 +1886,8 @@ mod tests {
         assert_eq!(taken, Exception::BusFault);
         assert_eq!(scs.cfsr(), cfsr::STKERR);
         assert!(nvic.is_pending(0));
-        assert_eq!(state.sp_main, MEM_END - 0x28, "extended frame allocated");
-        assert_eq!(state.lr, 0xFFFF_FFE9, "EXC_RETURN keeps FType = 0");
+        assert_eq!(state.sp_main(), MEM_END - 0x28, "extended frame allocated");
+        assert_eq!(state.lr(), 0xFFFF_FFE9, "EXC_RETURN keeps FType = 0");
         for a in (MEM_END - 0x28..MEM_END).step_by(4) {
             assert_eq!(bus.peek_u32(a), 0, "no frame word written at {a:#x}");
         }
@@ -1896,7 +1897,7 @@ mod tests {
     fn extended_frame_below_msplim_is_a_derived_stkof() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::USGFAULTENA);
-        state.control |= 0x04;
+        state.set_control_bits(0x04);
         state.msplim = SP - 64; // a basic frame fits, the extended one not
         let taken = deliver_sync_fault(
             0,
@@ -1910,7 +1911,7 @@ mod tests {
         .unwrap();
         assert_eq!(taken, Exception::UsageFault);
         assert_eq!(scs.cfsr(), cfsr::STKOF);
-        assert_eq!(state.sp_main, SP - 64, "SP set to the limit");
+        assert_eq!(state.sp_main(), SP - 64, "SP set to the limit");
         for a in (SP - 104..SP).step_by(4) {
             assert_eq!(bus.peek_u32(a), 0, "nothing stacked at {a:#x}");
         }
@@ -1925,7 +1926,7 @@ mod tests {
         scs.write(0xD24, shcsr::BUSFAULTENA);
         nvic.write_reg(0x100, 1);
         nvic.set_pending(0);
-        state.sp_main = 0x1000_0100;
+        state.set_sp_main(0x1000_0100);
         let err = take_exception(
             0,
             &mut state,
@@ -1942,8 +1943,8 @@ mod tests {
         ));
         assert_eq!(scs.cfsr(), 0, "no STKERR for an emulator gap");
         assert!(nvic.is_pending(0));
-        assert_eq!(state.sp_main, 0x1000_0100);
-        assert_eq!(state.pc, PC);
+        assert_eq!(state.sp_main(), 0x1000_0100);
+        assert_eq!(state.pc(), PC);
         assert!(scs.active_stack().is_empty());
     }
 
@@ -1971,8 +1972,8 @@ mod tests {
         );
         assert_eq!(scs.cfsr(), cfsr::STKOF);
         assert!(scs.shcsr_bit(shcsr::SVCALLPENDED), "SVCall left pending");
-        assert_eq!(state.sp_main, SP - 16, "SP set to the limit");
-        assert_eq!(state.pc, handler(6));
+        assert_eq!(state.sp_main(), SP - 16, "SP set to the limit");
+        assert_eq!(state.pc(), handler(6));
         for a in (SP - 32..SP).step_by(4) {
             assert_eq!(bus.peek_u32(a), 0, "nothing stacked at {a:#x}");
         }
@@ -1981,8 +1982,8 @@ mod tests {
     #[test]
     fn psp_frame_uses_psplim() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
-        state.control = 0x02; // Thread on PSP
-        state.sp_process = 0x2003_0000;
+        state.set_control(0x02); // Thread on PSP
+        state.set_sp_process(0x2003_0000);
         state.psplim = 0x2003_0000;
         state.msplim = 0x2004_0000; // not consulted for a PSP frame
         let taken = deliver_sync_fault(
@@ -2006,7 +2007,7 @@ mod tests {
             }
         ));
         assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKOF);
-        assert_eq!(state.sp_process, 0x2003_0000, "nothing committed");
+        assert_eq!(state.sp_process(), 0x2003_0000, "nothing committed");
         let _ = bus;
     }
 
@@ -2026,9 +2027,9 @@ mod tests {
         )
         .unwrap();
         // The handler moved MSP onto unmapped memory before returning.
-        state.sp_main = 0x3000_0000;
+        state.set_sp_main(0x3000_0000);
         state.faultmask = true;
-        let exc_return = state.lr;
+        let exc_return = state.lr();
         let err = crate::cpu::exception::exception_return(
             &mut state,
             &mut bus,
@@ -2037,7 +2038,7 @@ mod tests {
             exc_return,
         )
         .unwrap_err();
-        assert_eq!(state.sp_main, 0x3000_0000, "nothing unstacked");
+        assert_eq!(state.sp_main(), 0x3000_0000, "nothing unstacked");
         let taken = deliver_unstacking_fault(
             0,
             &mut state,
@@ -2059,9 +2060,9 @@ mod tests {
         );
         assert!(!nvic.is_active(0));
         assert!(!state.faultmask, "the return cleared FAULTMASK");
-        assert_eq!(state.lr, exc_return, "tail-chained: same EXC_RETURN");
-        assert_eq!(state.sp_main, 0x3000_0000, "frame left in place");
-        assert_eq!(state.pc, handler(3));
+        assert_eq!(state.lr(), exc_return, "tail-chained: same EXC_RETURN");
+        assert_eq!(state.sp_main(), 0x3000_0000, "frame left in place");
+        assert_eq!(state.pc(), handler(3));
         assert_eq!(state.exception_number, 3);
     }
 
@@ -2070,7 +2071,7 @@ mod tests {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::BUSFAULTENA);
         scs.push_active(11);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         state.exception_number = 11;
         let taken = deliver_unstacking_fault(
             0,
@@ -2097,7 +2098,7 @@ mod tests {
         scs.push_active(3);
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         let err = deliver_unstacking_fault(
             0,
             &mut state,
@@ -2230,7 +2231,7 @@ mod tests {
             Exception::Nmi
         );
         assert!(!scs.nmi_pending(), "entry clears PENDNMISET");
-        assert_eq!(state.pc, handler(2));
+        assert_eq!(state.pc(), handler(2));
         assert_eq!(scs.vectactive(), 2);
         assert!(scs.shcsr() & shcsr::NMIACT != 0);
         assert_eq!(execution_priority(&state, &scs, &nvic), -2);
@@ -2245,7 +2246,7 @@ mod tests {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::USGFAULTENA);
         scs.push_active(2);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         let err = deliver_sync_fault(
             0,
             &mut state,
@@ -2266,7 +2267,7 @@ mod tests {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::BUSFAULTENA);
         scs.push_active(2);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         state.faultmask = true;
         deliver_unstacking_fault(
             0,
@@ -2304,7 +2305,7 @@ mod tests {
             Exception::SysTick,
         );
         assert!(!scs.pendst_set(), "entry clears PENDSTSET");
-        assert_eq!(state.pc, handler(15));
+        assert_eq!(state.pc(), handler(15));
         assert!(scs.shcsr() & shcsr::SYSTICKACT != 0);
         // PendSV (8) cannot preempt SysTick (4).
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
@@ -2371,7 +2372,7 @@ mod tests {
         // ... but Thread mode is still preempted.
         scs.pop_active();
         nvic.clear_active(0);
-        state.mode = ExecMode::Thread;
+        state.set_mode(ExecMode::Thread);
         assert_eq!(
             highest_pending(&state, &scs, &nvic),
             Some(Exception::Irq(1))
@@ -2441,7 +2442,7 @@ mod tests {
         nvic.write_reg(0x400, 0x30); // IRQ0 = 3
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         scs.write(0xD0C, 0x05FA_0400); // 2 and 3 share group 2
         let taken = deliver_sync_fault(
             0,
@@ -2578,11 +2579,11 @@ mod tests {
         let taken =
             deliver_sync_fault(0, &mut state, &mut bus, &(), &mut nvic, &mut scs, cause).unwrap();
         assert_eq!(taken, Exception::MemManage);
-        assert_eq!(state.pc, handler(4));
+        assert_eq!(state.pc(), handler(4));
         assert_eq!(scs.cfsr(), cfsr::IACCVIOL, "MMARVALID clear");
         assert_eq!(scs.mmfar(), 0x1234_5678, "MMFAR untouched");
         assert!(scs.shcsr() & shcsr::MEMFAULTACT != 0);
-        let sp = state.sp_main;
+        let sp = state.sp_main();
         assert_eq!(stacked(&mut bus, sp, 6), PC);
     }
 
@@ -2593,7 +2594,7 @@ mod tests {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         scs.write(0xD24, shcsr::BUSFAULTENA);
         scs.write(0xD20, 0x00F0_0000);
-        state.sp_main = 0x2008_2010; // frame entirely past the end of SRAM
+        state.set_sp_main(0x2008_2010); // frame entirely past the end of SRAM
         scs.set_pendsv(true);
         let taken = take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::PendSv);
         assert_eq!(taken, Exception::BusFault);
@@ -2791,7 +2792,7 @@ mod tests {
     /// enabled (MemManage not).
     fn setup_fp() -> (CpuState, MockBus, Nvic, Scs) {
         let (mut state, bus, nvic, mut scs) = setup();
-        state.control |= FPCA;
+        state.set_control_bits(FPCA);
         state.s[0] = 0x3F80_0000;
         scs.write(0xD24, shcsr::BUSFAULTENA | shcsr::USGFAULTENA);
         (state, bus, nvic, scs)
@@ -2806,7 +2807,7 @@ mod tests {
         let taken = take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
         assert_eq!(taken, Exception::SvCall);
         let frame = SP - 104;
-        assert_eq!(state.sp_main, frame);
+        assert_eq!(state.sp_main(), frame);
         assert_eq!(scs.fpcar(), frame + 0x20);
         assert_eq!(
             scs.fpccr(),
@@ -2827,7 +2828,7 @@ mod tests {
     #[test]
     fn lazy_entry_capture_follows_the_interrupted_context() {
         let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
-        state.control |= 0x01; // nPRIV
+        state.set_control_bits(0x01); // nPRIV
         take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
         assert_ne!(scs.fpccr() & fpccr::USER, 0, "unprivileged Thread");
 
@@ -2837,7 +2838,7 @@ mod tests {
         nvic.write_reg(0x400, 0x20);
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
+        state.set_mode(ExecMode::Handler);
         take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::Nmi);
         let f = scs.fpccr();
         assert_eq!(f & (fpccr::THREAD | fpccr::USER), 0, "privileged Handler");
@@ -2871,7 +2872,7 @@ mod tests {
     #[test]
     fn basic_frame_entry_leaves_fpccr_alone() {
         let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
-        state.control &= !FPCA;
+        state.clear_control_bits(FPCA);
         take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
         assert_eq!(scs.fpccr(), fpccr::RESET);
     }
@@ -2915,14 +2916,14 @@ mod tests {
     fn lazy_bus_fault_that_can_preempt_is_pended_and_terminates() {
         let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
         scs.activate_lazy_fp(0x3000_0000, fpccr::HFRDY | fpccr::BFRDY);
-        state.control &= !FPCA;
+        state.clear_control_bits(FPCA);
         let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
         assert_eq!(out, Ok(LazyFpOutcome::Terminated));
         assert_eq!(scs.cfsr(), cfsr::LSPERR, "no BFARVALID");
         assert_eq!(scs.hfsr(), 0);
         assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
         assert_ne!(scs.fpccr() & fpccr::LSPACT, 0, "LSPACT kept");
-        assert_eq!(state.pc, PC, "nothing entered yet");
+        assert_eq!(state.pc(), PC, "nothing entered yet");
         assert_eq!(
             highest_pending(&state, &scs, &nvic),
             Some(Exception::BusFault)
@@ -2935,7 +2936,7 @@ mod tests {
     fn lazy_fault_without_its_rdy_bit_escalates_to_hardfault() {
         let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
         scs.activate_lazy_fp(0x3000_0000, fpccr::HFRDY);
-        state.control &= !FPCA;
+        state.clear_control_bits(FPCA);
         let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
         assert_eq!(out, Ok(LazyFpOutcome::Terminated));
         assert_eq!(state.exception_number, 3, "HardFault entered");
@@ -2955,8 +2956,8 @@ mod tests {
         // Now in IRQ0 at priority 0 = the BusFault priority.
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
-        state.control &= !FPCA;
+        state.set_mode(ExecMode::Handler);
+        state.clear_control_bits(FPCA);
         let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
         assert_eq!(out, Ok(LazyFpOutcome::Continue));
         assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
@@ -2974,8 +2975,8 @@ mod tests {
         scs.activate_lazy_fp(0x3000_0000, fpccr::BFRDY);
         scs.push_active(16);
         nvic.set_active(0);
-        state.mode = ExecMode::Handler;
-        state.control &= !FPCA;
+        state.set_mode(ExecMode::Handler);
+        state.clear_control_bits(FPCA);
         let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
         assert_eq!(out, Ok(LazyFpOutcome::Continue));
         assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));

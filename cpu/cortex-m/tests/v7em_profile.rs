@@ -104,9 +104,10 @@ fn setup<P: essiun_cortex_m::mainline::MainlineProfile>(words: &[u16]) -> (CpuSt
         bus.load(BASE + i as u32 * 2, &hw.to_le_bytes());
     }
     let state = CpuState::<P> {
-        reg: Registers {
-            pc: BASE,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -179,7 +180,7 @@ fn admission_rejects_v8_and_fpv5_only() {
                     Err(CpuError::UndefinedInstruction { halfword: hw1 })
                 );
             }
-            assert_eq!(state.pc, BASE);
+            assert_eq!(state.pc(), BASE);
             let (mut m33, mut m33_bus) = with_bus::<CortexM33>(&[hw1, hw2], 0x00F0_0000);
             let mut m33_cache = DecodeCache::<CortexM33>::new();
             m33.r[0] = BASE + 0x200;
@@ -189,7 +190,7 @@ fn admission_rejects_v8_and_fpv5_only() {
             m33.s[2] = 3.0f32.to_bits();
             m33_bus.ram.load(BASE + 0x200, &7u32.to_le_bytes());
             step(&mut m33, &mut m33_bus, cached, &mut m33_cache).unwrap();
-            assert_eq!(m33.pc, BASE + 4);
+            assert_eq!(m33.pc(), BASE + 4);
         }
     }
 }
@@ -216,7 +217,7 @@ fn admitted_fp_and_fpv5_fault_priority() {
         state.s[1] = 1.0f32.to_bits();
         state.s[2] = 2.0f32.to_bits();
         step(&mut state, &mut bus, cached, &mut cache).unwrap();
-        assert_eq!(state.pc, BASE + 4);
+        assert_eq!(state.pc(), BASE + 4);
     }
 }
 
@@ -241,7 +242,7 @@ fn absent_coprocessors_fault_without_writeback() {
                     "CP{cp}"
                 );
                 assert_eq!(state.r[3], 0xDEAD_BEEF);
-                assert_eq!(state.pc, BASE);
+                assert_eq!(state.pc(), BASE);
             }
         }
         for words in [
@@ -268,7 +269,7 @@ fn absent_coprocessors_fault_without_writeback() {
                 "{words:04X?}"
             );
             assert_eq!(state.r, before);
-            assert_eq!(state.pc, BASE);
+            assert_eq!(state.pc(), BASE);
         }
     }
 }
@@ -297,7 +298,7 @@ fn v7_special_registers_are_raz_wi() {
         assert_eq!((state.msplim, state.r[1]), (0x2000_0100, 0x2000_0100));
         let (mut state, mut bus) = with_bus::<CortexM33>(&[0xF380, 0x8814, 0xF3EF, 0x8114], 0);
         let mut cache = DecodeCache::<CortexM33>::new();
-        state.control = 0x08;
+        state.set_control(0x08);
         state.r[0] = 0x07;
         step(&mut state, &mut bus, cached, &mut cache).unwrap();
         step(&mut state, &mut bus, cached, &mut cache).unwrap();
@@ -310,7 +311,7 @@ fn v7_stack_limit_check_is_inert_and_nonsecure_sysm_is_undefined() {
     for cached in [false, true] {
         let (mut state, mut bus) = with_bus::<CortexM4F>(&[0xB401], 0);
         let mut cache = DecodeCache::<CortexM4F>::new();
-        state.sp_main = BASE + 0x400;
+        state.set_sp_main(BASE + 0x400);
         state.msplim = BASE + 0x400;
         state.r[0] = 0x1234_5678;
         assert_eq!(state.sp_limit(true), 0);
@@ -336,7 +337,7 @@ fn it_skip_keeps_rejected_thumb32_width() {
         state.apsr.z = false;
         let mut cache = DecodeCache::<CortexM4F>::new();
         for _ in 0..2 {
-            state.pc = BASE;
+            state.set_pc(BASE);
             state.it_state = 0;
             if cached {
                 execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache).unwrap();
@@ -345,7 +346,7 @@ fn it_skip_keeps_rejected_thumb32_width() {
                 execute_one(&mut state, &mut bus, &()).unwrap();
                 execute_one(&mut state, &mut bus, &()).unwrap();
             }
-            assert_eq!(state.pc, BASE + 6);
+            assert_eq!(state.pc(), BASE + 6);
         }
         let (mut state, mut bus) = setup::<CortexM4F>(&[0xBF08, 0xFA91, 0xF012]);
         state.apsr.z = false;
@@ -357,7 +358,7 @@ fn it_skip_keeps_rejected_thumb32_width() {
             execute_one(&mut state, &mut bus, &()).unwrap();
             execute_one(&mut state, &mut bus, &()).unwrap();
         }
-        assert_eq!(state.pc, BASE + 6);
+        assert_eq!(state.pc(), BASE + 6);
     }
 }
 
@@ -384,7 +385,7 @@ fn ordinary_v7_integer_dsp_and_exclusive_program_agrees() {
             }
             (
                 state.r,
-                state.pc,
+                state.pc(),
                 state.apsr.q,
                 bus.ram.peek_u32(BASE + 0x200),
             )
@@ -402,7 +403,7 @@ fn ordinary_v7_integer_dsp_and_exclusive_program_agrees() {
             }
             (
                 state.r,
-                state.pc,
+                state.pc(),
                 state.apsr.q,
                 bus.ram.peek_u32(BASE + 0x200),
             )
@@ -435,7 +436,7 @@ fn ordinary_fpv4_program_agrees() {
             for _ in 0..5 {
                 step(&mut state, &mut bus, cached, &mut cache).unwrap();
             }
-            (state.s, state.fpscr, state.pc)
+            (state.s, state.fpscr, state.pc())
         };
         let run_m33 = || {
             let (mut state, mut bus) = with_bus::<CortexM33>(&words, 0x00F0_0000);
@@ -445,7 +446,7 @@ fn ordinary_fpv4_program_agrees() {
             for _ in 0..5 {
                 step(&mut state, &mut bus, cached, &mut cache).unwrap();
             }
-            (state.s, state.fpscr, state.pc)
+            (state.s, state.fpscr, state.pc())
         };
         assert_eq!(run_m4(), run_m33());
     }

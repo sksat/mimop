@@ -343,9 +343,9 @@ fn boot_program(hws: &[u16]) -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM");
     };
-    state.reg.pc = CODE_BASE;
-    state.reg.sp_main = STACK_TOP;
-    state.reg.lr = 0xFFFF_FFFF;
+    state.reg.set_pc(CODE_BASE);
+    state.reg.set_sp_main(STACK_TOP);
+    state.reg.set_lr(0xFFFF_FFFF);
     sys
 }
 
@@ -365,7 +365,7 @@ fn assert_nocp_delivered(sys: &mut Rp2350System, what: &str) {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!()
     };
-    let sp = state.reg.sp_main;
+    let sp = state.reg.sp_main();
     assert_eq!(
         sys.bus.sram().read32(sp + 24),
         Some(CODE_BASE),
@@ -414,7 +414,7 @@ fn run_until_parked(sys: &mut Rp2350System, max_steps: usize) {
         let CpuCore::Arm(state) = &sys.core0 else {
             unreachable!()
         };
-        let pc = state.reg.pc;
+        let pc = state.reg.pc();
         if pc == last_pc {
             same += 1;
             if same >= 2 {
@@ -1438,7 +1438,7 @@ fn fp_context_preserved_across_timer_irq() {
         let CpuCore::Arm(state) = &sys.core0 else {
             unreachable!()
         };
-        match state.reg.mode {
+        match state.reg.mode() {
             essiun_rp2350::cpu::state::ExecMode::Handler => entered_handler = true,
             essiun_rp2350::cpu::state::ExecMode::Thread if entered_handler => {
                 returned = true;
@@ -1493,7 +1493,7 @@ fn fp_context_preserved_across_timer_irq() {
         unreachable!()
     };
     assert_ne!(
-        state.reg.control & 0x04,
+        state.reg.control() & 0x04,
         0,
         "CONTROL.FPCA re-activated on extended-frame return"
     );

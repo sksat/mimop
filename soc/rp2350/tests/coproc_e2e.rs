@@ -67,8 +67,8 @@ fn boot(hws: &[u16]) -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM");
     };
-    state.reg.pc = CODE_BASE;
-    state.reg.sp_main = STACK_TOP;
+    state.reg.set_pc(CODE_BASE);
+    state.reg.set_sp_main(STACK_TOP);
     state.reg.r[3] = 0xDEAD_BEEF;
     sys
 }
@@ -77,7 +77,7 @@ fn pc(sys: &Rp2350System) -> u32 {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!()
     };
-    state.reg.pc
+    state.reg.pc()
 }
 
 fn r3(sys: &Rp2350System) -> u32 {
@@ -106,7 +106,7 @@ fn stacked_pc(sys: &Rp2350System) -> u32 {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!()
     };
-    sys.bus.sram().read32(state.reg.sp_main + 24).unwrap()
+    sys.bus.sram().read32(state.reg.sp_main() + 24).unwrap()
 }
 
 /// The NOCP UsageFault was delivered: escalated to the HardFault handler

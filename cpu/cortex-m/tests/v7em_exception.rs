@@ -22,16 +22,20 @@ impl exception::LazyFpContext for FpContext {
 
 fn setup<P: MainlineProfile>(mode: ExecMode, psp: bool, fp: bool, padding: bool) -> CpuState<P> {
     let mut state = CpuState::<P> {
-        reg: Registers {
-            sp_main: BASE + 0x800 + u32::from(padding) * 4,
-            sp_process: BASE + 0xc00 + u32::from(padding) * 4,
-            pc: BASE + 0x100,
-            lr: 0x1234_5678,
-            mode,
-            control: (u8::from(psp) * 2) | (u8::from(fp) * 4),
-            it_state: 0x8c,
-            exception_number: if mode == ExecMode::Handler { 7 } else { 0 },
-            ..Default::default()
+        reg: {
+            let mut reg = {
+                let mut reg = Registers::default();
+                reg.it_state = 0x8c;
+                reg.exception_number = if mode == ExecMode::Handler { 7 } else { 0 };
+                reg.set_mode(mode);
+                reg
+            };
+            reg.set_sp_main(BASE + 0x800 + u32::from(padding) * 4);
+            reg.set_sp_process(BASE + 0xc00 + u32::from(padding) * 4);
+            reg.set_lr(0x1234_5678);
+            reg.set_pc(BASE + 0x100);
+            reg.set_control((u8::from(psp) * 2) | (u8::from(fp) * 4));
+            reg
         },
         ..Default::default()
     };
@@ -60,20 +64,20 @@ fn round_trip<P: MainlineProfile>(
     let lazy_area =
         exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, lazy).unwrap();
     let frame_sp = if psp && mode == ExecMode::Thread {
-        state.sp_process
+        state.sp_process()
     } else {
-        state.sp_main
+        state.sp_main()
     };
     let frame_size = if fp { 104 } else { 32 };
     assert_eq!(frame_sp, old_sp - frame_size - u32::from(padding) * 4);
     assert_eq!(lazy_area, (fp && lazy).then_some(frame_sp + 0x20));
     assert_eq!(state.it_state, 0);
     assert_eq!(state.local_monitor, None);
-    assert_eq!(state.mode, ExecMode::Handler);
-    assert_eq!(state.pc, HANDLER & !1);
+    assert_eq!(state.mode(), ExecMode::Handler);
+    assert_eq!(state.pc(), HANDLER & !1);
     assert_eq!(state.exception_number, 16);
     assert_eq!(bus.read32(&(), frame_sp).unwrap(), 11);
-    assert_eq!(bus.read32(&(), frame_sp + 24).unwrap(), old.pc);
+    assert_eq!(bus.read32(&(), frame_sp + 24).unwrap(), old.pc());
     assert_eq!(
         bus.read32(&(), frame_sp + 28).unwrap() & (1 << 9) != 0,
         padding
@@ -81,7 +85,7 @@ fn round_trip<P: MainlineProfile>(
     let frame = (0..8)
         .map(|i| bus.read32(&(), frame_sp + i * 4).unwrap())
         .collect();
-    let exc_return = state.lr;
+    let exc_return = state.lr();
     state.r[0] = 99;
     state.s[0] = 0x4000_0000;
     state.fpscr = 0;
@@ -94,12 +98,12 @@ fn round_trip<P: MainlineProfile>(
         exception::exception_return(&mut state, &mut bus, &(), &mut context, exc_return).unwrap()
     );
     assert!(!context.0);
-    assert_eq!(state.sp_main, old.sp_main);
-    assert_eq!(state.sp_process, old.sp_process);
-    assert_eq!(state.mode, old.mode);
-    assert_eq!(state.control, old.control);
+    assert_eq!(state.sp_main(), old.sp_main());
+    assert_eq!(state.sp_process(), old.sp_process());
+    assert_eq!(state.mode(), old.mode());
+    assert_eq!(state.control(), old.control());
     assert_eq!(state.it_state, old.it_state);
-    assert_eq!(state.pc, old.pc);
+    assert_eq!(state.pc(), old.pc());
     assert_eq!(state.r[0], old.r[0]);
     assert_eq!(state.local_monitor, None);
     assert_eq!(state.s[0], if fp && !lazy { old.s[0] } else { 0x4000_0000 });
@@ -125,10 +129,10 @@ fn m4f_entry_return_all_stack_and_fp_shapes() {
 #[test]
 fn m4f_exception_frame_ignores_stack_limit_registers() {
     let mut state = setup::<CortexM4F>(ExecMode::Thread, false, false, false);
-    state.msplim = state.sp_main - 4;
+    state.msplim = state.sp_main() - 4;
     let mut bus = MockBus::new(BASE, 0x1000);
     exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, false).unwrap();
-    assert_eq!(state.sp_main, BASE + 0x7e0);
+    assert_eq!(state.sp_main(), BASE + 0x7e0);
 }
 
 #[test]
@@ -178,12 +182,12 @@ fn m4f_and_m33_frames_and_cpu_state_match() {
             let (m33_frame, m33) = round_trip::<CortexM33>(mode, psp, fp, lazy, true);
             assert_eq!(m4_frame, m33_frame);
             assert_eq!(m4.reg.r, m33.reg.r);
-            assert_eq!(m4.sp_main, m33.sp_main);
-            assert_eq!(m4.sp_process, m33.sp_process);
-            assert_eq!(m4.lr, m33.lr);
-            assert_eq!(m4.pc, m33.pc);
-            assert_eq!(m4.control, m33.control);
-            assert_eq!(m4.mode, m33.mode);
+            assert_eq!(m4.sp_main(), m33.sp_main());
+            assert_eq!(m4.sp_process(), m33.sp_process());
+            assert_eq!(m4.lr(), m33.lr());
+            assert_eq!(m4.pc(), m33.pc());
+            assert_eq!(m4.control(), m33.control());
+            assert_eq!(m4.mode(), m33.mode());
             assert_eq!(m4.it_state, m33.it_state);
             assert_eq!(m4.exception_number, m33.exception_number);
             assert_eq!(m4.s, m33.s);

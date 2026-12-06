@@ -36,8 +36,8 @@ fn setup_b_uncond_wide(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) 
 fn prop_b_uncond_wide_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let encoded = ops[0] as u32;
     let offset = bl_offset_from_encoded(encoded);
-    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32);
-    if post.reg.pc == expected {
+    let expected = pre.reg.pc().wrapping_add(4).wrapping_add(offset as u32);
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -225,11 +225,11 @@ fn prop_b_cond_w_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
     let taken = eval_cond_b(cond, &pre.reg.apsr);
     let expected = if taken {
         let offset = b_cond_w_offset_from_encoded(encoded);
-        pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32)
+        pre.reg.pc().wrapping_add(4).wrapping_add(offset as u32)
     } else {
-        pre.reg.pc.wrapping_add(4)
+        pre.reg.pc().wrapping_add(4)
     };
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -341,13 +341,13 @@ fn prop_pld_no_state_change(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.r != post.reg.r {
+    if pre.reg.r[..13] != post.reg.r[..13] {
         return Err(PropFailure::new("PLD must not modify any GPR"));
     }
-    if pre.reg.sp_main != post.reg.sp_main || pre.reg.sp_process != post.reg.sp_process {
+    if pre.reg.sp_main() != post.reg.sp_main() || pre.reg.sp_process() != post.reg.sp_process() {
         return Err(PropFailure::new("PLD must not modify SP (either bank)"));
     }
-    if pre.reg.lr != post.reg.lr {
+    if pre.reg.lr() != post.reg.lr() {
         return Err(PropFailure::new("PLD must not modify LR"));
     }
     Ok(())
@@ -441,13 +441,13 @@ fn prop_pli_no_state_change(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.r != post.reg.r {
+    if pre.reg.r[..13] != post.reg.r[..13] {
         return Err(PropFailure::new("PLI must not modify any GPR"));
     }
-    if pre.reg.sp_main != post.reg.sp_main || pre.reg.sp_process != post.reg.sp_process {
+    if pre.reg.sp_main() != post.reg.sp_main() || pre.reg.sp_process() != post.reg.sp_process() {
         return Err(PropFailure::new("PLI must not modify SP (either bank)"));
     }
-    if pre.reg.lr != post.reg.lr {
+    if pre.reg.lr() != post.reg.lr() {
         return Err(PropFailure::new("PLI must not modify LR"));
     }
     Ok(())

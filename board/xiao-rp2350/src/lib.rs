@@ -699,8 +699,8 @@ mod tests {
             .sram_mut()
             .load(0x2000_0000, &0xDE00u16.to_le_bytes());
         if let CpuCore::Arm(state) = &mut sys.system.core0 {
-            state.reg.pc = 0x2000_0000;
-            state.reg.sp_main = 0x2004_0000;
+            state.reg.set_pc(0x2000_0000);
+            state.reg.set_sp_main(0x2004_0000);
         }
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.lockup_report().is_none());
@@ -954,7 +954,7 @@ mod semihosting_tests {
         let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
             panic!("ARM expected")
         };
-        cpu.reg.pc = pc;
+        cpu.reg.set_pc(pc);
         cpu.reg.r[0] = 0x10;
         let mut host = Semihost::new("", 125_000_000, 0);
         assert_eq!(

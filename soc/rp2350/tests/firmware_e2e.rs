@@ -81,10 +81,11 @@ fn run_elf(elf: &[u8]) -> Option<u32> {
     let (entry, sp) = load_elf_into_bus(elf, &mut bus);
 
     let mut state = CpuState {
-        reg: Registers {
-            pc: entry,
-            sp_main: sp,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(sp);
+            reg.set_pc(entry);
+            reg
         },
         ..Default::default()
     };
@@ -98,13 +99,13 @@ fn run_elf(elf: &[u8]) -> Option<u32> {
 
         match execute_one(&mut state, &mut bus, &()) {
             Ok(()) => {}
-            Err(e) => panic!("cpu error at step {step}, pc=0x{:08X}: {:?}", state.pc, e),
+            Err(e) => panic!("cpu error at step {step}, pc=0x{:08X}: {:?}", state.pc(), e),
         }
     }
 
     panic!(
         "firmware did not complete within {MAX_STEPS} steps (pc=0x{:08X})",
-        state.pc
+        state.pc()
     );
 }
 

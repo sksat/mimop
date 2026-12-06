@@ -86,7 +86,7 @@ fn fpv5_c_firmware_matches_host_reference() {
     assert!(
         done,
         "firmware did not finish (pc = {:#010X})",
-        state.reg.pc
+        state.reg.pc()
     );
 
     let got: Vec<u32> = (0..want.len() as u32)
@@ -188,7 +188,7 @@ fn fpscr_c_firmware_rounding_modes_and_flags() {
     assert!(
         done,
         "firmware did not finish (pc = {:#010X})",
-        state.reg.pc
+        state.reg.pc()
     );
     let got: Vec<u32> = (0..want.len() as u32)
         .map(|i| sys.bus.sram().read32(OUT + 4 * i).unwrap())

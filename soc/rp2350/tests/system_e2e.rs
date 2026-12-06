@@ -117,8 +117,8 @@ fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
     let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         panic!("ARM core required");
     };
-    state.reg.pc = base;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(base);
+    state.reg.set_sp_main(0x2008_0000);
 }
 
 #[test]
@@ -250,8 +250,8 @@ fn boot_protocol_launches_core1_via_fifo_writes() {
     let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
-    s0.reg.pc = 0x2000_0000;
-    s0.reg.sp_main = 0x2008_0000;
+    s0.reg.set_pc(0x2000_0000);
+    s0.reg.set_sp_main(0x2008_0000);
 
     assert!(!sys.core1_is_running());
     drive_boot_protocol(&mut sys, 0x2000_2000, 0x2007_8000, 0x2000_3001);
@@ -268,9 +268,9 @@ fn boot_protocol_launches_core1_via_fifo_writes() {
     let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
-    assert_eq!(s0.reg.pc, 0x2000_0000, "core0 stays in B .");
-    assert_eq!(s1.reg.pc, 0x2000_3000, "core1 stays in B .");
-    assert_eq!(s1.reg.sp_main, 0x2007_8000, "core1 SP from boot protocol");
+    assert_eq!(s0.reg.pc(), 0x2000_0000, "core0 stays in B .");
+    assert_eq!(s1.reg.pc(), 0x2000_3000, "core1 stays in B .");
+    assert_eq!(s1.reg.sp_main(), 0x2007_8000, "core1 SP from boot protocol");
 }
 
 #[test]
@@ -320,8 +320,8 @@ fn boot_protocol_bad_word_gets_a_zero_reply_and_the_sdk_retry_launches() {
     let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
-    assert_eq!(s1.reg.pc, 0x2000_3000);
-    assert_eq!(s1.reg.sp_main, 0x2007_8000);
+    assert_eq!(s1.reg.pc(), 0x2000_3000);
+    assert_eq!(s1.reg.sp_main(), 0x2007_8000);
     assert_eq!(sys.scs1.vtor(), 0x2000_2000);
 }
 
@@ -340,8 +340,8 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
-    s0.reg.pc = 0x2000_0000;
-    s0.reg.sp_main = 0x2008_0000;
+    s0.reg.set_pc(0x2000_0000);
+    s0.reg.set_sp_main(0x2008_0000);
     drive_boot_protocol(&mut sys, 0x2000_2000, 0x2007_8000, 0x2000_3001);
     // Drain echoes lingering on core0 RX from the handshake.
     while sys.periph.sio.fifo.has_rx(0) {
@@ -379,15 +379,15 @@ fn core1_dormant_does_not_step() {
     let essiun_rp2350::system::CpuCore::Arm(s1) = &mut sys.core1 else {
         unreachable!()
     };
-    s1.reg.pc = 0x2000_4000;
+    s1.reg.set_pc(0x2000_4000);
     // Park core0 on a `B .` so the system step doesn't halt for an
     // unrelated reason while we observe core1's PC.
     sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
     let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
-    s0.reg.pc = 0x2000_0000;
-    s0.reg.sp_main = 0x2008_0000;
+    s0.reg.set_pc(0x2000_0000);
+    s0.reg.set_sp_main(0x2008_0000);
 
     for _ in 0..8 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
@@ -396,7 +396,8 @@ fn core1_dormant_does_not_step() {
         unreachable!()
     };
     assert_eq!(
-        s1.reg.pc, 0x2000_4000,
+        s1.reg.pc(),
+        0x2000_4000,
         "core1 PC must not advance while dormant"
     );
     assert!(!sys.core1_is_running());
@@ -454,8 +455,8 @@ fn boot_protocol_via_real_str_instructions() {
     let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
-    s0.reg.pc = 0x2000_0000;
-    s0.reg.sp_main = 0x2008_0000;
+    s0.reg.set_pc(0x2000_0000);
+    s0.reg.set_sp_main(0x2008_0000);
     s0.reg.r[0] = 0xD000_0054; // SIO FIFO_WR
     s0.reg.r[7] = 0xD000_0058; // SIO FIFO_RD
     s0.reg.r[1] = 0;
@@ -484,7 +485,7 @@ fn boot_protocol_via_real_str_instructions() {
     let essiun_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
         unreachable!()
     };
-    assert_eq!(s0.reg.pc, 0x2000_0018, "core0 parked on B .");
+    assert_eq!(s0.reg.pc(), 0x2000_0018, "core0 parked on B .");
     assert_eq!(
         &s0.reg.r[1..7],
         &[0, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001],
@@ -505,15 +506,15 @@ fn cpu_registers_returns_arm_snapshot_with_full_schema() {
     let mut sys = Rp2350System::new();
     if let CpuCore::Arm(state) = &mut sys.core0 {
         state.reg.r[1] = 0x1111_1111;
-        state.reg.pc = 0x2000_0010;
-        state.reg.sp_main = 0x2004_0000;
+        state.reg.set_pc(0x2000_0010);
+        state.reg.set_sp_main(0x2004_0000);
         state.reg.primask = true;
         state.reg.basepri = 0x80;
         state.reg.faultmask = true;
         // Bit 3 (SFPA), bit 0 (nPRIV). Deliberately NOT setting SPSEL
         // (bit 1) so sp() resolves to sp_main and the bit-exact check below
         // stays meaningful.
-        state.reg.control = 0b1001;
+        state.reg.set_control(0b1001);
         state.reg.s[2] = 0x4040_4040;
         state.reg.fpscr = 0x7FC0_0001;
     }

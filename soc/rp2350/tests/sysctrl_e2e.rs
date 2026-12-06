@@ -12,8 +12,8 @@ fn instruction(sys: &mut Rp2350System, halfword: u16, address: u32, value: u32) 
     let CpuCore::Arm(cpu) = &mut sys.core0 else {
         unreachable!()
     };
-    cpu.reg.pc = BASE;
-    cpu.reg.sp_main = 0x2008_0000;
+    cpu.reg.set_pc(BASE);
+    cpu.reg.set_sp_main(0x2008_0000);
     cpu.reg.r[0] = address;
     cpu.reg.r[1] = value;
     assert!(sys.step_one(), "MMIO halted: {:?}", sys.halt_reason());
@@ -49,8 +49,8 @@ fn watchdog_expires_on_clk_ref_scaled_tick_grid() {
     let CpuCore::Arm(cpu) = &mut sys.core0 else {
         unreachable!()
     };
-    cpu.reg.pc = BASE;
-    cpu.reg.sp_main = 0x2008_0000;
+    cpu.reg.set_pc(BASE);
+    cpu.reg.set_sp_main(0x2008_0000);
     let armed_at = 100;
     half_speed_clk_ref(&mut sys, armed_at);
     sysctrl::write(

@@ -367,19 +367,19 @@ fn exec(insn: (u16, u16), fpscr: u32, d: u32, n: u32, m: u32) -> (u32, u32) {
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
     sys.scs0.write(0xD88, CPACR_FULL);
     let st = state_mut(&mut sys);
-    st.reg.pc = CODE_BASE;
-    st.reg.sp_main = STACK_TOP;
-    st.reg.lr = 0xFFFF_FFFF;
+    st.reg.set_pc(CODE_BASE);
+    st.reg.set_sp_main(STACK_TOP);
+    st.reg.set_lr(0xFFFF_FFFF);
     st.reg.fpscr = fpscr;
     // CONTROL.FPCA = 1: the FP context (and so this FPSCR) is already
     // active, so the instruction does not open a new one from FPDSCR.
-    st.reg.control |= 1 << 2;
+    st.reg.set_control_bits(1 << 2);
     st.reg.s[0] = d;
     st.reg.s[1] = n;
     st.reg.s[2] = m;
     assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     let st = state(&sys);
-    assert_eq!(st.reg.pc, CODE_BASE + 4, "one instruction retired");
+    assert_eq!(st.reg.pc(), CODE_BASE + 4, "one instruction retired");
     (st.reg.s[0], st.reg.fpscr)
 }
 

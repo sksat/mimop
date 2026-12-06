@@ -65,7 +65,7 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
     let CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
-    let spin = s1.reg.pc;
+    let spin = s1.reg.pc();
     // Both cores keep running (core1 in its final `for (;;)`).
     for _ in 0..32 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
@@ -73,5 +73,5 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
     let CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
-    assert_eq!(s1.reg.pc, spin, "core1 parked in its idle loop");
+    assert_eq!(s1.reg.pc(), spin, "core1 parked in its idle loop");
 }

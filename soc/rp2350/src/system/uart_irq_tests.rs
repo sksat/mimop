@@ -8,8 +8,8 @@ fn parked_system() -> Rp2350System {
     let CpuCore::Arm(cpu) = &mut sys.core0 else {
         unreachable!()
     };
-    cpu.reg.pc = 0x2000_0000;
-    cpu.reg.sp_main = 0x2008_0000;
+    cpu.reg.set_pc(0x2000_0000);
+    cpu.reg.set_sp_main(0x2008_0000);
     sys
 }
 
@@ -99,8 +99,8 @@ fn uart_line_reaches_running_core1() {
     let CpuCore::Arm(cpu) = &mut sys.core1 else {
         unreachable!()
     };
-    cpu.reg.pc = 0x2000_0000;
-    cpu.reg.sp_main = 0x2008_0000;
+    cpu.reg.set_pc(0x2000_0000);
+    cpu.reg.set_sp_main(0x2008_0000);
     sys.core1_running = true;
     assert!(sys.push_uart_rx_paced(0, b'A').is_accepted());
     let due = sys.periph.uart0.next_wire_due();

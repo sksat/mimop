@@ -518,7 +518,7 @@ fn run(insns: &[(u16, u16)], setup: impl FnOnce(&mut Rp2350System)) -> Rp2350Sys
         assert!(sys.step_one(), "insn {i} halted: {:?}", sys.halt_reason());
     }
     assert_eq!(
-        state(&sys).reg.pc,
+        state(&sys).reg.pc(),
         CODE_BASE + 4 * insns.len() as u32,
         "PC after the program"
     );
@@ -535,9 +535,9 @@ fn boot(insns: &[(u16, u16)]) -> Rp2350System {
     let mut sys = Rp2350System::new();
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
     let st = state_mut(&mut sys);
-    st.reg.pc = CODE_BASE;
-    st.reg.sp_main = STACK_TOP;
-    st.reg.lr = 0xFFFF_FFFF;
+    st.reg.set_pc(CODE_BASE);
+    st.reg.set_sp_main(STACK_TOP);
+    st.reg.set_lr(0xFFFF_FFFF);
     sys
 }
 
@@ -1202,7 +1202,7 @@ fn t1_fp_in_it_block_follows_the_it_condition() {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
         }
         assert_eq!(s(&sys, 0), want, "Z = {z}");
-        assert_eq!(state(&sys).reg.pc, CODE_BASE + 8);
+        assert_eq!(state(&sys).reg.pc(), CODE_BASE + 8);
         assert_eq!(state(&sys).reg.it_state, 0, "IT block finished");
     }
 }
@@ -1289,7 +1289,7 @@ fn new_fp_instructions_fault_with_fpu_disabled() {
         let reason = sys.halt_reason().unwrap_or("");
         assert!(reason.contains("NoCoprocessor"), "{insn:04X?}: {reason}");
         let after = state(&sys);
-        assert_eq!(after.reg.sp_main, STACK_TOP, "{insn:04X?}: SP moved");
+        assert_eq!(after.reg.sp_main(), STACK_TOP, "{insn:04X?}: SP moved");
         assert_eq!(after.reg.r, before.reg.r, "{insn:04X?}: core regs changed");
         assert_eq!(after.reg.s, before.reg.s, "{insn:04X?}: S regs changed");
         assert_eq!(mem(&sys, DATA), 0, "{insn:04X?}: memory written");
@@ -1300,5 +1300,5 @@ fn new_fp_instructions_fault_with_fpu_disabled() {
 #[test]
 fn fp_execution_sets_fpca_for_new_instructions() {
     let sys = run(&[(0xEC51, 0x0B10)], |_| {}); // vmov r0, r1, d0
-    assert_ne!(state(&sys).reg.control & 0x4, 0, "CONTROL.FPCA");
+    assert_ne!(state(&sys).reg.control() & 0x4, 0, "CONTROL.FPCA");
 }

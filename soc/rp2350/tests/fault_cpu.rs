@@ -30,11 +30,12 @@ fn setup(halfwords: &[u16]) -> (CpuState, MockBus) {
         bus.load(BASE + 2 * i as u32, &hw.to_le_bytes());
     }
     let state = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: SP,
-            lr: 0x1111_1111,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(SP);
+            reg.set_lr(0x1111_1111);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -54,9 +55,13 @@ fn expect_invstate_no_retire(state: &mut CpuState, bus: &mut MockBus, target: u3
     assert_eq!(err, CpuError::InvalidState { target });
     let after = &state.reg;
     assert_eq!(after.r, before.r, "core registers changed");
-    assert_eq!(after.sp_main, before.sp_main, "SP changed");
-    assert_eq!(after.lr, before.lr, "LR changed");
-    assert_eq!(after.pc, before.pc, "PC moved off the faulting instruction");
+    assert_eq!(after.sp_main(), before.sp_main(), "SP changed");
+    assert_eq!(after.lr(), before.lr(), "LR changed");
+    assert_eq!(
+        after.pc(),
+        before.pc(),
+        "PC moved off the faulting instruction"
+    );
 }
 
 #[test]
@@ -71,17 +76,21 @@ fn bx16_odd_target_and_exc_return_still_branch() {
     let (mut s, mut bus) = setup(&[0x4700]); // bx r0
     s.r[0] = 0x2000_0101;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.pc, 0x2000_0100);
+    assert_eq!(s.pc(), 0x2000_0100);
     let (mut s, mut bus) = setup(&[0x4700]);
-    s.mode = ExecMode::Handler;
+    s.set_mode(ExecMode::Handler);
     s.r[0] = 0xFFFF_FFF9;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.pc, 0xFFFF_FFF9, "Handler mode: EXC_RETURN kept verbatim");
+    assert_eq!(
+        s.pc(),
+        0xFFFF_FFF9,
+        "Handler mode: EXC_RETURN kept verbatim"
+    );
     // Thread mode: an EXC_RETURN-shaped value is an ordinary branch.
     let (mut s, mut bus) = setup(&[0x4700]);
     s.r[0] = 0xFFFF_FFF9;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.pc, 0xFFFF_FFF8, "Thread mode: plain branch");
+    assert_eq!(s.pc(), 0xFFFF_FFF8, "Thread mode: plain branch");
     let (mut s, mut bus) = setup(&[0x4700]);
     s.r[0] = 0xFFFF_FFF8;
     assert_eq!(
@@ -98,42 +107,42 @@ fn blx16_even_target_does_not_write_lr() {
     let (mut s, mut bus) = setup(&[0x4780]); // blx r0
     s.r[0] = 0x2000_0200;
     expect_invstate_no_retire(&mut s, &mut bus, 0x2000_0200);
-    assert_eq!(s.lr, 0x1111_1111);
+    assert_eq!(s.lr(), 0x1111_1111);
 }
 
 #[test]
 fn pop16_pc_even_target_commits_nothing() {
     let (mut s, mut bus) = setup(&[0xBD10]); // pop {r4, pc}
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     s.r[4] = 0x4444_4444;
     words(&mut bus, DATA, &[0xAAAA_AAAA, 0x2000_0300]);
     expect_invstate_no_retire(&mut s, &mut bus, 0x2000_0300);
     assert_eq!(s.r[4], 0x4444_4444);
-    assert_eq!(s.sp_main, DATA);
+    assert_eq!(s.sp_main(), DATA);
 }
 
 #[test]
 fn pop16_pc_odd_and_exc_return_targets() {
     let (mut s, mut bus) = setup(&[0xBD10]); // pop {r4, pc}
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     words(&mut bus, DATA, &[0xAAAA_AAAA, 0x2000_0301]);
     execute_one(&mut s, &mut bus, &()).unwrap();
     assert_eq!(
-        (s.r[4], s.pc, s.sp_main),
+        (s.r[4], s.pc(), s.sp_main()),
         (0xAAAA_AAAA, 0x2000_0300, DATA + 8)
     );
     let (mut s, mut bus) = setup(&[0xBD10]);
-    s.mode = ExecMode::Handler;
-    s.sp_main = DATA;
+    s.set_mode(ExecMode::Handler);
+    s.set_sp_main(DATA);
     words(&mut bus, DATA, &[1, 0xFFFF_FFF9]);
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.pc, 0xFFFF_FFF9, "EXC_RETURN popped verbatim");
+    assert_eq!(s.pc(), 0xFFFF_FFF9, "EXC_RETURN popped verbatim");
 }
 
 #[test]
 fn pop_w_pc_even_target_commits_nothing() {
     let (mut s, mut bus) = setup(&[0xE8BD, 0x8030]); // pop.w {r4, r5, pc}
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     words(&mut bus, DATA, &[0xA4, 0xA5, 0x2000_0400]);
     expect_invstate_no_retire(&mut s, &mut bus, 0x2000_0400);
 }
@@ -163,7 +172,7 @@ fn ldr_w_pc_writeback_even_target_commits_nothing() {
 fn epsr_t_clear_faults_before_fetch() {
     // Nothing mapped at the PC: the INVSTATE check precedes the fetch.
     let (mut s, mut bus) = setup(&[]);
-    s.pc = 0x0000_0000;
+    s.set_pc(0x0000_0000);
     s.epsr_t = false;
     expect_invstate_no_retire(&mut s, &mut bus, 0);
 }
@@ -173,7 +182,11 @@ fn svc_retires_before_the_exception() {
     let (mut s, mut bus) = setup(&[0xDF05]); // svc #5
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(err, CpuError::SvcCall { imm8: 5 });
-    assert_eq!(s.pc, BASE + 2, "stacked return address = next instruction");
+    assert_eq!(
+        s.pc(),
+        BASE + 2,
+        "stacked return address = next instruction"
+    );
 }
 
 #[test]
@@ -185,7 +198,7 @@ fn svc_in_it_block_advances_itstate() {
     assert_ne!(s.it_state, 0);
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(err, CpuError::SvcCall { imm8: 1 });
-    assert_eq!(s.pc, BASE + 4);
+    assert_eq!(s.pc(), BASE + 4);
     assert_eq!(s.it_state, 0, "single-instruction IT block finished");
 }
 
@@ -200,14 +213,14 @@ fn undefined_and_nocp_do_not_retire() {
             matches!(err, CpuError::UndefinedInstruction { .. }),
             "{err:?}"
         );
-        assert_eq!(s.pc, before.pc);
+        assert_eq!(s.pc(), before.pc());
     }
     // vpush {s0-s1} with CPACR = 0 (bare MockBus reads CPACR as 0).
     let (mut s, mut bus) = setup(&[0xED2D, 0x0A02]);
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(err, CpuError::NoCoprocessor);
-    assert_eq!((s.pc, s.sp_main), (BASE, SP));
-    assert_eq!(s.control & 0x04, 0, "FPCA not set by a faulting VFP op");
+    assert_eq!((s.pc(), s.sp_main()), (BASE, SP));
+    assert_eq!(s.control() & 0x04, 0, "FPCA not set by a faulting VFP op");
 }
 
 #[test]
@@ -232,9 +245,10 @@ fn xpsr_t_bit_follows_epsr_t() {
 fn bare_bus_fetch_from_default_xn_region_is_an_access_violation() {
     for pc in [0x4000_0000u32, 0xE000_0000] {
         let mut state = CpuState {
-            reg: Registers {
-                pc,
-                ..Default::default()
+            reg: {
+                let mut reg = Registers::default();
+                reg.set_pc(pc);
+                reg
             },
             ..Default::default()
         };

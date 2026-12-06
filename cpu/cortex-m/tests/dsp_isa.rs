@@ -327,10 +327,11 @@ fn run(hw1: u16, hw2: u16, regs: &[(u8, u32)], q: bool, ge: u8) -> Run {
     bus.load(BASE, &hw1.to_le_bytes());
     bus.load(BASE + 2, &hw2.to_le_bytes());
     let mut s = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: 0x2000_0800,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2000_0800);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -368,7 +369,7 @@ fn check(run: &Run, dest: &[(u8, u32)], q: bool, ge: u8) -> Result<(), TestCaseE
     prop_assert_eq!(run.post.apsr.ge, ge, "GE");
     let a = run.post.apsr;
     prop_assert_eq!((a.n, a.z, a.c, a.v), NZCV, "NZCV must be preserved");
-    prop_assert_eq!(run.post.pc, BASE + 4);
+    prop_assert_eq!(run.post.pc(), BASE + 4);
     Ok(())
 }
 
@@ -817,10 +818,11 @@ fn dsp_inside_it_block_is_conditional() {
         bus.load(BASE + 2 * i as u32, &hw.to_le_bytes());
     }
     let mut s = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: 0x2000_0800,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2000_0800);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -834,7 +836,7 @@ fn dsp_inside_it_block_is_conditional() {
     assert_eq!(s.r[0], 0xDEAD, "QADDEQ skipped");
     assert_eq!(s.r[3], 0x7FFF_FFFE, "QSUBNE executed");
     assert!(!s.apsr.q, "the skipped QADD must not saturate");
-    assert_eq!(s.pc, BASE + 10);
+    assert_eq!(s.pc(), BASE + 10);
 }
 
 // --- MSR / MRS APSR mask handling ------------------------------------------

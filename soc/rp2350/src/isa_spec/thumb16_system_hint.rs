@@ -87,7 +87,7 @@ fn prop_sys_hint_sp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+    if pre.reg.sp_main() == post.reg.sp_main() && pre.reg.sp_process() == post.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new(

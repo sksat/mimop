@@ -87,9 +87,9 @@ fn boot(code: &[u16]) -> Rp2350System {
     sys.scs0.write(0xD08, VTOR);
     sys.scs0.write(0xD24, FAULTS_ENA);
     let state = arm_mut(&mut sys);
-    state.reg.pc = CODE;
-    state.reg.sp_main = KSTACK;
-    state.reg.lr = 0xDEAD_BEEF;
+    state.reg.set_pc(CODE);
+    state.reg.set_sp_main(KSTACK);
+    state.reg.set_lr(0xDEAD_BEEF);
     sys.mpu0.write(reg::MAIR0, 0x44); // attr 0 = Normal non-cacheable
     region(&mut sys, 0, CODE, CODE + 0xFFF, 0b11, false, true);
     region(&mut sys, 1, TASK, TASK_END - 1, 0b01, true, true);
@@ -101,8 +101,8 @@ fn boot(code: &[u16]) -> Rp2350System {
 /// Unprivileged Thread mode on the PSP at the top of the task RAM.
 fn unprivileged(sys: &mut Rp2350System) {
     let state = arm_mut(sys);
-    state.reg.control = 0b11; // nPRIV | SPSEL
-    state.reg.sp_process = TASK_END;
+    state.reg.set_control(0b11); // nPRIV | SPSEL
+    state.reg.set_sp_process(TASK_END);
 }
 
 fn step(sys: &mut Rp2350System) {
@@ -126,7 +126,7 @@ fn unprivileged_load_without_a_region_is_daccviol_with_mmfar() {
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), NO_REGION);
-    let psp = arm(&sys).reg.sp_process;
+    let psp = arm(&sys).reg.sp_process();
     assert_eq!(mem(&sys, psp), 0x1234, "r0 not loaded (stacked R0)");
     assert_eq!(mem(&sys, psp + 24), CODE, "stacked PC = the load");
 }
@@ -137,7 +137,7 @@ fn privileged_load_without_a_region_uses_privdefena() {
     arm_mut(&mut sys).reg.r[1] = NO_REGION;
     step(&mut sys);
     assert_eq!(sys.scs0.vectactive(), 0);
-    assert_eq!(arm(&sys).reg.pc, CODE + 2);
+    assert_eq!(arm(&sys).reg.pc(), CODE + 2);
 
     // Without PRIVDEFENA a privileged no-hit access faults too.
     let mut sys = boot(&[0x6808]);
@@ -186,11 +186,11 @@ fn ldm_with_a_denied_second_word_loads_nothing() {
     state.reg.r[1] = TASK_END - 4;
     state.reg.r[2] = 2;
     state.reg.r[3] = 3;
-    state.reg.sp_process = TASK_END - 0x100;
+    state.reg.set_sp_process(TASK_END - 0x100);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), TASK_END, "the first denied word");
-    let psp = arm(&sys).reg.sp_process;
+    let psp = arm(&sys).reg.sp_process();
     // Stacked R0-R3: r1 not written back, r2 / r3 not loaded.
     assert_eq!(mem(&sys, psp + 4), TASK_END - 4);
     assert_eq!(mem(&sys, psp + 8), 2);
@@ -206,7 +206,7 @@ fn stm_with_a_denied_word_stores_nothing() {
     state.reg.r[1] = TASK_END - 4;
     state.reg.r[2] = 0x2222_2222;
     state.reg.r[3] = 0x3333_3333;
-    state.reg.sp_process = TASK_END - 0x100;
+    state.reg.set_sp_process(TASK_END - 0x100);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), TASK_END);
@@ -230,7 +230,7 @@ fn overlapping_regions_fault_even_for_privileged_code() {
 fn fetch_from_an_xn_region_is_iaccviol_without_mmfar() {
     let mut sys = boot(&[]);
     load_halfwords(&mut sys, TASK, &[0xBF00]); // nop in task RAM (XN)
-    arm_mut(&mut sys).reg.pc = TASK;
+    arm_mut(&mut sys).reg.set_pc(TASK);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::IACCVIOL);
     assert_eq!(sys.scs0.mmfar(), 0);
@@ -245,7 +245,7 @@ fn second_halfword_of_a_thumb32_fetch_is_checked() {
     let at = CODE + 0xFFE;
     load_halfwords(&mut sys, at, &[0xF3AF, 0x8000]);
     unprivileged(&mut sys);
-    arm_mut(&mut sys).reg.pc = at;
+    arm_mut(&mut sys).reg.set_pc(at);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::IACCVIOL);
     assert_eq!(mem(&sys, TASK_END - 32 + 24), at, "stacked PC = the insn");
@@ -260,7 +260,7 @@ fn second_halfword_in_a_readable_xn_region_is_iaccviol() {
     let at = CODE + 0xFFE;
     load_halfwords(&mut sys, at, &[0xF3AF, 0x8000]);
     unprivileged(&mut sys);
-    arm_mut(&mut sys).reg.pc = at;
+    arm_mut(&mut sys).reg.set_pc(at);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::IACCVIOL);
     assert_eq!(mem(&sys, TASK_END - 32 + 24), at, "stacked PC = the insn");
@@ -276,11 +276,11 @@ fn already_executed_code_made_xn_is_iaccviol() {
     // loop XN: the next fetch must fault, a cached decode notwithstanding.
     let mut sys = boot(&[]);
     load_halfwords(&mut sys, LOOP, &[0xBF00, 0xE7FD]);
-    arm_mut(&mut sys).reg.pc = LOOP;
+    arm_mut(&mut sys).reg.set_pc(LOOP);
     for _ in 0..4 {
         step(&mut sys);
     }
-    assert_eq!(arm(&sys).reg.pc, LOOP);
+    assert_eq!(arm(&sys).reg.pc(), LOOP);
     region(&mut sys, 3, LOOP, LOOP + 0xFF, 0b01, true, true);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::IACCVIOL);
@@ -294,11 +294,11 @@ fn already_executed_thumb32_whose_second_halfword_becomes_xn_is_iaccviol() {
     let mut sys = boot(&[]);
     let at = LOOP + 0xFFE;
     load_halfwords(&mut sys, at, &[0xF3AF, 0x8000, 0xE7FC]);
-    arm_mut(&mut sys).reg.pc = at;
+    arm_mut(&mut sys).reg.set_pc(at);
     for _ in 0..4 {
         step(&mut sys);
     }
-    assert_eq!(arm(&sys).reg.pc, at);
+    assert_eq!(arm(&sys).reg.pc(), at);
     region(&mut sys, 3, LOOP + 0x1000, LOOP + 0x10FF, 0b01, true, true);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::IACCVIOL);
@@ -313,7 +313,7 @@ fn unaligned_load_straddling_into_a_denied_granule_reports_its_first_byte() {
     unprivileged(&mut sys);
     let state = arm_mut(&mut sys);
     state.reg.r[1] = TASK_END - 2;
-    state.reg.sp_process = TASK_END - 0x100;
+    state.reg.set_sp_process(TASK_END - 0x100);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), TASK_END);
@@ -327,7 +327,7 @@ fn unaligned_store_straddling_into_a_denied_granule_writes_nothing() {
     let state = arm_mut(&mut sys);
     state.reg.r[0] = 0xA1B2_C3D4;
     state.reg.r[1] = TASK_END - 2;
-    state.reg.sp_process = TASK_END - 0x100;
+    state.reg.set_sp_process(TASK_END - 0x100);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), TASK_END);
@@ -340,10 +340,10 @@ fn disabling_the_mpu_makes_sram_executable_again() {
     let mut sys = boot(&[]);
     load_halfwords(&mut sys, TASK, &[0xBF00]);
     sys.mpu0.write(reg::CTRL, 0);
-    arm_mut(&mut sys).reg.pc = TASK;
+    arm_mut(&mut sys).reg.set_pc(TASK);
     step(&mut sys);
     assert_eq!(sys.scs0.vectactive(), 0);
-    assert_eq!(arm(&sys).reg.pc, TASK + 2);
+    assert_eq!(arm(&sys).reg.pc(), TASK + 2);
 }
 
 // ----- LDRT / STRT ---------------------------------------------------
@@ -370,7 +370,7 @@ fn strt_family_in_handler_mode_is_unprivileged() {
     // strt r0, [r1, #4]; strbt r0, [r2]; ldrsht r3, [r1, #4]
     let mut sys = boot(&[0xF841, 0x0E04, 0xF802, 0x0E00, 0xF931, 0x3E04]);
     let state = arm_mut(&mut sys);
-    state.reg.mode = ExecMode::Handler;
+    state.reg.set_mode(ExecMode::Handler);
     state.reg.exception_number = 15;
     state.reg.r[0] = 0x0000_8001;
     state.reg.r[1] = TASK;
@@ -427,7 +427,7 @@ fn denied_exception_stacking_is_mstkerr_and_writes_nothing() {
     let mut sys = boot(&[0xBF00, 0xBF00]);
     unprivileged(&mut sys);
     // The 32-byte frame would straddle the bottom of the task RAM.
-    arm_mut(&mut sys).reg.sp_process = TASK + 0x10;
+    arm_mut(&mut sys).reg.set_sp_process(TASK + 0x10);
     sys.bus.sram_mut().load(TASK, &[0xEE; 16]);
     sys.scs0.set_pendst(true);
     step(&mut sys);
@@ -450,12 +450,12 @@ fn stack_guard_push_is_daccviol_and_stacking_is_mstkerr() {
     let mut sys = boot(&[0xE92D, 0x5FFF]);
     region(&mut sys, 3, GUARD, TASK - 1, 0b00, true, true);
     unprivileged(&mut sys);
-    arm_mut(&mut sys).reg.sp_process = TASK + 0x20;
+    arm_mut(&mut sys).reg.set_sp_process(TASK + 0x20);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
     assert_eq!(sys.scs0.mmfar(), TASK + 0x20 - 56, "lowest pushed word");
     // The fault's own 32-byte frame fits above the guard.
-    assert_eq!(arm(&sys).reg.sp_process, TASK);
+    assert_eq!(arm(&sys).reg.sp_process(), TASK);
     assert_eq!(mem(&sys, TASK + 24), CODE, "stacked PC = the PUSH");
     for a in (GUARD..TASK).step_by(4) {
         assert_eq!(mem(&sys, a), 0, "guard word {a:#x}");
@@ -465,7 +465,7 @@ fn stack_guard_push_is_daccviol_and_stacking_is_mstkerr() {
     let mut sys = boot(&[0xBF00, 0xBF00]);
     region(&mut sys, 3, GUARD, TASK - 1, 0b00, true, true);
     unprivileged(&mut sys);
-    arm_mut(&mut sys).reg.sp_process = TASK + 0x10;
+    arm_mut(&mut sys).reg.set_sp_process(TASK + 0x10);
     sys.scs0.set_pendst(true);
     step(&mut sys);
     assert_memmanage(&sys, cfsr::MSTKERR);
@@ -492,7 +492,7 @@ fn unstacking_from_hardfault_is_checked_at_the_returned_to_priority() {
     step(&mut sys); // bx lr
     assert_ne!(sys.scs0.cfsr() & cfsr::MUNSTKERR, 0, "MUNSTKERR");
     assert_eq!(sys.scs0.vectactive(), 3, "tail-chained into HardFault");
-    assert_eq!(arm(&sys).reg.mode, ExecMode::Handler);
+    assert_eq!(arm(&sys).reg.mode(), ExecMode::Handler);
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn denied_exception_return_is_munstkerr() {
     step(&mut sys); // bx lr -> unstacking (unprivileged) denied
     assert_memmanage(&sys, cfsr::MUNSTKERR);
     assert_eq!(
-        arm(&sys).reg.lr,
+        arm(&sys).reg.lr(),
         0xFFFF_FFFD,
         "tail-chained, same EXC_RETURN"
     );
@@ -518,15 +518,15 @@ fn denied_exception_return_is_munstkerr() {
 fn exception_return_to_privileged_thread_unstacks_with_privilege() {
     let mut sys = boot(&[0xBF00, 0xBF00, 0xBF00]);
     let state = arm_mut(&mut sys);
-    state.reg.control = 0b10; // privileged, PSP
-    state.reg.sp_process = TASK_END;
+    state.reg.set_control(0b10); // privileged, PSP
+    state.reg.set_sp_process(TASK_END);
     sys.scs0.set_pendst(true);
     step(&mut sys);
     region(&mut sys, 1, TASK, TASK_END - 1, 0b00, true, true);
     step(&mut sys);
     assert_eq!(sys.scs0.vectactive(), 0, "returned");
     assert_eq!(sys.scs0.cfsr(), 0);
-    assert_eq!(arm(&sys).reg.pc, CODE + 2);
+    assert_eq!(arm(&sys).reg.pc(), CODE + 2);
 }
 
 #[test]
@@ -561,7 +561,7 @@ fn denied_lazy_fp_save_is_mlsperr() {
     sys.scs0.write(0xD20, 0xF000_0000); // SysTick priority 0xF0
     unprivileged(&mut sys);
     step(&mut sys); // FP context opened, CONTROL.FPCA = 1
-    assert_ne!(arm(&sys).reg.control & 0b100, 0, "FPCA");
+    assert_ne!(arm(&sys).reg.control() & 0b100, 0, "FPCA");
     sys.scs0.set_pendst(true);
     step(&mut sys); // nop, SysTick entry reserves the FP area on the PSP
     assert_eq!(sys.scs0.vectactive(), 15);
@@ -673,7 +673,7 @@ fn denied_strex_keeps_the_reservation_and_memory() {
         "global reservation kept"
     );
     assert_eq!(mem(&sys, SHARED + 0x40), 0x0BAD_CAFE);
-    let psp = arm(&sys).reg.sp_process;
+    let psp = arm(&sys).reg.sp_process();
     assert_eq!(mem(&sys, psp + 8), 0, "stacked r2: no STREX status written");
 }
 
@@ -701,7 +701,7 @@ fn hardfault_reload(hfnmiena: bool) -> Rp2350System {
 fn hardfault_handler_bypasses_the_mpu_without_hfnmiena() {
     let mut sys = hardfault_reload(false);
     step(&mut sys);
-    assert_eq!(arm(&sys).reg.pc, HANDLER2 + 2, "load retired");
+    assert_eq!(arm(&sys).reg.pc(), HANDLER2 + 2, "load retired");
 }
 
 #[test]
@@ -721,7 +721,7 @@ fn faultmask_turns_the_mpu_off_without_hfnmiena() {
     arm_mut(&mut sys).reg.faultmask = true;
     step(&mut sys);
     assert_eq!(sys.scs0.vectactive(), 0);
-    assert_eq!(arm(&sys).reg.pc, CODE + 2);
+    assert_eq!(arm(&sys).reg.pc(), CODE + 2);
 }
 
 // ----- core 1 --------------------------------------------------------
@@ -765,7 +765,7 @@ fn asm_firmware_mpu_scenarios() {
     sys.load_elf(&elf).expect("ELF load");
     let done = at("all_done");
     let mut steps = 0;
-    while arm(&sys).reg.pc != done {
+    while arm(&sys).reg.pc() != done {
         step(&mut sys);
         steps += 1;
         assert!(steps < 20_000, "firmware did not finish");

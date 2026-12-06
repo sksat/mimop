@@ -129,11 +129,12 @@ fn setup(halfwords: &[u16]) -> (CpuState, ScbBus) {
         mem.load(BASE + 2 * i as u32, &hw.to_le_bytes());
     }
     let state = CpuState {
-        reg: Registers {
-            pc: BASE,
-            sp_main: SP,
-            lr: 0x1111_1111,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(SP);
+            reg.set_lr(0x1111_1111);
+            reg.set_pc(BASE);
+            reg
         },
         ..Default::default()
     };
@@ -177,15 +178,20 @@ fn expect_named_fault_no_side_effects(
     bus.mem.clear_log();
     assert_eq!(execute_one(state, bus, &()).unwrap_err(), err, "{name}");
     assert_eq!(state.reg.r, before.r, "{name}: core registers changed");
-    assert_eq!(state.reg.sp_main, before.sp_main, "{name}: MSP changed");
+    assert_eq!(state.reg.sp_main(), before.sp_main(), "{name}: MSP changed");
     assert_eq!(
-        state.reg.sp_process, before.sp_process,
+        state.reg.sp_process(),
+        before.sp_process(),
         "{name}: PSP changed"
     );
-    assert_eq!(state.reg.lr, before.lr, "{name}: LR changed");
-    assert_eq!(state.reg.pc, before.pc, "{name}: PC moved");
+    assert_eq!(state.reg.lr(), before.lr(), "{name}: LR changed");
+    assert_eq!(state.reg.pc(), before.pc(), "{name}: PC moved");
     assert_eq!(state.reg.s, before.s, "{name}: S registers changed");
-    assert_eq!(state.reg.control, before.control, "{name}: CONTROL changed");
+    assert_eq!(
+        state.reg.control(),
+        before.control(),
+        "{name}: CONTROL changed"
+    );
     assert_eq!(
         data_accesses(bus),
         vec![],
@@ -220,7 +226,7 @@ fn stm_whose_third_word_is_unmapped_writes_nothing() {
 #[test]
 fn push_crossing_the_end_of_memory_writes_nothing() {
     let (mut s, mut bus) = setup(&[0xB40F]); // push {r0, r1, r2, r3}
-    s.sp_main = END + 8;
+    s.set_sp_main(END + 8);
     s.r[0] = 1;
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
     assert_eq!(bus.mem.peek_u32(END - 8), 0);
@@ -229,7 +235,7 @@ fn push_crossing_the_end_of_memory_writes_nothing() {
 #[test]
 fn push_w_crossing_the_end_of_memory_writes_nothing() {
     let (mut s, mut bus) = setup(&[0xE92D, 0x4FF0]); // push.w {r4-r11, lr}
-    s.sp_main = END + 4;
+    s.set_sp_main(END + 4);
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
 }
 
@@ -275,10 +281,10 @@ fn ldm_whose_third_word_is_unmapped_reads_nothing_and_keeps_the_base() {
 #[test]
 fn vpush_crossing_the_end_of_memory_writes_nothing() {
     let (mut s, mut bus) = setup(&[0xED2D, 0x0A04]); // vpush {s0-s3}
-    s.sp_main = END + 8;
+    s.set_sp_main(END + 8);
     s.s[0] = 0x3F80_0000;
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
-    assert_eq!(s.control & 0x04, 0, "FPCA not set by a faulting VPUSH");
+    assert_eq!(s.control() & 0x04, 0, "FPCA not set by a faulting VPUSH");
 }
 
 #[test]
@@ -297,7 +303,7 @@ fn vldm_read_failure_after_first_word_restores_fp_registers() {
     s.s[0] = 0x1111_1111;
     s.s[1] = 0x2222_2222;
     s.fpscr = 0x0800_0000;
-    s.control = 0x04;
+    s.set_control(0x04);
     bus.mem.load(DATA, &0x3F80_0000u32.to_le_bytes());
     bus.read_fault = Some(DATA + 4);
     let before = s.reg.clone();
@@ -321,7 +327,7 @@ fn fp_context_initialization_then_vldr_fault_restores_fpscr_and_control() {
 #[test]
 fn faulting_non_vfp_pop_restores_integer_registers_sp_and_apsr() {
     let (mut s, mut bus) = setup(&[0xBC0F]); // pop {r0-r3}
-    s.sp_main = DATA;
+    s.set_sp_main(DATA);
     s.r[0] = 0x1111_1111;
     s.r[1] = 0x2222_2222;
     s.reg.apsr.n = true;
@@ -345,7 +351,7 @@ fn multi_word_loads_and_stores_crossing_the_end_touch_nothing() {
     ] {
         let (mut s, mut bus) = setup(code);
         if reg == 13 {
-            s.sp_main = addr;
+            s.set_sp_main(addr);
         } else {
             s.r[reg as usize] = addr;
         }
@@ -382,7 +388,7 @@ fn single_store_to_unmapped_address_reports_it() {
 #[test]
 fn instruction_fetch_bus_error_is_a_fetch_error() {
     let (mut s, mut bus) = setup(&[]);
-    s.pc = 0x3000_0000;
+    s.set_pc(0x3000_0000);
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(
         err,
@@ -393,13 +399,13 @@ fn instruction_fetch_bus_error_is_a_fetch_error() {
     // Second halfword of a 32-bit instruction straddling the end.
     let (mut s, mut bus) = setup(&[]);
     bus.mem.load(END - 2, &0xF8D1u16.to_le_bytes()); // ldr.w prefix
-    s.pc = END - 2;
+    s.set_pc(END - 2);
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(
         err,
         CpuError::FetchError(BusError::Unmapped { address: END })
     );
-    assert_eq!(s.pc, END - 2);
+    assert_eq!(s.pc(), END - 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -582,7 +588,7 @@ fn cached_divide_trap_keeps_all_registers() {
         state.r[0] = 100;
         state.r[1] = 0;
         state.r[2] = 0xDEAD;
-        state.sp_process = DATA;
+        state.set_sp_process(DATA);
         let before = state.reg.clone();
         let mut cache = DecodeCache::new();
         let result = execute_one_cached(
@@ -637,7 +643,7 @@ fn sub_sp_below_msplim_faults_without_moving_sp() {
     let (mut s, mut bus) = setup(&[0xB082, 0xB082]); // sub sp, #8 ; sub sp, #8
     s.msplim = SP - 8;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.sp_main, SP - 8, "reaching the limit exactly is fine");
+    assert_eq!(s.sp_main(), SP - 8, "reaching the limit exactly is fine");
     expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 16, SP - 8));
 }
 
@@ -706,7 +712,7 @@ fn register_sp_writes_are_limit_checked() {
     let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
     assert_eq!(err, stkof(SP - 16, SP - 8));
     assert_eq!(s.reg.r, before.r, "the load did not retire");
-    assert_eq!(s.sp_main, SP);
+    assert_eq!(s.sp_main(), SP);
 }
 
 #[test]
@@ -715,45 +721,45 @@ fn msr_msp_is_not_limit_checked() {
     s.msplim = SP;
     s.r[0] = SP - 0x100;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.sp_main, SP - 0x100);
+    assert_eq!(s.sp_main(), SP - 0x100);
 }
 
 #[test]
 fn psplim_applies_to_thread_mode_on_psp_and_msplim_to_handler_mode() {
     // sub sp, #8 on PSP (Thread, SPSEL = 1): PSPLIM applies, MSPLIM not.
     let (mut s, mut bus) = setup(&[0xB082]);
-    s.control = 0x02;
-    s.sp_process = 0x2003_0000;
+    s.set_control(0x02);
+    s.set_sp_process(0x2003_0000);
     s.psplim = 0x2003_0000;
     s.msplim = 0x2004_0000; // would fail if (wrongly) consulted
     expect_fault_no_side_effects(&mut s, &mut bus, stkof(0x2002_FFF8, 0x2003_0000));
     // Handler mode always uses MSP / MSPLIM.
     let (mut s, mut bus) = setup(&[0xB082]);
-    s.mode = ExecMode::Handler;
-    s.control = 0x02;
+    s.set_mode(ExecMode::Handler);
+    s.set_control(0x02);
     s.psplim = 0x2004_0000;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.sp_main, SP - 8);
+    assert_eq!(s.sp_main(), SP - 8);
 }
 
 #[test]
 fn stkofhfnmign_lets_hardfault_handlers_ignore_the_limit() {
     let (mut s, mut bus) = setup(&[0xB082]); // sub sp, #8
-    s.mode = ExecMode::Handler;
+    s.set_mode(ExecMode::Handler);
     s.exception_number = 3;
     s.msplim = SP;
     expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 8, SP));
     let (mut s, mut bus) = setup(&[0xB082]);
     bus.ccr |= STKOFHFNMIGN;
-    s.mode = ExecMode::Handler;
+    s.set_mode(ExecMode::Handler);
     s.exception_number = 3;
     s.msplim = SP;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.sp_main, SP - 8, "ignored at priority -1");
+    assert_eq!(s.sp_main(), SP - 8, "ignored at priority -1");
     // ... but not in an ordinary handler.
     let (mut s, mut bus) = setup(&[0xB082]);
     bus.ccr |= STKOFHFNMIGN;
-    s.mode = ExecMode::Handler;
+    s.set_mode(ExecMode::Handler);
     s.exception_number = 16;
     s.msplim = SP;
     expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 8, SP));

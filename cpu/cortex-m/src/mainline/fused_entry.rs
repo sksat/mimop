@@ -71,14 +71,14 @@ macro_rules! mainline_fused_entry {
         ) -> CoreFusedOutcome {
             let hw1 = match first {
                 Some(hw) => hw,
-                None => match core_fetch(bus, ctx, state.pc) {
+                None => match core_fetch(bus, ctx, state.pc()) {
                     Ok(hw) => hw,
                     Err(e) => return fused.fault(e),
                 },
             };
             let wide = decode::is_32bit_prefix(hw1);
             let hw2 = if wide {
-                let addr = state.pc.wrapping_add(2);
+                let addr = state.pc().wrapping_add(2);
                 // When only hw2 missed, its fast fetch has already been tried.
                 let fast = if first.is_none() {
                     bus.fetch16_fast(ctx, addr)
@@ -120,11 +120,11 @@ macro_rules! mainline_fused_entry {
             fused: &mut CoreFusedState<P>,
         ) -> CoreFusedOutcome {
             debug_assert!(state.epsr_t);
-            let decoded = if let Some(word) = fast_fetch.word(bus, ctx, state.pc) {
-                resolve_word(decoder, state.pc, word)
+            let decoded = if let Some(word) = fast_fetch.word(bus, ctx, state.pc()) {
+                resolve_word(decoder, state.pc(), word)
             } else {
-                let slot = decoder.peek(state.pc);
-                let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
+                let slot = decoder.peek(state.pc());
+                let hw1 = match fast_fetch.halfword(bus, ctx, state.pc()) {
                     Some(value) => value,
                     None => {
                         return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None, fused);
@@ -132,7 +132,7 @@ macro_rules! mainline_fused_entry {
                 };
                 let wide = decode::is_32bit_prefix(hw1);
                 let hw2 = if wide {
-                    let addr = state.pc.wrapping_add(2);
+                    let addr = state.pc().wrapping_add(2);
                     match fast_fetch.halfword(bus, ctx, addr) {
                         Some(value) => value,
                         None => {
@@ -176,8 +176,8 @@ macro_rules! mainline_fused_entry {
                         debug_assert!(CoreIntRegisters::save(&state.reg) == saved);
                         debug_assert_eq!(state.local_monitor, monitor);
                     } else if !$crate::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
-                        debug_assert_eq!(state.sp_main, saved.sp_main);
-                        debug_assert_eq!(state.sp_process, saved.sp_process);
+                        debug_assert_eq!(state.sp_main(), saved.sp_main());
+                        debug_assert_eq!(state.sp_process(), saved.sp_process());
                     }
                 }
                 let advanced = match result {
@@ -185,7 +185,7 @@ macro_rules! mainline_fused_entry {
                     Err(error) => return fused.fault(error),
                 };
                 if advanced {
-                    state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+                    let value = state.pc().wrapping_add(u32::from(resolved.width)); state.set_pc(value);
                 }
                 return CoreFusedOutcome::success(resolved.flags);
             }
@@ -207,7 +207,7 @@ macro_rules! mainline_fused_entry {
                     debug_assert!(core_fpu_enabled(state, bus, ctx));
                     let fpccr = bus.read_sysreg32(ctx, CoreFPCCR_ADDR).unwrap_or(fpccr::ASPEN);
                     debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
-                    debug_assert!(state.control & CoreCONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
+                    debug_assert!(state.control() & CoreCONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
                 }
             } else {
                 if !core_fpu_enabled(state, bus, ctx) {
@@ -237,7 +237,7 @@ macro_rules! mainline_fused_entry {
                         Err(error) => return fused.fault(error),
                     };
                 if advanced {
-                    state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+                    let value = state.pc().wrapping_add(u32::from(resolved.width)); state.set_pc(value);
                 }
                 fused.fp_ready = true;
                 return CoreFusedOutcome::success(resolved.flags);
@@ -266,7 +266,7 @@ macro_rules! mainline_fused_entry {
         ) -> CoreFusedOutcome {
             let is_it = resolved.flags.has(InsnFlags::IT);
             if !is_it && !core_eval_condition((state.it_state >> 4) & 0xf, &state.apsr) {
-                state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+                let value = state.pc().wrapping_add(u32::from(resolved.width)); state.set_pc(value);
                 core_it_advance(state);
                 return CoreFusedOutcome::success(resolved.flags);
             }
@@ -289,8 +289,8 @@ macro_rules! mainline_fused_entry {
                     debug_assert_eq!(state.local_monitor, saved_monitor);
                 } else {
                     if !$crate::mainline::decode_cache::sp_checked_in_body(&resolved.insn) {
-                        debug_assert_eq!(state.sp_main, saved.sp_main);
-                        debug_assert_eq!(state.sp_process, saved.sp_process);
+                        debug_assert_eq!(state.sp_main(), saved.sp_main());
+                        debug_assert_eq!(state.sp_process(), saved.sp_process());
                     }
                     debug_assert!(resolved.flags.has(InsnFlags::VFP) || (state.s, state.fpscr) == saved_fp);
                 }
@@ -300,7 +300,7 @@ macro_rules! mainline_fused_entry {
                 Err(error) => return fused.fault(error),
             };
             if advanced {
-                state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+                let value = state.pc().wrapping_add(u32::from(resolved.width)); state.set_pc(value);
             }
             if !is_it {
                 core_it_advance(state);

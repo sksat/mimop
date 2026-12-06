@@ -255,7 +255,7 @@ fn prop_branch_all_gpr_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.r != post.reg.r {
+    if pre.reg.r[..13] != post.reg.r[..13] {
         Err(PropFailure::new("branch must not modify any GPR (r0..r12)"))
     } else {
         Ok(())
@@ -267,7 +267,7 @@ fn prop_branch_sp_both_banks_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+    if pre.reg.sp_main() == post.reg.sp_main() && pre.reg.sp_process() == post.reg.sp_process() {
         Ok(())
     } else {
         Err(PropFailure::new("SP must not change (either bank)"))
@@ -295,7 +295,7 @@ fn eval_cond_b(cond: u8, apsr: &crate::cpu::state::Apsr) -> bool {
 }
 
 fn prop_lr_unchanged(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
-    if pre.reg.lr == post.reg.lr {
+    if pre.reg.lr() == post.reg.lr() {
         Ok(())
     } else {
         Err(PropFailure::new("LR must be unchanged"))
@@ -308,14 +308,14 @@ fn prop_inactive_sp_unchanged(
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
     let active_is_msp =
-        pre.reg.mode == crate::cpu::state::ExecMode::Handler || pre.reg.control & 0x02 == 0;
+        pre.reg.mode() == crate::cpu::state::ExecMode::Handler || pre.reg.control() & 0x02 == 0;
     if active_is_msp {
-        if pre.reg.sp_process != post.reg.sp_process {
+        if pre.reg.sp_process() != post.reg.sp_process() {
             return Err(PropFailure::new(
                 "must not change inactive SP_process when MSP is active",
             ));
         }
-    } else if pre.reg.sp_main != post.reg.sp_main {
+    } else if pre.reg.sp_main() != post.reg.sp_main() {
         return Err(PropFailure::new(
             "must not change inactive SP_main when PSP is active",
         ));

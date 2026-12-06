@@ -267,7 +267,7 @@ fn seed_reg_offset_addr(state: &mut CpuState, rn: u8, rm: u8, imm2: u32, rm_val:
     if rn == rm {
         let target = state
             .reg
-            .pc
+            .pc()
             .wrapping_add(REG_W_T2_RN_BASE_OFFSET + (rm_val & 0x3F0));
         let v = target / (1 + (1u32 << imm2));
         state.reg.write_reg(rn, v);
@@ -275,7 +275,7 @@ fn seed_reg_offset_addr(state: &mut CpuState, rn: u8, rm: u8, imm2: u32, rm_val:
         state.reg.write_reg(rm, rm_val);
         state
             .reg
-            .write_reg(rn, state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET));
+            .write_reg(rn, state.reg.pc().wrapping_add(REG_W_T2_RN_BASE_OFFSET));
     }
     state
         .reg

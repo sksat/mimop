@@ -84,7 +84,7 @@ fn setup_ldr_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u32;
 
-    let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8); // pre-index address
     // Write byte-by-byte for unaligned-address support.
@@ -177,7 +177,7 @@ fn setup_ldr_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u32;
 
-    let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Post-index loads from Rn (pre-writeback), so write init_mem at rn_base.
     // Write byte-by-byte for unaligned-address support.
@@ -310,7 +310,7 @@ fn setup_str_pre_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(STR_WB_W_RN_BASE_OFFSET);
 }
 
 fn prop_str_pre_w_mem(
@@ -406,7 +406,7 @@ fn setup_str_post_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(STR_WB_W_RN_BASE_OFFSET);
 }
 
 fn prop_str_post_w_mem(
@@ -548,7 +548,7 @@ fn setup_ldrb_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
     bus.write8(&(), addr, init_mem).expect("setup_ldrb_pre_w");
@@ -557,7 +557,7 @@ fn setup_ldrb_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrb_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     bus.write8(&(), rn_base, init_mem)
         .expect("setup_ldrb_post_w");
@@ -694,7 +694,7 @@ fn setup_ldrh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
     // Write byte-by-byte for unaligned-address support.
@@ -707,7 +707,7 @@ fn setup_ldrh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Write byte-by-byte for unaligned-address support.
     for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
@@ -833,7 +833,7 @@ fn setup_strb_wb_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
 }
 
 fn prop_strb_pre_w_mem(
@@ -984,7 +984,7 @@ fn setup_strh_wb_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
 }
 
 fn prop_strh_pre_w_mem(
@@ -1155,7 +1155,7 @@ fn setup_ldrsb_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
     bus.write8(&(), addr, init_mem).expect("setup_ldrsb_pre_w");
@@ -1164,7 +1164,7 @@ fn setup_ldrsb_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrsb_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     bus.write8(&(), rn_base, init_mem)
         .expect("setup_ldrsb_post_w");
@@ -1287,7 +1287,7 @@ fn setup_ldrsh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
     // Write byte-by-byte for unaligned-address support.
@@ -1300,7 +1300,7 @@ fn setup_ldrsh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrsh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Write byte-by-byte for unaligned-address support.
     for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
@@ -1422,7 +1422,7 @@ fn setup_ldr_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u32;
-    let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
     // Write byte-by-byte for unaligned-address support.
@@ -1514,7 +1514,7 @@ pub const LDR_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
 fn setup_ldr_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u32;
-    let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Write byte-by-byte for unaligned-address support.
     for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
@@ -1617,7 +1617,7 @@ fn setup_str_neg_pre_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(STR_WB_W_RN_BASE_OFFSET);
 }
 
 fn prop_str_neg_pre_w_mem(
@@ -1713,7 +1713,7 @@ fn setup_str_neg_post_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_rt = ops[3] as u32;
     state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = state.reg.pc().wrapping_add(STR_WB_W_RN_BASE_OFFSET);
 }
 
 fn prop_str_neg_post_w_mem(
@@ -1821,7 +1821,7 @@ fn setup_ldrb_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
     bus.write8(&(), addr, init_mem)
@@ -1831,7 +1831,7 @@ fn setup_ldrb_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrb_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     bus.write8(&(), rn_base, init_mem)
         .expect("setup_ldrb_neg_post_w");
@@ -1915,7 +1915,7 @@ fn setup_ldrh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
     // Write byte-by-byte for unaligned-address support.
@@ -1928,7 +1928,7 @@ fn setup_ldrh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Write byte-by-byte for unaligned-address support.
     for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
@@ -2276,7 +2276,7 @@ fn setup_ldrsb_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
     bus.write8(&(), addr, init_mem)
@@ -2286,7 +2286,7 @@ fn setup_ldrsb_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrsb_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u8;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     bus.write8(&(), rn_base, init_mem)
         .expect("setup_ldrsb_neg_post_w");
@@ -2370,7 +2370,7 @@ fn setup_ldrsh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
     // Write byte-by-byte for unaligned-address support.
@@ -2383,7 +2383,7 @@ fn setup_ldrsh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
 fn setup_ldrsh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let init_mem = ops[3] as u16;
-    let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
+    let rn_base = state.reg.pc().wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Write byte-by-byte for unaligned-address support.
     for (i, b) in init_mem.to_le_bytes().iter().enumerate() {

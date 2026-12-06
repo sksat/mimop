@@ -28,8 +28,8 @@ fn park(mut sys: Rp2350System) -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
-    state.reg.pc = pc;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(pc);
+    state.reg.set_sp_main(0x2008_0000);
     sys
 }
 
@@ -418,9 +418,9 @@ fn fused_cache_aliases_and_same_encoding() {
     assert!(sys.fused_ticks() > 100);
     let mut stepped = make();
     stepped.step_one();
-    assert_eq!(cpu(&mut stepped, 0).pc, 0x2000_2000);
+    assert_eq!(cpu(&mut stepped, 0).pc(), 0x2000_2000);
     stepped.step_one();
-    assert_eq!(cpu(&mut stepped, 0).pc, 0x2000_0000);
+    assert_eq!(cpu(&mut stepped, 0).pc(), 0x2000_0000);
 }
 
 #[test]
@@ -955,8 +955,8 @@ fn poll_case(code: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
     let mut sys = parked_loop();
     load(code, 0x2000_0000, &mut sys);
     let state = cpu(&mut sys, 0);
-    state.reg.pc = 0x2000_0000;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(0x2000_0000);
+    state.reg.set_sp_main(0x2008_0000);
     setup(&mut sys);
     sys
 }
@@ -1133,7 +1133,7 @@ fn poll_ff_mpu_permitted_accesses_match_step_one() {
                 mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
                 mpu_region(sys, 1, PIO0_BASE, PIO0_BASE + 0xFFF, 0b01, true);
                 if unprivileged {
-                    cpu(sys, 0).reg.control = 1;
+                    cpu(sys, 0).reg.set_control(1);
                 }
             })
         };
@@ -1226,7 +1226,7 @@ fn poll_ff_mpu_denied_access_still_matches() {
             slow_pio(sys, 0, 1);
             poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
             mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
-            cpu(sys, 0).reg.control = 1;
+            cpu(sys, 0).reg.set_control(1);
         })
     };
     check_poll(make, false);
@@ -1302,8 +1302,8 @@ fn poll_ff_mpu_reprogrammed_between_windows_matches_step_one() {
         let mut sys = parked_loop();
         load(&MPU_LOOP, 0x2000_0018, &mut sys);
         let state = cpu(&mut sys, 0);
-        state.reg.pc = 0x2000_0018;
-        state.reg.sp_main = 0x2008_0000;
+        state.reg.set_pc(0x2000_0018);
+        state.reg.set_sp_main(0x2008_0000);
         slow_pio(&mut sys, 0, 20);
         poll_regs(&mut sys, PIO0_BASE, TXF_FULL, 0x55);
         sys
@@ -1578,7 +1578,7 @@ fn poll_ff_mpu_address_boundaries_match_step_one() {
                 mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
                 mpu_region(sys, 1, region_base, region_limit, 0b01, true);
                 if unprivileged {
-                    cpu(sys, 0).reg.control = 1;
+                    cpu(sys, 0).reg.set_control(1);
                 }
             })
         };
@@ -1718,7 +1718,7 @@ fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) ->
     };
     load(code, 0x2000_0000, &mut sys);
     let state = cpu(&mut sys, 0);
-    state.reg.pc = 0x2000_0000;
+    state.reg.set_pc(0x2000_0000);
     state.reg.r[0] = 0x55;
     state.reg.r[1] = address;
     if routed {
@@ -2156,8 +2156,8 @@ fn booting_dual_core() -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
-    state.reg.pc = 0x2000_0000;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(0x2000_0000);
+    state.reg.set_sp_main(0x2008_0000);
     state.reg.r[0] = 0xD000_0054;
     state.reg.r[7] = 0xD000_0058;
     state.reg.r[1..=6].copy_from_slice(&[0, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001]);
@@ -2193,8 +2193,8 @@ fn last_boot_word() -> Rp2350System {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
-    state.reg.pc = 0x2000_0000;
-    state.reg.sp_main = 0x2008_0000;
+    state.reg.set_pc(0x2000_0000);
+    state.reg.set_sp_main(0x2008_0000);
     state.reg.r[0] = 0xD000_0054;
     state.reg.r[1] = 0x2000_3001;
     sys
@@ -2415,8 +2415,8 @@ fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp23
     load(core0, 0x2000_0000, &mut sys);
     load(core1, CORE1_CODE, &mut sys);
     let c0 = cpu(&mut sys, 0);
-    c0.reg.pc = 0x2000_0000;
-    c0.reg.sp_main = 0x2004_0000;
+    c0.reg.set_pc(0x2000_0000);
+    c0.reg.set_sp_main(0x2004_0000);
     sys.scs0.write(0xD08, 0x2000_1000);
     sys.launch_core1(CORE1_CODE | 1, 0x2003_0000, 0x2000_1000);
     setup(&mut sys);
@@ -2980,7 +2980,7 @@ fn fault_inside_batch_on_either_core() {
         let mut probe = make();
         probe.run_until(Tick(200));
         assert!(!probe.is_halted());
-        assert_eq!(cpu(&mut probe, core).reg.pc, 0x2000_0300, "in HardFault");
+        assert_eq!(cpu(&mut probe, core).reg.pc(), 0x2000_0300, "in HardFault");
         check(make, 100);
     }
 }
@@ -2990,8 +2990,8 @@ fn single(core0: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
     let mut sys = Rp2350System::new();
     load(core0, 0x2000_0000, &mut sys);
     let c0 = cpu(&mut sys, 0);
-    c0.reg.pc = 0x2000_0000;
-    c0.reg.sp_main = 0x2004_0000;
+    c0.reg.set_pc(0x2000_0000);
+    c0.reg.set_sp_main(0x2004_0000);
     sys.scs0.write(0xD08, 0x2000_1000);
     setup(&mut sys);
     sys
@@ -3094,7 +3094,7 @@ fn fused_vfp_sysreg_reads_and_it_skip() {
                         s.scs0.write(0xf3c, 0x0240_0000);
                         cpu(s, 0).reg.r[0] = 0x3f80_0000;
                         if unprivileged {
-                            cpu(s, 0).control |= 1;
+                            cpu(s, 0).set_control_bits(1);
                         }
                     });
                     fault_handler(&mut sys, 6);
@@ -3111,7 +3111,7 @@ fn fused_vfp_sysreg_reads_and_it_skip() {
                     assert!(probe.fused_ticks() >= 30);
                 }
                 if cpacr == 0x00f0_0000 && !skipped {
-                    assert_eq!(cpu(&mut probe, 0).control & 4, 4);
+                    assert_eq!(cpu(&mut probe, 0).control() & 4, 4);
                     assert_eq!(cpu(&mut probe, 0).reg.fpscr, 0x0240_0000);
                 } else if !skipped && (cpacr == 0 || (cpacr == 0x0050_0000 && unprivileged)) {
                     assert_eq!(cpu(&mut probe, 0).reg.exception_number, 6);
@@ -3302,7 +3302,7 @@ fn quiet_instruction_fetched_from_mmio() {
     compare_every_tick_n(make, 16);
     let mut probe = make();
     probe.run_until(Tick(14));
-    assert_eq!(cpu(&mut probe, 0).pc, 0xd000_0002);
+    assert_eq!(cpu(&mut probe, 0).pc(), 0xd000_0002);
     assert!(probe.fused_ticks() > 0);
 }
 
@@ -3322,7 +3322,7 @@ fn fused_mpu_unprivileged_sysreg_reads() {
                 s.mpu0.write(reg::RLAR, 0x2000_03e1);
                 s.mpu0.write(reg::CTRL, essiun_rp2350::mpu::ctrl::ENABLE);
                 s.scs0.write(0xd88, 0x00f0_0000);
-                cpu(s, 0).control |= 1;
+                cpu(s, 0).set_control_bits(1);
                 cpu(s, 0).reg.r[0] = 0;
                 cpu(s, 0).reg.r[1] = 7;
             });
@@ -3335,7 +3335,7 @@ fn fused_mpu_unprivileged_sysreg_reads() {
         probe.run_until(Tick(32));
         assert!(probe.fused_ticks() >= 30);
         if vfp {
-            assert_eq!(cpu(&mut probe, 0).control & 5, 5);
+            assert_eq!(cpu(&mut probe, 0).control() & 5, 5);
         } else {
             assert_eq!(reg(&mut probe, 0, 2), 0);
         }
@@ -3402,14 +3402,14 @@ fn fused_multiword_faults_match_step_one() {
                 let state = cpu(s, 0);
                 match case {
                     "push_stkof" | "push_stkof_ignored" => {
-                        state.reg.sp_main = 0x2004_0000;
+                        state.reg.set_sp_main(0x2004_0000);
                         state.msplim = 0x2004_0000;
                         if case == "push_stkof_ignored" {
                             state.faultmask = true;
                         }
                     }
                     "pop_invstate" => {
-                        state.reg.sp_main = 0x2000_0400;
+                        state.reg.set_sp_main(0x2000_0400);
                     }
                     _ => {
                         state.reg.r[1] = 0x2008_1ff8;
@@ -3458,12 +3458,12 @@ fn fused_multiword_mpu_boundary() {
             tail.push(0xe7fe);
             let mut s = single(&fused_prefix(tail), |s| {
                 let c = cpu(s, 0);
-                c.control |= 1;
+                c.set_control_bits(1);
                 c.reg.r[1] = base;
                 c.reg.r[4] = 0x1111_1111;
                 c.reg.r[5] = 0x2222_2222;
                 if matches!(name, "push" | "pop") {
-                    c.reg.sp_main = base;
+                    c.reg.set_sp_main(base);
                 }
                 s.scs0.write(0xd24, 1 << 16);
                 s.mpu0.write(mr::MAIR0, 0x44);
@@ -3510,7 +3510,7 @@ fn fused_multiword_mpu_boundary() {
             }
             if matches!(name, "push" | "pop") {
                 // Exception entry stacks eight words on the original MSP.
-                assert_eq!(cpu(&mut s, 0).reg.sp_main, (base & !7) - 32, "{name}");
+                assert_eq!(cpu(&mut s, 0).reg.sp_main(), (base & !7) - 32, "{name}");
             }
             if matches!(name, "stm" | "stm_w" | "stmdb") {
                 assert_eq!(
@@ -3539,7 +3539,7 @@ fn fused_multiword_unaligned_sp_matches_step_one() {
     for code in [vec![0xb430, 0xe7fe], vec![0xbc30, 0xe7fe]] {
         let make = || {
             let mut s = single(&fused_prefix(code.clone()), |s| {
-                cpu(s, 0).reg.sp_main = 0x2000_0802;
+                cpu(s, 0).reg.set_sp_main(0x2000_0802);
                 s.scs0.write(0xd24, 1 << 18);
             });
             fault_handler(&mut s, 6);
@@ -3641,7 +3641,7 @@ fn fused_fp_ready_opens_and_reuses_context() {
     let mut probe = make();
     probe.run_until(Tick(100));
     assert!(probe.fused_ticks() > 80);
-    assert_ne!(cpu(&mut probe, 0).control & 4, 0);
+    assert_ne!(cpu(&mut probe, 0).control() & 4, 0);
 }
 
 #[test]
@@ -3751,8 +3751,8 @@ fn fused_multiword_cpacr_store_closes_fp_ready_loop() {
                 c.reg.r[1] = 0xe000_ed88;
                 c.reg.r[2] = 0x2004_0000;
                 if push {
-                    c.control |= 2; // use PSP for PUSH; restore it to SRAM before the fault
-                    c.reg.sp_process = 0xe000_ed8c;
+                    c.set_control_bits(2); // use PSP for PUSH; restore it to SRAM before the fault
+                    c.reg.set_sp_process(0xe000_ed8c);
                 }
             });
             fault_handler(&mut s, 6);
@@ -3787,8 +3787,8 @@ fn fused_dual_both_cores_reuse_fp_ready() {
     let mut probe = make();
     probe.run_until(Tick(100));
     assert!(probe.fused_dual_ticks() > 80);
-    assert_ne!(cpu(&mut probe, 0).control & 4, 0);
-    assert_ne!(cpu(&mut probe, 1).control & 4, 0);
+    assert_ne!(cpu(&mut probe, 0).control() & 4, 0);
+    assert_ne!(cpu(&mut probe, 1).control() & 4, 0);
 }
 
 #[test]
@@ -3876,7 +3876,7 @@ fn fused_stack_limit_ignored_under_faultmask_reads_ccr() {
     probe.run_until(Tick(35));
     assert!(probe.fused_ticks() >= 12);
     assert!(cpu(&mut probe, 0).faultmask);
-    assert_eq!(cpu(&mut probe, 0).reg.sp_main, 0x2003_fffc);
+    assert_eq!(cpu(&mut probe, 0).reg.sp_main(), 0x2003_fffc);
 }
 
 #[test]
@@ -4026,14 +4026,14 @@ fn fused_thread_bx_exc_return_value() {
     let code = fused_prefix(vec![0x4770]); // bx lr
     let make = || {
         single(&code, |sys| {
-            cpu(sys, 0).reg.lr = 0xffff_fff9;
+            cpu(sys, 0).reg.set_lr(0xffff_fff9);
             fault_handler(sys, 3);
         })
     };
     check(make, 20);
     let mut sys = make();
     sys.run_until(Tick(code.len() as u64));
-    assert_eq!(cpu(&mut sys, 0).reg.pc, 0xffff_fff8);
+    assert_eq!(cpu(&mut sys, 0).reg.pc(), 0xffff_fff8);
     assert_eq!(sys.scs0.vectactive(), 0);
 }
 
@@ -4457,7 +4457,7 @@ fn fused_dual_mpu_policy() {
                         cpu(s, core).reg.r[2] = 0x2001_0000;
                         cpu(s, core).reg.r[3] = 42 + core as u32;
                     }
-                    cpu(s, protected).control = 1;
+                    cpu(s, protected).set_control(1);
                     cpu(s, protected).basepri = 0x80;
                     cpu(s, protected).faultmask = negative;
                     let mpu = if protected == 0 {
@@ -4634,7 +4634,7 @@ fn fused_dual_core0_halt_skips_core1() {
     assert!(s.fused_dual_ticks() > 0);
     assert_eq!(s.current_tick(), Tick(12));
     assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 0);
-    assert_eq!(cpu(&mut s, 1).pc, CORE1_CODE + 24);
+    assert_eq!(cpu(&mut s, 1).pc(), CORE1_CODE + 24);
 }
 
 #[test]
@@ -4655,7 +4655,7 @@ fn fused_dual_core1_halt_keeps_core0_store() {
     assert!(s.fused_dual_ticks() > 0);
     assert_eq!(s.current_tick(), Tick(12));
     assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 42);
-    assert_eq!(cpu(&mut s, 0).pc, 0x2000_001a);
+    assert_eq!(cpu(&mut s, 0).pc(), 0x2000_001a);
 }
 
 #[test]
@@ -4682,7 +4682,7 @@ fn fetch_window_crosses_per_core_region_boundaries() {
                 let mut code = vec![0x3401; 16];
                 code.extend([0x3501, 0xe7ed]); // branch to start
                 let mut s = if dual_core {
-                    dual(&code, &[], |s| cpu(s, 1).pc = 0x2000_0000)
+                    dual(&code, &[], |s| cpu(s, 1).set_pc(0x2000_0000))
                 } else {
                     single(&code, |_| {})
                 };
@@ -4763,12 +4763,12 @@ fn wide_fetch_crosses_mpu_region_boundary() {
                 assert_eq!(cpu(s, 0).exception_number, 4);
                 assert_eq!(s.scs0.cfsr(), cfsr::IACCVIOL);
                 assert_eq!(s.scs0.mmfar(), 0);
-                let sp = cpu(s, 0).reg.sp_main;
+                let sp = cpu(s, 0).reg.sp_main();
                 assert_eq!(s.bus.sram().read32(sp + 24).unwrap(), BASE + 30);
                 assert_eq!(reg(s, 0, 5), 0);
             } else {
                 assert_eq!(s.scs0.cfsr(), 0);
-                assert_eq!(cpu(s, 0).pc, BASE + 34);
+                assert_eq!(cpu(s, 0).pc(), BASE + 34);
                 assert_eq!(reg(s, 0, 5), 0x1234);
             }
         }
@@ -4797,7 +4797,7 @@ fn fused_fp_ready_memory_fault_and_initial_gate_rollback() {
                 c.reg.r[1] = 0x2000_0100;
                 c.reg.r[2] = 0x2000_0180;
                 c.reg.r[3] = 0x6000_0000;
-                c.reg.control &= !4; // ASPEN=1, FPCA=0 at slice entry
+                c.reg.clear_control_bits(4); // ASPEN=1, FPCA=0 at slice entry
                 s.bus.sram_mut().load(0x2000_0100, &[1; 16]);
             });
             fault_handler(&mut sys, 5);
@@ -4826,7 +4826,7 @@ fn narrow_branch_at_last_executable_halfword() {
                 let mut code = [0x3401; 16];
                 code[15] = 0xe7ef; // branch back to start
                 load(&code, start, s);
-                cpu(s, 0).pc = start;
+                cpu(s, 0).set_pc(start);
                 if mpu_cut {
                     s.mpu0.write(reg::MAIR0, 0x44);
                     s.mpu0.write(reg::RBAR, start | 2);

@@ -48,7 +48,7 @@ fn seed_low_regs_from_salt(state: &mut CpuState, salt: u32) {
 const STACK_SETUP_OFFSET: u32 = 0x2000;
 
 fn anchor_sp(state: &mut CpuState) {
-    let new_sp = state.reg.pc.wrapping_add(STACK_SETUP_OFFSET);
+    let new_sp = state.reg.pc().wrapping_add(STACK_SETUP_OFFSET);
     state.reg.set_sp(new_sp);
 }
 
@@ -107,7 +107,7 @@ fn setup_push_lr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let salt = ops[PUSHPOP_OP_SEED] as u32;
     let init_lr = ops[PUSH_LR_OP_INIT_LR] as u32;
     seed_low_regs_from_salt(state, salt);
-    state.reg.lr = init_lr;
+    state.reg.set_lr(init_lr);
     anchor_sp(state);
 }
 
@@ -142,7 +142,7 @@ fn prop_low_regs_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.reg.r != post.reg.r {
+    if pre.reg.r[..13] != post.reg.r[..13] {
         Err(PropFailure::new("PUSH must not modify any GPR"))
     } else {
         Ok(())
@@ -172,7 +172,7 @@ fn check_pushed_words(
     if extra_lr_at_top {
         let addr = sp_new.wrapping_add(4 * (count - 1));
         let actual = post_bus.peek_u32(addr);
-        if actual != pre.reg.lr {
+        if actual != pre.reg.lr() {
             return Err(PropFailure::new(
                 "PUSH_LR stored LR slot != pre.lr at top of stack",
             ));
@@ -476,7 +476,7 @@ fn prop_pop_pc_target(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(
     let pc_slot = count - 1;
     let stacked_pc = derive_stack_word(salt, pc_slot);
     let expected = stacked_pc & !1;
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -593,7 +593,7 @@ const LDM_BASE_OFFSET: u32 = 0x2000;
 fn setup_ldm(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[LDST_M_OP_RN] as usize;
     let salt = ops[LDST_M_OP_SEED] as u32;
-    let base = state.reg.pc.wrapping_add(LDM_BASE_OFFSET);
+    let base = state.reg.pc().wrapping_add(LDM_BASE_OFFSET);
     state.reg.r[rn] = base;
     for slot in 0..8u32 {
         let addr = base.wrapping_add(slot * 4);
@@ -723,7 +723,7 @@ fn setup_stm(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[LDST_M_OP_RN] as usize;
     let salt = ops[LDST_M_OP_SEED] as u32;
     seed_low_regs_from_salt(state, salt);
-    let base = state.reg.pc.wrapping_add(LDM_BASE_OFFSET);
+    let base = state.reg.pc().wrapping_add(LDM_BASE_OFFSET);
     state.reg.r[rn] = base;
     for slot in 0..8u32 {
         let addr = base.wrapping_add(slot * 4);

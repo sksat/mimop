@@ -89,8 +89,8 @@ where
     P: crate::mpu::MpuPolicyStorage<'m, Ctx>,
 {
     use crate::cpu::decode_cache::InsnFlags;
-    debug_assert_eq!(state.mode, expected.mode);
-    let (pc_before, it_before) = (state.pc, state.it_state);
+    debug_assert_eq!(state.mode(), expected.mode);
+    let (pc_before, it_before) = (state.pc(), state.it_state);
     let result = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
         state,
         cpu_bus,
@@ -112,8 +112,8 @@ where
             let flags = result.flags();
             flags.has(InsnFlags::EXIT)
                 || (flags.has(InsnFlags::MAY_WRITE_PC)
-                    && state.mode == crate::cpu::ExecMode::Handler
-                    && crate::cpu::exception::is_exc_return(state.pc))
+                    && state.mode() == crate::cpu::ExecMode::Handler
+                    && crate::cpu::exception::is_exc_return(state.pc()))
                 || (flags.has(InsnFlags::MEM)
                     && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written_for(ctx)))
         };
@@ -1187,7 +1187,7 @@ fn prove_poll_lap(
     let mut read_offset = 0;
     for i in 0..POLL_LAP_MAX {
         let before = sim.clone();
-        code.push(sim.pc, bus);
+        code.push(sim.pc(), bus);
         let had_read = probe.inner().read.is_some();
         let outcome = execute_one_cached_classified::<false, _, _, _>(
             &mut sim,
@@ -1210,11 +1210,11 @@ fn prove_poll_lap(
             || probe.inner().violation
             || probe.regs_written()
             || outcome.flags().has(InsnFlags::EXIT)
-            || crate::cpu::exception::is_exc_return(sim.pc)
+            || crate::cpu::exception::is_exc_return(sim.pc())
             || sim.sev_requested
             || sim.wfe_requested
             || sim.wfi_requested
-            || sim.mode != state.mode
+            || sim.mode() != state.mode()
         {
             return None;
         }
@@ -1222,7 +1222,7 @@ fn prove_poll_lap(
             pre_read = Some(before);
             read_offset = i;
         }
-        if sim.pc == state.pc {
+        if sim.pc() == state.pc() {
             let (addr, width, value) = probe.inner().read?;
             return (sim == *state).then_some((
                 PollLap {
@@ -1529,8 +1529,8 @@ impl Rp2350System {
         });
         match &mut self.core0 {
             CpuCore::Arm(state) => {
-                state.reg.pc = result.entry_point;
-                state.reg.sp_main = result.initial_sp;
+                state.reg.set_pc(result.entry_point);
+                state.reg.set_sp_main(result.initial_sp);
                 // No stack limit in the new image means the reset value, not
                 // a limit inherited from a previously loaded image.
                 state.reg.msplim = msplim.unwrap_or(0);
@@ -1616,8 +1616,8 @@ impl Rp2350System {
             return;
         };
         *state = crate::cpu::CpuState::default();
-        state.reg.pc = entry & !1; // strip Thumb bit, PC stores instr addr
-        state.reg.sp_main = sp;
+        state.reg.set_pc(entry & !1); // strip Thumb bit, PC stores instr addr
+        state.reg.set_sp_main(sp);
         self.nvic1 = Nvic::new();
         // The MPU is per-core PPB state: MPU_CTRL / regions reset with it.
         self.mpu1 = Mpu::new();
@@ -1958,7 +1958,7 @@ impl Rp2350System {
         // Pre-execution PC / ITSTATE: `FaultPolicy::HaltBeforeDelivery`
         // rewinds an SVC (which retires before `SvcCall` is returned) so
         // the halt leaves PC on the SVC, as before fault delivery existed.
-        let (pc_before, it_before) = (state.pc, state.it_state);
+        let (pc_before, it_before) = (state.pc(), state.it_state);
         // MPU policy inputs, fixed for the instruction: the context's
         // privilege (also needed with the MPU off, for the privileged-only
         // MPU registers) and whether its execution priority is negative
@@ -2070,11 +2070,11 @@ impl Rp2350System {
         // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
         // Only Handler mode branches verbatim to an EXC_RETURN value
         // (`bx_write_pc`); in Thread mode it is an ordinary branch.
-        if state.mode == crate::cpu::ExecMode::Handler
-            && crate::cpu::exception::is_exc_return(state.pc)
+        if state.mode() == crate::cpu::ExecMode::Handler
+            && crate::cpu::exception::is_exc_return(state.pc())
         {
             self.batch_break = true;
-            let exc_return = state.pc;
+            let exc_return = state.pc();
             let (nvic, scs, mpu) = if core_id == 0 {
                 (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
             } else {
@@ -2099,7 +2099,7 @@ impl Rp2350System {
             // returned to, at the priority after deactivation (ARMv8-M
             // ExceptionReturn deactivates before PopStack).
             let return_privileged =
-                exc_return & 0x08 == 0 || state.control & crate::cpu::coproc::CONTROL_NPRIV == 0;
+                exc_return & 0x08 == 0 || state.control() & crate::cpu::coproc::CONTROL_NPRIV == 0;
             let return_negative =
                 mpu.enabled() && crate::sysexc::priority_after_return_is_negative(state, scs, nvic);
             // Bus is shared between cores — `core_id` only selects which
@@ -2212,7 +2212,7 @@ impl Rp2350System {
                     let CpuCore::Arm(state) = core else {
                         unreachable!("checked above")
                     };
-                    state.pc = pc_before;
+                    state.set_pc(pc_before);
                     state.it_state = it_before;
                 }
                 None
@@ -3084,7 +3084,7 @@ fn poll_fast_forward(
     if end.0 - h.0 < POLL_FF_MIN_TICKS || cpu_bus.inner().dma.has_active_channels() {
         return None;
     }
-    if state.pc == backoff.pc && backoff.skip > 0 {
+    if state.pc() == backoff.pc && backoff.skip > 0 {
         backoff.skip -= 1;
         return None;
     }
@@ -3115,10 +3115,10 @@ fn poll_fast_forward(
             privileged,
             negative,
         ) else {
-            if backoff.pc == state.pc {
+            if backoff.pc == state.pc() {
                 backoff.backoff = (backoff.backoff * 2).clamp(1, 64);
             } else {
-                backoff.pc = state.pc;
+                backoff.pc = state.pc();
                 backoff.backoff = 1;
             }
             backoff.skip = backoff.backoff;
@@ -3228,8 +3228,8 @@ impl Rp2350System {
             let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
             let expected = QuietExpected {
-                mode: state.mode,
-                exit_mask: FusedOutcome::exit_mask(state.mode),
+                mode: state.mode(),
+                exit_mask: FusedOutcome::exit_mask(state.mode()),
                 privileged,
                 negative,
                 irq_mask,
@@ -3435,8 +3435,8 @@ impl Rp2350System {
                 ),
             ];
             let expected = std::array::from_fn::<_, 2, _>(|core| QuietExpected {
-                mode: states[core].mode,
-                exit_mask: FusedOutcome::exit_mask(states[core].mode),
+                mode: states[core].mode(),
+                exit_mask: FusedOutcome::exit_mask(states[core].mode()),
                 privileged: privileged[core],
                 negative: negative[core],
                 irq_mask: irq_masks[core],
@@ -3869,7 +3869,10 @@ impl Rp2350System {
         match &self.core0 {
             CpuCore::Arm(state) => format!(
                 "core0: PC={:#010x} SP={:#010x} | tick={} halted={}",
-                state.reg.pc, state.reg.sp_main, self.current_tick.0, self.halted
+                state.reg.pc(),
+                state.reg.sp_main(),
+                self.current_tick.0,
+                self.halted
             ),
             CpuCore::RiscV => "core0: RISC-V (not implemented)".to_string(),
         }
@@ -5627,8 +5630,8 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
+        state.reg.set_pc(0x2000_0000);
+        state.reg.set_sp_main(0x2008_0000);
         sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
         sys.periph.pio0.instr_mem[0] = 0xe001; // SET PINS, 1 every cycle.
         sys.periph.pio0.sm_config[0].set_base = 25;
@@ -5905,7 +5908,7 @@ mod tests {
                 let CpuCore::Arm(state) = &mut sys.core0 else {
                     unreachable!()
                 };
-                state.reg.pc = 0x2000_0000;
+                state.reg.set_pc(0x2000_0000);
                 state.reg.r[1] = 0x55;
                 state.reg.r[2] = PIO0_BASE;
             }
@@ -5922,7 +5925,7 @@ mod tests {
                 let CpuCore::Arm(state) = &mut sys.core0 else {
                     unreachable!()
                 };
-                state.reg.pc = 0x2000_0002;
+                state.reg.set_pc(0x2000_0002);
                 state.reg.r[3] = fstat;
             }
             let CpuCore::Arm(state) = &mut sys.core0 else {
@@ -5976,7 +5979,7 @@ mod tests {
             let CpuCore::Arm(state) = &mut sys.core0 else {
                 unreachable!()
             };
-            state.reg.pc = 0x2000_0000;
+            state.reg.set_pc(0x2000_0000);
             state.reg.r[1] = 0x55;
             state.reg.r[2] = PIO0_BASE;
         }
@@ -5989,7 +5992,7 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
-        state.reg.pc = 0x2000_0002;
+        state.reg.set_pc(0x2000_0002);
         state.reg.r[3] = fstat;
 
         let (memo, fresh) = {
@@ -6619,9 +6622,9 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
-        state.reg.lr = 0xDEAD_BEEF;
+        state.reg.set_pc(0x2000_0000);
+        state.reg.set_sp_main(0x2008_0000);
+        state.reg.set_lr(0xDEAD_BEEF);
     }
 
     /// Write a 32-bit word through the real `SystemBus` MMIO decode path
@@ -6762,9 +6765,13 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
-                assert_eq!(s.pc & !1, 0x2000_1000, "vectored to the DMA_IRQ_0 handler");
+                assert_eq!(
+                    s.pc() & !1,
+                    0x2000_1000,
+                    "vectored to the DMA_IRQ_0 handler"
+                );
                 break;
             }
         }
@@ -6843,8 +6850,8 @@ mod tests {
             let CpuCore::Arm(state) = &mut sys.core0 else {
                 unreachable!();
             };
-            state.reg.pc = 0x2000_0000;
-            state.reg.sp_main = 0x2008_0000;
+            state.reg.set_pc(0x2000_0000);
+            state.reg.set_sp_main(0x2008_0000);
             state.reg.r[0] = X;
             state.reg.r[2] = 0xFF;
             // One unpaced word: runs in tick 1, after core0's LDREX.
@@ -7008,9 +7015,9 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
-                assert_eq!(s.pc & !1, 0x2000_1000, "vectored to DMA_IRQ_0 handler");
+                assert_eq!(s.pc() & !1, 0x2000_1000, "vectored to DMA_IRQ_0 handler");
                 break;
             }
         }
@@ -7431,9 +7438,9 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
-                assert_eq!(s.pc & !1, 0x2000_1000, "handler PC");
+                assert_eq!(s.pc() & !1, 0x2000_1000, "handler PC");
                 assert_eq!(s.exception_number, 16, "IPSR = IRQ0 exception number");
                 assert!(sys.nvic0.is_active(0), "NVIC IABR bit set during handler");
                 assert!(!sys.nvic0.is_pending(0), "pending cleared on entry");
@@ -7458,10 +7465,10 @@ mod tests {
         let CpuCore::Arm(s) = &sys.core0 else {
             unreachable!()
         };
-        assert_eq!(s.mode, ExecMode::Thread, "back in Thread mode");
+        assert_eq!(s.mode(), ExecMode::Thread, "back in Thread mode");
         assert_eq!(s.exception_number, 0, "IPSR cleared on Thread return");
-        assert_eq!(s.pc, 0x2000_0000, "PC restored to the thread loop");
-        assert_eq!(s.lr, 0xDEAD_BEEF, "LR restored from stack frame");
+        assert_eq!(s.pc(), 0x2000_0000, "PC restored to the thread loop");
+        assert_eq!(s.lr(), 0xDEAD_BEEF, "LR restored from stack frame");
         assert!(!sys.nvic0.is_active(0), "NVIC active bit cleared on return");
     }
 
@@ -7481,10 +7488,10 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler && last_mode == ExecMode::Thread {
+            if s.mode() == ExecMode::Handler && last_mode == ExecMode::Thread {
                 entries += 1;
             }
-            last_mode = s.mode;
+            last_mode = s.mode();
         }
         assert_eq!(entries, 1, "alarm0 must IRQ exactly once after disarm");
     }
@@ -7507,7 +7514,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!(s.mode, ExecMode::Thread, "PRIMASK must keep us in Thread");
+            assert_eq!(s.mode(), ExecMode::Thread, "PRIMASK must keep us in Thread");
         }
         assert!(sys.nvic0.is_pending(0), "IRQ still pending while masked");
 
@@ -7522,7 +7529,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
                 break;
             }
@@ -7554,7 +7561,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!(s.mode, ExecMode::Thread, "BASEPRI must block dispatch");
+            assert_eq!(s.mode(), ExecMode::Thread, "BASEPRI must block dispatch");
         }
         assert!(
             sys.nvic0.is_pending(0),
@@ -7569,7 +7576,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
                 break;
             }
@@ -7596,7 +7603,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!(s.mode, ExecMode::Thread, "FAULTMASK must block dispatch");
+            assert_eq!(s.mode(), ExecMode::Thread, "FAULTMASK must block dispatch");
         }
         assert!(sys.nvic0.is_pending(0));
 
@@ -7610,7 +7617,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
                 break;
             }
@@ -7687,9 +7694,9 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
-        state.reg.lr = 0xDEAD_BEEF;
+        state.reg.set_pc(0x2000_0000);
+        state.reg.set_sp_main(0x2008_0000);
+        state.reg.set_lr(0xDEAD_BEEF);
         assert!(!state.reg.faultmask, "precondition: FAULTMASK starts clear");
 
         // Fire TIMER0 alarm0 → IRQ0.
@@ -7708,12 +7715,12 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 was_handler = true;
                 if s.reg.faultmask {
                     saw_faultmask_set_in_handler = true;
                 }
-            } else if was_handler && s.mode == ExecMode::Thread {
+            } else if was_handler && s.mode() == ExecMode::Thread {
                 saw_thread_after_handler = true;
                 break;
             }
@@ -7727,7 +7734,7 @@ mod tests {
         let CpuCore::Arm(s) = &sys.core0 else {
             unreachable!()
         };
-        assert_eq!(s.mode, ExecMode::Thread);
+        assert_eq!(s.mode(), ExecMode::Thread);
         assert!(
             !s.reg.faultmask,
             "exception return must auto-clear FAULTMASK (ARMv8-M B3.3.4)"
@@ -7765,7 +7772,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            s.mode,
+            s.mode(),
             ExecMode::Thread,
             "BASEPRI must keep dispatch blocked"
         );
@@ -7967,8 +7974,8 @@ mod tests {
                 let CpuCore::Arm(state) = &mut sys.core0 else {
                     unreachable!();
                 };
-                state.reg.pc = 0x2000_0000;
-                state.reg.sp_main = 0x2008_0000;
+                state.reg.set_pc(0x2000_0000);
+                state.reg.set_sp_main(0x2008_0000);
                 state.r[0] = 0x2000_1002;
                 sys.set_fault_policy(policy);
                 sys
@@ -8006,9 +8013,9 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
-        state.reg.lr = 0xDEAD_BEEF;
+        state.reg.set_pc(0x2000_0000);
+        state.reg.set_sp_main(0x2008_0000);
+        state.reg.set_lr(0xDEAD_BEEF);
     }
 
     /// Case 1: INTE=0 at fire-time, then INTE=1 later. The level-sensitive
@@ -8030,7 +8037,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!(s.mode, ExecMode::Thread, "INTE=0 must not dispatch IRQ");
+            assert_eq!(s.mode(), ExecMode::Thread, "INTE=0 must not dispatch IRQ");
         }
         // Raw INTR bit must be latched even though no NVIC pending was set.
         assert_eq!(
@@ -8053,9 +8060,9 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
-                assert_eq!(s.pc & !1, 0x2000_1000, "handler PC");
+                assert_eq!(s.pc() & !1, 0x2000_1000, "handler PC");
                 break;
             }
         }
@@ -8088,9 +8095,9 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
-                assert_eq!(s.pc & !1, 0x2000_1000);
+                assert_eq!(s.pc() & !1, 0x2000_1000);
                 break;
             }
         }
@@ -8120,7 +8127,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
                 break;
             }
@@ -8183,7 +8190,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            s.mode,
+            s.mode(),
             ExecMode::Thread,
             "PRIMASK must block dispatch — still in Thread mode"
         );
@@ -8199,7 +8206,7 @@ mod tests {
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
-            if s.mode == ExecMode::Handler {
+            if s.mode() == ExecMode::Handler {
                 entered = true;
                 break;
             }
@@ -8244,8 +8251,8 @@ mod tests {
         let CpuCore::Arm(s0) = &mut sys.core0 else {
             unreachable!()
         };
-        s0.reg.pc = 0x2000_0000;
-        s0.reg.sp_main = 0x2008_0000;
+        s0.reg.set_pc(0x2000_0000);
+        s0.reg.set_sp_main(0x2008_0000);
         for &w in &[0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001] {
             sys.dispatch_sio_fifo_write_for_test(0, w);
             if sys.periph.sio.fifo.has_rx(0) {
@@ -8578,9 +8585,9 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
-        state.reg.lr = 0xDEAD_BEEF;
+        state.reg.set_pc(0x2000_0000);
+        state.reg.set_sp_main(0x2008_0000);
+        state.reg.set_lr(0xDEAD_BEEF);
     }
 
     /// Set IO_BANK0 GPIOx_CTRL.FUNCSEL for `pin` (lo bank, GPIO0-31).
@@ -10201,7 +10208,7 @@ mod tests {
             }
         }
         assert_eq!(entries, vec![10, 20, 30], "one entry per 10 ticks");
-        assert_eq!(f3_state(&sys).mode, ExecMode::Thread);
+        assert_eq!(f3_state(&sys).mode(), ExecMode::Thread);
         assert!(!sys.scs0.pendst_set());
     }
 
@@ -10283,7 +10290,7 @@ mod tests {
         assert_ne!(sysbus_read32(&mut sys, 0xE000_ED04) & (1 << 31), 0);
         assert!(sys.step_one());
         assert_eq!(sys.scs0.vectactive(), 2);
-        assert_eq!(f3_state(&sys).pc, F3_HANDLER);
+        assert_eq!(f3_state(&sys).pc(), F3_HANDLER);
         assert_eq!(sysbus_read32(&mut sys, 0xE000_ED04) & (1 << 31), 0);
         assert_ne!(sysbus_read32(&mut sys, 0xE000_ED24) & (1 << 5), 0, "NMIACT");
     }
@@ -10327,7 +10334,7 @@ mod tests {
         let mut ticks_in_nmi = 0;
         for _ in 0..400 {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
-            if f3_state(&sys).reg.pc == NMI_H {
+            if f3_state(&sys).reg.pc() == NMI_H {
                 entries += 1;
             }
             if sys.scs0.vectactive() == 2 {
@@ -10356,7 +10363,7 @@ mod tests {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
             // Return + re-entry can happen within one tick, so count
             // arrivals at the handler rather than VECTACTIVE edges.
-            if sys.scs0.vectactive() == 2 && f3_state(&sys).reg.pc == F3_HANDLER {
+            if sys.scs0.vectactive() == 2 && f3_state(&sys).reg.pc() == F3_HANDLER {
                 entries += 1;
             }
         }
@@ -10423,10 +10430,10 @@ mod tests {
             let mut sys = f3_boot();
             sys.scs0.write(0xD24, crate::scs::shcsr::MEMFAULTENA);
             if let CpuCore::Arm(state) = &mut sys.core0 {
-                state.reg.pc = target;
+                state.reg.set_pc(target);
             }
             assert!(sys.step_one(), "{target:#x}: {:?}", sys.halt_reason());
-            let sp = f3_state(&sys).reg.sp_main;
+            let sp = f3_state(&sys).reg.sp_main();
             if xn {
                 assert_eq!(sys.scs0.vectactive(), 4, "{target:#x}");
                 assert_eq!(sys.scs0.cfsr(), crate::scs::cfsr::IACCVIOL, "{target:#x}");
@@ -10443,7 +10450,7 @@ mod tests {
     fn execute_never_escalates_and_halts_before_delivery() {
         let mut sys = f3_boot();
         if let CpuCore::Arm(state) = &mut sys.core0 {
-            state.reg.pc = 0xE000_0000;
+            state.reg.set_pc(0xE000_0000);
         }
         assert!(sys.step_one());
         assert_eq!(sys.scs0.vectactive(), 3, "MEMFAULTENA = 0 -> HardFault");
@@ -10453,7 +10460,7 @@ mod tests {
         let mut sys = f3_boot();
         sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
         if let CpuCore::Arm(state) = &mut sys.core0 {
-            state.reg.pc = 0x4000_0000;
+            state.reg.set_pc(0x4000_0000);
         }
         assert!(!sys.step_one());
         assert!(
@@ -10474,7 +10481,7 @@ mod tests {
             .sram_mut()
             .load(F3_VTOR + 12, &0x4000_0001u32.to_le_bytes());
         if let CpuCore::Arm(state) = &mut sys.core0 {
-            state.reg.pc = 0xE000_0000;
+            state.reg.set_pc(0xE000_0000);
         }
         assert!(sys.step_one());
         assert!(!sys.step_one());
@@ -10523,7 +10530,7 @@ mod tests {
         assert!(sys.step_one());
         assert!(sys.is_wfi_sleeping(0), "WFI with nothing pending sleeps");
         assert!(!sys.is_wfe_sleeping(0));
-        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002, "WFI retired");
+        assert_eq!(f3_state(&sys).reg.pc(), 0x2000_0002, "WFI retired");
         let mut entries = Vec::new();
         let mut awake_ticks = 0;
         for _ in 1..35 {
@@ -10541,7 +10548,7 @@ mod tests {
         assert_eq!(awake_ticks, 3 * 4);
         assert_eq!(f3_state(&sys).reg.r[0], 3, "one loop pass per wake");
         assert!(sys.is_wfi_sleeping(0));
-        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002);
+        assert_eq!(f3_state(&sys).reg.pc(), 0x2000_0002);
     }
 
     #[test]
@@ -10576,7 +10583,7 @@ mod tests {
             assert!(sys.step_one());
             assert!(sys.is_wfi_sleeping(0), "events are not WFI wakeups");
         }
-        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002);
+        assert_eq!(f3_state(&sys).reg.pc(), 0x2000_0002);
     }
 
     #[test]
@@ -10757,9 +10764,9 @@ mod tests {
         sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut entries = 0;
         for _ in 0..300 {
-            let before = f3_state(&sys).reg.pc;
+            let before = f3_state(&sys).reg.pc();
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
-            if before != NMI_H && f3_state(&sys).reg.pc == NMI_H {
+            if before != NMI_H && f3_state(&sys).reg.pc() == NMI_H {
                 entries += 1;
             }
         }
@@ -10860,7 +10867,7 @@ mod tests {
         }
         assert_eq!(wake, Some(450));
         assert_eq!(entry, Some(453), "nop, nop, cpsie i, then IRQ0");
-        let sp = f3_state(&sys).reg.sp_main;
+        let sp = f3_state(&sys).reg.sp_main();
         assert_eq!(sys.bus.sram().read32(sp + 24), Some(0x2000_0008));
     }
 
@@ -10873,7 +10880,7 @@ mod tests {
             .load(0x2000_0000, &[0xAF, 0xF3, 0x03, 0x80, 0xFE, 0xE7]);
         assert!(sys.step_one());
         assert!(sys.is_wfi_sleeping(0));
-        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0004);
+        assert_eq!(f3_state(&sys).reg.pc(), 0x2000_0004);
     }
 
     // ---- Decode cache (`crate::cpu::decode_cache`) ----
@@ -10889,8 +10896,8 @@ mod tests {
         let mut sys = Rp2350System::new();
         dc_load(&mut sys, DC_CODE, code);
         let state = f3_state_mut(&mut sys, 0);
-        state.reg.pc = DC_CODE;
-        state.reg.sp_main = 0x2008_0000;
+        state.reg.set_pc(DC_CODE);
+        state.reg.set_sp_main(0x2008_0000);
         sys
     }
 
@@ -10970,13 +10977,13 @@ mod tests {
         dc_step(&mut sys, 2);
         assert_eq!(f3_state(&sys).reg.r[0], 7);
         assert_eq!(f3_state(&sys).reg.r[1], 8);
-        assert_eq!(f3_state(&sys).reg.pc, DC_CODE + 4);
+        assert_eq!(f3_state(&sys).reg.pc(), DC_CODE + 4);
         // 16-bit -> 32-bit again: mov.w r0, #6.
         dc_step(&mut sys, 1); // b X
         dc_load(&mut sys, DC_CODE, &[0xF04F, 0x0006]);
         dc_step(&mut sys, 1);
         assert_eq!(f3_state(&sys).reg.r[0], 6);
-        assert_eq!(f3_state(&sys).reg.pc, DC_CODE + 4);
+        assert_eq!(f3_state(&sys).reg.pc(), DC_CODE + 4);
     }
 
     #[test]
@@ -11032,19 +11039,19 @@ mod tests {
             &[0xF242, 0x0005, 0xF2C2, 0x0005, 0xDF00, 0xE7E9],
         );
         let state = f3_state_mut(&mut sys, 0);
-        state.reg.pc = x;
-        state.reg.sp_main = e;
+        state.reg.set_pc(x);
+        state.reg.set_sp_main(e);
         dc_step(&mut sys, 1);
         assert_eq!(f3_state(&sys).reg.r[0], 1);
         // b E, movw, movt, svc (+ entry), bx lr (+ return), b X, X.
         for _ in 0..16 {
             dc_step(&mut sys, 1);
-            if f3_state(&sys).reg.pc == x + 2 {
+            if f3_state(&sys).reg.pc() == x + 2 {
                 break;
             }
         }
         assert_eq!(sys.bus.sram().read16(x), Some(0x2005), "frame over X");
-        assert_eq!(f3_state(&sys).reg.pc, x + 2);
+        assert_eq!(f3_state(&sys).reg.pc(), x + 2);
         assert_eq!(f3_state(&sys).reg.r[0], 5, "the stacked encoding ran");
     }
 
@@ -11331,8 +11338,8 @@ mod host_input_contract_tests {
         let CpuCore::Arm(core) = &mut sys.core0 else {
             unreachable!()
         };
-        core.reg.pc = 0x2000_0000;
-        core.reg.sp_main = 0x2008_0000;
+        core.reg.set_pc(0x2000_0000);
+        core.reg.set_sp_main(0x2008_0000);
         sys.periph.pio0.instr_mem[0] = 0x20a0;
         sys.periph.pio0.instr_mem[1] = 0x4001;
         sys.periph.pio0.sm_config[0].in_base = 3;
@@ -11355,8 +11362,8 @@ mod host_input_contract_tests {
         let CpuCore::Arm(core) = &mut sys.core0 else {
             unreachable!()
         };
-        core.reg.pc = 0x2000_0000;
-        core.reg.sp_main = 0x2008_0000;
+        core.reg.set_pc(0x2000_0000);
+        core.reg.set_sp_main(0x2008_0000);
         sys.set_external_gpio_input(0);
         sys.periph
             .io_bank0
@@ -11427,10 +11434,10 @@ mod host_input_contract_tests {
         let CpuCore::Arm(core) = &mut sys.core0 else {
             unreachable!()
         };
-        core.reg.pc = crate::bootrom::STATE_RESET_ADDR & !1;
+        core.reg.set_pc(crate::bootrom::STATE_RESET_ADDR & !1);
         core.reg.r[0] = 4;
-        core.reg.lr = 0x2000_0001;
-        core.reg.sp_main = 0x2008_0000;
+        core.reg.set_lr(0x2000_0001);
+        core.reg.set_sp_main(0x2008_0000);
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0xe7feu16.to_le_bytes());
@@ -11484,8 +11491,8 @@ mod host_input_contract_tests {
             let CpuCore::Arm(core) = &mut sys.core0 else {
                 unreachable!()
             };
-            core.reg.pc = 0x2000_0000;
-            core.reg.sp_main = 0x2008_0000;
+            core.reg.set_pc(0x2000_0000);
+            core.reg.set_sp_main(0x2008_0000);
             sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
             sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
             sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
@@ -11508,7 +11515,10 @@ mod host_input_contract_tests {
             let CpuCore::Arm(core) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!((core.reg.pc, core.reg.sp_main), (0x2000_0000, 0x2008_0000));
+            assert_eq!(
+                (core.reg.pc(), core.reg.sp_main()),
+                (0x2000_0000, 0x2008_0000)
+            );
             if batched {
                 sys.run_until(Tick(1501));
             } else {
@@ -11520,7 +11530,10 @@ mod host_input_contract_tests {
             let CpuCore::Arm(core) = &sys.core0 else {
                 unreachable!()
             };
-            assert_eq!((core.reg.pc, core.reg.sp_main), (0x2000_0100, 0x2008_1000));
+            assert_eq!(
+                (core.reg.pc(), core.reg.sp_main()),
+                (0x2000_0100, 0x2008_1000)
+            );
         }
     }
 

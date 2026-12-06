@@ -80,8 +80,8 @@ fn execute_bl(state: &mut CpuState, bus: &mut MockBus) {
 
 fn prop_bl_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
     // LR = (pre_pc + 4) | 1 — "next instruction | Thumb bit".
-    let expected = pre.reg.pc.wrapping_add(4) | 1;
-    if post.reg.lr == expected {
+    let expected = pre.reg.pc().wrapping_add(4) | 1;
+    if post.reg.lr() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -93,8 +93,8 @@ fn prop_bl_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropF
 fn prop_bl_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let encoded = ops[0] as u32;
     let offset = bl_offset_from_encoded(encoded);
-    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32);
-    if post.reg.pc == expected {
+    let expected = pre.reg.pc().wrapping_add(4).wrapping_add(offset as u32);
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -237,7 +237,7 @@ fn setup_bx_blx(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 fn prop_bx_pc_target(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rm = ops[BRANCH_RM_OP_RM] as usize;
     let expected = pre.reg.r[rm] & !1;
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("BX PC != Rm & !1"))
@@ -290,8 +290,8 @@ thumb16_spec!(
 );
 
 fn prop_blx_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
-    let expected = pre.reg.pc.wrapping_add(2) | 1;
-    if post.reg.lr == expected {
+    let expected = pre.reg.pc().wrapping_add(2) | 1;
+    if post.reg.lr() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("BLX LR != (pre.PC + 2) | 1"))
@@ -301,7 +301,7 @@ fn prop_blx_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), Prop
 fn prop_blx_pc_target(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rm = ops[BRANCH_RM_OP_RM] as usize;
     let expected = pre.reg.r[rm] & !1;
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("BLX PC != Rm & !1"))
@@ -377,8 +377,8 @@ fn sign_extend_to_u32(value: u32, bits: u32) -> u32 {
 fn prop_b_uncond_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let imm11 = ops[B_UNCOND_OP_IMM11] as u32;
     let offset = sign_extend_to_u32(imm11, 11) << 1;
-    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset);
-    if post.reg.pc == expected {
+    let expected = pre.reg.pc().wrapping_add(4).wrapping_add(offset);
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -492,11 +492,11 @@ fn prop_b_cond_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), Pr
     let taken = eval_cond_b(cond, &pre.reg.apsr);
     let expected = if taken {
         let offset = sign_extend_to_u32(imm8, 8) << 1;
-        pre.reg.pc.wrapping_add(4).wrapping_add(offset)
+        pre.reg.pc().wrapping_add(4).wrapping_add(offset)
     } else {
-        pre.reg.pc.wrapping_add(2)
+        pre.reg.pc().wrapping_add(2)
     };
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -610,7 +610,7 @@ fn setup_cbz_cbnz(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 fn cbz_target(pre: &CpuState, ops: &[u64]) -> u32 {
     let imm6 = ops[1] as u32;
     let offset = imm6 << 1;
-    pre.reg.pc.wrapping_add(4).wrapping_add(offset)
+    pre.reg.pc().wrapping_add(4).wrapping_add(offset)
 }
 
 fn prop_cbz_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -619,9 +619,9 @@ fn prop_cbz_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropF
     let expected = if taken {
         cbz_target(pre, ops)
     } else {
-        pre.reg.pc.wrapping_add(2)
+        pre.reg.pc().wrapping_add(2)
     };
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("CBZ PC mismatch (taken iff Rn == 0)"))
@@ -634,9 +634,9 @@ fn prop_cbnz_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), Prop
     let expected = if taken {
         cbz_target(pre, ops)
     } else {
-        pre.reg.pc.wrapping_add(2)
+        pre.reg.pc().wrapping_add(2)
     };
-    if post.reg.pc == expected {
+    if post.reg.pc() == expected {
         Ok(())
     } else {
         Err(PropFailure::new("CBNZ PC mismatch (taken iff Rn != 0)"))

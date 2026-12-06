@@ -46,13 +46,13 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
     }
 
     if let Some(v) = init.sp {
-        state.sp_main = v;
+        state.set_sp_main(v);
     }
     if let Some(v) = init.lr {
-        state.lr = v;
+        state.set_lr(v);
     }
     if let Some(v) = init.pc {
-        state.pc = v;
+        state.set_pc(v);
     }
 
     // Flags
@@ -88,11 +88,11 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
         state.primask = v;
     }
     if let Some(v) = init.control {
-        state.control = v;
+        state.set_control(v);
     }
 
     // Load instruction bytes at PC
-    let pc = state.pc;
+    let pc = state.pc();
     for (i, &hw) in tc.instruction.iter().enumerate() {
         let addr = pc + (i as u32) * 2;
         bus.load(addr, &hw.to_le_bytes());
@@ -126,8 +126,8 @@ fn extract_actual(
         r11: Some(state.read_reg(11)),
         r12: Some(state.read_reg(12)),
         sp: Some(state.sp()),
-        lr: Some(state.lr),
-        pc: Some(state.pc),
+        lr: Some(state.lr()),
+        pc: Some(state.pc()),
         flags: Some(ApsrFlags {
             n: Some(state.apsr.n),
             z: Some(state.apsr.z),
@@ -139,7 +139,7 @@ fn extract_actual(
         basepri: Some(state.basepri),
         faultmask: Some(state.faultmask),
         primask: Some(state.primask),
-        control: Some(state.control),
+        control: Some(state.control()),
         memory: Vec::new(),
     };
 
@@ -158,9 +158,10 @@ fn extract_actual(
 /// Run a single test case.
 fn run_test_case(tc: &CpuTestCase) -> Result<(), String> {
     let mut state = CpuState {
-        reg: Registers {
-            sp_main: 0x2004_0000,
-            ..Default::default()
+        reg: {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2004_0000);
+            reg
         },
         ..Default::default()
     };

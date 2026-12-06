@@ -253,16 +253,16 @@ fn snapshot(sys: &Rp2350System, heap: (u32, u32)) -> Snapshot {
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     Snapshot {
-        regs: r.r,
-        pc: r.pc,
-        lr: r.lr,
+        regs: r.r[..13].try_into().unwrap(),
+        pc: r.pc(),
+        lr: r.lr(),
         xpsr: r.xpsr(),
-        control: r.control,
+        control: r.control(),
         primask: r.primask,
         basepri: r.basepri,
         faultmask: r.faultmask,
-        msp: r.sp_main,
-        psp: r.sp_process,
+        msp: r.sp_main(),
+        psp: r.sp_process(),
         msplim: r.msplim,
         psplim: r.psplim,
         fp: r.s,
@@ -497,7 +497,7 @@ fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
             let essiun_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
                 unreachable!()
             };
-            if st.reg.exception_number == 0 && st.reg.control & 2 != 0 {
+            if st.reg.exception_number == 0 && st.reg.control() & 2 != 0 {
                 let tcb = sys.bus.sram().read32(tcb_symbol).expect("TCB pointer");
                 // TCB_t: pxTopOfStack (4), two ListItems (20 each), uxPriority (4); no MPU or list integrity words.
                 let stack = sys.bus.sram().read32(tcb + 48).expect("pxStack");
@@ -515,7 +515,7 @@ fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
             let fpcar = sys.scs0.fpcar();
             if sys.scs0.fpccr() & 1 != 0
                 && (heap.0..heap.1).contains(&fpcar)
-                && fpcar == st.reg.sp_process + 0x20
+                && fpcar == st.reg.sp_process() + 0x20
             {
                 lazy_candidate = Some((fpcar, st.reg.s[..16].try_into().unwrap()));
             }

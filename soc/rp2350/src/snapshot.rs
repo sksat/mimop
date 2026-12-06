@@ -111,19 +111,19 @@ impl CpuSnapshot {
 impl From<&Registers> for CpuSnapshot {
     fn from(reg: &Registers) -> Self {
         Self {
-            r: reg.r,
-            sp_main: reg.sp_main,
-            sp_process: reg.sp_process,
-            lr: reg.lr,
-            pc: reg.pc,
+            r: reg.r[..13].try_into().unwrap(),
+            sp_main: reg.sp_main(),
+            sp_process: reg.sp_process(),
+            lr: reg.lr(),
+            pc: reg.pc(),
             apsr: reg.apsr,
             xpsr: reg.xpsr(),
             it_state: reg.it_state,
             primask: reg.primask,
             basepri: reg.basepri,
             faultmask: reg.faultmask,
-            control: reg.control,
-            mode: reg.mode,
+            control: reg.control(),
+            mode: reg.mode(),
             s: reg.s,
             fpscr: reg.fpscr,
         }
@@ -734,13 +734,13 @@ mod tests {
     #[test]
     fn cpu_snapshot_from_registers_copies_all_fields() {
         let mut reg = Registers::default();
-        for (i, r) in reg.r.iter_mut().enumerate() {
+        for (i, r) in reg.r[..13].iter_mut().enumerate() {
             *r = (i as u32) * 0x11;
         }
-        reg.sp_main = 0x2008_0000;
-        reg.sp_process = 0x2007_F000;
-        reg.lr = 0xFFFF_FFF9;
-        reg.pc = 0x1000_0100;
+        reg.set_sp_main(0x2008_0000);
+        reg.set_sp_process(0x2007_F000);
+        reg.set_lr(0xFFFF_FFF9);
+        reg.set_pc(0x1000_0100);
         reg.apsr = Apsr {
             n: true,
             z: false,
@@ -753,8 +753,8 @@ mod tests {
         reg.primask = true;
         reg.basepri = 0x20;
         reg.faultmask = true;
-        reg.control = 0b1011; // nPRIV | SPSEL | SFPA
-        reg.mode = ExecMode::Thread;
+        reg.set_control(0b1011); // nPRIV | SPSEL | SFPA
+        reg.set_mode(ExecMode::Thread);
         reg.it_state = 0xA5;
         reg.s[0] = 0x7FC0_0001; // NaN payload — must survive bit-exact
         reg.s[31] = 0xDEAD_BEEF;
@@ -762,7 +762,7 @@ mod tests {
 
         let snap = CpuSnapshot::from(&reg);
 
-        assert_eq!(snap.r, reg.r);
+        assert_eq!(snap.r, reg.r[..13]);
         assert_eq!(snap.sp_main, 0x2008_0000);
         assert_eq!(snap.sp_process, 0x2007_F000);
         assert_eq!(snap.lr, 0xFFFF_FFF9);
@@ -807,34 +807,37 @@ mod tests {
 
     #[test]
     fn cpu_snapshot_sp_thread_msp_when_spsel_clear() {
-        let mut reg = Registers {
-            sp_main: 0x2008_0000,
-            sp_process: 0x2007_0000,
-            mode: ExecMode::Thread,
-            control: 0,
-            ..Default::default()
+        let mut reg = {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2008_0000);
+            reg.set_sp_process(0x2007_0000);
+            reg.set_control(0);
+            reg.set_mode(ExecMode::Thread);
+            reg
         };
         assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2008_0000);
-        reg.control = 0x02; // SPSEL=1 → PSP in Thread
+        reg.set_control(0x02); // SPSEL=1 → PSP in Thread
         assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2007_0000);
     }
 
     #[test]
     fn cpu_snapshot_sp_handler_ignores_spsel() {
-        let reg = Registers {
-            sp_main: 0x2008_0000,
-            sp_process: 0x2007_0000,
-            mode: ExecMode::Handler,
-            control: 0x02, // SPSEL would pick PSP, but Handler forces MSP
-            ..Default::default()
+        let reg = {
+            let mut reg = Registers::default();
+            reg.set_sp_main(0x2008_0000);
+            reg.set_sp_process(0x2007_0000);
+            reg.set_control(0x02); // SPSEL would pick PSP, but Handler forces MSP
+            reg.set_mode(ExecMode::Handler);
+            reg
         };
         assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2008_0000);
     }
 
     #[test]
     fn xpsr_encodes_t_bit_and_flags() {
-        let reg = Registers {
-            apsr: Apsr {
+        let reg = {
+            let mut reg = Registers::default();
+            reg.apsr = Apsr {
                 n: true,
                 z: false,
                 c: false,
@@ -842,9 +845,9 @@ mod tests {
                 q: true,
                 ge: 0b0101,
                 ..Default::default()
-            },
-            it_state: 0b1011_0111,
-            ..Default::default()
+            };
+            reg.it_state = 0b1011_0111;
+            reg
         };
         let snap = CpuSnapshot::from(&reg);
         assert_ne!(snap.xpsr & (1 << 24), 0, "T bit must be set in Thumb mode");
@@ -900,8 +903,8 @@ mod tests {
         {
             let cpu = arm_cpu(&mut sys);
             cpu.reg.r[0] = 42;
-            cpu.reg.pc = 0x2000_0100;
-            cpu.reg.sp_main = 0x2008_0000;
+            cpu.reg.set_pc(0x2000_0100);
+            cpu.reg.set_sp_main(0x2008_0000);
         }
 
         let mut snaps = SnapshotRecorder::new();
@@ -1108,8 +1111,8 @@ mod tests {
                 .load(VTOR + 4 * 15, &(HANDLER | 1).to_le_bytes());
             sys.scs0.write(0xD08, VTOR);
             let cpu = arm_cpu(&mut sys);
-            cpu.reg.pc = 0x2000_0000;
-            cpu.reg.sp_main = 0x2004_0000;
+            cpu.reg.set_pc(0x2000_0000);
+            cpu.reg.set_sp_main(0x2004_0000);
             sys.launch_core1(C1 | 1, 0x2007_0000, VTOR);
             let on = csr::ENABLE | csr::TICKINT | csr::CLKSOURCE;
             sys.scs0.systick_write(SYST_RVR, 49, 0);
@@ -1229,7 +1232,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         {
             let cpu = arm_cpu(&mut sys);
-            cpu.reg.pc = 0x2000_0000;
+            cpu.reg.set_pc(0x2000_0000);
             cpu.reg.r[0] = 0x42;
         }
         let mut snaps = SnapshotRecorder::new();
