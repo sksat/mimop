@@ -3160,6 +3160,9 @@ fn execute_data_proc<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
+    use crate::mainline::test_profile::TestProfile;
+    type DecodeCache = super::DecodeCache<TestProfile>;
+
     #[test]
     fn immediate_shift_matches_register_shifter_for_legal_amounts() {
         let words = [
@@ -3196,9 +3199,6 @@ mod tests {
             }
         }
     }
-
-    use crate::mainline::test_profile::TestProfile;
-    type DecodeCache = super::DecodeCache<TestProfile>;
 
     #[allow(dead_code)]
     mod fused_entry_test {
