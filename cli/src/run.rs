@@ -580,6 +580,10 @@ impl CliBoard for ArduinoUnoSystem {
 }
 
 impl CliBoard for NucleoF411reSystem {
+    fn print_trace_line(&self, regs: bool) {
+        output::print_f411_trace_line(self.soc(), regs);
+    }
+
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         if !is_elf(data) {
             return Err("Nucleo-F411RE currently accepts ELF firmware only".into());

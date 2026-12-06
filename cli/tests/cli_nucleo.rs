@@ -32,7 +32,9 @@ fn runs_nucleo_firmware_and_checks_registers() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "60000",
+            "220000",
+            "--assert",
+            "r8 >= 10",
             "--assert",
             "!halted",
         ])
@@ -43,4 +45,56 @@ fn runs_nucleo_firmware_and_checks_registers() {
         "{}",
         String::from_utf8_lossy(&check.stderr)
     );
+    let too_short = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "check",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--timeout",
+            "1000",
+            "--assert",
+            "r8 >= 10",
+        ])
+        .output()
+        .unwrap();
+    assert!(!too_short.status.success());
+    let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--trace",
+            "--steps",
+            "5",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        trace.status.success(),
+        "{}",
+        String::from_utf8_lossy(&trace.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&trace.stderr)
+            .lines()
+            .filter(|line| line.contains("PC=0x"))
+            .count(),
+        5
+    );
+    let regs = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-f411re",
+            "--trace-regs",
+            "--steps",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(regs.status.success());
+    assert!(String::from_utf8_lossy(&regs.stderr).contains("r0="));
 }

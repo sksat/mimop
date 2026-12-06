@@ -1121,6 +1121,8 @@ STM32F411 は `essiun-rp2350` に依存せず、RP2350 と同じく自身の `cp
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。先にその E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`) に置き、続いて CPU を接続し、board crate `board/nucleo-f411re` (`essiun-nucleo-f411re`) と CLI の `--board nucleo-f411re` を加えた。E2E は `board/nucleo-f411re/tests/board_e2e.rs` (firmware は同じ directory の `firmware/hello.s`、testkit の `build_m4_asm` で test 時に build する) と `cli/tests/cli_nucleo.rs` にある。
 
+E2E firmware は USART2 の TC を待ってから割り込みなしの SysTick を開始し、COUNTFLAG を数えて LD2 を点滅させる。B1 の PC13 を半周期の開始時に poll し、押下中は周期を短くする。board test は BRR と APB1 分周から UART frame tick、RVR から edge 間隔を導出し、正確な frame 完了 tick と edge tick は ELF fingerprint ごとに pin する。送信開始から押下・解放後まで、`step_one` と複数の `run_until` 分割で全 snapshot と pin trace を比較する。CLI の `--trace` / `--trace-regs` は F411 の PC と register を他の ARM board と同じ形式で表示する。
+
 **CPU の接続 (2026-12-06)**: 構成は 2026-12-06 の smart-friend の設計レビューで決めた。
 
 - CPU: `essiun_cortex_m::mainline::CortexM4F` (§10.13) を使い、`soc/stm32f411/src/cpu.rs` で `mainline_fused_entry!(pub(crate))` を展開する。decode cache は `DecodeCache<CortexM4F>`、fetch は `DirectFetch` で、bus の `fetch16_fast` は flash (0 番地の alias を含む) と SRAM だけを返す。1 命令を HCLK の 1 tick とする (RP2350 と同じ近似)。
@@ -1132,7 +1134,7 @@ STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点
 - 実行 loop: `run_until` は 1 batch に 1 つの CPU バスと `FusedState` を使い、命令ごとには tick の加算と min(limit、次の serial event、SysTick の例外期限) との比較だけを行う。周辺の時刻は CPU バスが MMIO / PPB に触れる直前にその命令の開始 tick へ進める。PPB の read は MMIO read と同じ安い batch 終了、PPB の write は期限・reset・例外要求を変えうるため cold exit とする。MMIO に触れた命令 (`InsnFlags::MEM` と CPU バスの flag) で batch を抜けて deadline を取り直す。`step_one` は各命令の前後で `set_now` を呼ぶ参照実装で、両者の tick、register、GPIO、pin の frame (end tick を含む) が一致することを、chunk の大きさを変えた test で確かめている。
 - SysTick: ARMv7-M B3.3 / PM0214 §4.5 の CSR/RVR/CVR/CALIB を特権 word access に実装した。共有の lazy 24 bit counter を使い、CLKSOURCE=1 は HCLK ごと、CLKSOURCE=0 は RM0383 の HCLK/8 ごとに数える。CALIB は RM0383 §10.1.1 の 12500 (NOREF=0、SKEW=0)。COUNTFLAG の CSR read による clear と、snapshot tick で副作用なく読む経路を分けた。TICKINT の 1→0 は例外配送が未実装なので正確な tick で unsupported halt し、`run_until` の batch 期限にも含める。reset は現在の仮想 tick を基準に counter を作り直す。
 - 観測 API: `Stm32f411Bus::set_pad_edge_recording` / `take_pad_edges` は有効時だけ GPIO pad の電位変化と store 時の tick を記録し、記録設定と未回収の edge は reset をまたぐ。`Stm32f411System::snapshot` (board からも公開) は CPU、SCS、SysTick、RCC、GPIO、USART を副作用なく同一 tick で取得する。
-- 性能 (perf_event の user 空間命令数 / 模擬命令、flash 上の subs / add / eor (shift 付き) / cmp / bne の busy loop、20M 命令、release + thin LTO、Zen 2): 命令ごとに `set_now` を呼んでいた最初の batch loop は `run_until` 139.6 (41.5 cycle)、deadline を local に持つ現在の形は 114.6 (29.1 cycle)。`step_one` は 269.6。
+- 性能 (perf_event の user 空間命令数 / 模擬命令、flash 上の subs / add / eor (shift 付き) / cmp / bne の busy loop、20M 命令、release + thin LTO、Zen 2): 命令ごとに `set_now` を呼んでいた最初の batch loop は `run_until` 139.6 (41.5 cycle)、deadline を local に持つ形は 114.6 (29.1 cycle)。`step_one` は 269.6。SysTick、per-batch の `FusedState`、sysreg read の直結を入れた後の再測定 (2026-12-06、同条件) は `run_until` 113.2 (31.1 cycle)、`step_one` 288.7 で、`step_one` の増分は命令ごとの SysTick 期限の確認による。
 - board: LD2 = PA5、B1 = PC13 (active low、pull-up)、VCP = USART2 (UM1724)。UM1724 §6.7.1 では ST-LINK の MCO が board の revision と solder bridge に依存するので、HSE は無いものとする。`GpioSnapshot` は u64 なので、MCU pin 番号 PA0 = 0 … PD15 = 63 の port A〜D だけを公開し、E と H は board の入力・信号 API から外した。`sys_clk_hz` は現在の HCLK を返す (firmware が RCC で切り替えると変わる)。Web bindings にはまだ加えていない。
 
 周辺と MMIO バスの仕様:

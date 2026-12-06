@@ -163,7 +163,7 @@ impl Stm32f411System {
     }
 
     fn check_systick(&mut self) {
-        if self.halt.is_none() && self.scs.advance_systick(self.tick.0) {
+        if self.halt.is_none() && self.scs.systick_exception_due(self.tick.0) {
             self.halt = Some(format!(
                 "unsupported: SysTick exception pend at tick {}",
                 self.tick.0

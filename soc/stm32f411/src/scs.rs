@@ -67,9 +67,12 @@ impl Scs {
             systick::NEVER
         }
     }
-    /// Advance the counter and report an unsupported exception transition.
-    pub(crate) fn advance_systick(&mut self, now: u64) -> bool {
-        self.systick.advance(now) > 0 && self.systick.tickint()
+    /// Whether a TICKINT transition is due by `now`. Pure on purpose: the live
+    /// counter is advanced only by CPU accesses, which both execution loops
+    /// make at the same ticks, so the per-step check cannot shift its base
+    /// relative to the batched loop.
+    pub(crate) fn systick_exception_due(&self, now: u64) -> bool {
+        self.systick_deadline() <= now
     }
     /// Side-effect-free timer view at a virtual tick.
     pub(crate) fn systick_at(&self, now: u64) -> SysTick {

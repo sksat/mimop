@@ -150,6 +150,16 @@ silicon yet (hardware-in-the-loop testing is planned).
   modelled); the CLI's `--gdb`, `--rtt` and `--bmp` debug options are RP2040
   only.
 
+**STM32F411RE / Nucleo-F411RE**
+
+- CPU: Cortex-M4F with HSI 16 MHz and modelled PLL clocking; the board has
+  no HSE. Firmware input is ELF only.
+- Peripherals: GPIO A–E/H, USART1/2/6, RCC, FLASH interface, DBGMCU and
+  polled SysTick. The board maps LD2 to PA5, B1 to PC13 and the virtual COM
+  port to USART2 on PA2/PA3.
+- Limitations: exception delivery and NVIC are not implemented. WFI, WFE,
+  SVC and SysTick TICKINT halt as unsupported; firmware must poll SysTick.
+
 ## Install
 
 ### Prebuilt binaries
@@ -218,6 +228,7 @@ essiun run firmware.elf --trace --steps 100
 
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
+essiun run firmware.elf --board nucleo-f411re
 
 # Select silicon and override an erratum (--chip-rev is an alias for --stepping)
 essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
@@ -392,7 +403,9 @@ for local development.
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
+| [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
+| [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
 | [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |
 | [`essiun-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |

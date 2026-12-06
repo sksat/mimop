@@ -243,6 +243,8 @@ jobs:
         # one-package build still unifies dependency features differently,
         # so a few deps rebuild (~15 s locally); acceptable for this step.
         run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
+      - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
+        run: cargo test --release --locked -p essiun-stm32f411 -p essiun-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential
 
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind

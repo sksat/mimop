@@ -1045,6 +1045,7 @@ dependencies = [
  "essiun-cortex-m",
  "essiun-stm32f411",
  "essiun-testkit",
+ "proptest",
 ]
 
 [[package]]

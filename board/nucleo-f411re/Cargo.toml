@@ -23,3 +23,4 @@ essiun-stm32f411 = { path = "../../soc/stm32f411", version = "0.1.0" }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }
+proptest = { workspace = true }

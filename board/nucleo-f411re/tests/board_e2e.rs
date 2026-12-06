@@ -1,4 +1,4 @@
-use essiun_core::board::{BoardSystem, FaultPolicy, LedStates};
+use essiun_core::board::{BoardSystem, FaultPolicy};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
@@ -8,72 +8,204 @@ const HELLO: &[u8] = b"Hello, Nucleo!\r\n";
 fn firmware(name: &str) -> Option<Vec<u8>> {
     essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
-fn run_trace(elf: &[u8]) -> (Vec<u8>, Vec<(u64, bool)>, u64) {
+const SYST_ENABLE: u32 = 1;
+const USART_TE: u32 = 1 << 3;
+const K_SLOW: u64 = 4;
+const K_FAST: u64 = 1;
+// CSR polling takes three instructions per attempt; the edge and loop book-keeping
+// take fewer than 20 more ticks after the wrap.
+const EDGE_TOLERANCE: u64 = 24;
+const PRESS: u64 = 60_000;
+const RELEASE: u64 = 110_000;
+const END: u64 = 180_000;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Trace {
+    frames: Vec<essiun_stm32f411::usart::TxFrame>,
+    edges: Vec<essiun_stm32f411::bus::PadEdge>,
+    snapshot: essiun_stm32f411::snapshot::Stm32f411Snapshot,
+    te_tick: u64,
+    systick_tick: u64,
+}
+
+fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
+    let mut probe = NucleoF411reSystem::new();
+    probe.load_elf(elf).unwrap();
+    let mut te_tick = None;
+    let mut systick_tick = None;
+    // Locate the actual stores without reading side-effectful registers.
+    while systick_tick.is_none() {
+        assert!(probe.step_one(), "{:?}", probe.halt_reason());
+        let state = probe.snapshot();
+        if te_tick.is_none() && state.usart[1].cr1 & USART_TE != 0 {
+            te_tick = Some(probe.current_tick().0 - 1);
+        }
+        if state.scs.systick_csr & SYST_ENABLE != 0 {
+            systick_tick = Some(probe.current_tick().0 - 1);
+        }
+    }
     let mut board = NucleoF411reSystem::new();
     board.load_elf(elf).unwrap();
-    let mut trace = Vec::new();
-    let mut previous = false;
-    for _ in 0..60_000 {
-        assert!(
-            board.step_one(),
-            "{}",
-            board.halt_reason().unwrap_or("stopped")
-        );
-        let on = board.led_on();
-        if on != previous {
-            trace.push((board.current_tick().0, on));
-            previous = on;
+    board.soc_mut().bus_mut().set_pad_edge_recording(true);
+    for (limit, button_after) in [(PRESS, true), (RELEASE, false), (END, false)] {
+        while board.current_tick().0 < limit {
+            if chunk == Some(0) {
+                assert!(board.step_one(), "{:?}", board.halt_reason());
+            } else {
+                let next = chunk.map_or(limit, |n| (board.current_tick().0 + n).min(limit));
+                board.run_until(Tick(next));
+            }
+        }
+        if limit != END {
+            board.set_button("B1", button_after).unwrap();
         }
     }
-    assert!(!board.is_halted());
-    assert_eq!(board.led_states(), LedStates::Single { on: false });
-    (board.drain_uart_tx(0), trace, board.current_tick().0)
-}
-#[test]
-fn hello_uart_led_trace_and_determinism() {
-    let Some(elf) = firmware("hello") else {
-        return;
-    };
-    let first = run_trace(&elf);
-    assert_eq!(first.0, HELLO);
-    assert_eq!(first.1.len(), 6);
-    for (i, &(tick, on)) in first.1.iter().enumerate() {
-        assert_eq!(on, i % 2 == 0);
-        if i > 0 {
-            let delta = tick - first.1[i - 1].0;
-            assert!((100..1000).contains(&delta), "edge {i}: {delta}");
-        }
+    let frames = board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2);
+    let edges = board
+        .soc_mut()
+        .bus_mut()
+        .take_pad_edges()
+        .into_iter()
+        .filter(|e| e.port == PortId::A && e.pin == 5)
+        .collect();
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    Trace {
+        frames,
+        edges,
+        snapshot: board.snapshot(),
+        te_tick: te_tick.unwrap(),
+        systick_tick: systick_tick.unwrap(),
     }
-    assert_eq!(first, run_trace(&elf));
 }
+
 #[test]
-fn brr_sets_frame_period() {
-    let Some(elf) = firmware("hello") else {
-        return;
-    };
+fn hello_uart_systick_button_and_full_run_equivalence() {
+    use essiun_testkit::firmware_pins::{KnownBuild, check};
+    let Some(elf) = firmware("hello") else { return };
+    let reference = run(&elf, Some(0));
+    for chunk in [1, 7, 139, 1_000, 4_096] {
+        assert_eq!(run(&elf, Some(chunk)), reference, "chunk={chunk}");
+    }
+    assert_eq!(run(&elf, None), reference);
+    assert_eq!(reference.snapshot.tick, Tick(END));
+    assert!(reference.snapshot.cpu.r[8] >= 10);
+    assert_eq!(
+        reference
+            .frames
+            .iter()
+            .map(|f| f.data as u8)
+            .collect::<Vec<_>>(),
+        HELLO
+    );
+    let brr = u64::from(reference.snapshot.usart[1].brr);
+    let apb1_div = u64::from(reference.snapshot.rcc.hclk_hz / reference.snapshot.rcc.pclk1_hz);
+    let bit_ticks = brr * apb1_div;
+    let frame_ticks = 10 * bit_ticks;
+    // CR1.UE|TE starts one idle frame before the first queued byte.
+    let first_start = reference.te_tick + frame_ticks;
+    for (i, frame) in reference.frames.iter().enumerate() {
+        assert_eq!(frame.end.0, first_start + (i as u64 + 1) * frame_ticks);
+    }
     let mut board = NucleoF411reSystem::new();
     board.load_elf(&elf).unwrap();
-    board.run_until(Tick(60_000));
-    let frames = board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2);
-    assert_eq!(frames.len(), HELLO.len());
-    for pair in frames.windows(2) {
-        assert_eq!(pair[1].end.0 - pair[0].end.0, 1390);
-    }
+    board.run_until(Tick(END));
     let config = board.uart_tx_line_config(0).unwrap();
-    assert_eq!(config.bit_ticks_num / config.bit_ticks_den, 139);
+    assert_eq!(config.bit_ticks_num / config.bit_ticks_den, bit_ticks);
     assert_eq!(config.data_bits, 8);
-    // RM0383 §19.6.4: with PCE set, the M-selected word length includes the parity bit.
+    // RM0383 §19.6.4: M-selected word length includes parity.
     for (m, data_bits) in [(0, 7), (1 << 12, 8)] {
-        let cr1 = 0x200c | (1 << 10) | m;
-        board.soc_mut().cpu_write32(0x4000_440c, cr1).unwrap();
+        board
+            .soc_mut()
+            .cpu_write32(0x4000_440c, 0x200c | (1 << 10) | m)
+            .unwrap();
         let config = board.uart_tx_line_config(0).unwrap();
         assert_eq!(config.data_bits, data_bits);
-        assert_eq!(
-            config.parity,
-            essiun_core::board_io::UartParity::Even,
-            "CR1.PS = 0"
+        assert_eq!(config.parity, essiun_core::board_io::UartParity::Even);
+    }
+    let period = u64::from(reference.snapshot.scs.systick_rvr) + 1;
+    assert!(reference.edges.len() >= 10);
+    assert!(reference.edges[0].tick.0 > reference.systick_tick);
+    let mut slow_before = 0;
+    let mut fast = 0;
+    let mut slow_after = 0;
+    for pair in reference.edges.windows(2) {
+        let prior = pair[0].tick.0;
+        let expected = if prior < PRESS {
+            K_SLOW
+        } else if prior < RELEASE {
+            K_FAST
+        } else {
+            K_SLOW
+        } * period;
+        // A button change inside a half-period takes effect at its next start.
+        if (prior..pair[1].tick.0).contains(&PRESS) || (prior..pair[1].tick.0).contains(&RELEASE) {
+            continue;
+        }
+        if prior < PRESS {
+            slow_before += 1;
+        } else if prior < RELEASE {
+            fast += 1;
+        } else {
+            slow_after += 1;
+        }
+        assert!(
+            pair[1].tick.0.abs_diff(prior + expected) <= EDGE_TOLERANCE,
+            "edge delta {} after {prior}, expected {expected}",
+            pair[1].tick.0 - prior
         );
     }
+    assert!(slow_before > 0 && fast > 0 && slow_after > 0);
+    let mut observed = Vec::new();
+    for (i, edge) in reference.edges.iter().take(20).enumerate() {
+        observed.push((format!("edge_{i}"), edge.tick.0));
+    }
+    for (i, frame) in reference.frames.iter().enumerate() {
+        observed.push((format!("tx_{i}"), frame.end.0));
+    }
+    let values: Vec<_> = observed
+        .iter()
+        .map(|(name, tick)| (name.as_str(), *tick))
+        .collect();
+    const KNOWN: &[KnownBuild<'_>] = &[KnownBuild {
+        fingerprint: "763be064fa8895e1",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[
+            ("edge_0", 40051),
+            ("edge_1", 56433),
+            ("edge_2", 72818),
+            ("edge_3", 76915),
+            ("edge_4", 81009),
+            ("edge_5", 85106),
+            ("edge_6", 89203),
+            ("edge_7", 93297),
+            ("edge_8", 97394),
+            ("edge_9", 101491),
+            ("edge_10", 105585),
+            ("edge_11", 109682),
+            ("edge_12", 113779),
+            ("edge_13", 130161),
+            ("edge_14", 146546),
+            ("edge_15", 162931),
+            ("edge_16", 179313),
+            ("tx_0", 2802),
+            ("tx_1", 4192),
+            ("tx_2", 5582),
+            ("tx_3", 6972),
+            ("tx_4", 8362),
+            ("tx_5", 9752),
+            ("tx_6", 11142),
+            ("tx_7", 12532),
+            ("tx_8", 13922),
+            ("tx_9", 15312),
+            ("tx_10", 16702),
+            ("tx_11", 18092),
+            ("tx_12", 19482),
+            ("tx_13", 20872),
+            ("tx_14", 22262),
+            ("tx_15", 23652),
+        ],
+    }];
+    check("nucleo hello", &elf, KNOWN, &values);
 }
 #[test]
 fn wrong_af_suppresses_vcp_bytes() {
