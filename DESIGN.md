@@ -1117,6 +1117,49 @@ STM32F411 は `essiun-rp2350` に依存せず、RP2350 と同じく自身の `cp
 
 各段階で基準値を下げる方向に更新し、71b6cf5 の値に戻った workload から順に、この項にその段階の数値を記録する。
 
+**性能回復の実施 (2026-12-06)**: 外部レビュー (gpt-6-sol) の指摘を受けて、順序を 1. → 5. → 3. → 2. に変え、4. は見送った。5. を先にしたのは、dual core の差が `run_dual_quiet` の中だけにあり、構造で直せる候補がほかに無かったためである。
+
+1. 判定の手段: `perf/icount/scripts/placement.py` は、各 source tree を linker の `--shuffle-sections` で seed ごとにリンクし (最後の crate だけを再リンクする)、tree を交互に 1 core に固定して実行して、ユーザー CPU 時間の比を配置ごとと平均で出す。`perf/icount/scripts/perturb.py` は tree を複製し、指定した関数をファイルの末尾 (macro の本体の中なら本体の末尾) に移す。動作を変えない並べ替えなので、icount gate の Ir が許容幅の中に収まるかで、定義の順序への感度を見られる。
+2. dual core (5. に当たる): Callgrind で見ると、dualcore_idle の 216 Ir / tick のうち 47 が、core の境界で bus の binding を差し替える `mem::swap` (1 tick に 2 回) だった。71b6cf5 でも 51 Ir / tick あり、移動による後退ではなく表現の費用である。bus を window の間 1 つ保持し、core ごとの部分を配列で持って、bus の context 型 `CoreCtx<CORE>` で選ぶ形にした (§12.1 の「RP2350 の dual core の fused loop」の 1.)。Mainline の fused path は `BusAccessor<Ctx>`、`FetchPolicy`、`WindowFetch` を通して context を運ぶので、core の選択は型で決まり、実行時の index も差し替えも無い。最初の試作は、core ごとに bus を毎命令組み立てる関数を挟む形で、その関数が inline されずに dualcore_idle が +33% になった。組み立て直しは差し替えの別の形にすぎず、inline の判断にも依存するので採らなかった。
+3. decode 時の operand の解決 (3.): `DataProcReg` の `(ShiftType, amount)` を `ImmShift` (None、Lsl 1〜31、Lsr / Asr 1〜32、Ror 1〜31、Rrx) にした。即値の shift に要らない場合分け (量 0 で C を保つ、32 以上) は decode 時に消える。これだけでは、新しい小さな shifter も `run_core0_quiet` に inline されなかった (dma_uart_tx_loop で 7.5M Ir の out-of-line 呼び出し)。そこで shift を `execute_data_proc` (旧 `execute_data_proc_imm`) の中で適用するようにした。shifted register 形も modified immediate 形と同じく呼び出し 1 回になり、inline の判断に依らない。
+4. inline される本体を小さくする (2.): 対象の firmware の命令の頻度 (CLI の trace と objdump から集計) で稀な 14 の arm (register の値で shift する 16 bit 命令、ADC / SBC / RSB / MVN / BIC / CMN、CMP の high register、ADR、BLX、MOVT) を `execute_cold_body` に移して測った。Ir は −1.5〜+1.0% (arith_loop +0.96%) と揺れ、下の並べ替えによる揺れも +3〜+6% のまま変わらなかった。小さくすれば順序に鈍くなるという仮説は確かめられなかったので、取り込んでいない。
+5. macro を外す (4.): 見送った。fp_loop では FAST_VFP の経路が `execute_resolved_slow` を通っていて hot なので、slow path を trait object にする前に、この経路を static な経路として分ける必要がある。slow path の呼び出しの連鎖の全体を generic でなくしないと、export される generic な instance の問題は残る。
+
+Callgrind の Ir / tick (icount gate の container、Ryzen 7 3700X) は次のとおりである。左から 71b6cf5、移動の取り込み後 (2252ae6)、この作業の後である。
+
+| workload (RP2350 `run_until`) | 71b6cf5 | 2252ae6 | 後 |
+|---|---|---|---|
+| dualcore_idle | 206.01 | 216.01 | 136.01 (−34.0%) |
+| dualcore_compute | 269.67 | 275.75 | 195.96 (−27.3%) |
+| dualcore_pio | 430.82 | 436.91 | 355.14 (−17.6%) |
+| fp_loop | 166.88 | 163.62 | 162.95 (−2.4%) |
+| multiword_loop | 157.82 | 157.82 | 156.22 (−1.0%) |
+| blink_sio / blink_sio_mpu | 89.82 / 92.13 | 89.32 / 91.63 | 89.32 / 91.61 (−0.6%) |
+| dma_memcpy_loop | 298.85 | 300.24 | 298.51 (−0.1%) |
+| arith_loop | 113.75 | 115.30 | 114.53 (+0.7%) |
+| pio_blink | 225.01 | 229.01 | 229.01 (+1.8%) |
+| dma_ws2812 | 125.35 | 131.08 | 129.35 (+3.2%) |
+| dma_uart_tx_loop | 104.64 | 111.11 | 109.37 (+4.5%) |
+
+括弧は 71b6cf5 との差である。`step_one`、RP2040、AVR は変わらない。基準値は改善した workload だけを `--update --only` で更新した。
+
+実時間 (`placement.py`、5 配置、配置ごとに 3 つの版を交互に 3 回ずつ実行した中央値の比を 5 配置で平均、1 回 1.2〜3 秒) の 71b6cf5 に対する差は次のとおりである。左が 2252ae6、右がこの作業の後で、角括弧は後の版の配置ごとの範囲である。Zen 2 の host は計測中に他の利用者の load (load average 10〜13) があり、配置ごとに ±20% 程度振れる。
+
+| workload (RP2350 `run_until`) | Zen 4 (Ryzen 7 7840U、mold) | Zen 2 (Ryzen 7 3700X、lld) |
+|---|---|---|
+| dualcore_idle | +4.8% / −36.4% [−40.5〜−31.2] | +1.7% / −46.6% [−48.8〜−45.1] |
+| dualcore_compute | −2.0% / −28.5% [−31.7〜−25.9] | +6.2% / −18.5% [−20.4〜−15.1] |
+| arith_loop | +2.1% / −0.5% [−11.2〜+2.6] | +9.2% / −0.2% [−5.1〜+4.2] |
+| fp_loop | −1.9% / −1.7% [−3.2〜−0.8] | +2.2% / +0.7% [−6.4〜+7.1] |
+| pio_blink | +1.0% / +0.7% [−0.8〜+2.5] | +2.7% / +2.3% [0〜+3.7] |
+| blink_sio | +5.8% / +6.7% [0〜+10.0] | 0% / −0.1% [−24.9〜+20.5] |
+| dma_ws2812 | +14.6% / +7.0% [+1.8〜+10.2] | +12.7% / +8.9% [+4.8〜+15.3] |
+| dma_uart_tx_loop | +16.2% / +10.2% [+4.7〜+16.7] | +15.1% / +21.4% [+11.1〜+42.1] |
+
+dual core の workload は 71b6cf5 より大きく速くなり、arith_loop、fp_loop、pio_blink は 71b6cf5 と同等に戻った。DMA の 2 つの workload は半分ほど戻ったが、まだ 71b6cf5 より遅い。Zen 4 の blink_sio も遅いままである。dma_uart_tx_loop の hot loop は SUBS、MLA、`EOR.W ..., LSR #13`、BNE の 4 命令である。Zen 2 の perf stat (seed 0 と 2) では、命令数が 71b6cf5 の 23.03G に対して 24.08〜24.10G (+4.6%) で、IPC が 3.53〜3.62 から 3.15〜3.40 に下がっていた。分岐予測ミスと micro-op cache の外からの dispatch は同程度で、命令数の差と、レジスタ割り当ての違いによる依存の差と考えている。
+
+定義の順序への感度は残っている。この作業の後の tree で `perturb.py` により `apply_imm_shift_c`、`execute_data_proc`、`execute_hot_body` を `execute.rs` の末尾に、`execute_one_fused`、`execute_checked_fetch` を macro の本体の末尾に移すと、`run_until` の Ir が −0.6〜+5.9% (dma_uart_tx_loop +5.9%、dma_ws2812 +5.1%、blink_sio +4.5%、dualcore_idle +2.2%) 動いた。out-of-line の関数の集合は変わらないので、差は巨大な 1 つの loop 関数の中のレジスタ割り当てと命令選択である。single core の workload の 71b6cf5 との差 (+0.7〜+4.5%) はこの揺れの幅の中にあり、71b6cf5 の値自体もこの幅の中の 1 点である。残る候補は、命令ごとの仕事をさらに減らすことである。たとえば `CpuState::read_reg` / `write_reg` は SP の banking のため register 番号で分岐し、arith_loop の Ir の 11% (`state.rs`) を占める。active な SP を `r[13]` に置き、mode の切り替えで bank する表現にすると、この分岐が無くなる。ただし `sp_main` / `sp_process` を直接使う箇所が約 280 あるので、別の作業とする。
+
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。先にその E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`) に置き、続いて CPU を接続し、board crate `board/nucleo-f411re` (`essiun-nucleo-f411re`) と CLI の `--board nucleo-f411re` を加えた。E2E は `board/nucleo-f411re/tests/board_e2e.rs` (firmware は同じ directory の `firmware/hello.s`、testkit の `build_m4_asm` で test 時に build する) と `cli/tests/cli_nucleo.rs` にある。
@@ -1417,8 +1460,8 @@ single core の workload の変化は −0.025%〜+0.004% の範囲である。d
 
 **RP2350 の dual core の fused loop**: 2026-11 に、上記の RP2040 の dual core の fused loop を RP2350 に移した。変更前は、core1 が動作中の CPU-only window の各 tick で `step_core::<0>()` と `step_core::<1>()` を呼んでいた。Callgrind で見ると、dualcore_idle (両 core が `b .`) の 501.43 Ir / tick のうち約 163 が `step_core` 自身 (prologue、`SystemBus` と `MpuCheckedBus` の組み立て、core ごとの field の選択、`finish_core_step` の末尾) で、残りは out-of-line の `execute_insn`、`MpuCheckedBus::new`、decode cache の参照だった。`run_dual_quiet` は次のように動く。tick ごとの実行順 (core0 の 1 命令、core1 の 1 命令、settle) と、各命令の直後の SEV / WFE / WFI / FIFO event / EXC_RETURN の処理は変えていない。
 
-1. `SystemBus` と `MpuCheckedBus` は呼び出しごとに 1 つだけ組み立て、core の境界で core ごとの binding を差し替える。`SystemBus` 側は NVIC・SCS・ICSR 用の mask (`irq_mask`)・`core_id` (`CoreBusBinding`)、`MpuCheckedBus` 側は MPU の参照・特権・負の実行優先度・MPU_CTRL.ENABLE の写し・access mode (`MpuPolicy`、`swap_policy`) で、RCP の port の core 番号も合わせて変える。完了した tick は必ず core0 の binding で終わる。特権・負の優先度・mask は入口で core ごとに 1 回だけ計算する。これらを変えうるのは Exit の命令だけで、Exit の命令はループを出る。debug build では、quiet な命令のたびに、これらを現在の状態から計算し直した値と、binding の参照が実行中の core のもの (NVIC / SCS / MPU のポインタと `core_id`) であることを `debug_assert` で確かめる。VFP 命令は `read_sysreg32` で binding 中の core の CPACR / FPCCR を読むので、この差し替えは FP の判定と lazy FP の状態にも効く。
-2. RP2350 には RP2040 の bank contention と rollback が無い。global exclusive monitor、encoding をタグにした共有の decode cache、SRAM は同じ bus のコードを通るので、tick の中の core0 → core1 の順を保てば `step_one` と同じ interleave になる。core ごとの SysTick の発火は従来どおり window の境界である。各 core が起きているかはループの入口で 1 回読む。眠るのは WFE / WFI (Exit)、起きるのは SEV (Exit)・FIFO (MMIO)・IRQ (window の外) だけなので、ループの中では変わらない。眠っている core は飛ばすが、binding は差し替える。
+1. `SystemBus` と `MpuCheckedBus` は呼び出しごとに 1 つだけ組み立て、window の間そのまま使う。core ごとの部分、つまり `SystemBus` 側の NVIC・SCS・ICSR 用の mask (`irq_mask`)・`core_id` (`CoreBusBinding`) と、`MpuCheckedBus` 側の MPU の参照・特権・負の実行優先度・MPU_CTRL.ENABLE の写し・access mode (`MpuPolicy`) は、両 core の分を 2 要素の配列で持つ。どちらを使うかは bus の context 型 `CoreCtx<CORE>` の const の core 番号で決まり、配列の参照は定数の offset になる。RCP の port の core 番号も context から得る (`BusAccessor::core_id`)。single core の bus は context が `()` で、core ごとの部分を inline に 1 つだけ持つ。当初は 1 組の binding を core の境界で `mem::swap` で差し替えていた。この差し替えは 1 tick に 2 回あり、dualcore_idle の 216 Ir / tick のうち 47 を占めていたので、2026-12 にいまの形にした (§10.13「性能回復の実施」)。特権・負の優先度・mask は入口で core ごとに 1 回だけ計算する。これらを変えうるのは Exit の命令だけで、Exit の命令はループを出る。debug build では、quiet な命令のたびに、これらを現在の状態から計算し直した値と、context が選んだ部分が実行中の core のもの (NVIC / SCS / MPU のポインタと `core_id`) であることを `debug_assert` で確かめる。VFP 命令は `read_sysreg32` で実行中の core の CPACR / FPCCR を読むので、この選択は FP の判定と lazy FP の状態にも効く。
+2. RP2350 には RP2040 の bank contention と rollback が無い。global exclusive monitor、encoding をタグにした共有の decode cache、SRAM は同じ bus のコードを通るので、tick の中の core0 → core1 の順を保てば `step_one` と同じ interleave になる。core ごとの SysTick の発火は従来どおり window の境界である。各 core が起きているかはループの入口で 1 回読む。眠るのは WFE / WFI (Exit)、起きるのは SEV (Exit)・FIFO (MMIO)・IRQ (window の外) だけなので、ループの中では変わらない。眠っている core は飛ばす。
 3. 命令ごとの終了判定は `run_core0_quiet` と同じで、decode cache の `InsnFlags` (Quiet / Mem / Exit) を使う。core0 の命令でループを出たら、`finish_core_step(0)` の後、`step_one` と同じくその tick の core1 を `step_core::<1>()` で実行する (core0 の SEV で起きた core1 も同じ tick に動く)。core1 の命令で出たら `finish_core_step(1)` を通し、同じ tick に quiet に実行済みの core0 は再実行しない。どちらも halt したら tick を進めない。batch を終える命令は `settle_tick` で tick を閉じる。そうでなければ quiet な tick と同じ末尾 (inline PIO の step と GPIO の解決) を通す。dual core では、core0 の PIO TXF への quiet な書き込みの後に core1 が exit することがあるので、PIO が inline でない window でも `gpio_dirty` を解決する。
 4. 命令 1 つの実行と終了判定 (`quiet_step`)、tick の末尾の PIO / GPIO の処理 (`quiet_tick_tail`)、slow exit の処理 (`finish_quiet_exit`) は `#[inline(always)]` の関数にして、`run_core0_quiet` と `run_dual_quiet` が共有する。`run_dual_quiet` は `quiet_step` を core ごとに 1 回ずつ、コンパイル時の core 番号で展開する。interpreter の複製が 2 つになるので、inline PIO は const generic にせず、実行時の flag にした (`run_core0_quiet` は const generic のまま)。
 
