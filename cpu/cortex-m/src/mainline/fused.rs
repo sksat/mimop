@@ -169,7 +169,39 @@ fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: Mainli
         }
         return FusedOutcome::success(resolved.flags);
     }
+    // The slow paths are exported instances in the SoC crate and must stay
+    // rare; once the FP gate has passed in this window, FAST_VFP needs only
+    // its out-of-line body (DESIGN.md §10.13).
+    if resolved.flags.has(InsnFlags::FAST_VFP) && fused.fp_ready && !in_it_block(state) {
+        let advanced = match execute_ready_vfp(state, bus, ctx, ports, &resolved.insn) {
+            Ok(advanced) => advanced,
+            Err(error) => return fused.fault(error),
+        };
+        if advanced {
+            let value = state.pc().wrapping_add(u32::from(resolved.width));
+            state.set_pc(value);
+        }
+        return FusedOutcome::success(resolved.flags);
+    }
     execute_resolved_slow(state, bus, ctx, ports, resolved, fused)
+}
+
+#[inline(always)]
+fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    #[cfg(debug_assertions)]
+    {
+        debug_assert!(fpu_enabled(state, bus, ctx));
+        let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
+        debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
+        debug_assert!(state.control() & CONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
+    }
+    execute_cold_body(state, bus, ctx, ports, insn)
 }
 
 #[inline(always)]
@@ -182,19 +214,12 @@ fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     fp_ready: bool,
 ) -> Result<bool, CpuError<P>> {
     if fp_ready {
-        #[cfg(debug_assertions)]
-        {
-            debug_assert!(fpu_enabled(state, bus, ctx));
-            let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
-            debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
-            debug_assert!(state.control() & CONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
-        }
-    } else {
-        if !fpu_enabled(state, bus, ctx) {
-            return Err(CpuError::NoCoprocessor);
-        }
-        execute_fp_check(state, bus, ctx)?;
+        return execute_ready_vfp(state, bus, ctx, ports, insn);
     }
+    if !fpu_enabled(state, bus, ctx) {
+        return Err(CpuError::NoCoprocessor);
+    }
+    execute_fp_check(state, bus, ctx)?;
     execute_cold_body(state, bus, ctx, ports, insn)
 }
 
