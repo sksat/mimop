@@ -44,13 +44,13 @@ pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
 pub fn print_f411_trace_line(sys: &Stm32f411System, regs: bool) {
     let cpu = sys.cpu();
     if regs {
-        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, cpu.pc);
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, cpu.pc());
         for i in 0..13 {
             eprint!("r{}={:08X} ", i, cpu.r[i]);
         }
-        eprintln!("SP={:08X} LR={:08X}", cpu.sp_main, cpu.lr);
+        eprintln!("SP={:08X} LR={:08X}", cpu.sp_main(), cpu.lr());
     } else {
-        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, cpu.pc);
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, cpu.pc());
     }
 }
 

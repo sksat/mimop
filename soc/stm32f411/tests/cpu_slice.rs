@@ -131,8 +131,8 @@ fn fused_and_step_execution_agree_and_sram_code_rechecks_encoding() {
     assert_eq!(stepped.current_tick(), fused.current_tick());
     stepped.bus_mut().load_sram(0, &0x2002u16.to_le_bytes());
     fused.bus_mut().load_sram(0, &0x2002u16.to_le_bytes());
-    stepped.cpu_mut().pc = m::SRAM_BASE;
-    fused.cpu_mut().pc = m::SRAM_BASE;
+    stepped.cpu_mut().set_pc(m::SRAM_BASE);
+    fused.cpu_mut().set_pc(m::SRAM_BASE);
     assert!(stepped.step_one());
     fused.run_until(Tick(2));
     assert_eq!(stepped.cpu().r[0], 2);
@@ -193,7 +193,7 @@ fn unsupported_pend_reset_request_and_fault_are_visible() {
     reset.cpu_mut().r[1] = 0xe000_ed0c;
     reset.cpu_mut().r[0] = 0x05fa_0004;
     assert!(reset.step_one());
-    assert_eq!(reset.cpu().pc, 0x0800_0008);
+    assert_eq!(reset.cpu().pc(), 0x0800_0008);
     assert_eq!(reset.current_tick(), Tick(1));
     assert_eq!(reset.executed_instructions(), 1);
 }
@@ -408,7 +408,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
     assert!(
         sys.is_halted(),
         "firmware did not halt pc={:#x} r0={:#x} r3={:#x} sr={:#x} tick={:?}",
-        sys.cpu().pc,
+        sys.cpu().pc(),
         sys.cpu().r[0],
         sys.cpu().r[3],
         sr,
@@ -431,7 +431,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
     assert_eq!(sys.current_tick().0, sys.executed_instructions());
     while stepped.step_one() {}
     assert_eq!(stepped.current_tick(), sys.current_tick());
-    assert_eq!(stepped.cpu().pc, sys.cpu().pc);
+    assert_eq!(stepped.cpu().pc(), sys.cpu().pc());
     assert_eq!(stepped.bus_mut().take_tx_on_pin(PortId::A, 2), frames);
     for chunk in [1, 7, 1000, 10_000] {
         let mut batched = Stm32f411System::new(None);
@@ -625,7 +625,7 @@ fn reset_masks_initial_stack_pointer_low_bits() {
     let mut sys = program(&[0xbf00]);
     sys.bus_mut().load_flash(0, &0x2001_ffffu32.to_le_bytes());
     sys.reset().unwrap();
-    assert_eq!(sys.cpu().sp_main, 0x2001_fffc);
+    assert_eq!(sys.cpu().sp_main(), 0x2001_fffc);
 }
 
 #[test]
@@ -922,7 +922,7 @@ fn reset_keeps_flash_and_clears_cpu_scs_and_peripherals() {
     sys.reset().unwrap();
     assert_eq!(sys.current_tick(), Tick(1));
     assert_eq!(sys.executed_instructions(), 1);
-    assert_eq!(sys.cpu().pc, 0x0800_0008);
+    assert_eq!(sys.cpu().pc(), 0x0800_0008);
     assert_eq!(sys.cpu().r[0], 0);
     assert_eq!(sys.cpu_read32(0xe000_ed88).unwrap(), 0);
     assert_eq!(sys.cpu_read32(m::RCC_BASE + 0x30).unwrap(), 0);

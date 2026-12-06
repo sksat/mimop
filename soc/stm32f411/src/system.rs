@@ -74,8 +74,8 @@ impl Stm32f411System {
         if vector & 1 == 0 {
             return Err(format!("reset vector {vector:#010x} has Thumb bit clear"));
         }
-        self.cpu.sp_main = sp & !3;
-        self.cpu.pc = vector & !1;
+        self.cpu.set_sp_main(sp & !3);
+        self.cpu.set_pc(vector & !1);
         Ok(())
     }
     /// Execute one instruction and service due serial events.
@@ -87,9 +87,9 @@ impl Stm32f411System {
             self.bus.set_now(self.tick);
             return false;
         }
-        let pc = self.cpu.pc;
+        let pc = self.cpu.pc();
         self.bus.set_now(self.tick);
-        let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
@@ -121,11 +121,11 @@ impl Stm32f411System {
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
-            let privileged = self.cpu.mode == ExecMode::Handler || self.cpu.control & 1 == 0;
+            let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
             let cold = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
                 loop {
-                    let pc = self.cpu.pc;
+                    let pc = self.cpu.pc();
                     wrapper.tick = self.tick;
                     let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
                         &mut self.cpu,

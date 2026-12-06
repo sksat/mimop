@@ -199,7 +199,7 @@ impl BoardSystem for NucleoF411reSystem {
         format!(
             "{:?} PC={:#010x} tick={} halt={:?}",
             self.system.cpu().reg,
-            self.system.cpu().pc,
+            self.system.cpu().pc(),
             self.system.current_tick().0,
             self.system.halt_reason()
         )

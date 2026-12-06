@@ -102,24 +102,24 @@ impl Stm32f411Snapshot {
             executed_instructions: sys.executed_instructions(),
             halt_reason: sys.halt_reason().map(str::to_owned),
             cpu: CpuSnapshot {
-                r: cpu.r,
-                sp: if cpu.mode == ExecMode::Handler || cpu.control & 2 == 0 {
-                    cpu.sp_main
+                r: std::array::from_fn(|i| cpu.r[i]),
+                sp: if cpu.mode() == ExecMode::Handler || cpu.control() & 2 == 0 {
+                    cpu.sp_main()
                 } else {
-                    cpu.sp_process
+                    cpu.sp_process()
                 },
-                lr: cpu.lr,
-                pc: cpu.pc,
-                msp: cpu.sp_main,
-                psp: cpu.sp_process,
+                lr: cpu.lr(),
+                pc: cpu.pc(),
+                msp: cpu.sp_main(),
+                psp: cpu.sp_process(),
                 xpsr: cpu.xpsr(),
                 primask: cpu.primask,
                 basepri: cpu.basepri,
                 faultmask: cpu.faultmask,
-                control: cpu.control,
+                control: cpu.control(),
                 fpscr: cpu.fpscr,
                 s: cpu.s,
-                mode: cpu.mode,
+                mode: cpu.mode(),
             },
             scs: ScsSnapshot {
                 vtor: read(0xd08),
