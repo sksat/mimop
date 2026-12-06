@@ -103,7 +103,9 @@ impl NucleoF411reSystem {
         Some(UartLineConfig {
             bit_ticks_num: u64::from(bit) * u64::from(divider),
             bit_ticks_den: 1,
-            data_bits: if cr1 & usart_bit::CR1_M != 0 { 9 } else { 8 },
+            // RM0383 §19.6.4: CR1.M selects the word length including the parity bit.
+            data_bits: if cr1 & usart_bit::CR1_M != 0 { 9 } else { 8 }
+                - u8::from(cr1 & (1 << 10) != 0),
             parity: if cr1 & (1 << 10) == 0 {
                 UartParity::None
             } else if cr1 & (1 << 9) != 0 {

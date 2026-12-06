@@ -61,6 +61,19 @@ fn brr_sets_frame_period() {
     }
     let config = board.uart_tx_line_config(0).unwrap();
     assert_eq!(config.bit_ticks_num / config.bit_ticks_den, 139);
+    assert_eq!(config.data_bits, 8);
+    // RM0383 §19.6.4: with PCE set, the M-selected word length includes the parity bit.
+    for (m, data_bits) in [(0, 7), (1 << 12, 8)] {
+        let cr1 = 0x200c | (1 << 10) | m;
+        board.soc_mut().cpu_write32(0x4000_440c, cr1).unwrap();
+        let config = board.uart_tx_line_config(0).unwrap();
+        assert_eq!(config.data_bits, data_bits);
+        assert_eq!(
+            config.parity,
+            essiun_core::board_io::UartParity::Even,
+            "CR1.PS = 0"
+        );
+    }
 }
 #[test]
 fn wrong_af_suppresses_vcp_bytes() {
