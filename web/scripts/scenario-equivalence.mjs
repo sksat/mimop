@@ -19,9 +19,11 @@ const cases = [
   ['s3', 's3_adc_uart.ts', 'pico', '9', undefined],
   ['s6', 's6_mirror_monitor.ts', 'pico', '11', undefined],
   ['uno', 'uno_button_led.ts', 'arduino-uno', '5', undefined],
+  ['irq_demo', 'nucleo_irq_echo_b1.ts', 'nucleo-f411re', '13', undefined],
   ['generic', { name: 'pico2 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'pico2', '42', undefined],
   ['generic', { name: 'xiao-rp2040 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'xiao-rp2040', '42', undefined],
   ['generic', { name: 'xiao-rp2350 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'xiao-rp2350', '42', undefined],
+  ['irq_demo', { name: 'nucleo-f411re sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-f411re', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
   ['s1', { name: 'timeout', source: 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("ready"), { within: "1s" });\n  await s.wait(s.gpio(25).rise(), { within: "10us" });\n}\n' }, 'pico', '3', undefined],
@@ -58,6 +60,12 @@ function firmware(name) {
     const probe = spawnSync('clang', ['--target=avr', '-mmcu=atmega328p', '-x', 'assembler', '-c', '-', '-o', '/dev/null'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
     if (probe.status !== 0) return null;
     checked('clang', ['--target=avr', '-mmcu=atmega328p', '-nostdlib', '-Wl,-e,__start', join(fixture, 'uno.S'), '-o', elf]);
+  } else if (name === 'irq_demo') {
+    if (['arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;
+    const obj = join(temp, `${name}.o`);
+    const dir = join(root, 'board/nucleo-f411re/tests/firmware');
+    checked('arm-none-eabi-as', ['-mcpu=cortex-m4', '-mthumb', join(dir, 'irq_demo.s'), '-o', obj]);
+    checked('arm-none-eabi-ld', ['-T', join(dir, 'f411.ld'), obj, '-o', elf]);
   } else {
     if (['arm-none-eabi-gcc', 'arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;
     const obj = join(temp, `${name}.o`);
@@ -199,6 +207,7 @@ function interactiveRun(elf, board, plan, seed) {
     const tick = bridge.current_tick();
     if (action.kind === 'gpio') bridge.drive_gpio(action.pin, { high: 1, low: 0, release: -1 }[action.level]);
     else if (action.kind === 'adc') bridge.set_adc_millivolts(action.channel, action.millivolts);
+    else if (action.kind === 'button') bridge.set_button(action.name, action.pressed);
     else if (action.kind === 'reset') bridge.board_reset();
     else if (action.kind === 'uart') { pending.push(...action.bytes); return; }
     else assert.fail(`unsupported plan action: ${action.kind}`);
@@ -225,7 +234,7 @@ function interactiveRun(elf, board, plan, seed) {
     bridge.run_slice(sliceSize);
     assert.ok(bridge.current_tick() > before, `${board}: run_slice stalled at ${before}`);
     uart += bridge.drain_uart_tx_string(0);
-    if (readyAt === undefined && uart.includes('ready\n')) readyAt = iteration;
+    if (readyAt === undefined && /ready\r?\n/.test(uart)) readyAt = iteration;
     if (bridge.current_tick() < plan.endTick) {
       for (const action of plan.actions(iteration, readyAt)) apply(action);
     }
@@ -275,6 +284,14 @@ function recordedActions(name, seed) {
       steps = [[a, gpio(17, 'high')], [b, reset], [c, gpio(17, 'high')]];
       break;
     }
+    case 'irq_demo': {
+      afterReady = true; endTick = 2_500_000;
+      const a = gap(), b = a + gap(), c = b + gap();
+      steps = [[a, { kind: 'uart', port: 0, bytes: [120] }],
+        [b, { kind: 'button', name: 'B1', pressed: true }],
+        [c, { kind: 'button', name: 'B1', pressed: false }]];
+      break;
+    }
     case 'generic': {
       endTick = 600_000;
       const a = gap(), b = a + gap();
@@ -293,12 +310,13 @@ function inputAction(action) {
     case 'adc': return `Adc { channel: ${action.channel}, volts: ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000} }`;
     case 'gpio': return `Gpio { pin: Number(${action.pin}), level: ${action.level[0].toUpperCase()}${action.level.slice(1)} }`;
     case 'reset': return 'Reset';
+    case 'button': return `Button { name: "${action.name}", pressed: ${action.pressed} }`;
     case 'uart': return `Uart { port: ${action.port}, bytes: [${action.bytes.join(', ')}], baud: None }`;
     default: assert.fail(action.kind);
   }
 }
 
-for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3', 'pico', 83], ['uno', 'arduino-uno', 103], ['generic', 'pico2', 127]]) {
+for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3', 'pico', 83], ['uno', 'arduino-uno', 103], ['irq_demo', 'nucleo-f411re', 109], ['generic', 'pico2', 127]]) {
   const elf = built.get(name);
   if (!elf) {
     const reason = `recorded ${name}: ${name === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`;
@@ -311,6 +329,10 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
   if (name === 's3') {
     assert.ok(interactive.uart.includes('TEMP OK'), 's3 must observe high ADC input');
     assert.ok(interactive.uart.includes('TEMP LOW'), 's3 must observe low ADC input');
+  }
+  if (name === 'irq_demo') {
+    assert.ok(interactive.uart.includes('x'), 'irq_demo must echo the UART input');
+    assert.ok(interactive.uart.includes('B'), 'irq_demo must report the B1 press');
   }
   writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board, endTick: interactive.endTick, sysClkHz: interactive.sysClkHz }));
   const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose']);

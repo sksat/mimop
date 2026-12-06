@@ -177,6 +177,21 @@ fn examples_pass() {
         let output = run_example(&fw, &example(script), &[]);
         passed(&output);
     }
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+        root().join("../board/nucleo-f411re").to_str().unwrap(),
+        "irq_demo",
+    ) else {
+        return;
+    };
+    let dir = scratch("nucleo-irq-demo");
+    let fw = dir.join("irq_demo.elf");
+    std::fs::write(&fw, elf).unwrap();
+    let output = run_example(
+        &fw,
+        &example("nucleo_irq_echo_b1.ts"),
+        &["--board", "nucleo-f411re"],
+    );
+    passed(&output);
 }
 #[test]
 fn failure_and_input_errors() {
