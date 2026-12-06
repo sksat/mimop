@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Copy a source tree and move named functions to the end of their file.
+"""Copy a source tree and move named functions to the end of their file
+(or of their enclosing block).
 
 The fused loops' generated code was found to depend on the order in which
 functions are defined (DESIGN.md §10.13): rustc emits a codegen unit's
@@ -38,7 +39,7 @@ def cut(lines, name):
             end += 1
             if end == len(lines):
                 sys.exit(f"{name}: no closing brace at indentation {len(indent)}")
-        return lines[:start] + lines[end + 1:], lines[start:end + 1], indent
+        return lines[:start] + lines[end + 1:], lines[start:end + 1], indent, start
     sys.exit(f"{name}: not found")
 
 
@@ -54,21 +55,17 @@ def main():
         file, _, names = spec.partition(":")
         path = out / file
         lines = path.read_text().splitlines(keepends=True)
-        moved = []
-        indent = ""
         for name in names.split(","):
-            lines, item, indent = cut(lines, name)
-            moved.append(item)
-        if indent:
-            # Inside a block (e.g. a macro body): insert before the block's
-            # closing brace, i.e. the last line indented less than the items.
-            outer = indent[:-4]
-            close = max(i for i, l in enumerate(lines)
-                        if l.startswith(outer + "}"))
-            tail = [l for item in moved for l in ["\n"] + item]
-            lines = lines[:close] + tail + lines[close:]
-        else:
-            for item in moved:
+            lines, item, indent, at = cut(lines, name)
+            if indent:
+                # Inside a block (an impl or a macro body): the first line
+                # after the item that closes at the enclosing indentation
+                # closes that block, so the item stays a member of it.
+                outer = indent[:-4]
+                close = next(i for i in range(at, len(lines))
+                             if lines[i].startswith(outer + "}"))
+                lines = lines[:close] + ["\n"] + item + lines[close:]
+            else:
                 lines += ["\n"] + item
         path.write_text("".join(lines))
         print(f"moved {names} to the end of {file}")

@@ -45,7 +45,8 @@ def build(args):
                    "-C", f"link-arg=-fuse-ld={args.linker}"] + shuffle_arg(args.linker, seed)
             print("+", name, seed, " ".join(cmd), file=sys.stderr, flush=True)
             subprocess.run(cmd, cwd=tree, check=True)
-            target = Path(os.environ.get("CARGO_TARGET_DIR", Path(tree) / "target"))
+            # Cargo resolves a relative CARGO_TARGET_DIR against its cwd (the tree).
+            target = Path(tree) / os.environ.get("CARGO_TARGET_DIR", "target")
             shutil.copy2(target / "profiling" / "essiun-icount", out / f"{name}-{seed}")
     (out / "meta.json").write_text(json.dumps({"trees": list(trees), "seeds": seeds}))
 
