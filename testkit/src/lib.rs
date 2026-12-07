@@ -1,4 +1,5 @@
 pub mod board_diff;
+pub mod bootrom;
 pub mod cli_bin;
 pub mod cpu_fixture;
 pub mod elf_fingerprint;

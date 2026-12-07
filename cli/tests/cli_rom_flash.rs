@@ -62,8 +62,27 @@ fn boot_flags_and_errors() {
     let mut image = vec![0u8; 16384];
     image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
-    image[0x10..0x13].copy_from_slice(b"Mu\x01");
+    image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
     std::fs::write(&valid, image).unwrap();
+    let mismatch = invoke(&[
+        "run",
+        fw,
+        "--board",
+        "pico",
+        "--stepping",
+        "b0",
+        "--boot",
+        "rom-flash",
+        "--bootrom",
+        valid.to_str().unwrap(),
+        "--steps",
+        "1",
+    ]);
+    assert_eq!(mismatch.status.code(), Some(2));
+    let mismatch_error = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(mismatch_error.contains("B0"), "{mismatch_error}");
+    assert!(mismatch_error.contains("B2"), "{mismatch_error}");
+    assert!(mismatch_error.contains("--stepping"), "{mismatch_error}");
     let unknown = invoke(&[
         "run",
         fw,
@@ -121,10 +140,7 @@ fn explicit_direct_preserves_existing_firmware_output() {
 
 #[test]
 fn real_rom_sdk_hello_when_supplied() {
-    let Ok(rom) = std::env::var("ESSIUN_RP2040_BOOTROM") else {
-        eprintln!(
-            "skipping ROM CLI E2E: ESSIUN_RP2040_BOOTROM is unset (independent of ESSIUN_REQUIRE_FIRMWARE)"
-        );
+    let Some(rom) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let Some(fw) = FIRMWARE
@@ -145,9 +161,10 @@ fn real_rom_sdk_hello_when_supplied() {
             "--boot",
             "rom-flash",
             "--bootrom",
-            &rom,
+            rom.to_str().unwrap(),
             "--timeout",
             "50000000",
+            "--verbose",
         ])
         .output()
         .unwrap();
@@ -157,6 +174,15 @@ fn real_rom_sdk_hello_when_supplied() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stdout.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("RP2040-B2 (pico-bootrom-rp2040 release b2)"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning: unknown RP2040 boot ROM"),
+        "{stderr}"
+    );
     let ram = dir.join("ram.bin");
     std::fs::write(&ram, [0u8; 4]).unwrap();
     let fallback = Command::new(env!("CARGO_BIN_EXE_essiun"))
@@ -168,7 +194,7 @@ fn real_rom_sdk_hello_when_supplied() {
             "--boot",
             "rom-flash",
             "--bootrom",
-            &rom,
+            rom.to_str().unwrap(),
             "--load-addr",
             "0x20000000",
             "--timeout",

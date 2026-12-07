@@ -2721,6 +2721,29 @@ impl Rp2040System {
         if self.image_loaded {
             return Err("boot mode must be selected before loading an image".into());
         }
+        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
+            && matches!(mode, crate::bootrom::BootMode::DirectElf)
+        {
+            return Err("a system with a mapped boot ROM must be recreated for DirectElf".into());
+        }
+        if let crate::bootrom::BootMode::RomFlash(rom) = &mode {
+            let selected = self.variant.bootrom_version();
+            if rom.version() != selected {
+                let stepping = |version| match version {
+                    1 => "B0",
+                    2 => "B1",
+                    3 => "B2",
+                    _ => "unknown",
+                };
+                return Err(format!(
+                    "boot ROM version {} ({}) differs from selected RP2040 stepping {} (ROM version {}); use --stepping to select the matching stepping",
+                    rom.version(),
+                    stepping(rom.version()),
+                    stepping(selected),
+                    selected
+                ));
+            }
+        }
         self.boot_mode = mode;
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
         self.periph.sio.gpio_hi_in = if self.periph.rom_flash {
@@ -4143,7 +4166,11 @@ impl Rp2040System {
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
         if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
             && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
-            && (0x1000_0000..0x1020_0000).contains(address)
+            && matches!(
+                *address & 0xff00_0000,
+                0x1000_0000 | 0x1100_0000 | 0x1200_0000 | 0x1300_0000
+            )
+            && (*address & 0x00ff_ffff) < 0x0020_0000
             && self.bus.xip().size() == 0
         {
             self.halt_reason = Some(format!(

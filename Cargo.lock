@@ -1225,6 +1225,7 @@ name = "essiun-testkit"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "object 0.38.1",
  "proptest",
  "serde",
  "serde_json",

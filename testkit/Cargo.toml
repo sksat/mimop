@@ -21,5 +21,6 @@ essiun-core = { path = "../core", version = "0.1.0" }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 toml = { workspace = true }
 tempfile = { workspace = true }

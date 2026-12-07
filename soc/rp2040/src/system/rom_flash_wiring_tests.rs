@@ -6,7 +6,7 @@ fn rom_system() -> Rp2040System {
     let mut bytes = vec![0; ROM_SIZE];
     bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
-    bytes[16..19].copy_from_slice(b"Mu\x01");
+    bytes[16..20].copy_from_slice(b"Mu\x01\x03");
     let mut sys = Rp2040System::new();
     sys.set_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap()))
         .unwrap();
@@ -23,6 +23,87 @@ fn write(sys: &mut Rp2040System, addr: u32, value: u32) {
         WriteKind::Normal,
         sys.current_tick.0
     ));
+}
+
+#[test]
+fn direct_elf_keeps_qspi_banks_unmapped() {
+    let mut sys = Rp2040System::new();
+    sys.set_boot_mode(BootMode::DirectElf).unwrap();
+    for addr in [
+        0x4001_8000,
+        0x4002_0000,
+        0x1400_0000,
+        0x4000_4000,
+        0x4006_c000,
+    ] {
+        assert_eq!(sysctrl::read(&sys.periph, addr, 0), None, "{addr:#x}");
+        assert_eq!(
+            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0),
+            None,
+            "{addr:#x}"
+        );
+        assert!(
+            !sysctrl::write(
+                &mut sys.periph,
+                &mut sys.bus,
+                &mut sys.effects,
+                addr,
+                0x55,
+                WriteKind::Normal,
+                0
+            ),
+            "{addr:#x}"
+        );
+        assert!(!sys.effects.batch_break);
+    }
+    assert_eq!(sys.periph.sio.debug_read(0, 0x008), 0);
+}
+
+#[test]
+fn rom_flash_models_qspi_banks_and_sio_high_gpio() {
+    let mut sys = rom_system();
+    for addr in [
+        0x4001_8000,
+        0x4002_0000,
+        0x1400_0000,
+        0x4000_4000,
+        0x4006_c000,
+    ] {
+        assert!(sysctrl::read(&sys.periph, addr, 0).is_some(), "{addr:#x}");
+        assert!(
+            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0).is_some(),
+            "{addr:#x}"
+        );
+        assert!(
+            sysctrl::write(
+                &mut sys.periph,
+                &mut sys.bus,
+                &mut sys.effects,
+                addr,
+                0,
+                WriteKind::Normal,
+                0
+            ),
+            "{addr:#x}"
+        );
+    }
+    assert_eq!(
+        sys.periph.sio.debug_read(0, 0x008),
+        sys.periph.sio.gpio_hi_in
+    );
+}
+
+#[test]
+fn parked_xip_alias_fetch_has_specific_diagnostic() {
+    let mut sys = rom_system();
+    sys.core0.cpu.pc = 0x1300_0000;
+    sys.step_one();
+    assert!(sys.is_halted());
+    assert!(
+        sys.halt_reason()
+            .unwrap()
+            .contains("XIP read while SSI not configured")
+    );
 }
 
 #[test]
@@ -183,8 +264,17 @@ fn rom_usb_reset_event_has_specific_halt_reason() {
 fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
     let mut sys = Rp2040System::new();
     let flushes = sys.code_cache_flushes();
-    write(&mut sys, 0x4001_800c, 3 << 8);
-    write(&mut sys, 0x4000_4014, 0x66);
+    for addr in [0x4001_800c, 0x4000_4014] {
+        assert!(!sysctrl::write(
+            &mut sys.periph,
+            &mut sys.bus,
+            &mut sys.effects,
+            addr,
+            0x66,
+            WriteKind::Normal,
+            sys.current_tick.0
+        ));
+    }
     assert!(!sys.bus.is_code_dirty());
     sys.step_one();
     assert_eq!(sys.code_cache_flushes(), flushes);

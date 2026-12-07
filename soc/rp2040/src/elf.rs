@@ -38,13 +38,11 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         .program_headers(LittleEndian, elf_data)
         .map_err(|e| ElfError::ParseError(format!("program headers: {e}")))?;
     let mut count = 0;
-    let mut had_load_segment = false;
     let mut bytes_loaded = 0;
     for phdr in segments {
         if phdr.p_type(LittleEndian) != PT_LOAD || phdr.p_filesz(LittleEndian) == 0 {
             continue;
         }
-        had_load_segment = true;
         let address = phdr.p_paddr(LittleEndian);
         let size = phdr.p_filesz(LittleEndian) as usize;
         let offset = phdr.p_offset(LittleEndian) as usize;
@@ -67,8 +65,10 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         count += 1;
         bytes_loaded += size;
     }
-    if !had_load_segment {
-        return Err(ElfError::NoLoadSegments);
+    if count == 0 {
+        return Err(ElfError::ParseError(
+            "rom-flash requires a flash-range payload".into(),
+        ));
     }
     Ok(ElfLoadResult {
         entry_point: 0,
@@ -155,7 +155,7 @@ mod tests {
         let mut rom_bytes = vec![0; crate::bootrom::ROM_SIZE];
         rom_bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
         rom_bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
-        rom_bytes[16..19].copy_from_slice(b"Mu\x01");
+        rom_bytes[16..20].copy_from_slice(b"Mu\x01\x03");
         let rom = crate::bootrom::BootRom::new(rom_bytes).unwrap();
         assert!(
             sys.set_boot_mode(crate::bootrom::BootMode::RomFlash(rom))
@@ -249,11 +249,14 @@ mod tests {
     }
 
     #[test]
-    fn rom_flash_accepts_ram_only_elf_without_flash_content() {
+    fn rom_flash_rejects_ram_only_elf_without_flash_content() {
         let image = make_minimal_elf(0x2000_0001, 0x2000_0000, &[1, 2, 3, 4]);
-        let result = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap();
-        assert_eq!(result.segments_loaded, 0);
-        assert_eq!(result.bytes_loaded, 0);
+        let error = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("rom-flash requires a flash-range payload")
+        );
     }
 
     #[test]
@@ -266,11 +269,37 @@ mod tests {
     }
 
     #[test]
-    fn rom_flash_skips_segment_wholly_past_flash_end() {
+    fn rom_flash_rejects_segment_wholly_past_flash_end() {
         let image = make_minimal_elf(0x1020_0000, 0x1020_0000, &[1, 2, 3, 4]);
-        let result = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap();
-        assert_eq!(result.segments_loaded, 0);
-        assert_eq!(result.bytes_loaded, 0);
+        let error = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("rom-flash requires a flash-range payload")
+        );
+    }
+
+    #[test]
+    fn rom_flash_alias_segment_is_not_flash_payload() {
+        let image = make_minimal_elf(0x1100_0000, 0x1100_0000, &[1, 2, 3, 4]);
+        let error = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("rom-flash requires a flash-range payload")
+        );
+    }
+
+    #[test]
+    fn rom_flash_elf_with_no_load_segments_has_payload_error() {
+        let mut image = make_minimal_elf(0x1000_0000, 0x1000_0000, &[1, 2, 3, 4]);
+        image[52..56].copy_from_slice(&0u32.to_le_bytes());
+        let error = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("rom-flash requires a flash-range payload")
+        );
     }
 
     /// Create a minimal valid ELF32 binary with one LOAD segment.

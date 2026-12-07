@@ -16,9 +16,7 @@ pub(super) fn read_timed(
     addr: u32,
     now: u64,
 ) -> Option<u32> {
-    if crate::qspi::Qspi::contains(addr)
-        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
-    {
+    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
         let ssi = (0x1800_0000..0x1800_1000).contains(&addr);
         let before = periph.qspi.flash.modification_generation();
         let value = if ssi {
@@ -45,9 +43,7 @@ pub(super) fn read_timed(
 }
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
-    if crate::qspi::Qspi::contains(addr)
-        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
-    {
+    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
         return Some(periph.qspi.peek(addr, periph.bootsel));
     }
     if (0x4000_0000..0x4000_1000).contains(&addr) {
@@ -106,9 +102,7 @@ pub(super) fn write(
     kind: WriteKind,
     now: u64,
 ) -> bool {
-    if crate::qspi::Qspi::contains(addr)
-        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
-    {
+    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
@@ -157,15 +151,15 @@ pub(super) fn write(
         let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
         let asserted = periph.resets.read(0) & !before;
-        if asserted & (1 << 6) != 0 {
+        if periph.rom_flash && asserted & (1 << 6) != 0 {
             periph
                 .qspi
                 .reset_io(now, bus.flash_storage_mut().as_mut_slice());
         }
-        if asserted & (1 << 9) != 0 {
+        if periph.rom_flash && asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
         }
-        if asserted & (1 << 18) != 0 {
+        if periph.rom_flash && asserted & (1 << 18) != 0 {
             periph.qspi.reset_syscfg();
         }
         if periph.rom_flash && asserted & ((1 << 6) | (1 << 9) | (1 << 18)) != 0 {

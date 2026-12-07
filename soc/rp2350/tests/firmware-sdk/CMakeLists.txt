@@ -28,6 +28,11 @@ foreach(name hello_serial blink hello_timer hello_watchdog)
   pico_enable_stdio_usb(${name} 0)
 endforeach()
 
+add_executable(flash_program "${PICO_EXAMPLES_PATH}/flash/program/flash_program.c")
+target_link_libraries(flash_program pico_stdlib hardware_flash)
+pico_enable_stdio_uart(flash_program 1)
+pico_enable_stdio_usb(flash_program 0)
+
 add_executable(uart_advanced "${PICO_EXAMPLES_PATH}/uart/uart_advanced/uart_advanced.c")
 target_link_libraries(uart_advanced pico_stdlib hardware_uart hardware_irq)
 pico_enable_stdio_uart(uart_advanced 0)

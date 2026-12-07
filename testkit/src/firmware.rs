@@ -16,6 +16,63 @@ use crate::toolchain::require_toolchain_or_skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Convert flash PT_LOAD data to RP2040-family UF2 blocks with 256-byte payloads.
+pub fn elf_to_uf2(elf_data: &[u8]) -> Result<Vec<u8>, String> {
+    use object::LittleEndian;
+    use object::elf::{FileHeader32, PT_LOAD};
+    use object::read::elf::{FileHeader, ProgramHeader};
+
+    let header = FileHeader32::<LittleEndian>::parse(elf_data).map_err(|e| e.to_string())?;
+    let segments = header
+        .program_headers(LittleEndian, elf_data)
+        .map_err(|e| e.to_string())?;
+    let mut payloads = Vec::new();
+    for segment in segments {
+        if segment.p_type(LittleEndian) != PT_LOAD || segment.p_filesz(LittleEndian) == 0 {
+            continue;
+        }
+        let addr = segment.p_paddr(LittleEndian);
+        let size = segment.p_filesz(LittleEndian) as usize;
+        let end = addr as u64 + size as u64;
+        if !(0x1000_0000..0x1020_0000).contains(&addr) || end > 0x1020_0000 {
+            continue;
+        }
+        let offset = segment.p_offset(LittleEndian) as usize;
+        let data = elf_data
+            .get(offset..offset + size)
+            .ok_or("ELF segment exceeds file")?;
+        for (index, chunk) in data.chunks(256).enumerate() {
+            let mut payload = [0xff; 256];
+            payload[..chunk.len()].copy_from_slice(chunk);
+            payloads.push((addr + (index * 256) as u32, payload));
+        }
+    }
+    if payloads.is_empty() {
+        return Err("rom-flash requires a flash-range payload".into());
+    }
+    let count = payloads.len() as u32;
+    let mut uf2 = Vec::with_capacity(payloads.len() * 512);
+    for (index, (addr, payload)) in payloads.into_iter().enumerate() {
+        let mut block = [0u8; 512];
+        for (offset, word) in [
+            (0, 0x0a32_4655u32),
+            (4, 0x9e5d_5157),
+            (8, 0x2000),
+            (12, addr),
+            (16, 256),
+            (20, index as u32),
+            (24, count),
+            (28, 0xe48b_ff56),
+            (508, 0x0ab1_6f30),
+        ] {
+            block[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        block[32..288].copy_from_slice(&payload);
+        uf2.extend_from_slice(&block);
+    }
+    Ok(uf2)
+}
+
 /// Default firmware source directory relative to the workspace root.
 /// Callers should pass `env!("CARGO_MANIFEST_DIR")` and resolve from there.
 fn firmware_dir(manifest_dir: &str) -> PathBuf {
@@ -87,6 +144,7 @@ pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 pub struct SdkElfs {
     pub hello_serial: Vec<u8>,
     pub blink: Vec<u8>,
+    pub flash_program: Vec<u8>,
     pub hello_timer: Vec<u8>,
     pub hello_watchdog: Vec<u8>,
     pub uart_advanced: Vec<u8>,
@@ -211,6 +269,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
     let elfs = SdkElfs {
         hello_serial: read_elf(&out.join("hello_serial.elf")),
         blink: read_elf(&out.join("blink.elf")),
+        flash_program: read_elf(&out.join("flash_program.elf")),
         hello_timer: read_elf(&out.join("hello_timer.elf")),
         hello_watchdog: read_elf(&out.join("hello_watchdog.elf")),
         uart_advanced: read_elf(&out.join("uart_advanced.elf")),

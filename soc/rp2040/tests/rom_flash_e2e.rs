@@ -23,11 +23,11 @@ fn synthetic_rom() -> BootRom {
     let mut image = vec![0; ROM_SIZE];
     image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
-    image[16..19].copy_from_slice(b"Mu\x01");
+    image[16..20].copy_from_slice(b"Mu\x01\x03");
     BootRom::new(image).unwrap()
 }
 
-fn run_to_uart(sys: &mut Rp2040System) {
+fn run_to_uart(sys: &mut Rp2040System, custom_app: bool) {
     let mut output = Vec::new();
     let start = sys.current_tick.0;
     for step in 1..=400 {
@@ -40,10 +40,12 @@ fn run_to_uart(sys: &mut Rp2040System) {
         }
     }
     assert_eq!(output, PICO_SDK_HELLO_SERIAL_LINE);
-    assert_eq!(
-        sys.core0.scs.read(0xe000_ed08, sys.current_tick.0),
-        Some(0x1000_0100)
-    );
+    if custom_app {
+        assert_eq!(
+            sys.core0.scs.read(0xe000_ed08, sys.current_tick.0),
+            Some(0x1000_0100)
+        );
+    }
 }
 
 #[test]
@@ -62,7 +64,7 @@ fn sdk_boot2_to_uart_without_rom_binary() {
     sys.start_rom_flash_boot2_for_test().unwrap();
     assert_eq!(sys.core0.cpu.pc, 0x2004_1f00);
     assert_eq!(sys.bus.sram().read32(0x2004_1fec), Some(0xe000_ed08));
-    run_to_uart(&mut sys);
+    run_to_uart(&mut sys, true);
     assert!(sys.periph.qspi.flash.quad_enabled());
     assert!(sys.periph.qspi.flash.continuous_read());
     assert!(sys.bus.xip().size() > 0);
@@ -83,13 +85,14 @@ fn rom_flash_load_accepts_missing_boot2_without_changing_reset_state() {
 
 #[test]
 fn b2_mask_rom_power_on_to_uart_when_supplied() {
-    let Ok(path) = std::env::var("ESSIUN_RP2040_BOOTROM") else {
-        eprintln!(
-            "skipping real ROM E2E: ESSIUN_RP2040_BOOTROM is unset (independent of ESSIUN_REQUIRE_FIRMWARE)"
-        );
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        rom.identify().unwrap().name,
+        "RP2040-B2 (pico-bootrom-rp2040 release b2)"
+    );
     let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
@@ -100,11 +103,216 @@ fn b2_mask_rom_power_on_to_uart_when_supplied() {
     while sys.current_tick.0 < 50_000_000 {
         if sys.core0.cpu.pc == 0x2004_1f00 {
             reached_boot2 = true;
+            eprintln!("boot2-entry tick: {}", sys.current_tick.0);
             break;
         }
         sys.step_one();
         assert!(!sys.is_halted(), "{}", sys.debug_summary());
     }
     assert!(reached_boot2, "ROM did not reach boot2 entry");
-    run_to_uart(&mut sys);
+    let mut output = Vec::new();
+    while sys.current_tick.0 < 50_000_000 && output.len() < PICO_SDK_HELLO_SERIAL_LINE.len() {
+        sys.step_one();
+        assert!(!sys.is_halted(), "{}", sys.debug_summary());
+        let bytes = sys.periph.uart0.drain_tx();
+        if !bytes.is_empty() && output.is_empty() {
+            eprintln!("first-UART tick: {}", sys.current_tick.0);
+        }
+        output.extend(bytes);
+    }
+    assert_eq!(output, PICO_SDK_HELLO_SERIAL_LINE);
+    assert_eq!(
+        sys.core0.scs.read(0xe000_ed08, sys.current_tick.0),
+        Some(0x2000_0000)
+    );
+}
+
+#[test]
+fn b2_mask_rom_blank_flash_halts_in_usb_boot_when_supplied() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let mut sys = Rp2040System::new();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    sys.run_until(Tick(50_000_000));
+    assert!(sys.is_halted(), "{}", sys.debug_summary());
+    assert!(
+        sys.halt_reason().unwrap().contains("USB boot"),
+        "{}",
+        sys.debug_summary()
+    );
+    eprintln!("blank-flash halt tick: {}", sys.current_tick.0);
+}
+
+#[test]
+fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+        return;
+    };
+    let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let mut sys = Rp2040System::new();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    sys.load_elf(&fw.flash_program).unwrap();
+    let mut output = Vec::new();
+    while sys.current_tick.0 < 50_000_000
+        && !output
+            .windows(b"Programming successful!".len())
+            .any(|w| w == b"Programming successful!")
+    {
+        sys.run_until(Tick(sys.current_tick.0 + 100_000));
+        assert!(
+            !sys.is_halted(),
+            "{}\n{}",
+            sys.debug_summary(),
+            String::from_utf8_lossy(&output)
+        );
+        output.extend(sys.periph.uart0.drain_tx());
+    }
+    let text = String::from_utf8_lossy(&output);
+    assert!(text.contains("Programming successful!"), "{text}");
+    assert!(!text.contains("Programming failed!"));
+    let generated = text
+        .split("Generated random data:")
+        .nth(1)
+        .unwrap()
+        .split("Erasing target region")
+        .next()
+        .unwrap();
+    let erased = text
+        .split("Done. Read back target region:")
+        .nth(1)
+        .unwrap()
+        .split("Programming target region")
+        .next()
+        .unwrap();
+    let hex_bytes = |section: &str| -> Vec<u8> {
+        section
+            .split_whitespace()
+            .filter(|word| word.len() == 2 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|word| u8::from_str_radix(word, 16).unwrap())
+            .collect()
+    };
+    let expected = hex_bytes(generated);
+    assert_eq!(expected.len(), 256);
+    assert_eq!(hex_bytes(erased), vec![0xff; 256]);
+    assert_eq!(
+        &sys.bus.flash().as_slice()[256 * 1024..256 * 1024 + 256],
+        expected.as_slice()
+    );
+    let mut direct = Rp2040System::new();
+    direct.load_elf(&fw.flash_program).unwrap();
+    let mut direct_output = Vec::new();
+    while direct.current_tick.0 < 50_000_000
+        && !direct.is_halted()
+        && !direct_output
+            .windows(b"Programming successful!".len())
+            .any(|w| w == b"Programming successful!")
+    {
+        direct.run_until(Tick(direct.current_tick.0 + 100_000));
+        direct_output.extend(direct.periph.uart0.drain_tx());
+    }
+    if direct_output
+        .windows(b"Programming successful!".len())
+        .any(|w| w == b"Programming successful!")
+    {
+        assert_eq!(direct_output, output);
+    }
+}
+
+fn synthetic_boot2_system(fw: &essiun_testkit::firmware::SdkElfs, app: &[u8]) -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    sys.set_boot_mode(BootMode::RomFlash(synthetic_rom()))
+        .unwrap();
+    sys.load_elf(&fw.hello_serial).unwrap();
+    let boot2 = sys.bus.flash().as_slice()[..256].to_vec();
+    sys.load_elf(app).unwrap();
+    sys.bus.flash_mut().load(0x1000_0000, &boot2);
+    sys.start_rom_flash_boot2_for_test().unwrap();
+    sys
+}
+
+fn drive_to_fixed_tick(mut sys: Rp2040System, kind: u8, limit: u64) -> (Rp2040System, Vec<u8>) {
+    match kind {
+        0 => sys.run_until(Tick(limit)),
+        1 => {
+            while sys.current_tick.0 < limit && !sys.is_halted() {
+                sys.step_one();
+            }
+        }
+        _ => {
+            while sys.current_tick.0 < limit && !sys.is_halted() {
+                sys.run_until(Tick((sys.current_tick.0 + 777).min(limit)));
+            }
+        }
+    }
+    let output = sys.periph.uart0.drain_tx();
+    (sys, output)
+}
+
+fn assert_driver_equivalence(mut systems: Vec<(Rp2040System, Vec<u8>)>, limit: u64) {
+    let (reference, reference_output) = systems.remove(0);
+    assert_eq!(reference.current_tick.0, limit);
+    assert!(reference_output.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+    for (sys, output) in systems {
+        assert_eq!(sys.current_tick, reference.current_tick);
+        assert_eq!(sys.core0.cpu.pc, reference.core0.cpu.pc);
+        assert_eq!(sys.core0.cpu.r, reference.core0.cpu.r);
+        assert_eq!(sys.core0.cpu.sp_main, reference.core0.cpu.sp_main);
+        assert_eq!(sys.core0.cpu, reference.core0.cpu);
+        assert_eq!(output, reference_output);
+        assert_eq!(sys.bus.xip().size(), reference.bus.xip().size());
+        assert_eq!(sys.bus.xip().as_slice(), reference.bus.xip().as_slice());
+        assert_eq!(sys.bus.flash().as_slice(), reference.bus.flash().as_slice());
+        assert_eq!(
+            sys.periph.qspi.readiness(),
+            reference.periph.qspi.readiness()
+        );
+        assert_eq!(
+            sys.periph.qspi.flash.quad_enabled(),
+            reference.periph.qspi.flash.quad_enabled()
+        );
+        assert_eq!(
+            sys.periph.qspi.flash.continuous_read(),
+            reference.periph.qspi.flash.continuous_read()
+        );
+    }
+}
+
+#[test]
+fn synthetic_boot2_drivers_reach_identical_fixed_state() {
+    let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let Some(app) = app_elf() else { return };
+    let limit = 1_000_000;
+    let systems = (0..3)
+        .map(|kind| drive_to_fixed_tick(synthetic_boot2_system(&fw, &app), kind, limit))
+        .collect();
+    assert_driver_equivalence(systems, limit);
+}
+
+#[test]
+fn real_rom_drivers_reach_identical_fixed_state_when_supplied() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+        return;
+    };
+    let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let make = || {
+        let mut sys = Rp2040System::new();
+        sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        sys.load_elf(&fw.hello_serial).unwrap();
+        sys
+    };
+    let limit = 1_000_000;
+    let systems = (0..3)
+        .map(|kind| drive_to_fixed_tick(make(), kind, limit))
+        .collect();
+    assert_driver_equivalence(systems, limit);
 }

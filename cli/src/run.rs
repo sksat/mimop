@@ -745,6 +745,9 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
     })?;
     if args.verbose {
         eprintln!("RP2040 boot ROM SHA-256: {}", rom.sha256_hex());
+        if let Some(known) = rom.identify() {
+            eprintln!("RP2040 boot ROM: {}", known.name);
+        }
     }
     if rom.identify().is_none() {
         eprintln!(
@@ -1772,7 +1775,7 @@ mod reset_tests {
         let mut rom = vec![0; ROM_SIZE];
         rom[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
         rom[4..8].copy_from_slice(&0x101u32.to_le_bytes());
-        rom[16..19].copy_from_slice(b"Mu\x01");
+        rom[16..20].copy_from_slice(b"Mu\x01\x03");
         let mut sys = Rp2040System::new();
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(rom).unwrap()))
             .unwrap();
