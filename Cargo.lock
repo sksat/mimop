@@ -1149,6 +1149,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-cortex-m",
+ "essiun-testkit",
  "object 0.38.1",
  "proptest",
  "roxmltree",

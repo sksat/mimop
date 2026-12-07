@@ -37,23 +37,35 @@ fn tx_stale_tc_requires_software_clear_and_last_stop_bit_restores_it() {
     // RM0383 §19.3.13: software writes zero to TC before enabling TX DMA.
     let (mut bus, stream) = tx_setup(2);
     assert_ne!(
-        bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+        bus.usart(essiun_stm32f411::usart::UsartId::Two)
+            .config(0)
+            .unwrap()
+            & (1 << 6),
         0
     );
     write(&mut bus, stream, 4 << 25 | 1 << 6 | 1 << 10 | 1);
     assert_ne!(
-        bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+        bus.usart(essiun_stm32f411::usart::UsartId::Two)
+            .config(0)
+            .unwrap()
+            & (1 << 6),
         0
     );
     write(&mut bus, m::USART2_BASE, !(1 << 6));
     bus.set_now(Tick(299));
     assert_eq!(
-        bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+        bus.usart(essiun_stm32f411::usart::UsartId::Two)
+            .config(0)
+            .unwrap()
+            & (1 << 6),
         0
     );
     bus.set_now(Tick(300));
     assert_ne!(
-        bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+        bus.usart(essiun_stm32f411::usart::UsartId::Two)
+            .config(0)
+            .unwrap()
+            & (1 << 6),
         0
     );
 }
@@ -66,14 +78,20 @@ fn tx_tc_cleared_before_enable_rises_at_last_frame_end() {
     for tick in [100, 199, 200, 299] {
         bus.set_now(Tick(tick));
         assert_eq!(
-            bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+            bus.usart(essiun_stm32f411::usart::UsartId::Two)
+                .config(0)
+                .unwrap()
+                & (1 << 6),
             0,
             "tick={tick}"
         );
     }
     bus.set_now(Tick(300));
     assert_ne!(
-        bus.usart(essiun_stm32f411::usart::UsartId::Two).status() & (1 << 6),
+        bus.usart(essiun_stm32f411::usart::UsartId::Two)
+            .config(0)
+            .unwrap()
+            & (1 << 6),
         0
     );
 }
@@ -89,17 +107,17 @@ fn tx_dma_does_not_arm_usart_sr_read_latch() {
     bus.usart_mut(essiun_stm32f411::usart::UsartId::Two)
         .inject_rx(b'B' as u16, Tick(100));
     let usart = essiun_stm32f411::usart::UsartId::Two;
-    assert_ne!(bus.usart(usart).status() & (1 << 3), 0);
+    assert_ne!(bus.usart(usart).config(0).unwrap() & (1 << 3), 0);
     let _ = read(&mut bus, m::USART2_BASE + 4);
-    assert_ne!(bus.usart(usart).status() & (1 << 3), 0);
+    assert_ne!(bus.usart(usart).config(0).unwrap() & (1 << 3), 0);
     let _ = read(&mut bus, m::USART2_BASE);
     let _ = read(&mut bus, m::USART2_BASE + 4);
-    assert_eq!(bus.usart(usart).status() & (1 << 3), 0);
+    assert_eq!(bus.usart(usart).config(0).unwrap() & (1 << 3), 0);
 }
 
 #[test]
-fn tx_disable_preserves_remaining_count_without_completion() {
-    // RM0383 §9.3.17: clearing EN aborts requests and preserves NDTR.
+fn tx_disable_sets_completion_and_preserves_remaining_count() {
+    // RM0383 §9.3.17: suspension signals completion and preserves NDTR.
     let (mut bus, stream) = tx_setup(3);
     write(&mut bus, stream, 4 << 25 | 1 << 6 | 1 << 10 | 1);
     assert_eq!(read(&mut bus, stream + 4), 1);
@@ -107,8 +125,98 @@ fn tx_disable_preserves_remaining_count_without_completion() {
     assert_eq!(read(&mut bus, stream) & 1, 0);
     bus.set_now(Tick(400));
     assert_eq!(read(&mut bus, stream + 4), 1);
-    assert_eq!(read(&mut bus, m::DMA1_BASE + 4) & (1 << 21), 0);
+    assert_ne!(read(&mut bus, m::DMA1_BASE + 4) & (1 << 21), 0);
     assert_eq!(bus.take_tx_on_pin(PortId::A, 2).len(), 2);
+}
+
+#[test]
+fn tx_abort_requires_flag_clear_before_restart() {
+    let (mut bus, stream) = tx_setup(3);
+    let cr = 4 << 25 | 1 << 6 | 1 << 10 | 1 << 4;
+    write(&mut bus, stream, cr | 1);
+    write(&mut bus, stream, cr);
+    assert!(bus.dma_irq(0, 6));
+    assert_eq!(read(&mut bus, stream + 4), 1);
+    write(&mut bus, stream + 4, 1);
+    write(&mut bus, stream, cr | 1);
+    assert_eq!(read(&mut bus, stream) & 1, 0);
+    write(&mut bus, m::DMA1_BASE + 12, 0x3d << 16);
+    write(&mut bus, stream + 4, 1);
+    write(&mut bus, stream + 12, m::SRAM_BASE + 2);
+    write(&mut bus, stream, cr | 1);
+    bus.set_now(Tick(200));
+    assert_eq!(read(&mut bus, stream + 4), 0);
+    bus.set_now(Tick(400));
+    assert_eq!(bus.take_tx_on_pin(PortId::A, 2).len(), 3);
+}
+
+#[test]
+fn direct_mode_forces_sizes_and_bursts_and_m2m_forces_fifo() {
+    let (mut bus, stream) = tx_setup(1);
+    write(
+        &mut bus,
+        stream,
+        4 << 25 | 1 << 6 | 1 << 10 | 2 << 13 | 1 << 21 | 1 << 23 | 1,
+    );
+    assert_eq!(
+        read(&mut bus, stream) & ((3 << 13) | (3 << 21) | (3 << 23)),
+        0
+    );
+    assert_eq!(bus.take_unsupported(), None);
+    let st = m::DMA2_BASE + 0x10;
+    write(
+        &mut bus,
+        m::RCC_BASE + reg::AHB1ENR,
+        (1 << 21) | (1 << 22) | 1,
+    );
+    write(&mut bus, st + 4, 1);
+    write(&mut bus, st + 8, m::SRAM_BASE);
+    write(&mut bus, st + 12, m::SRAM_BASE + 8);
+    write(&mut bus, st, 2 << 6 | 1);
+    assert_ne!(read(&mut bus, st + 20) & (1 << 2), 0);
+}
+
+#[test]
+fn active_double_buffer_address_write_sets_teif_and_disables() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, m::RCC_BASE + reg::AHB1ENR, 1 << 21);
+    write(&mut bus, m::RCC_BASE + reg::APB1ENR, 1 << 17);
+    write(&mut bus, m::USART2_BASE + 12, 0x2004);
+    write(&mut bus, m::USART2_BASE + 20, 1 << 6);
+    let st = m::DMA1_BASE + 0x10 + 5 * 0x18;
+    write(&mut bus, st + 4, 2);
+    write(&mut bus, st + 8, m::USART2_BASE + 4);
+    write(&mut bus, st + 12, m::SRAM_BASE + 16);
+    write(&mut bus, st + 16, m::SRAM_BASE + 32);
+    write(&mut bus, st, 4 << 25 | 1 << 18 | 1);
+    write(&mut bus, st + 12, m::SRAM_BASE + 48);
+    assert_eq!(read(&mut bus, st + 12), m::SRAM_BASE + 16);
+    assert_eq!(read(&mut bus, st) & 1, 0);
+    assert_ne!(read(&mut bus, m::DMA1_BASE + 4) & (1 << 9), 0);
+
+    write(&mut bus, m::DMA1_BASE + 12, 1 << 9);
+    write(&mut bus, st + 4, 2);
+    write(&mut bus, st, 4 << 25 | 1 << 18 | 1 << 19 | 1);
+    write(&mut bus, st + 16, m::SRAM_BASE + 48);
+    assert_eq!(read(&mut bus, st + 16), m::SRAM_BASE + 32);
+    assert_eq!(read(&mut bus, st) & 1, 0);
+    assert_ne!(read(&mut bus, m::DMA1_BASE + 4) & (1 << 9), 0);
+}
+
+#[test]
+fn software_disable_completes_normal_circular_and_double_buffer_streams() {
+    use essiun_stm32f411::dma::Dma;
+    for mode in [0, 1 << 8, 1 << 18] {
+        let mut dma = Dma::new();
+        dma.write(0x14, 5, u32::MAX);
+        dma.write(0x10, mode | 1 << 4 | 1, u32::MAX);
+        dma.streams[0].ndtr = 3;
+        dma.write(0x10, mode | 1 << 4, u32::MAX);
+        assert_eq!(dma.read(0x10) & 1, 0, "mode={mode:#x}");
+        assert_eq!(dma.read(0x14), 3, "mode={mode:#x}");
+        assert_ne!(dma.read(0) & (1 << 5), 0, "mode={mode:#x}");
+        assert!(dma.irq(0), "mode={mode:#x}");
+    }
 }
 
 #[test]
@@ -552,6 +660,56 @@ fn dma_tx_run_until_partitions_match_step_one() {
     }
 }
 
+fn dma_irq_machine(elf: &[u8]) -> Stm32f411System {
+    let mut sys = Stm32f411System::new(None);
+    sys.load_elf(elf).unwrap();
+    sys
+}
+
+fn dma_irq_sample(sys: &mut Stm32f411System) -> ([u32; 3], [u32; 3]) {
+    let counts = [0, 4, 8].map(|offset| read(sys.bus_mut(), m::SRAM_BASE + offset));
+    let ticks = [12, 16, 20].map(|offset| read(sys.bus_mut(), m::SRAM_BASE + offset));
+    (counts, ticks)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+    #[test]
+    fn dma_irq_run_until_arbitrary_partitions_match_step_one(
+        chunks in prop::collection::vec(1u64..1001, 1..12)
+    ) {
+        static ELF: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+        let Some(elf) = ELF.get_or_init(|| essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "dma_demo")) else { return Ok(()); };
+        let mut stepped = dma_irq_machine(elf);
+        let first_handler = read(stepped.bus_mut(), m::FLASH_BASE + 4 * (16 + 56)) & !1;
+        let mut entry_tick = None;
+        while stepped.current_tick() < Tick(5_000) {
+            prop_assert!(stepped.step_one());
+            if entry_tick.is_none() && (first_handler..first_handler + 4).contains(&stepped.cpu().pc()) {
+                entry_tick = Some(stepped.current_tick().0 - 1);
+            }
+        }
+        let expected = stepped.snapshot();
+        let (counts, samples) = dma_irq_sample(&mut stepped);
+        prop_assert_eq!(counts, [1, 1, 1]);
+        prop_assert!(entry_tick.is_some());
+        prop_assert!(samples[0] != 0);
+        let mut batched = dma_irq_machine(elf);
+        let mut part = 0;
+        while batched.current_tick() < Tick(5_000) {
+            let end = (batched.current_tick().0 + chunks[part % chunks.len()]).min(5_000);
+            batched.run_until(Tick(end));
+            prop_assert!(!batched.is_halted());
+            part += 1;
+        }
+        prop_assert_eq!(batched.snapshot(), expected);
+        prop_assert_eq!(dma_irq_sample(&mut batched), (counts, samples));
+        // CVR was sampled a fixed number of handler instructions after the observed entry.
+        prop_assert_eq!(entry_tick.unwrap(), 51);
+        prop_assert_eq!(samples[0], 0x00ff_ffec);
+    }
+}
+
 #[test]
 fn unsupported_modes_halt_at_enable_and_subword_bridge_uses_lanes() {
     // RM0383 §9.5 word access is required by silicon; this bus uses APB byte enables.
@@ -566,6 +724,7 @@ fn unsupported_modes_halt_at_enable_and_subword_bridge_uses_lanes() {
         (1, 1 << 21, "unsupported: DMA burst"),
         (1, 1 << 15, "unsupported: DMA PINCOS"),
         (1, 1 << 13, "unsupported: DMA FIFO packing"),
+        (1, 3 << 6, "unsupported: DMA reserved direction"),
         (1, 0, "unsupported: DMA2 stream 0 channel 0 request"),
     ] {
         let base = if controller == 0 {
@@ -574,7 +733,9 @@ fn unsupported_modes_halt_at_enable_and_subword_bridge_uses_lanes() {
             m::DMA2_BASE
         };
         write(&mut bus, base + 0x10, 0);
+        write(&mut bus, base + 8, 0x3d);
         write(&mut bus, base + 0x14, 1);
+        write(&mut bus, base + 0x24, 1 << 2);
         write(&mut bus, base + 0x10, cr | 1);
         assert_eq!(bus.take_unsupported().as_deref(), Some(reason));
         write(&mut bus, base + 0x10, 0);

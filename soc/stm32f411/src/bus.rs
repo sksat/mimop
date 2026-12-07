@@ -226,9 +226,7 @@ impl Drop for RccGuard<'_> {
 }
 
 impl Stm32f411Bus {
-    /// A CPU read value and exclusive validity deadline for idempotent MMIO.
-    /// RM0383 §§8.4, 9.5, 13.4, 19.6. The register's own read method and
-    /// the normal bus lane selector supply the value, so bridge semantics agree.
+    /// Identify idempotent MMIO reads eligible for polling (RM0383 §§8.4, 9.5, 13.4, 19.6).
     pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
             .ok()
@@ -236,6 +234,7 @@ impl Stm32f411Bus {
             .is_some()
     }
 
+    /// Return the CPU-visible value and exclusive validity deadline for idempotent MMIO (RM0383 §§8.4, 9.5, 13.4, 19.6).
     pub(crate) fn poll_value(
         &self,
         address: u32,
@@ -659,6 +658,7 @@ impl Stm32f411Bus {
         }
         self.dma_irq_active
     }
+    /// Return a clock-gated DMA stream IRQ level for NVIC sampling (RM0383 §9.3.16).
     pub fn dma_irq(&self, index: usize, stream: usize) -> bool {
         let id = if index == 0 {
             PeripheralId::Dma1

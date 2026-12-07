@@ -25,3 +25,4 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 [dev-dependencies]
 proptest = { workspace = true }
 roxmltree = "0.21.2"
+essiun-testkit = { path = "../../testkit" }

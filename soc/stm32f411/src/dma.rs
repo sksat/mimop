@@ -1,4 +1,4 @@
-//! STM32F411 DMA stream register banks (RM0383 §9.5).
+//! ST stream DMA controller IP (RM0383 §9); F411 request routing lives in `dma_map`.
 use crate::merge;
 
 /// Bus services needed by the DMA stream engine.
@@ -30,13 +30,28 @@ pub(crate) enum DmaStart {
     Unsupported(String),
 }
 
-pub(crate) fn validate_start(port: &impl DmaPort, controller: usize, stream: usize) -> DmaStart {
+pub(crate) fn validate_start(
+    port: &mut impl DmaPort,
+    controller: usize,
+    stream: usize,
+) -> DmaStart {
+    if port.dma(controller).stream_flags(stream) != 0 {
+        // RM0383 §9.3.17 requires clearing flags before a restart.
+        return DmaStart::StaleFlags;
+    }
+    let s = &mut port.dma_mut(controller).streams[stream];
+    if s.direction() == 2 {
+        // RM0383 §9.5.10: memory-to-memory always uses FIFO mode.
+        s.fcr |= bit::FCR_DMDIS;
+    } else if s.fcr & bit::FCR_DMDIS == 0 {
+        // RM0383 §9.5.5: direct mode derives memory size and disables bursts.
+        s.cr = (s.cr & !(3 << 13 | bit::CR_PBURST | bit::CR_MBURST)) | (((s.cr >> 11) & 3) << 13);
+    }
     let dma = port.dma(controller);
     let s = &dma.streams[stream];
     let cr = s.cr;
-    let reason = if dma.stream_flags(stream) != 0 {
-        // RM0383 §9.3.17 requires clearing flags first, but does not define the failed enable's readback.
-        return DmaStart::StaleFlags;
+    let reason = if s.direction() == 3 {
+        Some("unsupported: DMA reserved direction")
     } else if cr & bit::CR_PFCTRL != 0 {
         Some("unsupported: DMA PFCTRL")
     } else if cr & (bit::CR_PBURST | bit::CR_MBURST) != 0 {
@@ -104,11 +119,11 @@ pub(crate) fn service(port: &mut impl DmaPort) {
                     port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
                     port.dma_mut(controller).set_flag(stream, bit::TEIF);
                 } else {
-                    let (half, complete) = port.dma_mut(controller).streams[stream].finish_item();
-                    if half {
+                    let done = port.dma_mut(controller).streams[stream].finish_item();
+                    if done.half {
                         port.dma_mut(controller).set_flag(stream, bit::HTIF);
                     }
-                    if complete {
+                    if done.complete {
                         port.dma_mut(controller).set_flag(stream, bit::TCIF);
                     }
                 }
@@ -171,9 +186,9 @@ pub mod bit {
     pub const CR_PBURST: u32 = 3 << 21;
     /// Memory burst field.
     pub const CR_MBURST: u32 = 3 << 23;
-    /// FIFO error status.
+    /// FIFO error status; zero-latency items cannot overrun the unmodelled FIFO.
     pub const FEIF: u32 = 1;
-    /// Direct mode error status.
+    /// Direct mode error status; zero-latency items cannot underrun.
     pub const DMEIF: u32 = 1 << 2;
     /// Transfer error status.
     pub const TEIF: u32 = 1 << 3;
@@ -233,27 +248,27 @@ impl Default for Stream {
     }
 }
 impl Stream {
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Report the EN state exposed by SxCR (RM0383 §9.5.4).
     pub fn enabled(&self) -> bool {
         self.cr & CR_EN != 0
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Decode the SxCR transfer direction (RM0383 §9.5.4).
     pub fn direction(&self) -> u32 {
         (self.cr >> 6) & 3
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Decode the selected request channel (RM0383 §9.5.4).
     pub fn channel(&self) -> u32 {
         (self.cr >> 25) & 7
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Decode PSIZE, excluding the reserved encoding (RM0383 §9.5.4).
     pub fn peripheral_size(&self) -> Option<usize> {
         size((self.cr >> 11) & 3)
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Decode MSIZE, excluding the reserved encoding (RM0383 §9.5.4).
     pub fn memory_size(&self) -> Option<usize> {
         size((self.cr >> 13) & 3)
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Select the current double-buffer target (RM0383 §9.3.9).
     pub fn active_memory(&self) -> u32 {
         if self.cr & CR_CT != 0 {
             self.m1ar
@@ -261,14 +276,14 @@ impl Stream {
             self.m0ar
         }
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Capture the programmed count and reset address cursors (RM0383 §9.3.17).
     pub fn start(&mut self) {
         self.programmed = self.ndtr;
         self.peripheral_offset = 0;
         self.memory_offset = 0;
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
-    pub fn finish_item(&mut self) -> (bool, bool) {
+    /// Apply one item and flag HT when NDTR reaches floor(programmed/2), the ceiling item boundary (RM0383 §9.3.16).
+    pub fn finish_item(&mut self) -> ItemDone {
         self.ndtr -= 1;
         if self.cr & CR_PINC != 0 {
             self.peripheral_offset += self.peripheral_size().unwrap_or(1) as u32;
@@ -290,8 +305,15 @@ impl Stream {
                 self.cr &= !CR_EN;
             }
         }
-        (half, complete)
+        ItemDone { half, complete }
     }
+}
+/// Status transitions caused by one completed item.
+pub struct ItemDone {
+    /// The programmed transfer crossed its half-item boundary.
+    pub half: bool,
+    /// The programmed transfer reached zero remaining items.
+    pub complete: bool,
 }
 fn size(field: u32) -> Option<usize> {
     match field {
@@ -316,14 +338,14 @@ impl Default for Dma {
     }
 }
 impl Dma {
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Construct reset register values (RM0383 §9.5).
     pub fn new() -> Self {
         Self {
             streams: std::array::from_fn(|_| Stream::default()),
             flags: [0; 2],
         }
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Read architected registers without side effects (RM0383 §9.5).
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             LISR => self.flags[0],
@@ -345,7 +367,7 @@ impl Dma {
             _ => 0,
         }
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Identify software-writable bits for bus lane merging (RM0383 §9.5).
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {
             LIFCR | HIFCR => SHIFT.iter().fold(0, |m, b| m | (FLAG_MASK << b)),
@@ -359,8 +381,7 @@ impl Dma {
             _ => 0,
         }
     }
-    /// Returns the stream whose EN changed 0→1, if any.
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Apply a register write and report a new stream start (RM0383 §9.3.17).
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) -> Option<usize> {
         if offset == LIFCR || offset == HIFCR {
             let bank = ((offset - LIFCR) / 4) as usize;
@@ -384,6 +405,10 @@ impl Dma {
                 };
                 s.cr = merge(s.cr, value, lanes, mask);
                 let starting = !enabled && s.enabled();
+                if enabled && !s.enabled() {
+                    // With zero-latency items, suspension completes at this boundary.
+                    self.flags[index / 4] |= TCIF << SHIFT[index % 4];
+                }
                 if starting {
                     s.start();
                 }
@@ -405,6 +430,12 @@ impl Dma {
                 s.m1ar = merge(s.m1ar, value, lanes, u32::MAX);
                 None
             }
+            12 | 16 if enabled && s.cr & CR_DBM != 0 => {
+                // RM0383 §9.3.9: writing the active target is a transfer error.
+                s.cr &= !CR_EN;
+                self.flags[index / 4] |= TEIF << SHIFT[index % 4];
+                None
+            }
             20 => {
                 s.fcr = merge(
                     s.fcr,
@@ -417,15 +448,15 @@ impl Dma {
             _ => None,
         }
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Latch an architected stream status flag (RM0383 §9.5.1).
     pub fn set_flag(&mut self, stream: usize, flag: u32) {
         self.flags[stream / 4] |= flag << SHIFT[stream % 4];
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Isolate one stream's status bits (RM0383 §9.5.1).
     pub fn stream_flags(&self, stream: usize) -> u32 {
         (self.flags[stream / 4] >> SHIFT[stream % 4]) & FLAG_MASK
     }
-    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    /// Assert only enabled status causes; FEIF/DMEIF stay clear with zero-latency items (RM0383 §9.5.1).
     pub fn irq(&self, stream: usize) -> bool {
         let flags = self.stream_flags(stream);
         let s = &self.streams[stream];
