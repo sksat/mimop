@@ -63,6 +63,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Raspberry Pi RP2040 B2 boot ROM source (BSD-3-Clause; mufplib exception)
+
+`third_party/pico-bootrom-rp2040/` is a git submodule of
+<https://github.com/raspberrypi/pico-bootrom-rp2040> pinned to B2
+(commit `ef22cd8ede5bc007f81d7f2416b48db90f313434`). It is source only;
+no ROM binary is committed, included in crates, or distributed in builds.
+`scripts/build-rp2040-bootrom.sh` lets users build their own image explicitly.
+The repository's `LICENSE.TXT` applies BSD-3-Clause except to
+`bootrom/mufplib.S` and `bootrom/mufplib-double.S`. Their licence clause,
+verbatim from both source files, is:
+
+```text
+Copyright (c) 2020 Mark Owen https://www.quinapalus.com .
+
+Raspberry Pi (Trading) Ltd (Licensor) hereby grants to you a non-exclusive license to use the software solely on a
+Raspberry Pi RP2040 device. No other use is permitted under the terms of this license.
+
+This software is also available from the copyright owner under GPLv2 licence.
+
+THIS SOFTWARE IS PROVIDED BY THE LICENSOR AND COPYRIGHT OWNER "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE LICENSOR OR COPYRIGHT OWNER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
 `third_party/pico-sdk/` is a git submodule of

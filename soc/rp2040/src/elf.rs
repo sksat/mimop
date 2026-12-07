@@ -38,11 +38,13 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         .program_headers(LittleEndian, elf_data)
         .map_err(|e| ElfError::ParseError(format!("program headers: {e}")))?;
     let mut count = 0;
+    let mut had_load_segment = false;
     let mut bytes_loaded = 0;
     for phdr in segments {
         if phdr.p_type(LittleEndian) != PT_LOAD || phdr.p_filesz(LittleEndian) == 0 {
             continue;
         }
+        had_load_segment = true;
         let address = phdr.p_paddr(LittleEndian);
         let size = phdr.p_filesz(LittleEndian) as usize;
         let offset = phdr.p_offset(LittleEndian) as usize;
@@ -59,7 +61,7 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         count += 1;
         bytes_loaded += size;
     }
-    if count == 0 {
+    if !had_load_segment {
         return Err(ElfError::NoLoadSegments);
     }
     Ok(ElfLoadResult {
@@ -238,6 +240,14 @@ mod tests {
             let elf = make_minimal_elf(0x1000_0000, 0x1000_0000, &image);
             assert!(load_elf(&mut ArbitratedBus::new(), &elf).is_err());
         }
+    }
+
+    #[test]
+    fn rom_flash_accepts_ram_only_elf_without_flash_content() {
+        let image = make_minimal_elf(0x2000_0001, 0x2000_0000, &[1, 2, 3, 4]);
+        let result = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap();
+        assert_eq!(result.segments_loaded, 0);
+        assert_eq!(result.bytes_loaded, 0);
     }
 
     /// Create a minimal valid ELF32 binary with one LOAD segment.

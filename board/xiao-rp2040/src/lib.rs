@@ -159,6 +159,13 @@ impl XiaoRp2040System {
         self.firmware_fingerprint = fingerprint;
     }
 
+    /// Construct this board with a selected RP2040 boot path.
+    pub fn with_boot_mode(mode: essiun_rp2040::bootrom::BootMode) -> Result<Self, String> {
+        let mut board = Self::new();
+        board.system.set_boot_mode(mode)?;
+        Ok(board)
+    }
+
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
     ) -> Result<Self, essiun_rp_common::errata::ErrataError> {

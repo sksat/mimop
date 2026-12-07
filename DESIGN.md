@@ -118,13 +118,13 @@ CPU コアは、最初はインタプリタ方式を前提とする。通常メ�
 
 RP2040 のブートは多段階であり、内蔵 ROM ブートローダ → フラッシュ先頭 256B の CRC チェック → セカンドステージブートローダ実行 → XIP 設定 → 本体へジャンプという流れを取る。
 
-本設計ではハイブリッド方式を採用する。通常は XIP 設定済み状態で ELF のエントリポイントに直接ジャンプし、ブートシーケンスをスキップする。ただし、オプションとして ROM からのフルブートもサポート可能な構造にしておく。
+本設計では DirectElf と RomFlash のハイブリッド方式を採用する。既定の DirectElf は XIP 設定済み状態で ELF のベクタテーブルから直接起動し、従来の動作を保つ。RomFlash は利用者が渡した B2 の 16 KiB ROM を reset vector から実行し、DW_apb_ssi と SPI NOR flash のモデルを通じて boot2 を読み、boot2 が設定した後だけ XIP を開く。BOOTSEL、RUN pin・WATCHDOG・debugger のリセットで ROM から再起動し、外部 flash の内容と状態は chip reset でも保持する。core 1 の ROM 起動待ちは HLE のままで、XIP cache はモデル化しない。CPOL/CPHA は無視し、flash の program/erase は即時に完了する。USB boot に進んだ場合は理由を示して停止する。
 
-現状の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。boot2 自体はまだ実行せず、将来の boot ROM 実装で実行する。
+DirectElf の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。この経路では boot2 自体は実行しない。
 
 RP2350 には boot2 が無く、flash image の先頭 4 KB にある block loop の IMAGE_DEF が起動方法を決める (RP2350 データシート §5.1.12、§5.9)。RP2350 の ELF ロードは、XIP に EXE / ARM / RP2350 の IMAGE_DEF が見つかれば ENTRY_POINT・VECTOR_TABLE item (無ければ image 先頭の vector table) から PC・MSP・MSPLIM・VTOR を決め、見つからなければ従来どおり最も低い PT_LOAD アドレスを vector table とみなす。ELF の entry (`_entry_point`) は使わない。pico-sdk の `_entry_point` は debugger からの起動用で、boot ROM の vector table を経由して起動をやり直すためである。詳細は §10.9 の「RP2350 の pico-sdk 対応範囲」にある。
 
-ROM のソースコードは Raspberry Pi 公式が公開しており (raspberrypi/pico-bootrom-rp2040)、セカンドステージブートローダも公式 SDK および rp-rs/rp2040-boot2 から入手可能であるため、再配布の問題はない。
+RP2040 B2 ROM のソース (raspberrypi/pico-bootrom-rp2040) は大部分が BSD-3-Clause だが、`bootrom/mufplib.S` と `mufplib-double.S` は Raspberry Pi による RP2040 実機上のみの利用許諾、または著作権者による GPLv2 の対象である。ROM バイナリは repository に commit せず、CI で download や build もしない。利用者が `--bootrom` / `ESSIUN_RP2040_BOOTROM` で渡すか、ライセンスを確認して `scripts/build-rp2040-bootrom.sh` で明示的に build する。既知 hash の表には検証済みの image のみを登録し、未知の hash は警告するが起動を妨げない。
 
 #### 割り込みコントローラ (NVIC)
 
@@ -727,7 +727,7 @@ UART MIS の判定は NVIC の enable を見ずに batch を打ち切る (`any_i
 
 embassy-rp 0.10.0 の Pico 用ファームウェアに必要な初期化経路として、boot2 の CRC による VTOR 選択、PSM (RP2040 データシート §2.13)、RESETS (§2.14)、VREG_AND_CHIP_RESET (§2.10.6、§2.11) のレジスタモデル、PL011 の TX ペーシング・IFLS・DMACR・受信タイムアウト (RT)、UART0/1 の NVIC IRQ 20/21 配線を追加した。`soc/rp2040/tests/firmware-embassy` の ELF と UART 期待値を使う E2E テストは、thread executor の WFE/SEV、TIMER alarm 0 を使う embassy-time、spawn したタスク、GPIO25 の出力トグル、blocking UART、および `BufferedUart` の IRQ 送信と短い受信行を完了させる RT 割り込みを通す。異なる `run_until` の分割でも UART 出力、各行の最終 stop bit の完了 tick、最終 CPU 状態が一致することを確かめる。UART の IBRD=67、FBRD=52 と clk_peri=125 MHz から 8N1 の 1 frame は 10,850 system tick = 86.8 µs と算出する。`tick N` 行の完了時刻は印字された `t=...ms` の時刻に行長ぶんの frame 時間を加えた値から 200 µs 以内、6 byte の受信行を echo する時刻は受信 6 frame + 最終受信後の RT 32 bit + 送信 12 frame の下限から 200 µs 以内で検査する。GPIO25 は各 UART 行の後の時点で出力レベルを検査し、遷移 tick の精度は検査しない。共通の初期化状態から `step_one` と `run_until` で最初の 7 ms ticker alarm と 10 ms main alarm を通し、CPU レジスタ、UART、GPIO を比較する。debug build の参照 prefix は約 7.6 秒だった。
 
-boot2 と boot ROM は実行しないため ROM 関数は利用できず、embassy-rp の flash / ROM 関数 API は未対応。USB と multicore spawn は未検証 (embassy の core1 起動経路は通していない)。async DMA UART も未検証。XOSC の STABLE は RP2040 データシート §2.16.3 の STARTUP.DELAY に従う。embassy-rp が設定する DELAY=6000、delay_multiplier=128 では 12 MHz で 128 ms (16,000,000 system tick) の起動待ちとなる。このため `embassy_hello` の timer 表示は 138/148/158/168/178 ms になる。clk_peri は CLOCKS の設定から導出して UART に供給し、embassy の設定 (clk_peri = clk_sys = 125 MHz、IBRD=67、FBRD=52) では UART は 115200 baud で送受信する。PLL の lock 遅延と ROSC は扱わず、TIMER は watchdog tick と無関係に 1 MHz で進む。RESETS はアクセスを gate せず、PSM の PROC0 自己リセットもモデル化していない。これらは §6 の leniency として `run --verbose` が報告する。RP2350 の embassy-rp ファームウェアはこの対応範囲に含まず、未検証。
+既定の DirectElf では boot2 と boot ROM を実行しないため ROM 関数は利用できず、embassy-rp の flash / ROM 関数 API は未対応。RomFlash で実 ROM image を渡すと ROM 関数の実コードを呼べるが、この API の embassy-rp 動作は未検証。USB と multicore spawn は未検証 (embassy の core1 起動経路は通していない)。async DMA UART も未検証。XOSC の STABLE は RP2040 データシート §2.16.3 の STARTUP.DELAY に従う。embassy-rp が設定する DELAY=6000、delay_multiplier=128 では 12 MHz で 128 ms (16,000,000 system tick) の起動待ちとなる。このため `embassy_hello` の timer 表示は 138/148/158/168/178 ms になる。clk_peri は CLOCKS の設定から導出して UART に供給し、embassy の設定 (clk_peri = clk_sys = 125 MHz、IBRD=67、FBRD=52) では UART は 115200 baud で送受信する。PLL の lock 遅延と ROSC は扱わず、TIMER は watchdog tick と無関係に 1 MHz で進む。RESETS はアクセスを gate せず、PSM の PROC0 自己リセットもモデル化していない。これらは §6 の leniency として `run --verbose` が報告する。RP2350 の embassy-rp ファームウェアはこの対応範囲に含まず、未検証。
 
 ### 10.4 ピン番号の扱い
 
@@ -2117,7 +2117,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 |---|---|---|---|
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
-| I | USB デバイスエミュレーション (CDC、HID 等)。ROM フルブートのサポート | B | H |
+| I | USB デバイスエミュレーション (CDC、HID 等)。RP2040 の ROM フルブートは実装済み (USB boot を除く) | B | H |
 | R-1.5 | Hazard3 RISC-V CPU: 単独 crate で RP2350 構成の命令セット (RV32IMAC、Zb*/Zcb/Zcmp、Xh3) と U-mode/PMP、Xh3irq/Xh3power、riscv-tests と riscv-arch-test は実装済み。デバッグモードは未実装 (§10.12) | R-0 | R-1, R-2 |
 | R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM。MPU は single bank (Secure 相当 1 組、8 region) を R-4 で実装済み (R-4 行の **MPU (PMSAv8、single bank)**)。残りは TrustZone (NS bank・SAU・IDAU・security state)、OTP、ブート ROM | R-2 | |
@@ -2189,7 +2189,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - 外部回路は簡易回路 UI から動的に接続し、実行時には接続テーブルへコンパイルする。
 - エミュレータのデバッグ連携は DebugTarget 内部 API を中心に構成する。GDB RSP server（gdbstub）を汎用 transport とし、probe-rs adapter を ARM 専用 addon として提供する。
 - テスト基盤は最優先で先に作り、TDD と Property Based Test を前提に進める。
-- ブートシーケンスはハイブリッド方式とする。通常はスキップし、オプションで ROM フルブートもサポート可能な構造にする。
+- ブートシーケンスは DirectElf と RomFlash のハイブリッド方式とする。既定の DirectElf は従来どおり直接起動し、RP2040 の RomFlash は利用者が提供する B2 ROM から起動する。
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。
 - SIO は段階的に実装する。Phase B で CPUID、ハードウェア除算器、GPIO 直接制御、Phase F でコア間 FIFO とスピンロックを追加する。
 - クロックシステムは初期段階では同一仮想クロック + PLL スタブとし、SDK の初期化コードが通ることを最低条件とする。

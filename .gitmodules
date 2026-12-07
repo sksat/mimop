@@ -22,3 +22,7 @@
 	path = third_party/stm32f4xx-hal
 	url = https://github.com/stm32-rs/stm32f4xx-hal.git
 	shallow = true
+[submodule "third_party/pico-bootrom-rp2040"]
+	path = third_party/pico-bootrom-rp2040
+	url = https://github.com/raspberrypi/pico-bootrom-rp2040.git
+	shallow = true

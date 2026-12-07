@@ -16,6 +16,7 @@ use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
+use essiun_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
 use essiun_rp2040::system::Rp2040System;
 use essiun_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use essiun_wave::replay::{InputSchedule, apply};
@@ -61,6 +62,14 @@ fn board_id(board: Board) -> &'static str {
     }
 }
 
+/// RP2040 startup path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum BootArg {
+    #[default]
+    Direct,
+    RomFlash,
+}
+
 /// `--fault-policy` values (boards with architectural fault delivery:
 /// the RP2040 and RP2350 boards).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -102,6 +111,14 @@ pub struct RunArgs {
     /// Board to emulate
     #[arg(long, value_enum)]
     pub board: Option<Board>,
+
+    /// Startup path (default: direct ELF load).
+    #[arg(long, value_enum, default_value_t = BootArg::Direct)]
+    pub boot: BootArg,
+
+    /// RP2040 16 KiB mask ROM image (or ESSIUN_RP2040_BOOTROM).
+    #[arg(long)]
+    pub bootrom: Option<PathBuf>,
 
     #[command(flatten)]
     pub variant: VariantArgs,
@@ -297,6 +314,10 @@ pub(crate) trait CliBoard:
         None
     }
 
+    fn set_rp2040_boot_mode(&mut self, _mode: BootMode) -> Result<(), String> {
+        Err("--boot rom-flash is not supported for this board".into())
+    }
+
     /// Optional: downcast to RP2040 SoC (immutable).
     fn as_rp2040(&self) -> Option<&Rp2040System> {
         None
@@ -363,6 +384,10 @@ impl CliBoard for PicoSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         PicoSystem::set_firmware_fingerprint(self, fingerprint);
     }
+
+    fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
+        self.soc_mut().set_boot_mode(mode)
+    }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
             self.soc()
@@ -416,7 +441,9 @@ impl CliBoard for PicoSystem {
         } else if firmware_path.ends_with(".hex") || is_ihex(data) {
             let bytes = load_ihex_rp2040(soc, data)?;
             // ihex carries no vector-table base; guess it as for UF2.
-            setup_cortex_m_reset(soc)?;
+            if matches!(soc.boot_mode(), BootMode::DirectElf) {
+                setup_cortex_m_reset(soc)?;
+            }
             if args.verbose {
                 eprintln!("Intel HEX loaded: {} bytes", bytes);
             }
@@ -447,6 +474,10 @@ impl CliBoard for PicoSystem {
 impl CliBoard for XiaoRp2040System {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         XiaoRp2040System::set_firmware_fingerprint(self, fingerprint);
+    }
+
+    fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
+        self.soc_mut().set_boot_mode(mode)
     }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
@@ -501,7 +532,9 @@ impl CliBoard for XiaoRp2040System {
         } else if firmware_path.ends_with(".hex") || is_ihex(data) {
             let bytes = load_ihex_rp2040(soc, data)?;
             // ihex carries no vector-table base; guess it as for UF2.
-            setup_cortex_m_reset(soc)?;
+            if matches!(soc.boot_mode(), BootMode::DirectElf) {
+                setup_cortex_m_reset(soc)?;
+            }
             if args.verbose {
                 eprintln!("Intel HEX loaded: {} bytes", bytes);
             }
@@ -681,6 +714,45 @@ pub(crate) fn create_board(
             _ => unreachable!(),
         })
     }
+}
+
+fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
+    if args.boot == BootArg::Direct {
+        if args.bootrom.is_some() {
+            return Err("--bootrom requires --boot rom-flash".into());
+        }
+        return Ok(BootMode::DirectElf);
+    }
+    if !matches!(board, Board::Pico | Board::XiaoRp2040) {
+        return Err("--boot rom-flash is not supported for this board".into());
+    }
+    let path = args
+        .bootrom
+        .clone()
+        .or_else(|| std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from))
+        .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2040_BOOTROM")?;
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("failed to read boot ROM {}: {e}", path.display()))?;
+    let rom = BootRom::new(bytes).map_err(|e| match e {
+        BootRomError::WrongSize(size) => format!(
+            "boot ROM {} has wrong size: {size} bytes (expected {ROM_SIZE})",
+            path.display()
+        ),
+        BootRomError::InvalidHeader => format!(
+            "boot ROM {} has invalid RP2040 reset vectors or signature",
+            path.display()
+        ),
+    })?;
+    if args.verbose {
+        eprintln!("RP2040 boot ROM SHA-256: {}", rom.sha256_hex());
+    }
+    if rom.identify().is_none() {
+        eprintln!(
+            "warning: unknown RP2040 boot ROM SHA-256 {}",
+            rom.sha256_hex()
+        );
+    }
+    Ok(BootMode::RomFlash(rom))
 }
 
 fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, String> {
@@ -920,7 +992,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .into(),
         );
     }
+    let boot_mode = resolve_boot_mode(args, board)?;
     let mut sys = create_board(board, &args.variant)?;
+    if let BootMode::RomFlash(_) = &boot_mode {
+        sys.set_rp2040_boot_mode(boot_mode)?;
+    }
     let data = if let Some(bytes) = &state_bytes {
         sys.restore_board_state(bytes)?;
         Vec::new()
@@ -1401,7 +1477,9 @@ fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), S
         total_bytes += payload_size;
     }
 
-    setup_cortex_m_reset(sys)?;
+    if matches!(sys.boot_mode(), BootMode::DirectElf) {
+        setup_cortex_m_reset(sys)?;
+    }
 
     if args.verbose {
         eprintln!("UF2 loaded: {} blocks, {} bytes", num_blocks, total_bytes);
@@ -1420,11 +1498,15 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
     let entry = args.entry_point.unwrap_or(load_addr);
     let sp = args.initial_sp.unwrap_or(0x20042000);
 
-    sys.core0.cpu.pc = entry;
-    sys.core0.cpu.sp_main = sp;
+    if matches!(sys.boot_mode(), BootMode::DirectElf) {
+        sys.core0.cpu.pc = entry;
+        sys.core0.cpu.sp_main = sp;
+    }
     // VTOR is not set for raw binaries — use 0 (Cortex-M default).
     // The raw binary doesn't necessarily have a vector table at load_addr.
-    sys.set_boot_params(entry, sp, 0);
+    if matches!(sys.boot_mode(), BootMode::DirectElf) {
+        sys.set_boot_params(entry, sp, 0);
+    }
 
     if args.verbose {
         eprintln!(

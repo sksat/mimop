@@ -85,9 +85,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   `AIRCR.SYSRESETREQ` halts (not modelled); SysTick's external reference
   clock is a fixed 1 µs grid; `SCR.SEVONPEND` / `SLEEPONEXIT` have no
   effect; no tail-chaining (an exception return and the next entry happen
-  on the same tick instead); no USB device emulation; boot starts at the
-  ELF entry point with XIP already configured (no boot ROM / boot2
-  execution); clocks are stubs.
+  on the same tick instead); no USB device emulation; direct boot starts at the
+  ELF vector table with XIP already configured; optional `--boot rom-flash`
+  executes a user supplied RP2040 B2 ROM and boot2; clocks are stubs.
 
 **RP2350** (ARM configuration, in progress)
 
@@ -195,6 +195,12 @@ cargo install essiun --locked
 ```
 
 This installs the `essiun` binary. The minimum supported Rust version is 1.90.
+
+For RP2040 flash boot with a user supplied B2 mask ROM image:
+
+```bash
+essiun run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
+```
 
 ### From source
 
