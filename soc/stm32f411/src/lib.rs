@@ -5,6 +5,7 @@ pub mod cpu;
 pub mod cpu_bus;
 pub mod dbgmcu;
 pub mod dma;
+pub mod dma_map;
 pub mod elf;
 pub(crate) mod exception;
 pub mod exti;

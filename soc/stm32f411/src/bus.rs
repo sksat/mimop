@@ -13,7 +13,8 @@
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     dbgmcu::Dbgmcu,
-    dma::{Dma, bit as dma_bit, dma_request_usart},
+    dma::{self, Dma, DmaPort, bit as dma_bit},
+    dma_map::dma_request_usart,
     exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
@@ -959,43 +960,12 @@ impl Stm32f411Bus {
     }
 
     fn validate_dma_start(&mut self, controller: usize, stream: usize) {
-        let s = &self.dma[controller].streams[stream];
-        let cr = s.cr;
-        let reason = if self.dma[controller].stream_flags(stream) != 0 {
-            // RM0383 §9.3.17 requires clearing flags first, but does not define the failed enable's readback.
-            self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
-            return;
-        } else if cr & dma_bit::CR_PFCTRL != 0 {
-            Some("unsupported: DMA PFCTRL")
-        } else if cr & (dma_bit::CR_PBURST | dma_bit::CR_MBURST) != 0 {
-            Some("unsupported: DMA burst")
-        } else if cr & dma_bit::CR_PINCOS != 0 {
-            Some("unsupported: DMA PINCOS")
-        } else if s.memory_size().is_none()
-            || s.peripheral_size().is_none()
-            || s.memory_size() != s.peripheral_size()
-        {
-            Some("unsupported: DMA FIFO packing")
-        } else if s.direction() == 2 && controller == 0 {
-            Some("unsupported: DMA1 memory-to-memory")
-        } else if s.direction() == 2 && cr & (dma_bit::CR_CIRC | dma_bit::CR_DBM) != 0 {
-            Some("unsupported: DMA circular memory-to-memory")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            self.unsupported = Some(reason.into());
-            return;
-        }
-        if s.direction() != 2
-            && dma_request_usart(controller, stream, s.channel(), s.direction()).is_none()
-        {
-            self.unsupported = Some(format!(
-                "unsupported: DMA{} stream {} channel {} request",
-                controller + 1,
-                stream,
-                s.channel()
-            ));
+        match dma::validate_start(self, controller, stream) {
+            dma::DmaStart::Valid => {}
+            dma::DmaStart::StaleFlags => {
+                self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
+            }
+            dma::DmaStart::Unsupported(reason) => self.unsupported = Some(reason),
         }
     }
 
@@ -1011,79 +981,7 @@ impl Stm32f411Bus {
             return;
         }
         self.dma_servicing = true;
-        // Each request is level-driven. One pass can expose a new TXE request when DR starts shifting.
-        loop {
-            let mut progressed = false;
-            for controller in 0..2 {
-                let id = if controller == 0 {
-                    PeripheralId::Dma1
-                } else {
-                    PeripheralId::Dma2
-                };
-                if !self.rcc.clock_enabled(id) || self.rcc.in_reset(id) {
-                    continue;
-                }
-                for stream in 0..8 {
-                    let s = &self.dma[controller].streams[stream];
-                    if !s.enabled() || s.ndtr == 0 {
-                        continue;
-                    }
-                    let dir = s.direction();
-                    let requested = if dir == 2 {
-                        true
-                    } else {
-                        // A gated or held-in-reset USART drives no request:
-                        // it ignores the DMA's DR access, so a level request
-                        // would never drop.
-                        dma_request_usart(controller, stream, s.channel(), dir).is_some_and(|u| {
-                            if !self.enabled(Target::Usart(u, 0)) {
-                                false
-                            } else if dir == 0 {
-                                self.usart[u].rx_dma_request()
-                            } else {
-                                self.usart[u].tx_dma_request()
-                            }
-                        })
-                    };
-                    if !requested {
-                        continue;
-                    }
-                    let size = s.peripheral_size().unwrap_or(1);
-                    let peripheral = s.par.wrapping_add(s.peripheral_offset);
-                    let memory = s.active_memory().wrapping_add(s.memory_offset);
-                    let (source, destination) = if dir == 0 || dir == 2 {
-                        (peripheral, memory)
-                    } else {
-                        (memory, peripheral)
-                    };
-                    let width = match size {
-                        1 => AccessWidth::Byte,
-                        2 => AccessWidth::HalfWord,
-                        _ => AccessWidth::Word,
-                    };
-                    let transfer = self
-                        .read(source, width)
-                        .and_then(|value| self.write(destination, width, value));
-                    if transfer.is_err() {
-                        self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
-                        self.dma[controller].set_flag(stream, dma_bit::TEIF);
-                    } else {
-                        let (half, complete) = self.dma[controller].streams[stream].finish_item();
-                        if half {
-                            self.dma[controller].set_flag(stream, dma_bit::HTIF);
-                        }
-                        if complete {
-                            self.dma[controller].set_flag(stream, dma_bit::TCIF);
-                        }
-                    }
-                    self.dma_irq_dirty = true;
-                    progressed = true;
-                }
-            }
-            if !progressed {
-                break;
-            }
-        }
+        dma::service(self);
         self.dma_servicing = false;
         self.refresh_dma_active();
     }
@@ -1250,6 +1148,70 @@ impl Stm32f411Bus {
             _ => {}
         }
         Ok(())
+    }
+}
+
+impl DmaPort for Stm32f411Bus {
+    fn dma(&self, controller: usize) -> &Dma {
+        &self.dma[controller]
+    }
+
+    fn dma_mut(&mut self, controller: usize) -> &mut Dma {
+        &mut self.dma[controller]
+    }
+
+    fn controller_clocked(&self, controller: usize) -> bool {
+        let id = if controller == 0 {
+            PeripheralId::Dma1
+        } else {
+            PeripheralId::Dma2
+        };
+        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id)
+    }
+
+    fn request_mapped(
+        &self,
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> bool {
+        dma_request_usart(controller, stream, channel, direction).is_some()
+    }
+
+    fn request(
+        &self,
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<bool> {
+        // A gated or held-in-reset USART drives no request: it ignores the
+        // DMA's DR access, so a level request would never drop.
+        dma_request_usart(controller, stream, channel, direction).map(|u| {
+            if !self.enabled(Target::Usart(u, 0)) {
+                false
+            } else if direction == 0 {
+                self.usart[u].rx_dma_request()
+            } else {
+                self.usart[u].tx_dma_request()
+            }
+        })
+    }
+
+    fn transfer(&mut self, source: u32, destination: u32, size: usize) -> Result<(), ()> {
+        let width = match size {
+            1 => AccessWidth::Byte,
+            2 => AccessWidth::HalfWord,
+            _ => AccessWidth::Word,
+        };
+        self.read(source, width)
+            .and_then(|value| self.write(destination, width, value))
+            .map_err(|_| ())
+    }
+
+    fn dma_irq_dirty(&mut self) {
+        self.dma_irq_dirty = true;
     }
 }
 

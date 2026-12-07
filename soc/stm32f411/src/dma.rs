@@ -1,6 +1,127 @@
 //! STM32F411 DMA stream register banks (RM0383 §9.5).
 use crate::merge;
 
+/// Bus services needed by the DMA stream engine.
+pub(crate) trait DmaPort {
+    fn dma(&self, controller: usize) -> &Dma;
+    fn dma_mut(&mut self, controller: usize) -> &mut Dma;
+    fn controller_clocked(&self, controller: usize) -> bool;
+    fn request_mapped(
+        &self,
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> bool;
+    fn request(
+        &self,
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<bool>;
+    fn transfer(&mut self, source: u32, destination: u32, width: usize) -> Result<(), ()>;
+    fn dma_irq_dirty(&mut self);
+}
+
+pub(crate) enum DmaStart {
+    Valid,
+    StaleFlags,
+    Unsupported(String),
+}
+
+pub(crate) fn validate_start(port: &impl DmaPort, controller: usize, stream: usize) -> DmaStart {
+    let dma = port.dma(controller);
+    let s = &dma.streams[stream];
+    let cr = s.cr;
+    let reason = if dma.stream_flags(stream) != 0 {
+        // RM0383 §9.3.17 requires clearing flags first, but does not define the failed enable's readback.
+        return DmaStart::StaleFlags;
+    } else if cr & bit::CR_PFCTRL != 0 {
+        Some("unsupported: DMA PFCTRL")
+    } else if cr & (bit::CR_PBURST | bit::CR_MBURST) != 0 {
+        Some("unsupported: DMA burst")
+    } else if cr & bit::CR_PINCOS != 0 {
+        Some("unsupported: DMA PINCOS")
+    } else if s.memory_size().is_none()
+        || s.peripheral_size().is_none()
+        || s.memory_size() != s.peripheral_size()
+    {
+        Some("unsupported: DMA FIFO packing")
+    } else if s.direction() == 2 && controller == 0 {
+        Some("unsupported: DMA1 memory-to-memory")
+    } else if s.direction() == 2 && cr & (bit::CR_CIRC | bit::CR_DBM) != 0 {
+        Some("unsupported: DMA circular memory-to-memory")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return DmaStart::Unsupported(reason.into());
+    }
+    if s.direction() != 2 && !port.request_mapped(controller, stream, s.channel(), s.direction()) {
+        return DmaStart::Unsupported(format!(
+            "unsupported: DMA{} stream {} channel {} request",
+            controller + 1,
+            stream,
+            s.channel()
+        ));
+    }
+    DmaStart::Valid
+}
+
+pub(crate) fn service(port: &mut impl DmaPort) {
+    // Each request is level-driven. One pass can expose a new TXE request when DR starts shifting.
+    loop {
+        let mut progressed = false;
+        for controller in 0..2 {
+            if !port.controller_clocked(controller) {
+                continue;
+            }
+            for stream in 0..8 {
+                let s = &port.dma(controller).streams[stream];
+                if !s.enabled() || s.ndtr == 0 {
+                    continue;
+                }
+                let dir = s.direction();
+                let requested = if dir == 2 {
+                    true
+                } else {
+                    port.request(controller, stream, s.channel(), dir)
+                        .unwrap_or(false)
+                };
+                if !requested {
+                    continue;
+                }
+                let size = s.peripheral_size().unwrap_or(1);
+                let peripheral = s.par.wrapping_add(s.peripheral_offset);
+                let memory = s.active_memory().wrapping_add(s.memory_offset);
+                let (source, destination) = if dir == 0 || dir == 2 {
+                    (peripheral, memory)
+                } else {
+                    (memory, peripheral)
+                };
+                if port.transfer(source, destination, size).is_err() {
+                    port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
+                    port.dma_mut(controller).set_flag(stream, bit::TEIF);
+                } else {
+                    let (half, complete) = port.dma_mut(controller).streams[stream].finish_item();
+                    if half {
+                        port.dma_mut(controller).set_flag(stream, bit::HTIF);
+                    }
+                    if complete {
+                        port.dma_mut(controller).set_flag(stream, bit::TCIF);
+                    }
+                }
+                port.dma_irq_dirty();
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+}
+
 /// DMA register offsets (RM0383 §9.5).
 pub mod reg {
     /// Low interrupt status register.
@@ -69,21 +190,6 @@ pub mod bit {
 }
 use bit::*;
 use reg::*;
-
-/// USART DMA request routing (RM0383 Tables 27 and 28).
-pub fn dma_request_usart(
-    controller: usize,
-    stream: usize,
-    channel: u32,
-    direction: u32,
-) -> Option<usize> {
-    match (controller, stream, channel, direction) {
-        (0, 5, 4, 0) | (0, 7, 6, 0) | (0, 6, 4, 1) => Some(1),
-        (1, 2, 4, 0) | (1, 5, 4, 0) | (1, 7, 4, 1) => Some(0),
-        (1, 1, 5, 0) | (1, 2, 5, 0) | (1, 6, 5, 1) | (1, 7, 5, 1) => Some(2),
-        _ => None,
-    }
-}
 
 /// Writable stream control bits (RM0383 §9.5.4).
 pub const CR_MASK: u32 = 0x0fef_ffff;
