@@ -486,8 +486,6 @@ mod mmio_tests {
             .cpu_write32(0x4000_5400, 0xcafe_babe)
             .unwrap();
         assert_eq!(board.soc_mut().cpu_read32(0x4000_5400), Ok(0xcafe_babe));
-        let warnings = board.lenient_mmio_warnings();
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("I2C1 (0x40005400)"));
+        assert!(board.lenient_mmio_warnings().is_empty());
     }
 }

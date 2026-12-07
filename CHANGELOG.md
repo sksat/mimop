@@ -15,6 +15,7 @@ All crates in the workspace share one version and are released together.
 
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
+- `fork()` now returns `Result<Self, StateError>` for every SoC and board.
 - `--mmio strict|lenient` for RP2040, RP2350 and STM32F411. Strict remains the
   default; lenient mode treats real but unmodelled peripheral blocks as
   deterministic plain registers with their documented reset values (0 if

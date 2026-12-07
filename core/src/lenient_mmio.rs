@@ -78,6 +78,7 @@ pub struct LenientMmio {
     reset_values: &'static [(u32, u32)],
     warnings: Vec<LenientMmioWarning>,
     warned_registers: BTreeSet<u32>,
+    suppress_warnings: bool,
 }
 
 impl LenientMmio {
@@ -122,6 +123,9 @@ impl LenientMmio {
         first_tick: u64,
         pc: u32,
     ) {
+        if self.suppress_warnings {
+            return;
+        }
         if !self.warned_registers.insert(address) {
             return;
         }
@@ -135,6 +139,14 @@ impl LenientMmio {
             first_tick,
             pc,
         });
+    }
+
+    /// Run a host access against stored values without adding diagnostics.
+    pub fn without_warning_records<T>(&mut self, access: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = std::mem::replace(&mut self.suppress_warnings, true);
+        let result = access(self);
+        self.suppress_warnings = previous;
+        result
     }
 
     pub fn warnings(&self) -> &[LenientMmioWarning] {
@@ -206,7 +218,9 @@ impl LenientMmio {
         use crate::state::{RestoreState, StateError};
         let mut store = Self::with_reset_values(reset_values);
         for &address in state.values.keys() {
-            if address & 3 != 0 || block_for_address(address).is_none() {
+            if address & 3 != 0
+                || block_for_address(address).is_none_or(|(_, _, word)| word != address)
+            {
                 return Err(StateError::InvalidState(
                     "lenient MMIO value address is unknown".into(),
                 ));
@@ -281,6 +295,37 @@ mod state_tests {
             0x4000_0000,
             address & !3,
         ))
+    }
+
+    #[test]
+    fn state_postcard_layout_is_pinned() {
+        let state = LenientMmioState {
+            values: BTreeMap::from([(0x4000_0010, 0x1234_5678)]),
+            warnings: [MmioAccessDirection::Read, MmioAccessDirection::Write]
+                .into_iter()
+                .enumerate()
+                .map(|(index, direction)| LenientMmioWarningState {
+                    block_name: "BLOCK".into(),
+                    block_base: 0x4000_0000,
+                    address: 0x4000_0010 + index as u32 * 4,
+                    first_address: 0x4000_0010 + index as u32 * 4,
+                    direction,
+                    width: 4,
+                    first_tick: 7 + index as u64,
+                    pc: 0x100 + index as u32 * 2,
+                })
+                .collect(),
+        };
+        let hex = postcard::to_allocvec(&state)
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hex,
+            "019080808004f8acd191010205424c4f434b808080800490808080049080808004000407800205424c4f434b8080808004948080800494808080040104088202",
+            "lenient MMIO postcard layout changed"
+        );
     }
 
     #[test]

@@ -87,6 +87,16 @@ fn read32(sys: &mut Stm32f411System, address: u32) -> u32 {
     sys.cpu().r[0]
 }
 
+#[test]
+fn host_cpu_view_accesses_values_without_recording_warnings() {
+    let mut sys = system(MmioPolicy::Lenient);
+    assert_eq!(sys.cpu_write32(I2C1, 0x1234_5678), Ok(()));
+    assert_eq!(sys.cpu_read32(I2C1), Ok(0x1234_5678));
+    assert!(sys.lenient_mmio_warnings().is_empty());
+    write32(&mut sys, I2C1 + 4, 0xaabb_ccdd);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+}
+
 fn write8(sys: &mut Stm32f411System, address: u32, value: u8) {
     sys.cpu_mut().r[0] = u32::from(value);
     sys.cpu_mut().r[1] = address;

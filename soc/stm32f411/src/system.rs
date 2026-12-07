@@ -721,14 +721,16 @@ impl Stm32f411System {
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
-            LenientBus::new(
-                wrapper,
-                store,
-                self.cpu.pc(),
-                self.tick.0,
-                crate::lenient_policy::Stm32Policy,
-            )
-            .read32(&(), address)
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy,
+                )
+                .read32(&(), address)
+            })
         } else {
             wrapper.read32(&(), address)
         }
@@ -739,14 +741,16 @@ impl Stm32f411System {
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
-            LenientBus::new(
-                wrapper,
-                store,
-                self.cpu.pc(),
-                self.tick.0,
-                crate::lenient_policy::Stm32Policy,
-            )
-            .write32(&(), address, value)
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy,
+                )
+                .write32(&(), address, value)
+            })
         } else {
             wrapper.write32(&(), address, value)
         }

@@ -37,3 +37,44 @@ fn exercised_payload_hash() {
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
+
+#[test]
+fn lenient_payload_hash() {
+    assert_eq!(essiun_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 2);
+    let mut system = Stm32f411System::new(None);
+    let mut flash = [0xff; 0x80];
+    flash[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    flash[4..8].copy_from_slice(&(0x0800_0040u32 + 1).to_le_bytes());
+    flash[0x40..0x42].copy_from_slice(&0x6008u16.to_le_bytes());
+    system.bus_mut().load_flash(0, &flash);
+    system.reset().unwrap();
+    system.set_mmio_policy(essiun_core::board::MmioPolicy::Lenient);
+    system.cpu_mut().r[0] = 0x1234_5678;
+    system.cpu_mut().r[1] = 0x4000_5400;
+    assert!(system.step_one());
+    system.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
+    system.cpu_mut().set_pc(0x0800_0040);
+    system.cpu_mut().r[1] = 0x4000_5404;
+    assert!(system.step_one());
+    let warnings = system.lenient_mmio_warnings();
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("first access: write"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("first access: read"))
+    );
+    let bytes = system.save_state().unwrap();
+    let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        hash, "9b39ea13b963f6a2f8af45769d2bdcfa3daf2262d742afc14afc73763e071d0b",
+        "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
+    );
+}

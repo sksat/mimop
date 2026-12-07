@@ -1889,7 +1889,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 - **性能だけに効くヒント**：`poll_ff_armed`、`poll_ff_backoff` など。fast-forward は厳密なので、初期値に戻しても速度とカウンタしか変わらない。
 - **ホスト側の状態**：software breakpoint の表と resume 直後の breakpoint 読み飛ばし、外部回路、AVR に host が差した `TwiBusModel`。ファイルからの復元では debugger が breakpoint を張り直す。`fork()` は同一セッション内の複製なので breakpoint 表、次の ID、resume 直後の読み飛ばしフラグを引き継ぐ。RP2040 の debug halt は保存する。watchdog の PAUSE_DBG とコアの実行状態が halt に従っているので、halt だけを落とすと復元後の状態が食い違うからである。外部回路と host の TWI model は動的な状態を持つので、付いている間は保存も復元も `StateError::Unsupported` で拒否する。
 
-lenient MMIO の policy、書き込み値、初回アクセス記録も保存し、復元時には SoC 固有の静的な slave 表と reset 値表を付け直す。
+lenient MMIO の policy、書き込み値、初回アクセス記録も保存し、復元時には SoC 固有の静的な slave 表と reset 値表を付け直す。STM32F411 のホスト用 CPU view ヘルパー (`cpu_read32` / `cpu_write32`) は lenient の値を参照・更新するが、初回アクセス警告は記録しない。
 
 RP2040 の schema v2 (Pico と XIAO RP2040 の board schema も v2) は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代と code_dirty は後続の cache 無効化判断に使うため保存し、decode 済み SRAM line map だけ再構築する。RP2350 はこれらの peripheral-ip 型を使わない。
 

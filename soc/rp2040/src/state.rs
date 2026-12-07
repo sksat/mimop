@@ -256,4 +256,33 @@ mod lenient_state_tests {
             assert_eq!(target.save_state().unwrap(), before);
         }
     }
+
+    #[test]
+    fn alias_value_key_is_rejected_without_changing_target() {
+        let mut source = crate::system::Rp2040System::new();
+        source.set_mmio_policy(MmioPolicy::Lenient);
+        let mut state = source.to_state();
+        state.lenient_mmio = Some(LenientMmioState {
+            values: [(0x4006_e000, 0x1234_5678)].into(),
+            warnings: vec![],
+        });
+        let variant = postcard::to_allocvec(&state.variant).unwrap();
+        let bytes = encode_state(
+            StateMeta {
+                id: "essiun-rp2040",
+                variant: &variant,
+                schema_version: super::RP2040_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
+            &state,
+        )
+        .unwrap();
+        let mut target = crate::system::Rp2040System::new();
+        let before = target.save_state().unwrap();
+        assert!(matches!(
+            target.restore_state(&bytes),
+            Err(StateError::InvalidState(_))
+        ));
+        assert_eq!(target.save_state().unwrap(), before);
+    }
 }
