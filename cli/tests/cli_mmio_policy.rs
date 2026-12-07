@@ -435,6 +435,35 @@ fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
 }
 
 #[test]
+fn arduino_uno_strict_state_accepts_lenient_host_policy() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-avr-state");
+    let firmware = dir.join("empty.hex");
+    std::fs::write(&firmware, ":00000001FF\n").unwrap();
+    let state = dir.join("uno.state");
+    let saved = run(&[
+        "run",
+        firmware.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+        "--steps",
+        "1",
+        "--save-state",
+        state.to_str().unwrap(),
+    ]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+        "--steps",
+        "2",
+    ]);
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+}
+
+#[test]
 fn invalid_mmio_value_is_a_usage_error() {
     let output = run(&["run", "missing.elf", "--mmio", "ignore"]);
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));

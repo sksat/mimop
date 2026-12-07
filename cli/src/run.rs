@@ -1060,6 +1060,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
+    if let Some(policy) = args.mmio {
+        BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
+            .map_err(|e| format!("--mmio: {e}"))?;
+    }
     let data = if let Some(bytes) = &state_bytes {
         let mut env_rom_error = None;
         if let Some(path) = &args.bootrom {
@@ -1182,25 +1186,22 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         BoardSystemTrait::set_fault_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--fault-policy: {e}"))?;
     }
-    if let Some(policy) = args.mmio {
-        if args.load_state.is_some() {
-            let saved = sys.mmio_policy().ok_or("state board has no MMIO policy")?;
-            if MmioPolicy::from(policy) != saved {
-                let requested = match policy {
-                    MmioPolicyArg::Strict => "strict",
-                    MmioPolicyArg::Lenient => "lenient",
-                };
-                let in_file = match saved {
-                    MmioPolicy::Strict => "strict",
-                    MmioPolicy::Lenient => "lenient",
-                };
-                return Err(format!(
-                    "--mmio {requested} disagrees with state file MMIO policy '{in_file}'"
-                ));
-            }
-        } else {
-            BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
-                .map_err(|e| format!("--mmio: {e}"))?;
+    if let Some(policy) = args.mmio
+        && args.load_state.is_some()
+    {
+        let saved = sys.mmio_policy().ok_or("state board has no MMIO policy")?;
+        if MmioPolicy::from(policy) != saved {
+            let requested = match policy {
+                MmioPolicyArg::Strict => "strict",
+                MmioPolicyArg::Lenient => "lenient",
+            };
+            let in_file = match saved {
+                MmioPolicy::Strict => "strict",
+                MmioPolicy::Lenient => "lenient",
+            };
+            return Err(format!(
+                "--mmio {requested} disagrees with state file MMIO policy '{in_file}'"
+            ));
         }
     }
 

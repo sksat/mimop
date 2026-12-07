@@ -7,12 +7,11 @@ use essiun_core::{
 };
 
 const BOARD_ID: &str = "arduino-uno";
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 1;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoStateV1 {
     soc: Atmega328pStateV1,
-    mmio_policy: essiun_core::board::MmioPolicy,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 6],
@@ -22,7 +21,7 @@ impl SaveState for ArduinoUnoSystem {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
-            mmio_policy,
+            mmio_policy: _,
             system,
             host_drive,
             host_adc,
@@ -36,7 +35,6 @@ impl SaveState for ArduinoUnoSystem {
             },
             &ArduinoUnoStateV1 {
                 soc: system.to_state()?,
-                mmio_policy: *mmio_policy,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,
@@ -50,7 +48,7 @@ impl SaveState for ArduinoUnoSystem {
         let system = Atmega328pSystem::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
-            mmio_policy: state.mmio_policy,
+            mmio_policy: self.mmio_policy,
             system,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
@@ -65,8 +63,30 @@ impl SaveState for ArduinoUnoSystem {
 impl ArduinoUnoSystem {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
+        fork.mmio_policy = self.mmio_policy;
         fork.restore_state(&self.save_state()?)?;
         Ok(fork)
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use essiun_core::board::{BoardSystem, MmioPolicy};
+
+    #[test]
+    fn policy_is_host_setting_outside_state_payload() {
+        let strict = ArduinoUnoSystem::new();
+        let mut lenient = ArduinoUnoSystem::new();
+        lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        assert_eq!(strict.save_state().unwrap(), lenient.save_state().unwrap());
+        let bytes = strict.save_state().unwrap();
+        lenient.restore_state(&bytes).unwrap();
+        assert_eq!(lenient.mmio_policy(), Some(MmioPolicy::Lenient));
+        assert_eq!(
+            lenient.fork().unwrap().mmio_policy(),
+            Some(MmioPolicy::Lenient)
+        );
     }
 }
 
@@ -77,7 +97,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 1);
         let bytes = ArduinoUnoSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -85,7 +105,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "1e7c2b5de54f2630212a33549fb7c7dca4af25f0a9231ee4e0b701b92af45d92",
+            hash, "2d103d6923c06e5dd799065f8a8ca3dde7601ae794755ca1242ea1c069699557",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -100,22 +120,5 @@ mod format_tests {
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
-    }
-}
-
-#[cfg(test)]
-mod policy_tests {
-    use super::*;
-    use essiun_core::board::{BoardSystem, MmioPolicy};
-
-    #[test]
-    fn board_policy_round_trips() {
-        let mut source = ArduinoUnoSystem::new();
-        source.set_mmio_policy(MmioPolicy::Lenient).unwrap();
-        let bytes = source.save_state().unwrap();
-        let mut restored = ArduinoUnoSystem::new();
-        restored.restore_state(&bytes).unwrap();
-        assert_eq!(restored.mmio_policy(), Some(MmioPolicy::Lenient));
-        assert_eq!(restored.save_state().unwrap(), bytes);
     }
 }
