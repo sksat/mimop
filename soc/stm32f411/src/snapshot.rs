@@ -112,6 +112,7 @@ pub struct Stm32f411Snapshot {
     pub pwr: crate::pwr::Pwr,
     pub flash_acr: u32,
     pub tim: [crate::tim::Tim; 8],
+    pub dma: [crate::dma::Dma; 2],
 }
 
 impl Stm32f411Snapshot {
@@ -232,6 +233,7 @@ impl Stm32f411Snapshot {
                 sys.bus()
                     .tim_at(crate::tim::TimId::ALL[index], sys.current_tick())
             }),
+            dma: std::array::from_fn(|index| sys.bus().dma(index).clone()),
         }
     }
 }

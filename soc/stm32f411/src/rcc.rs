@@ -88,6 +88,10 @@ pub enum PeripheralId {
     GpioE,
     /// GPIOH.
     GpioH,
+    /// DMA1 controller.
+    Dma1,
+    /// DMA2 controller.
+    Dma2,
     /// USART1.
     Usart1,
     /// USART2.
@@ -118,13 +122,15 @@ pub enum PeripheralId {
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
         Self::GpioD,
         Self::GpioE,
         Self::GpioH,
+        Self::Dma1,
+        Self::Dma2,
         Self::Usart1,
         Self::Usart2,
         Self::Usart6,
@@ -150,6 +156,8 @@ impl PeripheralId {
             Self::GpioD => PeripheralBlock::Gpio(PortId::D),
             Self::GpioE => PeripheralBlock::Gpio(PortId::E),
             Self::GpioH => PeripheralBlock::Gpio(PortId::H),
+            Self::Dma1 => PeripheralBlock::Dma(0),
+            Self::Dma2 => PeripheralBlock::Dma(1),
             Self::Usart1 => PeripheralBlock::Usart(UsartId::One),
             Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
             Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
@@ -170,6 +178,8 @@ impl PeripheralId {
 /// A model block controlled by an RCC gate and reset line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeripheralBlock {
+    /// DMA controller.
+    Dma(usize),
     /// GPIO port.
     Gpio(crate::gpio::PortId),
     /// USART instance.
@@ -505,6 +515,8 @@ impl Rcc {
             PeripheralId::GpioD => (0x30 / 4, 3),
             PeripheralId::GpioE => (0x30 / 4, 4),
             PeripheralId::GpioH => (0x30 / 4, 7),
+            PeripheralId::Dma1 => (0x30 / 4, 21),
+            PeripheralId::Dma2 => (0x30 / 4, 22),
             PeripheralId::Usart2 => (0x40 / 4, 17),
             PeripheralId::Usart1 => (0x44 / 4, 4),
             PeripheralId::Usart6 => (0x44 / 4, 5),

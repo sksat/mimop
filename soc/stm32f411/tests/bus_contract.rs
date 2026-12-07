@@ -274,6 +274,16 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
     use essiun_stm32f411::{gpio::PortId, rcc::PeripheralId, usart::UsartId};
     for id in PeripheralId::ALL {
         match id.block() {
+            essiun_stm32f411::rcc::PeripheralBlock::Dma(index) => {
+                assert_eq!(
+                    id,
+                    if index == 0 {
+                        PeripheralId::Dma1
+                    } else {
+                        PeripheralId::Dma2
+                    }
+                );
+            }
             essiun_stm32f411::rcc::PeripheralBlock::Gpio(port) => {
                 assert_eq!(port.peripheral_id(), id);
             }
@@ -302,7 +312,7 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
         }
     }
     assert_eq!(
-        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 8,
+        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 8 + 2,
         PeripheralId::ALL.len()
     );
 }

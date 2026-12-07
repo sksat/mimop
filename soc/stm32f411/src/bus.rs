@@ -13,6 +13,7 @@
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     dbgmcu::Dbgmcu,
+    dma::{Dma, bit as dma_bit, dma_request_usart},
     exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
@@ -57,6 +58,7 @@ enum Target {
     Exti(u32),
     Pwr(u32),
     Tim(usize, u32),
+    Dma(usize, u32),
 }
 
 /// One observed GPIO pad level transition.
@@ -82,6 +84,11 @@ pub struct Stm32f411Bus {
     exti: Exti,
     pwr: Pwr,
     tim: [Tim; 8],
+    dma: [Dma; 2],
+    dma_servicing: bool,
+    dma_active: bool,
+    dma_irq_dirty: bool,
+    dma_irq_active: bool,
     next_tim_event: std::cell::Cell<Option<Tick>>,
     tim_events: [std::cell::Cell<Option<Tick>>; 8],
     tim_deadline_dirty: std::cell::Cell<u8>,
@@ -93,7 +100,7 @@ pub struct Stm32f411Bus {
     serial_irq_active: bool,
     exti_sample_dirty: bool,
     exti_irq_dirty: bool,
-    unsupported: Option<&'static str>,
+    unsupported: Option<String>,
     now: Tick,
     next_serial_event: std::cell::Cell<Option<Tick>>,
     serial_deadline_dirty: std::cell::Cell<bool>,
@@ -104,6 +111,29 @@ pub struct Stm32f411Bus {
 /// Mutable RCC view that propagates clock and reset changes when released.
 pub struct RccGuard<'a> {
     bus: &'a mut Stm32f411Bus,
+}
+
+/// Mutable DMA register view that invalidates IRQ sampling when released.
+pub struct DmaGuard<'a> {
+    bus: &'a mut Stm32f411Bus,
+    index: usize,
+}
+impl Deref for DmaGuard<'_> {
+    type Target = Dma;
+    fn deref(&self) -> &Dma {
+        &self.bus.dma[self.index]
+    }
+}
+impl DerefMut for DmaGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Dma {
+        &mut self.bus.dma[self.index]
+    }
+}
+impl Drop for DmaGuard<'_> {
+    fn drop(&mut self) {
+        self.bus.dma_irq_dirty = true;
+        self.bus.refresh_dma_active();
+    }
 }
 
 impl RccGuard<'_> {
@@ -145,7 +175,7 @@ impl Stm32f411Bus {
             _ => 100_000_000,
         };
         if hclk > flash_limit {
-            self.unsupported = Some("unsupported: FLASH latency below HCLK requirement");
+            self.unsupported = Some("unsupported: FLASH latency below HCLK requirement".into());
             return;
         }
         let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
@@ -160,7 +190,7 @@ impl Stm32f411Bus {
             64_000_000
         };
         if hclk > scale_limit {
-            self.unsupported = Some("unsupported: HCLK exceeds voltage scale limit");
+            self.unsupported = Some("unsupported: HCLK exceeds voltage scale limit".into());
         }
     }
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
@@ -185,6 +215,11 @@ impl Stm32f411Bus {
             exti: Exti::new(),
             pwr: Pwr::new(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
+            dma: std::array::from_fn(|_| Dma::new()),
+            dma_servicing: false,
+            dma_active: false,
+            dma_irq_dirty: true,
+            dma_irq_active: false,
             next_tim_event: std::cell::Cell::new(None),
             tim_events: std::array::from_fn(|_| std::cell::Cell::new(None)),
             tim_deadline_dirty: std::cell::Cell::new(u8::MAX),
@@ -357,6 +392,18 @@ impl Stm32f411Bus {
             }
         }
         if self.next_serial_event.get().is_some_and(|due| now >= due) {
+            while let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
+                if t > now {
+                    break;
+                }
+                self.now = t;
+                for usart in &mut self.usart {
+                    usart.sync(t);
+                }
+                self.route_completed_tx();
+                self.service_dma();
+            }
+            self.now = now;
             for usart in &mut self.usart {
                 usart.sync(now);
             }
@@ -399,6 +446,7 @@ impl Stm32f411Bus {
         };
         self.usart[id.index()].inject_rx(data, now);
         self.invalidate_serial_deadline();
+        self.service_dma();
         true
     }
 
@@ -409,6 +457,7 @@ impl Stm32f411Bus {
         };
         let accepted = self.usart[id.index()].push_rx(data, at);
         self.invalidate_serial_deadline();
+        self.service_dma();
         accepted
     }
 
@@ -456,6 +505,31 @@ impl Stm32f411Bus {
     /// Return the stored state of a timer instance.
     pub fn tim(&self, id: TimId) -> &Tim {
         &self.tim[id.index()]
+    }
+    /// Inspect a DMA controller.
+    pub fn dma(&self, index: usize) -> &Dma {
+        &self.dma[index]
+    }
+    /// Mutate DMA state and refresh its IRQ output at the next boundary.
+    pub fn dma_mut(&mut self, index: usize) -> DmaGuard<'_> {
+        DmaGuard { bus: self, index }
+    }
+    pub(crate) fn dma_irq_sample_needed(&mut self) -> bool {
+        if self.dma_irq_dirty {
+            self.dma_irq_dirty = false;
+            self.dma_irq_active =
+                (0..2).any(|index| (0..8).any(|stream| self.dma_irq(index, stream)));
+            return true;
+        }
+        self.dma_irq_active
+    }
+    pub fn dma_irq(&self, index: usize, stream: usize) -> bool {
+        let id = if index == 0 {
+            PeripheralId::Dma1
+        } else {
+            PeripheralId::Dma2
+        };
+        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) && self.dma[index].irq(stream)
     }
     /// Return a timer snapshot advanced to the given tick.
     pub fn tim_at(&self, id: TimId, now: Tick) -> Tim {
@@ -524,10 +598,8 @@ impl Stm32f411Bus {
         &self.syscfg
     }
     /// Take the latest unsupported peripheral operation, if any.
-    pub fn take_unsupported(&mut self) -> Option<&'static str> {
-        let reason = self.unsupported?;
-        self.unsupported = None;
-        Some(reason)
+    pub fn take_unsupported(&mut self) -> Option<String> {
+        self.unsupported.take()
     }
     /// MEMRMP requests ride on the same flag because every SYSCFG write sets it.
     pub(crate) fn exti_sample_pending(&self) -> bool {
@@ -632,6 +704,11 @@ impl Stm32f411Bus {
         if (m::DBGMCU_BASE..m::DBGMCU_BASE + 0x10).contains(&address) {
             return Some(Target::Dbg(address - m::DBGMCU_BASE));
         }
+        for (index, base) in [m::DMA1_BASE, m::DMA2_BASE].into_iter().enumerate() {
+            if (base..base + 0x400).contains(&address) {
+                return Some(Target::Dma(index, address - base));
+            }
+        }
         None
     }
 
@@ -662,6 +739,8 @@ impl Stm32f411Bus {
                 TimId::Ten => PeripheralId::Tim10,
                 TimId::Eleven => PeripheralId::Tim11,
             }),
+            Target::Dma(0, _) => Some(PeripheralId::Dma1),
+            Target::Dma(1, _) => Some(PeripheralId::Dma2),
             _ => None,
         }
     }
@@ -673,6 +752,7 @@ impl Stm32f411Bus {
     fn refresh_rcc(&mut self) {
         // Clock and reset writes can change GPIO and SYSCFG routing state.
         self.exti_sample_dirty = true;
+        self.dma_irq_dirty = true;
         let clocks = self.rcc.clocks();
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
@@ -683,6 +763,11 @@ impl Stm32f411Bus {
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                     PeripheralBlock::Pwr => self.pwr = Pwr::new(),
                     PeripheralBlock::Tim(tim) => self.tim[tim.index()].reset(self.now),
+                    PeripheralBlock::Dma(index) => {
+                        self.dma[index] = Dma::new();
+                        self.dma_irq_dirty = true;
+                        self.refresh_dma_active();
+                    }
                 }
             }
             if on {
@@ -732,6 +817,137 @@ impl Stm32f411Bus {
         self.refresh_af_outputs();
         self.route_completed_tx();
         self.invalidate_serial_deadline();
+        self.service_dma();
+    }
+
+    fn validate_dma_start(&mut self, controller: usize, stream: usize) {
+        let s = &self.dma[controller].streams[stream];
+        let cr = s.cr;
+        let reason = if self.dma[controller].stream_flags(stream) != 0 {
+            // RM0383 §9.3.17 requires clearing flags first, but does not define the failed enable's readback.
+            self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
+            return;
+        } else if cr & dma_bit::CR_PFCTRL != 0 {
+            Some("unsupported: DMA PFCTRL")
+        } else if cr & (dma_bit::CR_PBURST | dma_bit::CR_MBURST) != 0 {
+            Some("unsupported: DMA burst")
+        } else if cr & dma_bit::CR_PINCOS != 0 {
+            Some("unsupported: DMA PINCOS")
+        } else if s.memory_size().is_none()
+            || s.peripheral_size().is_none()
+            || s.memory_size() != s.peripheral_size()
+        {
+            Some("unsupported: DMA FIFO packing")
+        } else if s.direction() == 2 && controller == 0 {
+            Some("unsupported: DMA1 memory-to-memory")
+        } else if s.direction() == 2 && cr & (dma_bit::CR_CIRC | dma_bit::CR_DBM) != 0 {
+            Some("unsupported: DMA circular memory-to-memory")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.unsupported = Some(reason.into());
+            return;
+        }
+        if s.direction() != 2
+            && dma_request_usart(controller, stream, s.channel(), s.direction()).is_none()
+        {
+            self.unsupported = Some(format!(
+                "unsupported: DMA{} stream {} channel {} request",
+                controller + 1,
+                stream,
+                s.channel()
+            ));
+        }
+    }
+
+    fn refresh_dma_active(&mut self) {
+        self.dma_active = self
+            .dma
+            .iter()
+            .any(|d| d.streams.iter().any(|s| s.enabled()));
+    }
+
+    fn service_dma(&mut self) {
+        if !self.dma_active || self.dma_servicing || self.unsupported.is_some() {
+            return;
+        }
+        self.dma_servicing = true;
+        // Each request is level-driven. One pass can expose a new TXE request when DR starts shifting.
+        loop {
+            let mut progressed = false;
+            for controller in 0..2 {
+                let id = if controller == 0 {
+                    PeripheralId::Dma1
+                } else {
+                    PeripheralId::Dma2
+                };
+                if !self.rcc.clock_enabled(id) || self.rcc.in_reset(id) {
+                    continue;
+                }
+                for stream in 0..8 {
+                    let s = &self.dma[controller].streams[stream];
+                    if !s.enabled() || s.ndtr == 0 {
+                        continue;
+                    }
+                    let dir = s.direction();
+                    let requested = if dir == 2 {
+                        true
+                    } else {
+                        // A gated or held-in-reset USART drives no request:
+                        // it ignores the DMA's DR access, so a level request
+                        // would never drop.
+                        dma_request_usart(controller, stream, s.channel(), dir).is_some_and(|u| {
+                            if !self.enabled(Target::Usart(u, 0)) {
+                                false
+                            } else if dir == 0 {
+                                self.usart[u].rx_dma_request()
+                            } else {
+                                self.usart[u].tx_dma_request()
+                            }
+                        })
+                    };
+                    if !requested {
+                        continue;
+                    }
+                    let size = s.peripheral_size().unwrap_or(1);
+                    let peripheral = s.par.wrapping_add(s.peripheral_offset);
+                    let memory = s.active_memory().wrapping_add(s.memory_offset);
+                    let (source, destination) = if dir == 0 || dir == 2 {
+                        (peripheral, memory)
+                    } else {
+                        (memory, peripheral)
+                    };
+                    let width = match size {
+                        1 => AccessWidth::Byte,
+                        2 => AccessWidth::HalfWord,
+                        _ => AccessWidth::Word,
+                    };
+                    let transfer = self
+                        .read(source, width)
+                        .and_then(|value| self.write(destination, width, value));
+                    if transfer.is_err() {
+                        self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
+                        self.dma[controller].set_flag(stream, dma_bit::TEIF);
+                    } else {
+                        let (half, complete) = self.dma[controller].streams[stream].finish_item();
+                        if half {
+                            self.dma[controller].set_flag(stream, dma_bit::HTIF);
+                        }
+                        if complete {
+                            self.dma[controller].set_flag(stream, dma_bit::TCIF);
+                        }
+                    }
+                    self.dma_irq_dirty = true;
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+        self.dma_servicing = false;
+        self.refresh_dma_active();
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -771,6 +987,7 @@ impl Stm32f411Bus {
                 }
                 v
             }
+            Target::Dma(index, offset) => self.dma[index].read(offset & !3),
         };
         Ok((word & lanes) >> ((address & 3) * 8))
     }
@@ -852,12 +1069,22 @@ impl Stm32f411Bus {
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.refresh_af_outputs();
                 }
+                self.service_dma();
+            }
+            Target::Dma(index, offset) => {
+                let start = self.dma[index].write(offset & !3, value, lanes);
+                self.dma_irq_dirty = true;
+                if let Some(stream) = start {
+                    self.validate_dma_start(index, stream);
+                }
+                self.refresh_dma_active();
+                self.service_dma();
             }
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
             Target::Syscfg(offset) => {
                 self.exti_sample_dirty = true;
                 if self.syscfg.write(offset & !3, value, lanes) {
-                    self.unsupported = Some("unsupported: SYSCFG MEMRMP non-flash alias");
+                    self.unsupported = Some("unsupported: SYSCFG MEMRMP non-flash alias".into());
                 }
             }
             Target::Exti(offset) => {
@@ -877,7 +1104,7 @@ impl Stm32f411Bus {
             }
             Target::Tim(index, offset) => {
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
-                    self.unsupported = Some(reason);
+                    self.unsupported = Some(reason.into());
                 }
                 self.invalidate_tim_deadline(index);
             }

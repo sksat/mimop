@@ -292,6 +292,9 @@ impl Stm32f411System {
         if self.bus.tim_irq_sample_needed() {
             self.sample_tim_irq_lines();
         }
+        if self.bus.dma_irq_sample_needed() {
+            self.sample_dma_irq_lines();
+        }
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
         }
@@ -312,6 +315,23 @@ impl Stm32f411System {
     fn sample_tim_irq_lines(&mut self) {
         for irq in [24, 25, 26, 27, 28, 29, 30, 50] {
             self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+        }
+    }
+
+    #[cold]
+    fn sample_dma_irq_lines(&mut self) {
+        for (controller, irqs) in [
+            [11, 12, 13, 14, 15, 16, 17, 47],
+            [56, 57, 58, 59, 60, 68, 69, 70],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (stream, irq) in irqs.into_iter().enumerate() {
+                self.scs
+                    .nvic
+                    .set_line(irq, self.bus.dma_irq(controller, stream));
+            }
         }
     }
 

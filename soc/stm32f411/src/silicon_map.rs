@@ -55,6 +55,7 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
 /// Distinguish an unmodelled silicon slave from an unpopulated bus hole.
 pub fn unmodelled_slave(address: u32) -> bool {
     if (0x4001_3800..0x4001_4000).contains(&address)
+        || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
         || (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address)
         || TimId::ALL
             .iter()

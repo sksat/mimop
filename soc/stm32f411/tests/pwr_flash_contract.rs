@@ -41,7 +41,7 @@ fn flash_latency_checked_on_clock_switch_and_correct_order_passes() {
     bad.write32(&(), RCC_CFGR, 2).unwrap();
     assert_eq!(
         bad.take_unsupported(),
-        Some("unsupported: FLASH latency below HCLK requirement")
+        Some("unsupported: FLASH latency below HCLK requirement".into())
     );
 
     let mut good = bus();
@@ -61,6 +61,6 @@ fn scale_three_rejects_84_mhz_pll() {
     bus.write32(&(), RCC_CFGR, 2).unwrap();
     assert_eq!(
         bus.take_unsupported(),
-        Some("unsupported: HCLK exceeds voltage scale limit")
+        Some("unsupported: HCLK exceeds voltage scale limit".into())
     );
 }

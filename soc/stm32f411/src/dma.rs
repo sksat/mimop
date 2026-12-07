@@ -1,0 +1,329 @@
+//! STM32F411 DMA stream register banks (RM0383 §9.5).
+use crate::merge;
+
+/// DMA register offsets (RM0383 §9.5).
+pub mod reg {
+    /// Low interrupt status register.
+    pub const LISR: u32 = 0;
+    /// High interrupt status register.
+    pub const HISR: u32 = 4;
+    /// Low interrupt flag clear register.
+    pub const LIFCR: u32 = 8;
+    /// High interrupt flag clear register.
+    pub const HIFCR: u32 = 12;
+    /// First stream register.
+    pub const STREAM_BASE: u32 = 0x10;
+    /// Byte distance between stream banks.
+    pub const STREAM_STRIDE: u32 = 0x18;
+    /// Last byte of the eighth stream register bank.
+    pub const STREAM_LAST: u32 = STREAM_BASE + 8 * STREAM_STRIDE - 1;
+}
+/// DMA stream and status bits (RM0383 §9.5).
+pub mod bit {
+    /// Stream enable.
+    pub const CR_EN: u32 = 1;
+    /// Direct mode error interrupt enable.
+    pub const CR_DMEIE: u32 = 1 << 1;
+    /// Transfer error interrupt enable.
+    pub const CR_TEIE: u32 = 1 << 2;
+    /// Half transfer interrupt enable.
+    pub const CR_HTIE: u32 = 1 << 3;
+    /// Transfer complete interrupt enable.
+    pub const CR_TCIE: u32 = 1 << 4;
+    /// Peripheral flow controller.
+    pub const CR_PFCTRL: u32 = 1 << 5;
+    /// Circular mode.
+    pub const CR_CIRC: u32 = 1 << 8;
+    /// Peripheral increment.
+    pub const CR_PINC: u32 = 1 << 9;
+    /// Memory increment.
+    pub const CR_MINC: u32 = 1 << 10;
+    /// Peripheral increment offset size.
+    pub const CR_PINCOS: u32 = 1 << 15;
+    /// Double buffer mode.
+    pub const CR_DBM: u32 = 1 << 18;
+    /// Current target memory.
+    pub const CR_CT: u32 = 1 << 19;
+    /// Reserved bit excluded from the stream control write mask.
+    pub const CR_RESERVED20: u32 = 1 << 20;
+    /// Peripheral burst field.
+    pub const CR_PBURST: u32 = 3 << 21;
+    /// Memory burst field.
+    pub const CR_MBURST: u32 = 3 << 23;
+    /// FIFO error status.
+    pub const FEIF: u32 = 1;
+    /// Direct mode error status.
+    pub const DMEIF: u32 = 1 << 2;
+    /// Transfer error status.
+    pub const TEIF: u32 = 1 << 3;
+    /// Half transfer status.
+    pub const HTIF: u32 = 1 << 4;
+    /// Transfer complete status.
+    pub const TCIF: u32 = 1 << 5;
+    /// FIFO threshold field.
+    pub const FCR_FTH: u32 = 3;
+    /// FIFO error interrupt enable.
+    pub const FCR_FEIE: u32 = 1 << 7;
+    /// Disable direct mode.
+    pub const FCR_DMDIS: u32 = 1 << 2;
+}
+use bit::*;
+use reg::*;
+
+/// USART DMA request routing (RM0383 Tables 27 and 28).
+pub fn dma_request_usart(
+    controller: usize,
+    stream: usize,
+    channel: u32,
+    direction: u32,
+) -> Option<usize> {
+    match (controller, stream, channel, direction) {
+        (0, 5, 4, 0) | (0, 7, 6, 0) | (0, 6, 4, 1) => Some(1),
+        (1, 2, 4, 0) | (1, 5, 4, 0) | (1, 7, 4, 1) => Some(0),
+        (1, 1, 5, 0) | (1, 2, 5, 0) | (1, 6, 5, 1) | (1, 7, 5, 1) => Some(2),
+        _ => None,
+    }
+}
+
+/// Writable stream control bits (RM0383 §9.5.4).
+pub const CR_MASK: u32 = 0x0fef_ffff;
+/// Writable FIFO control bits (RM0383 §9.5.8).
+pub const FCR_MASK: u32 = FCR_FTH | FCR_DMDIS | FCR_FEIE;
+const FLAG_MASK: u32 = FEIF | DMEIF | TEIF | HTIF | TCIF;
+const SHIFT: [u32; 4] = [0, 6, 16, 22];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// Architected stream registers and deterministic transfer cursor.
+pub struct Stream {
+    /// Stream control register.
+    pub cr: u32,
+    /// Remaining item count.
+    pub ndtr: u32,
+    /// Peripheral address.
+    pub par: u32,
+    /// Memory zero address.
+    pub m0ar: u32,
+    /// Memory one address.
+    pub m1ar: u32,
+    /// FIFO control register.
+    pub fcr: u32,
+    pub(crate) programmed: u32,
+    pub(crate) peripheral_offset: u32,
+    pub(crate) memory_offset: u32,
+}
+impl Default for Stream {
+    fn default() -> Self {
+        Self {
+            cr: 0,
+            ndtr: 0,
+            par: 0,
+            m0ar: 0,
+            m1ar: 0,
+            fcr: 0x21,
+            programmed: 0,
+            peripheral_offset: 0,
+            memory_offset: 0,
+        }
+    }
+}
+impl Stream {
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn enabled(&self) -> bool {
+        self.cr & CR_EN != 0
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn direction(&self) -> u32 {
+        (self.cr >> 6) & 3
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn channel(&self) -> u32 {
+        (self.cr >> 25) & 7
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn peripheral_size(&self) -> Option<usize> {
+        size((self.cr >> 11) & 3)
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn memory_size(&self) -> Option<usize> {
+        size((self.cr >> 13) & 3)
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn active_memory(&self) -> u32 {
+        if self.cr & CR_CT != 0 {
+            self.m1ar
+        } else {
+            self.m0ar
+        }
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn start(&mut self) {
+        self.programmed = self.ndtr;
+        self.peripheral_offset = 0;
+        self.memory_offset = 0;
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn finish_item(&mut self) -> (bool, bool) {
+        self.ndtr -= 1;
+        if self.cr & CR_PINC != 0 {
+            self.peripheral_offset += self.peripheral_size().unwrap_or(1) as u32;
+        }
+        if self.cr & CR_MINC != 0 {
+            self.memory_offset += self.memory_size().unwrap_or(1) as u32;
+        }
+        let half = self.programmed >= 2 && self.ndtr == self.programmed / 2;
+        let complete = self.ndtr == 0;
+        if complete {
+            if self.cr & CR_DBM != 0 {
+                self.cr ^= CR_CT;
+            }
+            if self.cr & (CR_CIRC | CR_DBM) != 0 {
+                self.ndtr = self.programmed;
+                self.peripheral_offset = 0;
+                self.memory_offset = 0;
+            } else {
+                self.cr &= !CR_EN;
+            }
+        }
+        (half, complete)
+    }
+}
+fn size(field: u32) -> Option<usize> {
+    match field {
+        0 => Some(1),
+        1 => Some(2),
+        2 => Some(4),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// DMA controller register bank and eight streams.
+pub struct Dma {
+    /// Eight stream register banks.
+    pub streams: [Stream; 8],
+    /// Low and high interrupt status registers.
+    pub flags: [u32; 2],
+}
+impl Default for Dma {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Dma {
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn new() -> Self {
+        Self {
+            streams: std::array::from_fn(|_| Stream::default()),
+            flags: [0; 2],
+        }
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn read(&self, offset: u32) -> u32 {
+        match offset {
+            LISR => self.flags[0],
+            HISR => self.flags[1],
+            LIFCR | HIFCR => 0,
+            STREAM_BASE..=STREAM_LAST => {
+                let index = ((offset - STREAM_BASE) / STREAM_STRIDE) as usize;
+                let s = &self.streams[index];
+                match (offset - STREAM_BASE) % STREAM_STRIDE {
+                    0 => s.cr,
+                    4 => s.ndtr,
+                    8 => s.par,
+                    12 => s.m0ar,
+                    16 => s.m1ar,
+                    20 => s.fcr,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        }
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn writable_mask(offset: u32) -> u32 {
+        match offset {
+            LIFCR | HIFCR => SHIFT.iter().fold(0, |m, b| m | (FLAG_MASK << b)),
+            STREAM_BASE..=STREAM_LAST => match (offset - STREAM_BASE) % STREAM_STRIDE {
+                0 => CR_MASK,
+                4 => 0xffff,
+                8 | 12 | 16 => u32::MAX,
+                20 => FCR_MASK,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+    /// Returns the stream whose EN changed 0→1, if any.
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32) -> Option<usize> {
+        if offset == LIFCR || offset == HIFCR {
+            let bank = ((offset - LIFCR) / 4) as usize;
+            self.flags[bank] &= !(value & lanes & Self::writable_mask(offset));
+            return None;
+        }
+        if !(STREAM_BASE..=STREAM_LAST).contains(&offset) {
+            return None;
+        }
+        let index = ((offset - STREAM_BASE) / STREAM_STRIDE) as usize;
+        let slot = (offset - STREAM_BASE) % STREAM_STRIDE;
+        let enabled = self.streams[index].enabled();
+        let s = &mut self.streams[index];
+        match slot {
+            0 => {
+                // RM0383 §9.3.17: configuration is latched while EN is high; interrupt enables remain writable.
+                let mask = if enabled {
+                    CR_EN | CR_DMEIE | CR_TEIE | CR_HTIE | CR_TCIE
+                } else {
+                    CR_MASK & !CR_RESERVED20
+                };
+                s.cr = merge(s.cr, value, lanes, mask);
+                let starting = !enabled && s.enabled();
+                if starting {
+                    s.start();
+                }
+                if starting { Some(index) } else { None }
+            }
+            4 if !enabled => {
+                s.ndtr = merge(s.ndtr, value, lanes, 0xffff);
+                None
+            }
+            8 if !enabled => {
+                s.par = merge(s.par, value, lanes, u32::MAX);
+                None
+            }
+            12 if !enabled || s.cr & (CR_DBM | CR_CT) == (CR_DBM | CR_CT) => {
+                s.m0ar = merge(s.m0ar, value, lanes, u32::MAX);
+                None
+            }
+            16 if !enabled || s.cr & (CR_DBM | CR_CT) == CR_DBM => {
+                s.m1ar = merge(s.m1ar, value, lanes, u32::MAX);
+                None
+            }
+            20 => {
+                s.fcr = merge(
+                    s.fcr,
+                    value,
+                    lanes,
+                    if enabled { FCR_FEIE } else { FCR_MASK },
+                );
+                None
+            }
+            _ => None,
+        }
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn set_flag(&mut self, stream: usize, flag: u32) {
+        self.flags[stream / 4] |= flag << SHIFT[stream % 4];
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn stream_flags(&self, stream: usize) -> u32 {
+        (self.flags[stream / 4] >> SHIFT[stream % 4]) & FLAG_MASK
+    }
+    /// DMA stream register or transfer operation (RM0383 §9.3, §9.5).
+    pub fn irq(&self, stream: usize) -> bool {
+        let flags = self.stream_flags(stream);
+        let s = &self.streams[stream];
+        flags & (DMEIF | TEIF | HTIF | TCIF) & (s.cr << 1) != 0
+            || flags & FEIF != 0 && s.fcr & (FCR_FEIE) != 0
+    }
+}

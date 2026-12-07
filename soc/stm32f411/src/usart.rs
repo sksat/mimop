@@ -491,6 +491,11 @@ impl Usart {
         )
     }
 
+    /// Read SR without changing the SR-read/DR-access clear latch.
+    pub fn status(&self) -> u32 {
+        self.sr
+    }
+
     /// Side-effect-free register view for board VCP timing and capability checks.
     pub fn config(&self, offset: u32) -> Option<u32> {
         Some(match offset {
