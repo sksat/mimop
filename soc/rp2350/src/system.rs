@@ -172,7 +172,6 @@ where
 struct DmaStepOutcome {
     transferred: bool,
     escape: bool,
-    pwm_write: bool,
 }
 
 fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
@@ -366,10 +365,6 @@ fn step_dma_with<const INLINE: bool>(
     DmaStepOutcome {
         transferred: true,
         escape,
-        // Inline transfers to PWM escape before the write, so only the
-        // stepped path needs the GPIO re-resolve hint; a mask test keeps the
-        // per-transfer cost off the DMA hot path.
-        pwm_write: !INLINE && written && transfer.write_addr & !(PWM_WINDOW - 1) == PWM_BASE,
     }
 }
 
@@ -429,7 +424,7 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
             }
             if !inline_dma || pio_next_due(inner.periph) == tick.0 {
                 if inner.effects.gpio_dirty {
-                    resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                    resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
                     inner.effects.gpio_dirty = false;
                 }
                 let pins = gpio_pin_level_lo_of(resolved_gpio);
@@ -455,21 +450,21 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
                     profile,
                 );
             } else if inner.effects.gpio_dirty {
-                resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
                 inner.effects.gpio_dirty = false;
             }
             if inline_dma {
                 *next_pio = pio_next_due(inner.periph).min(*batch_dma_next);
             }
         } else if inner.effects.gpio_dirty {
-            resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+            resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
             inner.effects.gpio_dirty = false;
         }
     } else if inner.effects.gpio_dirty {
         // A full-word TXF push stays local but the existing bus
         // policy marks every PIO write dirty. Preserve step_one's
         // resolve (including host pub-field pokes) on that tick.
-        resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+        resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
         inner.effects.gpio_dirty = false;
     }
     false
@@ -643,6 +638,10 @@ pub struct Peripherals {
     /// Direct users of the public block fields must call `mark_apb_active`
     /// before mutating registers or injecting I2C RX data.
     apb_active: bool,
+    /// A PWM register write changed pad levels since the last APB settle.
+    /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
+    /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
+    pwm_written: bool,
     pub sysctrl: SysCtrl,
     pub sio: Sio,
     pub io_bank0: IoBank0,
@@ -879,6 +878,31 @@ fn resolve_gpio_with(
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
 ) {
+    resolve_gpio_inner::<true>(periph, resolved_gpio, resolved_gpio_hi, profile);
+}
+
+/// [`resolve_gpio_with`] for quiet windows. `cpu_only_window` refuses while
+/// any PWM slice is enabled and in-window PWM writes escape first, so PWM
+/// drives no pad here; leaving it out keeps the PWM term out of the fused
+/// loops (it cost ~11 insn/tick in rp2350/dualcore_idle).
+#[inline(always)]
+fn resolve_gpio_quiet(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+) {
+    debug_assert!(!periph.pwm.has_any_enabled());
+    resolve_gpio_inner::<false>(periph, resolved_gpio, resolved_gpio_hi, profile);
+}
+
+#[inline(always)]
+fn resolve_gpio_inner<const PWM: bool>(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+) {
     profile.inc_gpio_resolves();
     let sio_out = periph.sio.gpio.out();
     let sio_oe = periph.sio.gpio.oe();
@@ -897,7 +921,11 @@ fn resolve_gpio_with(
     let pio2_mask = periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32;
     // FUNCSEL 0 drives HSTX only on its eight GPIO pins.
     let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
-    let pwm_mask = periph.io_bank0.func_mask(FUNCSEL_PWM);
+    let pwm_mask = if PWM {
+        periph.io_bank0.func_mask(FUNCSEL_PWM)
+    } else {
+        0
+    };
     let (pwm_out, pwm_oe) = if pwm_mask != 0 && periph.pwm.has_any_enabled() {
         periph.pwm.gpio_outputs_rp2350()
     } else {
@@ -1439,6 +1467,7 @@ impl Rp2350System {
             bus,
             periph: Peripherals {
                 apb_active: false,
+                pwm_written: false,
                 sysctrl: periph_sysctrl,
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
@@ -1923,13 +1952,10 @@ impl Rp2350System {
             }
         }
 
-        // APB work must precede PIO/GPIO resolution, while IRQ arbitration
-        // remains at the end of the tick. No later settle phase changes an
-        // APB interrupt source, so sampling its lines here is equivalent.
-        // Clear the prior tick's lines first; the other IRQ samplers append.
-        self.irq_lines = [0; 2];
+        // PWM counter edges and DMA PWM writes must reach the pads in the
+        // GPIO resolve below.
         if self.periph.apb_active {
-            self.settle_apb_tick();
+            self.step_apb_blocks();
         }
 
         // PIO0/1/2: drive state-machine execution for any block whose
@@ -1991,9 +2017,13 @@ impl Rp2350System {
             self.scs1.systick_advance(now);
         }
 
+        self.irq_lines = [0; 2];
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
+        if self.periph.apb_active {
+            self.settle_apb_irqs();
+        }
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
         // the top of this tick under the DMA→PIO reorder, so sampling here
@@ -2010,7 +2040,12 @@ impl Rp2350System {
     }
 
     #[inline(never)]
-    fn settle_apb_tick(&mut self) {
+    fn step_apb_blocks(&mut self) {
+        // DMA ran earlier this tick; its PWM writes reach the pads in the
+        // resolve that follows, as CPU writes do through `gpio_dirty`.
+        if std::mem::take(&mut self.periph.pwm_written) {
+            self.gpio_dirty = true;
+        }
         if let Some(due) = self.periph.adc.next_due()
             && due <= self.current_tick
         {
@@ -2024,6 +2059,10 @@ impl Rp2350System {
             self.periph.pwm.step();
             self.gpio_dirty = true;
         }
+    }
+
+    #[inline(never)]
+    fn settle_apb_irqs(&mut self) {
         self.settle_spi_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
@@ -2623,15 +2662,13 @@ impl Rp2350System {
 
     /// Advance one DMA slot at the incremented reference tick.
     fn step_dma(&mut self) -> DmaStepOutcome {
-        let outcome = step_dma_with::<false>(
+        step_dma_with::<false>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
             &mut self.global_monitor,
             self.current_tick,
-        );
-        self.gpio_dirty |= outcome.pwm_write;
-        outcome
+        )
     }
 
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
@@ -3271,7 +3308,7 @@ impl Rp2350System {
             } else if self.gpio_dirty {
                 // A FIFO-local full-word TXF write can occur in a dual-core
                 // CPU-only window too. Keep its ordinary tick-end resolve.
-                resolve_gpio_with(
+                resolve_gpio_quiet(
                     &self.periph,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
@@ -4332,8 +4369,6 @@ const I2C0_BASE: u32 = 0x4009_0000;
 const I2C1_BASE: u32 = 0x4009_8000;
 const ADC_BASE: u32 = 0x400a_0000;
 const PWM_BASE: u32 = 0x400a_8000;
-/// PWM register block plus its XOR/SET/CLR aliases.
-const PWM_WINDOW: u32 = 0x4000;
 const SPI_DR_OFFSET: u32 = 0x08;
 
 fn i2c_offset_has_read_side_effect(offset: u32) -> bool {

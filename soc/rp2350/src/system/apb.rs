@@ -112,6 +112,7 @@ impl Peripherals {
             }
             MmioRegion::Pwm { offset, write_kind } => {
                 self.mark_apb_active();
+                self.pwm_written = true;
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
