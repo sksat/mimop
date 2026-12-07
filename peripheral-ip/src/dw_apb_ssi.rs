@@ -36,21 +36,22 @@ pub enum XipReadiness {
     QuadNotEnabled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Action {
     Standard(u32),
     EnhancedHeader(u32, u32),
     EnhancedData,
     ReceiveOnly,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Pending {
     end: u64,
     action: Action,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DwApbSsi {
+    #[serde(with = "regs_serde")]
     regs: [u32; 64],
     tx: VecDeque<u32>,
     rx: VecDeque<u32>,
@@ -60,7 +61,32 @@ pub struct DwApbSsi {
     receive_left: u32,
     enhanced_started: bool,
     irq_latched: u32,
+    // Diagnostic count; it cannot affect subsequent transfers.
+    #[serde(skip)]
     pub unsupported_config_count: u64,
+}
+
+mod regs_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(regs: &[u32; 64], serializer: S) -> Result<S::Ok, S::Error> {
+        regs.as_slice().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u32; 64], D::Error> {
+        let regs = Vec::<u32>::deserialize(deserializer)?;
+        regs.try_into()
+            .map_err(|v: Vec<u32>| serde::de::Error::invalid_length(v.len(), &"64 SSI registers"))
+    }
+}
+
+impl DwApbSsi {
+    pub fn validate_restored(&self) -> Result<(), &'static str> {
+        if self.tx.len() > 16 || self.rx.len() > 16 {
+            return Err("SSI FIFO depth");
+        }
+        Ok(())
+    }
 }
 impl Default for DwApbSsi {
     fn default() -> Self {

@@ -60,17 +60,11 @@ mod rom_flash_wiring_tests;
 /// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
-    // RomFlash boot state is not part of the schema yet; save_state refuses it.
-    #[serde(skip)]
     pub qspi: crate::qspi::Qspi,
-    #[serde(skip)]
     pub syscfg: crate::syscfg::Syscfg,
-    #[serde(skip)]
     pub tbman: crate::tbman::Tbman,
-    #[serde(skip)]
-    bootsel: bool,
-    #[serde(skip)]
-    rom_flash: bool,
+    pub(crate) bootsel: bool,
+    pub(crate) rom_flash: bool,
     sysinfo_variant: ChipVariant,
     pub sio: Sio,
     pub timer: Timer,
@@ -109,6 +103,8 @@ macro_rules! restore_noop {
 }
 
 restore_noop!(
+    crate::syscfg::Syscfg,
+    crate::tbman::Tbman,
     Timer,
     Rtc,
     Clocks,
@@ -134,11 +130,11 @@ impl essiun_core::state::RestoreState for Sio {
 impl essiun_core::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         let Self {
-            qspi: _,
-            syscfg: _,
-            tbman: _,
-            bootsel: _,
-            rom_flash: _,
+            qspi,
+            syscfg,
+            tbman,
+            bootsel: _,   // board input is serialized and checked by the board
+            rom_flash: _, // validated against the system boot tag
             sysinfo_variant: _,
             sio,
             timer,
@@ -168,21 +164,22 @@ impl essiun_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm, rtc, io_bank0,
-            clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
+            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
         );
         for stub in stubs {
             essiun_core::state::RestoreState::validate_restored(stub)?;
         }
+        qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
         Ok(())
     }
     fn rebuild_caches(&mut self) {
         let Self {
-            qspi: _,
-            syscfg: _,
-            tbman: _,
-            bootsel: _,
-            rom_flash: _,
+            qspi: _, // SSI and NOR state is serialized; no derived cache
+            syscfg,
+            tbman,
+            bootsel: _,   // board input is serialized
+            rom_flash: _, // checked against the system boot tag
             sysinfo_variant: _,
             sio,
             timer,
@@ -212,8 +209,8 @@ impl essiun_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
-            sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm, rtc, io_bank0,
-            clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
+            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
         );
         for stub in stubs {
             essiun_core::state::RestoreState::rebuild_caches(stub);
@@ -2221,11 +2218,6 @@ impl Default for Rp2040System {
 
 impl essiun_core::state::SaveState for Rp2040System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
-            return Err(essiun_core::state::StateError::InvalidState(
-                "RomFlash boot state cannot be saved yet".into(),
-            ));
-        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2040",
@@ -2261,8 +2253,8 @@ impl Rp2040System {
     /// Capture architectural state without an envelope.
     pub fn to_state(&self) -> crate::state::Rp2040StateV1 {
         let Self {
-            boot_mode: _,
-            image_loaded: _,
+            boot_mode,
+            image_loaded,
             core0,
             core1,
             bus,
@@ -2304,6 +2296,8 @@ impl Rp2040System {
             variant,
         } = self;
         crate::state::Rp2040StateV1 {
+            rom_flash_boot: matches!(boot_mode, crate::bootrom::BootMode::RomFlash(_)),
+            image_loaded: *image_loaded,
             core0: core0.clone(),
             core1: core1.clone(),
             bus: bus.clone(),
@@ -2337,6 +2331,16 @@ impl Rp2040System {
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let mut system = Self::new();
+        system.image_loaded = state.image_loaded;
+        system.boot_mode = if state.rom_flash_boot {
+            crate::bootrom::BootMode::RomFlash(
+                crate::bootrom::BootRom::new(state.bus.rom().as_slice()).map_err(|_| {
+                    StateError::InvalidState("invalid RP2040 boot ROM in state".into())
+                })?,
+            )
+        } else {
+            crate::bootrom::BootMode::DirectElf
+        };
         system.core0 = state.core0;
         system.core1 = state.core1;
         system.bus = state.bus;
@@ -2364,13 +2368,30 @@ impl Rp2040System {
         let map = crate::bus::RP2040_MEMORY_MAP;
         let expected_stubs = crate::stubs::create_all_stubs();
         if system.bus.rom().size() != map.rom_size
-            || system.bus.xip().size() != map.xip_size
+            || !system.bus.valid_xip_layout()
+            || system.bus.flash().size() != map.xip_size
             || system.bus.sram().size() != map.sram_size
             || system.bus.rom().base() != map.rom_base
-            || system.bus.xip().base() != map.xip_base
+            || system.bus.flash().base() != map.xip_base
             || system.bus.sram().base() != map.sram_base
             || !system.bus.rom().is_read_only()
-            || !system.bus.xip().is_read_only()
+            || !system.bus.flash().is_read_only()
+            || system.periph.rom_flash != state.rom_flash_boot
+            || (state.rom_flash_boot
+                && system.bus.xip().size() != 0
+                && system.periph.qspi.readiness()
+                    != essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready)
+            || (!state.rom_flash_boot && system.bus.xip().size() != map.xip_size)
+            || (state.rom_flash_boot
+                && system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel))
+            || (!state.rom_flash_boot && system.periph.sio.gpio_hi_in != 0)
+            || (state.rom_flash_boot
+                && match &system.boot_mode {
+                    crate::bootrom::BootMode::RomFlash(rom) => {
+                        rom.version() != system.variant.bootrom_version()
+                    }
+                    crate::bootrom::BootMode::DirectElf => true,
+                })
             || system.bus.sram().is_read_only()
             || system.periph.io_bank0.pin_count() != 30
             || system.periph.sysinfo_variant != system.variant
@@ -2788,6 +2809,11 @@ impl Rp2040System {
         if self.periph.rom_flash {
             self.periph.sio.gpio_hi_in = self.periph.qspi.hi_in(pressed);
         }
+    }
+
+    /// Current external BOOTSEL input.
+    pub fn bootsel(&self) -> bool {
+        self.periph.bootsel
     }
 
     /// Test support for the state immediately before the B2 ROM branches to boot2.

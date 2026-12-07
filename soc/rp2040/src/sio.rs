@@ -275,8 +275,6 @@ pub enum SioWriteEffect {
 pub struct Sio {
     pub gpio: GpioState,
     /// Latched QSPI input pins, refreshed when their observable sources change.
-    // RomFlash-only state; not part of the schema until RomFlash state is saved.
-    #[serde(skip)]
     pub(crate) gpio_hi_in: u32,
     /// Per-core HW divider state (core 0 and core 1 have independent dividers).
     divider: [HwDivider; 2],

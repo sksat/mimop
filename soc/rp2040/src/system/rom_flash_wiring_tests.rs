@@ -1,6 +1,7 @@
 use super::*;
 use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
 use essiun_core::bus::BusAccessor;
+use essiun_core::state::SaveState;
 
 fn rom_system() -> Rp2040System {
     let mut bytes = vec![0; ROM_SIZE];
@@ -135,6 +136,38 @@ fn gate_opens_for_generic_boot2_and_closes_when_ssi_disabled() {
     sys.step_one();
     assert!(sys.is_halted());
     assert!(sys.halt_reason().unwrap().contains("XIP read while SSI"));
+}
+
+#[test]
+fn state_restores_open_xip_gate_and_pending_ssi_transfer() {
+    let mut sys = rom_system();
+    write(&mut sys, 0x1800_0014, 2);
+    write(&mut sys, 0x1800_0000, (31 << 16) | (3 << 8));
+    write(&mut sys, 0x1800_00f4, (3 << 24) | (2 << 8) | (6 << 2));
+    write(&mut sys, 0x1800_0010, 1);
+    write(&mut sys, 0x1800_0008, 1);
+    assert_eq!(sys.bus.xip().size(), sys.bus.flash().size());
+    let open = sys.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&open).unwrap();
+    assert_eq!(restored.bus.xip().size(), restored.bus.flash().size());
+    assert_eq!(restored.save_state().unwrap(), open);
+
+    write(&mut sys, 0x1800_0008, 0);
+    write(&mut sys, 0x1800_0000, 7 << 16);
+    write(&mut sys, 0x1800_0008, 1);
+    write(&mut sys, 0x1800_0060, 0x9f);
+    assert!(sys.periph.qspi.ssi.next_event_tick().is_some());
+    let pending = sys.save_state().unwrap();
+    restored.restore_state(&pending).unwrap();
+    assert_eq!(
+        restored.periph.qspi.ssi.next_event_tick(),
+        sys.periph.qspi.ssi.next_event_tick()
+    );
+    assert_eq!(restored.save_state().unwrap(), pending);
+    sys.run_until(essiun_core::time::Tick(100));
+    restored.run_until(essiun_core::time::Tick(100));
+    assert_eq!(restored.save_state().unwrap(), sys.save_state().unwrap());
 }
 
 #[test]

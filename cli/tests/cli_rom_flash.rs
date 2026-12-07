@@ -15,6 +15,90 @@ fn invoke(args: &[&str]) -> Output {
 }
 
 #[test]
+fn rom_flash_state_resumes_without_rom_path() {
+    let dir = ScratchDir::new("rom-cli-state");
+    let firmware = dir.join("firmware.bin");
+    let rom = dir.join("synthetic-rom.bin");
+    let mid = dir.join("mid.state");
+    let resumed = dir.join("resumed.state");
+    let uninterrupted = dir.join("uninterrupted.state");
+    std::fs::write(&firmware, [0xfe, 0xe7]).unwrap();
+    let mut image = vec![0u8; 16384];
+    image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+    image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+    std::fs::write(&rom, image).unwrap();
+    let fw = firmware.to_str().unwrap();
+    let rp = rom.to_str().unwrap();
+    let middle = mid.to_str().unwrap();
+    let resumed_path = resumed.to_str().unwrap();
+    let full = uninterrupted.to_str().unwrap();
+    let first = invoke(&[
+        "run",
+        fw,
+        "--load-addr",
+        "0x10000100",
+        "--boot",
+        "rom-flash",
+        "--bootrom",
+        rp,
+        "--save-state",
+        middle,
+        "--save-state-at",
+        "10",
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let conflict = invoke(&["run", "--load-state", middle, "--boot", "rom-flash"]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("--load-state"));
+    let conflict = invoke(&["run", "--load-state", middle, "--bootrom", rp]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("--load-state"));
+    let resumed_run = invoke(&[
+        "run",
+        "--load-state",
+        middle,
+        "--save-state",
+        resumed_path,
+        "--save-state-at",
+        "20",
+    ]);
+    assert!(
+        resumed_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed_run.stderr)
+    );
+    let full_run = invoke(&[
+        "run",
+        fw,
+        "--load-addr",
+        "0x10000100",
+        "--boot",
+        "rom-flash",
+        "--bootrom",
+        rp,
+        "--save-state",
+        full,
+        "--save-state-at",
+        "20",
+    ]);
+    assert!(
+        full_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&full_run.stderr)
+    );
+    assert_eq!(
+        std::fs::read(resumed).unwrap(),
+        std::fs::read(uninterrupted).unwrap()
+    );
+}
+
+#[test]
 fn boot_flags_and_errors() {
     let dir = ScratchDir::new("rom-cli-errors");
     let firmware = dir.join("firmware.bin");

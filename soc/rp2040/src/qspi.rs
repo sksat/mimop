@@ -7,7 +7,7 @@ use essiun_peripheral_ip::dw_apb_ssi::{DwApbSsi, XipReadiness};
 use essiun_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
 
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Qspi {
     pub ssi: DwApbSsi,
     pub flash: SpiNor,
@@ -32,6 +32,20 @@ impl Default for Qspi {
 }
 
 impl Qspi {
+    pub(crate) fn validate_restored(
+        &self,
+        flash_size: usize,
+    ) -> Result<(), essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        if self.flash.capacity != flash_size {
+            return Err(StateError::InvalidState(
+                "SPI NOR capacity differs from bus flash".into(),
+            ));
+        }
+        self.ssi
+            .validate_restored()
+            .map_err(|reason| StateError::InvalidState(reason.into()))
+    }
     /// Reset the controller while preserving nonvolatile flash state.
     pub fn reset_ssi(&mut self, storage: &mut [u8]) {
         self.ssi.chip_reset(&mut self.flash, storage);

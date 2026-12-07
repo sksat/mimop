@@ -286,8 +286,6 @@ impl BankTracker {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ArbitratedBus {
     inner: SimpleBus,
-    // RomFlash boot state is not part of the schema yet; save_state refuses it.
-    #[serde(skip)]
     parked_flash: Option<FlatMemory>,
     tracker: BankTracker,
     // Cache: no SRAM line is marked as decoded after both core caches are cold.
@@ -518,6 +516,26 @@ impl ArbitratedBus {
             ));
         }
         self.code_dirty = true;
+    }
+
+    /// A closed gate parks the only flash array and leaves an empty XIP slot.
+    pub(crate) fn valid_xip_layout(&self) -> bool {
+        let map = RP2040_MEMORY_MAP;
+        match &self.parked_flash {
+            Some(flash) => {
+                flash.base() == map.xip_base
+                    && flash.size() == map.xip_size
+                    && flash.is_read_only()
+                    && self.inner.xip().base() == map.xip_base
+                    && self.inner.xip().size() == 0
+                    && self.inner.xip().is_read_only()
+            }
+            None => {
+                self.inner.xip().base() == map.xip_base
+                    && self.inner.xip().size() == map.xip_size
+                    && self.inner.xip().is_read_only()
+            }
+        }
     }
 
     pub fn sram(&self) -> &FlatMemory {

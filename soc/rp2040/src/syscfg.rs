@@ -2,7 +2,7 @@
 
 use crate::bus::WriteKind;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Syscfg {
     registers: [u32; 8],
 }

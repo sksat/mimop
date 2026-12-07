@@ -282,7 +282,7 @@ fn failed_restore_is_atomic() {
     let crc = crc32fast::hash(&wrong_id[..n]);
     wrong_id[n..].copy_from_slice(&crc.to_le_bytes());
     let mut wrong_schema = source.clone();
-    wrong_schema[11] = 2;
+    wrong_schema[11] = 3;
     let n = wrong_schema.len() - 4;
     let crc = crc32fast::hash(&wrong_schema[..n]);
     wrong_schema[n..].copy_from_slice(&crc.to_le_bytes());

@@ -23,7 +23,7 @@ impl Default for LineLevels {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Command,
     Address(u8, u32),
@@ -33,13 +33,17 @@ enum Phase {
     Ignore,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpiNor {
     pub jedec_id: [u8; 3],
     pub unique_id: [u8; 8],
     pub capacity: usize,
+    // Diagnostics do not affect the flash protocol.
+    #[serde(skip)]
     pub unsupported_count: u64,
+    #[serde(skip)]
     pub last_unsupported: Option<u8>,
+    #[serde(skip)]
     pub unsupported_config_count: u64,
     sr: [u8; 3],
     wel: bool,

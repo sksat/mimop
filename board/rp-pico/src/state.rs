@@ -7,7 +7,7 @@ use essiun_rp2040::system::Rp2040System;
 
 use crate::PicoSystem;
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 const BOARD_ID: &str = "rp-pico";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -73,6 +73,11 @@ impl SaveState for PicoSystem {
             host_adc,
         } = state;
         let system = Rp2040System::from_state(soc)?;
+        if system.bootsel() != bootsel_pressed {
+            return Err(StateError::InvalidState(
+                "Pico BOOTSEL input differs from SoC".into(),
+            ));
+        }
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
@@ -109,7 +114,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = PicoSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -117,7 +122,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "90b5da4ccc90debe9048521ddb4279b4a59f44fd377077f752d75b7ff708fae8",
+            hash, "14279cd89b70755dde75b522fd5ae550b7203a8e41948d79a18f45046fa9c3f0",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

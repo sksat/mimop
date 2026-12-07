@@ -113,11 +113,11 @@ pub struct RunArgs {
     pub board: Option<Board>,
 
     /// Startup path (default: direct ELF load).
-    #[arg(long, value_enum, default_value_t = BootArg::Direct)]
+    #[arg(long, value_enum, default_value_t = BootArg::Direct, conflicts_with = "load_state")]
     pub boot: BootArg,
 
     /// RP2040 16 KiB mask ROM image (or ESSIUN_RP2040_BOOTROM).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "load_state")]
     pub bootrom: Option<PathBuf>,
 
     #[command(flatten)]
@@ -995,7 +995,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .into(),
         );
     }
-    let boot_mode = resolve_boot_mode(args, board)?;
+    let boot_mode = if state_bytes.is_some() {
+        BootMode::DirectElf // restored state supplies its own boot mode and ROM
+    } else {
+        resolve_boot_mode(args, board)?
+    };
     let mut sys = create_board(board, &args.variant)?;
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;

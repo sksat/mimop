@@ -1,6 +1,6 @@
 //! RP2040 testbench manager PLATFORM register.
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Tbman;
 
 impl Tbman {

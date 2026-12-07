@@ -1,4 +1,4 @@
-//! Version 1 RP2040 architectural state.
+//! Version 2 RP2040 architectural state.
 
 use essiun_core::board::{FaultPolicy, LockupReport};
 use essiun_core::time::Tick;
@@ -12,7 +12,7 @@ use crate::sio::GpioState;
 use crate::system::{BootParams, Peripherals, RomSend, StepEffects};
 
 /// Version of the RP2040 payload schema.
-pub const RP2040_STATE_SCHEMA_VERSION: u32 = 1;
+pub const RP2040_STATE_SCHEMA_VERSION: u32 = 2;
 
 /// Architectural fields retained across an RP2040 restore.
 /// Debugger clients must reapply host software breakpoints. Debug halt is
@@ -20,6 +20,9 @@ pub const RP2040_STATE_SCHEMA_VERSION: u32 = 1;
 /// so dropping it alone would leave a restored system internally inconsistent.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2040StateV1 {
+    // The ROM image lives in `bus`; reconstruct BootRom from it on restore.
+    pub(crate) rom_flash_boot: bool,
+    pub(crate) image_loaded: bool,
     pub(crate) core0: Core,
     pub(crate) core1: Core,
     pub(crate) bus: ArbitratedBus,
@@ -69,5 +72,62 @@ mod tests {
         let mut restored = crate::system::Rp2040System::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.save_state().unwrap(), bytes);
+    }
+
+    #[test]
+    fn rom_flash_round_trip_and_continuation() {
+        use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
+        let mut image = vec![0; ROM_SIZE];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+        image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let mut original = crate::system::Rp2040System::new();
+        original
+            .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+            .unwrap();
+        original.set_bootsel(true);
+        original
+            .load_flash_bytes(0x1000_0100, &[0x12, 0x34])
+            .unwrap();
+        original.run_until(essiun_core::time::Tick(100));
+        assert!(!original.is_halted());
+        let bytes = original.save_state().unwrap();
+        let mut restored = crate::system::Rp2040System::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        assert!(matches!(restored.boot_mode(), BootMode::RomFlash(_)));
+        assert!(restored.set_boot_mode(BootMode::DirectElf).is_err());
+        original.run_until(essiun_core::time::Tick(200));
+        restored.run_until(essiun_core::time::Tick(200));
+        assert_eq!(
+            restored.save_state().unwrap(),
+            original.save_state().unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_inconsistent_rom_flash_state() {
+        use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
+        let mut image = vec![0; ROM_SIZE];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+        let mut system = crate::system::Rp2040System::new();
+        system
+            .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+            .unwrap();
+        let mut state = system.to_state();
+        state.periph.rom_flash = false;
+        assert!(matches!(
+            crate::system::Rp2040System::from_state(state),
+            Err(StateError::InvalidState(_))
+        ));
+        let mut state = system.to_state();
+        state.bus.rom_mut().load(0x10, &[0]);
+        assert!(matches!(
+            crate::system::Rp2040System::from_state(state),
+            Err(StateError::InvalidState(_))
+        ));
     }
 }
