@@ -10212,6 +10212,56 @@ mod tests {
         assert_eq!(sys.periph.uart0.read_dr() & 0xFF, 0xAB);
     }
 
+    #[test]
+    fn rom_flash_debug_read_peeks_ssi_registers_and_dr() {
+        use essiun_core::debug::DebugTarget;
+
+        let mut sys = Rp2040System::new();
+        let mut rom = vec![0; crate::bootrom::ROM_SIZE];
+        rom[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        rom[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        rom[16..20].copy_from_slice(b"Mu\x01\x03");
+        sys.set_boot_mode(crate::bootrom::BootMode::RomFlash(
+            crate::bootrom::BootRom::new(rom).unwrap(),
+        ))
+        .unwrap();
+        for (offset, value) in [(0x00, 7 << 16), (0x14, 6), (0x10, 1), (0x08, 1)] {
+            assert!(sysctrl::write(
+                &mut sys.periph,
+                &mut sys.bus,
+                &mut sys.effects,
+                0x1800_0000 + offset,
+                value,
+                WriteKind::Normal,
+                0,
+            ));
+        }
+        let debug_word = |sys: &Rp2040System, addr| {
+            let mut bytes = [0; 4];
+            assert_eq!(DebugTarget::read_memory(sys, addr, &mut bytes), 4);
+            u32::from_le_bytes(bytes)
+        };
+        assert_eq!(debug_word(&sys, 0x1800_0000), 7 << 16);
+        assert_eq!(debug_word(&sys, 0x1800_0008), 1);
+
+        assert!(sysctrl::write(
+            &mut sys.periph,
+            &mut sys.bus,
+            &mut sys.effects,
+            0x1800_0060,
+            0x9f,
+            WriteKind::Normal,
+            0,
+        ));
+        assert_eq!(
+            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, 0x1800_0024, 48),
+            Some(1)
+        );
+        let front = debug_word(&sys, 0x1800_0060);
+        assert_eq!(debug_word(&sys, 0x1800_0060), front);
+        assert_eq!(debug_word(&sys, 0x1800_0024), 1);
+    }
+
     /// Debugger reads must not pop the inter-core SIO FIFO.
     #[test]
     fn debug_read_does_not_pop_sio_fifo() {

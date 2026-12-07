@@ -136,12 +136,12 @@ impl Qspi {
         }
     }
 
-    /// Read registers without advancing the timed SSI.
+    /// Inspect registers without advancing or consuming timed SSI state.
     pub fn peek(&self, addr: u32, bootsel: bool) -> u32 {
         let base = addr & !0x3fff;
         let offset = addr & 0xfff;
         match base {
-            0x1800_0000 => 0,
+            0x1800_0000 => self.ssi.peek_reg(offset),
             0x4001_8000 if offset < 0x30 => {
                 if offset & 4 != 0 {
                     self.ctrl[(offset / 8) as usize]

@@ -195,37 +195,33 @@ impl DwApbSsi {
                 0
             });
         }
+        let value = self.peek_reg(offset);
+        match offset {
+            0x38 => self.irq_latched &= !2,
+            0x3c => self.irq_latched &= !8,
+            0x40 => self.irq_latched &= !4,
+            0x44 => self.irq_latched &= !32,
+            0x48 => self.irq_latched = 0,
+            _ => {}
+        }
+        value
+    }
+    /// Inspect state from the last CPU-side SSI access without advancing transfers.
+    pub fn peek_reg(&self, offset: u32) -> u32 {
+        if (0x60..=0xec).contains(&offset) && offset.is_multiple_of(4) {
+            return self.rx.front().copied().unwrap_or(0);
+        }
         match offset {
             TXFLR => self.tx.len() as u32,
             RXFLR => self.rx.len() as u32,
             SR => self.sr(),
             RISR => self.raw_irq(),
             0x30 => self.raw_irq() & self.regs[0x2c / 4],
-            0x38 => {
-                let v = self.irq_latched & 2;
-                self.irq_latched &= !2;
-                v
-            }
-            0x3c => {
-                let v = self.irq_latched & 8;
-                self.irq_latched &= !8;
-                v
-            }
-            0x40 => {
-                let v = self.irq_latched & 4;
-                self.irq_latched &= !4;
-                v
-            }
-            0x44 => {
-                let v = self.irq_latched & 32;
-                self.irq_latched &= !32;
-                v
-            }
-            0x48 => {
-                let v = self.irq_latched;
-                self.irq_latched = 0;
-                v
-            }
+            0x38 => self.irq_latched & 2,
+            0x3c => self.irq_latched & 8,
+            0x40 => self.irq_latched & 4,
+            0x44 => self.irq_latched & 32,
+            0x48 => self.irq_latched,
             0x58 => 0x5153_5049,
             0x5c => 0x3430_312a,
             _ if offset < 0x100 && offset.is_multiple_of(4) => self.regs[(offset / 4) as usize],
@@ -582,6 +578,44 @@ mod tests {
     }
     fn read(s: &mut DwApbSsi, f: &mut SpiNor, d: &mut [u8], reg: u32, now: u64) -> u32 {
         s.read_reg(reg, now, f, d, LineLevels::default())
+    }
+    #[test]
+    fn peek_reports_configured_and_identity_registers() {
+        let (s, _, _) = setup(6);
+        assert_eq!(s.peek_reg(CTRLR0), 7 << 16);
+        assert_eq!(s.peek_reg(BAUDR), 6);
+        assert_eq!(s.peek_reg(SSIENR), 1);
+        assert_eq!(s.peek_reg(0x58), 0x5153_5049);
+        assert_eq!(s.peek_reg(0x5c), 0x3430_312a);
+    }
+    #[test]
+    fn peek_dr_preserves_rx_and_does_not_latch_underflow() {
+        let (mut s, mut f, mut d) = setup(6);
+        assert_eq!(s.peek_reg(DR0), 0);
+        assert_eq!(s.peek_reg(RISR) & 4, 0);
+        s.rx.push_back(0x1234);
+        assert_eq!(s.peek_reg(DR0), 0x1234);
+        assert_eq!(s.peek_reg(DR0 + 4), 0x1234);
+        assert_eq!(s.peek_reg(RXFLR), 1);
+        assert_eq!(read(&mut s, &mut f, &mut d, DR0, 0), 0x1234);
+        assert_eq!(s.peek_reg(RXFLR), 0);
+        assert_eq!(s.peek_reg(DR0), 0);
+        assert_eq!(s.peek_reg(RISR) & 4, 0);
+    }
+    #[test]
+    fn peek_interrupt_clear_registers_preserves_latched_bits() {
+        let (mut s, mut f, mut d) = setup(6);
+        for (offset, bit) in [(0x38, 2), (0x3c, 8), (0x40, 4), (0x44, 32)] {
+            s.irq_latched = bit;
+            assert_eq!(s.peek_reg(offset), bit);
+            assert_eq!(s.peek_reg(RISR) & bit, bit);
+            assert_eq!(read(&mut s, &mut f, &mut d, offset, 0), bit);
+            assert_eq!(s.peek_reg(RISR) & bit, 0);
+        }
+        s.irq_latched = 2 | 4 | 8 | 32;
+        assert_eq!(s.peek_reg(0x48), s.irq_latched);
+        assert_eq!(read(&mut s, &mut f, &mut d, 0x48, 0), 2 | 4 | 8 | 32);
+        assert_eq!(s.peek_reg(RISR) & (2 | 4 | 8 | 32), 0);
     }
     fn flash_command(f: &mut SpiNor, d: &mut [u8], bytes: &[u8]) {
         f.set_selected(true, d);
