@@ -13,7 +13,7 @@ use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
 
 const PIN_EMBASSY_USART_BUFFERED: &[KnownBuild<'_>] = &[
     KnownBuild {
-        fingerprint: "5f559b1000864964",
+        fingerprint: "4bd44447b7a12e18",
         toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
         values: &[
             ("uptime_1", 19042),
@@ -22,7 +22,7 @@ const PIN_EMBASSY_USART_BUFFERED: &[KnownBuild<'_>] = &[
         ],
     },
     KnownBuild {
-        fingerprint: "1e7f41906f493437",
+        fingerprint: "2c8a5cfb475d96eb",
         toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
         values: &[
             ("uptime_1", 19042),
@@ -191,11 +191,18 @@ const PIN_EMBASSY_USART: &[KnownBuild<'_>] = &[
         ],
     },
 ];
-const PIN_EMBASSY_USART_DMA: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "482d6eff9258b639",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[("first_frame", 5454), ("first_wrote_dma", 30221)],
-}];
+const PIN_EMBASSY_USART_DMA: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "cf40699380c686c0",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[("first_frame", 5454), ("first_wrote_dma", 30221)],
+    },
+    KnownBuild {
+        fingerprint: "482d6eff9258b639",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[("first_frame", 5454), ("first_wrote_dma", 30221)],
+    },
+];
 
 static FIRMWARE: OnceLock<Option<F411EmbassyElfs>> = OnceLock::new();
 fn firmware() -> Option<&'static F411EmbassyElfs> {
