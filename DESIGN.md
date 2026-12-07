@@ -1265,6 +1265,29 @@ STM32F411 の busy_loop はどの形でも +0.8% だった。A はすべての l
 
 残る揺れは、定義の順序ではなく fused loop の本体の中身への感度である。巨大な 1 つの loop 関数に命令ごとの処理を inline しているので、loop の中の分岐を 1 つ足すと、通らない workload でもレジスタ割り当てが変わる (上の A と B が例)。これを小さくするには、loop に inline する本体そのものを小さくするか (計画の 2.)、decode 時の表現で分岐を減らす (`Reg` 型など) 必要がある。
 
+**整数 loop の Ir の回復の試み (2026-12-07、採らなかった)**: 上の後退は受け入れた (67da391) が、VFP の arm を必要とするのは FP を実行する firmware だけなので、loop の instantiation を workload の性質で選ぶ形 (C) を試した (外部レビュー (gpt-6-sol) は、実時間で確かめることを条件に賛成)。A・B のように loop の本体の分岐を変えるのではなく、arm の無い loop と有る loop を別の instantiation として持ち、命令の境界で切り替える。
+
+- `execute_one_cached_classified` / `execute_one_fused` に `const VFP_ARM: bool` を足す。`VFP_ARM = false` の instantiation は FAST_VFP の arm を持たない 397f000 の loop の形で、VFP 命令は従来どおり slow path を通る。slow path (または checked fetch の経路) が VFP 命令を retire し、その呼び出しで `fp_ready` が false から true になったときだけ、`FusedOutcome` に `FP_SWITCH` (0x200) を立てる。fault や IT block で skip された VFP 命令では立てない。
+- RP2350 の `run_core0_quiet` は `FP_SWITCH` を exit にし (命令は retire 済みの通常の exit)、core ごとの hint `vfp_seen` を立てて、次の入口から `VFP_ARM = true` の instantiation を選ぶ (POLL_FF の切り替えと同じ形)。dual core の loop は常に arm 付き。STM32F411 は `run_until` を `run_until_with::<VFP_ARM>` を選ぶ dispatcher にし、`FP_SWITCH` だけの命令は batch を抜けるだけにする (同じ命令が SCS に書いたときは従来どおり `handle_exit`)。`vfp_seen` は snapshot に入れない性能の hint で、CPU の reset と ELF の load で下げる。
+- テストは、encoding sweep で `VFP_ARM = false` の結果・状態・memory・`fp_ready` が一致すること、`FP_SWITCH` が最初に retire した VFP 命令だけに立つこと、切り替えをまたぐ `run_until` の分割が `step_one` と一致すること、FP の store による AIRCR の reset 要求が切り替えで失われないこと、を確かめた。
+
+Ir / tick (icount gate の container、Ryzen 7 3700X、88e0ac6 の形 → C) は狙いどおり戻った。rp2350 の `run_until` は arith_loop 112.11 → 109.60、blink_sio 90.28 → 87.82、blink_sio_mpu 92.57 → 90.11、pio_blink 231.01 → 226.01、multiword_loop 153.54 → 152.25、dma_uart_tx_loop 99.63 → 98.65、dma_ws2812 119.65 → 118.57 で、e586581 との差はどれも +0.4% 以下になった。fp_loop (149.11)、dualcore_idle (128.01) は変わらず、freertos は FP を使うので 101.12 → 101.32 (切り替えの exit が 1 回増える)、dualcore_compute 186.41 → 186.09、dualcore_pio 345.60 → 345.27 である。stm32f411 は busy_loop 102.46 → 101.26、freertos 11.79 → 11.83。RP2040、AVR とすべての `step_one` は (stm32f411 busy_loop の 271.03 → 270.03 を除いて) 変わらない。`run_core0_quiet` と `run_until_with` の instance が 2 倍になり、`essiun-wasm` の release の `.wasm` (wasm-opt の前) は 2,783,799 → 2,901,644 byte (+4.2%、gzip -9 で +2.4%) になる。
+
+しかし実時間は改善しなかった。`placement.py` で HEAD (88e0ac6 の形) と C を交互に実行した (5 配置、比は配置ごとの中央値の平均 [配置ごとの範囲])。
+
+| workload (`run_until`) | Zen 4 (mold、5 回) | Zen 2 (lld、7 回) |
+|---|---|---|
+| rp2350 arith_loop | +3.4% [+2.4〜+4.8]、再測定 +3.9% [+2.4〜+6.1] | −0.7% [−1.7〜0.0] |
+| rp2350 blink_sio | +4.8% [0.0〜+10.0]、再測定 +7.4% [+2.5〜+10.0] | −0.5% [−2.6〜+0.9] |
+| rp2350 blink_sio_mpu | 再測定 +6.4% [+2.4〜+9.8] | 0.0% [−0.8〜+1.7] |
+| rp2350 pio_blink | +1.0% [−1.2〜+2.5] | +5.2% [+1.0〜+20.2] |
+| rp2350 multiword_loop | +5.8% [−10.9〜+17.6] | +1.8% [−6.1〜+4.7] |
+| rp2350 fp_loop | −0.3% [−1.3〜0.0] | −2.0% [−11.9〜+1.8] |
+| rp2350 dualcore_compute | −0.2% [−5.4〜+3.4] | +2.2% [−1.2〜+3.8] |
+| stm32f411 busy_loop | −0.4% [−8.6〜+5.3] | +3.5% [−1.0〜+7.3] |
+
+Zen 4 (Ryzen 7 7840U、load average 2〜5) では、Ir が 2〜3% 減った arith_loop、blink_sio、blink_sio_mpu が、別の CPU に pin した再測定でも全配置で 2〜10% 遅い。Zen 2 の `perf stat` でも、multiword_loop は命令数が −0.8% なのに cycles が 3 配置とも +3〜+10% だった (cycles は同じ binary でも配置で大きく動く。busy_loop の HEAD は seed 1 が 4.07 G、seed 2 が 6.95 G)。arm の無い loop が Ir では有利でも、実時間で有利とは限らないことは、上の 88e0ac6 の実時間の表 (Ir が増えた整数の loop が実時間では 0〜2% しか動かない) とも合う。C は Ir の gate を戻すために、利用者の CPU の実時間と code size を悪くするので採らず、88e0ac6 の形のままにした。整数の loop の Ir は、上に書いたとおり、loop に inline する本体を小さくするか decode 時の表現を変える形で、実時間とあわせて戻す。C の実装は branch `intrec-vfp-arm-specialization` に残した。
+
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。先にその E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`) に置き、続いて CPU を接続し、board crate `board/nucleo-f411re` (`essiun-nucleo-f411re`) と CLI の `--board nucleo-f411re` を加えた。E2E は `board/nucleo-f411re/tests/board_e2e.rs` (firmware は同じ directory の `firmware/hello.s`、testkit の `build_m4_asm` で test 時に build する) と `cli/tests/cli_nucleo.rs` にある。
