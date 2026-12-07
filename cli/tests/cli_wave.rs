@@ -546,36 +546,60 @@ fn startup_button_label_is_in_applied_log() {
 }
 
 #[test]
-fn pico2_rejects_unsupported_adc_before_execution() {
+fn rp2350_boards_accept_exposed_adc_and_reject_unexposed_channels() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     else {
         essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
-    let dir = scratch("pico2-adc");
+    let dir = scratch("rp2350-adc");
     let fw = dir.join("blink.elf");
     let script = dir.join("adc.toml");
     std::fs::write(&fw, elf).unwrap();
-    std::fs::write(
-        &script,
-        "version = 1\n[[event]]\ntick = 0\nadc = 0\nvolts = 1.0\n",
-    )
-    .unwrap();
-    let out = run(&[
-        "run",
-        fw.to_str().unwrap(),
-        "--board",
-        "pico2",
-        "--input",
-        script.to_str().unwrap(),
-    ]);
-    assert_eq!(out.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("source 2 event 1") && stderr.contains("unsupported"),
-        "{stderr}"
-    );
+    for (board, highest, unavailable) in [("pico2", 3, 4), ("xiao-rp2350", 2, 3)] {
+        for channel in [0, highest] {
+            std::fs::write(
+                &script,
+                format!("version = 1\n[[event]]\ntick = 0\nadc = {channel}\nvolts = 1.0\n"),
+            )
+            .unwrap();
+            let out = run(&[
+                "run",
+                fw.to_str().unwrap(),
+                "--board",
+                board,
+                "--timeout",
+                "1000",
+                "--input",
+                script.to_str().unwrap(),
+            ]);
+            assert!(
+                out.status.success(),
+                "{board} ADC{channel}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        std::fs::write(
+            &script,
+            format!("version = 1\n[[event]]\ntick = 0\nadc = {unavailable}\nvolts = 1.0\n"),
+        )
+        .unwrap();
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
+            "--board",
+            board,
+            "--input",
+            script.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{board}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("source 2 event 1") && stderr.contains("unsupported"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

@@ -609,8 +609,8 @@ mod tests {
             ("pico", 4),
             ("xiao-rp2040", 4),
             ("arduino-uno", 6),
-            ("pico2", 0),
-            ("xiao-rp2350", 0),
+            ("pico2", 4),
+            ("xiao-rp2350", 3),
             ("nucleo-f411re", 0),
         ] {
             let mut sys = WebSystem::new(name).unwrap();

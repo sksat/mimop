@@ -65,9 +65,9 @@ declare module "essiun-scenario" {
     "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
     "nucleo-f411re": never;
     "pico": 0 | 1 | 2 | 3;
-    "pico2": never;
+    "pico2": 0 | 1 | 2 | 3;
     "xiao-rp2040": 0 | 1 | 2 | 3;
-    "xiao-rp2350": never;
+    "xiao-rp2350": 0 | 1 | 2;
   }
   export interface UartMap {
     "arduino-uno": 0;

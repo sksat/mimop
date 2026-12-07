@@ -11,7 +11,7 @@ export function adcChannels(caps: InputCapabilities): number[] {
 export function adcChannelGpio(board: Board, channel: number): number | undefined {
   if (!Number.isInteger(channel) || channel < 0) return undefined;
   if (board === "arduino-uno") return A_PINS[channel];
-  if (board === "pico" || board === "xiao-rp2040") return channel < 4 ? 26 + channel : undefined;
+  if (board === "pico" || board === "pico2" || board === "xiao-rp2040" || board === "xiao-rp2350") return channel < 4 ? 26 + channel : undefined;
   return undefined;
 }
 
@@ -29,9 +29,9 @@ export function analogByPin(board: Board, caps: InputCapabilities | undefined, a
 export function adcChannelLabel(board: Board, channel: number): string {
   const gpio = adcChannelGpio(board, channel);
   if (board === "arduino-uno") return gpio === undefined ? `ADC${channel}` : pinLabel(board, gpio) ?? `ADC${channel}`;
-  if (board === "pico" && channel === 3) return "ADC3 (VSYS/3)";
+  if ((board === "pico" || board === "pico2") && channel === 3) return "ADC3 (VSYS/3)";
   const label = gpio === undefined ? undefined : pinLabel(board, gpio);
-  if (board === "xiao-rp2040" && label) {
+  if ((board === "xiao-rp2040" || board === "xiao-rp2350") && label) {
     const [digital, analog] = label.split("/");
     return analog ? `${analog} (${digital})` : `ADC${channel} (${label})`;
   }

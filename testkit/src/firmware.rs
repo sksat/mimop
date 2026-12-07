@@ -90,6 +90,9 @@ pub struct SdkElfs {
     pub hello_timer: Vec<u8>,
     pub hello_watchdog: Vec<u8>,
     pub uart_advanced: Vec<u8>,
+    pub hello_adc: Vec<u8>,
+    pub onboard_temperature: Vec<u8>,
+    pub pwm_led_fade: Vec<u8>,
 }
 
 /// Expected UART lines from the stock pico-sdk 2.3.1 examples.
@@ -189,6 +192,9 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
         hello_timer: read_elf(&out.join("hello_timer.elf")),
         hello_watchdog: read_elf(&out.join("hello_watchdog.elf")),
         uart_advanced: read_elf(&out.join("uart_advanced.elf")),
+        hello_adc: read_elf(&out.join("hello_adc.elf")),
+        onboard_temperature: read_elf(&out.join("onboard_temperature.elf")),
+        pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
     };
     drop(lock);
     Some(elfs)

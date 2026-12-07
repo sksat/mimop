@@ -7,6 +7,8 @@ it("maps capability bits and board pins to channel labels", () => {
   expect(adcChannelGpio("pico", 3)).toBe(29);
   expect(adcChannelLabel("pico", 0)).toBe("ADC0 (GP26)");
   expect(adcChannelLabel("pico", 3)).toBe("ADC3 (VSYS/3)");
+  expect(adcChannelLabel("pico2", 3)).toBe("ADC3 (VSYS/3)");
+  expect(adcChannelLabel("xiao-rp2350", 0)).toBe("A0 (D0)");
   expect(adcChannelLabel("xiao-rp2040", 0)).toBe("A0 (D0)");
   expect(adcChannelLabel("arduino-uno", 5)).toBe("A5");
   expect(adcChannelGpio("arduino-uno", 5)).toBe(13);
@@ -26,6 +28,8 @@ it("maps only supported applied ADC channels to drawing pins", () => {
   const analog = new Map([[0, 750], [3, 1650], [5, 2500]]);
   expect([...analogByPin("pico", { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0b1001 }, analog)])
     .toEqual([[26, 750], [29, 1650]]);
+  expect([...analogByPin("xiao-rp2350", { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0b111 }, analog)])
+    .toEqual([[26, 750]]);
   expect([...analogByPin("arduino-uno", { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0b100001 }, analog)])
     .toEqual([[8, 750], [13, 2500]]);
   expect(analogByPin("pico", undefined, analog).size).toBe(0);

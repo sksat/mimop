@@ -32,3 +32,15 @@ add_executable(uart_advanced "${PICO_EXAMPLES_PATH}/uart/uart_advanced/uart_adva
 target_link_libraries(uart_advanced pico_stdlib hardware_uart hardware_irq)
 pico_enable_stdio_uart(uart_advanced 0)
 pico_enable_stdio_usb(uart_advanced 0)
+
+foreach(name hello_adc onboard_temperature)
+  add_executable(${name} "${PICO_EXAMPLES_PATH}/adc/${name}/${name}.c")
+  target_link_libraries(${name} pico_stdlib hardware_adc)
+  pico_enable_stdio_uart(${name} 1)
+  pico_enable_stdio_usb(${name} 0)
+endforeach()
+
+add_executable(pwm_led_fade "${PICO_EXAMPLES_PATH}/pwm/led_fade/pwm_led_fade.c")
+target_link_libraries(pwm_led_fade pico_stdlib hardware_pwm hardware_irq)
+pico_enable_stdio_uart(pwm_led_fade 1)
+pico_enable_stdio_usb(pwm_led_fade 0)

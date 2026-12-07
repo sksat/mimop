@@ -22,6 +22,7 @@ const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 pub struct Pico2System {
     pub system: Rp2350System,
     host_drive: essiun_core::board_io::GpioDrive,
+    host_adc: [Option<u32>; 4],
 }
 
 /// Default Pico 2 silicon: RP2350A QFN60, stepping A4.
@@ -47,6 +48,7 @@ impl Pico2System {
             ))
             .expect("board default variant"),
             host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_adc: [None; 4],
         }
     }
 
@@ -63,6 +65,7 @@ impl Pico2System {
             )
             .expect("board default variant"),
             host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_adc: [None; 4],
         }
     }
 
@@ -95,6 +98,11 @@ impl BoardSystem for Pico2System {
         self.system.set_fault_policy(fault_policy);
         self.system
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+        for (channel, millivolts) in self.host_adc.iter().enumerate() {
+            if let Some(mv) = millivolts {
+                self.system.periph.adc.set_channel_mv(channel, *mv);
+            }
+        }
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
@@ -749,7 +757,7 @@ impl essiun_core::board_io::BoardInput for Pico2System {
         essiun_core::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             buttons: Vec::new(),
-            adc_channels: 0,
+            adc_channels: 0b1111,
             paced_uart_ports: 0b11,
             reset: false,
         }
@@ -783,6 +791,21 @@ impl essiun_core::board_io::BoardInput for Pico2System {
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
         Ok(())
     }
+    fn set_adc_voltage(
+        &mut self,
+        channel: u8,
+        volts: f64,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        if channel >= 4 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
+            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts * 1000.0 + 0.5) as u32;
+        self.system.periph.adc.set_channel_mv(channel as usize, mv);
+        self.host_adc[channel as usize] = Some(mv);
+        Ok(())
+    }
 }
 
 impl essiun_core::board_io::BoardSignals for Pico2System {
@@ -796,6 +819,9 @@ impl essiun_core::board_io::BoardSignals for Pico2System {
     }
     fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
         self.host_drive
+    }
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
     }
     fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
         match port {
@@ -880,13 +906,38 @@ mod board_io_detail_tests {
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
     }
     #[test]
-    fn adc_is_not_advertised() {
-        let mut board = super::Pico2System::new();
-        assert_eq!(board.input_capabilities().adc_channels, 0);
+    fn host_adc_shadow_survives_reload_and_rejects_invalid_input() {
+        let mut board = Pico2System::new();
+        assert_eq!(board.input_capabilities().adc_channels, 0b1111);
+        assert_eq!(board.host_adc_millivolts(0), None);
+        board.set_adc_voltage(0, 1.650).unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        for volts in [f64::NAN, -1.0, u32::MAX as f64 / 1000.0 + 1.0] {
+            assert!(matches!(
+                board.set_adc_voltage(0, volts),
+                Err(InputError::InvalidArgument(_))
+            ));
+        }
         assert!(matches!(
-            board.set_adc_voltage(0, 1.0),
-            Err(InputError::Unsupported(_))
+            board.set_adc_voltage(4, 1.0),
+            Err(InputError::InvalidArgument(_))
         ));
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        let _ = BoardSystem::load_elf(&mut board, &[]);
+        assert_eq!(board.host_adc_millivolts(0), Some(1650));
+        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc.step(Tick(300));
+        assert_eq!(board.soc_mut().periph.adc.read(4), 1650 * 4095 / 3300);
+    }
+
+    #[test]
+    fn adc_voltage_validation_and_half_up_conversion() {
+        let mut board = Pico2System::new();
+        board.set_adc_voltage(0, 1.2345).unwrap();
+        assert_eq!(board.host_adc_millivolts(0), Some(1235));
+        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc.step(Tick(300));
+        assert_eq!(board.soc_mut().periph.adc.read(4), 1235 * 4095 / 3300);
     }
 
     #[test]
