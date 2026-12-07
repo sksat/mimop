@@ -899,7 +899,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
     };
+    // A restored board runs the variant stored in the file, not the board
+    // default `resolved_variant` describes.
     if args.verbose
+        && args.load_state.is_none()
         && let Some((config, set)) = &resolved_variant
     {
         errata_cmd::print_active(args.board, config, *set);
@@ -1194,6 +1197,19 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
     write_recorded_input(args, &report.applied)?;
     if let Some(path) = &args.save_state {
+        if let Some(at) = args.save_state_at
+            && sys.current_tick().0 < at
+        {
+            return Err(format!(
+                "--save-state-at {at} was not reached: execution stopped at tick {} ({}); no state was saved",
+                sys.current_tick().0,
+                if sys.is_halted() {
+                    "halted"
+                } else {
+                    "--timeout or --steps limit"
+                }
+            ));
+        }
         let bytes = sys.save_board_state()?;
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if args.save_state_at.is_some() {

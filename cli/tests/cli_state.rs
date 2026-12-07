@@ -143,6 +143,21 @@ fn state_option_errors_are_clear() {
             "earlier than restored tick",
         ),
         (
+            vec![
+                "run",
+                fw,
+                "--load-addr",
+                "0x20000100",
+                "--timeout",
+                "20",
+                "--save-state",
+                "unreached.state",
+                "--save-state-at",
+                "100",
+            ],
+            "--save-state-at 100 was not reached",
+        ),
+        (
             vec!["run", "--load-state", state, "--input", "missing.toml"],
             "cannot be combined with --input",
         ),
