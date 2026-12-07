@@ -232,6 +232,33 @@ fn run_and_check_print_warnings_on_pass_failure_and_halt() {
 }
 
 #[test]
+fn run_and_check_print_warning_once_when_post_run_recording_fails() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-record-error");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let elf = elf.to_str().unwrap();
+    let record = dir.path().join("missing").join("input.toml");
+    let record = record.to_str().unwrap();
+
+    for command in ["run", "check"] {
+        let output = run(&[
+            command,
+            elf,
+            "--steps",
+            "2",
+            "--mmio",
+            "lenient",
+            "--record-input",
+            record,
+        ]);
+        let stderr = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+        assert!(stderr.contains("error:"), "{command}: {stderr}");
+        assert!(stderr.contains(record), "{command}: {stderr}");
+        assert_lenient_warning(&output);
+    }
+}
+
+#[test]
 fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-semihost");
     let loop_elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);

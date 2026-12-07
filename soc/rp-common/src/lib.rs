@@ -19,6 +19,7 @@ pub mod elf;
 pub mod errata;
 pub mod gpio;
 pub mod io_bank;
+pub mod lenient_mmio;
 pub mod memory;
 pub mod multicore;
 pub mod pio;

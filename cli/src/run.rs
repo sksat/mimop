@@ -1192,7 +1192,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
         apply_startup_inputs(args, sys.as_mut())?;
         let loaded_soc = sys.take_rp2040_soc().unwrap();
-        return run_gdb_server(loaded_soc, gdb_port).map(|(board, result)| (board, result, None));
+        return run_gdb_server(loaded_soc, gdb_port).map(|(board, result)| {
+            print_lenient_mmio_warnings(board.as_ref());
+            (board, result, None)
+        });
     }
 
     if let Some(bmp_port) = args.bmp {
@@ -1229,6 +1232,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         // drop the cli board here and construct a fresh Pico wrapper
         // with the returned SoC for downstream assertion evaluation.
         let replaced = PicoSystem::from_soc(final_soc);
+        print_lenient_mmio_warnings(&replaced);
         return Ok((Box::new(replaced), result, None));
     }
 
@@ -1302,6 +1306,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let Some(compiled) = scenario_source {
         let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled)?;
         let (report, outcome) = outcome;
+        print_lenient_mmio_warnings(sys.as_ref());
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
@@ -1381,6 +1386,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             }
         }
     }
+
+    print_lenient_mmio_warnings(sys.as_ref());
 
     // Final RTT poll to flush any remaining data
     if let Some(ref mut reader) = rtt_reader
@@ -1669,7 +1676,6 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
     match execute(args) {
         Ok((board, result, scenario)) => {
-            print_lenient_mmio_warnings(board.as_ref());
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
                 print!("{}", text);

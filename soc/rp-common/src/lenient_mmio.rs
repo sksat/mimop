@@ -1,0 +1,96 @@
+//! RP atomic-alias and sub-word lane handling for lenient MMIO storage.
+
+use essiun_core::lenient_mmio::{LenientMmio, MmioWriteKind};
+
+/// Read the addressed lanes, decoding aliases only for register windows that have them.
+pub fn read(store: &LenientMmio, address: u32, width: u8, aliases: bool) -> Option<u32> {
+    let word = store.read(word_address(address, aliases));
+    let shift = match width {
+        1 => (address & 3) * 8,
+        2 => ((address >> 1) & 1) * 16,
+        _ => 0,
+    };
+    let mask = match width {
+        1 => 0xff,
+        2 => 0xffff,
+        4 => u32::MAX,
+        _ => return None,
+    };
+    Some((word >> shift) & mask)
+}
+
+/// Write the addressed lanes, using Normal semantics outside atomic-alias windows.
+pub fn write(store: &mut LenientMmio, address: u32, width: u8, value: u32, aliases: bool) -> bool {
+    let shift = match width {
+        1 => (address & 3) * 8,
+        2 => ((address >> 1) & 1) * 16,
+        _ => 0,
+    };
+    let lane_mask = match width {
+        1 => 0xff << shift,
+        2 => 0xffff << shift,
+        4 => u32::MAX,
+        _ => return false,
+    };
+    let kind = if aliases {
+        match (address >> 12) & 3 {
+            1 => MmioWriteKind::Xor,
+            2 => MmioWriteKind::Set,
+            3 => MmioWriteKind::Clr,
+            _ => MmioWriteKind::Normal,
+        }
+    } else {
+        MmioWriteKind::Normal
+    };
+    store.write(
+        word_address(address, aliases),
+        value << shift,
+        lane_mask,
+        kind,
+    );
+    true
+}
+
+fn word_address(address: u32, aliases: bool) -> u32 {
+    if aliases {
+        address & !0x3003
+    } else {
+        address & !3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: u32 = 0x4013_0000;
+
+    #[test]
+    fn aliased_writes_keep_atomic_lane_semantics() {
+        let mut store = LenientMmio::default();
+        assert!(write(&mut store, BASE, 4, 0x1122_3344, true));
+        assert!(write(&mut store, BASE + 0x2002, 1, 0xf0, true));
+
+        assert_eq!(read(&store, BASE, 4, true), Some(0x11f2_3344));
+        assert_eq!(read(&store, BASE + 0x2000, 4, true), Some(0x11f2_3344));
+    }
+
+    #[test]
+    fn non_aliased_writes_keep_alias_shaped_offsets_distinct() {
+        let mut store = LenientMmio::default();
+        assert!(write(&mut store, BASE, 4, 0x1122_3344, false));
+        assert!(write(&mut store, BASE + 0x2001, 1, 0xa5, false));
+
+        assert_eq!(read(&store, BASE, 4, false), Some(0x1122_3344));
+        assert_eq!(read(&store, BASE + 0x2000, 4, false), Some(0x0000_a500));
+        assert_eq!(read(&store, BASE + 0x2001, 1, false), Some(0xa5));
+    }
+
+    #[test]
+    fn invalid_widths_do_not_access_storage() {
+        let mut store = LenientMmio::default();
+        assert_eq!(read(&store, BASE, 3, true), None);
+        assert!(!write(&mut store, BASE, 3, 0xffff_ffff, true));
+        assert_eq!(read(&store, BASE, 4, true), Some(0));
+    }
+}

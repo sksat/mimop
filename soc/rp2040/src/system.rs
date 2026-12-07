@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use essiun_core::board::{FaultPolicy, LockupReport, UartRxAccept};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
-use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy, MmioWriteKind};
+use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
@@ -6860,19 +6860,7 @@ impl<'a> SystemBus<'a> {
             MmioAccessDirection::Read,
             width,
         );
-        let word = store.read(crate::silicon_map::canonical_word_address(address));
-        let shift = match width {
-            1 => (address & 3) * 8,
-            2 => ((address >> 1) & 1) * 16,
-            _ => 0,
-        };
-        let mask = match width {
-            1 => 0xff,
-            2 => 0xffff,
-            4 => u32::MAX,
-            _ => return None,
-        };
-        Some((word >> shift) & mask)
+        essiun_rp_common::lenient_mmio::read(store, address, width, slave.aliases)
     }
 
     #[cold]
@@ -6891,30 +6879,7 @@ impl<'a> SystemBus<'a> {
             MmioAccessDirection::Write,
             width,
         );
-        let shift = match width {
-            1 => (address & 3) * 8,
-            2 => ((address >> 1) & 1) * 16,
-            _ => 0,
-        };
-        let lane_mask = match width {
-            1 => 0xff << shift,
-            2 => 0xffff << shift,
-            4 => u32::MAX,
-            _ => return false,
-        };
-        let kind = match (address >> 12) & 3 {
-            1 => MmioWriteKind::Xor,
-            2 => MmioWriteKind::Set,
-            3 => MmioWriteKind::Clr,
-            _ => MmioWriteKind::Normal,
-        };
-        store.write(
-            crate::silicon_map::canonical_word_address(address),
-            value << shift,
-            lane_mask,
-            kind,
-        );
-        true
+        essiun_rp_common::lenient_mmio::write(store, address, width, value, slave.aliases)
     }
 }
 

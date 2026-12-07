@@ -13,6 +13,8 @@ const TBMAN: u32 = 0x4016_0000;
 const TRNG: u32 = 0x400f_0000;
 /// Gap between ADC (0x400a0000) and PWM (0x400a8000): not a slave.
 const HOLE: u32 = 0x400a_4000;
+const USB_DPRAM: u32 = 0x5010_0000;
+const OTP_DATA: u32 = 0x4013_0000;
 
 const STR: u16 = 0x6008;
 const LDR: u16 = 0x6808;
@@ -210,6 +212,42 @@ fn lenient_mode_still_halts_on_a_bus_hole() {
         );
         assert!(sys.lenient_mmio_warnings().is_empty(), "{policy:?}");
     }
+}
+
+#[test]
+fn usb_dpram_is_plain_storage_and_the_next_window_is_a_hole() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        write32(&mut sys, USB_DPRAM, 0x1122_3344);
+        write32(&mut sys, USB_DPRAM + 0x0ffc, 0xaabb_ccdd);
+        write8(&mut sys, USB_DPRAM + 1, 0xaa);
+
+        assert_eq!(read32(&mut sys, USB_DPRAM), 0x1122_aa44);
+        assert_eq!(read32(&mut sys, USB_DPRAM + 0x0ffc), 0xaabb_ccdd);
+
+        cpu(&mut sys).r[1] = USB_DPRAM + 0x1000;
+        sys.bus.sram_mut().load(PC, &LDR.to_le_bytes());
+        cpu(&mut sys).set_pc(PC);
+        sys.step_one();
+
+        assert!(sys.is_halted(), "{policy:?}");
+        assert!(
+            sys.halt_reason().unwrap().contains("Unmapped"),
+            "{policy:?}: {:?}",
+            sys.halt_reason()
+        );
+    }
+}
+
+#[test]
+fn otp_data_byte_writes_do_not_acquire_set_alias_semantics() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, OTP_DATA, 0x1122_3344);
+    write8(&mut sys, OTP_DATA + 0x2001, 0xa5);
+
+    assert_eq!(read32(&mut sys, OTP_DATA), 0x1122_3344);
+    assert_eq!(read32(&mut sys, OTP_DATA + 0x2000), 0x0000_a500);
+    assert_eq!(read8(&mut sys, OTP_DATA + 0x2001), 0xa5);
 }
 
 #[test]

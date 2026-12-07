@@ -5,6 +5,8 @@ use essiun_rp2040::system::Rp2040System;
 
 const PC: u32 = 0x2000_0000;
 const TBMAN: u32 = 0x4006_c000;
+const USB_DPRAM: u32 = 0x5010_0000;
+const XIP_CTRL: u32 = 0x1400_0000;
 const STR: u16 = 0x6008;
 const LDR: u16 = 0x6808;
 const STRB: u16 = 0x7008;
@@ -177,6 +179,35 @@ fn lenient_mode_still_halts_on_a_bus_hole() {
         Some("BusError(Unmapped { address: 1074167808 }) at core 0 PC=0x20000000, tick=0")
     );
     assert!(sys.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn usb_dpram_stays_on_the_modelled_path_in_both_policies() {
+    // DPRAM is modelled, including the alias decode `decode_mmio` applies
+    // to 0x5010_1000.. (unchanged here), so lenient mode must neither alter
+    // those accesses nor record them as unmodelled.
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        write32(&mut sys, USB_DPRAM, 0x1122_3344);
+        write32(&mut sys, USB_DPRAM + 0x0ffc, 0xaabb_ccdd);
+        write8(&mut sys, USB_DPRAM + 1, 0xaa);
+
+        assert_eq!(read32(&mut sys, USB_DPRAM), 0x1122_aa44);
+        assert_eq!(read32(&mut sys, USB_DPRAM + 0x0ffc), 0xaabb_ccdd);
+        assert_eq!(read32(&mut sys, USB_DPRAM + 0x1000), 0x1122_aa44);
+        assert!(!sys.is_halted(), "{policy:?}");
+        assert!(sys.lenient_mmio_warnings().is_empty(), "{policy:?}");
+    }
+}
+
+#[test]
+fn non_aliased_register_window_keeps_alias_shaped_offsets_distinct() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, XIP_CTRL, 0x1122_3344);
+    write8(&mut sys, XIP_CTRL + 0x2001, 0xa5);
+
+    assert_eq!(read32(&mut sys, XIP_CTRL), 0x1122_3344);
+    assert_eq!(read32(&mut sys, XIP_CTRL + 0x2000), 0x0000_a500);
 }
 
 #[test]
