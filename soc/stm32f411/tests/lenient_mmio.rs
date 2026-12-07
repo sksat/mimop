@@ -18,6 +18,8 @@ const I2C1_TRISE: u32 = I2C1 + 0x20;
 const SPI2: u32 = 0x4000_3800;
 /// Gap between USART2 and I2C1: RM0383 Table 1 assigns no peripheral here.
 const HOLE: u32 = 0x4000_4800;
+const I2C1_BIT5_ALIAS: u32 = 0x4200_0000 + (I2C1 - 0x4000_0000) * 32 + 5 * 4;
+const HOLE_BIT5_ALIAS: u32 = 0x4200_0000 + (HOLE - 0x4000_0000) * 32 + 5 * 4;
 const DMA_STREAM0: u32 = m::DMA2_BASE + 0x10;
 const SRAM_SCRATCH: u32 = m::SRAM_BASE + 0x1000;
 
@@ -175,6 +177,53 @@ fn warnings_keep_the_first_access_and_are_recorded_once_per_register() {
     );
     assert!(warnings[2].contains("register 0x40003800 in SPI2 (0x40003800)"));
     assert!(warnings[2].ends_with("first access: write32 at 0x40003800, tick 4, pc 0x08000040"));
+}
+
+#[test]
+fn peripheral_bit_band_alias_updates_one_bit_and_records_cpu_address() {
+    let mut sys = system(MmioPolicy::Lenient);
+    assert!(silicon_map::unmodelled_slave(I2C1));
+
+    write32(&mut sys, I2C1_BIT5_ALIAS, 1);
+    assert_eq!(read32(&mut sys, I2C1), 1 << 5);
+    assert_eq!(read32(&mut sys, I2C1_BIT5_ALIAS), 1);
+    assert_eq!(
+        sys.lenient_mmio_warnings(),
+        [format!(
+            "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write32 at {I2C1_BIT5_ALIAS:#010x}, tick 0, pc 0x08000040"
+        )]
+    );
+
+    write32(&mut sys, I2C1, 0xa5a5_5a5a | (1 << 5));
+    write32(&mut sys, I2C1_BIT5_ALIAS, 0);
+    assert_eq!(read32(&mut sys, I2C1), 0xa5a5_5a5a & !(1 << 5));
+    assert_eq!(read32(&mut sys, I2C1_BIT5_ALIAS), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+
+    use essiun_core::state::SaveState;
+    let bytes = sys.save_state().unwrap();
+    let warnings = sys.lenient_mmio_warnings();
+    let mut restored = system(MmioPolicy::Strict);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    assert_eq!(restored.lenient_mmio_warnings(), warnings);
+}
+
+#[test]
+fn peripheral_bit_band_alias_of_a_hole_still_halts() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+        sys.cpu_mut().r[1] = HOLE_BIT5_ALIAS;
+        load_instruction(&mut sys, LDR);
+        assert!(!sys.step_one(), "{policy:?}");
+        assert!(
+            sys.halt_reason().unwrap().contains("Unmapped"),
+            "{policy:?}: {:?}",
+            sys.halt_reason()
+        );
+        assert!(sys.lenient_mmio_warnings().is_empty());
+    }
 }
 
 #[test]

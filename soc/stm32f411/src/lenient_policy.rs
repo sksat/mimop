@@ -10,6 +10,11 @@ impl Stm32Policy {
     fn target(address: u32) -> u32 {
         Self::alias(address).map_or(address, |(target, _)| target)
     }
+    pub(crate) fn decode(address: u32) -> Option<(&'static str, u32, u32)> {
+        let target = Self::target(address);
+        let block = crate::silicon_map::unmodelled_block(target)?;
+        Some((block.name, block.base, target & !3))
+    }
     fn record(
         store: &mut LenientMmio,
         address: u32,
@@ -19,17 +24,8 @@ impl Stm32Policy {
         direction: MmioAccessDirection,
     ) -> Option<u32> {
         let target = Self::target(address);
-        let block = crate::silicon_map::unmodelled_block(target)?;
-        store.record_access(
-            block.name,
-            block.base,
-            target & !3,
-            target,
-            direction,
-            width,
-            tick,
-            pc,
-        );
+        let (name, base, word) = Self::decode(address)?;
+        store.record_access(name, base, word, address, direction, width, tick, pc);
         Some(target)
     }
 }

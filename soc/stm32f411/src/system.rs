@@ -847,10 +847,7 @@ impl Stm32f411System {
                 LenientMmio::from_state(
                     state,
                     crate::lenient_reset_values::RESET_VALUES,
-                    |address| {
-                        crate::silicon_map::unmodelled_block(address)
-                            .map(|block| (block.name, block.base, address & !3))
-                    },
+                    crate::lenient_policy::Stm32Policy::decode,
                 )
             })
             .transpose()?
