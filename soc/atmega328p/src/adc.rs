@@ -491,6 +491,13 @@ impl AvrAdc {
     }
 }
 
+impl essiun_core::state::RestoreState for AvrAdc {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

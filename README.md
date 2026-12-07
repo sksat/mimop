@@ -249,6 +249,10 @@ essiun run firmware.elf --trace --steps 100
 essiun run firmware.elf --board arduino-uno
 essiun run firmware.elf --board nucleo-f411re
 
+# Save at a tick boundary, then resume from the board recorded in the state file
+essiun run firmware.elf --save-state boot.state --save-state-at 200000
+essiun run --load-state boot.state --timeout 400000
+
 # Select silicon and override an erratum (--chip-rev is an alias for --stepping)
 essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
 
@@ -269,6 +273,12 @@ essiun check firmware.elf --fixture path/to/fixture.toml
 
 ELF, raw binary (`--load-addr`), UF2 and Intel HEX input formats are
 supported. Run `essiun run --help` for every option.
+
+`--save-state FILE` also saves when an ordinary run stops. With `--load-state`,
+`--timeout` is an absolute tick; if omitted, the run gets 100000 ticks after the
+restored tick. `--load-addr`, `--entry-point`, `--initial-sp`, and session inputs
+such as `--input`, `--stimulus`, VCD, and debugger options cannot be combined
+with `--load-state`. An explicit `--board` must match the saved board.
 
 ### Waveforms and timed input
 

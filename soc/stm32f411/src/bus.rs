@@ -174,9 +174,13 @@ pub struct Stm32f411Bus {
     pwr: Pwr,
     tim: [Tim; 8],
     dma: [Dma; 2],
+    #[serde(skip)]
     dma_servicing: bool,
+    #[serde(skip)]
     dma_active: bool,
+    #[serde(skip)]
     dma_irq_dirty: bool,
+    #[serde(skip)]
     dma_irq_active: bool,
     #[serde(skip)]
     next_tim_event: std::cell::Cell<Option<Tick>>,
@@ -190,11 +194,17 @@ pub struct Stm32f411Bus {
     events_dirty: std::cell::Cell<bool>,
     #[serde(skip)] // performance-only boundary cache generation
     boundary_generation: u64,
+    #[serde(skip)]
     tim_irq_dirty: bool,
+    #[serde(skip)]
     tim_irq_active: bool,
+    #[serde(skip)]
     serial_irq_dirty: bool,
+    #[serde(skip)]
     serial_irq_active: bool,
+    #[serde(skip)]
     exti_sample_dirty: bool,
+    #[serde(skip)]
     exti_irq_dirty: bool,
     unsupported: Option<String>,
     now: Tick,
@@ -204,6 +214,7 @@ pub struct Stm32f411Bus {
     serial_deadline_dirty: std::cell::Cell<bool>,
     #[serde(with = "sorted_reset")]
     reset: HashSet<PeripheralId>,
+    #[serde(skip)]
     pad_edges: Option<Vec<PadEdge>>,
 }
 
@@ -264,6 +275,11 @@ impl Drop for RccGuard<'_> {
 }
 
 impl Stm32f411Bus {
+    pub(crate) fn canonicalize_state(&mut self) {
+        for usart in &mut self.usart {
+            usart.sync(self.now);
+        }
+    }
     pub(crate) fn valid_saved_state(&self) -> bool {
         self.flash.len() == m::FLASH_SIZE as usize
             && self.sram.len() == m::SRAM_SIZE as usize
@@ -282,6 +298,16 @@ impl Stm32f411Bus {
             && self.dma.iter().all(Dma::valid_saved_state)
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.dma_servicing = false;
+        self.refresh_dma_active();
+        self.dma_irq_active = false;
+        self.dma_irq_dirty = true;
+        self.tim_irq_active = false;
+        self.tim_irq_dirty = true;
+        self.serial_irq_active = false;
+        self.serial_irq_dirty = true;
+        self.exti_sample_dirty = true;
+        self.exti_irq_dirty = true;
         self.next_tim_event.set(None);
         for entry in &self.tim_events {
             entry.set(None);
@@ -1327,6 +1353,132 @@ impl BusAccessor<()> for Stm32f411Bus {
     }
 }
 
+macro_rules! restore_noop {
+    ($($component:ty),+ $(,)?) => {
+        $(impl essiun_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+            fn rebuild_caches(&mut self) {}
+        })+
+    };
+}
+
+restore_noop!(Rcc, FlashInterface, Dbgmcu, Syscfg, Exti, Pwr);
+
+impl essiun_core::state::RestoreState for Stm32f411Bus {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if !self.valid_saved_state() {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "Stm32f411Bus state".into(),
+            ));
+        }
+        let Self {
+            flash: _,
+            sram: _,
+            rcc,
+            flash_if,
+            gpio,
+            usart,
+            pin_tx: _,
+            dbg,
+            syscfg,
+            exti,
+            pwr,
+            tim,
+            dma,
+            dma_servicing: _,
+            dma_active: _,
+            dma_irq_dirty: _,
+            dma_irq_active: _,
+            next_tim_event: _,
+            tim_events: _,
+            tim_deadline_dirty: _,
+            next_event: _,
+            events_dirty: _,
+            boundary_generation: _,
+            tim_irq_dirty: _,
+            tim_irq_active: _,
+            serial_irq_dirty: _,
+            serial_irq_active: _,
+            exti_sample_dirty: _,
+            exti_irq_dirty: _,
+            unsupported: _,
+            now: _,
+            next_serial_event: _,
+            serial_deadline_dirty: _,
+            reset: _,
+            pad_edges: _,
+        } = self;
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        check!(rcc, flash_if, dbg, syscfg, exti, pwr);
+        for component in gpio {
+            essiun_core::state::RestoreState::validate_restored(component)?;
+        }
+        for component in usart {
+            essiun_core::state::RestoreState::validate_restored(component)?;
+        }
+        for component in tim {
+            essiun_core::state::RestoreState::validate_restored(component)?;
+        }
+        for component in dma {
+            essiun_core::state::RestoreState::validate_restored(component)?;
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+        let Self {
+            flash: _,
+            sram: _,
+            rcc,
+            flash_if,
+            gpio,
+            usart,
+            pin_tx: _,
+            dbg,
+            syscfg,
+            exti,
+            pwr,
+            tim,
+            dma,
+            dma_servicing: _,
+            dma_active: _,
+            dma_irq_dirty: _,
+            dma_irq_active: _,
+            next_tim_event: _,
+            tim_events: _,
+            tim_deadline_dirty: _,
+            next_event: _,
+            events_dirty: _,
+            boundary_generation: _,
+            tim_irq_dirty: _,
+            tim_irq_active: _,
+            serial_irq_dirty: _,
+            serial_irq_active: _,
+            exti_sample_dirty: _,
+            exti_irq_dirty: _,
+            unsupported: _,
+            now: _,
+            next_serial_event: _,
+            serial_deadline_dirty: _,
+            reset: _,
+            pad_edges: _,
+        } = self;
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);
+        for component in gpio {
+            essiun_core::state::RestoreState::rebuild_caches(component);
+        }
+        for component in usart {
+            essiun_core::state::RestoreState::rebuild_caches(component);
+        }
+        for component in tim {
+            essiun_core::state::RestoreState::rebuild_caches(component);
+        }
+        for component in dma {
+            essiun_core::state::RestoreState::rebuild_caches(component);
+        }
+    }
+}
 #[cfg(test)]
 mod poll_tests {
     use super::*;

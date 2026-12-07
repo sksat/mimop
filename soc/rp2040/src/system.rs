@@ -85,6 +85,118 @@ pub struct Peripherals {
     uart_clock_refresh_at: Option<u64>,
 }
 
+macro_rules! restore_noop {
+    ($($component:ty),+ $(,)?) => {
+        $(impl essiun_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+            fn rebuild_caches(&mut self) {}
+        })+
+    };
+}
+
+restore_noop!(
+    Timer,
+    Rtc,
+    Clocks,
+    Xosc,
+    Pll,
+    Watchdog,
+    StubPeripheral,
+    Psm,
+    Resets,
+    Vreg,
+    LeniencyBits
+);
+
+impl essiun_core::state::RestoreState for Sio {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        essiun_core::state::RestoreState::validate_restored(&self.fifo)
+    }
+    fn rebuild_caches(&mut self) {
+        essiun_core::state::RestoreState::rebuild_caches(&mut self.fifo);
+    }
+}
+
+impl essiun_core::state::RestoreState for Peripherals {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        let Self {
+            sysinfo_variant: _,
+            sio,
+            timer,
+            adc,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            pio0,
+            pio1,
+            pwm,
+            rtc,
+            io_bank0,
+            stubs,
+            clocks,
+            xosc,
+            pll_sys,
+            pll_usb,
+            watchdog,
+            leniency,
+            psm,
+            resets,
+            vreg,
+            uart_clock_refresh_at: _,
+        } = self;
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        check!(
+            sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm, rtc, io_bank0,
+            clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+        );
+        for stub in stubs {
+            essiun_core::state::RestoreState::validate_restored(stub)?;
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        let Self {
+            sysinfo_variant: _,
+            sio,
+            timer,
+            adc,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            pio0,
+            pio1,
+            pwm,
+            rtc,
+            io_bank0,
+            stubs,
+            clocks,
+            xosc,
+            pll_sys,
+            pll_usb,
+            watchdog,
+            leniency,
+            psm,
+            resets,
+            vreg,
+            uart_clock_refresh_at: _,
+        } = self;
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        rebuild!(
+            sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm, rtc, io_bank0,
+            clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+        );
+        for stub in stubs {
+            essiun_core::state::RestoreState::rebuild_caches(stub);
+        }
+    }
+}
+
 impl Peripherals {
     fn update_uart_clock(&mut self, now: u64) {
         let ctrl = self.clocks.read(0x48);
@@ -2012,7 +2124,7 @@ pub struct Rp2040System {
     rom_send: Option<RomSend>,
     /// Per-core debugger halt flags (separate from error `halted`).
     /// When set, the corresponding core skips execution in `step_one()`.
-    // Host debugger state must be re-applied after restore.
+    // Debug halt is architectural while software breakpoint tables belong to the host.
     debug_halted: [bool; 2],
     /// Per-core flag to skip breakpoint check for one iteration after resume.
     /// Set by `resume()` when the core is currently at a breakpoint address,
@@ -2071,10 +2183,13 @@ impl Default for Rp2040System {
 impl essiun_core::state::SaveState for Rp2040System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
         essiun_core::state::encode_state(
-            "essiun-rp2040",
-            &postcard::to_allocvec(&self.variant)
-                .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
-            crate::state::RP2040_STATE_SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: "essiun-rp2040",
+                variant: &postcard::to_allocvec(&self.variant)
+                    .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+                schema_version: crate::state::RP2040_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
             &self.to_state(),
         )
     }
@@ -2142,63 +2257,6 @@ impl Rp2040System {
             errata,
             variant,
         } = self;
-        let Peripherals {
-            sysinfo_variant,
-            sio,
-            timer,
-            adc,
-            uart0,
-            uart1,
-            spi0,
-            spi1,
-            i2c0,
-            i2c1,
-            pio0,
-            pio1,
-            pwm,
-            rtc,
-            io_bank0,
-            stubs,
-            clocks,
-            xosc,
-            pll_sys,
-            pll_usb,
-            watchdog,
-            leniency,
-            psm,
-            resets,
-            vreg,
-            uart_clock_refresh_at,
-        } = periph;
-        // Every peripheral field is carried by the typed aggregate.
-        let _ = (
-            sysinfo_variant,
-            sio,
-            timer,
-            adc,
-            uart0,
-            uart1,
-            spi0,
-            spi1,
-            i2c0,
-            i2c1,
-            pio0,
-            pio1,
-            pwm,
-            rtc,
-            io_bank0,
-            stubs,
-            clocks,
-            xosc,
-            pll_sys,
-            pll_usb,
-            watchdog,
-            leniency,
-            psm,
-            resets,
-            vreg,
-            uart_clock_refresh_at,
-        );
         crate::state::Rp2040StateV1 {
             core0: core0.clone(),
             core1: core1.clone(),
@@ -2281,36 +2339,35 @@ impl Rp2040System {
                 .iter()
                 .zip(&expected_stubs)
                 .all(|(actual, expected)| actual.geometry() == expected.geometry())
-            || !system.periph.adc.valid_saved_state()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.adc).is_err()
             || system.periph.pwm.num_slices() != crate::pwm::NUM_SLICES
-            || !system.periph.sio.fifo.valid_saved_state()
-            || !system.periph.uart0.valid_saved_state()
-            || !system.periph.uart1.valid_saved_state()
-            || !system.periph.pio0.valid_saved_state()
-            || !system.periph.pio1.valid_saved_state()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.sio.fifo).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio1).is_err()
         {
             return Err(StateError::InvalidState("RP2040 state geometry".into()));
         }
-        if !system.periph.io_bank0.restore_caches() {
-            return Err(StateError::InvalidState(
-                "IO_BANK0 function selectors".into(),
-            ));
-        }
-        system.periph.pwm.restore_caches();
-        system.periph.uart0.restore_caches();
-        system.periph.uart1.restore_caches();
-        system.periph.sio.fifo.restore_caches();
-        system.dma.restore_caches();
-        system.periph.pio0.restore_caches();
-        system.periph.pio1.restore_caches();
+        essiun_core::state::RestoreState::validate_restored(&system.periph)?;
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
         system.bus.clear_code_lines();
         system.refresh_system_deadline();
         Ok(system)
     }
 
-    /// Fork the emulator without encoding an envelope.
+    /// Fork the emulator, retaining host software breakpoints and the resume hint.
     pub fn fork(&self) -> Self {
-        Self::from_state(self.to_state()).expect("valid RP2040 state")
+        let mut fork = Self::from_state(self.to_state()).expect("valid RP2040 state");
+        fork.breakpoints = self.breakpoints.clone();
+        fork.next_bp_id = self.next_bp_id;
+        fork.skip_bp_once = self.skip_bp_once;
+        fork
     }
 
     pub fn new() -> Self {
@@ -6757,6 +6814,20 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fork_retains_software_breakpoint_session() {
+        let mut source = super::Rp2040System::new();
+        source
+            .breakpoints
+            .insert(0x2000_0100, super::BreakpointId(7));
+        source.next_bp_id = 8;
+        source.skip_bp_once = [true, false];
+        let fork = source.fork();
+        assert_eq!(fork.breakpoints, source.breakpoints);
+        assert_eq!(fork.next_bp_id, source.next_bp_id);
+        assert_eq!(fork.skip_bp_once, source.skip_bp_once);
+    }
+
     #[test]
     fn systick_deadline_and_wfi_sleep() {
         let mut sys = Rp2040System::new();

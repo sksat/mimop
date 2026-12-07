@@ -674,9 +674,11 @@ impl Stm32f411System {
                 "pending unsupported SCS access".into(),
             ));
         }
+        let mut bus = bus.clone();
+        bus.canonicalize_state();
         Ok(crate::state::Stm32f411StateV1 {
             cpu: cpu.clone(),
-            bus: bus.clone(),
+            bus,
             scs: scs.clone(),
             tick: *tick,
             halt: halt.clone(),
@@ -692,7 +694,7 @@ impl Stm32f411System {
         state: crate::state::Stm32f411StateV1,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
-        if !state.bus.valid_saved_state() {
+        if essiun_core::state::RestoreState::validate_restored(&state.bus).is_err() {
             return Err(StateError::InvalidState("STM32F411 memory geometry".into()));
         }
         if state
@@ -707,7 +709,7 @@ impl Stm32f411System {
         let mut system = Self::new(state.hse_hz);
         system.cpu = state.cpu;
         system.bus = state.bus;
-        system.bus.restore_caches();
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.bus);
         system.scs = state.scs;
         system.tick = state.tick;
         system.halt = state.halt;
@@ -719,6 +721,7 @@ impl Stm32f411System {
         Ok(system)
     }
 
+    /// Fork architectural state; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
@@ -727,9 +730,12 @@ impl Stm32f411System {
 impl essiun_core::state::SaveState for Stm32f411System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
         essiun_core::state::encode_state(
-            "essiun-stm32f411",
-            &[],
-            crate::state::STM32F411_STATE_SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: "essiun-stm32f411",
+                variant: &[],
+                schema_version: crate::state::STM32F411_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
             &self.to_state()?,
         )
     }

@@ -673,6 +673,82 @@ pub struct Peripherals {
     pub hstx: Hstx,
 }
 
+impl essiun_core::state::RestoreState for crate::timer::Timer {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
+impl essiun_core::state::RestoreState for Sio {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        essiun_core::state::RestoreState::validate_restored(&self.fifo)
+    }
+    fn rebuild_caches(&mut self) {
+        essiun_core::state::RestoreState::rebuild_caches(&mut self.fifo);
+    }
+}
+
+impl essiun_core::state::RestoreState for Peripherals {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        let Self {
+            apb_active: _,
+            pwm_written: _,
+            sysctrl,
+            sio,
+            io_bank0,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            adc,
+            pwm,
+            timer0,
+            timer1,
+            pio0,
+            pio1,
+            pio2,
+            hstx,
+        } = self;
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        check!(
+            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
+            pio0, pio1, pio2, hstx
+        );
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        let Self {
+            apb_active: _,
+            pwm_written: _,
+            sysctrl,
+            sio,
+            io_bank0,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            adc,
+            pwm,
+            timer0,
+            timer1,
+            pio0,
+            pio1,
+            pio2,
+            hstx,
+        } = self;
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        rebuild!(
+            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
+            pio0, pio1, pio2, hstx
+        );
+    }
+}
+
 impl Peripherals {
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
     pub(crate) fn mark_apb_active(&mut self) {
@@ -12117,10 +12193,13 @@ mod host_input_contract_tests {
 impl essiun_core::state::SaveState for Rp2350System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
         essiun_core::state::encode_state(
-            "essiun-rp2350",
-            &postcard::to_allocvec(&self.variant)
-                .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
-            crate::state::RP2350_STATE_SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: "essiun-rp2350",
+                variant: &postcard::to_allocvec(&self.variant)
+                    .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+                schema_version: crate::state::RP2350_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
             &self.to_state(),
         )
     }
@@ -12176,7 +12255,7 @@ impl Rp2350System {
             resolved_gpio,
             resolved_gpio_hi,
             gpio_dirty,
-            batch_break,
+            batch_break: _,
             batched_ticks: _,        // diagnostic counter
             batch_windows: _,        // diagnostic counter
             fused_ticks: _,          // diagnostic counter
@@ -12264,7 +12343,6 @@ impl Rp2350System {
             resolved_gpio: resolved_gpio.clone(),
             resolved_gpio_hi: resolved_gpio_hi.clone(),
             gpio_dirty: *gpio_dirty,
-            batch_break: *batch_break,
             current_tick: *current_tick,
             halted: *halted,
             halt_reason: halt_reason.clone(),
@@ -12323,7 +12401,7 @@ impl Rp2350System {
         system.resolved_gpio = state.resolved_gpio;
         system.resolved_gpio_hi = state.resolved_gpio_hi;
         system.gpio_dirty = state.gpio_dirty;
-        system.batch_break = state.batch_break;
+        system.batch_break = false;
         system.current_tick = state.current_tick;
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;
@@ -12346,44 +12424,42 @@ impl Rp2350System {
                     _ => AdcLayout::RP2350A,
                 }
             || system.periph.sysctrl.sysinfo != crate::sysctrl::Sysinfo::new(system.variant)
-            || !system.periph.adc.valid_saved_state()
-            || !system.mpu0.valid_saved_state()
-            || !system.mpu1.valid_saved_state()
-            || !system.periph.sysctrl.watchdog.valid_saved_state()
-            || !system.dma.valid_saved_state()
-            || !system.periph.hstx.valid_saved_state()
-            || !system.periph.sio.fifo.valid_saved_state()
-            || !system.periph.uart0.valid_saved_state()
-            || !system.periph.uart1.valid_saved_state()
-            || !system.periph.pio0.valid_saved_state()
-            || !system.periph.pio1.valid_saved_state()
-            || !system.periph.pio2.valid_saved_state()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.adc).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.mpu0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.mpu1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.sysctrl.watchdog)
+                .is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.dma).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.hstx).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.sio.fifo).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio0).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio1).is_err()
+            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio2).is_err()
         {
             return Err(StateError::InvalidState("RP2350 state geometry".into()));
         }
-        if !system.periph.io_bank0.restore_caches() {
-            return Err(StateError::InvalidState(
-                "IO_BANK0 function selectors".into(),
-            ));
-        }
-        system.mpu0.restore_caches();
-        system.mpu1.restore_caches();
-        system.periph.sysctrl.watchdog.restore_caches();
-        system.periph.pwm.restore_caches();
-        system.periph.uart0.restore_caches();
-        system.periph.uart1.restore_caches();
-        system.dma.restore_caches();
+        essiun_core::state::RestoreState::validate_restored(&system.periph)?;
         for pio in [
             &mut system.periph.pio0,
             &mut system.periph.pio1,
             &mut system.periph.pio2,
         ] {
             pio.regmap = &RP2350_PIO_MAP;
-            pio.restore_caches();
         }
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
         Ok(system)
     }
 
+    /// Fork architectural state; host HSTX trace recording starts disabled in the copy.
     pub fn fork(&self) -> Self {
         Self::from_state(self.to_state()).expect("valid RP2350 state")
     }

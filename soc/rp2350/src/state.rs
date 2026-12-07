@@ -47,7 +47,6 @@ pub struct Rp2350StateV1 {
     pub(crate) resolved_gpio: GpioState,
     pub(crate) resolved_gpio_hi: GpioState,
     pub(crate) gpio_dirty: bool,
-    pub(crate) batch_break: bool,
     pub(crate) current_tick: Tick,
     pub(crate) halted: bool,
     pub(crate) halt_reason: Option<String>,
@@ -80,9 +79,12 @@ mod tests {
         .unwrap();
         let header_variant = postcard::to_allocvec(&other).unwrap();
         let bytes = essiun_core::state::encode_state(
-            "essiun-rp2350",
-            &header_variant,
-            1,
+            essiun_core::state::StateMeta {
+                id: "essiun-rp2350",
+                variant: &header_variant,
+                schema_version: 1,
+                firmware_fingerprint: None,
+            },
             &source.to_state(),
         )
         .unwrap();

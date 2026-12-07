@@ -16,6 +16,143 @@ fn firmware(path: &Path) {
 }
 
 #[test]
+fn restore_selects_board_from_header_and_rejects_mismatch() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-board-header");
+    let fw = dir.path().join("loop.bin");
+    let state = dir.path().join("loop.state");
+    firmware(&fw);
+    let saved = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000100",
+        "--save-state",
+        state.to_str().unwrap(),
+        "--timeout",
+        "60",
+    ]);
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--timeout",
+        "80",
+    ]);
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let mismatch = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+    ]);
+    let message = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(!mismatch.status.success());
+    assert!(
+        message.contains("arduino-uno") && message.contains("rp-pico"),
+        "{message}"
+    );
+}
+
+#[test]
+fn restore_rejects_firmware_only_options() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-options");
+    let state = dir.path().join("unused.state");
+    for (flag, value) in [
+        ("--load-addr", "0x20000000"),
+        ("--entry-point", "0x20000000"),
+        ("--initial-sp", "0x20001000"),
+    ] {
+        let output = run(&["run", "--load-state", state.to_str().unwrap(), flag, value]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("cannot be combined with --load-state")
+        );
+    }
+}
+
+#[test]
+fn omitted_timeout_is_relative_to_restored_tick() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-relative-timeout");
+    let fw = dir.path().join("loop.bin");
+    let middle = dir.path().join("middle.state");
+    let implicit = dir.path().join("implicit.state");
+    let explicit = dir.path().join("explicit.state");
+    firmware(&fw);
+    let first = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000100",
+        "--save-state",
+        middle.to_str().unwrap(),
+        "--timeout",
+        "60",
+    ]);
+    assert!(first.status.success());
+    let first = run(&[
+        "run",
+        "--load-state",
+        middle.to_str().unwrap(),
+        "--save-state",
+        implicit.to_str().unwrap(),
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let header = essiun_core::state::peek_state_header(&std::fs::read(&middle).unwrap()).unwrap();
+    assert_eq!(
+        header.firmware_fingerprint,
+        Some(essiun_core::state::firmware_fingerprint(
+            &std::fs::read(&fw).unwrap()
+        ))
+    );
+    let second = run(&[
+        "run",
+        "--load-state",
+        middle.to_str().unwrap(),
+        "--save-state",
+        explicit.to_str().unwrap(),
+        "--timeout",
+        "100060",
+    ]);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(
+        std::fs::read(implicit).unwrap(),
+        std::fs::read(explicit).unwrap()
+    );
+}
+
+#[test]
+fn restored_default_timeout_overflow_is_reported() {
+    use essiun_core::state::SaveState;
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-overflow");
+    let state = dir.path().join("late.state");
+    let mut board = essiun_rp_pico::PicoSystem::new();
+    board.soc_mut().current_tick = essiun_core::time::Tick(u64::MAX - 50);
+    std::fs::write(&state, board.save_state().unwrap()).unwrap();
+    let result = run(&["run", "--load-state", state.to_str().unwrap()]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("overflows u64"));
+}
+
+#[test]
 fn save_then_resume_matches_uninterrupted_uart_and_registers() {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-continuation");
     let fw = dir.path().join("uart.bin");
@@ -136,7 +273,7 @@ fn state_option_errors_are_clear() {
     for (args, text) in [
         (
             vec!["run", "--load-state", state, "--board", "xiao-rp2040"],
-            "state file was saved for board",
+            " disagrees with state file board",
         ),
         (
             vec!["run", "--load-state", state, "--timeout", "0"],
@@ -167,7 +304,7 @@ fn state_option_errors_are_clear() {
         ),
         (
             vec!["run", "--load-state", state, "--board", "pico2"],
-            "state file was saved for board",
+            " disagrees with state file board",
         ),
     ] {
         let result = run(&args);
@@ -250,8 +387,6 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
     );
     let resumed = run(&[
         "run",
-        "--board",
-        "arduino-uno",
         "--load-state",
         middle,
         "--save-state",
@@ -285,6 +420,78 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
     assert_eq!(
         std::fs::read(final_state).unwrap(),
         std::fs::read(reference_state).unwrap()
+    );
+}
+
+#[test]
+fn nucleo_f411re_save_resume_matches_uninterrupted() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-nucleo");
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-f411re"),
+        "hello",
+    ) else {
+        essiun_testkit::toolchain::require_toolchain_or_skip("Cortex-M4 toolchain unavailable");
+        return;
+    };
+    let fw = dir.path().join("hello.elf");
+    let middle = dir.path().join("middle.state");
+    let final_state = dir.path().join("final.state");
+    let reference_state = dir.path().join("reference.state");
+    std::fs::write(&fw, elf).unwrap();
+    let first = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "nucleo-f411re",
+        "--save-state",
+        middle.to_str().unwrap(),
+        "--timeout",
+        "100",
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        middle.to_str().unwrap(),
+        "--save-state",
+        final_state.to_str().unwrap(),
+        "--timeout",
+        "1000",
+    ]);
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let reference = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "nucleo-f411re",
+        "--save-state",
+        reference_state.to_str().unwrap(),
+        "--timeout",
+        "1000",
+    ]);
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let mut output = first.stdout;
+    output.extend(resumed.stdout);
+    assert_eq!(output, reference.stdout);
+    let resumed_bytes = std::fs::read(final_state).unwrap();
+    let reference_bytes = std::fs::read(reference_state).unwrap();
+    let lhs = essiun_core::state::state_payload_bytes(&resumed_bytes).unwrap();
+    let rhs = essiun_core::state::state_payload_bytes(&reference_bytes).unwrap();
+    assert!(
+        lhs == rhs,
+        "saved-state payload differs after Nucleo resume"
     );
 }
 
@@ -383,6 +590,81 @@ fn pico2_save_resume_matches_uninterrupted() {
     let wrong_board = run(&["run", "--load-state", mid, "--board", "xiao-rp2350"]);
     assert!(!wrong_board.status.success());
     assert!(
-        String::from_utf8_lossy(&wrong_board.stderr).contains("state file was saved for board")
+        String::from_utf8_lossy(&wrong_board.stderr).contains(" disagrees with state file board")
     );
+}
+
+#[test]
+fn xiao_board_save_resume_matches_uninterrupted() {
+    for (board, is_rp2350) in [("xiao-rp2040", false), ("xiao-rp2350", true)] {
+        let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-xiao");
+        let fw = dir
+            .path()
+            .join(if is_rp2350 { "loop.elf" } else { "loop.bin" });
+        if is_rp2350 {
+            pico2_elf(&fw);
+        } else {
+            firmware(&fw);
+        }
+        let mid = dir.path().join("mid.state");
+        let end = dir.path().join("end.state");
+        let reference = dir.path().join("reference.state");
+        let mut first = vec!["run", fw.to_str().unwrap(), "--board", board, "--trace"];
+        if !is_rp2350 {
+            first.extend(["--load-addr", "0x20000100"]);
+        }
+        first.extend([
+            "--save-state",
+            mid.to_str().unwrap(),
+            "--save-state-at",
+            "60",
+            "--timeout",
+            "160",
+        ]);
+        let first = run(&first);
+        assert!(
+            first.status.success(),
+            "{board}: {}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        let resumed = run(&[
+            "run",
+            "--load-state",
+            mid.to_str().unwrap(),
+            "--save-state",
+            end.to_str().unwrap(),
+            "--trace",
+            "--timeout",
+            "160",
+        ]);
+        assert!(
+            resumed.status.success(),
+            "{board}: {}",
+            String::from_utf8_lossy(&resumed.stderr)
+        );
+        let mut full = vec!["run", fw.to_str().unwrap(), "--board", board, "--trace"];
+        if !is_rp2350 {
+            full.extend(["--load-addr", "0x20000100"]);
+        }
+        full.extend([
+            "--save-state",
+            reference.to_str().unwrap(),
+            "--timeout",
+            "160",
+        ]);
+        let full = run(&full);
+        assert!(
+            full.status.success(),
+            "{board}: {}",
+            String::from_utf8_lossy(&full.stderr)
+        );
+        let mut output = first.stdout;
+        output.extend(resumed.stdout);
+        assert_eq!(output, full.stdout, "{board}");
+        assert_eq!(
+            std::fs::read(end).unwrap(),
+            std::fs::read(reference).unwrap(),
+            "{board}"
+        );
+    }
 }

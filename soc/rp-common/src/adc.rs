@@ -708,6 +708,19 @@ impl Adc {
     }
 }
 
+impl essiun_core::state::RestoreState for Adc {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Adc state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

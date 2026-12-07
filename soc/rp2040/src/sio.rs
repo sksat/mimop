@@ -465,6 +465,20 @@ impl Sio {
     }
 }
 
+impl essiun_core::state::RestoreState for InterCoreFifo {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "InterCoreFifo state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -393,6 +393,23 @@ impl DreqSource for Spi {
     }
 }
 
+impl essiun_core::state::RestoreState for Spi {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.tx_fifo.len() <= FIFO_DEPTH
+            && self.rx_fifo.len() <= FIFO_DEPTH
+            && self.cpsr & !CPSR_MASK == 0
+            && self.cpsr & 1 == 0
+        {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Spi FIFO or register state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

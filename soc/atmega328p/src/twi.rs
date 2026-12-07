@@ -276,6 +276,10 @@ impl Default for AvrTwi {
 }
 
 impl AvrTwi {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.action_cycles > 0 && (self.action == PendingAction::None || self.countdown > 0)
+    }
+
     pub fn reset(&mut self) {
         *self = Self {
             action_cycles: self.action_cycles,
@@ -951,5 +955,32 @@ mod tests {
             prop_assert_eq!(twsr & TWS_MASK, TW_START);
             prop_assert_eq!(twsr & TWPS_MASK, twps);
         }
+    }
+}
+
+impl essiun_core::state::RestoreState for AvrTwi {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "AvrTwi state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
+#[cfg(test)]
+mod restore_validation_tests {
+    use super::*;
+    use essiun_core::state::RestoreState;
+
+    #[test]
+    fn rejects_zero_action_countdown() {
+        let mut twi = AvrTwi::new();
+        twi.action = PendingAction::Start;
+        twi.countdown = 0;
+        assert!(twi.validate_restored().is_err());
     }
 }

@@ -1,5 +1,6 @@
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::debug::DebugTarget;
 use essiun_core::state::{SaveState, StateError};
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
@@ -97,4 +98,17 @@ fn attached_circuit_is_rejected() {
     })
     .unwrap();
     assert!(matches!(pico.save_state(), Err(StateError::Unsupported(_))));
+}
+
+#[test]
+fn board_fork_retains_software_breakpoints() {
+    let mut source = board();
+    source.soc_mut().set_breakpoint(0x2000_0100).unwrap();
+    let fork = source.fork().unwrap();
+    assert!(fork.soc().has_breakpoint_at(0x2000_0100));
+    let mut restored = PicoSystem::new();
+    restored
+        .restore_state(&source.save_state().unwrap())
+        .unwrap();
+    assert!(!restored.soc().has_breakpoint_at(0x2000_0100));
 }

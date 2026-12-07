@@ -142,6 +142,21 @@ const CTRL_EN: u32 = 1 << 0;
 const CTRL_DATA_SIZE_SHIFT: u32 = 2;
 const CTRL_DATA_SIZE_MASK: u32 = 0x3 << CTRL_DATA_SIZE_SHIFT;
 const CTRL_INCR_READ: u32 = 1 << 4;
+
+impl<const N: usize> essiun_core::state::RestoreState for DmaControllerN<N> {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "DmaControllerN<const N: usize> state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 const CTRL_INCR_WRITE: u32 = 1 << 5;
 #[cfg(test)]

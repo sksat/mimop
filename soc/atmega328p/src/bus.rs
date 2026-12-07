@@ -310,6 +310,13 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
     }
 }
 
+impl essiun_core::state::RestoreState for Atmega328pBus {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

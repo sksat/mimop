@@ -21,14 +21,26 @@ pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
     host_drive: essiun_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
+    firmware_fingerprint: Option<[u8; 32]>,
 }
 
 impl ArduinoUnoSystem {
+    /// SHA-256 of the exact firmware image bytes passed to the loader.
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+
+    /// Record the firmware image provenance used in a saved-state header.
+    pub fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        self.firmware_fingerprint = fingerprint;
+    }
+
     pub fn new() -> Self {
         let mut board = Self {
             system: Atmega328pSystem::new(),
             host_drive: essiun_core::board_io::GpioDrive::default(),
             host_adc: [None; 6],
+            firmware_fingerprint: None,
         };
         board.apply_host_drive();
         board
@@ -77,6 +89,7 @@ impl BoardSystem for ArduinoUnoSystem {
         self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
+        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded,
             bytes_loaded,
@@ -157,6 +170,7 @@ impl BoardSystem for ArduinoUnoSystem {
             self.host_adc = [None; 6];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
+            self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
             Ok(LoadResult {
                 segments_loaded: 1,
                 bytes_loaded,

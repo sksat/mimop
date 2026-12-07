@@ -378,6 +378,13 @@ impl AvrSpi {
     }
 }
 
+impl essiun_core::state::RestoreState for AvrSpi {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

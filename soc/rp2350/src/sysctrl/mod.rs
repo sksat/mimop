@@ -60,6 +60,89 @@ pub struct SysCtrl {
     clk_sys_programmed: bool,
     uart_clock_refresh_at: Option<u64>,
 }
+
+macro_rules! restore_noop {
+    ($($component:ty),+ $(,)?) => {
+        $(impl essiun_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+            fn rebuild_caches(&mut self) {}
+        })+
+    };
+}
+
+restore_noop!(
+    Clocks,
+    Resets,
+    Xosc,
+    Pll,
+    Ticks,
+    Pads,
+    IoQspi,
+    Bootram,
+    Sysinfo,
+    Syscfg,
+    Psm,
+    Usb,
+    LeniencyBits
+);
+
+impl essiun_core::state::RestoreState for SysCtrl {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        let Self {
+            clocks,
+            resets,
+            xosc,
+            pll_sys,
+            pll_usb,
+            ticks,
+            pads,
+            io_qspi,
+            bootram,
+            sysinfo,
+            syscfg,
+            watchdog,
+            psm,
+            usb,
+            leniency,
+            clock_config_pending: _,
+            clk_sys_programmed: _,
+            uart_clock_refresh_at: _,
+        } = self;
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        check!(
+            clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo, syscfg,
+            watchdog, psm, usb, leniency
+        );
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        let Self {
+            clocks,
+            resets,
+            xosc,
+            pll_sys,
+            pll_usb,
+            ticks,
+            pads,
+            io_qspi,
+            bootram,
+            sysinfo,
+            syscfg,
+            watchdog,
+            psm,
+            usb,
+            leniency,
+            clock_config_pending: _,
+            clk_sys_programmed: _,
+            uart_clock_refresh_at: _,
+        } = self;
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        rebuild!(
+            clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo, syscfg,
+            watchdog, psm, usb, leniency
+        );
+    }
+}
 impl SysCtrl {
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {
         self.clocks

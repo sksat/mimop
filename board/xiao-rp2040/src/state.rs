@@ -22,6 +22,7 @@ struct XiaoRp2040StateV1 {
 impl SaveState for XiaoRp2040System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
         let Self {
+            firmware_fingerprint,
             system,
             bootsel_pressed,
             circuit,
@@ -37,9 +38,12 @@ impl SaveState for XiaoRp2040System {
         // Button labels describe circuit devices; without a circuit they have no meaning.
         debug_assert!(button_labels.is_empty());
         encode_state(
-            BOARD_ID,
-            &[],
-            SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: BOARD_ID,
+                variant: &essiun_core::state::variant_bytes(&system.variant())?,
+                schema_version: SCHEMA_VERSION,
+                firmware_fingerprint: *firmware_fingerprint,
+            },
             &XiaoRp2040StateV1 {
                 soc: system.to_state(),
                 bootsel_pressed: *bootsel_pressed,
@@ -56,7 +60,8 @@ impl SaveState for XiaoRp2040System {
                 "an external circuit is attached".into(),
             ));
         }
-        let (_, state): (_, XiaoRp2040StateV1) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, XiaoRp2040StateV1) =
+            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         let XiaoRp2040StateV1 {
             soc,
             bootsel_pressed,
@@ -66,6 +71,7 @@ impl SaveState for XiaoRp2040System {
         } = state;
         let system = Rp2040System::from_state(soc)?;
         *self = Self {
+            firmware_fingerprint: header.firmware_fingerprint,
             system,
             bootsel_pressed,
             circuit: None,
@@ -81,11 +87,72 @@ impl SaveState for XiaoRp2040System {
 }
 
 impl XiaoRp2040System {
-    /// Make an independent copy of the complete board state.
+    /// Make an independent copy, retaining software breakpoints, their next ID,
+    /// and the skip-once resume hint. A saved state file excludes these host values.
     pub fn fork(&self) -> Result<Self, StateError> {
         let bytes = self.save_state()?;
         let mut fork = Self::new();
         fork.restore_state(&bytes)?;
+        fork.system = self.system.fork();
         Ok(fork)
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+
+    #[test]
+    fn default_payload_hash() {
+        assert_eq!(SCHEMA_VERSION, 1);
+        let bytes = XiaoRp2040System::new().save_state().unwrap();
+        let payload = state_payload_bytes(&bytes).unwrap();
+        let hash = firmware_fingerprint(&payload)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hash, "80ce79b2859c879d4f21c79bf072ab2cdbf701a54747d60d1927f2da81bd200c",
+            "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
+        );
+    }
+    #[test]
+    fn firmware_fingerprint_is_header_provenance() {
+        let mut source = XiaoRp2040System::new();
+        source.set_firmware_fingerprint(Some([7; 32]));
+        let bytes = source.save_state().unwrap();
+        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        assert_eq!(header.firmware_fingerprint, Some([7; 32]));
+        assert_eq!(
+            header.variant,
+            essiun_core::state::variant_bytes(&source.system.variant()).unwrap()
+        );
+        let mut restored = XiaoRp2040System::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
+        assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
+    }
+    #[test]
+    fn exercised_payload_hash() {
+        assert_eq!(SCHEMA_VERSION, 1);
+        let mut board = XiaoRp2040System::new();
+        let base = 0x2000_0100;
+        board
+            .system
+            .bus
+            .sram_mut()
+            .load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
+        board.system.core0.cpu.pc = base;
+        board.system.run_until(essiun_core::time::Tick(100));
+        let bytes = board.save_state().unwrap();
+        let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hash, "09e1f61d221b1945476035e8a454e483c03c666c9979e00ec3a60e32367f7387",
+            "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
+        );
     }
 }

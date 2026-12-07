@@ -111,6 +111,7 @@ pub struct XiaoRp2350System {
     pub system: Rp2350System,
     host_drive: essiun_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 3],
+    firmware_fingerprint: Option<[u8; 32]>,
 }
 
 /// Default XIAO RP2350 silicon: RP2350A QFN60, stepping A4.
@@ -121,6 +122,16 @@ pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
     essiun_rp_common::errata::ChipVariant::rp2350_default();
 
 impl XiaoRp2350System {
+    /// SHA-256 of the exact firmware image bytes passed to the loader.
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+
+    /// Record the firmware image provenance used in a saved-state header.
+    pub fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        self.firmware_fingerprint = fingerprint;
+    }
+
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
     ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
@@ -137,11 +148,13 @@ impl XiaoRp2350System {
             .expect("board default variant"),
             host_drive: essiun_core::board_io::GpioDrive::default(),
             host_adc: [None; 3],
+            firmware_fingerprint: None,
         }
     }
 
     pub fn with_arch(arch: ArchSel) -> Self {
         Self {
+            firmware_fingerprint: None,
             system: Rp2350System::with_arch_and_errata(
                 arch,
                 essiun_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
@@ -206,6 +219,7 @@ impl BoardSystem for XiaoRp2350System {
             }
         }
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
+        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
             bytes_loaded: result.bytes_loaded,

@@ -1017,6 +1017,21 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
     }
 }
 
+impl essiun_core::state::RestoreState for Mpu {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Mpu state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

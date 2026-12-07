@@ -136,6 +136,20 @@ impl IoBank0 {
     }
 }
 
+impl essiun_core::state::RestoreState for IoBank0 {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.funcsel.len() <= 64 && self.funcsel.iter().all(|&f| f <= 31) {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "IoBank0 state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::IoBank0;

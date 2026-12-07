@@ -336,3 +336,10 @@ impl GpioPort {
         out
     }
 }
+
+impl essiun_core::state::RestoreState for GpioPort {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}

@@ -695,6 +695,21 @@ impl Timer16 {
     }
 }
 
+impl essiun_core::state::RestoreState for Timer8 {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_timer2_table();
+    }
+}
+
+impl essiun_core::state::RestoreState for Timer16 {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

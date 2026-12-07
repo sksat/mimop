@@ -1701,10 +1701,36 @@ impl Atmega328pSystem {
         state: crate::state::Atmega328pStateV1,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
-        if state.flash.len() != FLASH_SIZE
-            || !state.eeprom.valid_saved_state()
-            || !state.usart0.valid_saved_state()
-        {
+        let crate::state::Atmega328pStateV1 {
+            cpu: _,
+            flash: _,
+            bus,
+            gpio,
+            usart0,
+            timer0,
+            timer1,
+            timer2,
+            adc,
+            ac,
+            spi,
+            twi,
+            eeprom,
+            extint,
+            wdt,
+            current_tick: _,
+            halted: _,
+            halt_reason: _,
+            irq_inhibit: _,
+            timer1_tcnt_h_snap: _,
+            timer1_icr_h_snap: _,
+            adc_result_snap: _,
+            spi_spsr_snap: _,
+        } = &state;
+        macro_rules! check { ($($component:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($component)?;)+ }; }
+        check!(
+            bus, gpio, usart0, timer0, timer1, timer2, adc, ac, spi, twi, eeprom, extint, wdt
+        );
+        if state.flash.len() != FLASH_SIZE {
             return Err(StateError::InvalidState("ATmega328P state geometry".into()));
         }
         let mut system = Self::new();
@@ -1716,7 +1742,6 @@ impl Atmega328pSystem {
         system.timer0 = state.timer0;
         system.timer1 = state.timer1;
         system.timer2 = state.timer2;
-        system.timer2.restore_timer2_table();
         system.adc = state.adc;
         system.ac = state.ac;
         system.spi = state.spi;
@@ -1732,6 +1757,22 @@ impl Atmega328pSystem {
         system.timer1_icr_h_snap = state.timer1_icr_h_snap;
         system.adc_result_snap = state.adc_result_snap;
         system.spi_spsr_snap = state.spi_spsr_snap;
+        macro_rules! rebuild { ($($component:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($component);)+ }; }
+        rebuild!(
+            &mut system.bus,
+            &mut system.gpio,
+            &mut system.usart0,
+            &mut system.timer0,
+            &mut system.timer1,
+            &mut system.timer2,
+            &mut system.adc,
+            &mut system.ac,
+            &mut system.spi,
+            &mut system.twi,
+            &mut system.eeprom,
+            &mut system.extint,
+            &mut system.wdt
+        );
         Ok(system)
     }
 
@@ -1743,9 +1784,12 @@ impl Atmega328pSystem {
 impl essiun_core::state::SaveState for Atmega328pSystem {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
         essiun_core::state::encode_state(
-            "essiun-atmega328p",
-            &[],
-            crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: "essiun-atmega328p",
+                variant: &[],
+                schema_version: crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
             &self.to_state()?,
         )
     }

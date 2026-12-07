@@ -35,9 +35,20 @@ pub struct NucleoF411reSystem {
     host_drive: GpioDrive,
     button_pressed: bool,
     next_rx_start: u64,
+    firmware_fingerprint: Option<[u8; 32]>,
 }
 
 impl NucleoF411reSystem {
+    /// SHA-256 of the exact firmware image bytes passed to the loader.
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+
+    /// Record the firmware image provenance used in a saved-state header.
+    pub fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        self.firmware_fingerprint = fingerprint;
+    }
+
     /// Construct a reset board with released B1 pulled high.
     pub fn new() -> Self {
         let mut board = Self {
@@ -45,6 +56,7 @@ impl NucleoF411reSystem {
             host_drive: GpioDrive::default(),
             button_pressed: false,
             next_rx_start: 0,
+            firmware_fingerprint: None,
         };
         board.apply_inputs();
         board
@@ -137,6 +149,7 @@ impl BoardSystem for NucleoF411reSystem {
         self.system.set_fault_policy(policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
+        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,

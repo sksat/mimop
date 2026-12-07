@@ -279,6 +279,7 @@ pub struct Hstx {
     pad_p: u8,
     pad_n: u8,
 
+    #[serde(skip)]
     trace: Option<Trace>,
 }
 
@@ -294,10 +295,6 @@ impl Hstx {
         self.fifo.len() <= HSTX_FIFO_DEPTH
             && self.clk_phase < 2 * self.clkdiv()
             && self.shreg_count <= self.n_shifts()
-            && self
-                .trace
-                .as_ref()
-                .is_none_or(|trace| trace.cap > 0 && trace.buf.len() <= trace.cap)
     }
 
     /// Power-on / reset state.
@@ -729,6 +726,18 @@ impl Hstx {
     }
 }
 
+impl essiun_core::state::RestoreState for Hstx {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Hstx state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}
 #[cfg(test)]
 #[path = "hstx_tests.rs"]
 mod tests;

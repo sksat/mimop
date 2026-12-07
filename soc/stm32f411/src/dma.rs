@@ -484,3 +484,16 @@ impl Dma {
             || flags & FEIF != 0 && s.fcr & (FCR_FEIE) != 0
     }
 }
+
+impl essiun_core::state::RestoreState for Dma {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Dma state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}

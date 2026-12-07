@@ -89,8 +89,26 @@ fn failed_restore_is_atomic() {
     use essiun_core::state::encode_state;
     let source = loop_firmware();
     let good = source.save_state().unwrap();
-    let wrong_id = encode_state("wrong-rp2350", &[], 1, &source.to_state()).unwrap();
-    let wrong_schema = encode_state("essiun-rp2350", &[], 2, &source.to_state()).unwrap();
+    let wrong_id = encode_state(
+        essiun_core::state::StateMeta {
+            id: "wrong-rp2350",
+            variant: &[],
+            schema_version: 1,
+            firmware_fingerprint: None,
+        },
+        &source.to_state(),
+    )
+    .unwrap();
+    let wrong_schema = encode_state(
+        essiun_core::state::StateMeta {
+            id: "essiun-rp2350",
+            variant: &[],
+            schema_version: 2,
+            firmware_fingerprint: None,
+        },
+        &source.to_state(),
+    )
+    .unwrap();
     let mut corrupt = good.clone();
     corrupt[30] ^= 0x80;
     let mut target = loop_firmware();

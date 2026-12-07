@@ -736,6 +736,19 @@ impl DreqSource for I2c {
     }
 }
 
+impl essiun_core::state::RestoreState for I2c {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.tx_fifo.len() <= FIFO_DEPTH && self.rx_fifo.len() <= FIFO_DEPTH {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "I2c FIFO or register state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

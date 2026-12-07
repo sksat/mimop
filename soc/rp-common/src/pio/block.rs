@@ -830,6 +830,20 @@ pub struct PioSmSnapshot {
 // Tests
 // ===========================================================================
 
+impl essiun_core::state::RestoreState for PioBlock {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "PioBlock state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::super::instruction::*;

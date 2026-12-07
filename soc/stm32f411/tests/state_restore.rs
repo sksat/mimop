@@ -109,8 +109,26 @@ fn failed_restore_is_atomic() {
     let before = target.save_state().unwrap();
     let mut bad = source.clone();
     bad[20] ^= 1;
-    let wrong_id = essiun_core::state::encode_state("other", &[], 1, &0u8).unwrap();
-    let wrong_schema = essiun_core::state::encode_state("essiun-stm32f411", &[], 2, &0u8).unwrap();
+    let wrong_id = essiun_core::state::encode_state(
+        essiun_core::state::StateMeta {
+            id: "other",
+            variant: &[],
+            schema_version: 1,
+            firmware_fingerprint: None,
+        },
+        &0u8,
+    )
+    .unwrap();
+    let wrong_schema = essiun_core::state::encode_state(
+        essiun_core::state::StateMeta {
+            id: "essiun-stm32f411",
+            variant: &[],
+            schema_version: 2,
+            firmware_fingerprint: None,
+        },
+        &0u8,
+    )
+    .unwrap();
     for bytes in [
         &bad[..],
         &source[..source.len() - 1],

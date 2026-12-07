@@ -30,7 +30,7 @@ use crate::output;
 use crate::rtt_reader::RttReader;
 
 /// Board selection for the emulator.
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Board {
     /// Raspberry Pi Pico (RP2040)
     Pico,
@@ -48,6 +48,17 @@ pub enum Board {
     /// ST Nucleo-F411RE (STM32F411RE)
     #[value(name = "nucleo-f411re")]
     NucleoF411re,
+}
+
+fn board_id(board: Board) -> &'static str {
+    match board {
+        Board::Pico => "rp-pico",
+        Board::XiaoRp2040 => "xiao-rp2040",
+        Board::Pico2 => "rp-pico2",
+        Board::XiaoRp2350 => "xiao-rp2350",
+        Board::ArduinoUno => "arduino-uno",
+        Board::NucleoF411re => "nucleo-f411re",
+    }
 }
 
 /// `--fault-policy` values (boards with architectural fault delivery:
@@ -89,8 +100,8 @@ pub struct RunArgs {
     pub load_state: Option<PathBuf>,
 
     /// Board to emulate
-    #[arg(long, value_enum, default_value_t = Board::Pico)]
-    pub board: Board,
+    #[arg(long, value_enum)]
+    pub board: Option<Board>,
 
     #[command(flatten)]
     pub variant: VariantArgs,
@@ -99,7 +110,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Stop at this virtual tick (default: 100000; with --semihosting: 10 s of virtual time)
+    /// Absolute virtual tick limit (on restore, default is restored tick + 100000)
     #[arg(long)]
     pub timeout: Option<u64>,
 
@@ -267,7 +278,7 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 }
 
 pub(crate) trait CliBoard:
-    BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals
+    BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals + SaveState
 {
     /// A halted CPU cannot advance timed UART frames; make queued output visible.
     fn flush_uart_on_halt(&mut self) {}
@@ -307,8 +318,13 @@ pub(crate) trait CliBoard:
     /// Load firmware from raw bytes. Board-specific format detection.
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String>;
 
-    fn save_board_state(&self) -> Result<Vec<u8>, String>;
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String>;
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
 
     /// Profiling counters for the result summary. Boards that track
     /// profiling (RP2040) override this; others report empty counters.
@@ -344,12 +360,8 @@ pub(crate) trait CliBoard:
 }
 
 impl CliBoard for PicoSystem {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        PicoSystem::set_firmware_fingerprint(self, fingerprint);
     }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
@@ -433,12 +445,8 @@ impl CliBoard for PicoSystem {
 }
 
 impl CliBoard for XiaoRp2040System {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        XiaoRp2040System::set_firmware_fingerprint(self, fingerprint);
     }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
@@ -522,11 +530,8 @@ impl CliBoard for XiaoRp2040System {
 }
 
 impl CliBoard for Pico2System {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        Pico2System::set_firmware_fingerprint(self, fingerprint);
     }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
@@ -559,11 +564,8 @@ impl CliBoard for Pico2System {
 }
 
 impl CliBoard for XiaoRp2350System {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        XiaoRp2350System::set_firmware_fingerprint(self, fingerprint);
     }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
@@ -596,11 +598,8 @@ impl CliBoard for XiaoRp2350System {
 }
 
 impl CliBoard for ArduinoUnoSystem {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        ArduinoUnoSystem::set_firmware_fingerprint(self, fingerprint);
     }
     fn print_trace_line(&self, regs: bool) {
         output::print_avr_trace_line(self.soc(), regs);
@@ -635,11 +634,8 @@ impl CliBoard for ArduinoUnoSystem {
 }
 
 impl CliBoard for NucleoF411reSystem {
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        self.save_state().map_err(|e| e.to_string())
-    }
-    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.restore_state(bytes).map_err(|e| e.to_string())
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        NucleoF411reSystem::set_firmware_fingerprint(self, fingerprint);
     }
     fn print_trace_line(&self, regs: bool) {
         output::print_f411_trace_line(self.soc(), regs);
@@ -798,6 +794,13 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
 }
 
 fn validate_state_options(args: &RunArgs) -> Result<(), String> {
+    if args.load_state.is_some()
+        && (args.load_addr.is_some() || args.entry_point.is_some() || args.initial_sp.is_some())
+    {
+        return Err(
+            "--load-addr/--entry-point/--initial-sp cannot be combined with --load-state".into(),
+        );
+    }
     if args.load_state.is_some() && args.firmware.is_some() {
         return Err("firmware cannot be combined with --load-state".into());
     }
@@ -873,7 +876,39 @@ pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     validate_state_options(args)?;
-    let resolved_variant = errata_cmd::resolve(args.board, &args.variant)?;
+    let state_bytes = if let Some(path) = &args.load_state {
+        Some(
+            std::fs::read(path)
+                .map_err(|e| format!("failed to read state {}: {e}", path.display()))?,
+        )
+    } else {
+        None
+    };
+    let board = if let Some(bytes) = &state_bytes {
+        let header = essiun_core::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
+        let from_file = match header.id.as_str() {
+            "rp-pico" => Board::Pico,
+            "xiao-rp2040" => Board::XiaoRp2040,
+            "rp-pico2" => Board::Pico2,
+            "xiao-rp2350" => Board::XiaoRp2350,
+            "arduino-uno" => Board::ArduinoUno,
+            "nucleo-f411re" => Board::NucleoF411re,
+            other => return Err(format!("state file has unknown board '{other}'")),
+        };
+        if let Some(explicit) = args.board
+            && explicit != from_file
+        {
+            return Err(format!(
+                "--board {} disagrees with state file board '{}'",
+                board_id(explicit),
+                header.id
+            ));
+        }
+        from_file
+    } else {
+        args.board.unwrap_or(Board::Pico)
+    };
+    let resolved_variant = errata_cmd::resolve(board, &args.variant)?;
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
     #[cfg(feature = "scenario")]
@@ -889,11 +924,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .into(),
         );
     }
-    let mut sys = create_board(args.board, &args.variant)?;
-    let data = if let Some(path) = &args.load_state {
-        let bytes = std::fs::read(path)
-            .map_err(|e| format!("failed to read state {}: {e}", path.display()))?;
-        sys.restore_board_state(&bytes)?;
+    let mut sys = create_board(board, &args.variant)?;
+    let data = if let Some(bytes) = &state_bytes {
+        sys.restore_board_state(bytes)?;
         Vec::new()
     } else {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
@@ -905,7 +938,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         && args.load_state.is_none()
         && let Some((config, set)) = &resolved_variant
     {
-        errata_cmd::print_active(args.board, config, *set);
+        errata_cmd::print_active(board, config, *set);
     }
 
     let circuit_graph = if let Some(circuit_path) = &args.circuit {
@@ -964,7 +997,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     }
 
-    if args.rtt && sys.as_rp2040().is_none() && !matches!(args.board, Board::NucleoF411re) {
+    if args.rtt && sys.as_rp2040().is_none() && !matches!(board, Board::NucleoF411re) {
         return Err("--rtt is only supported for RP2040 boards and Nucleo-F411RE".to_string());
     }
 
@@ -972,6 +1005,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
     if args.load_state.is_none() {
         CliBoard::load_firmware(&mut *sys, &data, args)?;
+        sys.set_firmware_fingerprint(Some(essiun_core::state::firmware_fingerprint(&data)));
     }
 
     // Fault policy after loading (a reload must not reset it; RP2350
@@ -1039,7 +1073,15 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
 
     let trace = args.trace || args.trace_regs;
     let default_limit = 100_000;
-    let timeout = args.timeout.unwrap_or(default_limit);
+    let timeout = match (args.timeout, args.load_state.is_some()) {
+        (Some(limit), _) => limit,
+        (None, true) => sys
+            .current_tick()
+            .0
+            .checked_add(default_limit)
+            .ok_or("restored tick plus default 100000-tick budget overflows u64")?,
+        (None, false) => default_limit,
+    };
     if args.load_state.is_some() && timeout < sys.current_tick().0 {
         return Err(format!(
             "--timeout {timeout} is earlier than restored tick {}",
@@ -1605,7 +1647,7 @@ mod startup_input_tests {
     #[test]
     fn gpio_in_drives_pico_pads_before_debugger_takes_soc() {
         let args = TestArgs::parse_from(["test", "firmware.bin", "--gpio-in", "0x5"]).run;
-        let mut board = create_board(args.board, &args.variant).unwrap();
+        let mut board = create_board(args.board.unwrap_or(Board::Pico), &args.variant).unwrap();
 
         apply_startup_inputs(&args, board.as_mut()).unwrap();
 

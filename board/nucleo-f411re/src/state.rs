@@ -21,15 +21,19 @@ struct NucleoF411reStateV1 {
 impl SaveState for NucleoF411reSystem {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
         let Self {
+            firmware_fingerprint,
             system,
             host_drive,
             button_pressed,
             next_rx_start,
         } = self;
         encode_state(
-            BOARD_ID,
-            &[],
-            SCHEMA_VERSION,
+            essiun_core::state::StateMeta {
+                id: BOARD_ID,
+                variant: &[],
+                schema_version: SCHEMA_VERSION,
+                firmware_fingerprint: *firmware_fingerprint,
+            },
             &NucleoF411reStateV1 {
                 soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
@@ -40,9 +44,11 @@ impl SaveState for NucleoF411reSystem {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (_, state): (_, NucleoF411reStateV1) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, NucleoF411reStateV1) =
+            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         let system = Stm32f411System::from_state(state.soc)?;
         *self = Self {
+            firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
@@ -56,9 +62,43 @@ impl SaveState for NucleoF411reSystem {
 }
 
 impl NucleoF411reSystem {
+    /// Fork the board; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
         fork.restore_state(&self.save_state()?)?;
         Ok(fork)
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+
+    #[test]
+    fn default_payload_hash() {
+        assert_eq!(SCHEMA_VERSION, 1);
+        let bytes = NucleoF411reSystem::new().save_state().unwrap();
+        let payload = state_payload_bytes(&bytes).unwrap();
+        let hash = firmware_fingerprint(&payload)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            hash, "d7f35d027efbbf848fc2b009b3d3c103457e3b68aee7c069bf21425d3237ff85",
+            "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
+        );
+    }
+    #[test]
+    fn firmware_fingerprint_is_header_provenance() {
+        let mut source = NucleoF411reSystem::new();
+        source.set_firmware_fingerprint(Some([7; 32]));
+        let bytes = source.save_state().unwrap();
+        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        assert_eq!(header.firmware_fingerprint, Some([7; 32]));
+        let mut restored = NucleoF411reSystem::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
+        assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
     }
 }

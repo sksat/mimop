@@ -60,7 +60,16 @@ fn failed_restore_is_atomic() {
     corrupt[20] ^= 1;
     assert!(target.restore_state(&corrupt).is_err());
     assert_eq!(target.save_state().unwrap(), before);
-    let other = essiun_core::state::encode_state("wrong", &[], 1, &0u8).unwrap();
+    let other = essiun_core::state::encode_state(
+        essiun_core::state::StateMeta {
+            id: "wrong",
+            variant: &[],
+            schema_version: 1,
+            firmware_fingerprint: None,
+        },
+        &0u8,
+    )
+    .unwrap();
     assert!(matches!(
         target.restore_state(&other),
         Err(StateError::IdMismatch { .. })

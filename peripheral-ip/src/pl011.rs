@@ -88,7 +88,6 @@ pub struct Uart {
     sys_clk_hz: u64,
     ref_clk_hz: u64,
     // Host diagnostic: records whether an observation bypassed wire timing.
-    #[serde(skip)]
     host_drain_bypassed_wire: bool,
     /// Bytes on the virtual RX wire, ordered by absolute commit tick.
     rx_pending: VecDeque<PendingRx>,
@@ -189,7 +188,6 @@ impl Uart {
     /// Rebuild wire scheduling caches from restored registers and queues.
     pub fn restore_caches(&mut self) {
         self.refresh_wire_state();
-        self.host_drain_bypassed_wire = false;
     }
 
     /// Reject impossible queue sizes before resuming execution.
@@ -899,6 +897,20 @@ impl DreqSource for Uart {
     }
 }
 
+impl essiun_core::state::RestoreState for Uart {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.valid_saved_state() {
+            Ok(())
+        } else {
+            Err(essiun_core::state::StateError::InvalidState(
+                "Uart state".into(),
+            ))
+        }
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

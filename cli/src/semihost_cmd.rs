@@ -349,7 +349,7 @@ fn validate_run(args: &RunArgs) -> Result<(), String> {
 pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
     validate_run(args)?;
     execute(
-        args.board,
+        args.board.unwrap_or(Board::Pico),
         &args.variant,
         args.firmware
             .as_deref()

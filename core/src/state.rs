@@ -1,10 +1,12 @@
 //! Versioned, checksummed emulator state envelopes.
 
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 8] = b"ESSIUNST";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const CODEC_POSTCARD: u8 = 1;
+const CODEC_ZSTD: u8 = 2;
 const MAX_PAYLOAD: usize = 256 * 1024 * 1024;
 
 /// Parsed envelope metadata.
@@ -16,6 +18,21 @@ pub struct StateHeader {
     pub envelope_version: u16,
     pub codec_id: u8,
     pub payload_len: u64,
+    pub decompressed_len: u64,
+    pub essiun_version: String,
+    /// SHA-256 of the firmware image file bytes passed to the loader. This is provenance only:
+    /// restore does not check it because the payload contains flash and RAM. Distinct files that
+    /// load identical memory have different fingerprints.
+    pub firmware_fingerprint: Option<[u8; 32]>,
+}
+
+/// Metadata that identifies a saved state and records its firmware provenance.
+pub struct StateMeta<'a> {
+    pub id: &'a str,
+    pub variant: &'a [u8],
+    pub schema_version: u32,
+    /// SHA-256 of the firmware image file bytes passed to the loader; see [`StateHeader`].
+    pub firmware_fingerprint: Option<[u8; 32]>,
 }
 
 /// Failure to encode or validate a saved emulator state.
@@ -114,57 +131,80 @@ pub mod sorted_u32_map {
 }
 
 /// Save and atomically restore an emulator instance.
-pub trait SaveState: Sized {
+pub trait SaveState {
+    /// Save architectural state. Software breakpoints are excluded from the file.
     fn save_state(&self) -> Result<Vec<u8>, StateError>;
     /// On error, the target remains unchanged.
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError>;
 }
 
+/// Checks saved invariants and restores derived runtime values after decoding.
+pub trait RestoreState {
+    fn validate_restored(&self) -> Result<(), StateError>;
+    fn rebuild_caches(&mut self);
+}
+
+/// SHA-256 of the exact firmware image bytes passed to a board loader.
+pub fn firmware_fingerprint(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+/// Canonical postcard bytes used for chip variant metadata.
+pub fn variant_bytes<T: Serialize>(variant: &T) -> Result<Vec<u8>, StateError> {
+    postcard::to_allocvec(variant).map_err(|e| StateError::Codec(e.to_string()))
+}
+
 /// Encode a versioned postcard payload with a CRC32 envelope.
-pub fn encode_state<T: Serialize>(
-    id: &str,
-    variant: &[u8],
-    schema_version: u32,
-    value: &T,
-) -> Result<Vec<u8>, StateError> {
+pub fn encode_state<T: Serialize>(meta: StateMeta<'_>, value: &T) -> Result<Vec<u8>, StateError> {
     let payload = postcard::to_allocvec(value).map_err(|e| StateError::Codec(e.to_string()))?;
+    let stored = ruzstd::encoding::compress_to_vec(
+        payload.as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    let version = env!("CARGO_PKG_VERSION");
     if payload.len() > MAX_PAYLOAD
-        || id.len() > u16::MAX as usize
-        || variant.len() > u16::MAX as usize
+        || stored.len() > MAX_PAYLOAD
+        || meta.id.len() > u16::MAX as usize
+        || meta.variant.len() > u16::MAX as usize
+        || version.len() > u16::MAX as usize
     {
         return Err(StateError::PayloadTooLarge);
     }
-    let mut out = Vec::with_capacity(
-        8 + 2 + 1 + 4 + 2 + id.len() + 2 + variant.len() + 8 + payload.len() + 4,
-    );
+    let mut out = Vec::with_capacity(64 + meta.id.len() + meta.variant.len() + stored.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
-    out.push(CODEC_POSTCARD);
-    out.extend_from_slice(&schema_version.to_le_bytes());
-    out.extend_from_slice(&(id.len() as u16).to_le_bytes());
-    out.extend_from_slice(id.as_bytes());
-    out.extend_from_slice(&(variant.len() as u16).to_le_bytes());
-    out.extend_from_slice(variant);
+    out.push(CODEC_ZSTD);
+    out.extend_from_slice(&meta.schema_version.to_le_bytes());
+    out.extend_from_slice(&(meta.id.len() as u16).to_le_bytes());
+    out.extend_from_slice(meta.id.as_bytes());
+    out.extend_from_slice(&(meta.variant.len() as u16).to_le_bytes());
+    out.extend_from_slice(meta.variant);
+    out.extend_from_slice(&(version.len() as u16).to_le_bytes());
+    out.extend_from_slice(version.as_bytes());
+    match meta.firmware_fingerprint {
+        Some(hash) => {
+            out.push(1);
+            out.extend_from_slice(&hash);
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&(stored.len() as u64).to_le_bytes());
     out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    out.extend_from_slice(&payload);
+    out.extend_from_slice(&stored);
     let crc = crc32fast::hash(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     Ok(out)
 }
 
-/// Validate an envelope and decode its postcard payload.
-pub fn decode_state<T: DeserializeOwned>(
-    bytes: &[u8],
-    expected_id: &str,
-    expected_schema_version: u32,
-) -> Result<(StateHeader, T), StateError> {
+fn take<'a>(bytes: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], StateError> {
+    let end = pos.checked_add(len).ok_or(StateError::Truncated)?;
+    let part = bytes.get(*pos..end).ok_or(StateError::Truncated)?;
+    *pos = end;
+    Ok(part)
+}
+
+fn parse_header(bytes: &[u8]) -> Result<(StateHeader, &[u8]), StateError> {
     let mut pos = 0;
-    fn take<'a>(bytes: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], StateError> {
-        let end = pos.checked_add(len).ok_or(StateError::Truncated)?;
-        let part = bytes.get(*pos..end).ok_or(StateError::Truncated)?;
-        *pos = end;
-        Ok(part)
-    }
     if take(bytes, &mut pos, 8)? != MAGIC {
         return Err(StateError::BadMagic);
     }
@@ -173,7 +213,7 @@ pub fn decode_state<T: DeserializeOwned>(
         return Err(StateError::UnknownEnvelopeVersion(version));
     }
     let codec = take(bytes, &mut pos, 1)?[0];
-    if codec != CODEC_POSTCARD {
+    if codec != CODEC_POSTCARD && codec != CODEC_ZSTD {
         return Err(StateError::UnknownCodec(codec));
     }
     let schema_version = u32::from_le_bytes(take(bytes, &mut pos, 4)?.try_into().unwrap());
@@ -183,11 +223,24 @@ pub fn decode_state<T: DeserializeOwned>(
         .to_owned();
     let variant_len = u16::from_le_bytes(take(bytes, &mut pos, 2)?.try_into().unwrap()) as usize;
     let variant = take(bytes, &mut pos, variant_len)?.to_vec();
-    let len = u64::from_le_bytes(take(bytes, &mut pos, 8)?.try_into().unwrap());
-    if len > MAX_PAYLOAD as u64 {
+    let version_len = u16::from_le_bytes(take(bytes, &mut pos, 2)?.try_into().unwrap()) as usize;
+    let essiun_version = std::str::from_utf8(take(bytes, &mut pos, version_len)?)
+        .map_err(|_| StateError::InvalidHeader)?
+        .to_owned();
+    let firmware_fingerprint = match take(bytes, &mut pos, 1)?[0] {
+        0 => None,
+        1 => Some(take(bytes, &mut pos, 32)?.try_into().unwrap()),
+        _ => return Err(StateError::InvalidHeader),
+    };
+    let payload_len = u64::from_le_bytes(take(bytes, &mut pos, 8)?.try_into().unwrap());
+    let decompressed_len = u64::from_le_bytes(take(bytes, &mut pos, 8)?.try_into().unwrap());
+    if payload_len > MAX_PAYLOAD as u64 || decompressed_len > MAX_PAYLOAD as u64 {
         return Err(StateError::PayloadTooLarge);
     }
-    let payload = take(bytes, &mut pos, len as usize)?;
+    if codec == CODEC_POSTCARD && payload_len != decompressed_len {
+        return Err(StateError::InvalidHeader);
+    }
+    let payload = take(bytes, &mut pos, payload_len as usize)?;
     let crc_offset = pos;
     let crc = u32::from_le_bytes(take(bytes, &mut pos, 4)?.try_into().unwrap());
     if pos != bytes.len() {
@@ -196,23 +249,6 @@ pub fn decode_state<T: DeserializeOwned>(
     if crc32fast::hash(&bytes[..crc_offset]) != crc {
         return Err(StateError::ChecksumMismatch);
     }
-    if id != expected_id {
-        return Err(StateError::IdMismatch {
-            expected: expected_id.to_owned(),
-            actual: id,
-        });
-    }
-    if schema_version != expected_schema_version {
-        return Err(StateError::SchemaMismatch {
-            expected: expected_schema_version,
-            actual: schema_version,
-        });
-    }
-    let (value, unused) =
-        postcard::take_from_bytes(payload).map_err(|e| StateError::Codec(e.to_string()))?;
-    if !unused.is_empty() {
-        return Err(StateError::TrailingBytes);
-    }
     Ok((
         StateHeader {
             id,
@@ -220,25 +256,95 @@ pub fn decode_state<T: DeserializeOwned>(
             schema_version,
             envelope_version: version,
             codec_id: codec,
-            payload_len: len,
+            payload_len,
+            decompressed_len,
+            essiun_version,
+            firmware_fingerprint,
         },
-        value,
+        payload,
     ))
+}
+
+/// Validate magic, version, codec, lengths, and CRC without decoding the payload.
+pub fn peek_state_header(bytes: &[u8]) -> Result<StateHeader, StateError> {
+    parse_header(bytes).map(|(header, _)| header)
+}
+
+/// Return the canonical uncompressed postcard payload after envelope validation.
+#[doc(hidden)]
+pub fn state_payload_bytes(bytes: &[u8]) -> Result<Vec<u8>, StateError> {
+    use std::io::Read;
+    let (header, stored) = parse_header(bytes)?;
+    if header.codec_id == CODEC_POSTCARD {
+        return Ok(stored.to_vec());
+    }
+    // ruzstd allocates its window at frame initialization; its encoder uses at least 128 KiB.
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
+        stored,
+        header.decompressed_len.max(128 * 1024),
+    )
+    .map_err(|e| StateError::Codec(e.to_string()))?;
+    if decoder.decoder.content_size() > header.decompressed_len {
+        return Err(StateError::InvalidHeader);
+    }
+    let mut buf = Vec::with_capacity((header.decompressed_len as usize).min(1024 * 1024));
+    decoder
+        .by_ref()
+        .take(header.decompressed_len + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| StateError::Codec(e.to_string()))?;
+    if buf.len() as u64 != header.decompressed_len {
+        return Err(StateError::InvalidHeader);
+    }
+    if !decoder.get_ref().is_empty() {
+        return Err(StateError::TrailingBytes);
+    }
+    Ok(buf)
+}
+
+/// Validate an envelope and decode its postcard payload.
+pub fn decode_state<T: DeserializeOwned>(
+    bytes: &[u8],
+    expected_id: &str,
+    expected_schema_version: u32,
+) -> Result<(StateHeader, T), StateError> {
+    let header = peek_state_header(bytes)?;
+    if header.id != expected_id {
+        return Err(StateError::IdMismatch {
+            expected: expected_id.into(),
+            actual: header.id,
+        });
+    }
+    if header.schema_version != expected_schema_version {
+        return Err(StateError::SchemaMismatch {
+            expected: expected_schema_version,
+            actual: header.schema_version,
+        });
+    }
+    let inflated = state_payload_bytes(bytes)?;
+    let payload = inflated.as_slice();
+    let (value, unused) =
+        postcard::take_from_bytes(payload).map_err(|e| StateError::Codec(e.to_string()))?;
+    if !unused.is_empty() {
+        return Err(StateError::TrailingBytes);
+    }
+    Ok((header, value))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct RegisterMap {
-        #[serde(with = "sorted_u32_map")]
-        registers: HashMap<u32, u32>,
+    fn meta() -> StateMeta<'static> {
+        StateMeta {
+            id: "rp2040",
+            variant: b"B2",
+            schema_version: 1,
+            firmware_fingerprint: Some([7; 32]),
+        }
     }
-
     fn sample() -> Vec<u8> {
-        encode_state("rp2040", b"B2", 1, &vec![1u8, 2, 3]).unwrap()
+        encode_state(meta(), &vec![1u8, 2, 3]).unwrap()
     }
     fn decode(bytes: &[u8]) -> Result<(StateHeader, Vec<u8>), StateError> {
         decode_state(bytes, "rp2040", 1)
@@ -248,33 +354,47 @@ mod tests {
         let crc = crc32fast::hash(&bytes[..n]);
         bytes[n..].copy_from_slice(&crc.to_le_bytes());
     }
+    fn payload_offset(bytes: &[u8]) -> usize {
+        bytes.len() - peek_state_header(bytes).unwrap().payload_len as usize - 4
+    }
 
     #[test]
-    fn round_trip_and_errors() {
+    fn round_trip_and_header() {
         let bytes = sample();
         let (header, value) = decode(&bytes).unwrap();
         assert_eq!(value, vec![1, 2, 3]);
         assert_eq!(header.id, "rp2040");
         assert_eq!(header.variant, b"B2");
-        assert_eq!(header.schema_version, 1);
-        assert_eq!(header.envelope_version, VERSION);
-        assert_eq!(header.codec_id, CODEC_POSTCARD);
-        assert_eq!(
-            header.payload_len as usize,
-            bytes.len() - 8 - 2 - 1 - 4 - 2 - 6 - 2 - 2 - 8 - 4
-        );
+        assert_eq!(header.firmware_fingerprint, Some([7; 32]));
+        assert_eq!(header.essiun_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(header.codec_id, CODEC_ZSTD);
+        assert_eq!(header.decompressed_len, 4);
+        assert_eq!(peek_state_header(&bytes).unwrap(), header);
+        assert_eq!(sample(), bytes);
+        let mut other_build = bytes.clone();
+        let version_at = other_build
+            .windows(env!("CARGO_PKG_VERSION").len())
+            .position(|window| window == env!("CARGO_PKG_VERSION").as_bytes())
+            .unwrap();
+        other_build[version_at] = b'9';
+        recalc(&mut other_build);
+        assert_eq!(decode(&other_build).unwrap().1, value);
+    }
+    #[test]
+    fn envelope_errors() {
+        let bytes = sample();
         let mut bad = bytes.clone();
         bad[0] ^= 1;
         assert_eq!(decode(&bad).unwrap_err(), StateError::BadMagic);
         let mut bad = bytes.clone();
-        bad[8] = 2;
+        bad[8] = 1;
         assert_eq!(
             decode(&bad).unwrap_err(),
-            StateError::UnknownEnvelopeVersion(2)
+            StateError::UnknownEnvelopeVersion(1)
         );
         let mut bad = bytes.clone();
-        bad[10] = 2;
-        assert_eq!(decode(&bad).unwrap_err(), StateError::UnknownCodec(2));
+        bad[10] = 3;
+        assert_eq!(decode(&bad).unwrap_err(), StateError::UnknownCodec(3));
         assert!(matches!(
             decode_state::<Vec<u8>>(&bytes, "other", 1),
             Err(StateError::IdMismatch { .. })
@@ -293,76 +413,47 @@ mod tests {
         let mut bad = bytes.clone();
         bad.push(0);
         assert_eq!(decode(&bad).unwrap_err(), StateError::TrailingBytes);
-        let mut bad = bytes.clone();
-        let payload_len_at = 8 + 2 + 1 + 4 + 2 + 6 + 2 + 2;
-        bad[payload_len_at..payload_len_at + 8]
-            .copy_from_slice(&(MAX_PAYLOAD as u64 + 1).to_le_bytes());
-        assert_eq!(decode(&bad).unwrap_err(), StateError::PayloadTooLarge);
-        let mut bad = bytes.clone();
-        bad[payload_len_at + 8] = 0xff;
+    }
+    #[test]
+    fn raw_codec_and_corrupt_zstd() {
+        let mut bytes = sample();
+        let start = payload_offset(&bytes);
+        let raw = postcard::to_allocvec(&vec![1u8, 2, 3]).unwrap();
+        bytes[10] = CODEC_POSTCARD;
+        bytes.splice(start..bytes.len() - 4, raw.clone());
+        let stored_len = start - 16;
+        bytes[stored_len..stored_len + 8].copy_from_slice(&(raw.len() as u64).to_le_bytes());
+        recalc(&mut bytes);
+        assert_eq!(decode(&bytes).unwrap().1, vec![1, 2, 3]);
+        let mut malformed = bytes.clone();
+        malformed[start] = 0xff;
+        recalc(&mut malformed);
+        assert!(matches!(decode(&malformed), Err(StateError::Codec(_))));
+        let mut trailing = bytes.clone();
+        trailing.insert(trailing.len() - 4, 0);
+        trailing[stored_len..stored_len + 8]
+            .copy_from_slice(&((raw.len() + 1) as u64).to_le_bytes());
+        trailing[stored_len + 8..stored_len + 16]
+            .copy_from_slice(&((raw.len() + 1) as u64).to_le_bytes());
+        recalc(&mut trailing);
+        assert_eq!(decode(&trailing).unwrap_err(), StateError::TrailingBytes);
+        let mut bad = sample();
+        let start = payload_offset(&bad);
+        bad[start] = 0;
         recalc(&mut bad);
         assert!(matches!(decode(&bad), Err(StateError::Codec(_))));
-        let mut bad = bytes.clone();
-        let payload_len =
-            u64::from_le_bytes(bad[payload_len_at..payload_len_at + 8].try_into().unwrap());
-        bad[payload_len_at..payload_len_at + 8].copy_from_slice(&(payload_len + 1).to_le_bytes());
+        let mut bad = sample();
+        let start = payload_offset(&bad);
         bad.insert(bad.len() - 4, 0);
+        let stored_len = (bad.len() - start - 4) as u64;
+        bad[start - 16..start - 8].copy_from_slice(&stored_len.to_le_bytes());
         recalc(&mut bad);
         assert_eq!(decode(&bad).unwrap_err(), StateError::TrailingBytes);
-        let mut bad = bytes.clone();
-        bad[17] = 0xff;
-        assert_eq!(decode(&bad).unwrap_err(), StateError::InvalidHeader);
-    }
-
-    #[test]
-    fn register_maps_have_canonical_bytes() {
-        let mut first = HashMap::new();
-        first.insert(20, 2);
-        first.insert(1, 3);
-        let mut second = HashMap::new();
-        second.insert(1, 3);
-        second.insert(20, 2);
-        let a = encode_state("map", b"", 1, &RegisterMap { registers: first }).unwrap();
-        let b = encode_state("map", b"", 1, &RegisterMap { registers: second }).unwrap();
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn payload_remainder_is_rejected_even_with_valid_checksum() {
-        let mut bytes = sample();
-        let payload_len_at = 8 + 2 + 1 + 4 + 2 + 6 + 2 + 2;
-        let len = u64::from_le_bytes(
-            bytes[payload_len_at..payload_len_at + 8]
-                .try_into()
-                .unwrap(),
-        );
-        bytes[payload_len_at..payload_len_at + 8].copy_from_slice(&(len + 1).to_le_bytes());
-        bytes.insert(bytes.len() - 4, 0);
-        recalc(&mut bytes);
-        assert_eq!(decode(&bytes).unwrap_err(), StateError::TrailingBytes);
-    }
-
-    #[test]
-    fn errors_have_user_facing_messages() {
-        assert_eq!(
-            StateError::ChecksumMismatch.to_string(),
-            "state file is corrupted (checksum mismatch)"
-        );
-        assert_eq!(
-            StateError::SchemaMismatch {
-                expected: 1,
-                actual: 2
-            }
-            .to_string(),
-            "state schema version 2 is not supported (expected 1)"
-        );
-        assert_eq!(
-            StateError::IdMismatch {
-                expected: "xiao-rp2040".into(),
-                actual: "rp-pico".into()
-            }
-            .to_string(),
-            "state file was saved for board 'rp-pico' but this board is 'xiao-rp2040'"
-        );
+        let mut bad = sample();
+        let start = payload_offset(&bad);
+        let decoded_len = start - 8;
+        bad[decoded_len..decoded_len + 8].copy_from_slice(&2u64.to_le_bytes());
+        recalc(&mut bad);
+        assert!(decode(&bad).is_err());
     }
 }

@@ -236,6 +236,7 @@ pub struct PicoSystem {
     host_drive: essiun_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 4],
     button_labels: Vec<(String, usize)>,
+    firmware_fingerprint: Option<[u8; 32]>,
 }
 
 /// Default Pico silicon: RP2040 B2 in its sole QFN56 package.
@@ -245,6 +246,16 @@ pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
     essiun_rp_common::errata::ChipVariant::rp2040_default();
 
 impl PicoSystem {
+    /// SHA-256 of the exact firmware image bytes passed to the loader.
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+
+    /// Record the firmware image provenance used in a saved-state header.
+    pub fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        self.firmware_fingerprint = fingerprint;
+    }
+
     pub fn with_errata(
         config: essiun_rp_common::errata::ErrataConfig,
     ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
@@ -264,6 +275,7 @@ impl PicoSystem {
             circuit: None,
             host_drive: essiun_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
+            firmware_fingerprint: None,
             button_labels: Vec::new(),
         }
     }
@@ -273,6 +285,7 @@ impl PicoSystem {
     /// temporarily and need to return it to a board wrapper afterwards.
     pub fn from_soc(system: Rp2040System) -> Self {
         Self {
+            firmware_fingerprint: None,
             system,
             bootsel_pressed: false,
             usb_attached: false,
@@ -394,7 +407,9 @@ impl PicoSystem {
         &mut self,
         elf_data: &[u8],
     ) -> Result<essiun_rp2040::elf::ElfLoadResult, essiun_rp2040::elf::ElfError> {
-        self.system.load_elf(elf_data)
+        self.system.load_elf(elf_data).inspect(|_| {
+            self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(elf_data))
+        })
     }
 
     pub fn step_one(&mut self) -> Option<Tick> {
@@ -459,6 +474,7 @@ impl Default for PicoSystem {
 impl essiun_core::board::BoardSystem for PicoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<essiun_core::board::LoadResult, String> {
         let result = self.system.load_elf(data).map_err(|e| format!("{e:?}"))?;
+        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         Ok(essiun_core::board::LoadResult {
             segments_loaded: result.segments_loaded,
             bytes_loaded: result.bytes_loaded,

@@ -748,6 +748,14 @@ impl Pwm {
     }
 }
 
+impl essiun_core::state::RestoreState for Pwm {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        self.restore_caches();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

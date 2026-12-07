@@ -639,3 +639,10 @@ mod observation_tests {
         }
     }
 }
+
+impl essiun_core::state::RestoreState for AvrExtInt {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
