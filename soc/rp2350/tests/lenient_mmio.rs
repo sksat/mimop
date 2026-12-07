@@ -500,3 +500,18 @@ fn switching_policy_back_to_strict_restores_the_original_halt() {
     assert!(sys.is_halted());
     assert!(sys.halt_reason().unwrap().contains("Unmapped"));
 }
+
+#[test]
+fn lenient_state_save_is_refused_without_disabling_execution() {
+    use essiun_core::state::{SaveState, StateError};
+    let mut sys = system(MmioPolicy::Lenient);
+    assert!(
+        matches!(sys.save_state(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    assert!(
+        matches!(sys.fork(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    write32(&mut sys, TBMAN, 0x1234_5678);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1234_5678);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+}

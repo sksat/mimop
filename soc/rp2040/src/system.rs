@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use essiun_core::board::{FaultPolicy, LockupReport, UartRxAccept};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
-use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy};
+use essiun_core::lenient_mmio::{
+    LenientMmio, MmioAccessDirection, MmioFallback, MmioPolicy, StrictMmio,
+};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
@@ -91,10 +93,6 @@ pub struct Peripherals {
     pub psm: Psm,
     pub resets: Resets,
     pub vreg: Vreg,
-    /// Chip-level resets clear values but retain warnings. Per-block RESETS
-    /// bits do not clear values; that reset granularity is not modelled here.
-    #[serde(skip)]
-    lenient_mmio: Option<LenientMmio>,
     uart_clock_refresh_at: Option<u64>,
 }
 
@@ -165,7 +163,6 @@ impl essiun_core::state::RestoreState for Peripherals {
             psm,
             resets,
             vreg,
-            lenient_mmio: _,
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
@@ -211,7 +208,6 @@ impl essiun_core::state::RestoreState for Peripherals {
             psm,
             resets,
             vreg,
-            lenient_mmio: _,
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
@@ -831,17 +827,18 @@ impl PollRead {
             return None;
         }
         let word_address = address & !3;
-        let (pio, offset) = if let Some(index) = SystemBus::direct_pio_index(word_address) {
-            let offset = word_address & 0xFFF;
-            if !PioBlock::is_poll_register(offset) {
+        let (pio, offset) =
+            if let Some(index) = SystemBus::<StrictMmio>::direct_pio_index(word_address) {
+                let offset = word_address & 0xFFF;
+                if !PioBlock::is_poll_register(offset) {
+                    return None;
+                }
+                (Some(index as u8), offset)
+            } else if word_address == 0xD000_0050 {
+                (None, 0x050)
+            } else {
                 return None;
-            }
-            (Some(index as u8), offset)
-        } else if word_address == 0xD000_0050 {
-            (None, 0x050)
-        } else {
-            return None;
-        };
+            };
         let (shift, mask) = match width {
             4 => (0, u32::MAX),
             2 => (((address >> 1) & 1) * 16, 0xFFFF),
@@ -1010,7 +1007,7 @@ macro_rules! impl_poll_probe_bus {
             }
 
             fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
-                if SystemBus::is_memory_candidate(address) {
+                if SystemBus::<StrictMmio>::is_memory_candidate(address) {
                     self.memory_read(address)
                 } else {
                     self.poll_read(address, 4)
@@ -1142,7 +1139,7 @@ impl BusAccessor<MasterId> for TimerLapBus<'_> {
     }
 
     fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
-        if SystemBus::is_memory_candidate(address) {
+        if SystemBus::<StrictMmio>::is_memory_candidate(address) {
             if address.is_multiple_of(4)
                 && self.memory_reads < POLL_LAP_MAX_MEMORY_READS
                 && let Some(value) = self.bus.peek_read32(address)
@@ -2122,6 +2119,9 @@ fn poll_fast_forward<const INLINE_DMA: bool>(
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
 /// from essiun-core for deterministic tie-breaking.
 pub struct Rp2040System {
+    /// Chip-level resets clear values but retain warnings. Per-block RESETS
+    /// bits do not clear values; that reset granularity is not modelled here.
+    lenient_mmio: Option<LenientMmio>,
     boot_mode: crate::bootrom::BootMode,
     image_loaded: bool,
     pub core0: Core,
@@ -2225,6 +2225,11 @@ impl Default for Rp2040System {
 
 impl essiun_core::state::SaveState for Rp2040System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        if self.lenient_mmio.is_some() {
+            return Err(essiun_core::state::StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2040",
@@ -2270,6 +2275,7 @@ impl Rp2040System {
             core1,
             bus,
             periph,
+            lenient_mmio: _, // host MMIO policy is not serialized
             dma,
             current_tick,
             resolved_gpio,
@@ -2390,6 +2396,7 @@ impl Rp2040System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
+        system.lenient_mmio = None;
         system.dma = state.dma;
         system.current_tick = state.current_tick;
         system.resolved_gpio = state.resolved_gpio;
@@ -2464,16 +2471,21 @@ impl Rp2040System {
     }
 
     /// Fork the emulator, retaining host software breakpoints and the resume hint.
-    pub fn fork(&self) -> Self {
+    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+        if self.lenient_mmio.is_some() {
+            return Err(essiun_core::state::StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         let boot_rom = match &self.boot_mode {
             crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
             crate::bootrom::BootMode::DirectElf => None,
         };
-        let mut fork = Self::from_state(self.to_state(), boot_rom).expect("valid RP2040 state");
+        let mut fork = Self::from_state(self.to_state(), boot_rom)?;
         fork.breakpoints = self.breakpoints.clone();
         fork.next_bp_id = self.next_bp_id;
         fork.skip_bp_once = self.skip_bp_once;
-        fork
+        Ok(fork)
     }
 
     pub fn new() -> Self {
@@ -2486,6 +2498,7 @@ impl Rp2040System {
         let mut watchdog = Watchdog::new();
         watchdog.set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
         let mut system = Self {
+            lenient_mmio: None,
             boot_mode: crate::bootrom::BootMode::DirectElf,
             image_loaded: false,
             core0: Core::new(true),  // Core 0 starts running
@@ -2522,7 +2535,6 @@ impl Rp2040System {
                 psm: Psm::new(),
                 resets: Resets::new(),
                 vreg: Vreg::new(),
-                lenient_mmio: None,
                 uart_clock_refresh_at: None,
             },
             dma: DmaController::new(),
@@ -2592,9 +2604,9 @@ impl Rp2040System {
 
     pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
         match policy {
-            MmioPolicy::Strict => self.periph.lenient_mmio = None,
-            MmioPolicy::Lenient if self.periph.lenient_mmio.is_none() => {
-                self.periph.lenient_mmio = Some(LenientMmio::with_reset_values(
+            MmioPolicy::Strict => self.lenient_mmio = None,
+            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
+                self.lenient_mmio = Some(LenientMmio::with_reset_values(
                     crate::lenient_reset_values::RESET_VALUES,
                 ));
             }
@@ -2603,7 +2615,7 @@ impl Rp2040System {
     }
 
     pub fn mmio_policy(&self) -> MmioPolicy {
-        if self.periph.lenient_mmio.is_some() {
+        if self.lenient_mmio.is_some() {
             MmioPolicy::Lenient
         } else {
             MmioPolicy::Strict
@@ -2611,8 +2623,7 @@ impl Rp2040System {
     }
 
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
-        self.periph
-            .lenient_mmio
+        self.lenient_mmio
             .as_ref()
             .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
@@ -2801,7 +2812,7 @@ impl Rp2040System {
             crate::elf::load_elf(&mut self.bus, elf_data)?
         };
         self.image_loaded = true;
-        if let Some(store) = &mut self.periph.lenient_mmio {
+        if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
         }
         if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
@@ -2997,12 +3008,26 @@ impl Rp2040System {
     /// (CPU0 → DMA → PIO0 → PIO1 → Timer) before post-step settle and
     /// tick advancement.
     pub fn step_one(&mut self) -> Option<Tick> {
+        if self.lenient_mmio.is_some() {
+            return self.step_one_lenient();
+        }
         if self.halted {
             return None;
         }
         self.profile.inc_total_steps();
         self.bus.reset_banks();
-        self.tick_body::<true, true>();
+        self.tick_body::<true, true, StrictMode>();
+        Some(self.current_tick)
+    }
+
+    #[cold]
+    fn step_one_lenient(&mut self) -> Option<Tick> {
+        if self.halted {
+            return None;
+        }
+        self.profile.inc_total_steps();
+        self.bus.reset_banks();
+        self.tick_body::<true, true, LenientMode>();
         Some(self.current_tick)
     }
 
@@ -3019,7 +3044,7 @@ impl Rp2040System {
     /// the tail stays a single out-of-line function so the per-tick
     /// peripheral/settle helpers keep a single call site.
     #[inline(always)]
-    fn tick_body<const RUN_CORE0: bool, const RUN_CORE1: bool>(&mut self) {
+    fn tick_body<const RUN_CORE0: bool, const RUN_CORE1: bool, M: RpMode>(&mut self) {
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
         if RUN_CORE0
@@ -3027,7 +3052,7 @@ impl Rp2040System {
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
         {
-            self.step_cpu(0);
+            self.step_cpu::<M>(0);
         }
 
         // CPU1: step if running and not sleeping, debug-halted, or stalled
@@ -3041,7 +3066,7 @@ impl Rp2040System {
             && !self.debug_halted[1]
             && !self.pending_exception_entry[1]
         {
-            self.step_cpu(1);
+            self.step_cpu::<M>(1);
         }
         self.tick_tail();
     }
@@ -3201,6 +3226,12 @@ impl Rp2040System {
     /// run inline as needed. `step_one` stays
     /// the reference path; `tests/batch_equivalence.rs` checks both paths.
     pub fn run_until(&mut self, limit: Tick) {
+        if self.lenient_mmio.is_some() {
+            while self.current_tick < limit && !self.halted {
+                self.step_one();
+            }
+            return;
+        }
         // After a refused window, take `step_one` for a growing number of
         // ticks before asking again. Repeated short DMA escapes use the same
         // backoff; a UART/SPI DR transfer can otherwise reopen a window on
@@ -3210,7 +3241,7 @@ impl Rp2040System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            if self.periph.lenient_mmio.is_none() && self.current_tick.0 >= retry_at {
+            if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
                     let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
@@ -3409,19 +3440,19 @@ impl Rp2040System {
             // step_one), and CPU1 only runs on a tick CPU0 did not break.
             self.effects.batch_break = false;
             if !self.core0.is_sleeping() {
-                self.step_cpu(0);
+                self.step_cpu::<StrictMode>(0);
                 if self.effects.batch_break {
                     self.batch_exits += 1;
-                    self.tick_body::<false, true>();
+                    self.tick_body::<false, true, StrictMode>();
                     return;
                 }
             }
             // Re-read the sleep state: CPU0's SEV this tick wakes CPU1.
             if core1_running && !self.core1.is_sleeping() {
-                self.step_cpu(1);
+                self.step_cpu::<StrictMode>(1);
                 if self.effects.batch_break {
                     self.batch_exits += 1;
-                    self.tick_body::<false, false>();
+                    self.tick_body::<false, false, StrictMode>();
                     return;
                 }
             }
@@ -3472,7 +3503,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
-                insn_pc: 0,
+                fallback: StrictMmio,
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -3717,7 +3748,7 @@ impl Rp2040System {
             self.batch_exits += 1;
             self.finish_cpu_step(0, result);
             if self.effects.batch_break {
-                self.tick_body::<false, true>();
+                self.tick_body::<false, true, StrictMode>();
                 return true;
             }
             if INLINE_PIO {
@@ -3774,7 +3805,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
-                insn_pc: 0,
+                fallback: StrictMmio,
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -4006,17 +4037,17 @@ impl Rp2040System {
             }
             if core == 0 {
                 if self.effects.batch_break {
-                    self.tick_body::<false, true>();
+                    self.tick_body::<false, true, StrictMode>();
                     return true;
                 }
                 // SEV may have woken CPU1. step_cpu also flushes code changed
                 // by CPU0 before CPU1 fetches on this same tick.
                 if !self.core1.is_sleeping() {
-                    self.step_cpu(1);
+                    self.step_cpu::<StrictMode>(1);
                 }
             }
             if self.effects.batch_break {
-                self.tick_body::<false, false>();
+                self.tick_body::<false, false, StrictMode>();
                 return true;
             }
             if inline_pio {
@@ -4194,7 +4225,7 @@ impl Rp2040System {
         }
     }
 
-    fn step_cpu(&mut self, core_id: usize) {
+    fn step_cpu<M: RpMode>(&mut self, core_id: usize) {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -4225,7 +4256,47 @@ impl Rp2040System {
 
         // NOTE: effects.cpu_flags is NOT reset here — the tail (or the
         // rollback path) consumes and clears it, so it is 0 on entry.
-        let result = {
+        let mut lenient_accessed = false;
+        let result = if M::ENABLED {
+            let decoded = {
+                let mut fetch_bus = SystemBus {
+                    bus: &mut self.bus,
+                    nvic: &mut *nvic,
+                    ipsr: [cpu.ipsr; 2],
+                    core_id: core_id as u32,
+                    periph: &mut self.periph,
+                    dma: &mut self.dma,
+                    current_tick: self.current_tick,
+                    fallback: StrictMmio,
+                    profile: &mut self.profile,
+                    effects: &mut self.effects,
+                };
+                cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
+            };
+            match decoded {
+                Ok((insn, width, _full)) => {
+                    let mut execute_bus = SystemBus {
+                        bus: &mut self.bus,
+                        nvic,
+                        ipsr: [cpu.ipsr; 2],
+                        core_id: core_id as u32,
+                        periph: &mut self.periph,
+                        dma: &mut self.dma,
+                        current_tick: self.current_tick,
+                        fallback: M::make(
+                            self.lenient_mmio.as_mut(),
+                            self.current_tick,
+                            cpu.pc,
+                            &mut lenient_accessed,
+                        ),
+                        profile: &mut self.profile,
+                        effects: &mut self.effects,
+                    };
+                    execute::execute_decoded(cpu, &mut execute_bus, &master_id, insn, width)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
@@ -4234,7 +4305,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
-                insn_pc: cpu.pc,
+                fallback: M::make(None, self.current_tick, cpu.pc, &mut lenient_accessed),
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -4262,6 +4333,8 @@ impl Rp2040System {
         // with identical values (CpuState was restored), so the net effect is
         // correct. Non-contended bank ownership is preserved to prevent DMA
         // from accessing those banks this tick.
+        // A single instruction cannot access both an SRAM bank and a peripheral slave.
+        debug_assert!(!lenient_accessed || !self.bus.was_stalled(&master_id));
         if let Some(cpu_snap) = snapshot
             && self.bus.was_stalled(&master_id)
         {
@@ -5681,7 +5754,7 @@ impl DebugTarget for Rp2040System {
         let variant = self.variant;
         let fault_policy = self.fault_policy;
         let bootsel = self.periph.bootsel;
-        let mut lenient_mmio = self.periph.lenient_mmio.take();
+        let mut lenient_mmio = self.lenient_mmio.take();
         if let Some(store) = &mut lenient_mmio {
             store.clear_values();
         }
@@ -5699,7 +5772,7 @@ impl DebugTarget for Rp2040System {
             0
         };
         self.fault_policy = fault_policy;
-        self.periph.lenient_mmio = lenient_mmio;
+        self.lenient_mmio = lenient_mmio;
         self.errata = errata;
         self.periph
             .watchdog
@@ -6393,10 +6466,10 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
 /// resulting `code_dirty` flushes the entry inserted here before the next
 /// fetch.
 #[inline(always)]
-fn cached_decode<'c>(
+fn cached_decode<'c, F: MmioFallback>(
     cache: &'c mut DecodeCache,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut SystemBus<'_, F>,
     master: &MasterId,
 ) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
     let pc = cpu.pc;
@@ -6415,11 +6488,11 @@ fn cached_decode<'c>(
 /// Fetch errors leave the old slot untouched.
 #[cold]
 #[inline(never)]
-fn fill_decode_entry(
+fn fill_decode_entry<F: MmioFallback>(
     entry: &mut crate::cpu::decode_cache::DecodeCacheEntry,
     pc: u32,
     cpu: &CpuState,
-    bus: &mut SystemBus<'_>,
+    bus: &mut SystemBus<'_, F>,
     master: &MasterId,
 ) -> Result<(), execute::CpuError> {
     let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
@@ -6428,10 +6501,93 @@ fn fill_decode_entry(
     Ok(())
 }
 
+struct StrictMode;
+struct LenientMode;
+trait RpMode {
+    const ENABLED: bool;
+    type Fallback<'a>: MmioFallback;
+    fn make<'a>(
+        store: Option<&'a mut LenientMmio>,
+        tick: Tick,
+        pc: u32,
+        accessed: &'a mut bool,
+    ) -> Self::Fallback<'a>;
+}
+impl RpMode for StrictMode {
+    const ENABLED: bool = false;
+    type Fallback<'a> = StrictMmio;
+    fn make(_: Option<&mut LenientMmio>, _: Tick, _: u32, _: &mut bool) -> StrictMmio {
+        StrictMmio
+    }
+}
+impl RpMode for LenientMode {
+    const ENABLED: bool = true;
+    type Fallback<'a> = RpLenient<'a>;
+    fn make<'a>(
+        store: Option<&'a mut LenientMmio>,
+        tick: Tick,
+        pc: u32,
+        accessed: &'a mut bool,
+    ) -> RpLenient<'a> {
+        RpLenient {
+            store: store.expect("lenient MMIO enabled"),
+            tick,
+            pc,
+            accessed,
+        }
+    }
+}
+struct RpLenient<'a> {
+    store: &'a mut LenientMmio,
+    tick: Tick,
+    pc: u32,
+    accessed: &'a mut bool,
+}
+impl MmioFallback for RpLenient<'_> {
+    const ENABLED: bool = true;
+    fn claims(&self, address: u32) -> bool {
+        crate::silicon_map::slave_for_address(address).is_some()
+    }
+    fn read(&mut self, address: u32, width: u8) -> Option<u32> {
+        let slave = crate::silicon_map::slave_for_address(address)?;
+        *self.accessed = true;
+        let word = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
+        self.store.record_access(
+            slave.name,
+            slave.base,
+            word,
+            address,
+            MmioAccessDirection::Read,
+            width,
+            self.tick.0,
+            self.pc,
+        );
+        essiun_rp_common::lenient_mmio::read(self.store, address, width, slave.aliases)
+    }
+    fn write(&mut self, address: u32, width: u8, value: u32) -> bool {
+        let Some(slave) = crate::silicon_map::slave_for_address(address) else {
+            return false;
+        };
+        *self.accessed = true;
+        let word = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
+        self.store.record_access(
+            slave.name,
+            slave.base,
+            word,
+            address,
+            MmioAccessDirection::Write,
+            width,
+            self.tick.0,
+            self.pc,
+        );
+        essiun_rp_common::lenient_mmio::write(self.store, address, width, value, slave.aliases)
+    }
+}
+
 /// System bus wrapper that routes accesses to the correct peripheral.
 /// This implements `BusAccessor<MasterId>` to give the CPU access to
 /// all memory and peripherals.
-struct SystemBus<'a> {
+struct SystemBus<'a, F = StrictMmio> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut RpScs,
     /// Per-core IPSR for ICSR.VECTACTIVE, captured when the bus is built. It
@@ -6442,14 +6598,14 @@ struct SystemBus<'a> {
     periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
     current_tick: Tick,
-    insn_pc: u32,
+    fallback: F,
     profile: &'a mut ProfileCounters,
     /// Bus side effects (GPIO dirty, code written, SIO FIFO events)
     /// propagated back to the step loop.
     effects: &'a mut StepEffects,
 }
 
-impl<'a> SystemBus<'a> {
+impl<'a, F: MmioFallback> SystemBus<'a, F> {
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         if (address & 0xFFEF_C000) == 0x5020_0000 {
@@ -6853,53 +7009,9 @@ impl<'a> SystemBus<'a> {
             }
         }
     }
-
-    #[cold]
-    #[inline(never)]
-    fn lenient_read(&mut self, address: u32, width: u8) -> Option<u32> {
-        let slave = crate::silicon_map::slave_for_address(address)?;
-        let word_address = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
-        let first_tick = self.current_tick.0;
-        let store = self.periph.lenient_mmio.as_mut()?;
-        store.record_access(
-            slave.name,
-            slave.base,
-            word_address,
-            address,
-            MmioAccessDirection::Read,
-            width,
-            first_tick,
-            self.insn_pc,
-        );
-        essiun_rp_common::lenient_mmio::read(store, address, width, slave.aliases)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn lenient_write(&mut self, address: u32, width: u8, value: u32) -> bool {
-        let Some(slave) = crate::silicon_map::slave_for_address(address) else {
-            return false;
-        };
-        let word_address = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
-        let first_tick = self.current_tick.0;
-        let Some(store) = self.periph.lenient_mmio.as_mut() else {
-            return false;
-        };
-        store.record_access(
-            slave.name,
-            slave.base,
-            word_address,
-            address,
-            MmioAccessDirection::Write,
-            width,
-            first_tick,
-            self.insn_pc,
-        );
-        essiun_rp_common::lenient_mmio::write(store, address, width, value, slave.aliases)
-    }
 }
 
-impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
+impl<'a, F: MmioFallback> BusAccessor<MasterId> for SystemBus<'a, F> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, essiun_core::bus::BusError> {
         self.profile.inc_bus_reads();
         // Memory is the common case; peripherals bypass its region scan.
@@ -6913,7 +7025,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
-        if let Some(value) = self.lenient_read(address, 1) {
+        if F::ENABLED
+            && let Some(value) = self.fallback.read(address, 1)
+        {
             return Ok(value as u8);
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -6930,7 +7044,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
-        if let Some(value) = self.lenient_read(address, 2) {
+        if F::ENABLED
+            && let Some(value) = self.fallback.read(address, 2)
+        {
             return Ok(value as u16);
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -6946,7 +7062,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if let Some(v) = self.route_read32(address) {
             return Ok(v);
         }
-        if let Some(value) = self.lenient_read(address, 4) {
+        if F::ENABLED
+            && let Some(value) = self.fallback.read(address, 4)
+        {
             return Ok(value);
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -6976,7 +7094,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        if self.lenient_write(address, 1, u32::from(value)) {
+        if F::ENABLED && self.fallback.write(address, 1, u32::from(value)) {
             return Ok(());
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -7006,7 +7124,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        if self.lenient_write(address, 2, u32::from(value)) {
+        if F::ENABLED && self.fallback.write(address, 2, u32::from(value)) {
             return Ok(());
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -7025,7 +7143,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if self.route_write32(address, value) {
             return Ok(());
         }
-        if self.lenient_write(address, 4, value) {
+        if F::ENABLED && self.fallback.write(address, 4, value) {
             return Ok(());
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -7245,7 +7363,7 @@ mod tests {
             .insert(0x2000_0100, super::BreakpointId(7));
         source.next_bp_id = 8;
         source.skip_bp_once = [true, false];
-        let fork = source.fork();
+        let fork = source.fork().unwrap();
         assert_eq!(fork.breakpoints, source.breakpoints);
         assert_eq!(fork.next_bp_id, source.next_bp_id);
         assert_eq!(fork.skip_bp_once, source.skip_bp_once);
@@ -8023,7 +8141,7 @@ mod tests {
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
                 current_tick: sys.current_tick,
-                insn_pc: 0,
+                fallback: StrictMmio,
                 profile: &mut sys.profile,
                 effects: &mut sys.effects,
             };
@@ -8102,7 +8220,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
-            insn_pc: 0,
+            fallback: StrictMmio,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -8161,7 +8279,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
-            insn_pc: 0,
+            fallback: StrictMmio,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -8244,7 +8362,7 @@ mod tests {
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
                 current_tick: sys.current_tick,
-                insn_pc: 0,
+                fallback: StrictMmio,
                 profile: &mut sys.profile,
                 effects: &mut sys.effects,
             };
@@ -10408,7 +10526,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
-            insn_pc: 0,
+            fallback: StrictMmio,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -10434,7 +10552,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
-            insn_pc: 0,
+            fallback: StrictMmio,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };

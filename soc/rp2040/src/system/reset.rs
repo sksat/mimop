@@ -57,10 +57,10 @@ impl Rp2040System {
     #[inline(never)]
     fn apply_reset_domains(&mut self, domains: u32, peripherals: u32, watchdog: bool) {
         let now = self.current_tick;
-        let p = &mut self.periph;
-        if let Some(store) = &mut p.lenient_mmio {
+        if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
+        let p = &mut self.periph;
         if domains & 1 != 0 {
             Self::reset_stub(p, 0x4006_0000);
         }

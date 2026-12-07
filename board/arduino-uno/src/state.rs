@@ -21,10 +21,10 @@ impl SaveState for ArduinoUnoSystem {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
+            mmio_policy: _, // board MMIO policy is not serialized
             system,
             host_drive,
             host_adc,
-            mmio_policy: _, // host setting: the UNO's lenient mode changes nothing
         } = self;
         encode_state(
             essiun_core::state::StateMeta {
@@ -48,13 +48,13 @@ impl SaveState for ArduinoUnoSystem {
         let system = Atmega328pSystem::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
+            mmio_policy: essiun_core::board::MmioPolicy::Strict,
             system,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
             },
             host_adc: state.host_adc,
-            mmio_policy: self.mmio_policy,
         };
         Ok(())
     }

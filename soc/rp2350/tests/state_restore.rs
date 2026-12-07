@@ -46,8 +46,11 @@ fn canonical_fresh_restore_and_fork() {
     a.run_until(essiun_core::time::Tick(40));
     b.run_until(essiun_core::time::Tick(40));
     assert_eq!(a.save_state().unwrap(), b.save_state().unwrap());
-    assert_eq!(a.fork().save_state().unwrap(), a.save_state().unwrap());
-    let mut fork = a.fork();
+    assert_eq!(
+        a.fork().unwrap().save_state().unwrap(),
+        a.save_state().unwrap()
+    );
+    let mut fork = a.fork().unwrap();
     fork.bus.sram_mut().load(0x2000_1000, &[0x5a]);
     assert_eq!(a.bus.sram().as_slice()[0x1000], 0);
     assert_eq!(fork.bus.sram().as_slice()[0x1000], 0x5a);

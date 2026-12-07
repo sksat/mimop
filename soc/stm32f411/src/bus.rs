@@ -26,7 +26,6 @@ use crate::{
     usart::{Usart, UsartId},
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy, MmioWriteKind};
 use essiun_core::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
@@ -217,10 +216,6 @@ pub struct Stm32f411Bus {
     reset: HashSet<PeripheralId>,
     #[serde(skip)]
     pad_edges: Option<Vec<PadEdge>>,
-    #[serde(skip)]
-    lenient_mmio: Option<LenientMmio>,
-    #[serde(skip)]
-    pub(crate) insn_pc: u32,
 }
 
 /// Mutable RCC view that propagates clock and reset changes when released.
@@ -457,37 +452,9 @@ impl Stm32f411Bus {
             serial_deadline_dirty: std::cell::Cell::new(false),
             reset: HashSet::new(),
             pad_edges: None,
-            lenient_mmio: None,
-            insn_pc: 0,
         };
         bus.refresh_rcc();
         bus
-    }
-
-    pub(crate) fn set_mmio_policy(&mut self, policy: MmioPolicy) {
-        match policy {
-            MmioPolicy::Strict => self.lenient_mmio = None,
-            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
-                self.lenient_mmio = Some(LenientMmio::with_reset_values(
-                    crate::lenient_reset_values::RESET_VALUES,
-                ));
-            }
-            MmioPolicy::Lenient => {}
-        }
-    }
-
-    pub(crate) fn mmio_policy(&self) -> MmioPolicy {
-        if self.lenient_mmio.is_some() {
-            MmioPolicy::Lenient
-        } else {
-            MmioPolicy::Strict
-        }
-    }
-
-    pub(crate) fn lenient_mmio_warnings(&self) -> Vec<String> {
-        self.lenient_mmio
-            .as_ref()
-            .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
 
     /// Load firmware bytes relative to main flash base.
@@ -501,10 +468,6 @@ impl Stm32f411Bus {
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
-        fresh.lenient_mmio = self.lenient_mmio.take();
-        if let Some(store) = &mut fresh.lenient_mmio {
-            store.clear_values();
-        }
         for port in PortId::ALL {
             for (pin, level) in self.gpio[port.index()]
                 .external_inputs()
@@ -1115,57 +1078,6 @@ impl Stm32f411Bus {
         self.refresh_dma_active();
     }
 
-    #[cold]
-    #[inline(never)]
-    fn lenient_read(&mut self, address: u32, width: AccessWidth) -> Option<u32> {
-        self.lenient_mmio.as_ref()?;
-        let block = crate::silicon_map::unmodelled_block(address)?;
-        let first_tick = self.now.0;
-        let store = self.lenient_mmio.as_mut()?;
-        store.record_access(
-            block.name,
-            block.base,
-            address & !3,
-            address,
-            MmioAccessDirection::Read,
-            essiun_core::bus::width_bytes(width) as u8,
-            first_tick,
-            self.insn_pc,
-        );
-        let (_, lanes) = access_lanes(address, width);
-        let word = store.read(address & !3);
-        Some((word & lanes) >> ((address & 3) * 8))
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn lenient_write(&mut self, address: u32, width: AccessWidth, value: u32) -> bool {
-        if self.lenient_mmio.is_none() {
-            return false;
-        }
-        let Some(block) = crate::silicon_map::unmodelled_block(address) else {
-            return false;
-        };
-        let first_tick = self.now.0;
-        let Some(store) = self.lenient_mmio.as_mut() else {
-            return false;
-        };
-        store.record_access(
-            block.name,
-            block.base,
-            address & !3,
-            address,
-            MmioAccessDirection::Write,
-            essiun_core::bus::width_bytes(width) as u8,
-            first_tick,
-            self.insn_pc,
-        );
-        let (_, lanes) = access_lanes(address, width);
-        let shift = (address & 3) * 8;
-        store.write(address & !3, value << shift, lanes, MmioWriteKind::Normal);
-        true
-    }
-
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
@@ -1398,68 +1310,29 @@ impl DmaPort for Stm32f411Bus {
 
 impl BusAccessor<()> for Stm32f411Bus {
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
-        match self.read(address, AccessWidth::Byte) {
-            Ok(value) => Ok(value as u8),
-            Err(error @ BusError::Unmapped { .. }) => self
-                .lenient_read(address, AccessWidth::Byte)
-                .map(|value| value as u8)
-                .ok_or(error),
-            Err(error) => Err(error),
-        }
+        self.read(address, AccessWidth::Byte)
+            .map(|value| value as u8)
     }
 
     fn read16(&mut self, _: &(), address: u32) -> Result<u16, BusError> {
-        match self.read(address, AccessWidth::HalfWord) {
-            Ok(value) => Ok(value as u16),
-            Err(error @ BusError::Unmapped { .. }) => self
-                .lenient_read(address, AccessWidth::HalfWord)
-                .map(|value| value as u16)
-                .ok_or(error),
-            Err(error) => Err(error),
-        }
+        self.read(address, AccessWidth::HalfWord)
+            .map(|value| value as u16)
     }
 
     fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
-        match self.read(address, AccessWidth::Word) {
-            Ok(value) => Ok(value),
-            Err(error @ BusError::Unmapped { .. }) => {
-                self.lenient_read(address, AccessWidth::Word).ok_or(error)
-            }
-            Err(error) => Err(error),
-        }
+        self.read(address, AccessWidth::Word)
     }
 
     fn write8(&mut self, _: &(), address: u32, value: u8) -> Result<(), BusError> {
-        match self.write(address, AccessWidth::Byte, value as u32) {
-            Err(BusError::Unmapped { .. })
-                if self.lenient_write(address, AccessWidth::Byte, value as u32) =>
-            {
-                Ok(())
-            }
-            result => result,
-        }
+        self.write(address, AccessWidth::Byte, value as u32)
     }
 
     fn write16(&mut self, _: &(), address: u32, value: u16) -> Result<(), BusError> {
-        match self.write(address, AccessWidth::HalfWord, value as u32) {
-            Err(BusError::Unmapped { .. })
-                if self.lenient_write(address, AccessWidth::HalfWord, value as u32) =>
-            {
-                Ok(())
-            }
-            result => result,
-        }
+        self.write(address, AccessWidth::HalfWord, value as u32)
     }
 
     fn write32(&mut self, _: &(), address: u32, value: u32) -> Result<(), BusError> {
-        match self.write(address, AccessWidth::Word, value) {
-            Err(BusError::Unmapped { .. })
-                if self.lenient_write(address, AccessWidth::Word, value) =>
-            {
-                Ok(())
-            }
-            result => result,
-        }
+        self.write(address, AccessWidth::Word, value)
     }
 
     fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
@@ -1476,15 +1349,7 @@ impl BusAccessor<()> for Stm32f411Bus {
         width: AccessWidth,
         _: BusAccessKind,
     ) -> Result<(), BusError> {
-        match self.check(address, width) {
-            Ok(_) => Ok(()),
-            Err(BusError::Unmapped { .. })
-                if self.lenient_mmio.is_some() && crate::silicon_map::unmodelled_slave(address) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        self.check(address, width).map(|_| ())
     }
 }
 
@@ -1542,8 +1407,6 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_deadline_dirty: _,
             reset: _,
             pad_edges: _,
-            lenient_mmio: _,
-            insn_pc: _, // scratch: valid only inside one CPU access
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(rcc, flash_if, dbg, syscfg, exti, pwr);
@@ -1599,8 +1462,6 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_deadline_dirty: _,
             reset: _,
             pad_edges: _,
-            lenient_mmio: _,
-            insn_pc: _, // scratch: valid only inside one CPU access
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);

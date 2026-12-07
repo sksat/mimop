@@ -233,7 +233,7 @@ fn multiword_access_uses_the_lenient_probe_path_and_alignment_still_faults() {
     assert_eq!(
         sys.bus()
             .probe(&(), I2C1, AccessWidth::Word, BusAccessKind::Write,),
-        Ok(())
+        Err(BusError::Unmapped { address: I2C1 })
     );
     assert!(sys.lenient_mmio_warnings().is_empty());
 
@@ -402,4 +402,31 @@ fn switching_policy_back_to_strict_restores_the_original_halt() {
             .unwrap()
             .contains("unmodelled silicon address 0x40005400")
     );
+}
+
+#[test]
+fn lenient_state_save_is_refused_without_disabling_execution() {
+    use essiun_core::state::{SaveState, StateError};
+    let mut sys = system(MmioPolicy::Lenient);
+    assert!(
+        matches!(sys.save_state(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    assert!(
+        matches!(sys.fork(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    write32(&mut sys, I2C1, 0x1234_5678);
+    assert_eq!(read32(&mut sys, I2C1), 0x1234_5678);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+}
+
+#[test]
+fn peripheral_bit_band_alias_uses_the_translated_lenient_target() {
+    let mut sys = system(MmioPolicy::Lenient);
+    let alias = 0x4200_0000 + (I2C1 - 0x4000_0000) * 32 + 3 * 4;
+    write32(&mut sys, alias, 1);
+    assert_eq!(read32(&mut sys, I2C1), 8);
+    assert_eq!(read32(&mut sys, alias), 1);
+    write32(&mut sys, alias, 0);
+    assert_eq!(read32(&mut sys, I2C1), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 }

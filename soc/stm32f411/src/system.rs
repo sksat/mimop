@@ -2,7 +2,7 @@
 use crate::{
     bus::Stm32f411Bus,
     cpu::{CpuState, DecodeCache},
-    cpu_bus::CpuBus,
+    cpu_bus::{CpuBus, Stm32Lenient},
     elf::{ElfError, ElfLoadResult},
     exception,
     path_counters::PathCounters,
@@ -10,6 +10,7 @@ use crate::{
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
+use essiun_core::lenient_mmio::{LenientMmio, MmioFallback, StrictMmio};
 use essiun_core::{
     board::{FaultPolicy, MmioPolicy},
     bus::{BusAccessor, BusError},
@@ -27,6 +28,7 @@ pub struct Stm32f411System {
     cpu: CpuState,
     cache: DecodeCache,
     bus: Stm32f411Bus,
+    lenient_mmio: Option<LenientMmio>,
     scs: Scs,
     tick: Tick,
     halt: Option<String>,
@@ -45,6 +47,7 @@ impl Stm32f411System {
             cpu: fresh_cpu(),
             cache: DecodeCache::new(),
             bus: Stm32f411Bus::new(hse_hz),
+            lenient_mmio: None,
             scs: Scs::new(),
             tick: Tick(0),
             halt: None,
@@ -64,6 +67,9 @@ impl Stm32f411System {
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_all();
+        }
         self.tick = Tick(0);
         self.executed = 0;
         self.path_counters = PathCounters::default();
@@ -84,6 +90,9 @@ impl Stm32f411System {
     }
     fn reset_hardware(&mut self) {
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
+        }
     }
     fn reset_core(&mut self) {
         self.scs.reset_at(self.tick.0);
@@ -106,9 +115,25 @@ impl Stm32f411System {
     }
     /// Execute one instruction and service due serial events.
     pub fn step_one(&mut self) -> bool {
-        self.execute::<false>()
+        if self.lenient_mmio.is_some() {
+            return self.step_one_lenient();
+        }
+        self.execute::<false, _>(StrictMmio)
     }
-    fn execute<const FUSED: bool>(&mut self) -> bool {
+    #[cold]
+    fn step_one_lenient(&mut self) -> bool {
+        let mut store = self.lenient_mmio.take().expect("lenient MMIO enabled");
+        let tick = self.tick;
+        let pc = self.cpu.pc();
+        let result = self.execute::<false, _>(Stm32Lenient {
+            store: &mut store,
+            tick,
+            pc,
+        });
+        self.lenient_mmio = Some(store);
+        result
+    }
+    fn execute<const FUSED: bool, F: MmioFallback>(&mut self, fallback: F) -> bool {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return false;
@@ -123,11 +148,8 @@ impl Stm32f411System {
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
-        // Lenient warnings name this instruction; batched windows never run
-        // in lenient mode, so this per-instruction path is the only writer.
-        self.bus.insn_pc = pc;
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        let mut wrapper = CpuBus::with_fallback(&mut self.bus, &mut self.scs, privileged, fallback);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<FUSED, _, _, _>(
@@ -165,6 +187,10 @@ impl Stm32f411System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        if self.lenient_mmio.is_some() {
+            while self.tick < limit && self.step_one() {}
+            return;
+        }
         self.run_until_impl(limit);
     }
 
@@ -176,12 +202,6 @@ impl Stm32f411System {
         self.bus.set_now(self.tick);
         let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
-            if self.bus.mmio_policy() == MmioPolicy::Lenient {
-                if !self.execute::<false>() {
-                    break;
-                }
-                continue;
-            }
             if !std::mem::take(&mut resumed) {
                 let _ = self.service_boundary();
                 if self.halt.is_some() {
@@ -589,15 +609,29 @@ impl Stm32f411System {
     }
     /// Select whether unmodelled device peripherals fault or act as plain registers.
     pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
-        self.bus.set_mmio_policy(policy);
+        match policy {
+            MmioPolicy::Strict => self.lenient_mmio = None,
+            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
+                self.lenient_mmio = Some(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                ))
+            }
+            MmioPolicy::Lenient => {}
+        }
     }
     /// Report the active unmodelled-MMIO policy.
     pub fn mmio_policy(&self) -> MmioPolicy {
-        self.bus.mmio_policy()
+        if self.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
     }
     /// Return first-access diagnostics recorded by lenient MMIO mode.
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
-        self.bus.lenient_mmio_warnings()
+        self.lenient_mmio
+            .as_ref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
     /// Inspect memory and peripherals.
     pub fn bus(&self) -> &Stm32f411Bus {
@@ -677,10 +711,16 @@ impl Stm32f411System {
         &self,
     ) -> Result<crate::state::Stm32f411StateV1, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
+        if self.lenient_mmio.is_some() {
+            return Err(StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         let Self {
             cpu,
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
+            lenient_mmio: _, // host MMIO policy is not part of architectural state
             scs,
             tick,
             halt,
@@ -730,6 +770,7 @@ impl Stm32f411System {
             ));
         }
         let mut system = Self::new(state.hse_hz);
+        system.lenient_mmio = None;
         system.cpu = state.cpu;
         system.bus = state.bus;
         essiun_core::state::RestoreState::rebuild_caches(&mut system.bus);
@@ -746,12 +787,22 @@ impl Stm32f411System {
 
     /// Fork architectural state; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+        if self.lenient_mmio.is_some() {
+            return Err(essiun_core::state::StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         Self::from_state(self.to_state()?)
     }
 }
 
 impl essiun_core::state::SaveState for Stm32f411System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        if self.lenient_mmio.is_some() {
+            return Err(essiun_core::state::StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-stm32f411",

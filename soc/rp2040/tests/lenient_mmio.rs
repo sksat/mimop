@@ -458,6 +458,24 @@ fn strict_fuses_while_lenient_steps_cpu_instructions() {
 }
 
 #[test]
+fn lenient_run_until_records_access_after_a_quiet_fused_candidate() {
+    let mut sys = system(MmioPolicy::Lenient);
+    let mut code = vec![0x46c0_u16; 64];
+    code.extend([STR, 0xe7fe]);
+    let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+    sys.bus.sram_mut().load(PC, &bytes);
+    sys.core0.cpu.pc = PC;
+    sys.core0.cpu.r[0] = 0x1234_5678;
+    sys.core0.cpu.r[1] = TBMAN;
+    sys.run_until(Tick(100));
+    assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.fused_ticks(), 0);
+    assert_eq!(sys.batched_ticks(), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert!(sys.lenient_mmio_warnings()[0].contains("tick 64, pc 0x20000080"));
+}
+
+#[test]
 fn debugger_peek_and_poke_do_not_access_the_lenient_store() {
     let mut sys = system(MmioPolicy::Lenient);
     write32(&mut sys, TBMAN, 0xdead_beef);
@@ -472,4 +490,19 @@ fn debugger_peek_and_poke_do_not_access_the_lenient_store() {
 
     assert_eq!(read32(&mut sys, TBMAN), 0xdead_beef);
     assert_eq!(sys.lenient_mmio_warnings(), warnings);
+}
+
+#[test]
+fn lenient_state_save_is_refused_without_disabling_execution() {
+    use essiun_core::state::{SaveState, StateError};
+    let mut sys = system(MmioPolicy::Lenient);
+    assert!(
+        matches!(sys.save_state(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    assert!(
+        matches!(sys.fork(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
+    );
+    write32(&mut sys, TBMAN, 0x1234_5678);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1234_5678);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
 }

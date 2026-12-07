@@ -3,6 +3,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// CPU-only fallback selected when a bus view is constructed.
+pub trait MmioFallback {
+    const ENABLED: bool;
+    fn read(&mut self, address: u32, width: u8) -> Option<u32>;
+    fn write(&mut self, address: u32, width: u8, value: u32) -> bool;
+    fn claims(&self, address: u32) -> bool;
+}
+
+#[derive(Default)]
+pub struct StrictMmio;
+
+impl MmioFallback for StrictMmio {
+    const ENABLED: bool = false;
+    fn read(&mut self, _: u32, _: u8) -> Option<u32> {
+        None
+    }
+    fn write(&mut self, _: u32, _: u8, _: u32) -> bool {
+        false
+    }
+    fn claims(&self, _: u32) -> bool {
+        false
+    }
+}
+
 /// Whether an unmodelled peripheral access faults or uses plain-register semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MmioPolicy {

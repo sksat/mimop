@@ -4,12 +4,65 @@
 use crate::memory_map as m;
 use crate::{bus::Stm32f411Bus, scs::Scs};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
+use essiun_core::lenient_mmio::{
+    LenientMmio, MmioAccessDirection, MmioFallback, MmioWriteKind, StrictMmio,
+};
 use essiun_core::time::Tick;
 
+pub(crate) struct Stm32Lenient<'a> {
+    pub store: &'a mut LenientMmio,
+    pub tick: Tick,
+    pub pc: u32,
+}
+
+impl MmioFallback for Stm32Lenient<'_> {
+    const ENABLED: bool = true;
+    fn claims(&self, address: u32) -> bool {
+        crate::silicon_map::unmodelled_slave(address)
+    }
+    fn read(&mut self, address: u32, width: u8) -> Option<u32> {
+        let block = crate::silicon_map::unmodelled_block(address)?;
+        self.store.record_access(
+            block.name,
+            block.base,
+            address & !3,
+            address,
+            MmioAccessDirection::Read,
+            width,
+            self.tick.0,
+            self.pc,
+        );
+        let shift = (address & 3) * 8;
+        let mask = u32::MAX >> (32 - width as u32 * 8);
+        Some((self.store.read(address & !3) >> shift) & mask)
+    }
+    fn write(&mut self, address: u32, width: u8, value: u32) -> bool {
+        let Some(block) = crate::silicon_map::unmodelled_block(address) else {
+            return false;
+        };
+        self.store.record_access(
+            block.name,
+            block.base,
+            address & !3,
+            address,
+            MmioAccessDirection::Write,
+            width,
+            self.tick.0,
+            self.pc,
+        );
+        let shift = (address & 3) * 8;
+        let mask = (u32::MAX >> (32 - width as u32 * 8)) << shift;
+        self.store
+            .write(address & !3, value << shift, mask, MmioWriteKind::Normal);
+        true
+    }
+}
+
 /// CPU memory view with PPB and bit-band mapping.
-pub struct CpuBus<'a> {
+pub struct CpuBus<'a, F = StrictMmio> {
     /// Memory and peripheral bus.
     pub bus: &'a mut Stm32f411Bus,
+    fallback: F,
     /// System control register block.
     pub scs: &'a mut Scs,
     /// Current CPU privilege for PPB accesses.
@@ -31,11 +84,22 @@ pub struct CpuBus<'a> {
     /// batch may resume after the proof without a full boundary.
     pub(crate) poll_paused: bool,
 }
-impl<'a> CpuBus<'a> {
+impl<'a> CpuBus<'a, StrictMmio> {
     /// Bind CPU-visible buses for one execution batch.
     pub fn new(bus: &'a mut Stm32f411Bus, scs: &'a mut Scs, privileged: bool) -> Self {
+        CpuBus::with_fallback(bus, scs, privileged, StrictMmio)
+    }
+}
+impl<'a, F: MmioFallback> CpuBus<'a, F> {
+    pub(crate) fn with_fallback(
+        bus: &'a mut Stm32f411Bus,
+        scs: &'a mut Scs,
+        privileged: bool,
+        fallback: F,
+    ) -> Self {
         Self {
             bus,
+            fallback,
             scs,
             privileged,
             mode: CpuAccessMode::Current,
@@ -45,6 +109,57 @@ impl<'a> CpuBus<'a> {
             needs_boundary: false,
             poll_hint_ends_batch: false,
             poll_paused: false,
+        }
+    }
+    fn read_target(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let result = match width {
+            AccessWidth::Byte => self.bus.read8(&(), address).map(u32::from),
+            AccessWidth::HalfWord => self.bus.read16(&(), address).map(u32::from),
+            AccessWidth::Word => self.bus.read32(&(), address),
+        };
+        match result {
+            Err(error @ BusError::Unmapped { .. }) if F::ENABLED => self
+                .fallback
+                .read(address, essiun_core::bus::width_bytes(width) as u8)
+                .ok_or(error),
+            result => result,
+        }
+    }
+    fn write_target(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), BusError> {
+        let result = match width {
+            AccessWidth::Byte => self.bus.write8(&(), address, value as u8),
+            AccessWidth::HalfWord => self.bus.write16(&(), address, value as u16),
+            AccessWidth::Word => self.bus.write32(&(), address, value),
+        };
+        match result {
+            Err(BusError::Unmapped { .. })
+                if F::ENABLED
+                    && self.fallback.write(
+                        address,
+                        essiun_core::bus::width_bytes(width) as u8,
+                        value,
+                    ) =>
+            {
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn probe_target(
+        &self,
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        let result = self.bus.probe(&(), address, width, kind);
+        match result {
+            Err(BusError::Unmapped { .. }) if F::ENABLED && self.fallback.claims(address) => Ok(()),
+            result => result,
         }
     }
     fn ordinary_memory(address: u32) -> bool {
@@ -106,9 +221,9 @@ impl<'a> CpuBus<'a> {
     fn read_alias(&mut self, target: u32, bit: u32, width: AccessWidth) -> Result<u32, BusError> {
         let (aligned, mask) = Self::alias_lane(target, bit, width);
         let value = match width {
-            AccessWidth::Byte => u32::from(self.bus.read8(&(), aligned)?),
-            AccessWidth::HalfWord => u32::from(self.bus.read16(&(), aligned)?),
-            AccessWidth::Word => self.bus.read32(&(), aligned)?,
+            AccessWidth::Byte => self.read_target(aligned, AccessWidth::Byte)?,
+            AccessWidth::HalfWord => self.read_target(aligned, AccessWidth::HalfWord)?,
+            AccessWidth::Word => self.read_target(aligned, AccessWidth::Word)?,
         };
         Ok(u32::from(value & mask != 0))
     }
@@ -121,15 +236,15 @@ impl<'a> CpuBus<'a> {
     ) -> Result<(), BusError> {
         let (aligned, mask) = Self::alias_lane(target, bit, width);
         let old = match width {
-            AccessWidth::Byte => u32::from(self.bus.read8(&(), aligned)?),
-            AccessWidth::HalfWord => u32::from(self.bus.read16(&(), aligned)?),
-            AccessWidth::Word => self.bus.read32(&(), aligned)?,
+            AccessWidth::Byte => self.read_target(aligned, AccessWidth::Byte)?,
+            AccessWidth::HalfWord => self.read_target(aligned, AccessWidth::HalfWord)?,
+            AccessWidth::Word => self.read_target(aligned, AccessWidth::Word)?,
         };
         let updated = (old & !mask) | (if value & 1 != 0 { mask } else { 0 });
         match width {
-            AccessWidth::Byte => self.bus.write8(&(), aligned, updated as u8),
-            AccessWidth::HalfWord => self.bus.write16(&(), aligned, updated as u16),
-            AccessWidth::Word => self.bus.write32(&(), aligned, updated),
+            AccessWidth::Byte => self.write_target(aligned, AccessWidth::Byte, updated),
+            AccessWidth::HalfWord => self.write_target(aligned, AccessWidth::HalfWord, updated),
+            AccessWidth::Word => self.write_target(aligned, AccessWidth::Word, updated),
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -174,11 +289,7 @@ impl<'a> CpuBus<'a> {
         if let Some((target, bit)) = Self::alias(address) {
             return self.read_alias(target, bit, width);
         }
-        match width {
-            AccessWidth::Byte => self.bus.read8(&(), address).map(u32::from),
-            AccessWidth::HalfWord => self.bus.read16(&(), address).map(u32::from),
-            AccessWidth::Word => self.bus.read32(&(), address),
-        }
+        self.read_target(address, width)
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         if !Self::ordinary_memory(address) {
@@ -210,14 +321,10 @@ impl<'a> CpuBus<'a> {
         if let Some((target, bit)) = Self::alias(address) {
             return self.write_alias(target, bit, width, value);
         }
-        match width {
-            AccessWidth::Byte => self.bus.write8(&(), address, value as u8),
-            AccessWidth::HalfWord => self.bus.write16(&(), address, value as u16),
-            AccessWidth::Word => self.bus.write32(&(), address, value),
-        }
+        self.write_target(address, width, value)
     }
 }
-impl BusAccessor<()> for CpuBus<'_> {
+impl<F: MmioFallback> BusAccessor<()> for CpuBus<'_, F> {
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
     }
@@ -260,7 +367,7 @@ impl BusAccessor<()> for CpuBus<'_> {
             for offset in 0..bytes {
                 let address = a + offset;
                 let target = Self::alias(address).map_or(address, |(target, _)| target);
-                self.bus.probe(&(), target, AccessWidth::Byte, kind)?;
+                self.probe_target(target, AccessWidth::Byte, kind)?;
             }
             return Ok(());
         }
@@ -295,9 +402,9 @@ impl BusAccessor<()> for CpuBus<'_> {
             }
         } else if let Some((target, _)) = Self::alias(a) {
             let (aligned, _) = Self::alias_lane(target, 0, w);
-            self.bus.probe(&(), aligned, w, kind)
+            self.probe_target(aligned, w, kind)
         } else {
-            self.bus.probe(&(), a, w, kind)
+            self.probe_target(a, w, kind)
         }
     }
     fn probe_unaligned(

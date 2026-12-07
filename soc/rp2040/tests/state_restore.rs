@@ -252,7 +252,7 @@ fn hand_assembled_splits_and_fork() {
     }
     let mut original = loop_firmware();
     advance(&mut original, 41, false);
-    let mut fork = original.fork();
+    let mut fork = original.fork().unwrap();
     assert_state_bytes_equal(&original, &fork);
     advance(&mut fork, 90, true);
     assert_ne!(original.save_state().unwrap(), fork.save_state().unwrap());

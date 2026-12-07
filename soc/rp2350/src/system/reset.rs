@@ -37,10 +37,10 @@ impl Rp2350System {
             peripherals
         };
         let now = self.current_tick;
-        let p = &mut self.periph;
-        if let Some(store) = &mut p.lenient_mmio {
+        if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
+        let p = &mut self.periph;
         if peripherals & 1 != 0 {
             p.adc.reset_keep_host_inputs();
         }

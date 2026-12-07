@@ -22,6 +22,11 @@ struct XiaoRp2040State {
 
 impl SaveState for XiaoRp2040System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
+        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
+            return Err(StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         let Self {
             firmware_fingerprint,
             system,
@@ -102,7 +107,7 @@ impl XiaoRp2040System {
         let bytes = self.save_state()?;
         let mut fork = Self::new();
         fork.restore_state(&bytes)?;
-        fork.system = self.system.fork();
+        fork.system = self.system.fork()?;
         Ok(fork)
     }
 }

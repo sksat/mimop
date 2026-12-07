@@ -18,6 +18,11 @@ struct BoardStateV1 {
 
 impl SaveState for XiaoRp2350System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
+        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
+            return Err(StateError::Unsupported(
+                "lenient MMIO state is not saved yet".into(),
+            ));
+        }
         let Self {
             firmware_fingerprint,
             system,
