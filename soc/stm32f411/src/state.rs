@@ -2,11 +2,12 @@
 use crate::{bus::Stm32f411Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 1;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f411StateV1 {
     pub(crate) cpu: CpuState,
+    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f411Bus,
     pub(crate) scs: Scs,
     pub(crate) tick: Tick,
@@ -15,4 +16,59 @@ pub struct Stm32f411StateV1 {
     pub(crate) hse_hz: Option<u32>,
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) sleep: SleepState,
+}
+
+#[cfg(test)]
+mod lenient_state_tests {
+    use essiun_core::lenient_mmio::{
+        LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
+    };
+    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+
+    #[test]
+    fn corrupt_lenient_records_leave_target_unchanged() {
+        let mut source = crate::system::Stm32f411System::new(None);
+        source.set_mmio_policy(MmioPolicy::Lenient);
+        let mut state = source.to_state().unwrap();
+        let valid = LenientMmioWarningState {
+            block_name: "I2C1".into(),
+            block_base: 0x4000_5400,
+            address: 0x4000_5400,
+            first_address: 0x4000_5400,
+            direction: MmioAccessDirection::Read,
+            width: 4,
+            first_tick: 1,
+            pc: 0x100,
+        };
+        let mut target = crate::system::Stm32f411System::new(None);
+        let before = target.save_state().unwrap();
+        for warnings in [
+            vec![LenientMmioWarningState {
+                block_name: "UNKNOWN".into(),
+                ..valid.clone()
+            }],
+            vec![valid.clone(), valid.clone()],
+        ] {
+            state.lenient_mmio = Some(LenientMmioState {
+                values: Default::default(),
+                warnings,
+            });
+            let variant = Vec::new();
+            let bytes = encode_state(
+                StateMeta {
+                    id: "essiun-stm32f411",
+                    variant: &variant,
+                    schema_version: super::STM32F411_STATE_SCHEMA_VERSION,
+                    firmware_fingerprint: None,
+                },
+                &state,
+            )
+            .unwrap();
+            assert!(matches!(
+                target.restore_state(&bytes),
+                Err(StateError::InvalidState(_))
+            ));
+            assert_eq!(target.save_state().unwrap(), before);
+        }
+    }
 }

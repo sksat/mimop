@@ -6,7 +6,7 @@ use essiun_rp2350::state::Rp2350StateV1;
 use essiun_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "xiao-rp2350";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardStateV1 {
@@ -18,11 +18,6 @@ struct BoardStateV1 {
 
 impl SaveState for XiaoRp2350System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
-        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
-            return Err(StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let Self {
             firmware_fingerprint,
             system,
@@ -83,7 +78,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = XiaoRp2350System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -91,7 +86,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "2addecfc8c07ed26e7fa382cd6effb056fc52a2615781c35a63b302d7044f7ad",
+            hash, "c674ed6ae8e7b9d0cfc925bc9002a3528a68da882708f222fd21e929069a18ec",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -113,7 +108,7 @@ mod format_tests {
     }
     #[test]
     fn exercised_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         let mut board = XiaoRp2350System::new();
         let base = 0x2000_0100;
         board
@@ -132,7 +127,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "77b81506f8f6dcd23580fd991699026e8a8f99bd25925366fa7ab0bb428d757b",
+            hash, "2ba448c08ced04376f985b63e06d380a141a3bb12ef45fbd9d94ae72d2080440",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

@@ -444,3 +444,86 @@ fn invalid_mmio_value_is_a_usage_error() {
         "{stderr}"
     );
 }
+
+#[test]
+fn state_file_restores_mmio_policy_and_warning_history() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-state");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let state = dir.path().join("loop.state");
+    let saved = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+        "--steps",
+        "2",
+        "--save-state",
+        state.to_str().unwrap(),
+    ]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--steps",
+        "2",
+    ]);
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert_lenient_warning(&resumed);
+    let agreeing = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+        "--steps",
+        "2",
+    ]);
+    assert!(agreeing.status.success(), "{}", stderr(&agreeing));
+    let disagreeing = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--mmio",
+        "strict",
+        "--steps",
+        "2",
+    ]);
+    assert!(!disagreeing.status.success());
+    assert!(
+        stderr(&disagreeing).contains("strict") && stderr(&disagreeing).contains("lenient"),
+        "{}",
+        stderr(&disagreeing)
+    );
+}
+
+#[test]
+fn strict_state_rejects_explicit_lenient_policy() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-strict-state");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let state = dir.path().join("loop.state");
+    let saved = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--steps",
+        "1",
+        "--save-state",
+        state.to_str().unwrap(),
+    ]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+        "--steps",
+        "1",
+    ]);
+    assert!(!resumed.status.success());
+    assert!(
+        stderr(&resumed).contains("strict") && stderr(&resumed).contains("lenient"),
+        "{}",
+        stderr(&resumed)
+    );
+}

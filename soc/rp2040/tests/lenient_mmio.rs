@@ -356,6 +356,16 @@ fn watchdog_reset_restores_documented_values_but_keeps_warnings() {
     assert_eq!(read32(&mut sys, TBMAN), 5);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+    use essiun_core::state::SaveState;
+    let bytes = sys.save_state().unwrap();
+    let mut restored = system(MmioPolicy::Strict);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.mmio_policy(), MmioPolicy::Lenient);
+    assert_eq!(
+        restored.lenient_mmio_warnings(),
+        sys.lenient_mmio_warnings()
+    );
+    assert_eq!(restored.save_state().unwrap(), bytes);
 }
 
 #[test]
@@ -493,16 +503,57 @@ fn debugger_peek_and_poke_do_not_access_the_lenient_store() {
 }
 
 #[test]
-fn lenient_state_save_is_refused_without_disabling_execution() {
-    use essiun_core::state::{SaveState, StateError};
+fn lenient_state_round_trips_and_forks() {
+    use essiun_core::state::SaveState;
     let mut sys = system(MmioPolicy::Lenient);
-    assert!(
-        matches!(sys.save_state(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
-    );
-    assert!(
-        matches!(sys.fork(), Err(StateError::Unsupported(message)) if message.contains("lenient MMIO state is not saved yet"))
-    );
+    let before_warning = sys.save_state().unwrap();
+    let mut early_restored = system(MmioPolicy::Strict);
+    early_restored.restore_state(&before_warning).unwrap();
+    assert_eq!(early_restored.mmio_policy(), MmioPolicy::Lenient);
+    assert!(early_restored.lenient_mmio_warnings().is_empty());
+    assert_eq!(early_restored.save_state().unwrap(), before_warning);
     write32(&mut sys, TBMAN, 0x1234_5678);
-    assert_eq!(read32(&mut sys, TBMAN), 0x1234_5678);
-    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+    let warnings = sys.lenient_mmio_warnings();
+    let bytes = sys.save_state().unwrap();
+    let mut restored = system(MmioPolicy::Strict);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.mmio_policy(), MmioPolicy::Lenient);
+    assert_eq!(restored.lenient_mmio_warnings(), warnings);
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    let mut fork = restored.fork().unwrap();
+    write32(&mut fork, TBMAN, 0xabcdef01);
+    assert_eq!(read32(&mut restored, TBMAN), 0x1234_5678);
+}
+
+#[test]
+fn lenient_saved_run_matches_uninterrupted_run() {
+    use essiun_core::state::SaveState;
+    let mut uninterrupted = lenient_equivalence_system();
+    let mut split = lenient_equivalence_system();
+    uninterrupted.run_until(Tick(20));
+    split.run_until(Tick(7));
+    let bytes = split.save_state().unwrap();
+    let mut restored = system(MmioPolicy::Strict);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    restored.run_until(Tick(20));
+    assert_eq!(
+        restored.lenient_mmio_warnings(),
+        uninterrupted.lenient_mmio_warnings()
+    );
+    assert_eq!(
+        restored.save_state().unwrap(),
+        uninterrupted.save_state().unwrap()
+    );
+}
+
+#[test]
+fn strict_state_restores_as_strict() {
+    use essiun_core::state::SaveState;
+    let strict = system(MmioPolicy::Strict);
+    let bytes = strict.save_state().unwrap();
+    let mut restored = system(MmioPolicy::Lenient);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.mmio_policy(), MmioPolicy::Strict);
+    assert_eq!(restored.save_state().unwrap(), bytes);
 }

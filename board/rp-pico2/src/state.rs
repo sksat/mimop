@@ -6,7 +6,7 @@ use essiun_rp2350::state::Rp2350StateV1;
 use essiun_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "rp-pico2";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardStateV1 {
@@ -18,11 +18,6 @@ struct BoardStateV1 {
 
 impl SaveState for Pico2System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
-        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
-            return Err(StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let Self {
             firmware_fingerprint,
             system,
@@ -83,7 +78,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = Pico2System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -91,7 +86,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "ad0de1da55590bbf75a643100efcbc936b6a04a6c82e341f914019da53f2936f",
+            hash, "f972d6a3d50ebf73ddc5eb8b9c23f22237ebcf2140fc6248c8dfe4f7c124f35b",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

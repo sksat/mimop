@@ -144,7 +144,7 @@ fn failed_restore_is_atomic() {
         essiun_core::state::StateMeta {
             id: "essiun-stm32f411",
             variant: &[],
-            schema_version: 2,
+            schema_version: 3,
             firmware_fingerprint: None,
         },
         &0u8,

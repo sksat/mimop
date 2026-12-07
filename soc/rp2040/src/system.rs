@@ -2225,11 +2225,6 @@ impl Default for Rp2040System {
 
 impl essiun_core::state::SaveState for Rp2040System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2040",
@@ -2275,7 +2270,7 @@ impl Rp2040System {
             core1,
             bus,
             periph,
-            lenient_mmio: _, // host MMIO policy is not serialized
+            lenient_mmio,
             dma,
             current_tick,
             resolved_gpio,
@@ -2326,6 +2321,7 @@ impl Rp2040System {
             image_loaded: *image_loaded,
             core0: core0.clone(),
             core1: core1.clone(),
+            lenient_mmio: lenient_mmio.as_ref().map(LenientMmio::to_state),
             bus,
             periph: periph.clone(),
             dma: dma.clone(),
@@ -2396,7 +2392,27 @@ impl Rp2040System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
-        system.lenient_mmio = None;
+        system.lenient_mmio = state
+            .lenient_mmio
+            .map(|state| {
+                LenientMmio::from_state(
+                    state,
+                    crate::lenient_reset_values::RESET_VALUES,
+                    |address| {
+                        crate::silicon_map::slave_for_address(address).map(|slave| {
+                            (
+                                slave.name,
+                                slave.base,
+                                essiun_rp_common::lenient_mmio::word_address(
+                                    address,
+                                    slave.aliases,
+                                ),
+                            )
+                        })
+                    },
+                )
+            })
+            .transpose()?;
         system.dma = state.dma;
         system.current_tick = state.current_tick;
         system.resolved_gpio = state.resolved_gpio;
@@ -2472,11 +2488,6 @@ impl Rp2040System {
 
     /// Fork the emulator, retaining host software breakpoints and the resume hint.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let boot_rom = match &self.boot_mode {
             crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
             crate::bootrom::BootMode::DirectElf => None,

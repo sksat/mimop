@@ -12389,11 +12389,6 @@ mod host_input_contract_tests {
 
 impl essiun_core::state::SaveState for Rp2350System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2350",
@@ -12435,7 +12430,7 @@ impl Rp2350System {
             core1,
             bus,
             periph,
-            lenient_mmio: _, // host MMIO policy is not serialized
+            lenient_mmio,
             dma,
             nvic0,
             nvic1,
@@ -12524,6 +12519,7 @@ impl Rp2350System {
             core0: core0.clone(),
             core1: core1.clone(),
             bus: bus.clone(),
+            lenient_mmio: lenient_mmio.as_ref().map(LenientMmio::to_state),
             periph: periph.clone(),
             dma: dma.clone(),
             nvic0: nvic0.clone(),
@@ -12583,7 +12579,27 @@ impl Rp2350System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
-        system.lenient_mmio = None;
+        system.lenient_mmio = state
+            .lenient_mmio
+            .map(|state| {
+                LenientMmio::from_state(
+                    state,
+                    crate::lenient_reset_values::RESET_VALUES,
+                    |address| {
+                        crate::silicon_map::slave_for_address(address).map(|slave| {
+                            (
+                                slave.name,
+                                slave.base,
+                                essiun_rp_common::lenient_mmio::word_address(
+                                    address,
+                                    slave.aliases,
+                                ),
+                            )
+                        })
+                    },
+                )
+            })
+            .transpose()?;
         system.dma = state.dma;
         system.nvic0 = state.nvic0;
         system.nvic1 = state.nvic1;
@@ -12651,11 +12667,6 @@ impl Rp2350System {
 
     /// Fork architectural state; host HSTX trace recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         Self::from_state(self.to_state())
     }
 }

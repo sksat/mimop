@@ -24,6 +24,7 @@ pub struct Rp2040State {
     pub(crate) image_loaded: bool,
     pub(crate) core0: Core,
     pub(crate) core1: Core,
+    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: ArbitratedBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaController,
@@ -199,5 +200,60 @@ mod tests {
         target.restore_state(&bytes).unwrap();
         assert!(matches!(target.boot_mode(), BootMode::DirectElf));
         assert_eq!(target.save_state().unwrap(), bytes);
+    }
+}
+
+#[cfg(test)]
+mod lenient_state_tests {
+    use essiun_core::lenient_mmio::{
+        LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
+    };
+    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+
+    #[test]
+    fn corrupt_lenient_records_leave_target_unchanged() {
+        let mut source = crate::system::Rp2040System::new();
+        source.set_mmio_policy(MmioPolicy::Lenient);
+        let mut state = source.to_state();
+        let valid = LenientMmioWarningState {
+            block_name: "TBMAN".into(),
+            block_base: 0x4006_c000,
+            address: 0x4006_c000,
+            first_address: 0x4006_c000,
+            direction: MmioAccessDirection::Read,
+            width: 4,
+            first_tick: 1,
+            pc: 0x100,
+        };
+        let mut target = crate::system::Rp2040System::new();
+        let before = target.save_state().unwrap();
+        for warnings in [
+            vec![LenientMmioWarningState {
+                block_name: "UNKNOWN".into(),
+                ..valid.clone()
+            }],
+            vec![valid.clone(), valid.clone()],
+        ] {
+            state.lenient_mmio = Some(LenientMmioState {
+                values: Default::default(),
+                warnings,
+            });
+            let variant = postcard::to_allocvec(&state.variant).unwrap();
+            let bytes = encode_state(
+                StateMeta {
+                    id: "essiun-rp2040",
+                    variant: &variant,
+                    schema_version: super::RP2040_STATE_SCHEMA_VERSION,
+                    firmware_fingerprint: None,
+                },
+                &state,
+            )
+            .unwrap();
+            assert!(matches!(
+                target.restore_state(&bytes),
+                Err(StateError::InvalidState(_))
+            ));
+            assert_eq!(target.save_state().unwrap(), before);
+        }
     }
 }

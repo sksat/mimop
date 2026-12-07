@@ -155,7 +155,7 @@ fn failed_restore_is_atomic() {
         essiun_core::state::StateMeta {
             id: "essiun-rp2350",
             variant: &[],
-            schema_version: 2,
+            schema_version: 3,
             firmware_fingerprint: None,
         },
         &source.to_state(),

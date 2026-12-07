@@ -15,7 +15,7 @@ use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::multicore::Core1BootProtocol;
 
-pub const RP2350_STATE_SCHEMA_VERSION: u32 = 1;
+pub const RP2350_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2350StateV1 {
@@ -24,6 +24,7 @@ pub struct Rp2350StateV1 {
     pub(crate) e19_watchdog_hang: bool,
     pub(crate) core0: CpuCore,
     pub(crate) core1: CpuCore,
+    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: SimpleBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaControllerN<16>,
@@ -92,5 +93,60 @@ mod tests {
         let before = target.save_state().unwrap();
         assert!(target.restore_state(&bytes).is_err());
         assert_eq!(target.save_state().unwrap(), before);
+    }
+}
+
+#[cfg(test)]
+mod lenient_state_tests {
+    use essiun_core::lenient_mmio::{
+        LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
+    };
+    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+
+    #[test]
+    fn corrupt_lenient_records_leave_target_unchanged() {
+        let mut source = crate::system::Rp2350System::new();
+        source.set_mmio_policy(MmioPolicy::Lenient);
+        let mut state = source.to_state();
+        let valid = LenientMmioWarningState {
+            block_name: "TBMAN".into(),
+            block_base: 0x4016_0000,
+            address: 0x4016_0000,
+            first_address: 0x4016_0000,
+            direction: MmioAccessDirection::Read,
+            width: 4,
+            first_tick: 1,
+            pc: 0x100,
+        };
+        let mut target = crate::system::Rp2350System::new();
+        let before = target.save_state().unwrap();
+        for warnings in [
+            vec![LenientMmioWarningState {
+                block_name: "UNKNOWN".into(),
+                ..valid.clone()
+            }],
+            vec![valid.clone(), valid.clone()],
+        ] {
+            state.lenient_mmio = Some(LenientMmioState {
+                values: Default::default(),
+                warnings,
+            });
+            let variant = postcard::to_allocvec(&state.variant).unwrap();
+            let bytes = encode_state(
+                StateMeta {
+                    id: "essiun-rp2350",
+                    variant: &variant,
+                    schema_version: super::RP2350_STATE_SCHEMA_VERSION,
+                    firmware_fingerprint: None,
+                },
+                &state,
+            )
+            .unwrap();
+            assert!(matches!(
+                target.restore_state(&bytes),
+                Err(StateError::InvalidState(_))
+            ));
+            assert_eq!(target.save_state().unwrap(), before);
+        }
     }
 }

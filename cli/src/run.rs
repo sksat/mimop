@@ -1183,8 +1183,25 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             .map_err(|e| format!("--fault-policy: {e}"))?;
     }
     if let Some(policy) = args.mmio {
-        BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
-            .map_err(|e| format!("--mmio: {e}"))?;
+        if args.load_state.is_some() {
+            let saved = sys.mmio_policy().ok_or("state board has no MMIO policy")?;
+            if MmioPolicy::from(policy) != saved {
+                let requested = match policy {
+                    MmioPolicyArg::Strict => "strict",
+                    MmioPolicyArg::Lenient => "lenient",
+                };
+                let in_file = match saved {
+                    MmioPolicy::Strict => "strict",
+                    MmioPolicy::Lenient => "lenient",
+                };
+                return Err(format!(
+                    "--mmio {requested} disagrees with state file MMIO policy '{in_file}'"
+                ));
+            }
+        } else {
+            BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
+                .map_err(|e| format!("--mmio: {e}"))?;
+        }
     }
 
     if let Some(gdb_port) = args.gdb {

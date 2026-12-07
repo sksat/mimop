@@ -711,16 +711,11 @@ impl Stm32f411System {
         &self,
     ) -> Result<crate::state::Stm32f411StateV1, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
-        if self.lenient_mmio.is_some() {
-            return Err(StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let Self {
             cpu,
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
-            lenient_mmio: _, // host MMIO policy is not part of architectural state
+            lenient_mmio,
             scs,
             tick,
             halt,
@@ -742,6 +737,7 @@ impl Stm32f411System {
         Ok(crate::state::Stm32f411StateV1 {
             cpu: cpu.clone(),
             bus,
+            lenient_mmio: lenient_mmio.as_ref().map(LenientMmio::to_state),
             scs: scs.clone(),
             tick: *tick,
             halt: halt.clone(),
@@ -770,7 +766,19 @@ impl Stm32f411System {
             ));
         }
         let mut system = Self::new(state.hse_hz);
-        system.lenient_mmio = None;
+        system.lenient_mmio = state
+            .lenient_mmio
+            .map(|state| {
+                LenientMmio::from_state(
+                    state,
+                    crate::lenient_reset_values::RESET_VALUES,
+                    |address| {
+                        crate::silicon_map::unmodelled_block(address)
+                            .map(|block| (block.name, block.base, address & !3))
+                    },
+                )
+            })
+            .transpose()?;
         system.cpu = state.cpu;
         system.bus = state.bus;
         essiun_core::state::RestoreState::rebuild_caches(&mut system.bus);
@@ -787,22 +795,12 @@ impl Stm32f411System {
 
     /// Fork architectural state; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         Self::from_state(self.to_state()?)
     }
 }
 
 impl essiun_core::state::SaveState for Stm32f411System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        if self.lenient_mmio.is_some() {
-            return Err(essiun_core::state::StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-stm32f411",

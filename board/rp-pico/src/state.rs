@@ -23,11 +23,6 @@ struct PicoState {
 
 impl SaveState for PicoSystem {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
-        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
-            return Err(StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let Self {
             firmware_fingerprint,
             system,
@@ -132,7 +127,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "14279cd89b70755dde75b522fd5ae550b7203a8e41948d79a18f45046fa9c3f0",
+            hash, "55a0f1f9c811f2cfefc236367cd457e409b4f8102333b006a431ae6057a1e197",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

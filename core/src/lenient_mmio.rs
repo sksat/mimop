@@ -28,7 +28,7 @@ impl MmioFallback for StrictMmio {
 }
 
 /// Whether an unmodelled peripheral access faults or uses plain-register semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum MmioPolicy {
     #[default]
     Strict,
@@ -45,7 +45,7 @@ pub enum MmioWriteKind {
 }
 
 /// Direction retained in a register's first-access diagnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MmioAccessDirection {
     Read,
     Write,
@@ -176,5 +176,160 @@ impl LenientMmio {
         self.values.clear();
         self.warnings.clear();
         self.warned_registers.clear();
+    }
+}
+
+/// Saved lenient register values and ordered first-access diagnostics.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LenientMmioState {
+    pub values: BTreeMap<u32, u32>,
+    pub warnings: Vec<LenientMmioWarningState>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LenientMmioWarningState {
+    pub block_name: String,
+    pub block_base: u32,
+    pub address: u32,
+    pub first_address: u32,
+    pub direction: MmioAccessDirection,
+    pub width: u8,
+    pub first_tick: u64,
+    pub pc: u32,
+}
+
+impl LenientMmio {
+    pub fn to_state(&self) -> LenientMmioState {
+        LenientMmioState {
+            values: self.values.clone(),
+            warnings: self
+                .warnings
+                .iter()
+                .map(|warning| LenientMmioWarningState {
+                    block_name: warning.block_name.to_owned(),
+                    block_base: warning.block_base,
+                    address: warning.address,
+                    first_address: warning.first_address,
+                    direction: warning.direction,
+                    width: warning.width,
+                    first_tick: warning.first_tick,
+                    pc: warning.pc,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn from_state(
+        state: LenientMmioState,
+        reset_values: &'static [(u32, u32)],
+        block_for_address: impl Fn(u32) -> Option<(&'static str, u32, u32)>,
+    ) -> Result<Self, crate::state::StateError> {
+        use crate::state::{RestoreState, StateError};
+        let mut store = Self::with_reset_values(reset_values);
+        for &address in state.values.keys() {
+            if address & 3 != 0 || block_for_address(address).is_none() {
+                return Err(StateError::InvalidState(
+                    "lenient MMIO value address is unknown".into(),
+                ));
+            }
+        }
+        store.values = state.values;
+        for warning in state.warnings {
+            let Some((name, base, word_address)) = block_for_address(warning.first_address) else {
+                return Err(StateError::InvalidState(
+                    "lenient MMIO block is unknown".into(),
+                ));
+            };
+            if name != warning.block_name
+                || base != warning.block_base
+                || word_address != warning.address
+            {
+                return Err(StateError::InvalidState(
+                    "lenient MMIO block mismatch".into(),
+                ));
+            }
+            store.warnings.push(LenientMmioWarning {
+                block_name: name,
+                block_base: base,
+                address: warning.address,
+                first_address: warning.first_address,
+                direction: warning.direction,
+                width: warning.width,
+                first_tick: warning.first_tick,
+                pc: warning.pc,
+            });
+        }
+        store.validate_restored()?;
+        store.rebuild_caches();
+        Ok(store)
+    }
+}
+
+impl crate::state::RestoreState for LenientMmio {
+    fn validate_restored(&self) -> Result<(), crate::state::StateError> {
+        use crate::state::StateError;
+        let mut keys = BTreeSet::new();
+        for warning in &self.warnings {
+            if warning.address & 3 != 0
+                || !matches!(warning.width, 1 | 2 | 4)
+                || !keys.insert(warning.address)
+            {
+                return Err(StateError::InvalidState(
+                    "invalid or duplicate lenient MMIO record".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn rebuild_caches(&mut self) {
+        self.warned_registers = self
+            .warnings
+            .iter()
+            .map(|warning| warning.address)
+            .collect();
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::state::StateError;
+
+    fn lookup(address: u32) -> Option<(&'static str, u32, u32)> {
+        (0x4000_0000..0x4000_4000).contains(&address).then_some((
+            "BLOCK",
+            0x4000_0000,
+            address & !3,
+        ))
+    }
+
+    #[test]
+    fn rejects_unknown_blocks_and_duplicate_records() {
+        let mut store = LenientMmio::default();
+        store.record_access(
+            "BLOCK",
+            0x4000_0000,
+            0x4000_0010,
+            0x4000_0010,
+            MmioAccessDirection::Read,
+            4,
+            1,
+            0x100,
+        );
+        let mut state = store.to_state();
+        state.warnings[0].block_name = "OTHER".into();
+        assert!(matches!(
+            LenientMmio::from_state(state, &[], lookup),
+            Err(StateError::InvalidState(_))
+        ));
+        let mut state = store.to_state();
+        state.warnings.push(state.warnings[0].clone());
+        assert!(matches!(
+            LenientMmio::from_state(state, &[], lookup),
+            Err(StateError::InvalidState(_))
+        ));
+        let restored = LenientMmio::from_state(store.to_state(), &[], lookup).unwrap();
+        assert_eq!(restored.warning_lines(), store.warning_lines());
     }
 }

@@ -22,11 +22,6 @@ struct XiaoRp2040State {
 
 impl SaveState for XiaoRp2040System {
     fn save_state(&self) -> Result<Vec<u8>, StateError> {
-        if self.system.mmio_policy() == essiun_core::board::MmioPolicy::Lenient {
-            return Err(StateError::Unsupported(
-                "lenient MMIO state is not saved yet".into(),
-            ));
-        }
         let Self {
             firmware_fingerprint,
             system,
@@ -127,7 +122,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "c08d5fea02e0ad78ff83e6028bc33e37123b39c10034a6dc94915c913bcd365a",
+            hash, "c11f223e5a2394e6a981a6f67450ec0c0d35d2cb86023d8f61f999c8ad7f73aa",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -165,7 +160,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "1ae437e343fd92a8f629a0c48534dcc7944c8cadb1fd87ffd981e0f71a2a4d1e",
+            hash, "e0d4ad501969605cc7b92d1b40ff49be14556a02a64f3d9bada98aff6e2a4856",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }
