@@ -2,6 +2,8 @@ use super::*;
 
 fn parked() -> Rp2350System {
     let mut sys = Rp2350System::new();
+    // Tests in this module also mutate the public PWM/ADC models directly.
+    sys.periph.mark_apb_active();
     sys.bus
         .sram_mut()
         .load(0x2000_0000, &0xe7feu16.to_le_bytes());

@@ -42,6 +42,8 @@ fn apb_decode_preserves_spi_i2c_aliases() {
 
 fn parked_system() -> Rp2350System {
     let mut sys = Rp2350System::new();
+    // Tests in this module also mutate the public SPI/I2C models directly.
+    sys.periph.mark_apb_active();
     sys.bus
         .sram_mut()
         .load(0x2000_0000, &0xE7FEu16.to_le_bytes());
@@ -51,6 +53,89 @@ fn parked_system() -> Rp2350System {
     cpu.reg.set_pc(0x2000_0000);
     cpu.reg.set_sp_main(0x2008_0000);
     sys
+}
+
+#[test]
+fn untouched_apb_stays_inactive_through_firmware_ticks() {
+    let mut sys = Rp2350System::new();
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+    let CpuCore::Arm(cpu) = &mut sys.core0 else {
+        unreachable!()
+    };
+    cpu.reg.set_pc(0x2000_0000);
+    cpu.reg.set_sp_main(0x2008_0000);
+    assert!(!sys.periph.apb_active);
+    sys.run_until(Tick(32));
+    assert!(!sys.periph.apb_active);
+}
+
+#[test]
+fn host_i2c_overflow_marks_activity_and_routes_reset_mask_irq() {
+    let mut sys = Rp2350System::new();
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+    let CpuCore::Arm(cpu) = &mut sys.core0 else {
+        unreachable!()
+    };
+    cpu.reg.set_pc(0x2000_0000);
+    cpu.reg.set_sp_main(0x2008_0000);
+    assert!(!sys.periph.apb_active);
+    for _ in 0..17 {
+        sys.periph.inject_i2c_rx(0, 0x42);
+    }
+    assert!(sys.periph.apb_active);
+    sys.step_one();
+    assert!(sys.nvic0.is_pending(36));
+}
+
+#[test]
+fn cpu_and_dma_apb_writes_mark_activity() {
+    for address in [
+        SPI0_BASE,
+        I2C0_BASE,
+        ADC_BASE,
+        PWM_BASE,
+        SPI1_BASE + 0x2000,
+        I2C1_BASE + 0x3000,
+        ADC_BASE + 0x1000,
+        PWM_BASE + 0x2000,
+    ] {
+        let mut sys = Rp2350System::new();
+        // STR r0, [r1]; B .
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x08, 0x60, 0xfe, 0xe7]);
+        let CpuCore::Arm(cpu) = &mut sys.core0 else {
+            unreachable!()
+        };
+        cpu.reg.set_pc(0x2000_0000);
+        cpu.reg.set_sp_main(0x2008_0000);
+        cpu.reg.r[0] = 0;
+        cpu.reg.r[1] = address;
+        assert!(!sys.periph.apb_active);
+        sys.step_one();
+        assert!(sys.periph.apb_active, "CPU write at {address:#x}");
+
+        let mut dma_sys = Rp2350System::new();
+        dma_sys
+            .bus
+            .sram_mut()
+            .load(0x2000_1000, &0u32.to_le_bytes());
+        for (offset, value) in [
+            (0, 0x2000_1000),
+            (4, address),
+            (8, 1),
+            (12, 1 | (2 << 2) | (2 << 6) | (0x3f << 17)),
+        ] {
+            dma_sys.dma.write_reg(offset, value, WriteKind::Normal);
+        }
+        assert!(!dma_sys.periph.apb_active);
+        dma_sys.step_one();
+        assert!(dma_sys.periph.apb_active, "DMA write at {address:#x}");
+    }
 }
 
 #[test]

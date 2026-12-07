@@ -74,6 +74,7 @@ impl Peripherals {
                 offset,
                 write_kind,
             } => {
+                self.mark_apb_active();
                 let spi = self.spi_mut(index);
                 let effective = if write_kind == WriteKind::Normal || offset == SPI_DR_OFFSET {
                     value
@@ -88,6 +89,7 @@ impl Peripherals {
                 offset,
                 write_kind,
             } => {
+                self.mark_apb_active();
                 let i2c = self.i2c_mut(index);
                 let effective =
                     if write_kind == WriteKind::Normal || i2c_offset_has_read_side_effect(offset) {
@@ -99,6 +101,7 @@ impl Peripherals {
                 true
             }
             MmioRegion::Adc { offset, write_kind } => {
+                self.mark_apb_active();
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -108,6 +111,7 @@ impl Peripherals {
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {
+                self.mark_apb_active();
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -128,6 +132,7 @@ impl Peripherals {
                 offset: 8..=11,
                 ..
             } => {
+                self.mark_apb_active();
                 self.spi_mut(index).write(SPI_DR_OFFSET, value);
                 true
             }
@@ -136,6 +141,7 @@ impl Peripherals {
                 offset: 0x10..=0x13,
                 ..
             } => {
+                self.mark_apb_active();
                 self.i2c_mut(index).write(IC_DATA_CMD, value);
                 true
             }

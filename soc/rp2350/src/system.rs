@@ -188,32 +188,48 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         0..=7 => fifo(&periph.pio0, 0),
         8..=15 => fifo(&periph.pio1, 8),
         16..=23 => fifo(&periph.pio2, 16),
-        DREQ_SPI0_TX => periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available(),
-        DREQ_SPI0_RX => periph.spi0.rx_dma_enabled() && periph.spi0.rx_available(),
-        DREQ_SPI1_TX => periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available(),
-        DREQ_SPI1_RX => periph.spi1.rx_dma_enabled() && periph.spi1.rx_available(),
+        DREQ_SPI0_TX => {
+            periph.apb_active && periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available()
+        }
+        DREQ_SPI0_RX => {
+            periph.apb_active && periph.spi0.rx_dma_enabled() && periph.spi0.rx_available()
+        }
+        DREQ_SPI1_TX => {
+            periph.apb_active && periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available()
+        }
+        DREQ_SPI1_RX => {
+            periph.apb_active && periph.spi1.rx_dma_enabled() && periph.spi1.rx_available()
+        }
         DREQ_I2C0_TX => {
-            periph.i2c0.is_enabled()
+            periph.apb_active
+                && periph.i2c0.is_enabled()
                 && periph.i2c0.tx_dma_enabled()
                 && periph.i2c0.tx_space_available()
         }
         DREQ_I2C0_RX => {
-            periph.i2c0.is_enabled() && periph.i2c0.rx_dma_enabled() && periph.i2c0.rx_available()
+            periph.apb_active
+                && periph.i2c0.is_enabled()
+                && periph.i2c0.rx_dma_enabled()
+                && periph.i2c0.rx_available()
         }
         DREQ_I2C1_TX => {
-            periph.i2c1.is_enabled()
+            periph.apb_active
+                && periph.i2c1.is_enabled()
                 && periph.i2c1.tx_dma_enabled()
                 && periph.i2c1.tx_space_available()
         }
         DREQ_I2C1_RX => {
-            periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available()
+            periph.apb_active
+                && periph.i2c1.is_enabled()
+                && periph.i2c1.rx_dma_enabled()
+                && periph.i2c1.rx_available()
         }
         DREQ_UART0_TX => periph.uart0.tx_space_available(),
         DREQ_UART0_RX => periph.uart0.rx_available(),
         DREQ_UART1_TX => periph.uart1.tx_space_available(),
         DREQ_UART1_RX => periph.uart1.rx_available(),
         DREQ_HSTX => periph.hstx.dreq(),
-        DREQ_ADC => periph.adc.dreq_asserted(),
+        DREQ_ADC => periph.apb_active && periph.adc.dreq_asserted(),
         _ => false,
     }
 }
@@ -620,6 +636,13 @@ pub enum CpuCore {
 /// [`Rp2350System`]: they are selected by core id or borrowed by other
 /// views (MPU decorator, coprocessor ports).
 pub struct Peripherals {
+    /// Sticky once firmware writes SPI, I2C, ADC or PWM, or a host injects
+    /// I2C data. Reset register values cannot schedule ADC/PWM work or SPI
+    /// DREQ/IRQ. I2C's default interrupt mask is nonzero, but IC_ENABLE is
+    /// clear; host RX overflow is the exception and must mark activity.
+    /// Direct users of the public block fields must call `mark_apb_active`
+    /// before mutating registers or injecting I2C RX data.
+    apb_active: bool,
     pub sysctrl: SysCtrl,
     pub sio: Sio,
     pub io_bank0: IoBank0,
@@ -653,6 +676,21 @@ pub struct Peripherals {
 }
 
 impl Peripherals {
+    /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
+    pub fn mark_apb_active(&mut self) {
+        self.apb_active = true;
+    }
+
+    /// Inject an I2C RX byte, including overflow IRQs possible at reset.
+    pub fn inject_i2c_rx(&mut self, index: usize, byte: u8) {
+        self.mark_apb_active();
+        match index {
+            0 => self.i2c0.inject_rx(byte),
+            1 => self.i2c1.inject_rx(byte),
+            _ => panic!("I2C index out of range"),
+        }
+    }
+
     fn refresh_uart_clock_if_due(&mut self, now: u64) {
         self.sysctrl
             .refresh_uart_clock_if_due(&mut self.uart0, &mut self.uart1, now);
@@ -1400,6 +1438,7 @@ impl Rp2350System {
             core1,
             bus,
             periph: Peripherals {
+                apb_active: false,
                 sysctrl: periph_sysctrl,
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
@@ -1884,19 +1923,13 @@ impl Rp2350System {
             }
         }
 
-        if let Some(due) = self.periph.adc.next_due()
-            && due <= self.current_tick
-        {
-            self.periph.adc.step(self.current_tick);
-        }
-        // Resolve after PWM advances so counter edges reach the pad this tick
-        // in both step_one and run_until.
-        if self.periph.pwm.has_any_enabled() {
-            self.observe_pwm_b_pins();
-        }
-        if self.periph.pwm.needs_stepping() {
-            self.periph.pwm.step();
-            self.gpio_dirty = true;
+        // APB work must precede PIO/GPIO resolution, while IRQ arbitration
+        // remains at the end of the tick. No later settle phase changes an
+        // APB interrupt source, so sampling its lines here is equivalent.
+        // Clear the prior tick's lines first; the other IRQ samplers append.
+        self.irq_lines = [0; 2];
+        if self.periph.apb_active {
+            self.settle_apb_tick();
         }
 
         // PIO0/1/2: drive state-machine execution for any block whose
@@ -1958,13 +1991,9 @@ impl Rp2350System {
             self.scs1.systick_advance(now);
         }
 
-        self.irq_lines = [0; 2];
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
-        self.settle_spi_i2c_irqs();
-        self.settle_adc_irqs();
-        self.settle_pwm_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
         // the top of this tick under the DMA→PIO reorder, so sampling here
@@ -1978,6 +2007,26 @@ impl Rp2350System {
         if self.core1_running {
             self.check_pending_irqs(1);
         }
+    }
+
+    #[inline(never)]
+    fn settle_apb_tick(&mut self) {
+        if let Some(due) = self.periph.adc.next_due()
+            && due <= self.current_tick
+        {
+            self.periph.adc.step(self.current_tick);
+        }
+        // Resolve after PWM advances so counter edges reach the pad this tick.
+        if self.periph.pwm.has_any_enabled() {
+            self.observe_pwm_b_pins();
+        }
+        if self.periph.pwm.needs_stepping() {
+            self.periph.pwm.step();
+            self.gpio_dirty = true;
+        }
+        self.settle_spi_i2c_irqs();
+        self.settle_adc_irqs();
+        self.settle_pwm_irqs();
     }
 
     /// Step due PIO blocks using one pre-step pad snapshot, then resolve GPIO.
@@ -2654,19 +2703,21 @@ impl Rp2350System {
         if self.periph.uart1.rx_available() {
             dreq |= 1u64 << DREQ_UART1_RX;
         }
-        for treq in [
-            DREQ_SPI0_TX,
-            DREQ_SPI0_RX,
-            DREQ_SPI1_TX,
-            DREQ_SPI1_RX,
-            DREQ_I2C0_TX,
-            DREQ_I2C0_RX,
-            DREQ_I2C1_TX,
-            DREQ_I2C1_RX,
-            DREQ_ADC,
-        ] {
-            if dreq_asserted(&self.periph, treq) {
-                dreq |= 1u64 << treq;
+        if self.periph.apb_active {
+            for treq in [
+                DREQ_SPI0_TX,
+                DREQ_SPI0_RX,
+                DREQ_SPI1_TX,
+                DREQ_SPI1_RX,
+                DREQ_I2C0_TX,
+                DREQ_I2C0_RX,
+                DREQ_I2C1_TX,
+                DREQ_I2C1_RX,
+                DREQ_ADC,
+            ] {
+                if dreq_asserted(&self.periph, treq) {
+                    dreq |= 1u64 << treq;
+                }
             }
         }
         // PWM_WRAP DREQs 32..43 require pulse credits; level assertion would over-transfer.
@@ -3013,7 +3064,7 @@ impl Rp2350System {
             && self.irq_lines[0] == 0
             && (self.periph.uart0.has_pending_interrupt()
                 || self.periph.uart1.has_pending_interrupt()
-                || self.periph.apb_irq_asserted())
+                || (self.periph.apb_active && self.periph.apb_irq_asserted()))
         {
             self.step_one();
         }
@@ -3941,13 +3992,19 @@ impl Rp2350System {
                     || self.scs1.any_system_exception_pending()
                     || self.periph.sio.fifo.has_rx(1)))
             || self.periph.hstx.is_active()
-            || self.periph.pwm.has_any_enabled()
-            || self.periph.apb_irq_asserted()
         {
             return None;
         }
         let now = self.current_tick.0;
         let mut due = limit.0;
+        if self.periph.apb_active {
+            if self.periph.pwm.has_any_enabled() || self.periph.apb_irq_asserted() {
+                return None;
+            }
+            if let Some(adc_due) = self.periph.adc.next_due() {
+                due = due.min(adc_due.0);
+            }
+        }
         due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
         for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
@@ -3980,9 +4037,6 @@ impl Rp2350System {
         due = due
             .min(self.periph.uart0.next_wire_due())
             .min(self.periph.uart1.next_wire_due());
-        if let Some(adc_due) = self.periph.adc.next_due() {
-            due = due.min(adc_due.0);
-        }
         due = due.min(self.scs0.systick.next_fire());
         if core1 {
             due = due.min(self.scs1.systick.next_fire());
