@@ -39,6 +39,7 @@ pub struct Snapshot {
     pub boot_rom_sha256: Option<String>,
     /// Flash protocol state, including write enable and modification generation.
     pub qspi: crate::qspi::Qspi,
+    pub syscfg: crate::syscfg::Syscfg,
     pub xip_mapped: bool,
     /// Construction-time silicon and errata selection affect later behaviour.
     pub variant: essiun_rp_common::errata::ChipVariant,
@@ -181,6 +182,7 @@ impl SnapshotRecorder {
                 crate::bootrom::BootMode::RomFlash(rom) => Some(rom.sha256_hex().to_owned()),
             },
             qspi: sys.periph.qspi.clone(),
+            syscfg: sys.periph.syscfg.clone(),
             xip_mapped: sys.bus.xip().size() != 0,
             variant: sys.variant(),
             errata: *sys.errata(),
@@ -328,6 +330,20 @@ mod tests {
         assert_eq!(snaps[0].cpu.r[0], 42);
         assert_eq!(snaps[0].cpu.pc, 0x20000100);
         assert_eq!(snaps[0].cpu.sp_main, 0x20042000);
+    }
+
+    #[test]
+    fn capture_keeps_syscfg_state_separate_from_live_peripheral() {
+        let mut sys = Rp2040System::new();
+        sys.periph
+            .syscfg
+            .write(0x4000_4000, 0x1234, crate::bus::WriteKind::Normal);
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "syscfg");
+        sys.periph.syscfg.reset();
+
+        assert_eq!(snaps[0].syscfg.read(0x4000_4000), 0x1234);
+        assert_eq!(sys.periph.syscfg.read(0x4000_4000), 0);
     }
 
     #[test]

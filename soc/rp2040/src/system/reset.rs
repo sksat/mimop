@@ -143,7 +143,7 @@ impl Rp2040System {
             p.spi1 = Spi::new();
         }
         if peripherals & (1 << 18) != 0 {
-            p.qspi.reset_syscfg();
+            p.syscfg.reset();
         }
         if peripherals & (1 << 21) != 0 {
             p.timer.reset_at(now);

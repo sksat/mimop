@@ -15,7 +15,6 @@ pub struct Qspi {
     irq: [u32; 9],
     pads: [u32; 7],
     xip_ctrl: [u32; 9],
-    syscfg: [u32; 8],
 }
 
 impl Default for Qspi {
@@ -28,7 +27,6 @@ impl Default for Qspi {
             // pads_qspi.h: SCLK, SD0..SD3, SS reset values.
             pads: [0, 0x56, 0x52, 0x52, 0x52, 0x52, 0x5a],
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
-            syscfg: [0, 0, 0x1000_0000, 0, 0, 0x66, 0, 0],
         }
     }
 }
@@ -54,18 +52,12 @@ impl Qspi {
     pub fn reset_xip_ctrl(&mut self) {
         self.xip_ctrl = Self::default().xip_ctrl;
     }
-    /// Restore system configuration register defaults.
-    pub fn reset_syscfg(&mut self) {
-        self.syscfg = Self::default().syscfg;
-    }
     /// Whether an address belongs to a QSPI related register bank.
     pub fn contains(addr: u32) -> bool {
         (0x1400_0000..0x1400_4000).contains(&addr)
             || (0x1800_0000..0x1800_1000).contains(&addr)
-            || (0x4000_4000..0x4000_8000).contains(&addr)
             || (0x4001_8000..0x4001_c000).contains(&addr)
             || (0x4002_0000..0x4002_4000).contains(&addr)
-            || (0x4006_c000..0x4007_0000).contains(&addr)
     }
 
     /// Effective input bias of the four serial data lanes.
@@ -165,8 +157,6 @@ impl Qspi {
                         .unwrap_or(0)
                 }
             }
-            0x4000_4000 => self.syscfg.get((offset / 4) as usize).copied().unwrap_or(0),
-            0x4006_c000 => u32::from(offset == 0),
             _ => 0,
         }
     }
@@ -226,10 +216,6 @@ impl Qspi {
                 if !matches!(index, 1..=4) {
                     self.xip_ctrl[index] = kind.apply(self.xip_ctrl[index], value);
                 }
-            }
-            0x4000_4000 if offset < 0x20 => {
-                let index = (offset / 4) as usize;
-                self.syscfg[index] = kind.apply(self.syscfg[index], value);
             }
             _ => {}
         }

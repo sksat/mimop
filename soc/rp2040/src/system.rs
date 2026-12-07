@@ -64,6 +64,10 @@ pub struct Peripherals {
     #[serde(skip)]
     pub qspi: crate::qspi::Qspi,
     #[serde(skip)]
+    pub syscfg: crate::syscfg::Syscfg,
+    #[serde(skip)]
+    pub tbman: crate::tbman::Tbman,
+    #[serde(skip)]
     bootsel: bool,
     #[serde(skip)]
     rom_flash: bool,
@@ -131,6 +135,8 @@ impl essiun_core::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         let Self {
             qspi: _,
+            syscfg: _,
+            tbman: _,
             bootsel: _,
             rom_flash: _,
             sysinfo_variant: _,
@@ -173,6 +179,8 @@ impl essiun_core::state::RestoreState for Peripherals {
     fn rebuild_caches(&mut self) {
         let Self {
             qspi: _,
+            syscfg: _,
+            tbman: _,
             bootsel: _,
             rom_flash: _,
             sysinfo_variant: _,
@@ -2415,6 +2423,8 @@ impl Rp2040System {
             bus: ArbitratedBus::new(),
             periph: Peripherals {
                 qspi: crate::qspi::Qspi::default(),
+                syscfg: crate::syscfg::Syscfg::default(),
+                tbman: crate::tbman::Tbman,
                 bootsel: false,
                 rom_flash: false,
                 sysinfo_variant: config.variant,

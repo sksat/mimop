@@ -5,6 +5,8 @@ use crate::bus::ArbitratedBus;
 use crate::clocks::Clocks;
 use crate::psm::Psm;
 use crate::resets::Resets;
+use crate::syscfg::Syscfg;
+use crate::tbman::Tbman;
 use crate::vreg::Vreg;
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
@@ -16,7 +18,9 @@ pub(super) fn read_timed(
     addr: u32,
     now: u64,
 ) -> Option<u32> {
-    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
+    if periph.rom_flash
+        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
+    {
         let ssi = (0x1800_0000..0x1800_1000).contains(&addr);
         let before = periph.qspi.flash.modification_generation();
         let value = if ssi {
@@ -26,6 +30,10 @@ pub(super) fn read_timed(
                 bus.flash_storage_mut().as_mut_slice(),
                 periph.bootsel,
             )
+        } else if Syscfg::contains(addr) {
+            periph.syscfg.read(addr)
+        } else if Tbman::contains(addr) {
+            periph.tbman.read(addr)
         } else {
             periph.qspi.peek(addr, periph.bootsel)
         };
@@ -43,8 +51,16 @@ pub(super) fn read_timed(
 }
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
-    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
-        return Some(periph.qspi.peek(addr, periph.bootsel));
+    if periph.rom_flash
+        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
+    {
+        return Some(if Syscfg::contains(addr) {
+            periph.syscfg.read(addr)
+        } else if Tbman::contains(addr) {
+            periph.tbman.read(addr)
+        } else {
+            periph.qspi.peek(addr, periph.bootsel)
+        });
     }
     if (0x4000_0000..0x4000_1000).contains(&addr) {
         return Some(match addr & 0xfff {
@@ -102,11 +118,17 @@ pub(super) fn write(
     kind: WriteKind,
     now: u64,
 ) -> bool {
-    if periph.rom_flash && crate::qspi::Qspi::contains(addr) {
+    if periph.rom_flash
+        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
+    {
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
-        if needs_storage {
+        if Syscfg::contains(addr) {
+            periph.syscfg.write(addr, value, kind);
+        } else if Tbman::contains(addr) {
+            // PLATFORM is read-only.
+        } else if needs_storage {
             periph.qspi.write(
                 addr,
                 value,
@@ -160,7 +182,7 @@ pub(super) fn write(
             periph.qspi.reset_pads();
         }
         if periph.rom_flash && asserted & (1 << 18) != 0 {
-            periph.qspi.reset_syscfg();
+            periph.syscfg.reset();
         }
         if periph.rom_flash && asserted & ((1 << 6) | (1 << 9) | (1 << 18)) != 0 {
             periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
