@@ -15,6 +15,8 @@ pub enum Leniency {
     PadIsolationIgnored,
     UsbNotModelled,
     PsmNotModelled,
+    AdcFixedClock,
+    PwmDreqUnmodelled,
 }
 
 impl Leniency {
@@ -40,6 +42,10 @@ impl Leniency {
             Self::PadIsolationIgnored => "GPIO pad ISO, OD, and IE do not gate pin resolution",
             Self::UsbNotModelled => "USB controller registers do not drive a USB bus",
             Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
+            Self::AdcFixedClock => {
+                "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
+            }
+            Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
         }
     }
 }
@@ -68,6 +74,8 @@ impl LeniencyBits {
             Leniency::PadIsolationIgnored,
             Leniency::UsbNotModelled,
             Leniency::PsmNotModelled,
+            Leniency::AdcFixedClock,
+            Leniency::PwmDreqUnmodelled,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

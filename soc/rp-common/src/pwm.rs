@@ -681,6 +681,9 @@ impl Pwm {
             if !self.slice_enabled(slice) {
                 continue;
             }
+            if pin & 1 != 0 && self.slice_divmode_raw(slice) != 0 {
+                continue;
+            }
             let level = if pin & 1 == 0 {
                 self.output_a(slice)
             } else {
@@ -703,9 +706,8 @@ impl Pwm {
     ///
     /// On RP2040, GPIO pin N maps to PWM slice `(N >> 1) & 7`, channel A if N is
     /// even and channel B if N is odd. The caller (GPIO resolution) only takes
-    /// these bits for pins whose FUNCSEL selects PWM (func 4); the PWM block
-    /// itself unconditionally exposes a driven level for every pin so that
-    /// observation is FUNCSEL-agnostic.
+    /// these bits for pins whose FUNCSEL selects PWM (func 4). RP2040 §4.5.2.4
+    /// requires B to be an input when DIVMODE is nonzero.
     ///
     /// Returns `(out, oe)` where a set `oe` bit means PWM is actively driving.
     pub fn gpio_outputs(&self) -> (u32, u32) {
@@ -718,6 +720,9 @@ impl Pwm {
             let slice = ((pin >> 1) & 0x7) as usize;
             let s = &self.slices[slice];
             if self.enabled_mask & (1 << slice) == 0 {
+                continue;
+            }
+            if pin & 1 != 0 && self.slice_divmode_raw(slice) != 0 {
                 continue;
             }
             let level = if pin & 1 == 0 {
@@ -1252,10 +1257,36 @@ mod tests {
         assert_eq!(oe & 2, 2, "GPIO1 (slice0 B) driven");
         assert_eq!(out & 1, 1, "GPIO0 high (ctr=0 < 5)");
         assert_eq!(out & 2, 2, "GPIO1 high");
+        pwm.write(slice_off(0, CSR), CSR_EN | (1 << CSR_DIVMODE_SHIFT));
+        let (_, oe) = pwm.gpio_outputs();
+        assert_ne!(oe & 1, 0);
+        assert_eq!(oe & 2, 0);
 
         // Slice 4 drives GPIO8/GPIO9.
         let slice_for_gpio8 = (8 >> 1) & 7;
         assert_eq!(slice_for_gpio8, 4);
+    }
+
+    #[test]
+    fn b_input_modes_release_pwm_pins() {
+        for mode in 0..4 {
+            let mut rp2040 = Pwm::new();
+            rp2040.write(CSR, CSR_EN | (mode << CSR_DIVMODE_SHIFT));
+            let (_, oe) = rp2040.gpio_outputs();
+            assert_ne!(oe & 1, 0);
+            assert_eq!(oe & 2 != 0, mode == 0);
+            assert_eq!(oe & (1 << 17) != 0, mode == 0);
+
+            let mut rp2350 = Pwm::with_layout(PwmLayout::RP2350);
+            rp2350.write(CSR, CSR_EN | (mode << CSR_DIVMODE_SHIFT));
+            rp2350.write(slice_off(8, CSR), CSR_EN | (mode << CSR_DIVMODE_SHIFT));
+            let (_, oe) = rp2350.gpio_outputs_rp2350();
+            assert_ne!(oe & 1, 0);
+            assert_eq!(oe & 2 != 0, mode == 0);
+            assert_eq!(oe & (1 << 17) != 0, mode == 0);
+            assert_ne!(oe & (1 << 32), 0);
+            assert_eq!(oe & (1 << 33) != 0, mode == 0);
+        }
     }
 
     #[test]

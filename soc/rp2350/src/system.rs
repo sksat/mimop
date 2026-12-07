@@ -635,8 +635,6 @@ pub struct Peripherals {
     /// I2C data. Reset register values cannot schedule ADC/PWM work or SPI
     /// DREQ/IRQ. I2C's default interrupt mask is nonzero, but IC_ENABLE is
     /// clear; host RX overflow is the exception and must mark activity.
-    /// Direct users of the public block fields must call `mark_apb_active`
-    /// before mutating registers or injecting I2C RX data.
     apb_active: bool,
     /// A PWM register write changed pad levels since the last APB settle.
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
@@ -647,12 +645,12 @@ pub struct Peripherals {
     pub io_bank0: IoBank0,
     pub uart0: Uart,
     pub uart1: Uart,
-    pub spi0: Spi,
-    pub spi1: Spi,
-    pub i2c0: I2c,
-    pub i2c1: I2c,
-    pub adc: Adc,
-    pub pwm: Pwm,
+    pub(crate) spi0: Spi,
+    pub(crate) spi1: Spi,
+    pub(crate) i2c0: I2c,
+    pub(crate) i2c1: I2c,
+    pub(crate) adc: Adc,
+    pub(crate) pwm: Pwm,
     pub timer0: Timer,
     pub timer1: Timer,
     /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
@@ -676,8 +674,58 @@ pub struct Peripherals {
 
 impl Peripherals {
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
-    pub fn mark_apb_active(&mut self) {
+    pub(crate) fn mark_apb_active(&mut self) {
         self.apb_active = true;
+    }
+
+    pub fn spi0(&self) -> &Spi {
+        &self.spi0
+    }
+    pub fn spi1(&self) -> &Spi {
+        &self.spi1
+    }
+    pub fn i2c0(&self) -> &I2c {
+        &self.i2c0
+    }
+    pub fn i2c1(&self) -> &I2c {
+        &self.i2c1
+    }
+    pub fn adc(&self) -> &Adc {
+        &self.adc
+    }
+    pub fn pwm(&self) -> &Pwm {
+        &self.pwm
+    }
+
+    pub fn spi0_mut(&mut self) -> &mut Spi {
+        self.mark_apb_active();
+        &mut self.spi0
+    }
+    pub fn spi1_mut(&mut self) -> &mut Spi {
+        self.mark_apb_active();
+        &mut self.spi1
+    }
+    pub fn i2c0_mut(&mut self) -> &mut I2c {
+        self.mark_apb_active();
+        &mut self.i2c0
+    }
+    pub fn i2c1_mut(&mut self) -> &mut I2c {
+        self.mark_apb_active();
+        &mut self.i2c1
+    }
+    pub fn adc_mut(&mut self) -> &mut Adc {
+        self.mark_apb_active();
+        &mut self.adc
+    }
+    pub fn pwm_mut(&mut self) -> &mut Pwm {
+        self.mark_apb_active();
+        self.pwm_written = true;
+        &mut self.pwm
+    }
+
+    /// Host voltage changes are consumed by the next scheduled conversion.
+    pub fn set_adc_channel_mv(&mut self, channel: usize, mv: u32) {
+        self.adc.set_channel_mv(channel, mv);
     }
 
     /// Inject an I2C RX byte, including overflow IRQs possible at reset.
@@ -1683,6 +1731,17 @@ impl Rp2350System {
     /// Report model leniencies used while running this system.
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.sysctrl.leniency;
+        if self.periph.adc.debug_read(0) & 1 != 0
+            && self.periph.sysctrl.clk_adc_hz(self.current_tick.0) != Some(48_000_000)
+        {
+            bits.record(Leniency::AdcFixedClock);
+        }
+        if (0..16).any(|channel| {
+            let state = self.dma.channel_snapshot(channel);
+            state.busy && (32..=43).contains(&((state.ctrl >> 17) & 0x3f))
+        }) {
+            bits.record(Leniency::PwmDreqUnmodelled);
+        }
         let pads = &self.periph.sysctrl.pads.bank0;
         let driven_lo = self.resolved_gpio.oe();
         let driven_hi = self.resolved_gpio_hi.oe();
@@ -2566,14 +2625,7 @@ impl Rp2350System {
             if !asserted {
                 continue;
             }
-            self.irq_lines[0] |= 1u64 << irq;
-            self.irq_lines[1] |= 1u64 << irq;
-            if !self.nvic0.is_active(irq) {
-                self.nvic0.set_pending(irq);
-            }
-            if self.core1_running && !self.nvic1.is_active(irq) {
-                self.nvic1.set_pending(irq);
-            }
+            self.pend_level_irq(irq);
         }
     }
 

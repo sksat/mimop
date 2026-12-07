@@ -105,7 +105,10 @@ impl Peripherals {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.adc.debug_read(offset), value)
+                    write_kind.apply(
+                        self.adc.debug_read(offset) & !essiun_rp_common::adc::w1c_mask(offset),
+                        value,
+                    )
                 };
                 self.adc.write(tick, offset, effective);
                 true
@@ -116,7 +119,14 @@ impl Peripherals {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.pwm.debug_read(offset), value)
+                    write_kind.apply(
+                        if offset == 0xf4 {
+                            0
+                        } else {
+                            self.pwm.debug_read(offset)
+                        },
+                        value,
+                    )
                 };
                 self.pwm.write(offset, effective);
                 true

@@ -1,8 +1,9 @@
 //! RP2040 / RP2350 ADC peripheral.
 //!
-//! 12-bit SAR ADC with a 5-input mux (ADC0-3 on GPIO26-29, plus the on-chip
-//! temperature sensor on input 4), a 4-entry sample FIFO, and a free-running
-//! sample clock derived from `clk_adc` (48 MHz). A single conversion takes
+//! 12-bit SAR ADC with a package-dependent mux: RP2040/RP2350A have four GPIO
+//! inputs and temperature on input 4; RP2350B has eight GPIO inputs and
+//! temperature on input 8. A 4-entry sample FIFO and a free-running
+//! sample clock use nominal 48 MHz `clk_adc` timing. A single conversion takes
 //! 96 ADC clock cycles = 2 us, giving 500 kS/s back-to-back.
 //!
 //! This is an RP-custom peripheral (DESIGN.md §17), so it lives in
@@ -11,7 +12,7 @@
 //!
 //! Input voltages are injected by tests / the board layer via
 //! [`Adc::set_channel_mv`], keeping the model fully deterministic. The
-//! temperature sensor (input 4) reports a fixed model code unless overridden.
+//! temperature sensor reports a fixed model code unless overridden.
 //!
 //! Registers (offset from base):
 //! - CS     (0x00): control & status
@@ -75,6 +76,15 @@ const FCS_LEVEL_SHIFT: u32 = 16;
 const FCS_LEVEL_MASK: u32 = 0xF << FCS_LEVEL_SHIFT;
 const FCS_THRESH_SHIFT: u32 = 24;
 const FCS_THRESH_MASK: u32 = 0xF << FCS_THRESH_SHIFT;
+
+/// Bits whose read-back must not be replayed by an atomic alias write.
+pub fn w1c_mask(offset: u32) -> u32 {
+    match offset {
+        0x00 => CS_ERR_STICKY,
+        0x08 => FCS_UNDER | FCS_OVER,
+        _ => 0,
+    }
+}
 
 // FIFO read-port bit positions.
 const FIFO_VAL_MASK: u32 = 0xFFF;
@@ -307,7 +317,7 @@ impl Adc {
     // Conversion / scheduling
     // -----------------------------------------------------------------------
 
-    /// Begin a conversion completing `TICKS_PER_CONV` ticks from `now`.
+    /// Begin a conversion using the layout's ADC timing from `now`.
     fn arm_conversion(&mut self, now: Tick) {
         self.ready = false;
         self.conv_due = Some(Tick(now.0 + self.ticks_per_conv()));

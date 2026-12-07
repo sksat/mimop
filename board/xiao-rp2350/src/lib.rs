@@ -200,7 +200,7 @@ impl BoardSystem for XiaoRp2350System {
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
         for (channel, millivolts) in self.host_adc.iter().enumerate() {
             if let Some(mv) = millivolts {
-                self.system.periph.adc.set_channel_mv(channel, *mv);
+                self.system.periph.set_adc_channel_mv(channel, *mv);
             }
         }
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
@@ -824,7 +824,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
             )));
         }
         let mv = (volts * 1000.0 + 0.5) as u32;
-        self.system.periph.adc.set_channel_mv(channel as usize, mv);
+        self.system.periph.set_adc_channel_mv(channel as usize, mv);
         self.host_adc[channel as usize] = Some(mv);
         Ok(())
     }
@@ -940,9 +940,12 @@ mod board_io_detail_tests {
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
-        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
-        board.soc_mut().periph.adc.step(Tick(300));
-        assert_eq!(board.soc_mut().periph.adc.read(4), 1650 * 4095 / 3300);
+        board.soc_mut().periph.adc_mut().write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc_mut().step(Tick(300));
+        assert_eq!(
+            board.soc_mut().periph.adc().debug_read(4),
+            1650 * 4095 / 3300
+        );
     }
 
     #[test]
@@ -950,9 +953,12 @@ mod board_io_detail_tests {
         let mut board = XiaoRp2350System::new();
         board.set_adc_voltage(0, 1.2345).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1235));
-        board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
-        board.soc_mut().periph.adc.step(Tick(300));
-        assert_eq!(board.soc_mut().periph.adc.read(4), 1235 * 4095 / 3300);
+        board.soc_mut().periph.adc_mut().write(Tick(0), 0, 1 | 4);
+        board.soc_mut().periph.adc_mut().step(Tick(300));
+        assert_eq!(
+            board.soc_mut().periph.adc().debug_read(4),
+            1235 * 4095 / 3300
+        );
     }
 
     #[test]

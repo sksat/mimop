@@ -48,6 +48,55 @@ fn decode_pwm_adc_aliases_and_rp2350_registers() {
 }
 
 #[test]
+fn adc_atomic_alias_preserves_unrelated_sticky_status() {
+    let mut sys = parked();
+    let adc = MmioRegion::Adc {
+        offset: 8,
+        write_kind: WriteKind::Set,
+    };
+    sys.periph.adc.write(Tick(0), 8, 1);
+    sys.periph.adc.read(0xc);
+    assert_ne!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
+    assert!(sys.periph.apb_write(adc, 1 << 3, Tick(0)));
+    assert_ne!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
+    assert!(sys.periph.apb_write(adc, 1 << 10, Tick(0)));
+    assert_eq!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
+    sys.periph.adc.write(Tick(0), 0, 1 | (1 << 3));
+    sys.periph.adc.step(Tick(1500));
+    assert_ne!(sys.periph.adc.debug_read(8) & (1 << 11), 0);
+    assert!(sys.periph.apb_write(adc, 1 << 3, Tick(1500)));
+    assert_ne!(sys.periph.adc.debug_read(8) & (1 << 11), 0);
+    assert!(sys.periph.apb_write(adc, 1 << 11, Tick(1500)));
+    assert_eq!(sys.periph.adc.debug_read(8) & (1 << 11), 0);
+    assert_eq!(essiun_rp_common::adc::w1c_mask(0), 1 << 10);
+}
+
+#[test]
+fn adc_clock_and_pwm_dma_leniencies_are_reported() {
+    let mut sys = parked();
+    assert!(!sys.leniencies().contains(&Leniency::AdcFixedClock));
+    sys.periph.adc.write(Tick(0), 0, 1);
+    assert!(sys.leniencies().contains(&Leniency::AdcFixedClock));
+    assert!(!sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
+    sys.dma.write_reg(0, 0x2000_0000, WriteKind::Normal);
+    sys.dma.write_reg(4, 0x2000_0100, WriteKind::Normal);
+    sys.dma.write_reg(8, 1, WriteKind::Normal);
+    sys.dma.write_reg(12, 1 | (32 << 17), WriteKind::Normal);
+    assert!(sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
+}
+
+#[test]
+fn public_adc_mutation_activates_apb_but_host_voltage_does_not() {
+    let mut sys = Rp2350System::new();
+    assert!(!sys.periph.apb_active);
+    sys.periph.set_adc_channel_mv(0, 1650);
+    assert!(!sys.periph.apb_active);
+    sys.periph.adc_mut().write(Tick(0), 0, 1 | 4);
+    assert!(sys.periph.apb_active);
+    assert_eq!(sys.periph.adc().next_due(), Some(Tick(300)));
+}
+
+#[test]
 fn adc_ready_timing_matches_batched_and_single_ticks() {
     for batched in [false, true] {
         let mut sys = parked();
@@ -230,6 +279,44 @@ fn pwm_gpio_wrap_irq_b_pin_and_reset() {
     hi_edge.set_external_gpio_input(1u64 << 33);
     hi_edge.step_one();
     assert_eq!(hi_edge.periph.pwm.counter(8), 1);
+}
+
+#[test]
+fn pwm_function_selected_b_pins_count_host_edges() {
+    let mut sys = parked();
+    for (pin, slice) in [(1, 0), (33, 8)] {
+        sys.periph
+            .io_bank0
+            .write(IO_BANK0_BASE + 4 + pin * 8, FUNCSEL_PWM as u32);
+        sys.periph.pwm.write(slice * 0x14 + 0x10, 0xffff);
+        sys.periph.pwm.write(slice * 0x14, 1 | (2 << 4));
+    }
+    sys.set_external_gpio_input(0);
+    sys.step_one();
+    for expected in 1..=2 {
+        sys.set_external_gpio_input((1 << 1) | (1u64 << 33));
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), expected);
+        assert_eq!(sys.periph.pwm.counter(8), expected);
+        assert!(!sys.resolved_gpio.pin_oe(1));
+        assert!(!sys.resolved_gpio_hi.pin_oe(1));
+        sys.set_external_gpio_input(0);
+        sys.step_one();
+    }
+}
+
+#[test]
+fn pwm_divmode_write_refreshes_resolved_gpio_oe() {
+    let mut sys = parked();
+    sys.periph
+        .io_bank0
+        .write(IO_BANK0_BASE + 12, FUNCSEL_PWM as u32);
+    sys.periph.pwm_mut().write(0, 1);
+    sys.step_one();
+    assert!(sys.resolved_gpio.pin_oe(1));
+    sys.periph.pwm_mut().write(0, 1 | (1 << 4));
+    sys.step_one();
+    assert!(!sys.resolved_gpio.pin_oe(1));
 }
 
 #[test]

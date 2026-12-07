@@ -6,6 +6,41 @@ use essiun_rp_common::pio::block::PioBlock;
 use essiun_rp_common::write_kind::WriteKind;
 use essiun_rp2350::snapshot::SnapshotRecorder;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
+use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+use std::sync::OnceLock;
+
+static SDK_FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
+
+fn sdk_firmware() -> Option<&'static SdkElfs> {
+    SDK_FIRMWARE
+        .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
+        .as_ref()
+}
+
+fn assert_apb_same(a: &Rp2350System, b: &Rp2350System) {
+    for offset in [0, 4, 8, 0x10, 0x18, 0x20] {
+        assert_eq!(
+            a.periph.adc().debug_read(offset),
+            b.periph.adc().debug_read(offset)
+        );
+    }
+    for offset in [0, 4, 8, 0xc, 0x10, 0xf0, 0xf4, 0xf8, 0xfc, 0x100, 0x104] {
+        assert_eq!(
+            a.periph.pwm().debug_read(offset),
+            b.periph.pwm().debug_read(offset)
+        );
+    }
+    for offset in [0, 4, 0xc, 0x10, 0x14, 0x18] {
+        assert_eq!(a.periph.spi0().read(offset), b.periph.spi0().read(offset));
+    }
+    for offset in [0, 0x10, 0x2c, 0x30, 0x34, 0x70, 0x74] {
+        assert_eq!(a.periph.i2c0().read(offset), b.periph.i2c0().read(offset));
+    }
+    assert_eq!(a.resolved_gpio, b.resolved_gpio);
+    assert_eq!(a.resolved_gpio_hi, b.resolved_gpio_hi);
+    assert_eq!(format!("{:?}", a.nvic0), format!("{:?}", b.nvic0));
+    assert_eq!(format!("{:?}", a.nvic1), format!("{:?}", b.nvic1));
+}
 
 fn parked_loop() -> Rp2350System {
     park(Rp2350System::new())
@@ -31,6 +66,79 @@ fn park(mut sys: Rp2350System) -> Rp2350System {
     state.reg.set_pc(pc);
     state.reg.set_sp_main(0x2008_0000);
     sys
+}
+
+#[test]
+fn spi_dma_loopback_matches_each_tick() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "spi_dma_loopback")
+    else {
+        return;
+    };
+    compare_every_tick_n(
+        || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            sys
+        },
+        400,
+    );
+}
+
+#[test]
+fn free_running_adc_dma_matches_each_tick() {
+    compare_every_tick_n(
+        || {
+            let mut sys = parked_loop();
+            for channel in 0..3 {
+                sys.periph
+                    .set_adc_channel_mv(channel, (channel as u32 + 1) * 700);
+            }
+            sys.periph.adc_mut().write(Tick(0), 0x10, 500 << 8);
+            sys.periph
+                .adc_mut()
+                .write(Tick(0), 8, 1 | (1 << 3) | (1 << 24));
+            sys.periph
+                .adc_mut()
+                .write(Tick(0), 0, 1 | (1 << 3) | (0b111 << 16));
+            for (offset, value) in [
+                (0, 0x400a_000c),
+                (4, 0x2000_1000),
+                (8, 8),
+                (12, 1 | (2 << 2) | (1 << 6) | (48 << 17)),
+            ] {
+                sys.dma.write_reg(offset, value, WriteKind::Normal);
+            }
+            sys
+        },
+        1500,
+    );
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "multi-million-tick SDK equivalence runs in release"
+)]
+fn sdk_pwm_adc_examples_match_step_one() {
+    let Some(fw) = sdk_firmware() else { return };
+    for elf in [&fw.pwm_led_fade, &fw.hello_adc, &fw.onboard_temperature] {
+        let mut reference = Rp2350System::new();
+        let mut candidate = Rp2350System::new();
+        reference.load_elf(elf).unwrap();
+        candidate.load_elf(elf).unwrap();
+        for target in [100_000, 500_000, 1_000_000, 2_500_000] {
+            while reference.current_tick().0 < target && !reference.is_halted() {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(target));
+            assert_same(&reference, &candidate, &format!("SDK checkpoint {target}"));
+            if std::ptr::eq(elf, &fw.hello_adc) && target == 500_000 {
+                reference.periph.set_adc_channel_mv(0, 3300);
+                candidate.periph.set_adc_channel_mv(0, 3300);
+            }
+        }
+    }
 }
 
 #[test]
@@ -156,6 +264,7 @@ fn compare(mut reference: Rp2350System, mut candidate: Rp2350System) {
             format!("{:?}", reference.resolved_gpio_hi),
             format!("{:?}", candidate.resolved_gpio_hi)
         );
+        assert_apb_same(&reference, &candidate);
         for (left, right) in [
             (&reference.periph.pio0, &candidate.periph.pio0),
             (&reference.periph.pio1, &candidate.periph.pio1),
@@ -310,6 +419,7 @@ fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
             format!("{:?}", reference.resolved_gpio_hi),
             format!("{:?}", candidate.resolved_gpio_hi)
         );
+        assert_apb_same(&reference, &candidate);
         #[cfg(feature = "profile")]
         {
             assert_eq!(
@@ -2335,6 +2445,7 @@ fn state(sys: &Rp2350System) -> String {
 
 fn assert_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
     assert_eq!(reference.current_tick(), candidate.current_tick(), "{what}");
+    assert_apb_same(reference, candidate);
     assert_eq!(state(reference), state(candidate), "{what}");
     let a = reference.bus.sram();
     let b = candidate.bus.sram();

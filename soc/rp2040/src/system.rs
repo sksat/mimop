@@ -2292,6 +2292,12 @@ impl Rp2040System {
 
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.leniency;
+        if (0..12).any(|channel| {
+            let state = self.dma.channel_snapshot(channel);
+            state.busy && (24..=31).contains(&((state.ctrl >> 15) & 0x3f))
+        }) {
+            bits.record(Leniency::PwmDreqUnmodelled);
+        }
         if self
             .periph
             .clocks
@@ -5500,7 +5506,11 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.periph.adc.debug_read(offset), value)
+                    write_kind.apply(
+                        self.periph.adc.debug_read(offset)
+                            & !essiun_rp_common::adc::w1c_mask(offset),
+                        value,
+                    )
                 };
                 self.periph.adc.write(self.current_tick, offset, effective);
                 true
@@ -5509,7 +5519,14 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.periph.pwm.read(offset), value)
+                    write_kind.apply(
+                        if offset == 0xa4 {
+                            0
+                        } else {
+                            self.periph.pwm.read(offset)
+                        },
+                        value,
+                    )
                 };
                 self.periph.pwm.write(offset, effective);
                 self.effects.gpio_dirty = true;
@@ -6037,7 +6054,11 @@ impl<'a> SystemBus<'a> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.periph.adc.debug_read(offset), value)
+                    write_kind.apply(
+                        self.periph.adc.debug_read(offset)
+                            & !essiun_rp_common::adc::w1c_mask(offset),
+                        value,
+                    )
                 };
                 self.periph.adc.write(self.current_tick, offset, effective);
                 true
@@ -6046,7 +6067,14 @@ impl<'a> SystemBus<'a> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.periph.pwm.read(offset), value)
+                    write_kind.apply(
+                        if offset == 0xa4 {
+                            0
+                        } else {
+                            self.periph.pwm.read(offset)
+                        },
+                        value,
+                    )
                 };
                 self.periph.pwm.write(offset, effective);
                 // PWM outputs may have changed; re-resolve GPIO this step.
@@ -8556,6 +8584,25 @@ mod tests {
         assert_eq!(sys.periph.pwm.counter(0), 2, "next 0->1 edge counted");
     }
 
+    #[test]
+    fn pwm_selected_b_pin_counts_external_edges() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+        sys.periph.io_bank0.write(0x4001_400c, 4);
+        sys.periph.pwm.write(0x10, 0xffff);
+        sys.periph.pwm.write(0x00, 1 | (2 << 4));
+        sys.set_gpio_input(0);
+        sys.step_one();
+        for expected in 1..=2 {
+            sys.set_gpio_input(1 << 1);
+            sys.step_one();
+            assert_eq!(sys.periph.pwm.counter(0), expected);
+            assert!(!sys.resolved_gpio.pin_oe(1));
+            sys.set_gpio_input(0);
+            sys.step_one();
+        }
+    }
+
     /// BHigh mode: counter only advances on the divided clock while the B-pin
     /// is high. Verifies the SoC wiring forwards the live GPIO level.
     #[test]
@@ -9454,6 +9501,11 @@ mod tests {
     fn leniencies_reflect_used_fallbacks_and_reset_writes() {
         let mut sys = Rp2040System::new();
         assert!(sys.leniencies().is_empty());
+        sys.dma.write_reg(0, 0x2000_0000, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(8, 1, WriteKind::Normal);
+        sys.dma.write_reg(12, 1 | (24 << 15), WriteKind::Normal);
+        assert!(sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
         sys.periph.uart0.write(0x030, 1);
         assert!(sys.leniencies().contains(&Leniency::UartFallbackClock));
         assert!(sys.make_dma_bus().write32(0x4000_c000, 0));
@@ -9478,6 +9530,18 @@ mod tests {
             !sys.leniencies()
                 .contains(&Leniency::SysTickWithoutWatchdogTick)
         );
+    }
+
+    #[test]
+    fn adc_set_alias_preserves_fifo_sticky_status() {
+        let mut sys = Rp2040System::new();
+        sys.periph.adc.write(Tick(0), 8, 1);
+        sys.periph.adc.read(0xc);
+        assert_ne!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
+        assert!(sys.make_dma_bus().write32(0x4004_e008, 1 << 3));
+        assert_ne!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
+        assert!(sys.make_dma_bus().write32(0x4004_e008, 1 << 10));
+        assert_eq!(sys.periph.adc.debug_read(8) & (1 << 10), 0);
     }
 
     #[test]

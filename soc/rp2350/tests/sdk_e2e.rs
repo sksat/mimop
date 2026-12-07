@@ -411,7 +411,7 @@ fn sdk_hello_timer_full() {
 fn sdk_hello_adc_tracks_injected_voltage() {
     let Some(fw) = firmware() else { return };
     let mut sys = Rp2350System::new();
-    sys.periph.adc.set_channel_mv(0, 0);
+    sys.periph.set_adc_channel_mv(0, 0);
     sys.load_elf(&fw.hello_adc).unwrap();
     advance(&mut sys, 15_000_000);
     let first = sys.periph.uart0.drain_tx();
@@ -419,7 +419,7 @@ fn sdk_hello_adc_tracks_injected_voltage() {
         first,
         b"ADC Example, measuring GPIO26\r\nRaw value: 0x000, voltage: 0.000000 V\r\n"
     );
-    sys.periph.adc.set_channel_mv(0, 3300);
+    sys.periph.set_adc_channel_mv(0, 3300);
     advance(&mut sys, 90_000_000);
     let second = sys.periph.uart0.drain_tx();
     assert_eq!(second, b"Raw value: 0xfff, voltage: 3.299194 V\r\n");
@@ -447,7 +447,7 @@ fn sdk_pwm_led_fade_wrap_irq_updates_gpio25() {
     let mut values = Vec::new();
     for tick in (100_000..=2_500_000).step_by(1_000) {
         advance(&mut sys, tick);
-        let cc = sys.periph.pwm.read(4 * 0x14 + 0x0c) >> 16;
+        let cc = sys.periph.pwm().read(4 * 0x14 + 0x0c) >> 16;
         if values.last().copied() != Some(cc) {
             values.push(cc);
         }
@@ -457,15 +457,15 @@ fn sdk_pwm_led_fade_wrap_irq_updates_gpio25() {
         assert_eq!(*cc, (fade * fade) as u32);
     }
     assert!(sys.resolved_gpio.pin_oe(25));
-    let ctr = sys.periph.pwm.read(4 * 0x14 + 0x08);
+    let ctr = sys.periph.pwm().read(4 * 0x14 + 0x08);
     let next_wrap = sys.current_tick().0 + (65_536 - u64::from(ctr)) * 4;
     advance(&mut sys, next_wrap - 8);
     let mut levels = [false; 2];
     for _ in 0..100 {
         let next = sys.current_tick().0 + 1;
         advance(&mut sys, next);
-        let ctr = sys.periph.pwm.read(4 * 0x14 + 0x08);
-        let cc = sys.periph.pwm.read(4 * 0x14 + 0x0c) >> 16;
+        let ctr = sys.periph.pwm().read(4 * 0x14 + 0x08);
+        let cc = sys.periph.pwm().read(4 * 0x14 + 0x0c) >> 16;
         let high = sys.resolved_gpio.is_output_high(25);
         assert_eq!(high, ctr < cc);
         levels[usize::from(high)] = true;

@@ -1,5 +1,6 @@
 //! Stock pico-sdk 2.3.1 examples through the xiao-rp2350 board API.
 use essiun_core::board::BoardSystem;
+use essiun_core::board_io::BoardInput;
 use essiun_core::time::Tick;
 use essiun_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
@@ -14,6 +15,22 @@ fn firmware() -> Option<&'static SdkElfs> {
     FIRMWARE
         .get_or_init(|| build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")))
         .as_ref()
+}
+
+#[test]
+fn sdk_hello_adc_uses_board_voltage_input() {
+    let Some(fw) = firmware() else { return };
+    let mut board = XiaoRp2350System::new();
+    board.load_elf(&fw.hello_adc).unwrap();
+    board.set_adc_voltage(0, 1.650).unwrap();
+    board.run_until(Tick(15_000_000));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    let output = String::from_utf8(board.drain_uart_tx(0)).unwrap();
+    assert!(output.contains("ADC Example, measuring GPIO26"), "{output}");
+    assert!(
+        output.contains("Raw value: 0x7ff, voltage: 1.649194 V"),
+        "{output}"
+    );
 }
 fn advance(board: &mut XiaoRp2350System, us: u64) {
     board.run_until(Tick(us * TICKS_PER_US));

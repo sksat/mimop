@@ -66,6 +66,16 @@ impl SysCtrl {
             .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
     }
 
+    pub fn clk_adc_hz(&self, now: u64) -> Option<u64> {
+        self.clocks.frequency_hz(
+            clocks::Clock::Adc,
+            &self.pll_sys,
+            &self.pll_usb,
+            &self.xosc,
+            now,
+        )
+    }
+
     /// Judge the settled clock tree, never the transient states passed through
     /// while firmware reprograms the PLL feeding clk_sys.
     pub fn clock_config_leniencies(&self, now: u64) -> LeniencyBits {
