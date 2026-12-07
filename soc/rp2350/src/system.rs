@@ -12,9 +12,7 @@
 
 use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_core::lenient_mmio::{
-    LenientMmio, MmioAccessDirection, MmioFallback, MmioPolicy, StrictMmio,
-};
+use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
@@ -29,6 +27,7 @@ use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::{
     FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
 };
+use essiun_rp_common::lenient_mmio::RpPolicy;
 use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
 use essiun_rp_common::pwm::{Pwm, PwmLayout};
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
@@ -831,7 +830,7 @@ impl Peripherals {
 pub struct Rp2350System {
     /// Chip-level resets clear values but retain warnings. Per-block RESETS
     /// bits do not clear values; that reset granularity is not modelled here.
-    lenient_mmio: Option<LenientMmio>,
+    lenient_mmio: Option<Box<LenientMmio>>,
     variant: crate::errata::ChipVariant,
     errata: crate::errata::ErrataSet,
     e19_watchdog_hang: bool,
@@ -1775,9 +1774,9 @@ impl Rp2350System {
         match policy {
             MmioPolicy::Strict => self.lenient_mmio = None,
             MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
-                self.lenient_mmio = Some(LenientMmio::with_reset_values(
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
                     crate::lenient_reset_values::RESET_VALUES,
-                ));
+                )));
             }
             MmioPolicy::Lenient => {}
         }
@@ -1793,7 +1792,7 @@ impl Rp2350System {
 
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.lenient_mmio
-            .as_ref()
+            .as_deref()
             .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
 
@@ -2042,9 +2041,6 @@ impl Rp2350System {
     /// the post-step settle phase once. core0 always wins ties — same
     /// deterministic ordering used by the RP2040 sibling.
     pub fn step_one(&mut self) -> bool {
-        if self.lenient_mmio.is_some() {
-            return self.step_one_lenient();
-        }
         if self.halted {
             return false;
         }
@@ -2053,28 +2049,13 @@ impl Rp2350System {
         // mid-step `step_core` halt still ticks this counter once — the
         // bump happens before either core executes.
         self.profile.inc_total_steps();
-        if !self.step_core::<0, StrictMode>() {
+        if !self.step_core::<0>() {
             return false;
         }
-        if self.core1_running && !self.step_core::<1, StrictMode>() {
+        if self.core1_running && !self.step_core::<1>() {
             return false;
         }
 
-        self.finish_tick()
-    }
-
-    #[cold]
-    fn step_one_lenient(&mut self) -> bool {
-        if self.halted {
-            return false;
-        }
-        self.profile.inc_total_steps();
-        if !self.step_core::<0, LenientMode>() {
-            return false;
-        }
-        if self.core1_running && !self.step_core::<1, LenientMode>() {
-            return false;
-        }
         self.finish_tick()
     }
 
@@ -2297,7 +2278,10 @@ impl Rp2350System {
     /// Execute one instruction on `core_id`, including the WFE / WFI sleep
     /// handling (event-register consume dance) and EXC_RETURN unstacking.
     /// Returns `false` if a CPU error halted the system.
-    fn step_core<const CORE: u32, M: RpMode>(&mut self) -> bool {
+    fn step_core<const CORE: u32>(&mut self) -> bool {
+        if self.lenient_mmio.is_some() {
+            return self.step_core_lenient::<CORE>();
+        }
         let core_id = CORE;
         self.batch_break = false;
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
@@ -2363,15 +2347,6 @@ impl Rp2350System {
                 dma,
                 monitor,
                 tick: self.current_tick,
-                fallback: M::make(
-                    if M::ENABLED {
-                        self.lenient_mmio.as_mut()
-                    } else {
-                        None
-                    },
-                    self.current_tick,
-                    pc_before,
-                ),
                 local: CoreBusBinding {
                     nvic,
                     scs,
@@ -2387,6 +2362,93 @@ impl Rp2350System {
                 }),
             };
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
+            execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
+        };
+        self.finish_core_step(core_id, result, effects, pc_before, it_before)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn step_core_lenient<const CORE: u32>(&mut self) -> bool {
+        // Mirror the strict per-core step; keep scheduling, faults and contention in sync.
+
+        let core_id = CORE;
+        self.batch_break = false;
+        if self.wfe_sleeping[core_id as usize] || self.wfi_sleeping[core_id as usize] {
+            return true;
+        }
+
+        let (state, nvic, scs, mpu, bus, periph, dma, rcp, monitor) = {
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            let CpuCore::Arm(state) = core else {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "core{core_id} is RISC-V (execution not implemented, R-1.5)"
+                ));
+                return false;
+            };
+            let (nvic, scs, mpu) = if core_id == 0 {
+                (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
+            } else {
+                (&mut self.nvic1, &mut self.scs1, &mut self.mpu1)
+            };
+            (
+                state,
+                nvic,
+                scs,
+                mpu,
+                &mut self.bus,
+                &mut self.periph,
+                &mut self.dma,
+                &mut self.rcp,
+                &mut self.global_monitor,
+            )
+        };
+        let decode_cache = &mut self.decode_cache;
+
+        let mut effects = BusEffects {
+            gpio_dirty: self.gpio_dirty,
+            ..BusEffects::default()
+        };
+        let (pc_before, it_before) = (state.pc(), state.it_state);
+        let privileged = crate::cpu::coproc::is_privileged(state);
+        let negative = mpu_negative_priority(mpu, state, scs);
+        let result = {
+            let sys_bus = SystemBus {
+                bus,
+                periph,
+                dma,
+                monitor,
+                tick: self.current_tick,
+                local: CoreBusBinding {
+                    nvic,
+                    scs,
+                    irq_mask: crate::sysexc::icsr_mask_of(state),
+                    core_id,
+                },
+                effects: &mut effects,
+            };
+            let mut ports = CoprocPorts {
+                rcp: Some(RcpPort {
+                    rcp,
+                    core_id: core_id as usize,
+                }),
+            };
+            let wrapper = LenientBus::new(
+                sys_bus,
+                self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+                pc_before,
+                self.current_tick.0,
+                RpPolicy {
+                    lookup: crate::silicon_map::slave_for_address,
+                    exclusive_write_success: false,
+                },
+            );
+            let mut cpu_bus = MpuCheckedBus::new(wrapper, mpu, privileged, negative);
             execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
         };
         self.finish_core_step(core_id, result, effects, pc_before, it_before)
@@ -3277,6 +3339,14 @@ impl Rp2350System {
         self.lockup = Some(lockup);
     }
 
+    #[cold]
+    #[inline(never)]
+    fn run_until_lenient(&mut self, limit: Tick) {
+        while self.current_tick < limit && !self.halted {
+            self.step_one();
+        }
+    }
+
     /// Run until the tick limit or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
@@ -3286,10 +3356,7 @@ impl Rp2350System {
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
         if self.lenient_mmio.is_some() {
-            while self.current_tick < limit && !self.halted {
-                self.step_one();
-            }
-            return;
+            return self.run_until_lenient(limit);
         }
         // A nonzero line already refuses a window; inside one, UART MIS can
         // change only at a bounded wire event or at MMIO that breaks it.
@@ -3476,7 +3543,7 @@ impl Rp2350System {
                 continue;
             }
             self.profile.inc_total_steps();
-            if !self.step_core::<0, StrictMode>() {
+            if !self.step_core::<0>() {
                 return false;
             }
             let mut brk = self.batch_break;
@@ -3485,7 +3552,7 @@ impl Rp2350System {
             // write is MMIO, so `brk` is already set), and step_one then
             // executes core 1 before settling the tick.
             if self.core1_running {
-                if !self.step_core::<1, StrictMode>() {
+                if !self.step_core::<1>() {
                     return false;
                 }
                 brk |= self.batch_break;
@@ -3709,7 +3776,6 @@ impl Rp2350System {
                 dma: &mut self.dma,
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut self.nvic0,
                     scs: &mut self.scs0,
@@ -3932,7 +3998,6 @@ impl Rp2350System {
                 ],
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
-                fallback: StrictMmio,
                 effects: &mut effects,
             };
             let mut cpu_bus = MpuCheckedBus::from_policies(
@@ -4082,7 +4147,7 @@ impl Rp2350System {
         // CPU0 can wake CPU1 through SEV or FIFO on this very tick.
         // CPU1 exits must never execute CPU0 a second time.
         if core == 0 && self.core1_running {
-            if !self.step_core::<1, StrictMode>() {
+            if !self.step_core::<1>() {
                 return false;
             }
             brk |= self.batch_break;
@@ -5133,78 +5198,22 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     }
 }
 
-struct StrictMode;
-struct LenientMode;
-trait RpMode {
-    const ENABLED: bool;
-    type Fallback<'a>: MmioFallback;
-    fn make<'a>(store: Option<&'a mut LenientMmio>, tick: Tick, pc: u32) -> Self::Fallback<'a>;
-}
-impl RpMode for StrictMode {
-    const ENABLED: bool = false;
-    type Fallback<'a> = StrictMmio;
-    fn make(_: Option<&mut LenientMmio>, _: Tick, _: u32) -> StrictMmio {
-        StrictMmio
+impl<Ctx, B: WindowFetch<Ctx>, P> WindowFetch<Ctx> for LenientBus<'_, B, P> {
+    fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow {
+        self.inner.fetch_window(ctx, pc)
     }
-}
-impl RpMode for LenientMode {
-    const ENABLED: bool = true;
-    type Fallback<'a> = RpLenient<'a>;
-    fn make<'a>(store: Option<&'a mut LenientMmio>, tick: Tick, pc: u32) -> RpLenient<'a> {
-        RpLenient {
-            store: store.expect("lenient MMIO enabled"),
-            tick,
-            pc,
-        }
+    fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
+        self.inner.fetch_memory(memory)
     }
-}
-struct RpLenient<'a> {
-    store: &'a mut LenientMmio,
-    tick: Tick,
-    pc: u32,
-}
-impl MmioFallback for RpLenient<'_> {
-    const ENABLED: bool = true;
-    fn claims(&self, address: u32) -> bool {
-        crate::silicon_map::slave_for_address(address).is_some()
-    }
-    fn read(&mut self, address: u32, width: u8) -> Option<u32> {
-        let slave = crate::silicon_map::slave_for_address(address)?;
-        let word = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
-        self.store.record_access(
-            slave.name,
-            slave.base,
-            word,
-            address,
-            MmioAccessDirection::Read,
-            width,
-            self.tick.0,
-            self.pc,
-        );
-        essiun_rp_common::lenient_mmio::read(self.store, address, width, slave.aliases)
-    }
-    fn write(&mut self, address: u32, width: u8, value: u32) -> bool {
-        let Some(slave) = crate::silicon_map::slave_for_address(address) else {
-            return false;
-        };
-        let word = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
-        self.store.record_access(
-            slave.name,
-            slave.base,
-            word,
-            address,
-            MmioAccessDirection::Write,
-            width,
-            self.tick.0,
-            self.pc,
-        );
-        essiun_rp_common::lenient_mmio::write(self.store, address, width, value, slave.aliases)
+    #[cfg(test)]
+    fn window_read16(&self, window: &FetchWindow, addr: u32) -> u16 {
+        self.inner.window_read16(window, addr)
     }
 }
 
 /// CPU view of the RP2350 bus fabric: memory regions via `SimpleBus`,
 /// peripherals via [`decode_mmio`] routing.
-struct SystemBus<'a, L = CoreBusBinding<'a>, F = StrictMmio> {
+struct SystemBus<'a, L = CoreBusBinding<'a>> {
     bus: &'a mut SimpleBus,
     /// SIO / IO_BANK0 / UART / TIMER / PIO / HSTX, behind one `&mut`.
     periph: &'a mut Peripherals,
@@ -5215,7 +5224,6 @@ struct SystemBus<'a, L = CoreBusBinding<'a>, F = StrictMmio> {
     /// `write_exclusive`.
     monitor: &'a mut GlobalMonitor,
     tick: Tick,
-    fallback: F,
     local: L,
     /// Side effects of this instruction's bus accesses, behind one `&mut`.
     effects: &'a mut BusEffects,
@@ -5286,7 +5294,7 @@ struct BusEffects {
     poll_hint: bool,
 }
 
-impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
+impl<'a, L> SystemBus<'a, L> {
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         let relative = address.wrapping_sub(PIO0_BASE);
@@ -5662,7 +5670,7 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
     }
 }
 
-impl<Ctx, L, F: MmioFallback> WindowFetch<Ctx> for SystemBus<'_, L, F> {
+impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
         self.bus.memory(memory as usize)
@@ -5701,7 +5709,7 @@ impl<Ctx, L, F: MmioFallback> WindowFetch<Ctx> for SystemBus<'_, L, F> {
     }
 }
 
-impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
+impl<'a, L> SystemBus<'a, L> {
     #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
@@ -5713,11 +5721,6 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
-        }
-        if F::ENABLED
-            && let Some(value) = self.fallback.read(address, 1)
-        {
-            return Ok(value as u8);
         }
         Err(BusError::Unmapped { address })
     }
@@ -5754,9 +5757,6 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
                 return Ok(());
             }
         }
-        if F::ENABLED && self.fallback.write(address, 1, u32::from(value)) {
-            return Ok(());
-        }
         Err(BusError::Unmapped { address })
     }
 
@@ -5775,11 +5775,6 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
-        }
-        if F::ENABLED
-            && let Some(value) = self.fallback.read(address, 2)
-        {
-            return Ok(value as u16);
         }
         Err(BusError::Unmapped { address })
     }
@@ -5820,9 +5815,6 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
                 return Ok(());
             }
         }
-        if F::ENABLED && self.fallback.write(address, 2, u32::from(value)) {
-            return Ok(());
-        }
         Err(BusError::Unmapped { address })
     }
 
@@ -5836,15 +5828,8 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if let Some(value) = self.route_read32(ctx, address) {
-            return Ok(value);
-        }
-        if F::ENABLED
-            && let Some(value) = self.fallback.read(address, 4)
-        {
-            return Ok(value);
-        }
-        Err(BusError::Unmapped { address })
+        self.route_read32(ctx, address)
+            .ok_or(BusError::Unmapped { address })
     }
 
     #[inline(never)]
@@ -5862,9 +5847,6 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
             Err(_) => {}
         }
         if self.route_write32(ctx, address, value) {
-            return Ok(());
-        }
-        if F::ENABLED && self.fallback.write(address, 4, value) {
             return Ok(());
         }
         Err(BusError::Unmapped { address })
@@ -5893,9 +5875,7 @@ impl<'a, L, F: MmioFallback> SystemBus<'a, L, F> {
     }
 }
 
-impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, F: MmioFallback> BusAccessor<Ctx>
-    for SystemBus<'a, L, F>
-{
+impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> {
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         Some(self.local.core(ctx).core_id as usize)
     }
@@ -5919,9 +5899,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, F: MmioFallback> BusAccessor<Ctx>
     }
 
     /// Mirrors the access paths below: memory first (an alignment error
-    /// there is final), then MMIO routing of the containing word. Lenient
-    /// mode adds real unmodelled slaves so a multiword preflight does not
-    /// fault before the fallback can service them.
+    /// there is final), then MMIO routing of the containing word.
     fn probe(
         &self,
         ctx: &Ctx,
@@ -5934,7 +5912,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>, F: MmioFallback> BusAccessor<Ctx>
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if self.mmio_routable(address & !3) || (F::ENABLED && self.fallback.claims(address)) {
+        if self.mmio_routable(address & !3) {
             Ok(())
         } else {
             Err(BusError::Unmapped { address })
@@ -6165,7 +6143,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -6316,7 +6293,6 @@ mod tests {
                                 dma: &mut sys.dma,
                                 monitor: &mut sys.global_monitor,
                                 tick: sys.current_tick,
-                                fallback: StrictMmio,
                                 local: CoreBusBinding {
                                     nvic,
                                     scs,
@@ -6438,7 +6414,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6535,7 +6510,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -6670,7 +6644,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6739,7 +6712,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6881,7 +6853,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7049,7 +7020,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7083,7 +7053,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7119,7 +7088,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7171,7 +7139,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7378,7 +7345,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -8665,7 +8631,6 @@ mod tests {
                             dma: &mut sys.dma,
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
-                            fallback: StrictMmio,
                             local: CoreBusBinding {
                                 nvic: &mut sys.nvic0,
                                 scs: &mut sys.scs0,
@@ -9108,7 +9073,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9147,7 +9111,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9189,7 +9152,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9229,7 +9191,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9267,7 +9228,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -10499,7 +10459,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -10842,7 +10801,6 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -11871,7 +11829,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -11939,7 +11896,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -12003,7 +11959,6 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
-                fallback: StrictMmio,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -12037,7 +11992,6 @@ mod host_input_contract_tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -12055,7 +12009,6 @@ mod host_input_contract_tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick::ZERO,
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -12225,7 +12178,6 @@ mod host_input_contract_tests {
             dma: &mut system.dma,
             monitor: &mut system.global_monitor,
             tick: Tick(0),
-            fallback: StrictMmio,
             local: CoreBusBinding {
                 nvic: &mut system.nvic0,
                 scs: &mut system.scs0,
@@ -12519,7 +12471,7 @@ impl Rp2350System {
             core0: core0.clone(),
             core1: core1.clone(),
             bus: bus.clone(),
-            lenient_mmio: lenient_mmio.as_ref().map(LenientMmio::to_state),
+            lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
             periph: periph.clone(),
             dma: dma.clone(),
             nvic0: nvic0.clone(),
@@ -12582,24 +12534,14 @@ impl Rp2350System {
         system.lenient_mmio = state
             .lenient_mmio
             .map(|state| {
-                LenientMmio::from_state(
+                essiun_rp_common::lenient_mmio::from_state(
                     state,
                     crate::lenient_reset_values::RESET_VALUES,
-                    |address| {
-                        crate::silicon_map::slave_for_address(address).map(|slave| {
-                            (
-                                slave.name,
-                                slave.base,
-                                essiun_rp_common::lenient_mmio::word_address(
-                                    address,
-                                    slave.aliases,
-                                ),
-                            )
-                        })
-                    },
+                    crate::silicon_map::slave_for_address,
                 )
             })
-            .transpose()?;
+            .transpose()?
+            .map(Box::new);
         system.dma = state.dma;
         system.nvic0 = state.nvic0;
         system.nvic1 = state.nvic1;

@@ -8,14 +8,7 @@
 //! represented by the slot owners at 0x4000 boundaries; their sub-blocks share
 //! those slots.
 
-/// One real RP2350 bus slave and the address window it decodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PeripheralSlave {
-    pub name: &'static str,
-    pub base: u32,
-    pub size: u32,
-    pub aliases: bool,
-}
+pub use essiun_rp_common::lenient_mmio::PeripheralSlave;
 
 pub const SLAVE_SLOT_SIZE: u32 = 0x4000;
 

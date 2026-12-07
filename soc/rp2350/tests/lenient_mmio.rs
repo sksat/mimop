@@ -566,3 +566,46 @@ fn strict_state_restores_as_strict() {
     assert_eq!(restored.mmio_policy(), MmioPolicy::Strict);
     assert_eq!(restored.save_state().unwrap(), bytes);
 }
+
+#[test]
+fn strict_and_lenient_match_dual_core_sram_writes() {
+    const DATA: u32 = 0x2000_0200;
+    let setup = |policy| {
+        let mut sys = system(policy);
+        let code = [STR, 0x3001, 0xe7fc];
+        let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(PC, &bytes);
+        let pc1 = PC + 0x100;
+        sys.bus.sram_mut().load(pc1, &bytes);
+        cpu(&mut sys).set_pc(PC);
+        cpu(&mut sys).r[0] = 1;
+        cpu(&mut sys).r[1] = DATA;
+        sys.launch_core1(pc1 | 1, 0x2008_0000 - 0x1000, 0);
+        let CpuCore::Arm(core1) = &mut sys.core1 else {
+            panic!("ARM core required")
+        };
+        core1.r[0] = 2;
+        core1.r[1] = DATA;
+        sys
+    };
+    let mut strict = setup(MmioPolicy::Strict);
+    let mut lenient = setup(MmioPolicy::Lenient);
+    for _ in 0..60 {
+        assert!(strict.step_one(), "{:?}", strict.halt_reason());
+        assert!(lenient.step_one(), "{:?}", lenient.halt_reason());
+    }
+    assert_eq!(strict.current_tick(), lenient.current_tick());
+    assert_eq!(
+        format!("{:?}", strict.core0),
+        format!("{:?}", lenient.core0)
+    );
+    assert_eq!(
+        format!("{:?}", strict.core1),
+        format!("{:?}", lenient.core1)
+    );
+    assert_eq!(
+        strict.bus.read32_memory(DATA),
+        lenient.bus.read32_memory(DATA)
+    );
+    assert!(lenient.lenient_mmio_warnings().is_empty());
+}

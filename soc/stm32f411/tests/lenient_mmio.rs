@@ -469,3 +469,26 @@ fn strict_state_restores_as_strict() {
     assert_eq!(restored.mmio_policy(), MmioPolicy::Strict);
     assert_eq!(restored.save_state().unwrap(), bytes);
 }
+
+#[test]
+fn strict_and_lenient_match_busy_loop_and_svc_exception() {
+    let setup = |policy| {
+        let mut sys = system(policy);
+        // SVC enters the vector installed by `system`; its handler spins.
+        sys.bus_mut()
+            .load_flash(11 * 4, &(m::FLASH_BASE + 0x51).to_le_bytes());
+        sys.bus_mut().load_flash(0x40, &0xdf00_u16.to_le_bytes());
+        sys
+    };
+    let mut strict = setup(MmioPolicy::Strict);
+    let mut lenient = setup(MmioPolicy::Lenient);
+    for _ in 0..30 {
+        assert!(strict.step_one(), "{:?}", strict.halt_reason());
+        assert!(lenient.step_one(), "{:?}", lenient.halt_reason());
+    }
+    assert_eq!(strict.current_tick(), lenient.current_tick());
+    assert_eq!(strict.snapshot(), lenient.snapshot());
+    assert_eq!(strict.snapshot().cpu.xpsr & 0x1ff, 11);
+    assert_eq!(strict.peek(m::SRAM_BASE, 4), lenient.peek(m::SRAM_BASE, 4));
+    assert!(lenient.lenient_mmio_warnings().is_empty());
+}

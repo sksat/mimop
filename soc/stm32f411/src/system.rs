@@ -2,7 +2,7 @@
 use crate::{
     bus::Stm32f411Bus,
     cpu::{CpuState, DecodeCache},
-    cpu_bus::{CpuBus, Stm32Lenient},
+    cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
     exception,
     path_counters::PathCounters,
@@ -10,7 +10,7 @@ use crate::{
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
-use essiun_core::lenient_mmio::{LenientMmio, MmioFallback, StrictMmio};
+use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
     board::{FaultPolicy, MmioPolicy},
     bus::{BusAccessor, BusError},
@@ -28,7 +28,7 @@ pub struct Stm32f411System {
     cpu: CpuState,
     cache: DecodeCache,
     bus: Stm32f411Bus,
-    lenient_mmio: Option<LenientMmio>,
+    lenient_mmio: Option<Box<LenientMmio>>,
     scs: Scs,
     tick: Tick,
     halt: Option<String>,
@@ -118,22 +118,9 @@ impl Stm32f411System {
         if self.lenient_mmio.is_some() {
             return self.step_one_lenient();
         }
-        self.execute::<false, _>(StrictMmio)
+        self.execute::<false>()
     }
-    #[cold]
-    fn step_one_lenient(&mut self) -> bool {
-        let mut store = self.lenient_mmio.take().expect("lenient MMIO enabled");
-        let tick = self.tick;
-        let pc = self.cpu.pc();
-        let result = self.execute::<false, _>(Stm32Lenient {
-            store: &mut store,
-            tick,
-            pc,
-        });
-        self.lenient_mmio = Some(store);
-        result
-    }
-    fn execute<const FUSED: bool, F: MmioFallback>(&mut self, fallback: F) -> bool {
+    fn execute<const FUSED: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return false;
@@ -149,7 +136,7 @@ impl Stm32f411System {
         }
         let pc = self.cpu.pc();
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        let mut wrapper = CpuBus::with_fallback(&mut self.bus, &mut self.scs, privileged, fallback);
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<FUSED, _, _, _>(
@@ -185,13 +172,79 @@ impl Stm32f411System {
         }
         self.halt.is_none()
     }
+    #[cold]
+    #[inline(never)]
+    fn step_one_lenient(&mut self) -> bool {
+        if self.halt.is_some() {
+            self.bus.set_now(self.tick);
+            return false;
+        }
+        let deadline = self.service_boundary();
+        if self.halt.is_some() {
+            return false;
+        }
+        if self.sleep.kind.is_some() {
+            self.tick = Tick(self.tick.0 + 1);
+            let _ = self.service_boundary();
+            return self.halt.is_none();
+        }
+        let pc = self.cpu.pc();
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        inner.tick = self.tick;
+        let mut wrapper = LenientBus::new(
+            inner,
+            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+            pc,
+            self.tick.0,
+            crate::lenient_policy::Stm32Policy,
+        );
+        let mut fused = FusedState::new();
+        let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
+            &mut self.cpu,
+            &mut wrapper,
+            &(),
+            &mut (),
+            &mut self.cache,
+            &mut DirectFetch,
+            &mut fused,
+        );
+        let result = fused.finish(outcome);
+        let touched = wrapper.inner.touched_mmio || wrapper.inner.touched_scs || wrapper.accessed;
+        let control_exit = wrapper.inner.touched_scs
+            || self.scs.has_control_request()
+            || self.cpu.wfi_requested
+            || self.cpu.wfe_requested
+            || self.cpu.sev_requested
+            || (self.cpu.mode() == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+        self.tick = Tick(self.tick.0 + 1);
+        self.executed += 1;
+        if result.is_err() || control_exit {
+            self.handle_exit(result, pc);
+        }
+        if self.scs.systick_deadline() <= self.tick.0 {
+            self.scs.consume_systick(self.tick.0);
+        }
+        let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
+        if touched || event_due {
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+        }
+        self.halt.is_none()
+    }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
         if self.lenient_mmio.is_some() {
-            while self.tick < limit && self.step_one() {}
-            return;
+            return self.run_until_lenient(limit);
         }
         self.run_until_impl(limit);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_until_lenient(&mut self, limit: Tick) {
+        while self.tick < limit && self.step_one() {}
     }
 
     fn run_until_impl(&mut self, limit: Tick) {
@@ -612,9 +665,9 @@ impl Stm32f411System {
         match policy {
             MmioPolicy::Strict => self.lenient_mmio = None,
             MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
-                self.lenient_mmio = Some(LenientMmio::with_reset_values(
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
                     crate::lenient_reset_values::RESET_VALUES,
-                ))
+                )))
             }
             MmioPolicy::Lenient => {}
         }
@@ -630,7 +683,7 @@ impl Stm32f411System {
     /// Return first-access diagnostics recorded by lenient MMIO mode.
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.lenient_mmio
-            .as_ref()
+            .as_deref()
             .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
     /// Inspect memory and peripherals.
@@ -684,14 +737,36 @@ impl Stm32f411System {
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
-        wrapper.read32(&(), address)
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            LenientBus::new(
+                wrapper,
+                store,
+                self.cpu.pc(),
+                self.tick.0,
+                crate::lenient_policy::Stm32Policy,
+            )
+            .read32(&(), address)
+        } else {
+            wrapper.read32(&(), address)
+        }
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
-        wrapper.write32(&(), address, value)
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            LenientBus::new(
+                wrapper,
+                store,
+                self.cpu.pc(),
+                self.tick.0,
+                crate::lenient_policy::Stm32Policy,
+            )
+            .write32(&(), address, value)
+        } else {
+            wrapper.write32(&(), address, value)
+        }
     }
 }
 fn fresh_cpu() -> CpuState {
@@ -737,7 +812,7 @@ impl Stm32f411System {
         Ok(crate::state::Stm32f411StateV1 {
             cpu: cpu.clone(),
             bus,
-            lenient_mmio: lenient_mmio.as_ref().map(LenientMmio::to_state),
+            lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
             scs: scs.clone(),
             tick: *tick,
             halt: halt.clone(),
@@ -778,7 +853,8 @@ impl Stm32f411System {
                     },
                 )
             })
-            .transpose()?;
+            .transpose()?
+            .map(Box::new);
         system.cpu = state.cpu;
         system.bus = state.bus;
         essiun_core::state::RestoreState::rebuild_caches(&mut system.bus);

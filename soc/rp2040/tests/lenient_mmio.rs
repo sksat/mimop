@@ -557,3 +557,44 @@ fn strict_state_restores_as_strict() {
     assert_eq!(restored.mmio_policy(), MmioPolicy::Strict);
     assert_eq!(restored.save_state().unwrap(), bytes);
 }
+
+#[test]
+fn strict_and_lenient_match_dual_core_sram_contention() {
+    const DATA: u32 = 0x2000_0200;
+    let setup = |policy| {
+        let mut sys = system(policy);
+        // Both cores repeatedly write the same SRAM bank; CPU1 retries on contention.
+        let code = [STR, 0x3001, 0xe7fc];
+        let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(PC, &bytes);
+        let pc1 = PC + 0x100;
+        sys.bus.sram_mut().load(pc1, &bytes);
+        sys.core0.cpu.pc = PC;
+        sys.core0.cpu.r[0] = 1;
+        sys.core0.cpu.r[1] = DATA;
+        sys.launch_core1(pc1, 0x2004_1000, 0);
+        sys.core1.cpu.r[0] = 2;
+        sys.core1.cpu.r[1] = DATA;
+        sys
+    };
+    let mut strict = setup(MmioPolicy::Strict);
+    let mut lenient = setup(MmioPolicy::Lenient);
+    for _ in 0..60 {
+        assert!(strict.step_one().is_some());
+        assert!(lenient.step_one().is_some());
+    }
+    assert_eq!(strict.current_tick, lenient.current_tick);
+    assert_eq!(
+        format!("{:?}", strict.core0.cpu),
+        format!("{:?}", lenient.core0.cpu)
+    );
+    assert_eq!(
+        format!("{:?}", strict.core1.cpu),
+        format!("{:?}", lenient.core1.cpu)
+    );
+    assert_eq!(
+        strict.bus.sram().read32(DATA),
+        lenient.bus.sram().read32(DATA)
+    );
+    assert!(lenient.lenient_mmio_warnings().is_empty());
+}

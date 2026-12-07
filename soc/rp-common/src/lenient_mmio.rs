@@ -1,6 +1,91 @@
 //! RP atomic-alias and sub-word lane handling for lenient MMIO storage.
 
-use essiun_core::lenient_mmio::{LenientMmio, MmioWriteKind};
+use essiun_core::lenient_mmio::{
+    LenientMmio, LenientMmioState, LenientPolicy, MmioAccessDirection, MmioWriteKind,
+};
+use essiun_core::state::StateError;
+
+/// A decoded peripheral slave shared by RP2040 and RP2350.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeripheralSlave {
+    pub name: &'static str,
+    pub base: u32,
+    pub size: u32,
+    pub aliases: bool,
+}
+
+/// Lenient policy using the selected SoC's slave address map.
+pub struct RpPolicy {
+    pub lookup: fn(u32) -> Option<PeripheralSlave>,
+    pub exclusive_write_success: bool,
+}
+
+impl LenientPolicy for RpPolicy {
+    fn exclusive_write_success(&self) -> bool {
+        self.exclusive_write_success
+    }
+    fn claims(&self, address: u32) -> bool {
+        (self.lookup)(address).is_some()
+    }
+    fn read(
+        &self,
+        store: &mut LenientMmio,
+        address: u32,
+        width: u8,
+        tick: u64,
+        pc: u32,
+    ) -> Option<u32> {
+        let slave = (self.lookup)(address)?;
+        let word = word_address(address, slave.aliases);
+        store.record_access(
+            slave.name,
+            slave.base,
+            word,
+            address,
+            MmioAccessDirection::Read,
+            width,
+            tick,
+            pc,
+        );
+        read(store, address, width, slave.aliases)
+    }
+    fn write(
+        &self,
+        store: &mut LenientMmio,
+        address: u32,
+        width: u8,
+        value: u32,
+        tick: u64,
+        pc: u32,
+    ) -> bool {
+        let Some(slave) = (self.lookup)(address) else {
+            return false;
+        };
+        let word = word_address(address, slave.aliases);
+        store.record_access(
+            slave.name,
+            slave.base,
+            word,
+            address,
+            MmioAccessDirection::Write,
+            width,
+            tick,
+            pc,
+        );
+        write(store, address, width, value, slave.aliases)
+    }
+}
+
+/// Restore saved registers against the selected SoC's slave map.
+pub fn from_state(
+    state: LenientMmioState,
+    reset_values: &'static [(u32, u32)],
+    lookup: fn(u32) -> Option<PeripheralSlave>,
+) -> Result<LenientMmio, StateError> {
+    LenientMmio::from_state(state, reset_values, |address| {
+        lookup(address).map(|slave| (slave.name, slave.base, word_address(address, slave.aliases)))
+    })
+}
 
 /// Read the addressed lanes, decoding aliases only for register windows that have them.
 pub fn read(store: &LenientMmio, address: u32, width: u8, aliases: bool) -> Option<u32> {

@@ -14,7 +14,6 @@ fn mmio_write(sys: &mut Rp2350System, offset: u32, value: u32) {
         dma: &mut sys.dma,
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
-        fallback: StrictMmio,
         local: CoreBusBinding {
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
@@ -34,7 +33,6 @@ fn mmio_read(sys: &mut Rp2350System, offset: u32) -> u32 {
         dma: &mut sys.dma,
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
-        fallback: StrictMmio,
         local: CoreBusBinding {
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,

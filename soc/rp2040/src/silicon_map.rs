@@ -5,14 +5,7 @@
 //! SIO is excluded because it has no aliases; ROM, SRAM, flash, XIP SRAM, and
 //! PPB are not peripheral slaves.
 
-/// One real RP2040 bus slave and the address window it decodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PeripheralSlave {
-    pub name: &'static str,
-    pub base: u32,
-    pub size: u32,
-    pub aliases: bool,
-}
+pub use essiun_rp_common::lenient_mmio::PeripheralSlave;
 
 pub const SLAVE_SLOT_SIZE: u32 = 0x4000;
 
