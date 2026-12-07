@@ -1875,7 +1875,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 保存形式は `essiun-core::state` の envelope v2 と、SoC と board ごとの版付き DTO (`Rp2040StateV1`、`Rp2350StateV1`、`Atmega328pStateV1`、`Stm32f411StateV1`、board 層は `PicoStateV1` など) からなる。envelope は magic `ESSIUNST`、envelope 版、codec ID (1 = 生 postcard、2 = postcard + zstd frame)、payload schema 版、SoC / board ID、chip variant、essiun-core の package version、firmware fingerprint、保存 payload 長、展開 payload 長、payload、末尾の CRC32 を little endian で並べる。文字列と variant は u16 長付きである。fingerprint は firmware loader に渡した ELF / UF2 / bin / hex ファイルのバイト列そのものの SHA-256 であり、由来の記録だけに使う。flash と RAM は payload に含まれるので復元時に fingerprint を照合しない。同じメモリをロードする異なるファイルは異なる fingerprint になる。package version も表示用で、復元時には照合しない。v1 envelope と異なる schema のファイルは拒否し、移行はしない。保存長と展開長はともに 256 MiB を上限とし、確保前に検査する。zstd の展開 window も展開長を基準に制限する。CRC32 は保存した envelope 全体を検査する。board ID が違うファイルも拒否する。`SaveState::restore_state` は decode と検証を別の instance に対して終えてから `self` と入れ替えるので、失敗しても元の状態は変わらない。
 
-最上位 DTO と `to_state` の `..` を使わない分解は system レベルのフィールドを分類する。DTO に含まれる周辺回路などの runtime struct は serde derive を直接使い、postcard はフィールド順に依存する。これらの layout drift は各 crate の golden payload SHA-256 テストで検出し、`from_state` の `RestoreState` 検証とキャッシュ再構築で復元時の不変条件を守る。保存しないフィールドは次の 4 種に分ける。
+最上位 DTO と `to_state` の `..` を使わない分解は system レベルのフィールドだけを分類する。DTO に含まれる周辺回路などの runtime struct は serde derive を直接使うので、その中にフィールドを足すとコンパイルは通ったまま保存形式が変わる (postcard はフィールド順に依存し、自己記述的でない)。この drift は 2 つのテストで検出する。1 つは各 SoC と board の crate で、新しく作った system の payload の SHA-256 を schema の版と並べて固定するテスト、もう 1 つは board ごとに check in した状態ファイル (`tests/fixtures/state/exercised.state`) を読み、payload を書き直してバイト一致を求めるテストである。後者の fixture は小さな program (Pico と UNO は自分への分岐、Pico 2 は dualcore_idle、Nucleo は hello) を 100 tick 走らせた状態で、周辺の動作中の状態はほとんど含まない。layout を変えたときは SoC と、それを埋め込むすべての board の schema の版を上げ、`ESSIUN_BLESS_STATE=1` で fixture を作り直す。復元時の不変条件は core の `RestoreState` (`validate_restored` と `rebuild_caches`、既定実装なし) が守る。各 component が両方を明示的に実装し、各 SoC の `from_state` は周辺の集合体を `..` なしで分解して全フィールドに呼ぶので、集合体にフィールドを足すと分類するまでコンパイルが通らない。chip variant を header に持つのは RP2040 と RP2350 で、variant を 1 つしか模擬しない ATmega328P と STM32F411 は空にする。保存しないフィールドは次の 4 種に分ける。
 
 - **キャッシュ**：decode cache、poll lap cache、DMA / PIO / PWM / IO bank の派生マスク、UART や STM32 bus の期限キャッシュ。`from_state` が `RestoreState::rebuild_caches()` で再計算するか、「要再計算」の値 (STM32 bus の dirty flag など) に戻す。0 に戻すだけでは古い期限を読む恐れがあるため、そうしない。
 - **診断カウンタ**：`profile`、batched / fused / poll_ff の tick 数、path counter。復元後は 0 から数え直す。
@@ -1888,16 +1888,18 @@ flash、SRAM、全周辺の in-flight 状態 (UART の線上キュー、DMA 転�
 
 CLI の `essiun run` は `--save-state FILE` で停止時の状態を書き、`--save-state-at TICK` では TICK 以降の最初の step 境界で止めて保存し、実際の tick を表示する。`--load-state FILE` は firmware 引数の代わりに状態を読む。`--board` を省くと header の board ID を使い、明示した board が違えば双方の名前を示して拒否する。`--timeout` は明示した場合は絶対 tick (復元 tick より前なら拒否)、省略した場合は復元 tick + 100000 tick とする。`--load-addr`、`--entry-point`、`--initial-sp` は復元時に使えない。入力スクリプト、stimulus、入力記録、シナリオ、外部回路、VCD、RTT、GDB / BMP、semihosting、`--gpio-in` はセッションの状態がファイルに入らないので、併用を拒否する。chip variant はファイルが決めるので、`--load-state` と `--stepping` などの併用も拒否する。
 
-状態の大きさと時間 (2026-12-07、各 board の fixture firmware を 2M tick 実行、offline debug build、同じ host) は次のとおり。codec 2 は ruzstd 0.9.1 で実装済みの最高レベル `Fastest` を使う。`Default` / `Better` / `Best` はこの版では未実装である。
+状態の大きさと時間 (2026-12-07、icount gate と同じ firmware を release の CLI で 2M tick 実行して `--save-state-at 2000000` で保存、AMD Ryzen 7 3700X、3 回の中央値) は次のとおり。保存の追加時間は同じ実行を保存なしで走らせた時間との差、復元はプロセス起動を含む `--load-state` の実行時間である。
 
-| board | 生 postcard | codec 2 envelope | save | restore |
-| --- | ---: | ---: | ---: | ---: |
-| Pico | 2,385,517 B | 20,459 B | 213 ms | 132 ms |
-| Pico 2 | 4,763,546 B | 53,746 B | 426 ms | 268 ms |
-| Nucleo-F411RE | 656,687 B | 995 B | 57 ms | 36 ms |
-| Arduino UNO | 36,848 B | 2,639 B | 4 ms | 3 ms |
+| board / firmware | 生 postcard | codec 2 の envelope | 参考: zstd 1.5 -1 | 保存の追加時間 | 復元 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pico / dma_uart_tx_loop | 2,385,588 B | 40,698 B | 1,088 B | +17 ms | 11 ms |
+| Pico / dualcore_pio_uart | 2,385,583 B | 53,820 B | 1,049 B | +17 ms | 11 ms |
+| Pico 2 / freertos | 4,763,674 B | 50,668 B | 14,226 B | +32 ms | 18 ms |
+| Pico 2 / dma_uart_tx_loop | 4,763,571 B | 33,264 B | 1,482 B | +35 ms | 17 ms |
+| Nucleo-F411RE / freertos | 656,795 B | 55,158 B | 12,396 B | +7 ms | 6 ms |
+| Arduino UNO / timer0_irq | 36,848 B | 5,245 B | 246 B | +2 ms | 3 ms |
 
-この数値は debug build の一回の計測であり、以前の gzip -9 / zstd -19 の比較値や release build 時間とは別である。消去済み flash とゼロの RAM は zstd がすでに圧縮するため、zero-page elision は加えない。メモリ delta は base state への参照が必要であり、URL 共有の設計時に扱う。
+codec 2 は ruzstd 0.9.1 の encoder を使う。pure Rust で WASM にもそのまま入るからである。この版で実装されているのは `Fastest` だけで (`Default` 以降は未実装)、表のとおり参照実装の zstd -1 より 4〜51 倍大きい。それでも生の payload の 1/7〜1/143 になる。codec 2 の中身は標準の zstd frame なので、encoder を良いものに替えても形式は変わらず、既存のファイルもそのまま読める。消去済みの flash とゼロの RAM は zstd が取り除くので、zero-page の省略は形式に加えない。メモリの差分は基準となる状態への参照が必要になるので、URL 共有の設計で扱う。実行経路のコードは変えていない。icount gate の 52 workload (ubuntu:24.04 の container、Ryzen 7 3700X) の Ir / tick は、この変更の前 (46b7118) と後で全て同じだった (例: `step_one` の rp2350 blink_sio 413.44、rp2040 arith_loop 292.88)。
 
 URL 共有は未実装である。URL 長の予算は高圧縮な fixture だけでなく、代表的な非自明 firmware で測る必要がある。保存状態から開始するシナリオと、CLI flag 名 `--save-state-at` (汎用の `--at` との比較) も後続課題である。
 
