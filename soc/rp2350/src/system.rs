@@ -12,6 +12,7 @@
 
 use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy, MmioWriteKind};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
@@ -671,6 +672,10 @@ pub struct Peripherals {
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
     /// (clk_hstx == clk_sys) — see `crate::hstx`.
     pub hstx: Hstx,
+    /// Chip-level resets clear values but retain warnings. Per-block RESETS
+    /// bits do not clear values; that reset granularity is not modelled here.
+    #[serde(skip)]
+    lenient_mmio: Option<LenientMmio>,
 }
 
 impl essiun_core::state::RestoreState for crate::timer::Timer {
@@ -711,6 +716,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pio1,
             pio2,
             hstx,
+            lenient_mmio: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
@@ -740,6 +746,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pio1,
             pio2,
             hstx,
+            lenient_mmio: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
@@ -1613,6 +1620,7 @@ impl Rp2350System {
                 pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
                 pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
                 hstx: Hstx::new(),
+                lenient_mmio: None,
             },
             dma: DmaControllerN::new().with_errata(
                 errata.has(crate::errata::RP2350_E5),
@@ -1764,6 +1772,31 @@ impl Rp2350System {
         self.fault_policy = policy;
     }
 
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        match policy {
+            MmioPolicy::Strict => self.periph.lenient_mmio = None,
+            MmioPolicy::Lenient if self.periph.lenient_mmio.is_none() => {
+                self.periph.lenient_mmio = Some(LenientMmio::default());
+            }
+            MmioPolicy::Lenient => {}
+        }
+    }
+
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        if self.periph.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
+    }
+
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.periph
+            .lenient_mmio
+            .as_ref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
+    }
+
     /// Load an ELF and perform the Cortex-M reset sequence on core0.
     ///
     /// Bare-metal ELFs keep the rp-common DirectElf rule (vector table at
@@ -1773,6 +1806,9 @@ impl Rp2350System {
     /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        if let Some(store) = &mut self.periph.lenient_mmio {
+            store.clear_all();
+        }
         let image_target = image_def::boot_target_in_elf(elf_data, self.bus.xip().size());
         let mut msplim = None;
         if let Some(target) = image_target {
@@ -5185,6 +5221,84 @@ impl<'a, L> SystemBus<'a, L> {
         }
     }
 
+    /// Gate on the original address: alias selection and lane bits are only
+    /// interpreted after a real slave has been identified.
+    #[cold]
+    #[inline(never)]
+    fn lenient_slave(&self, address: u32) -> Option<crate::silicon_map::PeripheralSlave> {
+        self.periph.lenient_mmio.as_ref()?;
+        crate::silicon_map::slave_for_address(address)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lenient_read(&mut self, address: u32, width: u8) -> Option<u32> {
+        let slave = self.lenient_slave(address)?;
+        let store = self.periph.lenient_mmio.as_mut()?;
+        store.record_access(
+            slave.name,
+            slave.base,
+            address,
+            MmioAccessDirection::Read,
+            width,
+        );
+        let word = store.read(crate::silicon_map::canonical_word_address(address));
+        let shift = match width {
+            1 => (address & 3) * 8,
+            2 => ((address >> 1) & 1) * 16,
+            _ => 0,
+        };
+        let mask = match width {
+            1 => 0xff,
+            2 => 0xffff,
+            4 => u32::MAX,
+            _ => return None,
+        };
+        Some((word >> shift) & mask)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lenient_write(&mut self, address: u32, width: u8, value: u32) -> bool {
+        let Some(slave) = self.lenient_slave(address) else {
+            return false;
+        };
+        let Some(store) = self.periph.lenient_mmio.as_mut() else {
+            return false;
+        };
+        store.record_access(
+            slave.name,
+            slave.base,
+            address,
+            MmioAccessDirection::Write,
+            width,
+        );
+        let shift = match width {
+            1 => (address & 3) * 8,
+            2 => ((address >> 1) & 1) * 16,
+            _ => 0,
+        };
+        let lane_mask = match width {
+            1 => 0xff << shift,
+            2 => 0xffff << shift,
+            4 => u32::MAX,
+            _ => return false,
+        };
+        let kind = match (address >> 12) & 3 {
+            1 => MmioWriteKind::Xor,
+            2 => MmioWriteKind::Set,
+            3 => MmioWriteKind::Clr,
+            _ => MmioWriteKind::Normal,
+        };
+        store.write(
+            crate::silicon_map::canonical_word_address(address),
+            value << shift,
+            lane_mask,
+            kind,
+        );
+        true
+    }
+
     fn route_read32<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Option<u32>
     where
         L: CoreBusStorage<'a, Ctx>,
@@ -5573,6 +5687,9 @@ impl<'a, L> SystemBus<'a, L> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
+        if let Some(value) = self.lenient_read(address, 1) {
+            return Ok(value as u8);
+        }
         Err(BusError::Unmapped { address })
     }
 
@@ -5608,6 +5725,9 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
+        if self.lenient_write(address, 1, u32::from(value)) {
+            return Ok(());
+        }
         Err(BusError::Unmapped { address })
     }
 
@@ -5626,6 +5746,9 @@ impl<'a, L> SystemBus<'a, L> {
         if let Some(word) = self.route_read32(ctx, address & !3) {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
+        }
+        if let Some(value) = self.lenient_read(address, 2) {
+            return Ok(value as u16);
         }
         Err(BusError::Unmapped { address })
     }
@@ -5666,6 +5789,9 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
+        if self.lenient_write(address, 2, u32::from(value)) {
+            return Ok(());
+        }
         Err(BusError::Unmapped { address })
     }
 
@@ -5679,8 +5805,13 @@ impl<'a, L> SystemBus<'a, L> {
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        self.route_read32(ctx, address)
-            .ok_or(BusError::Unmapped { address })
+        if let Some(value) = self.route_read32(ctx, address) {
+            return Ok(value);
+        }
+        if let Some(value) = self.lenient_read(address, 4) {
+            return Ok(value);
+        }
+        Err(BusError::Unmapped { address })
     }
 
     #[inline(never)]
@@ -5698,6 +5829,9 @@ impl<'a, L> SystemBus<'a, L> {
             Err(_) => {}
         }
         if self.route_write32(ctx, address, value) {
+            return Ok(());
+        }
+        if self.lenient_write(address, 4, value) {
             return Ok(());
         }
         Err(BusError::Unmapped { address })
@@ -5750,7 +5884,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     }
 
     /// Mirrors the access paths below: memory first (an alignment error
-    /// there is final), then MMIO routing of the containing word.
+    /// there is final), then MMIO routing of the containing word. Lenient
+    /// mode adds real unmodelled slaves so a multiword preflight does not
+    /// fault before the fallback can service them.
     fn probe(
         &self,
         ctx: &Ctx,
@@ -5763,7 +5899,10 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
-        if self.mmio_routable(address & !3) {
+        if self.mmio_routable(address & !3)
+            || (self.periph.lenient_mmio.is_some()
+                && crate::silicon_map::slave_for_address(address).is_some())
+        {
             Ok(())
         } else {
             Err(BusError::Unmapped { address })
@@ -12292,6 +12431,7 @@ impl Rp2350System {
             pio1,
             pio2,
             hstx,
+            lenient_mmio: _, // not saved until the state carries LenientMmioState
         } = periph;
         let _ = (
             apb_active,

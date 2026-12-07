@@ -204,13 +204,15 @@ impl BoardSystem for XiaoRp2350System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // Full reset (tick, peripherals, halt state) before loading per the
         // BoardSystem contract, preserving the configured ArchSel — same
-        // wiring as `Pico2System`. The fault policy is host configuration,
-        // not SoC state: keep it.
+        // wiring as `Pico2System`. These are host configuration, not SoC
+        // state: keep them.
         let fault_policy = self.system.fault_policy();
+        let mmio_policy = self.system.mmio_policy();
         self.system =
             Rp2350System::with_arch_and_errata(self.system.arch_sel(), self.system.errata_config())
                 .expect("preserved RP2350 errata");
         self.system.set_fault_policy(fault_policy);
+        self.system.set_mmio_policy(mmio_policy);
         self.system
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
         for (channel, millivolts) in self.host_adc.iter().enumerate() {
@@ -250,6 +252,19 @@ impl BoardSystem for XiaoRp2350System {
 
     fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
         Some(self.system.fault_policy())
+    }
+
+    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+
+    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
     }
 
     fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
@@ -709,6 +724,20 @@ mod tests {
         let _ = board.load_elf(&[]);
         assert_eq!(board.fault_policy(), Some(FaultPolicy::HaltBeforeDelivery));
         assert_eq!(sys.system.fault_policy(), FaultPolicy::HaltBeforeDelivery);
+    }
+
+    #[test]
+    fn mmio_policy_is_selectable_and_survives_load_elf() {
+        use essiun_core::board::{BoardSystem, MmioPolicy};
+        let mut sys = XiaoRp2350System::new();
+        let board: &mut dyn BoardSystem = &mut sys;
+        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
+        board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        assert!(board.lenient_mmio_warnings().is_empty());
+
+        let _ = board.load_elf(&[]);
+        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Lenient));
+        assert_eq!(sys.system.mmio_policy(), MmioPolicy::Lenient);
     }
 
     #[test]
