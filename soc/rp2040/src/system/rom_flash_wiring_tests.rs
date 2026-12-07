@@ -57,6 +57,33 @@ fn gate_opens_for_generic_boot2_and_closes_when_ssi_disabled() {
 }
 
 #[test]
+fn io_qspi_reset_reopens_xip_after_forced_cs_low() {
+    let mut sys = rom_system();
+    sys.bus.flash_mut().load(0x1000_0000, &[0x00, 0xbf]);
+    write(&mut sys, 0x1800_0014, 2);
+    write(&mut sys, 0x1800_0000, (31 << 16) | (3 << 8));
+    write(&mut sys, 0x1800_00f4, (3 << 24) | (2 << 8) | (6 << 2));
+    write(&mut sys, 0x1800_0010, 1);
+    write(&mut sys, 0x1800_0008, 1);
+    assert_eq!(
+        sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).unwrap(),
+        0xbf00
+    );
+
+    write(&mut sys, 0x4001_800c, 2 << 8);
+    assert_eq!(sys.periph.sio.gpio_hi_in & 2, 0);
+    assert!(sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).is_err());
+
+    let resets = sys.periph.resets.read(0);
+    write(&mut sys, 0x4000_c000, resets | (1 << 6));
+    assert_ne!(sys.periph.sio.gpio_hi_in & 2, 0);
+    assert_eq!(
+        sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).unwrap(),
+        0xbf00
+    );
+}
+
+#[test]
 fn bootsel_and_cs_override_change_ss_input() {
     let mut sys = rom_system();
     assert_eq!(sysctrl::read(&sys.periph, 0x4001_800c, 0), Some(0x1f));

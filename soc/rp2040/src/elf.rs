@@ -48,11 +48,17 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         let address = phdr.p_paddr(LittleEndian);
         let size = phdr.p_filesz(LittleEndian) as usize;
         let offset = phdr.p_offset(LittleEndian) as usize;
-        let end = address
-            .checked_add(size as u32)
-            .ok_or_else(|| ElfError::ParseError("segment address overflow".into()))?;
-        if !(0x1000_0000..=0x1020_0000).contains(&address) || end > 0x1020_0000 {
+        let flash = bus.flash();
+        if !flash.contains(address) {
             continue;
+        }
+        let end = address.checked_add(size as u32).ok_or_else(|| {
+            ElfError::ParseError(format!("flash segment at 0x{address:08X} address overflow"))
+        })?;
+        if end > flash.base() + flash.size() as u32 {
+            return Err(ElfError::ParseError(format!(
+                "flash segment at 0x{address:08X} (size 0x{size:X}) exceeds flash array"
+            )));
         }
         let data = elf_data
             .get(offset..offset.saturating_add(size))
@@ -245,6 +251,23 @@ mod tests {
     #[test]
     fn rom_flash_accepts_ram_only_elf_without_flash_content() {
         let image = make_minimal_elf(0x2000_0001, 0x2000_0000, &[1, 2, 3, 4]);
+        let result = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap();
+        assert_eq!(result.segments_loaded, 0);
+        assert_eq!(result.bytes_loaded, 0);
+    }
+
+    #[test]
+    fn rom_flash_rejects_segment_crossing_flash_end() {
+        let image = make_minimal_elf(0x101f_fffe, 0x101f_fffe, &[1, 2, 3, 4]);
+        let error = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap_err();
+        assert!(
+            matches!(error, ElfError::ParseError(message) if message.contains("exceeds flash array"))
+        );
+    }
+
+    #[test]
+    fn rom_flash_skips_segment_wholly_past_flash_end() {
+        let image = make_minimal_elf(0x1020_0000, 0x1020_0000, &[1, 2, 3, 4]);
         let result = load_flash_elf(&mut ArbitratedBus::new(), &image).unwrap();
         assert_eq!(result.segments_loaded, 0);
         assert_eq!(result.bytes_loaded, 0);

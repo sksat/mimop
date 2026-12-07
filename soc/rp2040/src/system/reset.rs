@@ -112,9 +112,6 @@ impl Rp2040System {
         if peripherals & (1 << 9) != 0 {
             p.qspi.reset_pads();
         }
-        if p.rom_flash {
-            p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
-        }
         if peripherals & (1 << 8) != 0 {
             Self::reset_stub(p, 0x4001_c000);
         }
@@ -193,6 +190,7 @@ impl Rp2040System {
             }
         }
         if p.rom_flash {
+            p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
             self.bus.set_xip_gate(
                 p.qspi.readiness() == essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready,
             );

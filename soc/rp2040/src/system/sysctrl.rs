@@ -161,18 +161,16 @@ pub(super) fn write(
             periph
                 .qspi
                 .reset_io(now, bus.flash_storage_mut().as_mut_slice());
-            if periph.rom_flash {
-                periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
-            }
         }
         if asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
-            if periph.rom_flash {
-                periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
-            }
         }
         if asserted & (1 << 18) != 0 {
             periph.qspi.reset_syscfg();
+        }
+        if periph.rom_flash && asserted & ((1 << 6) | (1 << 9) | (1 << 18)) != 0 {
+            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
         }
         if addr & 0xfff == 0 {
             periph.leniency.record(Leniency::ResetsAccessUngated);
