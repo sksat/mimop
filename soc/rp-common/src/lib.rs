@@ -12,6 +12,7 @@
 //! SoCs' ROMs implement identically. `BankTracker`/`ArbitratedBus` (SRAM
 //! contention modelling) stay in `soc/rp2040` until RP2350 needs them.
 
+pub mod adc;
 pub mod bus;
 pub mod dma;
 pub mod elf;
@@ -21,5 +22,6 @@ pub mod io_bank;
 pub mod memory;
 pub mod multicore;
 pub mod pio;
+pub mod pwm;
 pub mod uart;
 pub mod write_kind;

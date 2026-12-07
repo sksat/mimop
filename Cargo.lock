@@ -1063,6 +1063,7 @@ dependencies = [
  "essiun-core",
  "essiun-peripheral-ip",
  "object 0.38.1",
+ "proptest",
 ]
 
 [[package]]
