@@ -294,12 +294,12 @@ fn boot(code: &[u16]) -> Rp2350System {
 
 #[test]
 fn unmodelled_peripheral_bus_errors_still_halt() {
-    // ldr r1, [r0] with r0 in the (unmodelled) CLOCKS block, and a fetch
+    // ldr r1, [r0] with r0 in an unmodelled APB block, and a fetch
     // from XIP beyond the loaded flash image: silicon answers both, so the
     // emulator gap must not be reported to the firmware as a BusFault.
     let mut sys = boot(&[0x6801]);
     sys.scs0.write(0xD24, FAULTS_ENA);
-    arm_mut(&mut sys).reg.r[0] = 0x400a_0000;
+    arm_mut(&mut sys).reg.r[0] = 0x400a_4000;
     assert!(!sys.step_one());
     let reason = sys.halt_reason().unwrap();
     assert!(reason.contains("Unmapped"), "{reason}");

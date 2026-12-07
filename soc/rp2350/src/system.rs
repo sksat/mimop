@@ -17,12 +17,17 @@ use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
 use essiun_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use essiun_peripheral_ip::pl022::Spi;
+use essiun_rp_common::adc::{Adc, AdcLayout};
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
 use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
+use essiun_rp_common::errata::Package;
 use essiun_rp_common::gpio::GpioState;
-use essiun_rp_common::io_bank::{FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_SIO, IoBank0};
+use essiun_rp_common::io_bank::{
+    FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
+};
 use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
+use essiun_rp_common::pwm::{Pwm, PwmLayout};
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
@@ -167,6 +172,7 @@ where
 struct DmaStepOutcome {
     transferred: bool,
     escape: bool,
+    pwm_write: bool,
 }
 
 fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
@@ -207,6 +213,7 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         DREQ_UART1_TX => periph.uart1.tx_space_available(),
         DREQ_UART1_RX => periph.uart1.rx_available(),
         DREQ_HSTX => periph.hstx.dreq(),
+        DREQ_ADC => periph.adc.dreq_asserted(),
         _ => false,
     }
 }
@@ -343,6 +350,10 @@ fn step_dma_with<const INLINE: bool>(
     DmaStepOutcome {
         transferred: true,
         escape,
+        // Inline transfers to PWM escape before the write, so only the
+        // stepped path needs the GPIO re-resolve hint; a mask test keeps the
+        // per-transfer cost off the DMA hot path.
+        pwm_write: !INLINE && written && transfer.write_addr & !(PWM_WINDOW - 1) == PWM_BASE,
     }
 }
 
@@ -475,8 +486,7 @@ const UART_SIZE: u32 = 0x1000;
 //
 // These are SoC-local constants — deliberately NOT the `rp-common`
 // `DREQ_ADC = 36` (an RP2040 number). A `DmaChannel`'s `TREQ_SEL` field
-// selects one of these; `assemble_dreq` builds the matching DREQ bitmask
-// from the UART FIFO states so `peek_transfer` can pace the channel.
+// selects one of these; `dreq_asserted` checks the matching peripheral source.
 //
 // Source: RP2350 Datasheet §12.6.4.1 (System DREQ table) — **verify against
 // silicon**. The PoC's *correctness* only needs `assemble_dreq` and the
@@ -507,6 +517,7 @@ const DREQ_I2C0_TX: u8 = 44;
 const DREQ_I2C0_RX: u8 = 45;
 const DREQ_I2C1_TX: u8 = 46;
 const DREQ_I2C1_RX: u8 = 47;
+const DREQ_ADC: u8 = 48;
 
 // PIO DREQ table (Phase R-4 PIO P2). RP2350 wires each PIO block's four
 // state-machine TX/RX FIFOs to dedicated DREQ indices. The mapping mirrors
@@ -618,6 +629,8 @@ pub struct Peripherals {
     pub spi1: Spi,
     pub i2c0: I2c,
     pub i2c1: I2c,
+    pub adc: Adc,
+    pub pwm: Pwm,
     pub timer0: Timer,
     pub timer1: Timer,
     /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
@@ -802,7 +815,8 @@ fn gpio_pin_level_lo_of(resolved_gpio: &GpioState) -> u32 {
 /// - FUNCSEL=PIO2 (8) → `pio2.gpio_out()`/`gpio_oe()`.
 /// - FUNCSEL=HSTX (0) on GPIO12..19 → HSTX output `pin - 12`, end-of-
 ///   cycle (N) level, OE forced on. FUNCSEL 0 on other pins: undriven.
-/// - anything else (NULL=0x1F, UART, SPI, PWM, …) → undriven (P2+).
+/// - FUNCSEL=PWM (4) → PWM slice output when enabled.
+/// - anything else (NULL=0x1F, UART, SPI, …) → undriven.
 ///
 /// Both banks are resolved:
 /// - lo bank (GPIO0-31) → `resolved_gpio`. The Pico 2 LED is GPIO25.
@@ -845,23 +859,34 @@ fn resolve_gpio_with(
     let pio2_mask = periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32;
     // FUNCSEL 0 drives HSTX only on its eight GPIO pins.
     let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
+    let pwm_mask = periph.io_bank0.func_mask(FUNCSEL_PWM);
+    let (pwm_out, pwm_oe) = if pwm_mask != 0 && periph.pwm.has_any_enabled() {
+        periph.pwm.gpio_outputs_rp2350()
+    } else {
+        (0, 0)
+    };
+    let pwm_lo = (pwm_mask & pwm_oe) as u32;
     let lo_out = (sio_out & sio_mask)
         | (pio0_out & pio0_mask)
         | (pio1_out & pio1_mask)
         | (pio2_out & pio2_mask)
-        | (hstx_out & hstx_mask);
+        | (hstx_out & hstx_mask)
+        | (pwm_out as u32 & pwm_lo);
     let lo_oe = (sio_oe & sio_mask)
         | (pio0_oe & pio0_mask)
         | (pio1_oe & pio1_mask)
         | (pio2_oe & pio2_mask)
-        | hstx_mask;
+        | hstx_mask
+        | pwm_lo;
     resolved_gpio.set_out(lo_out);
     resolved_gpio.set_oe(lo_oe);
 
-    // Hi bank remains SIO-only until PIO GPIOBASE is wired.
+    // Hi-bank PIO remains pending GPIOBASE support; PWM uses its own mapping.
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-    resolved_gpio_hi.set_out(periph.sio.gpio_hi.out() & hi_sio_mask);
-    resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
+    let pwm_hi = ((pwm_mask & pwm_oe) >> 32) as u32 & 0xffff;
+    resolved_gpio_hi
+        .set_out((periph.sio.gpio_hi.out() & hi_sio_mask) | ((pwm_out >> 32) as u32 & pwm_hi));
+    resolved_gpio_hi.set_oe((periph.sio.gpio_hi.oe() & hi_sio_mask) | pwm_hi);
 }
 
 fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
@@ -1384,6 +1409,11 @@ impl Rp2350System {
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
                 i2c1: I2c::new(),
+                adc: Adc::with_layout(match config.variant.package {
+                    Package::Qfn80 => AdcLayout::RP2350B,
+                    _ => AdcLayout::RP2350A,
+                }),
+                pwm: Pwm::with_layout(PwmLayout::RP2350),
                 timer0: Timer::new(),
                 timer1: Timer::new(),
                 pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
@@ -1854,6 +1884,21 @@ impl Rp2350System {
             }
         }
 
+        if let Some(due) = self.periph.adc.next_due()
+            && due <= self.current_tick
+        {
+            self.periph.adc.step(self.current_tick);
+        }
+        // Resolve after PWM advances so counter edges reach the pad this tick
+        // in both step_one and run_until.
+        if self.periph.pwm.has_any_enabled() {
+            self.observe_pwm_b_pins();
+        }
+        if self.periph.pwm.needs_stepping() {
+            self.periph.pwm.step();
+            self.gpio_dirty = true;
+        }
+
         // PIO0/1/2: drive state-machine execution for any block whose
         // earliest SM next_due lands on the current tick. The `next_due()`
         // guard keeps the hot path near-zero-cost when no SM is enabled
@@ -1918,6 +1963,8 @@ impl Rp2350System {
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
         self.settle_spi_i2c_irqs();
+        self.settle_adc_irqs();
+        self.settle_pwm_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
         // the top of this tick under the DMA→PIO reorder, so sampling here
@@ -1945,6 +1992,28 @@ impl Rp2350System {
             &mut self.gpio_dirty,
             self.current_tick,
         );
+    }
+
+    fn observe_pwm_b_pins(&mut self) {
+        let lo = gpio_pin_level_lo_of(&self.resolved_gpio);
+        let hi = (self.resolved_gpio_hi.out() & self.resolved_gpio_hi.oe())
+            | (self.resolved_gpio_hi.input() & !self.resolved_gpio_hi.oe());
+        for slice in 0..self.periph.pwm.num_slices() {
+            if !self.periph.pwm.slice_enabled(slice)
+                || self.periph.pwm.slice_divmode_raw(slice) == 0
+            {
+                continue;
+            }
+            let pin = 2 * (slice % 8) + 1;
+            let high = if slice < 8 {
+                lo & (1 << pin) != 0
+            } else {
+                hi & (1 << pin) != 0
+            };
+            if self.periph.pwm.observe_b_pin(slice, high) {
+                self.gpio_dirty = true;
+            }
+        }
     }
 
     /// Execute one instruction on `core_id`, including the WFE / WFI sleep
@@ -2437,15 +2506,37 @@ impl Rp2350System {
             (37, self.periph.i2c1.has_pending_interrupt()),
         ] {
             if asserted {
-                self.irq_lines[0] |= 1u64 << irq;
-                self.irq_lines[1] |= 1u64 << irq;
-                if !self.nvic0.is_active(irq) {
-                    self.nvic0.set_pending(irq);
-                }
-                if self.core1_running && !self.nvic1.is_active(irq) {
-                    self.nvic1.set_pending(irq);
+                self.pend_level_irq(irq);
+            }
+        }
+    }
+
+    /// ADC_IRQ_FIFO (IRQ 35) follows INTS, the masked FIFO-threshold status.
+    fn settle_adc_irqs(&mut self) {
+        if self.periph.adc_irq_asserted() {
+            self.pend_level_irq(35);
+        }
+    }
+
+    /// PWM_IRQ_WRAP_0/1 (IRQ 8/9) follow the two IRQ banks' INTS.
+    fn settle_pwm_irqs(&mut self) {
+        if self.periph.pwm.has_irq_enabled() {
+            for (bank, irq) in [(0, 8), (1, 9)] {
+                if self.periph.pwm.irq_line(bank) {
+                    self.pend_level_irq(irq);
                 }
             }
+        }
+    }
+
+    fn pend_level_irq(&mut self, irq: u8) {
+        self.irq_lines[0] |= 1u64 << irq;
+        self.irq_lines[1] |= 1u64 << irq;
+        if !self.nvic0.is_active(irq) {
+            self.nvic0.set_pending(irq);
+        }
+        if self.core1_running && !self.nvic1.is_active(irq) {
+            self.nvic1.set_pending(irq);
         }
     }
 
@@ -2483,13 +2574,15 @@ impl Rp2350System {
 
     /// Advance one DMA slot at the incremented reference tick.
     fn step_dma(&mut self) -> DmaStepOutcome {
-        step_dma_with::<false>(
+        let outcome = step_dma_with::<false>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
             &mut self.global_monitor,
             self.current_tick,
-        )
+        );
+        self.gpio_dirty |= outcome.pwm_write;
+        outcome
     }
 
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
@@ -2570,11 +2663,13 @@ impl Rp2350System {
             DREQ_I2C0_RX,
             DREQ_I2C1_TX,
             DREQ_I2C1_RX,
+            DREQ_ADC,
         ] {
             if dreq_asserted(&self.periph, treq) {
                 dreq |= 1u64 << treq;
             }
         }
+        // PWM_WRAP DREQs 32..43 require pulse credits; level assertion would over-transfer.
         // HSTX: FIFO not full, regardless of CSR.EN / expander (DMA may
         // prefill before enabling).
         if self.periph.hstx.dreq() {
@@ -2918,10 +3013,7 @@ impl Rp2350System {
             && self.irq_lines[0] == 0
             && (self.periph.uart0.has_pending_interrupt()
                 || self.periph.uart1.has_pending_interrupt()
-                || self.periph.spi0.has_pending_interrupt()
-                || self.periph.spi1.has_pending_interrupt()
-                || self.periph.i2c0.has_pending_interrupt()
-                || self.periph.i2c1.has_pending_interrupt())
+                || self.periph.apb_irq_asserted())
         {
             self.step_one();
         }
@@ -3819,7 +3911,7 @@ impl Rp2350System {
     /// is implemented.
     ///
     /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
-    /// asserted, an RCP fault NMI is latched, a system exception or an
+    /// asserted, a PWM slice is enabled, an RCP fault NMI is latched, a system exception or an
     /// enabled (or SIO FIFO) NVIC IRQ is pending, a core's SIO RX FIFO is
     /// non-empty, HSTX is active, or a timer/DMA interrupt is asserted.
     /// UART MIS raised before the first settle is handled by the
@@ -3849,10 +3941,8 @@ impl Rp2350System {
                     || self.scs1.any_system_exception_pending()
                     || self.periph.sio.fifo.has_rx(1)))
             || self.periph.hstx.is_active()
-            || self.periph.spi0.has_pending_interrupt()
-            || self.periph.spi1.has_pending_interrupt()
-            || self.periph.i2c0.has_pending_interrupt()
-            || self.periph.i2c1.has_pending_interrupt()
+            || self.periph.pwm.has_any_enabled()
+            || self.periph.apb_irq_asserted()
         {
             return None;
         }
@@ -3890,6 +3980,9 @@ impl Rp2350System {
         due = due
             .min(self.periph.uart0.next_wire_due())
             .min(self.periph.uart1.next_wire_due());
+        if let Some(adc_due) = self.periph.adc.next_due() {
+            due = due.min(adc_due.0);
+        }
         due = due.min(self.scs0.systick.next_fire());
         if core1 {
             due = due.min(self.scs1.systick.next_fire());
@@ -4081,15 +4174,21 @@ impl RttMemory for Rp2350System {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MmioRegion {
     /// SIO (0xD0000000, 4KB): register offset. No atomic aliases.
-    Sio { offset: u32 },
+    Sio {
+        offset: u32,
+    },
     /// System Control Space (0xE000E000-0xE000EFFF). Host of the NVIC
     /// (0x100-0x4FC) and the SCB / SysTick / debug registers (0xD00+).
     /// MVP routes recognised offsets to [`Nvic`]/[`Scs`]; unknown
     /// offsets in this window read as 0 and absorb writes.
-    Scs { offset: u32 },
+    Scs {
+        offset: u32,
+    },
     /// RP2350 EPPB (0xE008_0000, 4 KB, core-local): NMI_MASK0/1 are
     /// modelled in the per-core [`Scs`]; the rest reads 0.
-    Eppb { offset: u32 },
+    Eppb {
+        offset: u32,
+    },
     /// PPB outside the SCS window (debug / FPB / etc.) — silent-stubbed.
     Ppb,
     /// UART0/UART1 (PL011). Offset 0x000 is the side-effect DR.
@@ -4110,6 +4209,14 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    Adc {
+        offset: u32,
+        write_kind: WriteKind,
+    },
+    Pwm {
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// TIMER0/TIMER1.
     Timer {
         index: usize,
@@ -4124,7 +4231,10 @@ enum MmioRegion {
     /// 16-channel layout — channel stride 0x40, channel block
     /// 0x000..0x400; global registers from 0x400 (INTR/INTE/INTF/INTS,
     /// N_CHANNELS @ 0x468 on RP2350).
-    Dma { offset: u32, write_kind: WriteKind },
+    Dma {
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// PIO block (PIO0/1/2). Each block is a 4 KB register window with
     /// three peripheral atomic aliases (XOR/SET/CLR) at +0x1000 /
     /// +0x2000 / +0x3000, totalling a 16 KB region per block. `index`
@@ -4137,12 +4247,21 @@ enum MmioRegion {
         write_kind: WriteKind,
     },
     /// HSTX_CTRL (APB, 0x400C_0000): `offset` alias-stripped.
-    HstxCtrl { offset: u32, write_kind: WriteKind },
+    HstxCtrl {
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// HSTX_FIFO (AHB FASTPERI, 0x5060_0000): STAT @0, FIFO @4. Decoded
     /// with the same XOR/SET/CLR alias window as the DMA/PIO blocks.
-    HstxFifo { offset: u32, write_kind: WriteKind },
+    HstxFifo {
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
-    Other { addr: u32, write_kind: WriteKind },
+    Other {
+        addr: u32,
+        write_kind: WriteKind,
+    },
 }
 
 /// RP2350 PIO base addresses (datasheet §11.2): PIO0/1/2 occupy three
@@ -4157,6 +4276,10 @@ const SPI0_BASE: u32 = 0x4008_0000;
 const SPI1_BASE: u32 = 0x4008_8000;
 const I2C0_BASE: u32 = 0x4009_0000;
 const I2C1_BASE: u32 = 0x4009_8000;
+const ADC_BASE: u32 = 0x400a_0000;
+const PWM_BASE: u32 = 0x400a_8000;
+/// PWM register block plus its XOR/SET/CLR aliases.
+const PWM_WINDOW: u32 = 0x4000;
 const SPI_DR_OFFSET: u32 = 0x08;
 
 fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
@@ -4227,6 +4350,18 @@ fn decode_mmio(address: u32) -> MmioRegion {
                 write_kind,
             };
         }
+    }
+    if (ADC_BASE..ADC_BASE + 0x1000).contains(&addr) {
+        return MmioRegion::Adc {
+            offset: addr - ADC_BASE,
+            write_kind,
+        };
+    }
+    if (PWM_BASE..PWM_BASE + 0x1000).contains(&addr) {
+        return MmioRegion::Pwm {
+            offset: addr - PWM_BASE,
+            write_kind,
+        };
     }
     if (TIMER0_BASE..TIMER0_BASE + TIMER_SIZE).contains(&addr) {
         return MmioRegion::Timer {
@@ -4511,7 +4646,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         false
     }
 
-    /// DMA read policy: UART0/1, SPI0/1, I2C0/1 and PIO RXF FIFOs are reachable.
+    /// DMA read policy: UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF FIFOs are reachable.
     ///
     /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
     /// - PIO RXFx (offsets 0x020..0x02C): destructive RX pop via
@@ -4523,9 +4658,10 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         self.mark_escape(address, false);
         match decode_mmio(address) {
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
-                self.periph.apb_read(region)
-            }
+            region @ (MmioRegion::Spi { .. }
+            | MmioRegion::I2c { .. }
+            | MmioRegion::Adc { .. }
+            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -4561,7 +4697,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     }
 
     /// DMA write policy (emulator model limitation, not hardware): only
-    /// UART0/1, SPI0/1, I2C0/1 (all registers), the PIO TXF registers and the HSTX FIFO
+    /// UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), the PIO TXF registers and the HSTX FIFO
     /// data register are reachable. On silicon the DMA is a full bus master
     /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
     /// error.
@@ -4578,9 +4714,10 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
         match decode_mmio(address) {
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
-                self.periph.apb_write(region, value)
-            }
+            region @ (MmioRegion::Spi { .. }
+            | MmioRegion::I2c { .. }
+            | MmioRegion::Adc { .. }
+            | MmioRegion::Pwm { .. }) => self.periph.apb_write(region, value, self.tick),
             MmioRegion::Uart {
                 index,
                 offset,
@@ -4883,9 +5020,10 @@ impl<'a, L> SystemBus<'a, L> {
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
-                self.periph.apb_read(region)
-            }
+            region @ (MmioRegion::Spi { .. }
+            | MmioRegion::I2c { .. }
+            | MmioRegion::Adc { .. }
+            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -4971,8 +5109,14 @@ impl<'a, L> SystemBus<'a, L> {
                 true
             }
             MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
-                self.periph.apb_write(region, value)
+            region @ (MmioRegion::Spi { .. }
+            | MmioRegion::I2c { .. }
+            | MmioRegion::Adc { .. }
+            | MmioRegion::Pwm { .. }) => {
+                if matches!(region, MmioRegion::Pwm { .. }) {
+                    self.effects.gpio_dirty = true;
+                }
+                self.periph.apb_write(region, value, self.tick)
             }
             MmioRegion::Uart {
                 index,
@@ -5522,6 +5666,9 @@ mod dma_errata_tests;
 #[path = "system/uart_irq_tests.rs"]
 mod uart_irq_tests;
 
+#[path = "system/pwm_adc_tests.rs"]
+#[cfg(test)]
+mod pwm_adc_tests;
 #[cfg(test)]
 #[path = "system/spi_i2c_tests.rs"]
 mod spi_i2c_tests;
@@ -8060,7 +8207,9 @@ mod tests {
             0x5010_0000, // USB DPRAM
             0x5011_0000, // USB regs
             0x5011_2000, // USB SET alias
-            0x400a_0000, // unmodelled APB peripheral
+            0x400a_0000, // ADC
+            0x400a_8000, // PWM
+            0x400a_4000, // unmodelled APB gap
             IO_BANK0_BASE,
             UART0_BASE + 0x18, // UARTFR (no read side effect)
             TIMER0_BASE + 0x0C,

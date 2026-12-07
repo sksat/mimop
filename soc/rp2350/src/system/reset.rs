@@ -38,6 +38,13 @@ impl Rp2350System {
         };
         let now = self.current_tick;
         let p = &mut self.periph;
+        if peripherals & 1 != 0 {
+            p.adc.reset_keep_host_inputs();
+        }
+        if peripherals & (1 << 16) != 0 {
+            p.pwm = Pwm::with_layout(PwmLayout::RP2350);
+            self.gpio_dirty = true;
+        }
         let s = &mut p.sysctrl;
         // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
         let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;

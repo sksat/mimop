@@ -3,6 +3,7 @@
 use super::{
     IC_DATA_CMD, MmioRegion, Peripherals, SPI_DR_OFFSET, WriteKind, i2c_offset_has_read_side_effect,
 };
+use essiun_core::time::Tick;
 use essiun_peripheral_ip::{dw_apb_i2c::I2c, pl022::Spi};
 
 impl Peripherals {
@@ -20,6 +21,22 @@ impl Peripherals {
         } else {
             &mut self.i2c1
         }
+    }
+
+    pub(super) fn adc_irq_asserted(&self) -> bool {
+        // INTS (0x20) is the masked FIFO-threshold status.
+        self.adc.has_irq_enabled() && self.adc.debug_read(0x20) != 0
+    }
+
+    /// Any SPI/I2C/ADC/PWM level IRQ line asserted; the batched window must
+    /// not start while one is up because only `settle_tick` pends it.
+    pub(super) fn apb_irq_asserted(&self) -> bool {
+        self.spi0.has_pending_interrupt()
+            || self.spi1.has_pending_interrupt()
+            || self.i2c0.has_pending_interrupt()
+            || self.i2c1.has_pending_interrupt()
+            || self.adc_irq_asserted()
+            || (self.pwm.has_irq_enabled() && (self.pwm.irq_line(0) || self.pwm.irq_line(1)))
     }
 
     /// Access policy for APB blocks shared by the CPU and DMA buses.
@@ -44,11 +61,13 @@ impl Peripherals {
                     i2c.read(offset)
                 })
             }
+            MmioRegion::Adc { offset, .. } => Some(self.adc.read(offset)),
+            MmioRegion::Pwm { offset, .. } => Some(self.pwm.read(offset)),
             _ => None,
         }
     }
 
-    pub(super) fn apb_write(&mut self, region: MmioRegion, value: u32) -> bool {
+    pub(super) fn apb_write(&mut self, region: MmioRegion, value: u32, tick: Tick) -> bool {
         match region {
             MmioRegion::Spi {
                 index,
@@ -77,6 +96,24 @@ impl Peripherals {
                         write_kind.apply(i2c.read(offset), value)
                     };
                 i2c.write(offset, effective);
+                true
+            }
+            MmioRegion::Adc { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.adc.debug_read(offset), value)
+                };
+                self.adc.write(tick, offset, effective);
+                true
+            }
+            MmioRegion::Pwm { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.pwm.debug_read(offset), value)
+                };
+                self.pwm.write(offset, effective);
                 true
             }
             _ => false,

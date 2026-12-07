@@ -16,6 +16,7 @@ use std::collections::HashMap;
 /// see FUNCSEL=8 in practice because RP2040 has no PIO2.
 /// Source: RP2350 datasheet §9.5 (GPIO function table), RP2040 datasheet §2.19.
 pub const FUNCSEL_SIO: u8 = 5;
+pub const FUNCSEL_PWM: u8 = 4;
 pub const FUNCSEL_PIO0: u8 = 6;
 pub const FUNCSEL_PIO1: u8 = 7;
 pub const FUNCSEL_PIO2: u8 = 8;
