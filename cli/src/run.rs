@@ -96,7 +96,7 @@ pub struct RunArgs {
     #[arg(required_unless_present = "load_state", conflicts_with = "load_state")]
     pub firmware: Option<PathBuf>,
 
-    /// Save board state to FILE when execution stops
+    /// Save board state to FILE when execution stops (RomFlash stores a ROM SHA-256, not ROM bytes)
     #[arg(long, value_name = "FILE")]
     pub save_state: Option<PathBuf>,
 
@@ -116,8 +116,8 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value_t = BootArg::Direct, conflicts_with = "load_state")]
     pub boot: BootArg,
 
-    /// RP2040 16 KiB mask ROM image (or ESSIUN_RP2040_BOOTROM).
-    #[arg(long, conflicts_with = "load_state")]
+    /// RP2040 16 KiB mask ROM image; also required to restore a matching RomFlash state (or ESSIUN_RP2040_BOOTROM).
+    #[arg(long)]
     pub bootrom: Option<PathBuf>,
 
     #[command(flatten)]
@@ -731,7 +731,11 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
         .clone()
         .or_else(|| std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from))
         .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2040_BOOTROM")?;
-    let bytes = std::fs::read(&path)
+    Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
+}
+
+fn load_boot_rom(path: &std::path::Path, verbose: bool) -> Result<BootRom, String> {
+    let bytes = std::fs::read(path)
         .map_err(|e| format!("failed to read boot ROM {}: {e}", path.display()))?;
     let rom = BootRom::new(bytes).map_err(|e| match e {
         BootRomError::WrongSize(size) => format!(
@@ -743,7 +747,7 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
             path.display()
         ),
     })?;
-    if args.verbose {
+    if verbose {
         eprintln!("RP2040 boot ROM SHA-256: {}", rom.sha256_hex());
         if let Some(known) = rom.identify() {
             eprintln!("RP2040 boot ROM: {}", known.name);
@@ -755,7 +759,7 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
             rom.sha256_hex()
         );
     }
-    Ok(BootMode::RomFlash(rom))
+    Ok(rom)
 }
 
 fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, String> {
@@ -996,16 +1000,63 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         );
     }
     let boot_mode = if state_bytes.is_some() {
-        BootMode::DirectElf // restored state supplies its own boot mode and ROM
+        BootMode::DirectElf
     } else {
         resolve_boot_mode(args, board)?
     };
-    let mut sys = create_board(board, &args.variant)?;
+    let restore_variant = if state_bytes.is_some()
+        && matches!(board, Board::Pico | Board::XiaoRp2040)
+    {
+        let header = essiun_core::state::peek_state_header(state_bytes.as_ref().unwrap())
+            .map_err(|e| e.to_string())?;
+        let variant: essiun_rp_common::errata::ChipVariant = postcard::from_bytes(&header.variant)
+            .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
+        Some(VariantArgs {
+            stepping: Some(variant.stepping),
+            package: Some(variant.package),
+            overrides: Vec::new(),
+        })
+    } else {
+        None
+    };
+    let mut sys = create_board(board, restore_variant.as_ref().unwrap_or(&args.variant))?;
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
     let data = if let Some(bytes) = &state_bytes {
-        sys.restore_board_state(bytes)?;
+        let mut env_rom_error = None;
+        if let Some(path) = &args.bootrom {
+            if !matches!(board, Board::Pico | Board::XiaoRp2040) {
+                return Err("--bootrom is supported only for RP2040 states".into());
+            }
+            let rom = load_boot_rom(path, args.verbose)?;
+            sys.set_rp2040_boot_mode(BootMode::RomFlash(rom))?;
+        } else if matches!(board, Board::Pico | Board::XiaoRp2040)
+            && let Some(path) = std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from)
+        {
+            let result = load_boot_rom(&path, args.verbose)
+                .and_then(|rom| sys.set_rp2040_boot_mode(BootMode::RomFlash(rom)));
+            if let Err(reason) = result {
+                env_rom_error = Some(format!(
+                    "ESSIUN_RP2040_BOOTROM {} was not used: {reason}",
+                    path.display()
+                ));
+            }
+        }
+        sys.restore_board_state(bytes).map_err(|error| {
+            if let Some(reason) = &env_rom_error {
+                format!("{error} ({reason})")
+            } else {
+                error
+            }
+        })?;
+        if args.bootrom.is_some()
+            && sys
+                .as_rp2040()
+                .is_some_and(|soc| matches!(soc.boot_mode(), BootMode::DirectElf))
+        {
+            return Err("--bootrom was supplied for a DirectElf state".into());
+        }
         Vec::new()
     } else {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;

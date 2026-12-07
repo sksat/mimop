@@ -2236,7 +2236,11 @@ impl essiun_core::state::SaveState for Rp2040System {
             "essiun-rp2040",
             crate::state::RP2040_STATE_SCHEMA_VERSION,
         )?;
-        let new = Self::from_state(state)?;
+        let boot_rom = match &self.boot_mode {
+            crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            crate::bootrom::BootMode::DirectElf => None,
+        };
+        let new = Self::from_state(state, boot_rom)?;
         let variant = postcard::to_allocvec(&new.variant)
             .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
@@ -2295,12 +2299,21 @@ impl Rp2040System {
             errata,
             variant,
         } = self;
+        let mut bus = bus.clone();
+        let boot_rom_sha256 = match boot_mode {
+            crate::bootrom::BootMode::RomFlash(rom) => {
+                *bus.rom_mut() =
+                    crate::bus::FlatMemory::new(crate::bus::RP2040_MEMORY_MAP.rom_base, 0, true);
+                Some(rom.sha256())
+            }
+            crate::bootrom::BootMode::DirectElf => None,
+        };
         crate::state::Rp2040State {
-            rom_flash_boot: matches!(boot_mode, crate::bootrom::BootMode::RomFlash(_)),
+            boot_rom_sha256,
             image_loaded: *image_loaded,
             core0: core0.clone(),
             core1: core1.clone(),
-            bus: bus.clone(),
+            bus,
             periph: periph.clone(),
             dma: dma.clone(),
             current_tick: *current_tick,
@@ -2326,18 +2339,43 @@ impl Rp2040System {
     }
 
     /// Build a fresh system after validating serialized memory geometry.
+    /// RomFlash requires the matching caller-supplied ROM; DirectElf ignores it.
     pub fn from_state(
-        state: crate::state::Rp2040State,
+        mut state: crate::state::Rp2040State,
+        boot_rom: Option<&crate::bootrom::BootRom>,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let mut system = Self::new();
         system.image_loaded = state.image_loaded;
-        system.boot_mode = if state.rom_flash_boot {
-            crate::bootrom::BootMode::RomFlash(
-                crate::bootrom::BootRom::new(state.bus.rom().as_slice()).map_err(|_| {
-                    StateError::InvalidState("invalid RP2040 boot ROM in state".into())
-                })?,
-            )
+        let rom_flash_boot = state.boot_rom_sha256.is_some();
+        system.boot_mode = if let Some(expected) = state.boot_rom_sha256 {
+            let expected_hex: String = expected.iter().map(|byte| format!("{byte:02x}")).collect();
+            let rom = boot_rom.ok_or_else(|| {
+                StateError::InvalidState(format!(
+                    "RP2040 boot ROM SHA-256 {expected_hex} must be supplied to restore this state"
+                ))
+            })?;
+            if rom.sha256() != expected {
+                return Err(StateError::InvalidState(format!(
+                    "RP2040 boot ROM SHA-256 mismatch: state requires {expected_hex}, supplied {}",
+                    rom.sha256_hex()
+                )));
+            }
+            if state.bus.rom().size() != 0 {
+                return Err(StateError::InvalidState(
+                    "RP2040 state contains an unexpected boot ROM image".into(),
+                ));
+            }
+            *state.bus.rom_mut() = crate::bus::FlatMemory::new(
+                crate::bus::RP2040_MEMORY_MAP.rom_base,
+                crate::bootrom::ROM_SIZE,
+                true,
+            );
+            state
+                .bus
+                .rom_mut()
+                .load(crate::bus::RP2040_MEMORY_MAP.rom_base, rom.bytes());
+            crate::bootrom::BootMode::RomFlash(rom.clone())
         } else {
             crate::bootrom::BootMode::DirectElf
         };
@@ -2376,16 +2414,16 @@ impl Rp2040System {
             || system.bus.sram().base() != map.sram_base
             || !system.bus.rom().is_read_only()
             || !system.bus.flash().is_read_only()
-            || system.periph.rom_flash != state.rom_flash_boot
-            || (state.rom_flash_boot
+            || system.periph.rom_flash != rom_flash_boot
+            || (rom_flash_boot
                 && system.bus.xip().size() != 0
                 && system.periph.qspi.readiness()
                     != essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready)
-            || (!state.rom_flash_boot && system.bus.xip().size() != map.xip_size)
-            || (state.rom_flash_boot
+            || (!rom_flash_boot && system.bus.xip().size() != map.xip_size)
+            || (rom_flash_boot
                 && system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel))
-            || (!state.rom_flash_boot && system.periph.sio.gpio_hi_in != 0)
-            || (state.rom_flash_boot
+            || (!rom_flash_boot && system.periph.sio.gpio_hi_in != 0)
+            || (rom_flash_boot
                 && match &system.boot_mode {
                     crate::bootrom::BootMode::RomFlash(rom) => {
                         rom.version() != system.variant.bootrom_version()
@@ -2420,7 +2458,11 @@ impl Rp2040System {
 
     /// Fork the emulator, retaining host software breakpoints and the resume hint.
     pub fn fork(&self) -> Self {
-        let mut fork = Self::from_state(self.to_state()).expect("valid RP2040 state");
+        let boot_rom = match &self.boot_mode {
+            crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            crate::bootrom::BootMode::DirectElf => None,
+        };
+        let mut fork = Self::from_state(self.to_state(), boot_rom).expect("valid RP2040 state");
         fork.breakpoints = self.breakpoints.clone();
         fork.next_bp_id = self.next_bp_id;
         fork.skip_bp_once = self.skip_bp_once;

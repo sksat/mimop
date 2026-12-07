@@ -413,6 +413,11 @@ fn assert_boot_continuation(make: impl Fn() -> Rp2040System, real_rom: bool) {
         let mut output = before.periph.uart0.drain_tx();
         let state = before.save_state().unwrap();
         let mut restored = Rp2040System::new();
+        if let BootMode::RomFlash(rom) = before.boot_mode() {
+            restored
+                .set_boot_mode(BootMode::RomFlash(rom.clone()))
+                .unwrap();
+        }
         restored.restore_state(&state).unwrap();
         assert_eq!(restored.save_state().unwrap(), state, "{phase}");
         restored.run_until(Tick(limit));

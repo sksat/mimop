@@ -149,6 +149,11 @@ fn state_restores_open_xip_gate_and_pending_ssi_transfer() {
     assert_eq!(sys.bus.xip().size(), sys.bus.flash().size());
     let open = sys.save_state().unwrap();
     let mut restored = Rp2040System::new();
+    if let BootMode::RomFlash(rom) = sys.boot_mode() {
+        restored
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+    }
     restored.restore_state(&open).unwrap();
     assert_eq!(restored.bus.xip().size(), restored.bus.flash().size());
     assert_eq!(restored.save_state().unwrap(), open);

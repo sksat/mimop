@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - RP2350 SPI0/1, I2C0/1, ADC and PWM models, with host ADC inputs on Pico 2 and XIAO RP2350.
 - RP2040 WATCHDOG timeout and forced resets, scratch-vector boot, RP2040-E1 erratum, and RUN-pin reset input on Pico and XIAO RP2040.

@@ -20,8 +20,7 @@ pub const RP2040_STATE_SCHEMA_VERSION: u32 = 2;
 /// so dropping it alone would leave a restored system internally inconsistent.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2040State {
-    // The ROM image lives in `bus`; reconstruct BootRom from it on restore.
-    pub(crate) rom_flash_boot: bool,
+    pub(crate) boot_rom_sha256: Option<[u8; 32]>,
     pub(crate) image_loaded: bool,
     pub(crate) core0: Core,
     pub(crate) core1: Core,
@@ -59,7 +58,7 @@ mod tests {
         let mut state = crate::system::Rp2040System::new().to_state();
         state.periph.io_bank0 = essiun_rp_common::io_bank::IoBank0::new(0x4001_4000, 29);
         assert!(matches!(
-            crate::system::Rp2040System::from_state(state),
+            crate::system::Rp2040System::from_state(state, None),
             Err(StateError::InvalidState(_))
         ));
     }
@@ -83,8 +82,9 @@ mod tests {
         image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
         image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
         let mut original = crate::system::Rp2040System::new();
+        let rom = BootRom::new(image).unwrap();
         original
-            .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
             .unwrap();
         original.set_bootsel(true);
         original
@@ -94,6 +94,7 @@ mod tests {
         assert!(!original.is_halted());
         let bytes = original.save_state().unwrap();
         let mut restored = crate::system::Rp2040System::new();
+        restored.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.save_state().unwrap(), bytes);
         assert!(matches!(restored.boot_mode(), BootMode::RomFlash(_)));
@@ -114,20 +115,89 @@ mod tests {
         image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
         let mut system = crate::system::Rp2040System::new();
+        let rom = BootRom::new(image).unwrap();
         system
-            .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
             .unwrap();
         let mut state = system.to_state();
         state.periph.rom_flash = false;
         assert!(matches!(
-            crate::system::Rp2040System::from_state(state),
+            crate::system::Rp2040System::from_state(state, Some(&rom)),
             Err(StateError::InvalidState(_))
         ));
         let mut state = system.to_state();
-        state.bus.rom_mut().load(0x10, &[0]);
+        state.periph.sio.gpio_hi_in ^= 1;
         assert!(matches!(
-            crate::system::Rp2040System::from_state(state),
+            crate::system::Rp2040System::from_state(state, Some(&rom)),
             Err(StateError::InvalidState(_))
         ));
+    }
+
+    fn synthetic_rom(fill: u8) -> crate::bootrom::BootRom {
+        use crate::bootrom::{BootRom, ROM_SIZE};
+        let mut image = vec![fill; ROM_SIZE];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+        BootRom::new(image).unwrap()
+    }
+
+    #[test]
+    fn rom_flash_payload_omits_rom_image() {
+        use crate::bootrom::BootMode;
+        let rom = synthetic_rom(0x5a);
+        let mut system = crate::system::Rp2040System::new();
+        system
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        let payload = postcard::to_allocvec(&system.to_state()).unwrap();
+        assert!(
+            !payload
+                .windows(64)
+                .any(|window| window == &rom.bytes()[128..192])
+        );
+        let mut direct = crate::system::Rp2040System::new().to_state();
+        direct.bus.rom_mut().load(0, rom.bytes());
+        assert!(
+            payload.len() + crate::bootrom::ROM_SIZE / 2
+                < postcard::to_allocvec(&direct).unwrap().len()
+        );
+    }
+
+    #[test]
+    fn rom_flash_restore_requires_matching_rom_and_is_atomic() {
+        use crate::bootrom::BootMode;
+        let rom = synthetic_rom(0x5a);
+        let other = synthetic_rom(0xa5);
+        let mut source = crate::system::Rp2040System::new();
+        source
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        let state = source.save_state().unwrap();
+        let mut target = crate::system::Rp2040System::new();
+        let before = target.save_state().unwrap();
+        let missing = target.restore_state(&state).unwrap_err().to_string();
+        assert!(missing.contains(rom.sha256_hex()) && missing.contains("supplied"));
+        assert_eq!(target.save_state().unwrap(), before);
+        target
+            .set_boot_mode(BootMode::RomFlash(other.clone()))
+            .unwrap();
+        let before = target.save_state().unwrap();
+        let mismatch = target.restore_state(&state).unwrap_err().to_string();
+        assert!(mismatch.contains(rom.sha256_hex()) && mismatch.contains(other.sha256_hex()));
+        assert_eq!(target.save_state().unwrap(), before);
+    }
+
+    #[test]
+    fn direct_elf_state_ignores_supplied_rom() {
+        use crate::bootrom::BootMode;
+        let bytes = crate::system::Rp2040System::new().save_state().unwrap();
+        let mut target = crate::system::Rp2040System::new();
+        target
+            .set_boot_mode(BootMode::RomFlash(synthetic_rom(0x5a)))
+            .unwrap();
+        target.restore_state(&bytes).unwrap();
+        assert!(matches!(target.boot_mode(), BootMode::DirectElf));
+        assert_eq!(target.save_state().unwrap(), bytes);
     }
 }

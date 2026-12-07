@@ -15,7 +15,7 @@ fn invoke(args: &[&str]) -> Output {
 }
 
 #[test]
-fn rom_flash_state_resumes_without_rom_path() {
+fn rom_flash_state_requires_matching_rom() {
     let dir = ScratchDir::new("rom-cli-state");
     let firmware = dir.join("firmware.bin");
     let rom = dir.join("synthetic-rom.bin");
@@ -28,7 +28,14 @@ fn rom_flash_state_resumes_without_rom_path() {
     image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
     image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
     image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
-    std::fs::write(&rom, image).unwrap();
+    let expected_hash = essiun_rp2040::bootrom::BootRom::new(&image)
+        .unwrap()
+        .sha256_hex()
+        .to_string();
+    std::fs::write(&rom, &image).unwrap();
+    let wrong_rom = dir.join("other-rom.bin");
+    image[0x200] = 1;
+    std::fs::write(&wrong_rom, image).unwrap();
     let fw = firmware.to_str().unwrap();
     let rp = rom.to_str().unwrap();
     let middle = mid.to_str().unwrap();
@@ -56,13 +63,33 @@ fn rom_flash_state_resumes_without_rom_path() {
     let conflict = invoke(&["run", "--load-state", middle, "--boot", "rom-flash"]);
     assert!(!conflict.status.success());
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("--load-state"));
-    let conflict = invoke(&["run", "--load-state", middle, "--bootrom", rp]);
-    assert!(!conflict.status.success());
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains("--load-state"));
+    let missing = invoke(&["run", "--load-state", middle]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains(&expected_hash));
+    let missing_env_rom = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .env("ESSIUN_RP2040_BOOTROM", dir.join("missing-rom.bin"))
+        .args(["run", "--load-state", middle])
+        .output()
+        .unwrap();
+    assert!(!missing_env_rom.status.success());
+    let missing_env_stderr = String::from_utf8_lossy(&missing_env_rom.stderr);
+    assert!(missing_env_stderr.contains(&expected_hash));
+    assert!(missing_env_stderr.contains("ESSIUN_RP2040_BOOTROM"));
+    let mismatch = invoke(&[
+        "run",
+        "--load-state",
+        middle,
+        "--bootrom",
+        wrong_rom.to_str().unwrap(),
+    ]);
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains(&expected_hash));
     let resumed_run = invoke(&[
         "run",
         "--load-state",
         middle,
+        "--bootrom",
+        rp,
         "--save-state",
         resumed_path,
         "--save-state-at",
@@ -95,6 +122,108 @@ fn rom_flash_state_resumes_without_rom_path() {
     assert_eq!(
         std::fs::read(resumed).unwrap(),
         std::fs::read(uninterrupted).unwrap()
+    );
+    let from_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .env("ESSIUN_RP2040_BOOTROM", rp)
+        .args(["run", "--load-state", middle, "--steps", "1"])
+        .output()
+        .unwrap();
+    assert!(
+        from_env.status.success(),
+        "{}",
+        String::from_utf8_lossy(&from_env.stderr)
+    );
+
+    let direct = dir.join("direct.state");
+    let direct_save = invoke(&[
+        "run",
+        fw,
+        "--load-addr",
+        "0x20000100",
+        "--save-state",
+        direct.to_str().unwrap(),
+        "--save-state-at",
+        "10",
+    ]);
+    assert!(
+        direct_save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct_save.stderr)
+    );
+    let direct_restore = invoke(&[
+        "run",
+        "--load-state",
+        direct.to_str().unwrap(),
+        "--bootrom",
+        rp,
+    ]);
+    assert!(!direct_restore.status.success());
+    assert!(String::from_utf8_lossy(&direct_restore.stderr).contains("DirectElf"));
+    let direct_with_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .env("ESSIUN_RP2040_BOOTROM", dir.join("missing-rom.bin"))
+        .args([
+            "run",
+            "--load-state",
+            direct.to_str().unwrap(),
+            "--steps",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        direct_with_env.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct_with_env.stderr)
+    );
+}
+
+#[test]
+fn rom_flash_restore_uses_saved_stepping_for_supplied_rom() {
+    let dir = ScratchDir::new("rom-cli-b0-state");
+    let firmware = dir.join("firmware.bin");
+    let rom = dir.join("b0-rom.bin");
+    let state = dir.join("b0.state");
+    std::fs::write(&firmware, [0xfe, 0xe7]).unwrap();
+    let mut image = vec![0u8; 16384];
+    image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    image[0x10..0x14].copy_from_slice(b"Mu\x01\x01");
+    image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+    std::fs::write(&rom, image).unwrap();
+    let saved = invoke(&[
+        "run",
+        firmware.to_str().unwrap(),
+        "--load-addr",
+        "0x10000100",
+        "--boot",
+        "rom-flash",
+        "--stepping",
+        "b0",
+        "--bootrom",
+        rom.to_str().unwrap(),
+        "--save-state",
+        state.to_str().unwrap(),
+        "--save-state-at",
+        "10",
+    ]);
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let restored = invoke(&[
+        "run",
+        "--load-state",
+        state.to_str().unwrap(),
+        "--bootrom",
+        rom.to_str().unwrap(),
+        "--steps",
+        "1",
+    ]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stderr)
     );
 }
 

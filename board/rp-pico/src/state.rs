@@ -2,6 +2,7 @@
 
 use essiun_core::board_io::GpioDrive;
 use essiun_core::state::{SaveState, StateError, decode_state, encode_state};
+use essiun_rp2040::bootrom::BootMode;
 use essiun_rp2040::state::Rp2040State;
 use essiun_rp2040::system::Rp2040System;
 
@@ -72,7 +73,11 @@ impl SaveState for PicoSystem {
             host_drive_level,
             host_adc,
         } = state;
-        let system = Rp2040System::from_state(soc)?;
+        let boot_rom = match self.system.boot_mode() {
+            BootMode::RomFlash(rom) => Some(rom),
+            BootMode::DirectElf => None,
+        };
+        let system = Rp2040System::from_state(soc, boot_rom)?;
         if system.bootsel() != bootsel_pressed {
             return Err(StateError::InvalidState(
                 "Pico BOOTSEL input differs from SoC".into(),

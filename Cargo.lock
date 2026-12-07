@@ -999,6 +999,7 @@ dependencies = [
  "essiun-xiao-rp2350",
  "gdbstub",
  "object 0.38.1",
+ "postcard",
  "serde",
  "serde_json",
  "toml 0.8.23",

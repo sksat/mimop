@@ -44,6 +44,7 @@ pub enum BootRomError {
 /// Validated ROM bytes with a stable content identity.
 pub struct BootRom {
     bytes: Box<[u8]>,
+    sha256: [u8; 32],
     sha256_hex: String,
 }
 
@@ -69,6 +70,7 @@ impl BootRom {
         let sha256_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         Ok(Self {
             bytes: bytes.into(),
+            sha256: digest.into(),
             sha256_hex,
         })
     }
@@ -80,6 +82,10 @@ impl BootRom {
     /// Lowercase SHA-256 identity for snapshots and diagnostics.
     pub fn sha256_hex(&self) -> &str {
         &self.sha256_hex
+    }
+    /// SHA-256 identity for state payloads.
+    pub fn sha256(&self) -> [u8; 32] {
+        self.sha256
     }
     /// Known image name, when its hash is catalogued.
     pub fn identify(&self) -> Option<&'static KnownBootRom> {

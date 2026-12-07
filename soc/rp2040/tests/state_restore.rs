@@ -86,7 +86,7 @@ fn variant_and_e1_override_continue_after_restore() {
             .periph
             .watchdog
             .write(0, 1 << 30, WriteKind::Normal, now);
-        *system = Rp2040System::from_state(system.to_state()).unwrap();
+        *system = Rp2040System::from_state(system.to_state(), None).unwrap();
         system.run_until(Tick(now + 1_000));
     }
     let count =
