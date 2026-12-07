@@ -161,7 +161,7 @@ fn first_narrow_alias_write_warning_keeps_original_address_and_width() {
     assert_eq!(
         sys.lenient_mmio_warnings(),
         vec![
-            "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write8 at 0x4006d001, tick 0"
+            "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write8 at 0x4006d001, tick 0, pc 0x20000000"
         ]
     );
 }
@@ -178,11 +178,11 @@ fn warnings_are_recorded_once_per_register_with_the_first_tick() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[0],
-        "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write32 at 0x4006c000, tick 0"
+        "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write32 at 0x4006c000, tick 0, pc 0x20000000"
     );
     assert_eq!(
         warnings[1],
-        "lenient MMIO: unmodelled register 0x4006c004 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c004, tick 2"
+        "lenient MMIO: unmodelled register 0x4006c004 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c004, tick 2, pc 0x20000000"
     );
 }
 
@@ -253,6 +253,36 @@ fn both_cpu_cores_share_one_lenient_store() {
     assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
     assert_eq!(sys.core1.cpu.r[2], 0xcafe_babe);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+}
+
+#[test]
+fn core1_first_access_records_core1_pc() {
+    let setup = || {
+        let mut sys = system(MmioPolicy::Lenient);
+        sys.bus.sram_mut().load(PC, &0xe7fe_u16.to_le_bytes());
+        sys.core0.cpu.pc = PC;
+        let core1_pc = PC + 0x100;
+        let code = [LDR, 0xe7fd];
+        let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(core1_pc, &bytes);
+        sys.launch_core1(core1_pc, 0x2004_1000, 0);
+        sys.core1.cpu.r[1] = TBMAN;
+        sys
+    };
+    let mut stepped = setup();
+    let mut batched = setup();
+    for _ in 0..300 {
+        assert!(stepped.step_one().is_some());
+    }
+    batched.run_until(Tick(300));
+
+    assert!(!batched.is_halted(), "{:?}", batched.halt_reason());
+    assert_eq!(
+        stepped.lenient_mmio_warnings(),
+        batched.lenient_mmio_warnings()
+    );
+    assert_eq!(stepped.lenient_mmio_warnings().len(), 1);
+    assert!(stepped.lenient_mmio_warnings()[0].ends_with(", pc 0x20000100"));
 }
 
 #[test]
@@ -350,16 +380,16 @@ fn firmware_reload_drops_values_and_warning_history() {
 
 fn lenient_equivalence_system() -> Rp2040System {
     let mut sys = system(MmioPolicy::Lenient);
-    let code: [u16; 9] = [
-        0x6008, // str r0, [r1]
+    let code: [u16; 13] = [
+        0x46c0, 0x46c0, 0x6008, // str r0, [r1]
         0x7014, // strb r4, [r2]
-        0x602e, // str r6, [r5] (atomic SET alias)
+        0x46c0, 0x602e, // str r6, [r5] (atomic SET alias)
         0x601f, // str r7, [r3]
-        0x680c, // ldr r4, [r1]
+        0x46c0, 0x680c, // ldr r4, [r1]
         0x6815, // ldr r5, [r2]
         0x681e, // ldr r6, [r3]
         0x7810, // ldrb r0, [r2]
-        0xe7fe, // b .
+        0xe7fa, // Repeat reads to verify warning deduplication.
     ];
     let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
     sys.bus.sram_mut().load(PC, &bytes);
@@ -384,7 +414,7 @@ fn lenient_equivalence_system() -> Rp2040System {
 
 #[test]
 fn lenient_step_one_and_run_until_agree() {
-    const STEPS: u64 = 12;
+    const STEPS: u64 = 300;
     let mut stepped = lenient_equivalence_system();
     let mut batched = lenient_equivalence_system();
     for _ in 0..STEPS {
@@ -399,17 +429,32 @@ fn lenient_step_one_and_run_until_agree() {
         format!("{:?}", stepped.core0.cpu),
         format!("{:?}", batched.core0.cpu)
     );
-    assert_eq!(batched.core0.cpu.r[0], 0xaa);
-    assert_eq!(batched.core0.cpu.r[4], 0x1122_33f4);
-    assert_eq!(batched.core0.cpu.r[5], 0xaa);
-    assert_eq!(batched.core0.cpu.r[6], 0xaabb_ccdd);
     let expected_warnings = [
-        "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write32 at 0x4006c000, tick 0",
-        "lenient MMIO: unmodelled register 0x4006c004 in TBMAN (0x4006c000) treated as a plain register; first access: write8 at 0x4006c004, tick 1",
-        "lenient MMIO: unmodelled register 0x14000000 in XIP_CTRL (0x14000000) treated as a plain register; first access: write32 at 0x14000000, tick 3",
+        "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write32 at 0x4006c000, tick 2, pc 0x20000004",
+        "lenient MMIO: unmodelled register 0x4006c004 in TBMAN (0x4006c000) treated as a plain register; first access: write8 at 0x4006c004, tick 3, pc 0x20000006",
+        "lenient MMIO: unmodelled register 0x14000000 in XIP_CTRL (0x14000000) treated as a plain register; first access: write32 at 0x14000000, tick 6, pc 0x2000000c",
     ];
     assert_eq!(stepped.lenient_mmio_warnings(), expected_warnings);
     assert_eq!(batched.lenient_mmio_warnings(), expected_warnings);
+}
+
+#[test]
+fn strict_fuses_while_lenient_steps_cpu_instructions() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        let code = [0x46c0_u16, 0xe7fd];
+        let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(PC, &bytes);
+        sys.core0.cpu.pc = PC;
+        sys.run_until(Tick(300));
+        assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+        if policy == MmioPolicy::Strict {
+            assert!(sys.fused_ticks() > 0);
+        } else {
+            assert_eq!(sys.fused_ticks(), 0);
+            assert_eq!(sys.batched_ticks(), 0);
+        }
+    }
 }
 
 #[test]

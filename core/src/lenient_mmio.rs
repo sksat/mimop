@@ -47,14 +47,14 @@ pub struct LenientMmioWarning {
     /// Access size in bytes: 1, 2, or 4.
     pub width: u8,
     pub first_tick: u64,
-    pub pc: Option<u32>,
+    pub pc: u32,
 }
 
 impl fmt::Display for LenientMmioWarning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "lenient MMIO: unmodelled register {:#010x} in {} ({:#010x}) treated as a plain register; first access: {}{} at {:#010x}, tick {}",
+            "lenient MMIO: unmodelled register {:#010x} in {} ({:#010x}) treated as a plain register; first access: {}{} at {:#010x}, tick {}, pc {:#010x}",
             self.address,
             self.block_name,
             self.block_base,
@@ -62,11 +62,8 @@ impl fmt::Display for LenientMmioWarning {
             self.width * 8,
             self.first_address,
             self.first_tick,
-        )?;
-        if let Some(pc) = self.pc {
-            write!(f, ", pc {pc:#010x}")?;
-        }
-        Ok(())
+            self.pc,
+        )
     }
 }
 
@@ -120,6 +117,7 @@ impl LenientMmio {
         direction: MmioAccessDirection,
         width: u8,
         first_tick: u64,
+        pc: u32,
     ) {
         if !self.warned_registers.insert(address) {
             return;
@@ -132,7 +130,7 @@ impl LenientMmio {
             direction,
             width,
             first_tick,
-            pc: None,
+            pc,
         });
     }
 

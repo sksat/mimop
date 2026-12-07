@@ -3210,7 +3210,7 @@ impl Rp2040System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            if self.current_tick.0 >= retry_at {
+            if self.periph.lenient_mmio.is_none() && self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
                     let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
@@ -3472,6 +3472,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
+                insn_pc: 0,
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -3773,6 +3774,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
+                insn_pc: 0,
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -4232,6 +4234,7 @@ impl Rp2040System {
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
+                insn_pc: cpu.pc,
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
@@ -6439,6 +6442,7 @@ struct SystemBus<'a> {
     periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
     current_tick: Tick,
+    insn_pc: u32,
     profile: &'a mut ProfileCounters,
     /// Bus side effects (GPIO dirty, code written, SIO FIFO events)
     /// propagated back to the step loop.
@@ -6865,6 +6869,7 @@ impl<'a> SystemBus<'a> {
             MmioAccessDirection::Read,
             width,
             first_tick,
+            self.insn_pc,
         );
         essiun_rp_common::lenient_mmio::read(store, address, width, slave.aliases)
     }
@@ -6888,6 +6893,7 @@ impl<'a> SystemBus<'a> {
             MmioAccessDirection::Write,
             width,
             first_tick,
+            self.insn_pc,
         );
         essiun_rp_common::lenient_mmio::write(store, address, width, value, slave.aliases)
     }
@@ -8017,6 +8023,7 @@ mod tests {
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
                 current_tick: sys.current_tick,
+                insn_pc: 0,
                 profile: &mut sys.profile,
                 effects: &mut sys.effects,
             };
@@ -8095,6 +8102,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
+            insn_pc: 0,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -8153,6 +8161,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
+            insn_pc: 0,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -8235,6 +8244,7 @@ mod tests {
                 periph: &mut sys.periph,
                 dma: &mut sys.dma,
                 current_tick: sys.current_tick,
+                insn_pc: 0,
                 profile: &mut sys.profile,
                 effects: &mut sys.effects,
             };
@@ -10398,6 +10408,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
+            insn_pc: 0,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };
@@ -10423,6 +10434,7 @@ mod tests {
             periph: &mut sys.periph,
             dma: &mut sys.dma,
             current_tick: sys.current_tick,
+            insn_pc: 0,
             profile: &mut sys.profile,
             effects: &mut sys.effects,
         };

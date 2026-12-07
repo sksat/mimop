@@ -2347,6 +2347,7 @@ impl Rp2350System {
                 dma,
                 monitor,
                 tick: self.current_tick,
+                insn_pc: pc_before,
                 local: CoreBusBinding {
                     nvic,
                     scs,
@@ -3288,7 +3289,7 @@ impl Rp2350System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            if self.current_tick.0 >= retry_at {
+            if self.periph.lenient_mmio.is_none() && self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     self.batch_windows += 1;
                     let start = self.current_tick.0;
@@ -3678,6 +3679,7 @@ impl Rp2350System {
                 dma: &mut self.dma,
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut self.nvic0,
                     scs: &mut self.scs0,
@@ -3900,6 +3902,7 @@ impl Rp2350System {
                 ],
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
+                insn_pc: 0,
                 effects: &mut effects,
             };
             let mut cpu_bus = MpuCheckedBus::from_policies(
@@ -5113,6 +5116,7 @@ struct SystemBus<'a, L = CoreBusBinding<'a>> {
     /// `write_exclusive`.
     monitor: &'a mut GlobalMonitor,
     tick: Tick,
+    insn_pc: u32,
     local: L,
     /// Side effects of this instruction's bus accesses, behind one `&mut`.
     effects: &'a mut BusEffects,
@@ -5247,6 +5251,7 @@ impl<'a, L> SystemBus<'a, L> {
             MmioAccessDirection::Read,
             width,
             first_tick,
+            self.insn_pc,
         );
         essiun_rp_common::lenient_mmio::read(store, address, width, slave.aliases)
     }
@@ -5270,6 +5275,7 @@ impl<'a, L> SystemBus<'a, L> {
             MmioAccessDirection::Write,
             width,
             first_tick,
+            self.insn_pc,
         );
         essiun_rp_common::lenient_mmio::write(store, address, width, value, slave.aliases)
     }
@@ -6108,6 +6114,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -6258,6 +6265,7 @@ mod tests {
                                 dma: &mut sys.dma,
                                 monitor: &mut sys.global_monitor,
                                 tick: sys.current_tick,
+                                insn_pc: 0,
                                 local: CoreBusBinding {
                                     nvic,
                                     scs,
@@ -6379,6 +6387,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6475,6 +6484,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -6609,6 +6619,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6677,6 +6688,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -6818,6 +6830,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -6985,6 +6998,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7018,6 +7032,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7053,6 +7068,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7104,6 +7120,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -7310,6 +7327,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -8596,6 +8614,7 @@ mod tests {
                             dma: &mut sys.dma,
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
+                            insn_pc: 0,
                             local: CoreBusBinding {
                                 nvic: &mut sys.nvic0,
                                 scs: &mut sys.scs0,
@@ -9038,6 +9057,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9076,6 +9096,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9117,6 +9138,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9156,6 +9178,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -9193,6 +9216,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -10424,6 +10448,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -10766,6 +10791,7 @@ mod tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -11794,6 +11820,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -11861,6 +11888,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -11924,6 +11952,7 @@ mod tests {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -11957,6 +11986,7 @@ mod host_input_contract_tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -11974,6 +12004,7 @@ mod host_input_contract_tests {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick::ZERO,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -12143,6 +12174,7 @@ mod host_input_contract_tests {
             dma: &mut system.dma,
             monitor: &mut system.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut system.nvic0,
                 scs: &mut system.scs0,

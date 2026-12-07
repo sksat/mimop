@@ -149,6 +149,7 @@ fn cpu_spi_loopback_aliases_and_destructive_read() {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
@@ -193,6 +194,7 @@ fn cpu_i2c_data_clear_alias_and_irq_routes() {
                 dma: &mut sys.dma,
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
+                insn_pc: 0,
                 local: CoreBusBinding {
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
@@ -230,6 +232,7 @@ fn cpu_i2c_data_clear_alias_and_irq_routes() {
             dma: &mut sys.dma,
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
+            insn_pc: 0,
             local: CoreBusBinding {
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,

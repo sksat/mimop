@@ -107,6 +107,7 @@ fn warnings_are_once_per_register_in_first_access_order() {
         MmioAccessDirection::Write,
         4,
         17,
+        0x2000_0100,
     );
     // The normal and atomic-alias addresses above denote the same stored word.
     store.record_access(
@@ -117,6 +118,7 @@ fn warnings_are_once_per_register_in_first_access_order() {
         MmioAccessDirection::Read,
         1,
         18,
+        0x2000_0100,
     );
     store.record_access(
         "USBCTRL_REGS",
@@ -126,6 +128,7 @@ fn warnings_are_once_per_register_in_first_access_order() {
         MmioAccessDirection::Read,
         1,
         19,
+        0x2000_0100,
     );
     store.record_access(
         "TBMAN",
@@ -135,6 +138,7 @@ fn warnings_are_once_per_register_in_first_access_order() {
         MmioAccessDirection::Read,
         2,
         20,
+        0x2000_0100,
     );
 
     let warnings = store.warnings();
@@ -146,13 +150,13 @@ fn warnings_are_once_per_register_in_first_access_order() {
     assert_eq!(warnings[0].direction, MmioAccessDirection::Write);
     assert_eq!(warnings[0].width, 4);
     assert_eq!(warnings[0].first_tick, 17);
-    assert_eq!(warnings[0].pc, None);
+    assert_eq!(warnings[0].pc, 0x2000_0100);
     assert_eq!(warnings[1].address, 0x5011_0004);
     assert_eq!(warnings[1].first_tick, 19);
     assert_eq!(warnings[2].block_name, "TBMAN");
     assert_eq!(
         warnings[0].to_string(),
-        "lenient MMIO: unmodelled register 0x50110040 in USBCTRL_REGS (0x50110000) treated as a plain register; first access: write32 at 0x50112040, tick 17"
+        "lenient MMIO: unmodelled register 0x50110040 in USBCTRL_REGS (0x50110000) treated as a plain register; first access: write32 at 0x50112040, tick 17, pc 0x20000100"
     );
     assert_eq!(
         store.warning_lines(),
@@ -161,7 +165,7 @@ fn warnings_are_once_per_register_in_first_access_order() {
 }
 
 #[test]
-fn warning_display_appends_pc_when_available() {
+fn warning_display_includes_pc() {
     let warning = LenientMmioWarning {
         block_name: "TBMAN",
         block_base: TBMAN_BASE,
@@ -170,7 +174,7 @@ fn warning_display_appends_pc_when_available() {
         direction: MmioAccessDirection::Read,
         width: 4,
         first_tick: 9,
-        pc: Some(0x2000_0100),
+        pc: 0x2000_0100,
     };
     assert_eq!(
         warning.to_string(),
@@ -190,6 +194,7 @@ fn clear_values_preserves_warning_history_and_clear_all_drops_it() {
         MmioAccessDirection::Write,
         4,
         3,
+        0x2000_0100,
     );
 
     store.clear_values();
@@ -203,6 +208,7 @@ fn clear_values_preserves_warning_history_and_clear_all_drops_it() {
         MmioAccessDirection::Read,
         4,
         4,
+        0x2000_0100,
     );
     assert_eq!(store.warnings().len(), 1);
     assert_eq!(store.warnings()[0].first_address, TBMAN_BASE);
@@ -219,6 +225,7 @@ fn clear_values_preserves_warning_history_and_clear_all_drops_it() {
         MmioAccessDirection::Read,
         1,
         5,
+        0x2000_0100,
     );
     assert_eq!(store.warnings().len(), 1);
     assert_eq!(store.warnings()[0].first_address, TBMAN_BASE + 8);

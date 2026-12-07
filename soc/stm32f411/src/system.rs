@@ -123,6 +123,9 @@ impl Stm32f411System {
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
+        // Lenient warnings name this instruction; batched windows never run
+        // in lenient mode, so this per-instruction path is the only writer.
+        self.bus.insn_pc = pc;
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         wrapper.tick = self.tick;
@@ -173,6 +176,12 @@ impl Stm32f411System {
         self.bus.set_now(self.tick);
         let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
+            if self.bus.mmio_policy() == MmioPolicy::Lenient {
+                if !self.execute::<false>() {
+                    break;
+                }
+                continue;
+            }
             if !std::mem::take(&mut resumed) {
                 let _ = self.service_boundary();
                 if self.halt.is_some() {

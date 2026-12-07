@@ -219,6 +219,8 @@ pub struct Stm32f411Bus {
     pad_edges: Option<Vec<PadEdge>>,
     #[serde(skip)]
     lenient_mmio: Option<LenientMmio>,
+    #[serde(skip)]
+    pub(crate) insn_pc: u32,
 }
 
 /// Mutable RCC view that propagates clock and reset changes when released.
@@ -456,6 +458,7 @@ impl Stm32f411Bus {
             reset: HashSet::new(),
             pad_edges: None,
             lenient_mmio: None,
+            insn_pc: 0,
         };
         bus.refresh_rcc();
         bus
@@ -1127,6 +1130,7 @@ impl Stm32f411Bus {
             MmioAccessDirection::Read,
             essiun_core::bus::width_bytes(width) as u8,
             first_tick,
+            self.insn_pc,
         );
         let (_, lanes) = access_lanes(address, width);
         let word = store.read(address & !3);
@@ -1154,6 +1158,7 @@ impl Stm32f411Bus {
             MmioAccessDirection::Write,
             essiun_core::bus::width_bytes(width) as u8,
             first_tick,
+            self.insn_pc,
         );
         let (_, lanes) = access_lanes(address, width);
         let shift = (address & 3) * 8;
@@ -1538,6 +1543,7 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             reset: _,
             pad_edges: _,
             lenient_mmio: _,
+            insn_pc: _, // scratch: valid only inside one CPU access
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(rcc, flash_if, dbg, syscfg, exti, pwr);
@@ -1594,6 +1600,7 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             reset: _,
             pad_edges: _,
             lenient_mmio: _,
+            insn_pc: _, // scratch: valid only inside one CPU access
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);
