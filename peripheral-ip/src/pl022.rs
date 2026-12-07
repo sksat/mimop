@@ -216,6 +216,11 @@ impl Spi {
         self.dynamic_ris() & self.imsc
     }
 
+    /// Whether an interrupt source can drive the SSP line.
+    pub fn has_irq_enabled(&self) -> bool {
+        self.imsc != 0
+    }
+
     /// Whether any masked interrupt is pending.
     pub fn has_pending_interrupt(&self) -> bool {
         self.imsc != 0 && self.mis() != 0
@@ -680,5 +685,19 @@ mod tests {
         spi.write(0x00, 0x07);
         spi.inject_rx(0x01);
         assert!(spi.rx_dreq());
+    }
+}
+
+#[cfg(test)]
+mod irq_enabled_tests {
+    use super::*;
+    #[test]
+    fn mask_controls_irq_enable_hint() {
+        let mut spi = Spi::new();
+        assert!(!spi.has_irq_enabled());
+        spi.write(0x14, INT_RX);
+        assert!(spi.has_irq_enabled());
+        spi.write(0x14, 0);
+        assert!(!spi.has_irq_enabled());
     }
 }

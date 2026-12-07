@@ -30,7 +30,7 @@ impl Rp2350System {
 
     #[cold]
     #[inline(never)]
-    fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
+    pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
         let peripherals = if domains & (1 << 4) != 0 {
             sysctrl::RESETS_MASK
         } else {
@@ -96,6 +96,18 @@ impl Rp2350System {
         }
         if peripherals & (1 << 15) != 0 {
             s.pll_usb = Default::default();
+        }
+        if peripherals & (1 << 4) != 0 {
+            p.i2c0 = I2c::new();
+        }
+        if peripherals & (1 << 5) != 0 {
+            p.i2c1 = I2c::new();
+        }
+        if peripherals & (1 << 18) != 0 {
+            p.spi0 = Spi::new();
+        }
+        if peripherals & (1 << 19) != 0 {
+            p.spi1 = Spi::new();
         }
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();

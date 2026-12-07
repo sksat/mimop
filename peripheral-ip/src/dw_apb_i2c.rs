@@ -364,6 +364,13 @@ impl I2c {
         self.dynamic_raw() & self.intr_mask
     }
 
+    /// Whether an interrupt source can drive the I2C line. Enabled FIFO
+    /// sources are dynamic; latched sources survive IC_ENABLE being cleared.
+    /// This hint must include every state where `intr_stat()` can be nonzero.
+    pub fn has_irq_enabled(&self) -> bool {
+        self.intr_mask != 0 && (self.is_enabled() || self.raw_latched != 0)
+    }
+
     /// Whether any masked interrupt is pending.
     pub fn has_pending_interrupt(&self) -> bool {
         self.intr_mask != 0 && self.intr_stat() != 0
@@ -1330,5 +1337,49 @@ mod tests {
         i2c.write(IC_INTR_MASK, INT_RX_FULL);
         i2c.inject_rx(0x01);
         assert_eq!(i2c.pending_irq_bits() & INT_RX_FULL, INT_RX_FULL);
+    }
+}
+
+#[cfg(test)]
+mod irq_enabled_tests {
+    use super::*;
+    #[test]
+    fn pending_interrupt_always_has_irq_enabled_hint() {
+        // Exercise the reset mask and each modeled source while IC_ENABLE=0.
+        // Latched bits can outlive disable, including ABRT, STOP and ACTIVITY.
+        for bit in 0..12 {
+            let source = 1u32 << bit;
+            for mask in [0, INTR_MASK_RESET, source, INT_ALL_MASK] {
+                let mut i2c = I2c::new();
+                i2c.raw_latched = source;
+                i2c.write(IC_INTR_MASK, mask);
+                assert!(
+                    !i2c.has_pending_interrupt() || i2c.has_irq_enabled(),
+                    "disabled bit {bit}, mask {mask:#x}"
+                );
+                i2c.write(IC_ENABLE, ENABLE_EN);
+                assert!(
+                    !i2c.has_pending_interrupt() || i2c.has_irq_enabled(),
+                    "enabled bit {bit}, mask {mask:#x}"
+                );
+            }
+        }
+        // Also reach the sticky sources through their public transitions.
+        let mut i2c = I2c::new();
+        i2c.write(IC_ENABLE, ENABLE_ABORT);
+        i2c.set_stop_det();
+        assert!(!i2c.is_enabled());
+        assert_ne!(i2c.intr_stat(), 0);
+        assert!(i2c.has_pending_interrupt() && i2c.has_irq_enabled());
+    }
+
+    #[test]
+    fn disabled_block_cannot_drive_irq_hint() {
+        let mut i2c = I2c::new();
+        assert!(!i2c.has_irq_enabled());
+        i2c.write(IC_ENABLE, 1);
+        assert!(i2c.has_irq_enabled());
+        i2c.write(IC_INTR_MASK, 0);
+        assert!(!i2c.has_irq_enabled());
     }
 }

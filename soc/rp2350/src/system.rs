@@ -15,6 +15,8 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
+use essiun_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
+use essiun_peripheral_ip::pl022::Spi;
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
 use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
@@ -49,6 +51,8 @@ use crate::sysexc::Lockup;
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
+#[path = "system/apb.rs"]
+mod apb;
 #[path = "system/reset.rs"]
 mod reset;
 
@@ -178,6 +182,26 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         0..=7 => fifo(&periph.pio0, 0),
         8..=15 => fifo(&periph.pio1, 8),
         16..=23 => fifo(&periph.pio2, 16),
+        DREQ_SPI0_TX => periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available(),
+        DREQ_SPI0_RX => periph.spi0.rx_dma_enabled() && periph.spi0.rx_available(),
+        DREQ_SPI1_TX => periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available(),
+        DREQ_SPI1_RX => periph.spi1.rx_dma_enabled() && periph.spi1.rx_available(),
+        DREQ_I2C0_TX => {
+            periph.i2c0.is_enabled()
+                && periph.i2c0.tx_dma_enabled()
+                && periph.i2c0.tx_space_available()
+        }
+        DREQ_I2C0_RX => {
+            periph.i2c0.is_enabled() && periph.i2c0.rx_dma_enabled() && periph.i2c0.rx_available()
+        }
+        DREQ_I2C1_TX => {
+            periph.i2c1.is_enabled()
+                && periph.i2c1.tx_dma_enabled()
+                && periph.i2c1.tx_space_available()
+        }
+        DREQ_I2C1_RX => {
+            periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available()
+        }
         DREQ_UART0_TX => periph.uart0.tx_space_available(),
         DREQ_UART0_RX => periph.uart0.rx_available(),
         DREQ_UART1_TX => periph.uart1.tx_space_available(),
@@ -474,6 +498,16 @@ const DREQ_UART1_TX: u8 = 30;
 /// DREQ index: UART1 RX FIFO has data.
 const DREQ_UART1_RX: u8 = 31;
 
+// RP2350 system DREQ assignments (pico-sdk dreq.h).
+const DREQ_SPI0_TX: u8 = 24;
+const DREQ_SPI0_RX: u8 = 25;
+const DREQ_SPI1_TX: u8 = 26;
+const DREQ_SPI1_RX: u8 = 27;
+const DREQ_I2C0_TX: u8 = 44;
+const DREQ_I2C0_RX: u8 = 45;
+const DREQ_I2C1_TX: u8 = 46;
+const DREQ_I2C1_RX: u8 = 47;
+
 // PIO DREQ table (Phase R-4 PIO P2). RP2350 wires each PIO block's four
 // state-machine TX/RX FIFOs to dedicated DREQ indices. The mapping mirrors
 // the RP2040 PIO0/1 layout (0..15) and extends with PIO2 at 16..23.
@@ -580,6 +614,10 @@ pub struct Peripherals {
     pub io_bank0: IoBank0,
     pub uart0: Uart,
     pub uart1: Uart,
+    pub spi0: Spi,
+    pub spi1: Spi,
+    pub i2c0: I2c,
+    pub i2c1: I2c,
     pub timer0: Timer,
     pub timer1: Timer,
     /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
@@ -1342,6 +1380,10 @@ impl Rp2350System {
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                spi0: Spi::new(),
+                spi1: Spi::new(),
+                i2c0: I2c::new(),
+                i2c1: I2c::new(),
                 timer0: Timer::new(),
                 timer1: Timer::new(),
                 pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
@@ -1875,6 +1917,7 @@ impl Rp2350System {
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
+        self.settle_spi_i2c_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
         // the top of this tick under the DMA→PIO reorder, so sampling here
@@ -2377,6 +2420,35 @@ impl Rp2350System {
         }
     }
 
+    /// RP2350 SPI0/1 IRQs 31/32 and I2C0/1 IRQs 36/37 are level lines
+    /// driven by masked status (RP2350 datasheet interrupt table; pico-sdk `irq.h`).
+    fn settle_spi_i2c_irqs(&mut self) {
+        if !self.periph.spi0.has_irq_enabled()
+            && !self.periph.spi1.has_irq_enabled()
+            && !self.periph.i2c0.has_irq_enabled()
+            && !self.periph.i2c1.has_irq_enabled()
+        {
+            return;
+        }
+        for (irq, asserted) in [
+            (31u8, self.periph.spi0.has_pending_interrupt()),
+            (32, self.periph.spi1.has_pending_interrupt()),
+            (36, self.periph.i2c0.has_pending_interrupt()),
+            (37, self.periph.i2c1.has_pending_interrupt()),
+        ] {
+            if asserted {
+                self.irq_lines[0] |= 1u64 << irq;
+                self.irq_lines[1] |= 1u64 << irq;
+                if !self.nvic0.is_active(irq) {
+                    self.nvic0.set_pending(irq);
+                }
+                if self.core1_running && !self.nvic1.is_active(irq) {
+                    self.nvic1.set_pending(irq);
+                }
+            }
+        }
+    }
+
     /// SIO inter-core FIFO → NVIC routing. Level-sensitive on VLD:
     /// "core N's own RX has data" pends SIO_IRQ_FIFO on core N's NVIC.
     /// Cleared automatically once core N drains its RX FIFO (VLD drops).
@@ -2488,6 +2560,20 @@ impl Rp2350System {
         }
         if self.periph.uart1.rx_available() {
             dreq |= 1u64 << DREQ_UART1_RX;
+        }
+        for treq in [
+            DREQ_SPI0_TX,
+            DREQ_SPI0_RX,
+            DREQ_SPI1_TX,
+            DREQ_SPI1_RX,
+            DREQ_I2C0_TX,
+            DREQ_I2C0_RX,
+            DREQ_I2C1_TX,
+            DREQ_I2C1_RX,
+        ] {
+            if dreq_asserted(&self.periph, treq) {
+                dreq |= 1u64 << treq;
+            }
         }
         // HSTX: FIFO not full, regardless of CSR.EN / expander (DMA may
         // prefill before enabling).
@@ -2831,7 +2917,11 @@ impl Rp2350System {
             && !self.halted
             && self.irq_lines[0] == 0
             && (self.periph.uart0.has_pending_interrupt()
-                || self.periph.uart1.has_pending_interrupt())
+                || self.periph.uart1.has_pending_interrupt()
+                || self.periph.spi0.has_pending_interrupt()
+                || self.periph.spi1.has_pending_interrupt()
+                || self.periph.i2c0.has_pending_interrupt()
+                || self.periph.i2c1.has_pending_interrupt())
         {
             self.step_one();
         }
@@ -3759,6 +3849,10 @@ impl Rp2350System {
                     || self.scs1.any_system_exception_pending()
                     || self.periph.sio.fifo.has_rx(1)))
             || self.periph.hstx.is_active()
+            || self.periph.spi0.has_pending_interrupt()
+            || self.periph.spi1.has_pending_interrupt()
+            || self.periph.i2c0.has_pending_interrupt()
+            || self.periph.i2c1.has_pending_interrupt()
         {
             return None;
         }
@@ -4004,6 +4098,18 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// PL022 SPI0/SPI1.
+    Spi {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
+    /// DW_apb_i2c I2C0/I2C1.
+    I2c {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// TIMER0/TIMER1.
     Timer {
         index: usize,
@@ -4046,6 +4152,16 @@ const PIO0_BASE: u32 = 0x5020_0000;
 const PIO1_BASE: u32 = 0x5030_0000;
 const PIO2_BASE: u32 = 0x5040_0000;
 const PIO_WINDOW: u32 = 0x4000; // 4 KB block + 3 × 4 KB aliases
+
+const SPI0_BASE: u32 = 0x4008_0000;
+const SPI1_BASE: u32 = 0x4008_8000;
+const I2C0_BASE: u32 = 0x4009_0000;
+const I2C1_BASE: u32 = 0x4009_8000;
+const SPI_DR_OFFSET: u32 = 0x08;
+
+fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
+    offset == IC_DATA_CMD || (0x40..=0x68).contains(&offset)
+}
 
 /// RP2350 EPPB base (datasheet §3.7.5, `EPPB_BASE` in the SDK).
 const EPPB_BASE: u32 = 0xE008_0000;
@@ -4093,6 +4209,24 @@ fn decode_mmio(address: u32) -> MmioRegion {
             offset: addr - UART1_BASE,
             write_kind,
         };
+    }
+    for (index, base) in [(0, SPI0_BASE), (1, SPI1_BASE)] {
+        if (base..base + 0x1000).contains(&addr) {
+            return MmioRegion::Spi {
+                index,
+                offset: addr - base,
+                write_kind,
+            };
+        }
+    }
+    for (index, base) in [(0, I2C0_BASE), (1, I2C1_BASE)] {
+        if (base..base + 0x1000).contains(&addr) {
+            return MmioRegion::I2c {
+                index,
+                offset: addr - base,
+                write_kind,
+            };
+        }
     }
     if (TIMER0_BASE..TIMER0_BASE + TIMER_SIZE).contains(&addr) {
         return MmioRegion::Timer {
@@ -4277,7 +4411,7 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// master cannot access its own MMIO) nor the per-core SCS / PPB / NVIC.
 /// `Peripherals` also holds SIO, IO_BANK0 and the timers, which DMA must not
 /// reach; since the type no longer excludes them, `route_read32` /
-/// `route_write32` are the only gate (anything outside UART0/1, the PIO FIFOs
+/// `route_write32` are the only gate (anything outside UART0/1, SPI0/1, I2C0/1, the PIO FIFOs
 /// and the HSTX FIFO → `None` / `false`), as with the RP2040 `DmaBus`.
 ///
 /// Each access tries `SimpleBus` memory first and falls back to the restricted
@@ -4285,7 +4419,7 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// the memory fabric.
 struct Rp2350DmaBus<'a, const INLINE: bool = false> {
     bus: &'a mut SimpleBus,
-    /// UART0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
+    /// UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
     /// `TXFx` (offsets 0x010..0x01C) and pop `RXFx` (0x020..0x02C);
     /// everything else inside the PIO MMIO window is invisible to DMA —
     /// the route methods only allow the FIFO offsets, matching the RP2040
@@ -4377,7 +4511,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         false
     }
 
-    /// DMA read policy: only UART0/1 and PIO RXF FIFOs are reachable.
+    /// DMA read policy: UART0/1, SPI0/1, I2C0/1 and PIO RXF FIFOs are reachable.
     ///
     /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
     /// - PIO RXFx (offsets 0x020..0x02C): destructive RX pop via
@@ -4389,6 +4523,9 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         self.mark_escape(address, false);
         match decode_mmio(address) {
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
+                self.periph.apb_read(region)
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -4424,7 +4561,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     }
 
     /// DMA write policy (emulator model limitation, not hardware): only
-    /// UART0/1 (all registers), the PIO TXF registers and the HSTX FIFO
+    /// UART0/1, SPI0/1, I2C0/1 (all registers), the PIO TXF registers and the HSTX FIFO
     /// data register are reachable. On silicon the DMA is a full bus master
     /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
     /// error.
@@ -4441,6 +4578,9 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
         match decode_mmio(address) {
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
+                self.periph.apb_write(region, value)
+            }
             MmioRegion::Uart {
                 index,
                 offset,
@@ -4511,6 +4651,11 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
         match decode_mmio(address) {
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
+                if self.periph.apb_write_native(region, value) =>
+            {
+                true
+            }
             MmioRegion::Uart { index, offset, .. } if offset < 4 => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -4738,6 +4883,9 @@ impl<'a, L> SystemBus<'a, L> {
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
+                self.periph.apb_read(region)
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -4823,6 +4971,9 @@ impl<'a, L> SystemBus<'a, L> {
                 true
             }
             MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. }) => {
+                self.periph.apb_write(region, value)
+            }
             MmioRegion::Uart {
                 index,
                 offset,
@@ -4924,6 +5075,11 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, true);
         let local = self.local.core_mut(ctx);
         match region {
+            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
+                if self.periph.apb_write_native(region, value) =>
+            {
+                true
+            }
             MmioRegion::Uart {
                 index, offset: 0, ..
             } => {
@@ -5365,6 +5521,10 @@ mod dma_errata_tests;
 #[cfg(test)]
 #[path = "system/uart_irq_tests.rs"]
 mod uart_irq_tests;
+
+#[cfg(test)]
+#[path = "system/spi_i2c_tests.rs"]
+mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
