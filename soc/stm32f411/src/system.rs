@@ -6,6 +6,7 @@ use crate::{
     elf::{ElfError, ElfLoadResult},
     exception,
     path_counters::PathCounters,
+    poll_ff::{self, Backoff},
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
@@ -35,6 +36,8 @@ pub struct Stm32f411System {
     fault_policy: FaultPolicy,
     sleep: SleepState,
     boundary_dirty: bool,
+    poll_ff_armed: bool,
+    poll_ff_backoff: Backoff,
 }
 impl Stm32f411System {
     /// Create a machine with the optional HSE frequency.
@@ -52,6 +55,8 @@ impl Stm32f411System {
             fault_policy: FaultPolicy::Deliver,
             sleep: SleepState::default(),
             boundary_dirty: true,
+            poll_ff_armed: false,
+            poll_ff_backoff: Backoff::default(),
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
@@ -87,6 +92,8 @@ impl Stm32f411System {
         self.halt = None;
         self.sleep = SleepState::default();
         self.boundary_dirty = true;
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = Backoff::default();
     }
     fn boot_vectors(&mut self) -> Result<(), String> {
         let sp = self.bus.peek(0, 4).ok_or("missing initial SP vector")?;
@@ -156,6 +163,22 @@ impl Stm32f411System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        // Each instantiation returns early when a batch flips `poll_ff_armed`,
+        // and a flip needs an executed batch, so this loop always progresses.
+        loop {
+            if self.poll_ff_armed {
+                self.run_until_impl::<true>(limit);
+            } else {
+                self.run_until_impl::<false>(limit);
+            }
+            if self.tick >= limit || self.halt.is_some() {
+                break;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn run_until_impl<const POLL_FF: bool>(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
@@ -184,9 +207,11 @@ impl Stm32f411System {
             } else {
                 InsnFlags::EXIT
             };
-            let cold = {
+            let mut polled = false;
+            let (cold, hint_left) = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
-                loop {
+                wrapper.poll_hint_ends_batch = !POLL_FF;
+                let cold = loop {
                     let pc = self.cpu.pc();
                     wrapper.tick = self.tick;
                     let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
@@ -200,20 +225,40 @@ impl Stm32f411System {
                     );
                     self.tick = Tick(self.tick.0 + 1);
                     self.executed += 1;
-                    let exit = outcome.is_fault()
-                        || outcome.flags().has(exit_flags)
-                        || wrapper.touched_scs;
-                    if exit {
+                    if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs
+                    {
                         break Some((pc, fused.finish(outcome)));
                     }
                     if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
                         break None;
                     }
+                    if POLL_FF && outcome.flags().has(InsnFlags::MEM) && wrapper.poll_hint {
+                        wrapper.poll_hint = false;
+                        polled = true;
+                        let skipped = poll_ff::fast_forward(
+                            &self.cpu,
+                            &mut self.cache,
+                            wrapper.bus,
+                            wrapper.scs,
+                            self.tick,
+                            batch_end,
+                            &mut self.poll_ff_backoff,
+                            &mut self.path_counters.poll_proof_attempts,
+                        );
+                        self.tick = Tick(self.tick.0 + skipped);
+                        self.executed += skipped;
+                        self.path_counters.poll_ff_ticks += skipped;
+                    }
                     if self.tick >= batch_end {
                         break None;
                     }
-                }
+                };
+                (cold, wrapper.poll_hint)
             };
+            // Armed only while windows keep polling: the armed loop carries the
+            // fast-forward call, which costs a loop that never polls ~2-7% Ir
+            // (busy_loop after its RCC ready-bit polling at boot).
+            let armed = polled || hint_left;
             self.path_counters.record_batch(self.executed - before);
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
@@ -222,6 +267,10 @@ impl Stm32f411System {
             self.bus.set_now(self.tick);
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
+            if armed != POLL_FF {
+                self.poll_ff_armed = armed;
+                return;
+            }
         }
     }
 
@@ -483,6 +532,15 @@ impl Stm32f411System {
     /// Instructions executed through multi-instruction `run_until` batches.
     pub fn batched_ticks(&self) -> u64 {
         self.path_counters.batched_ticks
+    }
+    /// Instruction ticks skipped by proven polling laps inside batches.
+    pub fn poll_ff_ticks(&self) -> u64 {
+        self.path_counters.poll_ff_ticks
+    }
+
+    /// Diagnostic count of polling-lap proof attempts.
+    pub fn poll_proof_attempts(&self) -> u64 {
+        self.path_counters.poll_proof_attempts
     }
     /// Number of `run_until` instruction batches completed.
     pub fn batch_exits(&self) -> u64 {

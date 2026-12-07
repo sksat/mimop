@@ -60,6 +60,7 @@ fn f411_workload_contract() {
         "stm32f411/busy_loop/step_one",
         "stm32f411/freertos/run_until",
         "stm32f411/hal_tim_delay/run_until",
+        "stm32f411/hal_syst_delay/run_until",
         "stm32f411/embassy_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
@@ -81,7 +82,12 @@ fn f411_workload_contract() {
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
         (
             "stm32f411/hal_tim_delay/run_until",
-            "batched_ticks/ticks",
+            "poll_ff_ticks/ticks",
+            90.0,
+        ),
+        (
+            "stm32f411/hal_syst_delay/run_until",
+            "poll_ff_ticks/ticks",
             90.0,
         ),
         (

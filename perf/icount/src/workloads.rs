@@ -391,7 +391,15 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "hal_tim_delay",
         "run_until",
         "f411_hal",
-        Path::Batched(90.0),
+        Path::PollFastForward(90.0),
+    ),
+    // SysTick COUNTFLAG polling in stm32f4xx-hal delay-syst-blinky.
+    (
+        "stm32f411",
+        "hal_syst_delay",
+        "run_until",
+        "f411_hal_syst",
+        Path::PollFastForward(90.0),
     ),
     // TIM4 time driver and WFE after Embassy initialization.
     (
@@ -467,7 +475,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing FreeRTOS-Kernel submodule for {soc}/{name}: run `git submodule update --init third_party/freertos-kernel`"
             ));
         }
-        if kind == "f411_hal"
+        if (kind == "f411_hal" || kind == "f411_hal_syst")
             && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
                 .exists()
@@ -488,6 +496,9 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m4_asm" => firmware::build_m4_asm(manifest, name),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
             "f411_hal" => firmware::build_f411_hal(manifest).map(|elves| elves.delay_timer_blinky),
+            "f411_hal_syst" => {
+                firmware::build_f411_hal(manifest).map(|elves| elves.delay_syst_blinky)
+            }
             "f411_embassy" => firmware::build_f411_embassy(manifest).map(|elves| elves.blinky),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
@@ -505,7 +516,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing toolchain for {soc}/{name}: {}",
                 if soc == "atmega328p" {
                     "clang with AVR target and avr-ld"
-                } else if kind == "f411_hal" || kind == "f411_embassy" {
+                } else if kind == "f411_hal" || kind == "f411_hal_syst" || kind == "f411_embassy" {
                     "thumbv7em-none-eabihf rust-std"
                 } else {
                     "arm-none-eabi assembler/linker/GCC"
@@ -570,6 +581,9 @@ impl WorkloadState {
             }
             (System::Stm32f411(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32f411(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
             (System::Stm32f411(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2040(s), Path::StepOne) => (

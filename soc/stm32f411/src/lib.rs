@@ -13,6 +13,7 @@ pub mod gpio;
 pub mod memory_map;
 pub mod nvic;
 mod path_counters;
+mod poll_ff;
 pub mod pwr;
 pub mod rcc;
 pub mod scs;

@@ -25,6 +25,12 @@ pub struct CpuBus<'a> {
     /// boundary. Sticky: the batch ends right after the setting instruction,
     /// so it is never reset inside the hot loop.
     pub(crate) needs_boundary: bool,
+    /// A pure read of a pollable register; the armed batch loop consumes it
+    /// right after the instruction, the unarmed one ends the batch.
+    pub(crate) poll_hint: bool,
+    /// Unarmed batches end at a pollable read (through `needs_boundary`, so
+    /// their hot loop keeps a single MEM-path test) to re-enter armed.
+    pub(crate) poll_hint_ends_batch: bool,
 }
 impl<'a> CpuBus<'a> {
     /// Bind CPU-visible buses for one execution batch.
@@ -38,6 +44,8 @@ impl<'a> CpuBus<'a> {
             tick: Tick(0),
             touched_mmio: false,
             needs_boundary: false,
+            poll_hint: false,
+            poll_hint_ends_batch: false,
         }
     }
     fn ordinary_memory(address: u32) -> bool {
@@ -134,6 +142,9 @@ impl<'a> CpuBus<'a> {
         let result = self.read_inner(address, width);
         if self.bus.boundary_generation() != generation {
             self.needs_boundary = true;
+        } else if result.is_ok() && crate::poll_ff::is_poll_register(self.bus, address, width) {
+            self.poll_hint = true;
+            self.needs_boundary |= self.poll_hint_ends_batch;
         }
         result
     }

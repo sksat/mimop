@@ -15,7 +15,11 @@ fn poll(address: u32) -> Stm32f411System {
     sys
 }
 
-fn compare(mut reference: Stm32f411System, mut batched: Stm32f411System, splits: &[u64]) {
+fn compare(
+    mut reference: Stm32f411System,
+    mut batched: Stm32f411System,
+    splits: &[u64],
+) -> Stm32f411System {
     for &end in splits {
         while reference.current_tick().0 < end {
             assert!(reference.step_one());
@@ -23,7 +27,13 @@ fn compare(mut reference: Stm32f411System, mut batched: Stm32f411System, splits:
         batched.run_until(Tick(end));
         assert_eq!(reference.snapshot(), batched.snapshot(), "at tick {end}");
         assert_eq!(reference.cpu(), batched.cpu(), "at tick {end}");
+        assert_eq!(
+            reference.executed_instructions(),
+            batched.executed_instructions(),
+            "at tick {end}"
+        );
     }
+    batched
 }
 
 #[test]
@@ -53,6 +63,331 @@ fn pure_mmio_poll_uses_long_batches() {
     sys.bus_mut().write32(&(), m::TIM2_BASE, 1).unwrap();
     sys.run_until(Tick(100_000));
     assert!(sys.batch_exits() < 100, "{} exits", sys.batch_exits());
+    // RM0383 §13.4.5: SR flags latch regardless of DIER; the poll lap can
+    // skip only until the first flag-setting timer clock.
+    assert!(
+        sys.poll_ff_ticks() > 90_000,
+        "{} skipped",
+        sys.poll_ff_ticks()
+    );
+}
+
+#[test]
+fn two_mem_nonprovable_lap_backs_off_proofs() {
+    // RM0383 §13.4.5: TIM2_SR is pollable, but the accumulating register
+    // prevents the lap from returning to its initial CPU state.
+    let mut sys = poll(m::TIM2_BASE + 0x10);
+    let mut image = [0xff; 16];
+    image[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0x6808u16.to_le_bytes());
+    image[10..12].copy_from_slice(&0x681au16.to_le_bytes());
+    image[12..14].copy_from_slice(&0x3401u16.to_le_bytes());
+    image[14..16].copy_from_slice(&0xe7fbu16.to_le_bytes());
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    sys.cpu_mut().r[1] = m::TIM2_BASE + 0x10;
+    sys.cpu_mut().r[3] = m::SRAM_BASE;
+    sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+    sys.run_until(Tick(10_000));
+    assert_eq!(sys.poll_ff_ticks(), 0);
+    // Capped exponential backoff: ~7 failures reach the 64-lap cap, then at
+    // most one proof per 65 laps of this 4-instruction loop.
+    assert!(
+        sys.poll_proof_attempts() <= 8 + 10_000 / 4 / 65,
+        "{} attempts",
+        sys.poll_proof_attempts()
+    );
+}
+
+#[test]
+fn pure_polling_sources_skip_most_laps() {
+    // RM0383 §§8.4, 9.5, 10.1, 13.4, 19.6: these values have no event
+    // within the 100k-tick phase except the infrequent SysTick wrap.
+    for address in [
+        m::TIM2_BASE + 0x24,
+        m::USART2_BASE,
+        m::GPIOA_BASE + 0x10,
+        m::DMA1_BASE,
+        0xe000_e010,
+    ] {
+        let mut sys = poll(address);
+        sys.bus_mut().write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+        sys.bus_mut()
+            .write32(&(), m::RCC_BASE + 0x40, (1 << 17) | 1)
+            .unwrap();
+        if address == m::TIM2_BASE + 0x24 {
+            sys.bus_mut()
+                .write32(&(), m::TIM2_BASE + 0x2c, 0xffff)
+                .unwrap();
+            sys.bus_mut()
+                .write32(&(), m::TIM2_BASE + 0x28, 1023)
+                .unwrap();
+            sys.bus_mut().write32(&(), m::TIM2_BASE + 0x14, 1).unwrap();
+            sys.bus_mut().write32(&(), m::TIM2_BASE, 1).unwrap();
+        }
+        if address == 0xe000_e010 {
+            sys.cpu_write32(0xe000_e014, 0xffff).unwrap();
+            sys.cpu_write32(0xe000_e010, 5).unwrap();
+        }
+        sys.run_until(Tick(100_000));
+        assert!(
+            sys.poll_ff_ticks() > 90_000,
+            "{address:#x}: {}",
+            sys.poll_ff_ticks()
+        );
+    }
+}
+
+#[test]
+fn long_polling_phases_match_reference_and_skip() {
+    // RM0383 §§8.4, 9.5, 10.1, 13.4, 19.6: compare both sides of
+    // prescaled CNT and COUNTFLAG transitions with the instruction reference.
+    for address in [
+        m::TIM2_BASE + 0x10,
+        m::TIM2_BASE + 0x24,
+        m::GPIOA_BASE + 0x10,
+        m::DMA1_BASE,
+        0xe000_e010,
+    ] {
+        let make = || {
+            let mut sys = poll(address);
+            sys.bus_mut().write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+            sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+            if (m::TIM2_BASE..m::TIM2_BASE + 0x400).contains(&address) {
+                let sr = address == m::TIM2_BASE + 0x10;
+                sys.bus_mut()
+                    .write32(&(), m::TIM2_BASE + 0x2c, if sr { 31 } else { 0xffff })
+                    .unwrap();
+                sys.bus_mut()
+                    .write32(&(), m::TIM2_BASE + 0x28, if sr { 0 } else { 1023 })
+                    .unwrap();
+                sys.bus_mut().write32(&(), m::TIM2_BASE + 0x14, 1).unwrap();
+                sys.bus_mut().write32(&(), m::TIM2_BASE, 1).unwrap();
+            }
+            if address == 0xe000_e010 {
+                sys.cpu_write32(0xe000_e014, 4095).unwrap();
+                sys.cpu_write32(0xe000_e010, 5).unwrap();
+            }
+            sys
+        };
+        let batched = compare(
+            make(),
+            make(),
+            &[
+                1, 16, 31, 32, 33, 1023, 1024, 4095, 4096, 4100, 65_535, 65_536, 65_537, 100_000,
+            ],
+        );
+        assert!(
+            batched.poll_ff_ticks() > 90_000,
+            "{address:#x}: {}",
+            batched.poll_ff_ticks()
+        );
+    }
+}
+
+#[test]
+fn dma_m2m_rewrites_sram_poll_code_between_slices() {
+    // RM0383 §9.3.6: DMA2 M2M can overwrite executable SRAM. The next
+    // run_until slice must fetch the new halfword and abandon the old lap.
+    let make = || {
+        let mut sys = poll(m::GPIOA_BASE + 0x10);
+        sys.bus_mut().load_sram(0, &[0x08, 0x68, 0xfd, 0xe7]);
+        sys.bus_mut().load_sram(100, &[0xfe, 0xe7]);
+        sys.cpu_mut().set_pc(m::SRAM_BASE);
+        sys
+    };
+    let mut reference = make();
+    let mut batched = make();
+    while reference.current_tick().0 < 1000 {
+        assert!(reference.step_one());
+    }
+    batched.run_until(Tick(1000));
+    assert_eq!(reference.snapshot(), batched.snapshot());
+    assert!(batched.poll_ff_ticks() > 900);
+    let skipped_before = batched.poll_ff_ticks();
+    for sys in [&mut reference, &mut batched] {
+        sys.bus_mut()
+            .write32(&(), m::RCC_BASE + 0x30, 1 << 22)
+            .unwrap();
+        let stream = m::DMA2_BASE + 0x10;
+        sys.bus_mut().write32(&(), stream + 4, 2).unwrap();
+        sys.bus_mut()
+            .write32(&(), stream + 8, m::SRAM_BASE + 100)
+            .unwrap();
+        sys.bus_mut()
+            .write32(&(), stream + 12, m::SRAM_BASE)
+            .unwrap();
+        sys.bus_mut()
+            .write32(&(), stream, 2 << 6 | 1 << 9 | 1 << 10 | 1)
+            .unwrap();
+    }
+    while reference.current_tick().0 < 2000 {
+        assert!(reference.step_one());
+    }
+    batched.run_until(Tick(2000));
+    assert_eq!(reference.snapshot(), batched.snapshot());
+    assert_eq!(batched.poll_ff_ticks(), skipped_before);
+}
+
+#[test]
+fn dma_tx_status_poll_matches_frames_and_skips() {
+    use essiun_stm32f411::gpio::PortId;
+    // RM0383 §§9.3.16, 19.6: DMA stream EN and TCIF change only when a
+    // USART TX request is serviced; the pending serial event bounds each lap.
+    let stream = m::DMA1_BASE + 0x10 + 6 * 0x18;
+    for address in [m::DMA1_BASE + 4, stream] {
+        let make = || {
+            let mut sys = poll(address);
+            sys.bus_mut()
+                .write32(&(), m::RCC_BASE + 0x30, (1 << 21) | 1)
+                .unwrap();
+            sys.bus_mut()
+                .write32(&(), m::RCC_BASE + 0x40, 1 << 17)
+                .unwrap();
+            sys.bus_mut().write32(&(), m::GPIOA_BASE, 2 << 4).unwrap();
+            sys.bus_mut()
+                .write32(&(), m::GPIOA_BASE + 0x20, 7 << 8)
+                .unwrap();
+            sys.bus_mut().write32(&(), m::USART2_BASE + 8, 10).unwrap();
+            sys.bus_mut()
+                .write32(&(), m::USART2_BASE + 12, (1 << 13) | (1 << 3))
+                .unwrap();
+            sys.bus_mut()
+                .write32(&(), m::USART2_BASE + 20, 1 << 7)
+                .unwrap();
+            sys.bus_mut().load_sram(0, b"AB");
+            sys.bus_mut().write32(&(), stream + 4, 2).unwrap();
+            sys.bus_mut()
+                .write32(&(), stream + 8, m::USART2_BASE + 4)
+                .unwrap();
+            sys.bus_mut()
+                .write32(&(), stream + 12, m::SRAM_BASE)
+                .unwrap();
+            sys.bus_mut()
+                .write32(&(), stream, 4 << 25 | 1 << 6 | 1 << 10 | 1)
+                .unwrap();
+            sys
+        };
+        let mut reference = make();
+        let mut batched = make();
+        for end in [1, 99, 100, 101, 200, 201, 1000, 100_000] {
+            while reference.current_tick().0 < end {
+                assert!(reference.step_one());
+            }
+            batched.run_until(Tick(end));
+            assert_eq!(
+                reference.snapshot(),
+                batched.snapshot(),
+                "{address:#x} tick {end}"
+            );
+            assert_eq!(
+                reference.bus_mut().take_tx_on_pin(PortId::A, 2),
+                batched.bus_mut().take_tx_on_pin(PortId::A, 2)
+            );
+        }
+        assert!(
+            batched.poll_ff_ticks() > 90_000,
+            "{address:#x}: {}",
+            batched.poll_ff_ticks()
+        );
+    }
+}
+
+#[test]
+fn usart_sr_poll_during_tx_matches_frames_and_skips() {
+    use essiun_stm32f411::gpio::PortId;
+    // RM0383 §19.6.1: TXE/TC change at the queued byte's start and end;
+    // the serial event deadline bounds a proof of the status-read lap.
+    let make = || {
+        let mut sys = poll(m::USART2_BASE);
+        sys.bus_mut().write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+        sys.bus_mut()
+            .write32(&(), m::RCC_BASE + 0x40, 1 << 17)
+            .unwrap();
+        sys.bus_mut().write32(&(), m::GPIOA_BASE, 2 << 4).unwrap();
+        sys.bus_mut()
+            .write32(&(), m::GPIOA_BASE + 0x20, 7 << 8)
+            .unwrap();
+        sys.bus_mut()
+            .write32(&(), m::USART2_BASE + 8, 1000)
+            .unwrap();
+        sys.bus_mut()
+            .write32(&(), m::USART2_BASE + 12, (1 << 13) | (1 << 3))
+            .unwrap();
+        sys.bus_mut()
+            .write32(&(), m::USART2_BASE + 4, b'A' as u32)
+            .unwrap();
+        sys
+    };
+    let mut reference = make();
+    let mut batched = make();
+    for end in [1, 9999, 10_000, 10_001, 19_999, 20_000, 30_000] {
+        while reference.current_tick().0 < end {
+            assert!(reference.step_one());
+        }
+        batched.run_until(Tick(end));
+        assert_eq!(reference.snapshot(), batched.snapshot(), "tick {end}");
+        assert_eq!(
+            reference.executed_instructions(),
+            batched.executed_instructions()
+        );
+        assert_eq!(
+            reference.bus_mut().take_tx_on_pin(PortId::A, 2),
+            batched.bus_mut().take_tx_on_pin(PortId::A, 2)
+        );
+    }
+    assert!(batched.poll_ff_ticks() > 27_000);
+}
+
+#[test]
+fn side_effecting_and_multi_read_laps_do_not_fast_forward() {
+    // RM0383 §19.6.2: DR consumes RXNE; a proof must reject the read even
+    // when the byte and flags happen to be unchanged on this particular lap.
+    for address in [m::USART2_BASE + 4, m::TIM2_BASE + 0x14] {
+        let mut a = poll(address);
+        let mut b = poll(address);
+        for sys in [&mut a, &mut b] {
+            sys.bus_mut()
+                .write32(&(), m::RCC_BASE + 0x40, (1 << 17) | 1)
+                .unwrap();
+        }
+        compare(a, b, &[10, 100, 1000]);
+        let mut sys = poll(address);
+        sys.bus_mut()
+            .write32(&(), m::RCC_BASE + 0x40, (1 << 17) | 1)
+            .unwrap();
+        sys.run_until(Tick(1000));
+        assert_eq!(sys.poll_ff_ticks(), 0);
+    }
+
+    // RM0383 §13.4: SR and CNT are individually pollable, but a lap
+    // reading both cannot be represented by one value. A store remains
+    // forbidden even when it writes identical bytes (RM0383 §2.2.2).
+    // IT is visible state even when it clears at the end (DDI 0403E A7.7).
+    for (code, r2) in [
+        (&[0x08, 0x68, 0x48, 0x69, 0xfc, 0xe7][..], None),
+        (
+            &[0x08, 0x68, 0x10, 0x60, 0xfc, 0xe7][..],
+            Some(m::SRAM_BASE),
+        ),
+        (&[0x00, 0x20, 0x08, 0xbf, 0x08, 0x68, 0xfb, 0xe7][..], None),
+    ] {
+        let make = || {
+            let mut sys = poll(m::TIM2_BASE + 0x10);
+            sys.bus_mut().load_flash(8, code);
+            sys.reset().unwrap();
+            sys.cpu_mut().r[1] = m::TIM2_BASE + 0x10;
+            if let Some(value) = r2 {
+                sys.cpu_mut().r[2] = value;
+            }
+            sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+            sys
+        };
+        let sys = compare(make(), make(), &[1, 17, 100, 1000]);
+        assert_eq!(sys.poll_ff_ticks(), 0);
+        assert!(!sys.is_halted());
+    }
 }
 
 #[test]
@@ -71,6 +406,61 @@ fn systick_countflag_and_nvic_reads_match_steps() {
 }
 
 #[test]
+fn systick_tickint_handler_interrupts_proven_poll_laps() {
+    // RM0383 §10.1: TICKINT pends SysTick on the wrap even though the
+    // foreground loop only reads CSR while COUNTFLAG is zero.
+    let make = || {
+        let mut sys = Stm32f411System::new(None);
+        let mut image = [0xff; 0x44];
+        image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+        image[8..10].copy_from_slice(&0x6808u16.to_le_bytes());
+        image[10..12].copy_from_slice(&0xe7fdu16.to_le_bytes());
+        image[60..64].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+        image[64..66].copy_from_slice(&0x4770u16.to_le_bytes());
+        sys.bus_mut().load_flash(0, &image);
+        sys.reset().unwrap();
+        sys.cpu_mut().r[1] = 0xe000_e010;
+        sys.cpu_write32(0xe000_e014, 4095).unwrap();
+        sys.cpu_write32(0xe000_e010, 7).unwrap();
+        sys
+    };
+    let batched = compare(make(), make(), &[1, 4095, 4096, 4097, 8192, 20_000]);
+    assert!(batched.poll_ff_ticks() > 18_000);
+}
+
+#[test]
+fn tim_uie_handler_interrupts_proven_poll_laps() {
+    // RM0383 §13.4.5: the DIER.UIE event must end the batch at the UIF
+    // transition, before the IRQ handler clears SR and resumes polling.
+    let make = || {
+        let mut sys = Stm32f411System::new(None);
+        let mut image = [0xff; 0x104];
+        image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+        image[8..10].copy_from_slice(&0x6818u16.to_le_bytes()); // ldr r0,[r3]
+        image[10..12].copy_from_slice(&0xe7fdu16.to_le_bytes());
+        image[176..180].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+        image[256..258].copy_from_slice(&0x601au16.to_le_bytes()); // str r2,[r3]
+        image[258..260].copy_from_slice(&0x4770u16.to_le_bytes());
+        sys.bus_mut().load_flash(0, &image);
+        sys.reset().unwrap();
+        sys.cpu_mut().r[3] = m::TIM2_BASE + 0x10;
+        sys.cpu_mut().r[2] = 0;
+        sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+        sys.bus_mut()
+            .write32(&(), m::TIM2_BASE + 0x2c, 4095)
+            .unwrap();
+        sys.bus_mut().write32(&(), m::TIM2_BASE + 0x0c, 1).unwrap();
+        sys.bus_mut().write32(&(), m::TIM2_BASE, 1).unwrap();
+        sys.cpu_write32(0xe000_e100, 1 << 28).unwrap();
+        sys
+    };
+    let batched = compare(make(), make(), &[1, 4095, 4096, 4097, 8192, 20_000]);
+    assert!(batched.poll_ff_ticks() > 18_000);
+}
+
+#[test]
 fn gpio_input_changes_between_slices_match_steps() {
     use essiun_stm32f411::gpio::PortId;
     let mut a = poll(m::GPIOA_BASE + 0x10);
@@ -78,18 +468,20 @@ fn gpio_input_changes_between_slices_match_steps() {
     for sys in [&mut a, &mut b] {
         sys.bus_mut().write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     }
-    for end in [17, 55, 101] {
+    for end in [17, 55, 101, 10_000, 20_000, 30_000] {
         while a.current_tick().0 < end {
             assert!(a.step_one());
         }
         b.run_until(Tick(end));
         assert_eq!(a.snapshot(), b.snapshot());
+        assert_eq!(a.executed_instructions(), b.executed_instructions());
         for sys in [&mut a, &mut b] {
             sys.bus_mut()
                 .gpio_mut(PortId::A)
                 .set_external(0, Some(end != 55));
         }
     }
+    assert!(b.poll_ff_ticks() > 27_000);
 }
 
 #[test]

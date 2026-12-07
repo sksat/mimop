@@ -3,6 +3,37 @@ use essiun_stm32f411::tim::{Tim, TimId, reg};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
 
+proptest! {
+    #[test]
+    fn sr_flag_deadline_is_exclusive_even_when_dier_is_zero(
+        psc in 0u32..16, arr in 1u32..64, ccr in 0u32..80,
+        cnt in 0u32..64, dier in 0u32..32, cr1 in 0u32..16,
+        divider in 1u64..5,
+    ) {
+        // RM0383 §13.4.5: UIF and CCxIF latch independently of DIER.
+        let mut tim = Tim::new(TimId::Three);
+        tim.set_clock(true, divider, Tick(0));
+        tim.write(reg::PSC, psc, u32::MAX, Tick(0));
+        tim.write(reg::ARR, arr, u32::MAX, Tick(0));
+        tim.write(reg::CCR1, ccr, u32::MAX, Tick(0));
+        tim.write(reg::EGR, 1, u32::MAX, Tick(0));
+        tim.write(reg::SR, 0, u32::MAX, Tick(0));
+        tim.write(reg::CNT, cnt.min(arr), u32::MAX, Tick(0));
+        tim.write(reg::DIER, dier, u32::MAX, Tick(0));
+        tim.write(reg::CR1, (cr1 & 0x0e) | 1, u32::MAX, Tick(0));
+        let original = tim.peek(reg::SR);
+        if let Some(due) = tim.flag_deadline() {
+            prop_assert!(due.0 > 0);
+            let mut before = tim.clone();
+            before.sync(Tick(due.0 - 1));
+            prop_assert_eq!(before.peek(reg::SR), original);
+            let mut at = tim;
+            at.sync(due);
+            prop_assert_ne!(at.peek(reg::SR), original);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Reference {
     id: TimId,

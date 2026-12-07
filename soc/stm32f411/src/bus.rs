@@ -61,6 +61,65 @@ enum Target {
     Dma(usize, u32),
 }
 
+#[derive(Clone, Copy)]
+enum PollRegister {
+    TimSr(usize),
+    TimCnt(usize),
+    TimCr1(usize),
+    Usart(usize),
+    Dma,
+    Static,
+}
+
+fn poll_register(target: Target) -> Option<PollRegister> {
+    match target {
+        Target::Tim(i, o) if o & !3 == crate::tim::reg::SR => Some(PollRegister::TimSr(i)),
+        Target::Tim(i, o) if o & !3 == crate::tim::reg::CNT => Some(PollRegister::TimCnt(i)),
+        Target::Tim(i, o) if o & !3 == crate::tim::reg::CR1 => Some(PollRegister::TimCr1(i)),
+        Target::Tim(_, o) if o & !3 <= crate::tim::reg::OR && o & !3 != crate::tim::reg::EGR => {
+            Some(PollRegister::Static)
+        }
+        Target::Usart(i, o)
+            if matches!(
+                o & !3,
+                crate::usart::reg::SR
+                    | crate::usart::reg::BRR
+                    | crate::usart::reg::CR1
+                    | crate::usart::reg::CR2
+                    | crate::usart::reg::CR3
+            ) =>
+        {
+            Some(PollRegister::Usart(i))
+        }
+        Target::Gpio(_, o) if matches!(o & !3, crate::gpio::reg::IDR | crate::gpio::reg::ODR) => {
+            Some(PollRegister::Static)
+        }
+        Target::Rcc(o)
+            if matches!(
+                o & !3,
+                crate::rcc::reg::CR | crate::rcc::reg::CFGR | crate::rcc::reg::PLLCFGR
+            ) =>
+        {
+            Some(PollRegister::Static)
+        }
+        Target::Pwr(o) if o & !3 == 4 => Some(PollRegister::Static),
+        Target::FlashIf(o) if o & !3 == crate::flash_interface::reg::ACR => {
+            Some(PollRegister::Static)
+        }
+        Target::Dma(_, o)
+            if matches!(o & !3, crate::dma::reg::LISR | crate::dma::reg::HISR)
+                || (crate::dma::reg::STREAM_BASE..=crate::dma::reg::STREAM_LAST).contains(&o)
+                    && matches!(
+                        ((o - crate::dma::reg::STREAM_BASE) % crate::dma::reg::STREAM_STRIDE) & !3,
+                        0 | 4
+                    ) =>
+        {
+            Some(PollRegister::Dma)
+        }
+        _ => None,
+    }
+}
+
 /// One observed GPIO pad level transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PadEdge {
@@ -166,6 +225,67 @@ impl Drop for RccGuard<'_> {
 }
 
 impl Stm32f411Bus {
+    /// A CPU read value and exclusive validity deadline for idempotent MMIO.
+    /// RM0383 §§8.4, 9.5, 13.4, 19.6. The register's own read method and
+    /// the normal bus lane selector supply the value, so bridge semantics agree.
+    pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
+        self.check(address, width)
+            .ok()
+            .and_then(poll_register)
+            .is_some()
+    }
+
+    pub(crate) fn poll_value(
+        &self,
+        address: u32,
+        width: AccessWidth,
+        now: Tick,
+    ) -> Option<(u32, Tick)> {
+        let target = self.check(address, width).ok()?;
+        let (_, lanes) = access_lanes(address, width);
+        let offset = address & 3;
+        let deadline = match poll_register(target)? {
+            PollRegister::TimSr(i) => self.tim[i].flag_deadline(),
+            PollRegister::TimCnt(i) => self.tim[i].counter_deadline(),
+            PollRegister::TimCr1(i) => self.tim[i].next_event(),
+            PollRegister::Usart(i) => self.usart[i].next_event(),
+            PollRegister::Dma => self.next_event(),
+            PollRegister::Static => None,
+        };
+        if deadline.is_some_and(|t| t <= now) {
+            return None;
+        }
+        let word = if !self.enabled(target) {
+            0
+        } else {
+            match target {
+                Target::Tim(i, o) => {
+                    let mut timer = self.tim[i].clone();
+                    timer.read(o & !3, now)
+                }
+                Target::Usart(i, o) => {
+                    let mut serial = self.usart[i].clone();
+                    serial.read(o & !3, now)
+                }
+                Target::Gpio(i, o) => {
+                    let mut gpio = self.gpio[i].clone();
+                    gpio.read_lanes(o & !3, lanes)
+                }
+                Target::Rcc(o) => self.rcc.read(o & !3),
+                Target::Pwr(o) => self.pwr.read(
+                    o & !3,
+                    self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0,
+                ),
+                Target::FlashIf(o) => self.flash_if.read(o & !3),
+                Target::Dma(i, o) => self.dma[i].read(o & !3),
+                _ => unreachable!(),
+            }
+        };
+        Some((
+            ((word & lanes) >> (offset * 8)),
+            deadline.unwrap_or(Tick(u64::MAX)),
+        ))
+    }
     fn check_flash_voltage_limits(&mut self) {
         // Nucleo VDD=3.3 V (UM1724); RM0383 §3.4 Table 6 and §5.1.3.
         let hclk = self.rcc.clocks().hclk_hz;
@@ -1175,5 +1295,84 @@ impl BusAccessor<()> for Stm32f411Bus {
         _: BusAccessKind,
     ) -> Result<(), BusError> {
         self.check(address, width).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    #[test]
+    fn poll_value_matches_cpu_reads_for_every_listed_register_and_lane() {
+        // RM0383 §§8.4, 9.5, 13.4, 19.6; reset images and writable masks
+        // are cross-checked against the ST SVD in tests/svd_conformance.rs.
+        let mut bus = Stm32f411Bus::new(None);
+        bus.write32(&(), m::RCC_BASE + 0x30, (1 << 22) | (1 << 21) | 0x1f)
+            .unwrap();
+        bus.write32(&(), m::RCC_BASE + 0x40, (1 << 28) | (1 << 17) | 0x1f)
+            .unwrap();
+        bus.write32(&(), m::RCC_BASE + 0x44, (1 << 21) | (1 << 5) | (1 << 4) | 1)
+            .unwrap();
+        let mut registers = Vec::new();
+        for tim in TimId::ALL {
+            for offset in (0..=crate::tim::reg::OR).step_by(4) {
+                if offset != crate::tim::reg::EGR {
+                    registers.push(tim.base() + offset);
+                }
+            }
+        }
+        for usart in UsartId::ALL {
+            for offset in [0, 8, 12, 16, 20] {
+                registers.push(usart.base() + offset);
+            }
+        }
+        for gpio in [
+            m::GPIOA_BASE,
+            m::GPIOB_BASE,
+            m::GPIOC_BASE,
+            m::GPIOD_BASE,
+            m::GPIOE_BASE,
+            m::GPIOH_BASE,
+        ] {
+            registers.extend([gpio + 0x10, gpio + 0x14]);
+        }
+        registers.extend([
+            m::RCC_BASE,
+            m::RCC_BASE + 4,
+            m::RCC_BASE + 8,
+            m::PWR_BASE + 4,
+            m::FLASH_INTERFACE_BASE,
+        ]);
+        for dma in [m::DMA1_BASE, m::DMA2_BASE] {
+            registers.extend([dma, dma + 4]);
+            for stream in 0..8 {
+                registers.extend([dma + 0x10 + stream * 0x18, dma + 0x14 + stream * 0x18]);
+            }
+        }
+        for base in registers {
+            for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+                let n = essiun_core::bus::width_bytes(width);
+                for lane in (0..4).step_by(n as usize) {
+                    let address = base + lane;
+                    let expected = bus.read(address, width).unwrap();
+                    let (value, _) = bus
+                        .poll_value(address, width, Tick(0))
+                        .unwrap_or_else(|| panic!("{address:#x} {width:?}"));
+                    assert!(
+                        bus.is_poll_register(address, width),
+                        "{address:#x} {width:?}"
+                    );
+                    assert_eq!(value, expected, "{address:#x} {width:?}");
+                }
+            }
+        }
+        assert!(
+            bus.poll_value(m::USART2_BASE + 4, AccessWidth::Word, Tick(0))
+                .is_none()
+        );
+        assert!(
+            bus.poll_value(m::TIM2_BASE + 0x14, AccessWidth::Word, Tick(0))
+                .is_none()
+        );
     }
 }

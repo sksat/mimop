@@ -5,6 +5,8 @@ pub(crate) struct PathCounters {
     pub(crate) batched_ticks: u64,
     pub(crate) batch_exits: u64,
     pub(crate) sleep_ff_ticks: u64,
+    pub(crate) poll_ff_ticks: u64,
+    pub(crate) poll_proof_attempts: u64,
 }
 
 impl PathCounters {

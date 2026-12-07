@@ -693,6 +693,15 @@ impl<P: MainlineProfile> std::fmt::Debug for DecodeCache<P> {
 }
 
 impl<P: MainlineProfile> DecodeCache<P> {
+    /// Whether the live encoding already occupies this PC's decode slot.
+    /// Poll-lap proofs use this to avoid changing the real cache on a miss.
+    pub fn contains_fetched(&self, pc: u32, hw1: u16, hw2: Option<u16>) -> bool {
+        let wide = decode::is_32bit_prefix(hw1);
+        let Some(second) = (if wide { hw2 } else { Some(0) }) else {
+            return false;
+        };
+        self.peek(pc).1 == (u32::from(hw1) | (u32::from(second) << 16))
+    }
     /// An empty cache: every slot holds the decode of the all-zero
     /// 16-bit encoding (so the invariant holds without a valid bit).
     pub fn new() -> Self {

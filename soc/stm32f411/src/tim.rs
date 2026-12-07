@@ -718,4 +718,57 @@ impl Tim {
             self.anchor.0 + clocks * self.divider - self.hclk_phase,
         ))
     }
+
+    /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).
+    /// This is local to polling; an unmasked status flag must not wake the bus.
+    pub fn flag_deadline(&self) -> Option<Tick> {
+        let possible = (1 << (self.id.channels() + 1)) - 1;
+        if self.get(reg::SR) & possible == possible {
+            return None;
+        }
+        let mut future = self.clone();
+        // Only UIF and CCxIF are raised by this model without a CPU write.
+        // One preload transfer and at most 256 repetition periods suffice to
+        // expose every flag that can still rise (RM0383 §§13.3.3, 13.4.5).
+        for _ in 0..260 {
+            let before = future.get(reg::SR);
+            let due = future.candidate_flag_deadline()?;
+            future.sync(due);
+            if future.get(reg::SR) != before {
+                return Some(due);
+            }
+        }
+        None
+    }
+
+    fn candidate_flag_deadline(&self) -> Option<Tick> {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+            return None;
+        }
+        let mut steps = self.steps_to_update();
+        for i in 0..self.id.channels() {
+            if let Some(d) = self.steps_to_compare(i) {
+                steps = steps.min(d);
+            }
+        }
+        self.deadline_for_steps(steps)
+    }
+
+    /// First prescaled counter transition (RM0383 §13.3.9).
+    pub fn counter_deadline(&self) -> Option<Tick> {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+            return None;
+        }
+        self.deadline_for_steps(1)
+    }
+
+    fn deadline_for_steps(&self, steps: u64) -> Option<Tick> {
+        let clocks = steps
+            .checked_mul(self.active_psc as u64 + 1)?
+            .checked_sub(self.psc_phase)?;
+        let ticks = clocks
+            .checked_mul(self.divider)?
+            .checked_sub(self.hclk_phase)?;
+        Some(Tick(self.anchor.0.checked_add(ticks)?))
+    }
 }
