@@ -87,7 +87,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   effect; no tail-chaining (an exception return and the next entry happen
   on the same tick instead); no USB device emulation; direct boot starts at the
   ELF vector table with XIP already configured; optional `--boot rom-flash`
-  executes a user supplied RP2040 B2 ROM and boot2; clocks are stubs.
+  executes a user supplied RP2040 mask ROM (the official B0/B1/B2 release
+  images are pinned by SHA-256) and boot2; clocks are stubs.
 
 **RP2350** (ARM configuration, in progress)
 
@@ -196,11 +197,17 @@ cargo install essiun --locked
 
 This installs the `essiun` binary. The minimum supported Rust version is 1.90.
 
-For RP2040 flash boot with a user supplied B2 mask ROM image:
+For RP2040 flash boot through the real mask ROM, fetch an official release
+image (read the licence note the script prints first; the image is not
+distributed with essiun) and pass it with `--bootrom`:
 
 ```bash
-essiun run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
+scripts/fetch-rp2040-bootrom.sh --accept-mufplib-licence --stepping b2
+essiun run firmware.elf --board pico --boot rom-flash \
+    --bootrom ~/.cache/essiun/rp2040-bootrom-b2.bin
 ```
+
+The ROM must match `--stepping` (default B2).
 
 ### From source
 

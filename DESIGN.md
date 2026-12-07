@@ -118,13 +118,19 @@ CPU コアは、最初はインタプリタ方式を前提とする。通常メ�
 
 RP2040 のブートは多段階であり、内蔵 ROM ブートローダ → フラッシュ先頭 256B の CRC チェック → セカンドステージブートローダ実行 → XIP 設定 → 本体へジャンプという流れを取る。
 
-本設計では DirectElf と RomFlash のハイブリッド方式を採用する。既定の DirectElf は XIP 設定済み状態で ELF のベクタテーブルから直接起動し、従来の動作を保つ。RomFlash は利用者が渡した B2 の 16 KiB ROM を reset vector から実行し、DW_apb_ssi と SPI NOR flash のモデルを通じて boot2 を読み、boot2 が設定した後だけ XIP を開く。BOOTSEL、RUN pin・WATCHDOG・debugger のリセットで ROM から再起動し、外部 flash の内容と状態は chip reset でも保持する。core 1 の ROM 起動待ちは HLE のままで、XIP cache はモデル化しない。CPOL/CPHA は無視し、flash の program/erase は即時に完了する。USB boot に進んだ場合は理由を示して停止する。
+本設計では DirectElf と RomFlash のハイブリッド方式を採用する。既定の DirectElf は XIP 設定済み状態で ELF のベクタテーブルから直接起動し、従来の動作を保つ (IO_QSPI・PADS_QSPI・XIP_CTRL・SYSCFG・TBMAN と SIO の GPIO_HI_IN は RomFlash でだけ decode し、DirectElf では従来どおり未マップのまま)。RomFlash は利用者が渡した 16 KiB の mask ROM を reset vector から実行し、DW_apb_ssi と SPI NOR flash のモデルを通じて boot2 を読み、boot2 が設定した後だけ XIP を開く。BOOTSEL、RUN pin・WATCHDOG・debugger のリセットで ROM から再起動し、外部 flash の内容と状態は chip reset でも保持する。core 1 の ROM 起動待ちは HLE のままで、XIP cache はモデル化しない。CPOL/CPHA は無視し、flash の program/erase は即時に完了する。USB boot に進んだ場合は理由を示して停止する。ROM の version byte (offset 0x13、B0=1・B1=2・B2=3) が選択中の stepping (`--stepping`、errata set の選択と同じ) と異なる image は拒否し、errata の組と実行する ROM を一致させる。RomFlash を選んだ system を DirectElf に戻す操作も拒否する (ROM と reset 状態が残るため、system を作り直す)。
+
+RomFlash の起動コストは、公式 B2 image と改変なしの pico-sdk 2.3.1 `hello_serial` で、boot2 の入口 (0x20041f00) に 34,175 tick、最初の UART 出力に 801,046 tick (DirectElf との差は ROM と boot2 の実行分)、flash が空の場合の USB boot 停止に 3,101,470 tick (`_flash_boot` の CPOL/CPHA 4 通りの再試行を含む) かかる。release build の CLI ではどちらも wall time 0.02 s 以下である。
 
 DirectElf の RP2040 ELF / UF2 / Intel HEX ロードでは、XIP 先頭 256 バイトのうち最初の 252 バイトに対する CRC-32/MPEG-2 が末尾 4 バイト（リトルエンディアン）と一致すると boot2 と判定し、標準的な boot2 イメージの規約に従って 0x10000100 のアプリケーションベクタテーブルから起動する。この経路では boot2 自体は実行しない。
 
 RP2350 には boot2 が無く、flash image の先頭 4 KB にある block loop の IMAGE_DEF が起動方法を決める (RP2350 データシート §5.1.12、§5.9)。RP2350 の ELF ロードは、XIP に EXE / ARM / RP2350 の IMAGE_DEF が見つかれば ENTRY_POINT・VECTOR_TABLE item (無ければ image 先頭の vector table) から PC・MSP・MSPLIM・VTOR を決め、見つからなければ従来どおり最も低い PT_LOAD アドレスを vector table とみなす。ELF の entry (`_entry_point`) は使わない。pico-sdk の `_entry_point` は debugger からの起動用で、boot ROM の vector table を経由して起動をやり直すためである。詳細は §10.9 の「RP2350 の pico-sdk 対応範囲」にある。
 
-RP2040 B2 ROM のソース (raspberrypi/pico-bootrom-rp2040) は大部分が BSD-3-Clause だが、`bootrom/mufplib.S` と `mufplib-double.S` は Raspberry Pi による RP2040 実機上のみの利用許諾、または著作権者による GPLv2 の対象である。ROM バイナリは repository に commit せず、CI で download や build もしない。利用者が `--bootrom` / `ESSIUN_RP2040_BOOTROM` で渡すか、ライセンスを確認して `scripts/build-rp2040-bootrom.sh` で明示的に build する。既知 hash の表には検証済みの image のみを登録し、未知の hash は警告するが起動を妨げない。
+RP2040 ROM のソース (raspberrypi/pico-bootrom-rp2040) は大部分が BSD-3-Clause だが、`bootrom/mufplib.S` と `mufplib-double.S` は Raspberry Pi による RP2040 実機上のみの利用許諾、または著作権者による GPLv2 の対象であり、公式の release image もこれを含む。ROM バイナリは repository に commit せず、CI で download や build もしない。利用者が `--bootrom` / `ESSIUN_RP2040_BOOTROM` で渡す。入手手段は 2 つあり、どちらも mufplib のライセンス確認 (`--accept-mufplib-licence`) を要求する。推奨は `scripts/fetch-rp2040-bootrom.sh` で、同 repository の release `b0`・`b1`・`b2` の asset `<tag>.elf` (b2 の release 本文は「RP2040-B2 の bootrom」) を固定 URL から取得し、ELF と `objcopy -O binary` 後の 16 KiB image をそれぞれ固定の SHA-256 で検証する。image の SHA-256 は `KNOWN_RP2040_ROMS` (`soc/rp2040/src/bootrom.rs`) に stepping と共に登録してあり、CLI は一致した image の名前を表示する。`scripts/build-rp2040-bootrom.sh` は submodule (B2 の commit `ef22cd8e`) からの source build で、upstream README のとおり GIT_REV と DMB の encoding が実機と異なるため表の hash とは一致しない。未知の hash は警告するが起動を妨げない。
+
+実 ROM を使う test (`rom_flash_e2e.rs`、`board/rp-pico/tests/rom_flash_blink.rs`、`cli/tests/cli_rom_flash.rs`) は `ESSIUN_RP2040_BOOTROM` が無ければ skip し、`ESSIUN_REQUIRE_BOOTROM=1` で skip を失敗に変える。公式 B2 image で、電源投入から ROM → boot2 → XIP → `hello_serial` の UART 出力、flash が空のときの USB boot 停止、UF2 にした改変なしの `blink` の LED 変化列が DirectElf と同じ間隔で並ぶこと、`flash_program` (pico-examples) が ROM 関数表経由の erase/program と boot2 の再実行を経て "Programming successful!" に至り flash array に書いた値が残ること、`step_one` と `run_until` (一括および 777 tick 刻み) が同じ状態に至ることを確認している (2026-12)。B0・B1 の release image でも対応する `--stepping` で `hello_serial` が起動する。CI の既定経路は ROM 本体を含まない合成 header と `start_rom_flash_boot2_for_test` で boot2 以降だけを検証する。
+
+RP2350 の RomFlash は未対応 (CLI は pico2・xiao-rp2350 で拒否する)。必要なものは、ROM image の入手経路とライセンスの確認 (pico-bootrom-rp2350 の A2/A3/A4 release)、OTP のモデル、boot ROM が使う SHA-256・TRNG 周辺、SSI ではなく QMI 経由の flash アクセス、block loop / IMAGE_DEF / partition table の実 ROM 処理と現行 HLE の置き換えである。
 
 #### 割り込みコントローラ (NVIC)
 
@@ -2117,10 +2123,10 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 |---|---|---|---|
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
-| I | USB デバイスエミュレーション (CDC、HID 等)。RP2040 の ROM フルブートは実装済み (USB boot を除く) | B | H |
+| I | USB デバイスエミュレーション (CDC、HID 等)。RP2040 の ROM フルブートは実装済み (公式 B0/B1/B2 release image で検証、USB boot を除く) | B | H |
 | R-1.5 | Hazard3 RISC-V CPU: 単独 crate で RP2350 構成の命令セット (RV32IMAC、Zb*/Zcb/Zcmp、Xh3) と U-mode/PMP、Xh3irq/Xh3power、riscv-tests と riscv-arch-test は実装済み。デバッグモードは未実装 (§10.12) | R-0 | R-1, R-2 |
 | R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
-| R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM。MPU は single bank (Secure 相当 1 組、8 region) を R-4 で実装済み (R-4 行の **MPU (PMSAv8、single bank)**)。残りは TrustZone (NS bank・SAU・IDAU・security state)、OTP、ブート ROM | R-2 | |
+| R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM。MPU は single bank (Secure 相当 1 組、8 region) を R-4 で実装済み (R-4 行の **MPU (PMSAv8、single bank)**)。残りは TrustZone (NS bank・SAU・IDAU・security state)、OTP、ブート ROM (RP2350 の RomFlash に必要なものは §6.1「ブートシーケンス」) | R-2 | |
 | S-4 | CpuState schema リファクタ (Encoding 検証の self-consistency 強化) + RP2040/RP2350 の全 CPU 命令網羅、既存 TOML fixture の半自動移行 | S-2 | S-6 |
 | S-6 | 整理、spec validator 強化、doc 抽出 (HTML/Markdown)、開発者 guide。Coq/Lean/Sail exporter は scope 外 (Phase Formal で将来検討) | S-4, S-5 | |
 
@@ -2189,7 +2195,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - 外部回路は簡易回路 UI から動的に接続し、実行時には接続テーブルへコンパイルする。
 - エミュレータのデバッグ連携は DebugTarget 内部 API を中心に構成する。GDB RSP server（gdbstub）を汎用 transport とし、probe-rs adapter を ARM 専用 addon として提供する。
 - テスト基盤は最優先で先に作り、TDD と Property Based Test を前提に進める。
-- ブートシーケンスは DirectElf と RomFlash のハイブリッド方式とする。既定の DirectElf は従来どおり直接起動し、RP2040 の RomFlash は利用者が提供する B2 ROM から起動する。
+- ブートシーケンスは DirectElf と RomFlash のハイブリッド方式とする。既定の DirectElf は従来どおり直接起動し、RP2040 の RomFlash は利用者が提供する ROM image (公式 B0/B1/B2 release の hash を固定) から、選択中の stepping と一致する場合に起動する。
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。
 - SIO は段階的に実装する。Phase B で CPUID、ハードウェア除算器、GPIO 直接制御、Phase F でコア間 FIFO とスピンロックを追加する。
 - クロックシステムは初期段階では同一仮想クロック + PLL スタブとし、SDK の初期化コードが通ることを最低条件とする。
