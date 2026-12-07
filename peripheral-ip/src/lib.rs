@@ -8,8 +8,10 @@
 //! APB alias RMW) is NOT included — that belongs in the SoC crate.
 
 pub mod dw_apb_i2c;
+pub mod dw_apb_ssi;
 pub mod pl011;
 pub mod pl022;
+pub mod spi_nor;
 
 /// MMIO register block interface. All MMIO peripherals implement this.
 pub trait MmioRegisterBlock {
