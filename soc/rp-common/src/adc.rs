@@ -1,4 +1,4 @@
-//! RP2040 ADC peripheral (0x4004c000).
+//! RP2040 / RP2350 ADC peripheral.
 //!
 //! 12-bit SAR ADC with a 5-input mux (ADC0-3 on GPIO26-29, plus the on-chip
 //! temperature sensor on input 4), a 4-entry sample FIFO, and a free-running
@@ -45,7 +45,8 @@ const SYS_CLK_HZ: u64 = 125_000_000;
 /// ADC clock cycles per conversion (datasheet: 96 cycles = 2 us @ 48 MHz).
 const CYCLES_PER_CONV: u64 = 96;
 
-/// sys_clk ticks for one conversion (96 / 48 MHz = 2 us = 250 ticks @ 125 MHz).
+/// RP2040 sys_clk ticks for one conversion (96 / 48 MHz = 2 us = 250 ticks @ 125 MHz).
+#[cfg(test)]
 const TICKS_PER_CONV: u64 = CYCLES_PER_CONV * SYS_CLK_HZ / ADC_CLK_HZ;
 
 // CS register bit positions.
@@ -85,7 +86,7 @@ const INT_FIFO: u32 = 1 << 0;
 /// FIFO depth (entries).
 const FIFO_DEPTH: usize = 4;
 
-/// Number of mux inputs: ADC0-3 + temperature sensor.
+/// RP2040 mux input count: ADC0-3 + temperature sensor.
 pub const NUM_INPUTS: usize = 5;
 
 /// ADC reference voltage in millivolts (3.3 V).
@@ -100,15 +101,60 @@ const MAX_CODE: u32 = 0xFFF;
 /// `code = 0.706 / 3.3 * 4096 ≈ 876`.
 const TEMP_SENSOR_DEFAULT_CODE: u16 = 876;
 
-/// RP2040 ADC model.
+/// Package and clock configuration for the shared ADC model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdcLayout {
+    inputs: u8,
+    temp_input: u8,
+    ainsel_mask: u32,
+    rrobin_mask: u32,
+    /// Modelled clk_sys; one emulator tick is one clk_sys cycle.
+    sys_clk_hz: u64,
+    /// RP2350 AINSEL "is corrected for the package option so only ADC
+    /// channels which are bonded are available" (adc.h). The conversion code
+    /// of an unbonded selection is unspecified; 0 with ERR clear keeps it
+    /// deterministic. RP2040 keeps its historical model, which reads the last
+    /// injected input slot for AINSEL 5..=7.
+    unbonded_reads_zero: bool,
+}
+
+impl AdcLayout {
+    pub const RP2040: Self = Self {
+        inputs: 5,
+        temp_input: 4,
+        ainsel_mask: CS_AINSEL_MASK,
+        rrobin_mask: CS_RROBIN_MASK,
+        sys_clk_hz: SYS_CLK_HZ,
+        unbonded_reads_zero: false,
+    };
+    pub const RP2350A: Self = Self {
+        inputs: 5,
+        temp_input: 4,
+        ainsel_mask: 0xf000,
+        rrobin_mask: 0x01ff_0000,
+        sys_clk_hz: 150_000_000,
+        unbonded_reads_zero: true,
+    };
+    pub const RP2350B: Self = Self {
+        inputs: 9,
+        temp_input: 8,
+        ainsel_mask: 0xf000,
+        rrobin_mask: 0x01ff_0000,
+        sys_clk_hz: 150_000_000,
+        unbonded_reads_zero: true,
+    };
+}
+
+/// RP ADC model; [`AdcLayout`] selects the RP2040 or RP2350 package.
 #[derive(Debug, Clone)]
 pub struct Adc {
+    layout: AdcLayout,
     // --- CS fields ---
     en: bool,
     ts_en: bool,
     start_many: bool,
     ainsel: u8,
-    rrobin: u8,
+    rrobin: u16,
     ready: bool,
     err: bool,
     err_sticky: bool,
@@ -139,9 +185,9 @@ pub struct Adc {
     /// average period is `(INT + FRAC/256 + 1)` cycles.
     div_frac_acc: u16,
     /// Sub-tick phase accumulator for converting ADC cycles to sys-clock ticks
-    /// without drift. Holds the remainder of `period_cycles * SYS_CLK_HZ`
+    /// without drift. Holds the remainder of `period_cycles * sys_clk_hz`
     /// modulo ADC_CLK_HZ across calls, so the cumulative interval matches
-    /// the exact rational mapping `cycles * SYS_CLK_HZ / ADC_CLK_HZ`.
+    /// the exact rational mapping `cycles * sys_clk_hz / ADC_CLK_HZ`.
     tick_phase_acc: u32,
 
     // --- interrupts ---
@@ -155,9 +201,9 @@ pub struct Adc {
     running: bool,
 
     // --- injected analog inputs (millivolts) ---
-    /// Per-channel input voltage in mV. Index 4 is the temperature sensor,
-    /// whose raw code is taken from `temp_code` instead.
-    input_mv: [u32; NUM_INPUTS],
+    /// Per-channel input voltage in mV; the package temperature input uses
+    /// `temp_code` instead.
+    input_mv: [u32; 9],
     /// Temperature-sensor raw 12-bit code (model value).
     temp_code: u16,
 }
@@ -173,12 +219,17 @@ impl Adc {
     pub fn reset_keep_host_inputs(&mut self) {
         let input_mv = self.input_mv;
         let temp_code = self.temp_code;
-        *self = Self::new();
+        *self = Self::with_layout(self.layout);
         self.input_mv = input_mv;
         self.temp_code = temp_code;
     }
     pub fn new() -> Self {
+        Self::with_layout(AdcLayout::RP2040)
+    }
+
+    pub fn with_layout(layout: AdcLayout) -> Self {
         Self {
+            layout,
             en: false,
             ts_en: false,
             start_many: false,
@@ -206,34 +257,48 @@ impl Adc {
             intf: 0,
             conv_due: None,
             running: false,
-            input_mv: [0; NUM_INPUTS],
+            input_mv: [0; 9],
             temp_code: TEMP_SENSOR_DEFAULT_CODE,
         }
+    }
+
+    fn ticks_per_conv(&self) -> u64 {
+        CYCLES_PER_CONV * self.layout.sys_clk_hz / ADC_CLK_HZ
     }
 
     // -----------------------------------------------------------------------
     // Test / board injection API
     // -----------------------------------------------------------------------
 
-    /// Inject an analog input voltage (millivolts) on a given channel (0-3).
-    /// Channel 4 is the temperature sensor; use [`Adc::set_temp_code`] for it.
+    /// Inject a GPIO analog input voltage in millivolts.
+    /// Use [`Adc::set_temp_code`] for the package temperature input.
     pub fn set_channel_mv(&mut self, channel: usize, mv: u32) {
-        if channel < NUM_INPUTS {
+        let slots = if self.layout.unbonded_reads_zero {
+            self.layout.temp_input as usize
+        } else {
+            self.layout.inputs as usize
+        };
+        if channel < slots {
             self.input_mv[channel] = mv;
         }
     }
 
-    /// Override the temperature-sensor raw 12-bit code (input 4).
+    /// Override the temperature-sensor raw 12-bit code.
     pub fn set_temp_code(&mut self, code: u16) {
         self.temp_code = code & MAX_CODE as u16;
     }
 
     /// Convert a channel's injected voltage to a 12-bit code (saturating).
     fn channel_code(&self, channel: u8) -> u16 {
-        if channel as usize == 4 {
+        if channel == self.layout.temp_input {
             return self.temp_code & MAX_CODE as u16;
         }
-        let idx = (channel as usize).min(NUM_INPUTS - 1);
+        // The datasheet does not specify a conversion code for unbonded inputs.
+        // Zero with ERR clear keeps their read-back deterministic.
+        if channel >= self.layout.inputs && self.layout.unbonded_reads_zero {
+            return 0;
+        }
+        let idx = (channel as usize).min(self.layout.inputs as usize - 1);
         let mv = self.input_mv[idx].min(VREF_MV);
         ((mv as u64 * MAX_CODE as u64) / VREF_MV as u64) as u16
     }
@@ -245,7 +310,7 @@ impl Adc {
     /// Begin a conversion completing `TICKS_PER_CONV` ticks from `now`.
     fn arm_conversion(&mut self, now: Tick) {
         self.ready = false;
-        self.conv_due = Some(Tick(now.0 + TICKS_PER_CONV));
+        self.conv_due = Some(Tick(now.0 + self.ticks_per_conv()));
     }
 
     /// Advance the round-robin AINSEL to the next set bit, if RROBIN is active.
@@ -253,9 +318,15 @@ impl Adc {
         if self.rrobin == 0 {
             return;
         }
-        // Find the next input (wrapping) whose RROBIN bit is set.
-        for step in 1..=NUM_INPUTS as u8 {
-            let cand = (self.ainsel + step) % (NUM_INPUTS as u8);
+        let inputs = self.layout.inputs;
+        // An unbonded RP2350 selection restarts the scan at input 0.
+        let from = if self.ainsel >= inputs && self.layout.unbonded_reads_zero {
+            inputs - 1
+        } else {
+            self.ainsel
+        };
+        for step in 1..=inputs {
+            let cand = (from + step) % inputs;
             if self.rrobin & (1 << cand) != 0 {
                 self.ainsel = cand;
                 return;
@@ -300,7 +371,7 @@ impl Adc {
     fn next_sample_interval_ticks(&mut self) -> u64 {
         // INT=0 && FRAC=0: back-to-back conversions (one conversion time).
         if self.div_int == 0 && self.div_frac == 0 {
-            return TICKS_PER_CONV;
+            return self.ticks_per_conv();
         }
         // FRAC dither: each call adds FRAC/256 cycle on average.
         let extra = if self.div_frac != 0 {
@@ -318,9 +389,9 @@ impl Adc {
         let base_cycles = self.div_int as u64 + 1 + extra;
         let period_cycles = base_cycles.max(CYCLES_PER_CONV);
         // Cycles -> ticks with sub-tick precision retained across calls so
-        // long-run drift is zero. ticks = period_cycles * SYS_CLK_HZ /
+        // long-run drift is zero. ticks = period_cycles * self.layout.sys_clk_hz /
         // ADC_CLK_HZ, with the remainder folded into `tick_phase_acc`.
-        let numer = period_cycles * SYS_CLK_HZ + self.tick_phase_acc as u64;
+        let numer = period_cycles * self.layout.sys_clk_hz + self.tick_phase_acc as u64;
         self.tick_phase_acc = (numer % ADC_CLK_HZ) as u32;
         numer / ADC_CLK_HZ
     }
@@ -332,11 +403,11 @@ impl Adc {
     #[cfg(test)]
     fn sample_interval_ticks_peek(&self) -> u64 {
         if self.div_int == 0 && self.div_frac == 0 {
-            return TICKS_PER_CONV;
+            return self.ticks_per_conv();
         }
         let base_cycles = self.div_int as u64 + 1;
         let period_cycles = base_cycles.max(CYCLES_PER_CONV);
-        period_cycles * SYS_CLK_HZ / ADC_CLK_HZ
+        period_cycles * self.layout.sys_clk_hz / ADC_CLK_HZ
     }
 
     /// Step the ADC at virtual time `tick`. Returns the FIFO IRQ bitmask to
@@ -488,8 +559,8 @@ impl Adc {
         if self.err_sticky {
             v |= CS_ERR_STICKY;
         }
-        v |= ((self.ainsel as u32) << CS_AINSEL_SHIFT) & CS_AINSEL_MASK;
-        v |= ((self.rrobin as u32) << CS_RROBIN_SHIFT) & CS_RROBIN_MASK;
+        v |= ((self.ainsel as u32) << CS_AINSEL_SHIFT) & self.layout.ainsel_mask;
+        v |= ((self.rrobin as u32) << CS_RROBIN_SHIFT) & self.layout.rrobin_mask;
         v
     }
 
@@ -552,8 +623,8 @@ impl Adc {
     fn write_cs(&mut self, now: Tick, value: u32) {
         self.en = value & CS_EN != 0;
         self.ts_en = value & CS_TS_EN != 0;
-        self.ainsel = ((value & CS_AINSEL_MASK) >> CS_AINSEL_SHIFT) as u8;
-        self.rrobin = ((value & CS_RROBIN_MASK) >> CS_RROBIN_SHIFT) as u8;
+        self.ainsel = ((value & self.layout.ainsel_mask) >> CS_AINSEL_SHIFT) as u8;
+        self.rrobin = ((value & self.layout.rrobin_mask) >> CS_RROBIN_SHIFT) as u16;
 
         // W1C status bits.
         if value & CS_ERR_STICKY != 0 {
@@ -616,6 +687,90 @@ impl Adc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rp2350_package_inputs_and_unbonded_conversion() {
+        let mut a = Adc::with_layout(AdcLayout::RP2350A);
+        a.set_temp_code(1234);
+        start_once(&mut a, 4);
+        a.step(Tick(300));
+        assert_eq!(a.read(0x04), 1234);
+        start_once(&mut a, 15);
+        a.step(Tick(600));
+        assert_eq!(a.read(0x04), 0);
+        assert_eq!(a.read(0x00) & CS_ERR, 0);
+        assert_eq!(a.read(0x00) & 0xf000, 0xf000);
+
+        let mut b = Adc::with_layout(AdcLayout::RP2350B);
+        b.set_channel_mv(7, 3300);
+        b.set_temp_code(2345);
+        start_once(&mut b, 7);
+        b.step(Tick(300));
+        assert_eq!(b.read(0x04), 4095);
+        start_once(&mut b, 8);
+        b.step(Tick(600));
+        assert_eq!(b.read(0x04), 2345);
+    }
+
+    #[test]
+    fn rp2350_cs_fields_and_round_robin() {
+        let mut adc = Adc::with_layout(AdcLayout::RP2350B);
+        adc.write(
+            Tick(0),
+            0,
+            CS_EN | CS_START_ONCE | (15 << 12) | (0x1ff << 16),
+        );
+        assert_eq!(adc.read(0) & 0x01ff_f000, 0x01ff_f000);
+        adc.step(Tick(300));
+        assert_eq!((adc.read(0) >> 12) & 15, 0);
+        adc.write(
+            Tick(300),
+            0,
+            CS_EN | CS_START_ONCE | (7 << 12) | (1 << 8 << 16),
+        );
+        adc.step(Tick(600));
+        assert_eq!((adc.read(0) >> 12) & 15, 8);
+
+        let mut a = Adc::with_layout(AdcLayout::RP2350A);
+        a.write(
+            Tick(0),
+            0,
+            CS_EN | CS_START_ONCE | (4 << 12) | (1 << 8 << 16),
+        );
+        a.step(Tick(300));
+        assert_eq!((a.read(0) >> 12) & 15, 4);
+    }
+
+    #[test]
+    fn rp2350_conversion_and_div_timing() {
+        let mut adc = Adc::with_layout(AdcLayout::RP2350A);
+        start_once(&mut adc, 0);
+        assert_eq!(adc.next_due(), Some(Tick(300)));
+        adc.step(Tick(299));
+        assert!(adc.is_busy());
+        adc.step(Tick(300));
+        assert!(!adc.is_busy());
+        adc.write(Tick(300), 0, CS_EN | CS_START_MANY);
+        adc.step(Tick(900));
+        assert_eq!(adc.next_due(), Some(Tick(1200)));
+        adc.write(Tick(900), 0x10, 959 << 8);
+        adc.step(Tick(1200));
+        assert_eq!(adc.next_due(), Some(Tick(4200)));
+    }
+
+    #[test]
+    fn rp2350_reset_keeps_layout_and_inputs() {
+        let mut adc = Adc::with_layout(AdcLayout::RP2350B);
+        adc.set_channel_mv(7, 3300);
+        adc.set_temp_code(1234);
+        adc.reset_keep_host_inputs();
+        start_once(&mut adc, 7);
+        adc.step(Tick(300));
+        assert_eq!(adc.read(4), 4095);
+        start_once(&mut adc, 8);
+        adc.step(Tick(600));
+        assert_eq!(adc.read(4), 1234);
+    }
 
     /// Helper: code expected for a given mV at 12-bit / 3.3 V.
     fn code_for_mv(mv: u32) -> u16 {

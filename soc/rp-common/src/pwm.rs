@@ -1,8 +1,8 @@
 use essiun_core::time::Tick;
 
-/// RP2040 PWM peripheral (0x40050000).
+/// RP2040 / RP2350 PWM peripheral.
 ///
-/// 8 PWM slices (CH0-CH7), each driving two outputs (A/B) that map to a pair
+/// 8 (RP2040) or 12 (RP2350) PWM slices, each driving two outputs (A/B) that map to a pair
 /// of GPIO pins when IO_BANK0 FUNCSEL selects the PWM function (func 4).
 ///
 /// Design (DESIGN.md §6.2): "PWM は edge 数が性能の主因になりやすいため、観測系と
@@ -25,7 +25,7 @@ use essiun_core::time::Tick;
 /// - CHx_CC  (+0x0C): A(15:0), B(31:16) — compare values (duty)
 /// - CHx_TOP (+0x10): 16-bit wrap value (reset 0xFFFF)
 ///
-/// Global registers:
+/// Global registers (RP2040 offsets; RP2350 in [`PwmLayout`]):
 /// - EN   (0xA0): per-slice enable bits (mirrors each CSR.EN bit)
 /// - INTR (0xA4): raw interrupt status (write-1-to-clear)
 /// - INTE (0xA8): interrupt enable
@@ -45,21 +45,48 @@ use essiun_core::time::Tick;
 /// - `BFalling`: counter advances by one on each 1->0 transition.
 #[derive(Debug, Clone)]
 pub struct Pwm {
-    slices: [Slice; NUM_SLICES],
+    layout: PwmLayout,
+    slices: [Slice; 12],
     /// Enabled slices, mirrored from CSR.EN.
-    enabled_mask: u8,
+    enabled_mask: u16,
     /// Enabled slices whose divided clock advances during `step`.
-    stepping_mask: u8,
+    stepping_mask: u16,
     /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
-    intr: u8,
+    intr: u16,
     /// Interrupt enable, one bit per slice.
-    inte: u8,
+    inte: [u16; 2],
     /// Interrupt force, one bit per slice.
-    intf: u8,
+    intf: [u16; 2],
 }
 
 /// Number of PWM slices on RP2040.
 pub const NUM_SLICES: usize = 8;
+
+/// Register map variant. RP2350 has 12 slices, moves EN/INTR to 0xF0/0xF4
+/// and splits the interrupt into two banks (IRQ0_* / IRQ1_*) that share INTR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PwmLayout {
+    RP2040,
+    RP2350,
+}
+
+impl PwmLayout {
+    fn num_slices(self) -> usize {
+        match self {
+            Self::RP2040 => 8,
+            Self::RP2350 => 12,
+        }
+    }
+    fn global_base(self) -> u32 {
+        match self {
+            Self::RP2040 => 0xa0,
+            Self::RP2350 => 0xf0,
+        }
+    }
+    fn slice_mask(self) -> u16 {
+        (1u16 << self.num_slices()) - 1
+    }
+}
 
 const CSR_EN: u32 = 1 << 0;
 const CSR_PH_CORRECT: u32 = 1 << 1;
@@ -270,25 +297,30 @@ impl Default for Pwm {
 
 impl Pwm {
     pub fn new() -> Self {
+        Self::with_layout(PwmLayout::RP2040)
+    }
+
+    pub fn with_layout(layout: PwmLayout) -> Self {
         Self {
+            layout,
             slices: std::array::from_fn(|_| Slice::new()),
             enabled_mask: 0,
             stepping_mask: 0,
             intr: 0,
-            inte: 0,
-            intf: 0,
+            inte: [0; 2],
+            intf: [0; 2],
         }
     }
 
     /// Map a register offset to (slice index, register-within-slice) for the
-    /// per-slice register bank (offsets 0x00..0xA0).
-    fn slice_reg(offset: u32) -> Option<(usize, u32)> {
-        if offset >= 0xA0 {
+    /// per-slice register bank (below the layout's global registers).
+    fn slice_reg(&self, offset: u32) -> Option<(usize, u32)> {
+        if offset >= self.layout.global_base() {
             return None;
         }
         let slice = (offset / 0x14) as usize;
         let reg = offset % 0x14;
-        if slice < NUM_SLICES {
+        if slice < self.layout.num_slices() {
             Some((slice, reg))
         } else {
             None
@@ -300,9 +332,9 @@ impl Pwm {
         self.read(offset)
     }
 
-    /// Read a PWM register. `offset` is relative to PWM base (0x40050000).
+    /// Read a PWM register. `offset` is relative to the PWM base.
     pub fn read(&self, offset: u32) -> u32 {
-        if let Some((slice, reg)) = Self::slice_reg(offset) {
+        if let Some((slice, reg)) = self.slice_reg(offset) {
             let s = &self.slices[slice];
             return match reg {
                 0x00 => s.csr & CSR_WRITE_MASK,
@@ -313,12 +345,15 @@ impl Pwm {
                 _ => 0,
             };
         }
-        match offset {
-            0xA0 => self.en_register(),
-            0xA4 => self.intr as u32,
-            0xA8 => self.inte as u32,
-            0xAC => self.intf as u32,
-            0xB0 => self.ints() as u32,
+        match offset.wrapping_sub(self.layout.global_base()) {
+            0x00 => self.en_register(),
+            0x04 => self.intr as u32,
+            0x08 => self.inte[0] as u32,
+            0x0c => self.intf[0] as u32,
+            0x10 => self.ints(0) as u32,
+            0x14 if self.layout == PwmLayout::RP2350 => self.inte[1] as u32,
+            0x18 if self.layout == PwmLayout::RP2350 => self.intf[1] as u32,
+            0x1c if self.layout == PwmLayout::RP2350 => self.ints(1) as u32,
             _ => 0,
         }
     }
@@ -330,9 +365,9 @@ impl Pwm {
 
     /// CSR is private to this module; refresh after either CSR write path.
     fn refresh_masks(&mut self) {
-        let mut enabled = 0u8;
-        let mut stepping = 0u8;
-        for (i, s) in self.slices.iter().enumerate() {
+        let mut enabled = 0u16;
+        let mut stepping = 0u16;
+        for (i, s) in self.slices[..self.layout.num_slices()].iter().enumerate() {
             if s.enabled() {
                 let bit = 1 << i;
                 enabled |= bit;
@@ -347,13 +382,13 @@ impl Pwm {
 
     /// Masked interrupt status: (INTR | INTF) & INTE.
     #[inline]
-    fn ints(&self) -> u8 {
-        (self.intr | self.intf) & self.inte
+    fn ints(&self, bank: usize) -> u16 {
+        (self.intr | self.intf[bank]) & self.inte[bank]
     }
 
     /// Write a PWM register.
     pub fn write(&mut self, offset: u32, value: u32) {
-        if let Some((slice, reg)) = Self::slice_reg(offset) {
+        if let Some((slice, reg)) = self.slice_reg(offset) {
             let s = &mut self.slices[slice];
             match reg {
                 0x00 => {
@@ -396,10 +431,12 @@ impl Pwm {
             }
             return;
         }
-        match offset {
-            0xA0 => {
-                // EN: enable/disable all slices at once (atomic phase start).
-                for (i, s) in self.slices.iter_mut().enumerate() {
+        match offset.wrapping_sub(self.layout.global_base()) {
+            0x00 => {
+                for (i, s) in self.slices[..self.layout.num_slices()]
+                    .iter_mut()
+                    .enumerate()
+                {
                     let want = value & (1 << i) != 0;
                     let was = s.enabled();
                     if want {
@@ -414,10 +451,15 @@ impl Pwm {
                 }
                 self.refresh_masks();
             }
-            0xA4 => self.intr &= !(value as u8), // write-1-to-clear
-            0xA8 => self.inte = value as u8,
-            0xAC => self.intf = value as u8,
-            // INTS (0xB0) is read-only.
+            0x04 => self.intr &= !(value as u16),
+            0x08 => self.inte[0] = value as u16 & self.layout.slice_mask(),
+            0x0c => self.intf[0] = value as u16 & self.layout.slice_mask(),
+            0x14 if self.layout == PwmLayout::RP2350 => {
+                self.inte[1] = value as u16 & self.layout.slice_mask()
+            }
+            0x18 if self.layout == PwmLayout::RP2350 => {
+                self.intf[1] = value as u16 & self.layout.slice_mask()
+            }
             _ => {}
         }
     }
@@ -439,15 +481,16 @@ impl Pwm {
     /// tick, so the caller can settle PWM IRQ lines.
     pub fn step(&mut self) -> bool {
         let mut wrapped_enabled = false;
-        for (i, s) in self.slices.iter_mut().enumerate() {
-            if !s.enabled() {
-                continue;
-            }
+        let mut pending = self.stepping_mask;
+        while pending != 0 {
+            let i = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            let s = &mut self.slices[i];
             match s.div_mode() {
                 DivMode::FreeRunning => {
                     if s.tick_divided() {
                         self.intr |= 1 << i;
-                        if self.inte & (1 << i) != 0 {
+                        if (self.inte[0] | self.inte[1]) & (1 << i) != 0 {
                             wrapped_enabled = true;
                         }
                     }
@@ -457,7 +500,7 @@ impl Pwm {
                     // the most recent observed B-pin sample is high.
                     if s.b_pin_high && s.tick_divided() {
                         self.intr |= 1 << i;
-                        if self.inte & (1 << i) != 0 {
+                        if (self.inte[0] | self.inte[1]) & (1 << i) != 0 {
                             wrapped_enabled = true;
                         }
                     }
@@ -553,14 +596,27 @@ impl Pwm {
     /// Returns whether a slice is enabled (CSR.EN).
     #[inline]
     pub fn slice_enabled(&self, slice: usize) -> bool {
-        slice < NUM_SLICES && self.enabled_mask & (1 << slice) != 0
+        slice < self.layout.num_slices() && self.enabled_mask & (1 << slice) != 0
     }
 
     /// Returns true if any interrupt enable or force bit is set. When false,
     /// INTS is guaranteed 0 and the system can skip PWM IRQ settling.
     #[inline]
     pub fn has_irq_enabled(&self) -> bool {
-        self.inte != 0 || self.intf != 0
+        self.inte != [0; 2] || self.intf != [0; 2]
+    }
+
+    pub fn num_slices(&self) -> usize {
+        self.layout.num_slices()
+    }
+
+    /// Level of PWM_IRQ_WRAP_`bank`; RP2040 has only bank 0.
+    pub fn irq_line(&self, bank: usize) -> bool {
+        let banks = match self.layout {
+            PwmLayout::RP2040 => 1,
+            PwmLayout::RP2350 => 2,
+        };
+        bank < banks && self.ints(bank) != 0
     }
 
     /// Next tick at which any clock-advanced slice produces a counter edge,
@@ -574,7 +630,7 @@ impl Pwm {
     /// scheduling pressure (they advance from `observe_b_pin`).
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
         let mut earliest: Option<u64> = None;
-        for s in self.slices.iter() {
+        for s in self.slices[..self.layout.num_slices()].iter() {
             if !s.enabled() || !matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh) {
                 continue;
             }
@@ -610,6 +666,32 @@ impl Pwm {
             .get(slice)
             .map(|s| s.enabled() && s.output_b())
             .unwrap_or(false)
+    }
+
+    /// PWM output and drive masks for RP2350 GPIO0..47.
+    pub fn gpio_outputs_rp2350(&self) -> (u64, u64) {
+        let mut out = 0u64;
+        let mut oe = 0u64;
+        for pin in 0..48u32 {
+            let slice = if pin < 32 {
+                ((pin >> 1) & 7) as usize
+            } else {
+                (8 + ((pin >> 1) & 3)) as usize
+            };
+            if !self.slice_enabled(slice) {
+                continue;
+            }
+            let level = if pin & 1 == 0 {
+                self.output_a(slice)
+            } else {
+                self.output_b(slice)
+            };
+            oe |= 1u64 << pin;
+            if level {
+                out |= 1u64 << pin;
+            }
+        }
+        (out, oe)
     }
 
     /// Current counter value of a slice (observation helper for tests / UI).
@@ -655,6 +737,88 @@ impl Pwm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rp2350_slice_and_global_register_map() {
+        let mut pwm = Pwm::with_layout(PwmLayout::RP2350);
+        assert_eq!(pwm.num_slices(), 12);
+        for slice in 8..12 {
+            pwm.write(slice_off(slice, TOP), 10 + slice);
+            assert_eq!(pwm.read(slice_off(slice, TOP)), 10 + slice);
+        }
+        pwm.write(0xa0, 1);
+        assert_eq!(pwm.read(0xa0), 1);
+        assert_eq!(pwm.read(0xf0), 1 << 8);
+        pwm.write(0xf0, 0xfff);
+        assert_eq!(pwm.read(0xf0), 0xfff);
+        pwm.write(0xf8, 1 << 11);
+        pwm.write(0x104, 1 << 10);
+        assert_eq!(pwm.read(0xf8), 1 << 11);
+        assert_eq!(pwm.read(0x104), 1 << 10);
+    }
+
+    #[test]
+    fn rp2350_interrupt_banks_and_w1c() {
+        let mut pwm = Pwm::with_layout(PwmLayout::RP2350);
+        pwm.write(slice_off(11, TOP), 0);
+        pwm.write(0xf0, 1 << 11);
+        assert!(!pwm.step());
+        assert_eq!(pwm.read(0xf4), 1 << 11);
+        assert!(!pwm.irq_line(0));
+        assert!(!pwm.irq_line(1));
+        pwm.write(0x104, 1 << 11);
+        assert!(pwm.has_irq_enabled());
+        assert!(pwm.irq_line(1));
+        assert_eq!(pwm.read(0x10c), 1 << 11);
+        assert_eq!(pwm.read(0x100), 0);
+        pwm.write(0xf4, 1 << 11);
+        assert_eq!(pwm.read(0xf4), 0);
+        assert!(!pwm.irq_line(1));
+        pwm.write(0xfc, 1 << 10);
+        pwm.write(0x108, 1 << 11);
+        assert_eq!(pwm.read(0x100), 0);
+        assert_eq!(pwm.read(0x10c), 1 << 11);
+        pwm.write(0xf8, 1 << 10);
+        assert_eq!(pwm.read(0x100), 1 << 10);
+        assert!(!pwm.irq_line(2));
+    }
+
+    #[test]
+    fn rp2350_gpio_mapping() {
+        let mut pwm = Pwm::with_layout(PwmLayout::RP2350);
+        for slice in 0..12 {
+            pwm.write(slice_off(slice, CC), 1 | (1 << 16));
+        }
+        pwm.write(0xf0, 0xfff);
+        let (out, oe) = pwm.gpio_outputs_rp2350();
+        for pin in [0, 1, 16, 31, 32, 39, 40, 47] {
+            assert_ne!(out & (1u64 << pin), 0);
+            assert_ne!(oe & (1u64 << pin), 0);
+        }
+        pwm.write(0xf0, 0);
+        assert_eq!(pwm.gpio_outputs_rp2350(), (0, 0));
+    }
+
+    #[test]
+    fn rp2350_gpio_pins_select_expected_slices() {
+        for (pin, slice) in [
+            (0, 0),
+            (1, 0),
+            (16, 0),
+            (31, 7),
+            (32, 8),
+            (39, 11),
+            (40, 8),
+            (47, 11),
+        ] {
+            let mut pwm = Pwm::with_layout(PwmLayout::RP2350);
+            pwm.write(slice_off(slice, CC), 1 | (1 << 16));
+            pwm.write(0xf0, 1 << slice);
+            let (out, oe) = pwm.gpio_outputs_rp2350();
+            assert_ne!(out & (1u64 << pin), 0, "pin {pin}");
+            assert_ne!(oe & (1u64 << pin), 0, "pin {pin}");
+        }
+    }
 
     // Register offsets for slice 0.
     const CSR: u32 = 0x00;
@@ -937,13 +1101,13 @@ mod tests {
     fn enabled_and_stepping_flags_follow_csr_and_en_writes() {
         fn check(pwm: &Pwm) {
             let enabled = pwm.slices.iter().any(Slice::enabled);
-            let enabled_mask = pwm.slices.iter().enumerate().fold(0u8, |mask, (i, s)| {
+            let enabled_mask = pwm.slices.iter().enumerate().fold(0u16, |mask, (i, s)| {
                 mask | if s.enabled() { 1 << i } else { 0 }
             });
             let stepping = pwm.slices.iter().any(|s| {
                 s.enabled() && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh)
             });
-            let stepping_mask = pwm.slices.iter().enumerate().fold(0u8, |mask, (i, s)| {
+            let stepping_mask = pwm.slices.iter().enumerate().fold(0u16, |mask, (i, s)| {
                 mask | if s.enabled()
                     && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh)
                 {
