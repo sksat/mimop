@@ -12363,7 +12363,7 @@ impl essiun_core::state::SaveState for Rp2350System {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2350StateV1>(
+        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2350State>(
             bytes,
             "essiun-rp2350",
             crate::state::RP2350_STATE_SCHEMA_VERSION,
@@ -12382,7 +12382,7 @@ impl essiun_core::state::SaveState for Rp2350System {
 }
 
 impl Rp2350System {
-    pub fn to_state(&self) -> crate::state::Rp2350StateV1 {
+    pub fn to_state(&self) -> crate::state::Rp2350State {
         let Self {
             variant,
             errata,
@@ -12473,7 +12473,7 @@ impl Rp2350System {
             pio2,
             hstx,
         ); // every peripheral is retained in the typed aggregate
-        crate::state::Rp2350StateV1 {
+        crate::state::Rp2350State {
             variant: *variant,
             errata: *errata,
             e19_watchdog_hang: *e19_watchdog_hang,
@@ -12510,7 +12510,7 @@ impl Rp2350System {
     }
 
     pub fn from_state(
-        state: crate::state::Rp2350StateV1,
+        state: crate::state::Rp2350State,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let arch = ArchSel {

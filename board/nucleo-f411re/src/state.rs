@@ -4,14 +4,14 @@ use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateError, decode_state, encode_state},
 };
-use essiun_stm32f411::{state::Stm32f411StateV1, system::Stm32f411System};
+use essiun_stm32f411::{state::Stm32f411State, system::Stm32f411System};
 
 const BOARD_ID: &str = "nucleo-f411re";
 const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct NucleoF411reStateV1 {
-    soc: Stm32f411StateV1,
+struct NucleoF411reState {
+    soc: Stm32f411State,
     host_drive_mask: u64,
     host_drive_level: u64,
     button_pressed: bool,
@@ -34,7 +34,7 @@ impl SaveState for NucleoF411reSystem {
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &NucleoF411reStateV1 {
+            &NucleoF411reState {
                 soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
@@ -44,7 +44,7 @@ impl SaveState for NucleoF411reSystem {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, NucleoF411reStateV1) =
+        let (header, state): (_, NucleoF411reState) =
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         let system = Stm32f411System::from_state(state.soc)?;
         *self = Self {

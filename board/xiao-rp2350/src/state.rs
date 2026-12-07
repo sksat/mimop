@@ -2,15 +2,15 @@
 use crate::XiaoRp2350System;
 use essiun_core::board_io::GpioDrive;
 use essiun_core::state::{SaveState, StateError, decode_state, encode_state};
-use essiun_rp2350::state::Rp2350StateV1;
+use essiun_rp2350::state::Rp2350State;
 use essiun_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "xiao-rp2350";
 const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct BoardStateV1 {
-    soc: Rp2350StateV1,
+struct BoardState {
+    soc: Rp2350State,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 3],
@@ -31,7 +31,7 @@ impl SaveState for XiaoRp2350System {
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &BoardStateV1 {
+            &BoardState {
                 soc: system.to_state(),
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
@@ -41,8 +41,8 @@ impl SaveState for XiaoRp2350System {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, BoardStateV1) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
-        let BoardStateV1 {
+        let (header, state): (_, BoardState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let BoardState {
             soc,
             host_drive_mask,
             host_drive_level,

@@ -1,11 +1,11 @@
-//! Version 1 STM32F411 architectural state.
+//! STM32F411 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32f411Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
 pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Stm32f411StateV1 {
+pub struct Stm32f411State {
     pub(crate) cpu: CpuState,
     pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f411Bus,

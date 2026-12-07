@@ -769,9 +769,7 @@ fn fresh_cpu() -> CpuState {
 
 impl Stm32f411System {
     /// Capture state at a public execution boundary.
-    pub fn to_state(
-        &self,
-    ) -> Result<crate::state::Stm32f411StateV1, essiun_core::state::StateError> {
+    pub fn to_state(&self) -> Result<crate::state::Stm32f411State, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let Self {
             cpu,
@@ -796,7 +794,7 @@ impl Stm32f411System {
         }
         let mut bus = bus.clone();
         bus.canonicalize_state();
-        Ok(crate::state::Stm32f411StateV1 {
+        Ok(crate::state::Stm32f411State {
             cpu: cpu.clone(),
             bus,
             lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
@@ -812,7 +810,7 @@ impl Stm32f411System {
 
     /// Validate memory geometry and restore deadline caches to dirty.
     pub fn from_state(
-        state: crate::state::Stm32f411StateV1,
+        state: crate::state::Stm32f411State,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         if essiun_core::state::RestoreState::validate_restored(&state.bus).is_err() {

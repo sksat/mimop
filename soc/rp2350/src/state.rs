@@ -1,4 +1,4 @@
-//! Version 1 RP2350 architectural state.
+//! RP2350 architectural state; the payload schema version is tracked separately.
 
 use crate::cpu::rcp::Rcp;
 use crate::errata::{ChipVariant, ErrataSet};
@@ -18,7 +18,7 @@ use essiun_rp_common::multicore::Core1BootProtocol;
 pub const RP2350_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Rp2350StateV1 {
+pub struct Rp2350State {
     pub(crate) variant: ChipVariant,
     pub(crate) errata: ErrataSet,
     pub(crate) e19_watchdog_hang: bool,
