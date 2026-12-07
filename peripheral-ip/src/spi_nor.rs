@@ -118,6 +118,7 @@ impl SpiNor {
         }
         if !selected
             && self.wel
+            && (!matches!(self.command, 0x20 | 0x52 | 0xd8) || matches!(self.phase, Phase::Ignore))
             && matches!(
                 self.command,
                 0x02 | 0x20 | 0x52 | 0xd8 | 0xc7 | 0x60 | 0x01 | 0x31 | 0x11
@@ -479,6 +480,30 @@ mod tests {
         transaction(&mut f, &mut data, &[0x99]);
         assert_eq!(f.status(2) & 2, 2);
         assert!(!f.write_enabled());
+    }
+    #[test]
+    fn incomplete_address_does_not_erase_or_clear_wel() {
+        for command in [0x20, 0x52, 0xd8] {
+            for address_bytes in 0..3 {
+                let mut f = SpiNor::default();
+                let mut data = vec![0; f.capacity];
+                transaction(&mut f, &mut data, &[0x03, 0x01, 0x20, 0x00]);
+                assert_eq!(f.address, 0x012000);
+                transaction(&mut f, &mut data, &[0x06]);
+                let generation = f.modification_generation();
+
+                let mut erase = vec![command];
+                erase.extend_from_slice(&[0x02, 0x34][..address_bytes]);
+                transaction(&mut f, &mut data, &erase);
+
+                assert!(
+                    data.iter().all(|&byte| byte == 0),
+                    "{command:#04x} with {address_bytes} address bytes"
+                );
+                assert_eq!(f.modification_generation(), generation);
+                assert!(f.write_enabled());
+            }
+        }
     }
     #[test]
     fn continuous_exit_and_ids() {
