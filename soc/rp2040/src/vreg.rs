@@ -2,7 +2,7 @@
 
 use crate::bus::WriteKind;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Vreg {
     vreg: u32,
     bod: u32,

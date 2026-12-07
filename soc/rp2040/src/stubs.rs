@@ -6,11 +6,13 @@ use std::collections::HashMap;
 
 /// Generic stub peripheral that reads back written values.
 /// Specific registers can have hardcoded values that override writes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StubPeripheral {
     base: u32,
     size: u32,
+    #[serde(with = "essiun_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
+    #[serde(with = "essiun_core::state::sorted_u32_map")]
     hardcoded: HashMap<u32, u32>,
     /// Silent mode: read always returns 0, writes are discarded.
     /// Used for peripherals where firmware may probe but no readback is needed.
@@ -18,6 +20,11 @@ pub struct StubPeripheral {
 }
 
 impl StubPeripheral {
+    /// Mounted stub geometry is fixed by the SoC address map.
+    pub fn geometry(&self) -> (u32, u32) {
+        (self.base, self.size)
+    }
+
     pub fn new(base: u32, size: u32) -> Self {
         Self {
             base,

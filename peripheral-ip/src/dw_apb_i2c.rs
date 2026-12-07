@@ -169,7 +169,7 @@ const COMP_TYPE: u32 = 0x4457_0140; // "DW" + 0x0140
 
 /// A pending read request queued via IC_DATA_CMD with CMD=read. The model
 /// resolves it against an injectable response source (see [`I2c::service_read`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReadRequest {
     /// Issue a RESTART before this read.
     pub restart: bool,
@@ -178,7 +178,7 @@ pub struct ReadRequest {
 }
 
 /// A queued TX byte (write command) carrying its STOP/RESTART flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TxByte {
     /// Data byte to transmit.
     pub data: u8,
@@ -192,7 +192,7 @@ pub struct TxByte {
 /// one hardware TX FIFO that mixes write and read commands; preserving their
 /// program order is required so that combined transfers (e.g. write register
 /// address, repeated-start read) reach the device model in the correct order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     /// Write command: transmit `data` with the given STOP/RESTART flags.
     Write(TxByte),
@@ -201,7 +201,7 @@ pub enum Cmd {
 }
 
 /// Synopsys DW_apb_i2c register-level model (master operation).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct I2c {
     /// Ordered TX command FIFO: a single hardware FIFO mixing write and read
     /// commands. Program order is preserved so combined transactions (write

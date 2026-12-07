@@ -33,7 +33,7 @@ pub const COUNTER_MASK: u32 = 0x00FF_FFFF;
 pub const NEVER: u64 = u64::MAX;
 
 /// One core's 24-bit SysTick counter (ARMv6-M B3.3).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SysTick {
     enable: bool,
     tickint: bool,

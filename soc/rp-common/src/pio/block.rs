@@ -31,7 +31,7 @@ use super::{PioRegMap, RP2040_PIO_MAP};
 /// RP2040 PIO clkdiv register: `bits[31:16]` = integer part, `bits[15:8]` = fractional part.
 /// SM executes one instruction every `ceil(int + frac/256)` system clocks.
 /// We use a fractional accumulator to handle sub-cycle timing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClkDiv {
     /// Integer part (16 bits). 0 is treated as 65536.
     pub int: u16,
@@ -129,6 +129,7 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
 }
 
 /// A single PIO block (PIO0 or PIO1).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PioBlock {
     /// Shared instruction memory (32 x 16-bit words).
     pub instr_mem: [u16; 32],
@@ -148,9 +149,15 @@ pub struct PioBlock {
     /// Per-SM next-due tick. Disabled entries use u64::MAX; the enable
     /// bits distinguish them from an enabled SM genuinely due at that tick.
     sm_next_due: [u64; 4],
+    // Cache: the minimum is reconstructed from per-SM deadlines.
+    #[serde(skip)]
     next_due_cached: u64,
+    // Cache: empty entries force every instruction to be decoded from restored memory.
+    #[serde(skip, default = "cold_decoded_cache")]
     decoded_cache: [DecodedCacheEntry; 32],
     /// Number of enabled state machines (0-4).
+    // Cache: the enabled flags are architectural state.
+    #[serde(skip)]
     active_sm_count: u8,
 
     /// Shared IRQ flags (8 bits, flags 0-7).
@@ -177,6 +184,8 @@ pub struct PioBlock {
     /// Interrupt force registers (one per IRQ output).
     pub irq_intf: [u32; 2],
     /// Cached: true when any irq_inte or irq_intf is non-zero.
+    // Cache: the interrupt enable/force registers are saved.
+    #[serde(skip)]
     irq_any_enabled: bool,
 
     /// Last GPIO input state seen by this PIO block.
@@ -197,7 +206,16 @@ pub struct PioBlock {
     /// [`super::registers`] to decode INTR / IRQ0_INT* / IRQ1_INT*.
     /// Defaults to [`RP2040_PIO_MAP`]; RP2350 mounts pass
     /// [`super::RP2350_PIO_MAP`] via [`Self::with_regmap`].
+    #[serde(skip, default = "rp2040_regmap")]
     pub regmap: &'static PioRegMap,
+}
+
+fn cold_decoded_cache() -> [DecodedCacheEntry; 32] {
+    [DecodedCacheEntry::EMPTY; 32]
+}
+
+fn rp2040_regmap() -> &'static PioRegMap {
+    &RP2040_PIO_MAP
 }
 
 impl Default for PioBlock {
@@ -207,6 +225,33 @@ impl Default for PioBlock {
 }
 
 impl PioBlock {
+    /// Rebuild all scheduler and decode caches after loading architectural state.
+    pub fn restore_caches(&mut self) {
+        self.decoded_cache = cold_decoded_cache();
+        for fifo in &mut self.fifo {
+            fifo.restore_caches();
+        }
+        self.active_sm_count = self.sm.iter().filter(|sm| sm.enabled).count() as u8;
+        self.refresh_next_due();
+        self.refresh_irq_cache();
+    }
+
+    /// Validate FIFO geometry before the execution engine can index it.
+    pub fn valid_saved_state(&self) -> bool {
+        self.fifo.iter().all(PioFifo::valid_saved_state)
+            && self.sm.iter().all(|sm| sm.pc < 32)
+            && self.sm_config.iter().all(|config| {
+                config.wrap_top < 32
+                    && config.wrap_bottom < 32
+                    && config.side_set.count <= 5
+                    && config.side_set.count + u8::from(config.side_set.optional) <= 5
+                    && config.set_count <= 5
+                    && config.out_count <= 32
+                    && config.push_threshold <= 32
+                    && config.pull_threshold <= 32
+            })
+    }
+
     /// Construct a PIO block with the RP2040 INTR register layout.
     /// Backwards-compatible default — RP2040 call sites stay unchanged.
     pub fn new() -> Self {
@@ -761,7 +806,7 @@ impl PioBlock {
 /// per block) is **not** included so a per-tick recorder stays cheap;
 /// callers that need the program can read it through the regular MMIO
 /// path on demand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct PioSmSnapshot {
     /// Program counter (0..32).
     pub pc: u8,

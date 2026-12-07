@@ -4,7 +4,7 @@ pub use essiun_rp_common::gpio::GpioState;
 ///
 /// On real RP2040, each core has its own independent HW divider in SIO.
 /// This allows both cores to perform division without saving/restoring state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct HwDivider {
     udividend: u32,
     udivisor: u32,
@@ -46,7 +46,7 @@ impl HwDivider {
 /// Two independent 8-entry FIFOs: core0→core1 and core1→core0.
 /// FIFO_WR pushes to the OTHER core's RX FIFO.
 /// FIFO_RD pops from OWN RX FIFO.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct InterCoreFifo {
     /// core0→core1 direction (core 0 writes, core 1 reads)
     fifo_0to1: std::collections::VecDeque<u32>,
@@ -57,6 +57,8 @@ pub struct InterCoreFifo {
     /// Read overflow (underflow) error flag per core (set when pop from empty FIFO)
     roe: [bool; 2],
     /// IRQ 15/16 line levels, derived from each core's VLD | WOF | ROE.
+    // Cache: FIFO contents and sticky flags determine the IRQ line levels.
+    #[serde(skip)]
     irq_lines: u8,
     /// A FIFO mutation or system-routed state change requires an IRQ pass.
     settle_needed: bool,
@@ -67,6 +69,16 @@ pub struct InterCoreFifo {
 const FIFO_CAPACITY: usize = 8;
 
 impl InterCoreFifo {
+    /// A saved FIFO cannot exceed its hardware depth.
+    pub fn valid_saved_state(&self) -> bool {
+        self.fifo_0to1.len() <= FIFO_CAPACITY && self.fifo_1to0.len() <= FIFO_CAPACITY
+    }
+
+    /// Rebuild the line cache while preserving the pending settle latch.
+    pub fn restore_caches(&mut self) {
+        self.irq_lines = self.recompute_irq_lines();
+    }
+
     /// Cached VLD | WOF | ROE levels: bit 0 is IRQ 15, bit 1 is IRQ 16.
     /// Every FIFO mutation recomputes these levels.
     pub fn irq_lines(&self) -> u8 {
@@ -230,7 +242,7 @@ impl InterCoreFifo {
 /// SIO writes can have side effects beyond the register update itself.
 /// This enum makes those effects explicit so the caller (SystemBus / system)
 /// can handle them appropriately.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SioWriteEffect {
     /// No external side effect.
     None,
@@ -259,7 +271,7 @@ pub enum SioWriteEffect {
 /// - Spinlocks: SPINLOCK0-31 (0x100-0x17C)
 ///   Read: acquire (returns non-zero if acquired, 0 if already locked)
 ///   Write: release (any write releases the lock)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sio {
     pub gpio: GpioState,
     /// Per-core HW divider state (core 0 and core 1 have independent dividers).

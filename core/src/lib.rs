@@ -12,6 +12,7 @@ pub mod profile;
 pub mod rtt;
 pub mod rtt_poller;
 pub mod scheduler;
+pub mod state;
 pub mod time;
 pub mod trace;
 

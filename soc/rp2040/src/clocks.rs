@@ -6,8 +6,9 @@ use crate::timer::SYS_CLK_HZ;
 use crate::xosc::{XOSC_HZ, Xosc};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    #[serde(with = "essiun_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 

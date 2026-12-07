@@ -73,7 +73,7 @@ const PERIPH_ID: [u32; 4] = [0x22, 0x10, 0x34, 0x00];
 const PCELL_ID: [u32; 4] = [0x0D, 0xF0, 0x05, 0xB1];
 
 /// ARM PL022 SSP (SPI) register-level model.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Spi {
     /// TX FIFO (entries are masked to DSS frame width).
     tx_fifo: VecDeque<u16>,

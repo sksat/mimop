@@ -10,7 +10,7 @@ use crate::bus::WriteKind;
 
 const DOMAIN_MASK: u32 = 0x1_ffff;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Psm {
     frce_on: u32,
     frce_off: u32,

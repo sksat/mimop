@@ -70,7 +70,7 @@ const IRQ1_DOTW_ENA: u32 = 1 << 31;
 const INT_RTC: u32 = 1 << 0;
 
 /// Calendar fields packed together for cheap copy / compare.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 struct DateTime {
     year: u16,  // 0..=4095
     month: u8,  // 1..=12
@@ -136,7 +136,7 @@ fn days_in_month(year: u16, month: u8) -> u8 {
 }
 
 /// RP2040 RTC model.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rtc {
     /// CLKDIV_M1: 1 second per (clkdiv_m1 + 1) system ticks. 16 bits.
     clkdiv_m1: u16,

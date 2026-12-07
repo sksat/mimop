@@ -21,19 +21,39 @@ pub const FUNCSEL_PIO0: u8 = 6;
 pub const FUNCSEL_PIO1: u8 = 7;
 pub const FUNCSEL_PIO2: u8 = 8;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct IoBank0 {
     /// MMIO base address of the 4KB register block.
     base: u32,
     /// FUNCSEL per pin. Default is 0x1F (NULL function at reset).
     funcsel: Vec<u8>,
     /// Pin bits grouped by FUNCSEL value.
+    // Cache: rebuilt from restored per-pin FUNCSEL values.
+    #[serde(skip)]
     func_mask: [u64; 32],
     /// Generic readback for non-FUNCSEL registers.
+    #[serde(with = "essiun_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 
 impl IoBank0 {
+    /// Rebuild the lookup masks after restoring the architectural pin selectors.
+    pub fn restore_caches(&mut self) -> bool {
+        if self.funcsel.iter().any(|&f| f > 31) || self.funcsel.len() > 64 {
+            return false;
+        }
+        self.func_mask = [0; 32];
+        for (pin, &func) in self.funcsel.iter().enumerate() {
+            self.func_mask[func as usize] |= 1u64 << pin;
+        }
+        true
+    }
+
+    /// The configured pin count is fixed by the mounted SoC.
+    pub fn pin_count(&self) -> usize {
+        self.funcsel.len()
+    }
+
     /// Create the bank for `pin_count` pins at MMIO `base`.
     pub fn new(base: u32, pin_count: usize) -> Self {
         // Reset value: FUNCSEL = 0x1F (null) for all pins.

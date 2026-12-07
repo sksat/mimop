@@ -7,7 +7,7 @@ pub use essiun_rp_common::write_kind::{self, WriteKind};
 use essiun_core::bus::{BusAccessor, BusError};
 
 /// Bus master identifier for RP2040.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MasterId {
     Cpu0,
     Cpu1,
@@ -110,11 +110,13 @@ impl CodeLineMap {
 /// is marked as stalled and the contention counter is incremented. Phase F-2
 /// uses the stall flags and snapshot/restore to implement bus stalling and
 /// rollback for contending masters.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct BankTracker {
     /// Per-bank owner for the current tick. None = free.
     owners: [Option<MasterId>; 6],
     /// Cumulative contention event count (for profiling/testing).
+    // Diagnostic counter: ownership and stalls carry the actual bus state.
+    #[serde(skip)]
     contention_count: u64,
     /// The master that was stalled (lost contention) this tick. Reset in reset().
     /// Indexed by MasterId discriminant: 0=Cpu0, 1=Cpu1, 2=Dma.
@@ -251,9 +253,12 @@ impl BankTracker {
 /// Tracks per-tick bank ownership across masters. When contention is detected,
 /// the incoming master is marked as stalled. Provides snapshot/restore for
 /// bank state to support rollback of contending accesses (Phase F-2).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ArbitratedBus {
     inner: SimpleBus,
     tracker: BankTracker,
+    // Cache: no SRAM line is marked as decoded after both core caches are cold.
+    #[serde(skip)]
     code_lines: CodeLineMap,
     code_dirty: bool,
     /// When false, SRAM write suppression is bypassed (all writes proceed).

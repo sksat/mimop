@@ -250,7 +250,7 @@ pub trait BoardSystem {
 /// How a board with architectural fault delivery (RP2350 Cortex-M33)
 /// handles a CPU fault (UsageFault / BusFault / MemManage / SVCall /
 /// RCP NMI).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FaultPolicy {
     /// Deliver the exception architecturally (vector through VTOR,
     /// escalate to HardFault, lock up — halt — when nothing can be taken).
@@ -264,7 +264,7 @@ pub enum FaultPolicy {
 /// Structured lockup information (see [`BoardSystem::lockup_report`]).
 /// Architecture-neutral strings plus the Cortex-M fault status registers
 /// of the locked-up core.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LockupReport {
     /// Core that locked up.
     pub core: u32,
@@ -332,7 +332,7 @@ pub trait BoardMeta {
 }
 
 /// Physical pin function on a board header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PinFunction {
     /// General-purpose GPIO pin.
     Gpio(u8),
@@ -355,14 +355,14 @@ pub enum PinFunction {
 }
 
 /// Mapping from physical header pin number to its function.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct PinMapping {
     pub physical_pin: u8,
     pub function: PinFunction,
 }
 
 /// Firmware load result. Architecture-independent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LoadResult {
     /// Number of segments loaded.
     pub segments_loaded: usize,
@@ -380,7 +380,7 @@ pub struct LoadResult {
 /// use `GpioSnapshot<u32>` internally and convert to `GpioSnapshot<u64>` at the
 /// `BoardSystem` trait boundary. SoCs with >32 pins (RP2350: 48 GPIO) use
 /// `GpioSnapshot<u64>` directly.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpioSnapshot<T = u64> {
     /// Output value bitmask (bit N = GPIO N output level).
     pub output: T,
@@ -450,7 +450,7 @@ pub trait BoardControl {
 /// Hosts use this to surface *why* a byte never reached the firmware —
 /// pasting into a cold-booted board (before `uart_init` runs) is otherwise
 /// an invisible failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UartRxAccept {
     /// Byte queued on the wire. `due_tick` is the virtual tick at which it
     /// enters the RX FIFO, or `None` for boards using the immediate path.
@@ -507,7 +507,7 @@ impl UartRxAccept {
 ///
 /// Each variant carries the native width of the register:
 /// AVR GPRs are `U8`, AVR SP is `U16`, ARM/RISC-V GPRs are `U32`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RegValue {
     U8(u8),
     U16(u16),
@@ -554,7 +554,7 @@ impl std::fmt::Display for RegValue {
 }
 
 /// Named register entry for iteration.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct RegEntry {
     pub name: &'static str,
     pub value: RegValue,
@@ -589,7 +589,7 @@ pub trait Registers: std::fmt::Debug {
 /// `iter_entries()` is empty, so the assertion DSL can run without panicking — a
 /// `--assert 'r0 == 42'` will fail with "unknown variable 'r0'" rather
 /// than crashing the process.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct UnimplementedRegisters {
     pub arch_name: &'static str,
 }
@@ -673,7 +673,7 @@ fn cpu_registers_to_json(regs: &dyn Registers) -> String {
 }
 
 /// LED state. Represents board-specific LED configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LedStates {
     /// No user-visible LEDs on this board.
     None,
@@ -694,7 +694,7 @@ mod tests {
 
     /// Minimal `Registers` stub returning a fixed two-entry set for
     /// exercising `cpu_registers_to_json` and the CPU section shape.
-    #[derive(Debug)]
+    #[derive(Debug, serde::Serialize, serde::Deserialize)]
     struct TinyRegs;
 
     impl Registers for TinyRegs {

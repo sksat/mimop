@@ -14,7 +14,7 @@
 ///
 /// Implements the DHCSR/DCRSR/DCRDR protocol that probe-rs uses to
 /// read/write CPU registers and control halt/resume/step.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CoreDebugRegs {
     c_debugen: bool,
     c_halt: bool,
@@ -155,7 +155,7 @@ impl CoreDebugRegs {
 }
 
 /// Action requested by a DCRSR write.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DcrsrAction {
     ReadReg { reg: u16 },
     WriteReg { reg: u16, value: u32 },
@@ -163,7 +163,7 @@ pub enum DcrsrAction {
 
 /// BP_MATCH / REPLACE field (bits `[31:30]` of FP_COMP).
 /// Controls halfword-granularity breakpoints for Thumb code.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BpMatch {
     #[default]
     Remap,
@@ -193,7 +193,7 @@ impl BpMatch {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct FpbComparator {
     address: u32,
     enabled: bool,
@@ -205,9 +205,10 @@ struct FpbComparator {
 /// `N` is the number of comparators, which varies by SoC:
 /// - Cortex-M0/M0+: up to 4
 /// - Cortex-M3/M4/M7: up to 8 code + 2 literal
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FpbUnit<const N: usize> {
     enabled: bool,
+    #[serde(with = "crate::state::array")]
     comparators: [FpbComparator; N],
 }
 

@@ -12,7 +12,7 @@
 /// - VTOR (0xE000ED08): Vector Table Offset Register
 /// - AIRCR (0xE000ED0C): Application Interrupt and Reset Control (stub)
 /// - SCR (0xE000ED10): System Control Register (stub)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Nvic<const N: usize> {
     enabled: u32,
     pending: u32,
@@ -20,6 +20,7 @@ pub struct Nvic<const N: usize> {
     // A whole-NVIC restore can drop latches without a clear call, so any
     // future restore path must set this conservatively.
     latch_dropped: bool,
+    #[serde(with = "essiun_core::state::array")]
     priority: [u8; N], // 2-bit priority per IRQ (stored in upper 2 bits of byte)
     vtor: u32,
 }

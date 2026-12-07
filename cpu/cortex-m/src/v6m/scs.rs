@@ -5,7 +5,7 @@
 use super::nvic::Nvic;
 use super::systick::{self, SysTick};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// ARMv6-M B1.5 exception identities used by arbitration and vector lookup.
 pub enum Exception {
     /// Non-maskable interrupt.
@@ -49,7 +49,7 @@ impl Exception {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 /// ARMv6-M B3.4 SCB pending, active, and programmable priority state.
 pub struct Scb {
     pending: u32,
@@ -110,7 +110,7 @@ impl Scb {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 /// Per-core ARMv6-M PPB state; the SoC supplies the reference-clock period.
 pub struct Scs<const N: usize> {
     /// External IRQ state (ARMv6-M B3.4.3).

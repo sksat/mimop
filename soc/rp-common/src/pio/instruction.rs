@@ -8,7 +8,7 @@
 //! Reference: RP2040 Datasheet §3.4, pico-sdk pio_instructions.h
 
 /// Decoded PIO instruction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PioInstruction {
     pub opcode: Opcode,
     pub delay: u8,
@@ -16,7 +16,7 @@ pub struct PioInstruction {
 }
 
 /// Side-set configuration for decoding `bits[12:8]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SideSetConfig {
     /// Number of side-set data bits (0-5).
     pub count: u8,
@@ -39,7 +39,7 @@ impl SideSetConfig {
 }
 
 /// PIO opcode variants with their operands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Opcode {
     Jmp {
         condition: JmpCondition,
@@ -86,7 +86,7 @@ pub enum Opcode {
 
 // --- JMP condition codes (bits[7:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum JmpCondition {
     Always = 0,
@@ -101,7 +101,7 @@ pub enum JmpCondition {
 
 // --- WAIT source (bits[6:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum WaitSource {
     Gpio = 0,
@@ -112,7 +112,7 @@ pub enum WaitSource {
 
 // --- IN source (bits[7:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum InSource {
     Pins = 0,
@@ -126,7 +126,7 @@ pub enum InSource {
 
 // --- OUT destination (bits[7:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum OutDestination {
     Pins = 0,
@@ -141,7 +141,7 @@ pub enum OutDestination {
 
 // --- MOV destination (bits[7:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum MovDestination {
     Pins = 0,
@@ -156,7 +156,7 @@ pub enum MovDestination {
 
 // --- MOV operation (bits[4:3]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum MovOp {
     None = 0,
@@ -167,7 +167,7 @@ pub enum MovOp {
 
 // --- MOV source (bits[2:0]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum MovSource {
     Pins = 0,
@@ -182,7 +182,7 @@ pub enum MovSource {
 
 // --- SET destination (bits[7:5]) ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum SetDestination {
     Pins = 0,

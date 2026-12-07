@@ -19,7 +19,7 @@ pub mod systick;
 pub trait V6mProfile: 'static + Copy + std::fmt::Debug + Eq + Default {}
 
 /// Cortex-M0+ profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CortexM0Plus;
 
 impl V6mProfile for CortexM0Plus {}

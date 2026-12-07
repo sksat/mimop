@@ -40,7 +40,7 @@
 //! RCP-salt wait the ROM performs before that first 0.
 
 /// FIFO handshake state machine driving Core 1 launch.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Core1BootProtocol {
     state: BootState,
     vtor: u32,
@@ -48,7 +48,7 @@ pub struct Core1BootProtocol {
 }
 
 /// The word the ROM waits for next.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum BootState {
     /// It has (re)sent 0 and waits for the 1 (a 0 restarts).
     #[default]
@@ -60,7 +60,7 @@ enum BootState {
 
 /// Action the system layer must take in response to one FIFO write
 /// during the handshake.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BootAction {
     /// Push `value` onto core 0's RX FIFO: the ROM's echo of an accepted
     /// word, or 0 when the ROM restarts the handshake.

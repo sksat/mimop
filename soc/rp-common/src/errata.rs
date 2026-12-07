@@ -4,13 +4,13 @@ use std::fmt;
 use std::str::FromStr;
 
 /// RP2040 silicon stepping, which also selects its boot ROM revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Rp2040Stepping {
     B0,
     B1,
     B2,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// RP2350 silicon stepping, which also selects its boot ROM revision.
 pub enum Rp2350Stepping {
     A2,
@@ -18,12 +18,12 @@ pub enum Rp2350Stepping {
     A4,
 }
 /// A chip stepping, distinct from the numeric CHIP_ID revision and ROM version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Stepping {
     Rp2040(Rp2040Stepping),
     Rp2350(Rp2350Stepping),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Package used to select package-specific defects.
 pub enum Package {
     Qfn56,
@@ -31,14 +31,14 @@ pub enum Package {
     Qfn80,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// The physical variant whose errata defaults are selected at construction.
 pub struct ChipVariant {
     pub stepping: Stepping,
     pub package: Package,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ErrataError {
     InvalidPackage {
         package: Package,
@@ -171,13 +171,13 @@ impl FromStr for Package {
 }
 
 /// Whether the defect is in fabricated hardware or the mask ROM program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DefectKind {
     Silicon,
     Bootrom,
 }
 /// ForceOn is supported for Modelled and Partial entries; ForceOff selects the documented erratum-free behaviour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelStatus {
     Modelled,
     Partial(&'static str),
@@ -210,16 +210,16 @@ impl ErratumInfo {
                 .is_none_or(|package| package == variant.package)
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Bit position in the owning SoC's ERRATA table.
 pub struct ErratumIndex(pub u8);
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// ForceOff selects documented erratum-free behaviour even on affected steppings.
 pub enum Override {
     ForceOn,
     ForceOff,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ErratumOverride {
     pub id: String,
     pub action: Override,
@@ -241,7 +241,7 @@ impl FromStr for ErratumOverride {
         })
     }
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ErrataConfig {
     pub variant: ChipVariant,
     pub overrides: Vec<ErratumOverride>,
@@ -261,7 +261,7 @@ impl ErrataConfig {
         self
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ErrataSet(u64);
 impl ErrataSet {
     pub const fn has(self, index: ErratumIndex) -> bool {

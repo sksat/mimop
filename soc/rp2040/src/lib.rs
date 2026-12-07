@@ -28,6 +28,7 @@ pub mod rtc;
 pub mod sio;
 pub mod snapshot;
 pub mod spi;
+pub mod state;
 pub mod stubs;
 pub mod system;
 pub mod timer;

@@ -54,14 +54,18 @@ pub const DEFAULT_SYS_CLK_HZ: u64 = 125_000_000;
 /// *paused* emulator would hold indefinitely).
 pub const RX_PENDING_CAP: usize = 512;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Uart {
     tx_fifo: VecDeque<u8>,
     tx_shift: Option<(u8, u64)>,
     tx_output: Vec<u8>,
     tx_frame_phase_acc: u64,
     tx_wire_enabled: bool,
+    // Cache: refresh_wire_state derives this from UART control registers.
+    #[serde(skip)]
     tx_capacity_cached: usize,
+    // Cache: refresh_wire_state derives this from the in-flight wire state.
+    #[serde(skip)]
     next_wire_due: u64,
     rt_due: Option<u64>,
     ifls: u32,
@@ -83,6 +87,8 @@ pub struct Uart {
     /// [`Uart::enqueue_rx_paced`] / [`Uart::commit_due_rx`].
     sys_clk_hz: u64,
     ref_clk_hz: u64,
+    // Host diagnostic: records whether an observation bypassed wire timing.
+    #[serde(skip)]
     host_drain_bypassed_wire: bool,
     /// Bytes on the virtual RX wire, ordered by absolute commit tick.
     rx_pending: VecDeque<PendingRx>,
@@ -99,14 +105,14 @@ pub struct Uart {
 /// `due` is an absolute virtual tick frozen at enqueue time: the frame is
 /// already on the wire, so a later reprogramming of UARTIBRD/UARTFBRD must
 /// not retime it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     byte: u8,
     due: u64,
 }
 
 /// Outcome of [`Uart::enqueue_rx_paced`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RxEnqueue {
     /// Byte accepted; it lands in the RX FIFO at tick `due`.
     Accepted { due: u64 },
@@ -180,6 +186,21 @@ const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
 
 impl Uart {
+    /// Rebuild wire scheduling caches from restored registers and queues.
+    pub fn restore_caches(&mut self) {
+        self.refresh_wire_state();
+        self.host_drain_bypassed_wire = false;
+    }
+
+    /// Reject impossible queue sizes before resuming execution.
+    pub fn valid_saved_state(&self) -> bool {
+        self.tx_fifo.len() <= TX_FIFO_SIZE
+            && self.rx_fifo.len() <= RX_FIFO_SIZE
+            && self.rx_pending.len() <= RX_PENDING_CAP
+            && self.sys_clk_hz != 0
+            && self.ref_clk_hz != 0
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

@@ -43,13 +43,17 @@ use essiun_core::time::Tick;
 /// - `BHigh`: counter advances on the divided clock while the B pin is high.
 /// - `BRising`: counter advances by one on each 0->1 transition.
 /// - `BFalling`: counter advances by one on each 1->0 transition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Pwm {
     layout: PwmLayout,
     slices: [Slice; 12],
     /// Enabled slices, mirrored from CSR.EN.
+    // Cache: derived from the per-slice CSR registers.
+    #[serde(skip)]
     enabled_mask: u16,
     /// Enabled slices whose divided clock advances during `step`.
+    // Cache: derived from CSR.EN and DIVMODE.
+    #[serde(skip)]
     stepping_mask: u16,
     /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
     intr: u16,
@@ -64,7 +68,7 @@ pub const NUM_SLICES: usize = 8;
 
 /// Register map variant. RP2350 has 12 slices, moves EN/INTR to 0xF0/0xF4
 /// and splits the interrupt into two banks (IRQ0_* / IRQ1_*) that share INTR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PwmLayout {
     RP2040,
     RP2350,
@@ -103,7 +107,7 @@ const CSR_WRITE_MASK: u32 =
 ///
 /// All four modes are functionally wired. Non-free-running modes consume the
 /// B-pin level/edge supplied via [`Pwm::observe_b_pin`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum DivMode {
     /// Free-running: counter advances on the divided system clock.
     FreeRunning,
@@ -128,7 +132,7 @@ impl DivMode {
 }
 
 /// Per-slice PWM state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Slice {
     csr: u32,
     /// 8.4 fixed-point divider: INT in [11:4], FRAC in [3:0]. Reset value 1.0.
@@ -296,6 +300,11 @@ impl Default for Pwm {
 }
 
 impl Pwm {
+    /// Rebuild exact scheduler masks from the restored slice registers.
+    pub fn restore_caches(&mut self) {
+        self.refresh_masks();
+    }
+
     pub fn new() -> Self {
         Self::with_layout(PwmLayout::RP2040)
     }

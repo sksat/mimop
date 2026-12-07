@@ -40,8 +40,8 @@ use crate::xosc::Xosc;
 use crate::{psm::Psm, resets::Resets, vreg::Vreg};
 
 /// Boot parameters saved from `load_elf()` for debugger reset.
-#[derive(Debug, Clone)]
-struct BootParams {
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BootParams {
     entry_point: u32,
     initial_sp: u32,
     vtor: u32,
@@ -55,6 +55,7 @@ struct BootParams {
 /// `DmaController` deliberately stays OUT of this struct: DMA is both a
 /// peripheral and a bus master, so `step_dma` must borrow `&mut dma`
 /// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
     sysinfo_variant: ChipVariant,
     pub sio: Sio,
@@ -120,8 +121,8 @@ const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 const CPU_EFFECT_SIO_SETTLE: u32 = 1 << 7;
 
 /// A FIFO write the core 1 boot ROM has not completed yet.
-#[derive(Clone, Copy)]
-struct RomSend {
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RomSend {
     word: u32,
     launch: Option<(u32, u32, u32)>,
 }
@@ -151,8 +152,8 @@ fn write_psm(
 /// Side effects of one subsystem step, propagated from the bus views back
 /// to the step loop. Grouped behind a single `&mut` for the same
 /// construction-cost reason as [`Peripherals`].
-#[derive(Default)]
-struct StepEffects {
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct StepEffects {
     /// Dirty flag for GPIO output resolution. Set when SIO/PIO/IO_BANK0
     /// writes may have changed GPIO output or FUNCSEL configuration.
     /// When false, `resolve_gpio()` is skipped in `step_one()`.
@@ -165,10 +166,14 @@ struct StepEffects {
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL); consumed by the fused loop,
     /// which may then try a polling fast-forward. A stale value is harmless:
     /// the fast-forward proves everything itself.
+    // Performance-only proof hint; a cold hint can only miss a fast-forward.
+    #[serde(skip)]
     poll_hint: bool,
     /// Set together with `poll_hint` by a CPU read of a TIMER time register
     /// (TIMEHR, TIMELR, TIMERAWH, TIMERAWL). Performance-only dispatch hint
     /// for the polling fast-forward; a stale value is harmless.
+    // Performance-only timer polling hint.
+    #[serde(skip)]
     poll_timer: bool,
     /// Ends a quiet batch tick through the full tail when an access can
     /// affect another block, a fault occurs, or CPU control flow needs it.
@@ -182,6 +187,8 @@ struct StepEffects {
     /// allowed only with both PIO IRQ routes disabled. Local FIFO accesses do
     /// not change SM deadlines; IRQ settling is gated on routing. All PIO
     /// reads except RXF use the immutable register path.
+    // Performance-only batch exit hint, overwritten on batch entry.
+    #[serde(skip)]
     batch_break: bool,
 }
 
@@ -1979,6 +1986,7 @@ pub struct Rp2040System {
     /// board fixed wiring and external circuit / test injection layers.
     board_gpio_input: u32,
     /// Profiling counters for hotpath instrumentation.
+    // Diagnostic counters have no effect on emulated execution.
     pub profile: ProfileCounters,
     /// Circuit-level GPIO input (injected by external circuit runtime).
     /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
@@ -1987,10 +1995,12 @@ pub struct Rp2040System {
     /// Per-step bus side effects (GPIO dirty, FIFO events).
     effects: StepEffects,
     /// Set only when the current CPU-only window exits through a DMA slot.
+    // Performance-only exit flag is consumed inside a run window.
     batch_dma_escaped: bool,
     halted: bool,
     fault_policy: FaultPolicy,
     lockup_report: Option<LockupReport>,
+    // Cache: refreshed from watchdog and SysTick after decoding.
     next_system_deadline: u64,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -2002,10 +2012,12 @@ pub struct Rp2040System {
     rom_send: Option<RomSend>,
     /// Per-core debugger halt flags (separate from error `halted`).
     /// When set, the corresponding core skips execution in `step_one()`.
+    // Host debugger state must be re-applied after restore.
     debug_halted: [bool; 2],
     /// Per-core flag to skip breakpoint check for one iteration after resume.
     /// Set by `resume()` when the core is currently at a breakpoint address,
     /// so that `run_until_stop()` executes the instruction before re-checking.
+    // Host debugger resume hint.
     skip_bp_once: [bool; 2],
     /// Per-core flag indicating that exception entry was attempted last tick
     /// but deferred due to stack-frame bank contention. While set, the core's
@@ -2015,8 +2027,10 @@ pub struct Rp2040System {
     /// the flag) or defers again (keeps the flag set). Phase F-3 P2 fix.
     pub(crate) pending_exception_entry: [bool; 2],
     /// Software breakpoint address → ID mapping.
+    // Host software breakpoint table must be re-applied after restore.
     breakpoints: HashMap<u32, BreakpointId>,
     /// Next breakpoint ID to assign.
+    // Host breakpoint identifier sequence.
     next_bp_id: u32,
     /// Per-core CoreDebug register state (DHCSR/DCRSR/DCRDR/DEMCR).
     /// Accessed via PPB MMIO at 0xE000_EDF0–0xE000_EDFC.
@@ -2054,7 +2068,249 @@ impl Default for Rp2040System {
     }
 }
 
+impl essiun_core::state::SaveState for Rp2040System {
+    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state(
+            "essiun-rp2040",
+            &postcard::to_allocvec(&self.variant)
+                .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+            crate::state::RP2040_STATE_SCHEMA_VERSION,
+            &self.to_state(),
+        )
+    }
+
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2040StateV1>(
+            bytes,
+            "essiun-rp2040",
+            crate::state::RP2040_STATE_SCHEMA_VERSION,
+        )?;
+        let new = Self::from_state(state)?;
+        let variant = postcard::to_allocvec(&new.variant)
+            .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
+        if variant != header.variant {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "variant header mismatch".into(),
+            ));
+        }
+        *self = new;
+        Ok(())
+    }
+}
+
 impl Rp2040System {
+    /// Capture architectural state without an envelope.
+    pub fn to_state(&self) -> crate::state::Rp2040StateV1 {
+        let Self {
+            core0,
+            core1,
+            bus,
+            periph,
+            dma,
+            current_tick,
+            resolved_gpio,
+            external_gpio_input,
+            board_gpio_input,
+            profile: _, // diagnostic counter: restarts at zero
+            circuit_gpio_input,
+            effects,
+            batch_dma_escaped: _, // performance-only run window flag
+            halted,
+            fault_policy,
+            lockup_report,
+            next_system_deadline: _, // cache: refresh_system_deadline reconstructs it
+            halt_reason,
+            boot_protocol,
+            rom_send,
+            debug_halted: _, // host-side: debugger re-applies halt state
+            skip_bp_once: _, // host-side: debugger resume hint
+            pending_exception_entry,
+            breakpoints: _, // host-side: debugger re-applies software breakpoints
+            next_bp_id: _,  // host-side: fresh breakpoint IDs after restore
+            core_debug,
+            fpb,
+            boot_params,
+            batched_ticks: _,      // diagnostic counter
+            fused_ticks: _,        // diagnostic counter
+            poll_ff_ticks: _,      // diagnostic counter
+            poll_ff_armed: _,      // performance-only exact fast-forward selection
+            poll_ff_backoff: _,    // performance-only exact fast-forward hint
+            poll_lap_cache: _,     // cache: a cold proof is safe
+            fused_dual_ticks: _,   // diagnostic counter
+            batch_exits: _,        // diagnostic counter
+            code_cache_flushes: _, // diagnostic counter
+            errata,
+            variant,
+        } = self;
+        let Peripherals {
+            sysinfo_variant,
+            sio,
+            timer,
+            adc,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            pio0,
+            pio1,
+            pwm,
+            rtc,
+            io_bank0,
+            stubs,
+            clocks,
+            xosc,
+            pll_sys,
+            pll_usb,
+            watchdog,
+            leniency,
+            psm,
+            resets,
+            vreg,
+            uart_clock_refresh_at,
+        } = periph;
+        // Every peripheral field is carried by the typed aggregate.
+        let _ = (
+            sysinfo_variant,
+            sio,
+            timer,
+            adc,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            pio0,
+            pio1,
+            pwm,
+            rtc,
+            io_bank0,
+            stubs,
+            clocks,
+            xosc,
+            pll_sys,
+            pll_usb,
+            watchdog,
+            leniency,
+            psm,
+            resets,
+            vreg,
+            uart_clock_refresh_at,
+        );
+        crate::state::Rp2040StateV1 {
+            core0: core0.clone(),
+            core1: core1.clone(),
+            bus: bus.clone(),
+            periph: periph.clone(),
+            dma: dma.clone(),
+            current_tick: *current_tick,
+            resolved_gpio: resolved_gpio.clone(),
+            external_gpio_input: *external_gpio_input,
+            board_gpio_input: *board_gpio_input,
+            circuit_gpio_input: *circuit_gpio_input,
+            effects: effects.clone(),
+            halted: *halted,
+            fault_policy: *fault_policy,
+            lockup_report: lockup_report.clone(),
+            halt_reason: halt_reason.clone(),
+            boot_protocol: boot_protocol.clone(),
+            rom_send: *rom_send,
+            pending_exception_entry: *pending_exception_entry,
+            core_debug: core_debug.clone(),
+            fpb: fpb.clone(),
+            boot_params: boot_params.clone(),
+            errata: *errata,
+            variant: *variant,
+        }
+    }
+
+    /// Build a fresh system after validating serialized memory geometry.
+    pub fn from_state(
+        state: crate::state::Rp2040StateV1,
+    ) -> Result<Self, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        let mut system = Self::new();
+        system.core0 = state.core0;
+        system.core1 = state.core1;
+        system.bus = state.bus;
+        system.periph = state.periph;
+        system.dma = state.dma;
+        system.current_tick = state.current_tick;
+        system.resolved_gpio = state.resolved_gpio;
+        system.external_gpio_input = state.external_gpio_input;
+        system.board_gpio_input = state.board_gpio_input;
+        system.circuit_gpio_input = state.circuit_gpio_input;
+        system.effects = state.effects;
+        system.halted = state.halted;
+        system.fault_policy = state.fault_policy;
+        system.lockup_report = state.lockup_report;
+        system.halt_reason = state.halt_reason;
+        system.boot_protocol = state.boot_protocol;
+        system.rom_send = state.rom_send;
+        system.pending_exception_entry = state.pending_exception_entry;
+        system.core_debug = state.core_debug;
+        system.fpb = state.fpb;
+        system.boot_params = state.boot_params;
+        system.errata = state.errata;
+        system.variant = state.variant;
+        let map = crate::bus::RP2040_MEMORY_MAP;
+        let expected_stubs = crate::stubs::create_all_stubs();
+        if system.bus.rom().size() != map.rom_size
+            || system.bus.xip().size() != map.xip_size
+            || system.bus.sram().size() != map.sram_size
+            || system.bus.rom().base() != map.rom_base
+            || system.bus.xip().base() != map.xip_base
+            || system.bus.sram().base() != map.sram_base
+            || !system.bus.rom().is_read_only()
+            || !system.bus.xip().is_read_only()
+            || system.bus.sram().is_read_only()
+            || system.periph.io_bank0.pin_count() != 30
+            || system.periph.sysinfo_variant != system.variant
+            || !matches!(
+                system.variant.stepping,
+                essiun_rp_common::errata::Stepping::Rp2040(_)
+            )
+            || system.periph.stubs.len() != expected_stubs.len()
+            || !system
+                .periph
+                .stubs
+                .iter()
+                .zip(&expected_stubs)
+                .all(|(actual, expected)| actual.geometry() == expected.geometry())
+            || !system.periph.adc.valid_saved_state()
+            || system.periph.pwm.num_slices() != crate::pwm::NUM_SLICES
+            || !system.periph.sio.fifo.valid_saved_state()
+            || !system.periph.uart0.valid_saved_state()
+            || !system.periph.uart1.valid_saved_state()
+            || !system.periph.pio0.valid_saved_state()
+            || !system.periph.pio1.valid_saved_state()
+        {
+            return Err(StateError::InvalidState("RP2040 state geometry".into()));
+        }
+        if !system.periph.io_bank0.restore_caches() {
+            return Err(StateError::InvalidState(
+                "IO_BANK0 function selectors".into(),
+            ));
+        }
+        system.periph.pwm.restore_caches();
+        system.periph.uart0.restore_caches();
+        system.periph.uart1.restore_caches();
+        system.periph.sio.fifo.restore_caches();
+        system.dma.restore_caches();
+        system.periph.pio0.restore_caches();
+        system.periph.pio1.restore_caches();
+        system.bus.clear_code_lines();
+        system.refresh_system_deadline();
+        Ok(system)
+    }
+
+    /// Fork the emulator without encoding an envelope.
+    pub fn fork(&self) -> Self {
+        Self::from_state(self.to_state()).expect("valid RP2040 state")
+    }
+
     pub fn new() -> Self {
         Self::with_errata(ErrataConfig::new(ChipVariant::rp2040_default()))
             .expect("default RP2040 errata")

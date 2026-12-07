@@ -3,14 +3,14 @@ use std::marker::PhantomData;
 use super::V6mProfile;
 
 /// CPU execution mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExecMode {
     Thread,
     Handler,
 }
 
 /// APSR (Application Program Status Register) flags.
-#[derive(Clone, Copy, Eq, Default)]
+#[derive(Clone, Copy, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Apsr<P: V6mProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
@@ -84,7 +84,7 @@ impl<P: V6mProfile> Apsr<P> {
 /// - SP is stored as MSP/PSP; `sp()` returns the active one based on CONTROL.SPSEL and mode
 /// - `lr`: Link Register (R14)
 /// - `pc`: Program Counter (R15) — stores current instruction address
-#[derive(Debug, Eq)]
+#[derive(Debug, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Registers<P: V6mProfile> {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
@@ -287,7 +287,7 @@ impl<P: V6mProfile> essiun_core::board::Registers for Registers<P> {
 /// Cortex-M0+ CPU state.
 ///
 /// Contains the register file (`reg`) plus execution control state.
-#[derive(Debug, Default, Eq)]
+#[derive(Debug, Default, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CpuState<P: V6mProfile> {
     /// Register file.
     pub reg: Registers<P>,

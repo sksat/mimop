@@ -112,7 +112,7 @@ const MAX_CODE: u32 = 0xFFF;
 const TEMP_SENSOR_DEFAULT_CODE: u16 = 876;
 
 /// Package and clock configuration for the shared ADC model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AdcLayout {
     inputs: u8,
     temp_input: u8,
@@ -156,7 +156,7 @@ impl AdcLayout {
 }
 
 /// RP ADC model; [`AdcLayout`] selects the RP2040 or RP2350 package.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Adc {
     layout: AdcLayout,
     // --- CS fields ---
@@ -225,6 +225,15 @@ impl Default for Adc {
 }
 
 impl Adc {
+    /// Guard indices used by the conversion FIFO after untrusted restore.
+    pub fn valid_saved_state(&self) -> bool {
+        self.fifo_head < FIFO_DEPTH
+            && self.fifo_len <= FIFO_DEPTH
+            && (1..=self.input_mv.len() as u8).contains(&self.layout.inputs)
+            && self.layout.temp_input < self.input_mv.len() as u8
+            && self.layout.sys_clk_hz != 0
+    }
+
     /// Host analog inputs survive a peripheral reset.
     pub fn reset_keep_host_inputs(&mut self) {
         let input_mv = self.input_mv;

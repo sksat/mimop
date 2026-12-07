@@ -23,6 +23,7 @@ test-support = []
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
+serde = { workspace = true }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }

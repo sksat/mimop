@@ -9,7 +9,7 @@
 ///
 /// Provides typed accessors for per-pin queries instead of raw `u32` bit manipulation.
 /// RP2040 has GPIO0-29 (30 pins).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct GpioState {
     out: u32,
     oe: u32,

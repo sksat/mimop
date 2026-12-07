@@ -1,6 +1,6 @@
 //! Explicitly reported RP2040 model deviations.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Leniency {
     UartFallbackClock,
@@ -32,7 +32,7 @@ impl Leniency {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct LeniencyBits(u32);
 impl LeniencyBits {
     pub fn record(&mut self, item: Leniency) {

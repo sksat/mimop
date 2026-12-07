@@ -3,7 +3,7 @@
 use crate::bus::WriteKind;
 use crate::xosc::XOSC_HZ;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Pll {
     base: u32,
     cs: u32,

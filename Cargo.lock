@@ -995,7 +995,9 @@ dependencies = [
 name = "essiun-core"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "defmt-decoder",
+ "postcard",
  "proptest",
  "serde",
  "toml 1.0.6+spec-1.1.0",
@@ -1008,6 +1010,7 @@ dependencies = [
  "essiun-core",
  "essiun-testkit",
  "proptest",
+ "serde",
  "toml 1.0.6+spec-1.1.0",
 ]
 
@@ -1054,6 +1057,7 @@ name = "essiun-peripheral-ip"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "serde",
 ]
 
 [[package]]
@@ -1064,6 +1068,7 @@ dependencies = [
  "essiun-peripheral-ip",
  "object 0.38.1",
  "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -1095,6 +1100,7 @@ dependencies = [
 name = "essiun-rp2040"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "criterion",
  "essiun-core",
  "essiun-cortex-m",
@@ -1103,8 +1109,10 @@ dependencies = [
  "essiun-testkit",
  "gdbstub",
  "object 0.38.1",
+ "postcard",
  "probe-rs",
  "proptest",
+ "serde",
 ]
 
 [[package]]

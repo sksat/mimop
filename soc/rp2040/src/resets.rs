@@ -6,7 +6,7 @@ use crate::bus::WriteKind;
 
 const RESET_MASK: u32 = 0x01ff_ffff;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Resets {
     reset: u32,
     wdsel: u32,

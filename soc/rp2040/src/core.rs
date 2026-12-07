@@ -17,19 +17,44 @@ use essiun_cortex_m::v6m::scs::Scs;
 pub type RpScs = Scs<32>;
 
 /// Instruction that suspended execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepKind {
     Wfe,
     Wfi,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Core {
     pub cpu: CpuState,
     pub scs: RpScs,
+    // Cache: a cold cache is correct after restore and avoids stale instruction bytes.
+    #[serde(skip, default = "DecodeCache::new")]
     decode_cache: DecodeCache,
     event_register: bool,
     sleep_kind: Option<SleepKind>,
     running: bool,
+}
+
+impl Clone for Core {
+    fn clone(&self) -> Self {
+        let Self {
+            cpu,
+            scs,
+            decode_cache: _, // cache: a cold decode cache avoids stale instructions
+            event_register,
+            sleep_kind,
+            running,
+        } = self;
+        Self {
+            cpu: cpu.clone(),
+            scs: scs.clone(),
+            // A clone must not inherit stale decoded instructions.
+            decode_cache: DecodeCache::new(),
+            event_register: *event_register,
+            sleep_kind: *sleep_kind,
+            running: *running,
+        }
+    }
 }
 
 impl Core {

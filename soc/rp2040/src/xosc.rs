@@ -5,7 +5,7 @@ use crate::timer::SYS_CLK_HZ;
 
 pub const XOSC_HZ: u64 = 12_000_000;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Xosc {
     ctrl: u32,
     dormant: u32,

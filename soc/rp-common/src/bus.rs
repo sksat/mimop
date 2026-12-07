@@ -10,7 +10,7 @@ use crate::memory::FlatMemory;
 /// 0x00000000, XIP at 0x10000000, SRAM at 0x20000000 — each in its own
 /// 256MB nibble, which [`SimpleBus`]'s dispatch relies on); sizes differ
 /// per SoC (RP2040: 16KB/2MB/264KB, RP2350: 32KB/up-to-16MB/520KB).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct MemoryMap {
     pub rom_base: u32,
     pub rom_size: usize,
@@ -23,6 +23,7 @@ pub struct MemoryMap {
 /// SimpleBus: address routing for memory regions.
 /// Does NOT own peripherals — just memory and address decode.
 /// Peripherals are dispatched by the SoC's system bus.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SimpleBus {
     /// ROM, XIP and SRAM, indexed by [`SimpleBus::ROM`] / [`SimpleBus::XIP`] /
     /// [`SimpleBus::SRAM`] (also the address nibble `address >> 28`).

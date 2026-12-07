@@ -13,7 +13,7 @@ use essiun_core::time::Tick;
 /// - ALARM0-3 (0x10-0x1C)
 /// - ARMED (0x20)
 /// - INTE/INTF/INTS (0x38/0x3C/0x40)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Timer {
     /// Counter offset: actual_time = virtual_time_us + offset
     offset: i64,

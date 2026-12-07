@@ -1,5 +1,5 @@
 /// Flat memory region with a base address and optional read-only flag.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FlatMemory {
     data: Vec<u8>,
     base: u32,

@@ -11,7 +11,7 @@ use super::instruction::*;
 // ---------------------------------------------------------------------------
 
 /// PIO state machine execution state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmState {
     /// Program counter (0-31).
     pub pc: u8,
@@ -63,7 +63,7 @@ impl SmState {
 }
 
 /// Reason why a state machine is stalled.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StallReason {
     /// WAIT for GPIO/pin/IRQ condition not yet met.
     Wait,
@@ -84,7 +84,7 @@ pub enum StallReason {
 }
 
 /// PIO state machine configuration (from SMx_* registers).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmConfig {
     /// Side-set configuration.
     pub side_set: SideSetConfig,
@@ -180,7 +180,7 @@ impl SmConfig {
 ///
 /// Each SM has a 4-entry TX FIFO and 4-entry RX FIFO.
 /// FIFOs can be joined to create a single 8-entry FIFO in one direction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PioFifo {
     tx: [u32; 8],
     rx: [u32; 8],
@@ -195,6 +195,8 @@ pub struct PioFifo {
     /// RX depth (4 normally, 8 if joined RX).
     rx_depth: usize,
     /// FSTAT bits for this SM at bit positions 0, 8, 16, and 24.
+    // Cache: FSTAT is derived from FIFO levels and configured depths.
+    #[serde(skip)]
     status: u32,
 }
 
@@ -217,6 +219,22 @@ impl Default for PioFifo {
 }
 
 impl PioFifo {
+    /// Recompute the FIFO status bits after restoring levels and geometry.
+    pub fn restore_caches(&mut self) {
+        self.refresh_status();
+    }
+
+    /// Reject indices and depths that would make a later FIFO access panic.
+    pub fn valid_saved_state(&self) -> bool {
+        matches!((self.tx_depth, self.rx_depth), (4, 4) | (8, 0) | (0, 8))
+            && self.tx_read < self.tx_depth.max(1)
+            && self.tx_write < self.tx_depth.max(1)
+            && self.rx_read < self.rx_depth.max(1)
+            && self.rx_write < self.rx_depth.max(1)
+            && self.tx_count <= self.tx_depth
+            && self.rx_count <= self.rx_depth
+    }
+
     #[inline]
     fn recompute_status(&self) -> u32 {
         u32::from(self.rx_count >= self.rx_depth)
@@ -375,7 +393,7 @@ impl PioFifo {
 ///
 /// Accumulated during execution, committed atomically by the PIO block
 /// after all SMs at the same tick have been stepped.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct GpioPending {
     /// Pins to set (value).
     pub pin_values: u32,
@@ -476,7 +494,7 @@ fn resolve_irq_relative(index: u8, sm_index: u8) -> u8 {
 }
 
 /// Result of executing one instruction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExecResult {
     /// Instruction executed normally. PC should advance (or was set by JMP/MOV PC/OUT PC).
     Ok,

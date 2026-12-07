@@ -1,0 +1,318 @@
+use essiun_core::state::SaveState;
+use essiun_core::time::Tick;
+use essiun_rp2040::system::Rp2040System;
+use proptest::prelude::*;
+
+fn loop_firmware() -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    let base = 0x2000_0100;
+    // ADDS r0, #1; B to the first instruction.
+    sys.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
+    sys.core0.cpu.pc = base;
+    sys
+}
+
+fn uart_firmware() -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    let base = 0x2000_0100;
+    // LDR literal UART0_DR; MOVS 'A'; STR; B back to MOVS.
+    sys.bus
+        .sram_mut()
+        .load(base, &[0x02, 0x49, 0x41, 0x20, 0x08, 0x60, 0xfc, 0xe7]);
+    sys.bus
+        .sram_mut()
+        .load(base + 12, &0x4003_4000u32.to_le_bytes());
+    sys.core0.cpu.pc = base;
+    sys
+}
+
+fn wfe_firmware() -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    let base = 0x2000_0100;
+    sys.bus.sram_mut().load(base, &[0x20, 0xbf, 0xfe, 0xe7]);
+    sys.core0.cpu.pc = base;
+    sys.core0.clear_event();
+    sys.step_one();
+    assert!(sys.core0.is_wfe_sleeping());
+    sys
+}
+
+fn pending_irq_firmware() -> Rp2040System {
+    let mut sys = loop_firmware();
+    let vtor = 0x2000_1000;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &0x2000_0201u32.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0200, &[0x63, 0x25, 0x70, 0x47]);
+    sys.core0.cpu.sp_main = 0x2004_2000;
+    sys.core0.scs.nvic.write_reg(0xE000_ED08, vtor);
+    sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
+    sys.core0.scs.nvic.set_pending(0);
+    sys
+}
+
+#[test]
+fn sram_loop_continues_after_restore() {
+    let mut uninterrupted = loop_firmware();
+    let mut split = loop_firmware();
+    uninterrupted.run_until(Tick(100));
+    split.run_until(Tick(37));
+    let bytes = split.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&bytes).unwrap();
+    let resaved = restored.save_state().unwrap();
+    assert_eq!(resaved.len(), bytes.len());
+    assert_eq!(
+        resaved.iter().zip(&bytes).position(|(a, b)| a != b),
+        None,
+        "canonical first diff"
+    );
+    while restored.current_tick.0 < 100 && !restored.is_halted() {
+        restored.step_one();
+    }
+    assert_state_bytes_equal(&uninterrupted, &restored);
+}
+
+fn advance(sys: &mut Rp2040System, target: u64, stepped: bool) {
+    if stepped {
+        while sys.current_tick.0 < target && !sys.is_halted() {
+            sys.step_one();
+        }
+    } else {
+        sys.run_until(Tick(target));
+    }
+}
+
+fn drain(sys: &mut Rp2040System) -> [Vec<u8>; 2] {
+    [sys.periph.uart0.drain_tx(), sys.periph.uart1.drain_tx()]
+}
+
+fn assert_state_bytes_equal(a: &Rp2040System, b: &Rp2040System) {
+    let left = a.save_state().unwrap();
+    let right = b.save_state().unwrap();
+    assert_eq!(left.len(), right.len(), "state byte length");
+    assert_eq!(
+        left.iter().zip(&right).position(|(x, y)| x != y),
+        None,
+        "first differing state byte"
+    );
+}
+
+fn continuation(make: impl Fn() -> Rp2040System, split: u64, end: u64, stepped: bool) {
+    let mut reference = make();
+    let mut candidate = make();
+    advance(&mut reference, split, !stepped);
+    advance(&mut candidate, split, stepped);
+    let left = reference.save_state().unwrap();
+    let right = candidate.save_state().unwrap();
+    assert_eq!(
+        left.iter().zip(&right).position(|(a, b)| a != b),
+        None,
+        "pre-restore divergence at {split}"
+    );
+    let mut reference_output = drain(&mut reference);
+    let mut candidate_output = drain(&mut candidate);
+    let saved = candidate.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&saved).unwrap();
+    let resaved = restored.save_state().unwrap();
+    assert_eq!(resaved.len(), saved.len(), "canonical length at {split}");
+    assert_eq!(
+        resaved.iter().zip(&saved).position(|(a, b)| a != b),
+        None,
+        "canonical first diff at {split}"
+    );
+    if restored.current_tick.0 < end && !restored.is_halted() {
+        restored.step_one();
+    }
+    advance(&mut reference, end, stepped);
+    advance(&mut restored, end, !stepped);
+    for (dst, extra) in reference_output.iter_mut().zip(drain(&mut reference)) {
+        dst.extend(extra);
+    }
+    for (dst, extra) in candidate_output.iter_mut().zip(drain(&mut restored)) {
+        dst.extend(extra);
+    }
+    assert_eq!(reference_output, candidate_output, "UART at split {split}");
+    assert_eq!(
+        reference.pin_levels(),
+        restored.pin_levels(),
+        "GPIO at split {split}"
+    );
+    assert_eq!(
+        reference.is_halted(),
+        restored.is_halted(),
+        "halt at split {split}"
+    );
+    assert_eq!(
+        reference.halt_reason(),
+        restored.halt_reason(),
+        "reason at split {split}"
+    );
+    assert_eq!(
+        reference.current_tick, restored.current_tick,
+        "tick at split {split}"
+    );
+    let expected = reference.save_state().unwrap();
+    let actual = restored.save_state().unwrap();
+    assert_eq!(expected.len(), actual.len(), "length at split {split}");
+    assert_eq!(
+        expected.iter().zip(&actual).position(|(a, b)| a != b),
+        None,
+        "first differing byte at split {split}"
+    );
+}
+
+#[test]
+fn hand_assembled_splits_and_fork() {
+    for (split, stepped) in [(1, false), (7, true), (37, false), (99, true)] {
+        continuation(loop_firmware, split, 160, stepped);
+    }
+    let mut original = loop_firmware();
+    advance(&mut original, 41, false);
+    let mut fork = original.fork();
+    assert_state_bytes_equal(&original, &fork);
+    advance(&mut fork, 90, true);
+    assert_ne!(original.save_state().unwrap(), fork.save_state().unwrap());
+    advance(&mut original, 90, false);
+    assert_state_bytes_equal(&original, &fork);
+    fork.bus.sram_mut().load(0x2000_1000, &[0x5a]);
+    assert_eq!(original.bus.sram().as_slice()[0x1000], 0);
+    assert_eq!(fork.bus.sram().as_slice()[0x1000], 0x5a);
+    for (split, stepped) in [(6, true), (40, false), (90, true)] {
+        continuation(uart_firmware, split, 160, stepped);
+    }
+    continuation(wfe_firmware, 1, 50, true);
+    continuation(pending_irq_firmware, 0, 50, false);
+}
+
+#[test]
+fn failed_restore_is_atomic() {
+    let source = loop_firmware().save_state().unwrap();
+    let mut target = Rp2040System::new();
+    advance(&mut target, 11, true);
+    let before = target.save_state().unwrap();
+    let mut bad = source.clone();
+    bad[20] ^= 1;
+    let mut wrong_id = source.clone();
+    wrong_id[19..32].copy_from_slice(b"xssiun-rp2040");
+    let n = wrong_id.len() - 4;
+    let crc = crc32fast::hash(&wrong_id[..n]);
+    wrong_id[n..].copy_from_slice(&crc.to_le_bytes());
+    let mut wrong_schema = source.clone();
+    wrong_schema[11] = 2;
+    let n = wrong_schema.len() - 4;
+    let crc = crc32fast::hash(&wrong_schema[..n]);
+    wrong_schema[n..].copy_from_slice(&crc.to_le_bytes());
+    for bytes in [
+        &bad[..],
+        &source[..source.len() - 1],
+        &wrong_id,
+        &wrong_schema,
+    ] {
+        assert!(target.restore_state(bytes).is_err());
+        assert_eq!(target.save_state().unwrap(), before);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn random_restore_points(mut points in prop::collection::vec(0u64..160, 0..4)) {
+        points.sort_unstable();
+        let mut reference = uart_firmware();
+        let mut candidate = uart_firmware();
+        let mut expected_output = [Vec::new(), Vec::new()];
+        let mut actual_output = [Vec::new(), Vec::new()];
+        for point in points {
+            advance(&mut reference, point, false);
+            advance(&mut candidate, point, true);
+            for (dst, extra) in expected_output.iter_mut().zip(drain(&mut reference)) { dst.extend(extra); }
+            for (dst, extra) in actual_output.iter_mut().zip(drain(&mut candidate)) { dst.extend(extra); }
+            let bytes = candidate.save_state().unwrap();
+            let mut fresh = Rp2040System::new();
+            fresh.restore_state(&bytes).unwrap();
+            candidate = fresh;
+        }
+        advance(&mut reference, 160, false);
+        advance(&mut candidate, 160, true);
+        for (dst, extra) in expected_output.iter_mut().zip(drain(&mut reference)) { dst.extend(extra); }
+        for (dst, extra) in actual_output.iter_mut().zip(drain(&mut candidate)) { dst.extend(extra); }
+        prop_assert_eq!(expected_output, actual_output);
+        prop_assert_eq!(reference.save_state().unwrap(), candidate.save_state().unwrap());
+    }
+}
+
+#[test]
+fn firmware_continuations() {
+    let fixtures = [
+        ("minimal", false, 1200),
+        ("dma_memcpy", true, 6000),
+        ("pio_blink", true, 6000),
+        ("timer_irq", false, 6000),
+        ("multicore_simple", false, 6000),
+        ("watchdog_reboot", true, 6000),
+        ("dma_uart_tx_loop", true, 60_000),
+        ("bare_blink", true, 60_000),
+        ("dualcore_fifo_wait", true, 20_000),
+    ];
+    for (name, c, end) in fixtures {
+        let elf = if c {
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+        } else {
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+        };
+        let Some(elf) = elf else {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "ARM firmware toolchain unavailable",
+            );
+            return;
+        };
+        let make = || {
+            let mut sys = Rp2040System::new();
+            sys.load_elf(&elf).unwrap();
+            sys
+        };
+        if name == "dma_uart_tx_loop" {
+            eprintln!(
+                "saved RP2040 state size: {} bytes",
+                make().save_state().unwrap().len()
+            );
+        }
+        if name == "dma_uart_tx_loop" {
+            let mut probe = make();
+            let mut mid_frame = None;
+            let mut mid_dma = None;
+            for _ in 0..end {
+                let now = probe.current_tick.0;
+                if mid_frame.is_none()
+                    && probe
+                        .periph
+                        .uart0
+                        .next_tx_due(now)
+                        .is_some_and(|due| due > now)
+                {
+                    mid_frame = Some(now);
+                }
+                if mid_dma.is_none() && probe.dma.has_active_channels() {
+                    mid_dma = Some(now);
+                }
+                if mid_frame.is_some() && mid_dma.is_some() {
+                    break;
+                }
+                if probe.step_one().is_none() {
+                    break;
+                }
+            }
+            assert!(mid_frame.is_some(), "UART never had an in-flight frame");
+            assert!(mid_dma.is_some(), "DMA never became active");
+            continuation(make, mid_frame.unwrap(), end, true);
+            continuation(make, mid_dma.unwrap(), end, false);
+        }
+        for (split, stepped) in [(7, false), (129, true), (end / 2, false)] {
+            continuation(make, split, end, stepped);
+        }
+    }
+}

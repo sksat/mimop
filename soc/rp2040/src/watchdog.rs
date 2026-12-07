@@ -15,13 +15,13 @@ const TRIGGER: u32 = 1 << 31;
 const PAUSE_DBG0: u32 = 1 << 25;
 const PAUSE_DBG1: u32 = 1 << 26;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WatchdogCause {
     Timer,
     Force,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Watchdog {
     ctrl: u32,
     reason: u32,

@@ -22,6 +22,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
+serde = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

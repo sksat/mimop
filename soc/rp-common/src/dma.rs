@@ -86,7 +86,7 @@ const INTS3: u32 = 0x43C;
 /// the SoC (12 = RP2040, 16 = RP2350), so [`reg_map`] keys the full offset map
 /// on `N`. If a future SoC ever reuses `N == 16` with a
 /// different layout, promote `reg_map` to take an explicit map argument.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct DmaRegMap {
     /// True when DMA_IRQ_2/3 (INTE2..INTS3) exist as IRQ registers.
     has_irq23: bool,
@@ -160,7 +160,7 @@ pub const TREQ_UNPACED: u8 = 0x3F;
 /// A channel with `TREQ_SEL == DREQ_ADC` is paced by the ADC FIFO DREQ.
 pub const DREQ_ADC: u8 = 36;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct DecodedCtrl {
     en: bool,
     data_size: u32,
@@ -175,7 +175,7 @@ struct DecodedCtrl {
 // DMA Channel
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DmaChannel {
     /// Read address register (live pointer, advances during transfer).
     read_addr: u32,
@@ -185,6 +185,8 @@ pub struct DmaChannel {
     trans_count_reload: u32,
     /// Control register bits.
     ctrl: u32,
+    // Cache: write_ctrl decodes the saved CTRL register.
+    #[serde(skip)]
     decoded: DecodedCtrl,
     /// Remaining transfer count (live counter).
     remaining: u32,
@@ -284,7 +286,7 @@ impl DmaChannel {
 // ---------------------------------------------------------------------------
 
 /// Pending DMA settle phases that can change future channel behaviour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DmaSettleState {
     pub busy_mask: u32,
     pub zero_new: u32,
@@ -305,8 +307,9 @@ pub struct DmaSettleState {
 /// per-channel state is held inline in `[DmaChannel; N]`; the global
 /// interrupt registers remain u32 since both 12-bit and 16-bit
 /// channel-bitmaps fit there.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DmaControllerN<const N: usize> {
+    #[serde(with = "essiun_core::state::array")]
     channels: [DmaChannel; N],
     /// Busy channels; channel number is the bit index.
     busy_mask: u32,
@@ -317,6 +320,8 @@ pub struct DmaControllerN<const N: usize> {
     abort_new: u32,
     abort_ready: u32,
     /// Union of the four settle masks, maintained at each mutation point.
+    // Cache: union of the four settle masks.
+    #[serde(skip)]
     settle_pending: u32,
     last_writer: Option<u8>,
     e5: bool,
@@ -343,6 +348,8 @@ pub struct DmaControllerN<const N: usize> {
     /// IRQ3 force bits (RP2350-only).
     intf3: u32,
     /// Cached: true when any inte/intf is non-zero.
+    // Cache: derived from interrupt enable and force registers.
+    #[serde(skip)]
     irq_any_enabled: bool,
 }
 
@@ -359,6 +366,16 @@ impl<const N: usize> Default for DmaControllerN<N> {
 }
 
 impl<const N: usize> DmaControllerN<N> {
+    /// Rebuild interrupt and settle caches after restoring channel state.
+    pub fn restore_caches(&mut self) {
+        let map = reg_map::<N>();
+        for channel in &mut self.channels {
+            channel.write_ctrl(channel.ctrl, map);
+        }
+        self.settle_pending = self.zero_new | self.zero_ready | self.abort_new | self.abort_ready;
+        self.refresh_irq_cache();
+    }
+
     pub fn new() -> Self {
         Self {
             channels: std::array::from_fn(|_| DmaChannel::new()),
@@ -985,7 +1002,7 @@ fn apply_write(current: u32, value: u32, write_kind: WriteKind) -> u32 {
 
 /// Describes a single DMA transfer operation.
 /// The caller (system) is responsible for performing the actual bus access.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DmaTransfer {
     pub read_addr: u32,
     pub write_addr: u32,
@@ -1005,7 +1022,7 @@ pub struct DmaTransfer {
 /// Compact-by-design: only fields that change during normal DMA operation
 /// are included. Chain target, ring, sniff and other Phase-C-out-of-scope
 /// fields stay encoded in `ctrl` rather than exploded into structs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DmaChannelSnapshot {
     /// Live `READ_ADDR` pointer (advances during transfer if `INCR_READ`).
     pub read_addr: u32,
