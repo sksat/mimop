@@ -1,6 +1,7 @@
 use essiun_core::board::{FaultPolicy, MmioPolicy};
 use essiun_core::debug::DebugTarget;
 use essiun_core::time::Tick;
+use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
 use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::system::Rp2040System;
 
@@ -26,6 +27,78 @@ fn system(policy: MmioPolicy) -> Rp2040System {
     sys.core0.cpu.sp_main = 0x2004_2000;
     sys.set_mmio_policy(policy);
     sys
+}
+
+fn synthetic_rom() -> BootRom {
+    let mut image = vec![0; ROM_SIZE];
+    image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+    BootRom::new(image).unwrap()
+}
+
+fn rom_flash_system(policy: MmioPolicy) -> Rp2040System {
+    let mut sys = system(policy);
+    sys.set_boot_mode(BootMode::RomFlash(synthetic_rom()))
+        .unwrap();
+    sys
+}
+
+#[test]
+fn rom_flash_modelled_qspi_blocks_bypass_the_lenient_store() {
+    let mut sys = rom_flash_system(MmioPolicy::Lenient);
+    assert_eq!(read32(&mut sys, TBMAN), 1);
+    assert_eq!(read32(&mut sys, 0x4000_4014), 0x66);
+    assert_eq!(read32(&mut sys, 0x1800_0058), 0x5153_5049);
+    write32(&mut sys, 0x4000_4004, 0x1234_5678);
+    assert_eq!(read32(&mut sys, 0x4000_4004), 0x1234_5678);
+    assert!(sys.lenient_mmio_warnings().is_empty());
+    assert_eq!(read32(&mut sys, 0x4003_0000), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert!(sys.lenient_mmio_warnings()[0].contains("BUSCTRL"));
+    let mut direct = system(MmioPolicy::Lenient);
+    assert_eq!(read32(&mut direct, TBMAN), 5);
+    assert_eq!(direct.lenient_mmio_warnings().len(), 1);
+}
+
+#[test]
+fn rom_flash_closed_xip_gate_still_halts_in_lenient_mode() {
+    let mut sys = rom_flash_system(MmioPolicy::Lenient);
+    assert_eq!(read32(&mut sys, 0x1800_1000), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert!(sys.lenient_mmio_warnings()[0].contains("XIP_SSI"));
+    let mut strict = rom_flash_system(MmioPolicy::Strict);
+    strict.core0.cpu.r[1] = 0x1800_1000;
+    strict.bus.sram_mut().load(PC, &LDR.to_le_bytes());
+    strict.core0.cpu.pc = PC;
+    strict.step_one();
+    assert!(strict.is_halted());
+    assert!(strict.halt_reason().unwrap().contains("Unmapped"));
+
+    let mut closed = rom_flash_system(MmioPolicy::Lenient);
+    closed.core0.cpu.r[1] = 0x1000_0000;
+    closed.bus.sram_mut().load(PC, &LDR.to_le_bytes());
+    closed.core0.cpu.pc = PC;
+    closed.step_one();
+    assert!(closed.is_halted());
+    assert!(
+        closed
+            .halt_reason()
+            .unwrap()
+            .contains("XIP read while SSI not configured")
+    );
+    assert!(closed.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn load_flash_bytes_clears_lenient_history() {
+    let mut sys = rom_flash_system(MmioPolicy::Lenient);
+    write32(&mut sys, 0x1800_1000, 0x1234_5678);
+    assert_eq!(read32(&mut sys, 0x1800_1000), 0x1234_5678);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    sys.load_flash_bytes(0x1000_0100, &[0xfe, 0xe7]).unwrap();
+    assert!(sys.lenient_mmio_warnings().is_empty());
+    assert_eq!(read32(&mut sys, 0x1800_1000), 0);
 }
 
 fn spin_elf() -> Vec<u8> {

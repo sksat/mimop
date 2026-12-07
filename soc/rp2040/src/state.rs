@@ -51,6 +51,7 @@ pub struct Rp2040State {
 
 #[cfg(test)]
 mod tests {
+    use essiun_core::board::MmioPolicy;
     use essiun_core::state::SaveState;
     use essiun_core::state::StateError;
 
@@ -106,6 +107,88 @@ mod tests {
             restored.save_state().unwrap(),
             original.save_state().unwrap()
         );
+    }
+
+    fn lenient_rom_flash_state() -> (crate::system::Rp2040System, crate::bootrom::BootRom) {
+        use crate::bootrom::BootMode;
+        let rom = synthetic_rom(0x5a);
+        let mut system = crate::system::Rp2040System::new();
+        system
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        system.set_mmio_policy(MmioPolicy::Lenient);
+        system.run_until(essiun_core::time::Tick(10));
+        system
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0x6008u16.to_le_bytes());
+        system.core0.cpu.pc = 0x2000_0000;
+        system.core0.cpu.r[0] = 0x1234_5678;
+        system.core0.cpu.r[1] = 0x1800_1000;
+        system.step_one();
+        assert!(!system.is_halted());
+        assert_eq!(system.lenient_mmio_warnings().len(), 1);
+        (system, rom)
+    }
+
+    #[test]
+    fn rom_flash_lenient_round_trip_and_continuation() {
+        use crate::bootrom::BootMode;
+        let (mut original, rom) = lenient_rom_flash_state();
+        let bytes = original.save_state().unwrap();
+        let warnings = original.lenient_mmio_warnings();
+        let mut restored = crate::system::Rp2040System::new();
+        restored.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+        assert_eq!(restored.mmio_policy(), MmioPolicy::Strict);
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.mmio_policy(), MmioPolicy::Lenient);
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        assert_eq!(restored.lenient_mmio_warnings(), warnings);
+        let mut fork = restored.fork().unwrap();
+        assert_eq!(fork.save_state().unwrap(), bytes);
+        fork.core0.cpu.r[1] = 0x1800_1004;
+        fork.core0.cpu.pc = 0x2000_0000;
+        fork.step_one();
+        assert_eq!(fork.lenient_mmio_warnings().len(), 2);
+        assert_eq!(restored.lenient_mmio_warnings(), warnings);
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        original.run_until(essiun_core::time::Tick(100));
+        restored.run_until(essiun_core::time::Tick(100));
+        assert_eq!(
+            restored.save_state().unwrap(),
+            original.save_state().unwrap()
+        );
+    }
+
+    #[test]
+    fn rom_flash_lenient_restore_without_rom_is_atomic() {
+        use crate::bootrom::BootMode;
+        let (source, rom) = lenient_rom_flash_state();
+        let bytes = source.save_state().unwrap();
+        let mut target = crate::system::Rp2040System::new();
+        target.set_mmio_policy(MmioPolicy::Lenient);
+        target
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0x6808u16.to_le_bytes());
+        target.core0.cpu.pc = 0x2000_0000;
+        target.core0.cpu.r[1] = 0x4006_c000;
+        target.step_one();
+        let before = target.save_state().unwrap();
+        let warnings = target.lenient_mmio_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(target.restore_state(&bytes).is_err());
+        assert_eq!(target.save_state().unwrap(), before);
+        assert_eq!(target.lenient_mmio_warnings(), warnings);
+        let mut wrong = crate::system::Rp2040System::new();
+        wrong.set_mmio_policy(MmioPolicy::Lenient);
+        wrong
+            .set_boot_mode(BootMode::RomFlash(synthetic_rom(0xa5)))
+            .unwrap();
+        let before = wrong.save_state().unwrap();
+        assert!(wrong.restore_state(&bytes).is_err());
+        assert_eq!(wrong.save_state().unwrap(), before);
+        assert_ne!(rom.sha256_hex(), synthetic_rom(0xa5).sha256_hex());
     }
 
     #[test]

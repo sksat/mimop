@@ -2973,6 +2973,9 @@ impl Rp2040System {
         {
             return Err("flash load outside RP2040 XIP array".into());
         }
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_all();
+        }
         self.bus.flash_mut().load(address, data);
         self.image_loaded = true;
         Ok(())
