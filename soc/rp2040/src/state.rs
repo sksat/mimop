@@ -1,4 +1,4 @@
-//! Version 2 RP2040 architectural state.
+//! RP2040 architectural state; the payload schema version is tracked separately.
 
 use essiun_core::board::{FaultPolicy, LockupReport};
 use essiun_core::time::Tick;
@@ -19,7 +19,7 @@ pub const RP2040_STATE_SCHEMA_VERSION: u32 = 2;
 /// kept: the watchdog's PAUSE_DBG and the cores' run state already reflect it,
 /// so dropping it alone would leave a restored system internally inconsistent.
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Rp2040StateV1 {
+pub struct Rp2040State {
     // The ROM image lives in `bus`; reconstruct BootRom from it on restore.
     pub(crate) rom_flash_boot: bool,
     pub(crate) image_loaded: bool,

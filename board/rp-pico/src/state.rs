@@ -2,7 +2,7 @@
 
 use essiun_core::board_io::GpioDrive;
 use essiun_core::state::{SaveState, StateError, decode_state, encode_state};
-use essiun_rp2040::state::Rp2040StateV1;
+use essiun_rp2040::state::Rp2040State;
 use essiun_rp2040::system::Rp2040System;
 
 use crate::PicoSystem;
@@ -11,8 +11,8 @@ const SCHEMA_VERSION: u32 = 2;
 const BOARD_ID: &str = "rp-pico";
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct PicoStateV1 {
-    soc: Rp2040StateV1,
+struct PicoState {
+    soc: Rp2040State,
     bootsel_pressed: bool,
     usb_attached: bool,
     host_drive_mask: u64,
@@ -46,7 +46,7 @@ impl SaveState for PicoSystem {
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &PicoStateV1 {
+            &PicoState {
                 soc: system.to_state(),
                 bootsel_pressed: *bootsel_pressed,
                 usb_attached: *usb_attached,
@@ -63,8 +63,8 @@ impl SaveState for PicoSystem {
                 "an external circuit is attached".into(),
             ));
         }
-        let (header, state): (_, PicoStateV1) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
-        let PicoStateV1 {
+        let (header, state): (_, PicoState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let PicoState {
             soc,
             bootsel_pressed,
             usb_attached,

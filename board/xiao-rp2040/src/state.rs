@@ -2,7 +2,7 @@
 
 use essiun_core::board_io::GpioDrive;
 use essiun_core::state::{SaveState, StateError, decode_state, encode_state};
-use essiun_rp2040::state::Rp2040StateV1;
+use essiun_rp2040::state::Rp2040State;
 use essiun_rp2040::system::Rp2040System;
 
 use crate::XiaoRp2040System;
@@ -11,8 +11,8 @@ const SCHEMA_VERSION: u32 = 2;
 const BOARD_ID: &str = "xiao-rp2040";
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct XiaoRp2040StateV1 {
-    soc: Rp2040StateV1,
+struct XiaoRp2040State {
+    soc: Rp2040State,
     bootsel_pressed: bool,
     host_drive_mask: u64,
     host_drive_level: u64,
@@ -44,7 +44,7 @@ impl SaveState for XiaoRp2040System {
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &XiaoRp2040StateV1 {
+            &XiaoRp2040State {
                 soc: system.to_state(),
                 bootsel_pressed: *bootsel_pressed,
                 host_drive_mask: host_drive.drive,
@@ -60,9 +60,8 @@ impl SaveState for XiaoRp2040System {
                 "an external circuit is attached".into(),
             ));
         }
-        let (header, state): (_, XiaoRp2040StateV1) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
-        let XiaoRp2040StateV1 {
+        let (header, state): (_, XiaoRp2040State) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let XiaoRp2040State {
             soc,
             bootsel_pressed,
             host_drive_mask,

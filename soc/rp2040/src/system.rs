@@ -2231,7 +2231,7 @@ impl essiun_core::state::SaveState for Rp2040System {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2040StateV1>(
+        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2040State>(
             bytes,
             "essiun-rp2040",
             crate::state::RP2040_STATE_SCHEMA_VERSION,
@@ -2251,7 +2251,7 @@ impl essiun_core::state::SaveState for Rp2040System {
 
 impl Rp2040System {
     /// Capture architectural state without an envelope.
-    pub fn to_state(&self) -> crate::state::Rp2040StateV1 {
+    pub fn to_state(&self) -> crate::state::Rp2040State {
         let Self {
             boot_mode,
             image_loaded,
@@ -2295,7 +2295,7 @@ impl Rp2040System {
             errata,
             variant,
         } = self;
-        crate::state::Rp2040StateV1 {
+        crate::state::Rp2040State {
             rom_flash_boot: matches!(boot_mode, crate::bootrom::BootMode::RomFlash(_)),
             image_loaded: *image_loaded,
             core0: core0.clone(),
@@ -2327,7 +2327,7 @@ impl Rp2040System {
 
     /// Build a fresh system after validating serialized memory geometry.
     pub fn from_state(
-        state: crate::state::Rp2040StateV1,
+        state: crate::state::Rp2040State,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let mut system = Self::new();
