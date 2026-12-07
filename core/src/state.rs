@@ -381,6 +381,59 @@ mod tests {
         assert_eq!(decode(&other_build).unwrap().1, value);
     }
     #[test]
+    fn register_maps_have_canonical_bytes() {
+        use serde::Serialize;
+        use std::collections::HashMap;
+        #[derive(Serialize)]
+        struct Registers(#[serde(with = "sorted_u32_map")] HashMap<u32, u32>);
+        let first = Registers(HashMap::from([(9, 90), (1, 10), (4, 40)]));
+        let second = Registers(HashMap::from([(4, 40), (9, 90), (1, 10)]));
+        assert_eq!(
+            postcard::to_allocvec(&first).unwrap(),
+            postcard::to_allocvec(&second).unwrap()
+        );
+    }
+    #[test]
+    fn payload_remainder_is_rejected_even_with_valid_checksum() {
+        let mut bytes = sample();
+        let start = payload_offset(&bytes);
+        let mut payload = postcard::to_allocvec(&vec![1u8, 2, 3]).unwrap();
+        payload.push(0);
+        let stored = ruzstd::encoding::compress_to_vec(
+            payload.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        bytes.splice(start..bytes.len() - 4, stored.iter().copied());
+        bytes[start - 16..start - 8].copy_from_slice(&(stored.len() as u64).to_le_bytes());
+        bytes[start - 8..start].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+        recalc(&mut bytes);
+        assert_eq!(decode(&bytes).unwrap_err(), StateError::TrailingBytes);
+    }
+    #[test]
+    fn errors_have_user_facing_messages() {
+        for error in [
+            StateError::BadMagic,
+            StateError::ChecksumMismatch,
+            StateError::TrailingBytes,
+            StateError::IdMismatch {
+                expected: "pico".into(),
+                actual: "uno".into(),
+            },
+            StateError::SchemaMismatch {
+                expected: 1,
+                actual: 2,
+            },
+            StateError::InvalidState("bad GPIO".into()),
+        ] {
+            let message = error.to_string();
+            assert!(!message.is_empty());
+            assert!(
+                message.contains("state") || message.contains("pico"),
+                "{message}"
+            );
+        }
+    }
+    #[test]
     fn envelope_errors() {
         let bytes = sample();
         let mut bad = bytes.clone();

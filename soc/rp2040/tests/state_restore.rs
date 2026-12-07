@@ -54,6 +54,49 @@ fn pending_irq_firmware() -> Rp2040System {
 }
 
 #[test]
+fn variant_and_e1_override_continue_after_restore() {
+    use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+    use essiun_rp2040::bus::WriteKind;
+    use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+    let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+    let make = || {
+        let mut sys = Rp2040System::with_errata(
+            ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
+        )
+        .unwrap();
+        let base = 0x2000_0100;
+        sys.bus.sram_mut().load(base, &[0xfe, 0xe7]);
+        sys.core0.cpu.pc = base;
+        sys
+    };
+    let mut reference = make();
+    reference.run_until(Tick(300));
+    let bytes = reference.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.variant(), variant);
+    assert!(!restored.errata().has(RP2040_E1));
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    let mut default = Rp2040System::new();
+    assert!(default.errata().has(RP2040_E1));
+    for system in [&mut reference, &mut restored, &mut default] {
+        let now = system.current_tick.0;
+        system.periph.watchdog.write(4, 100, WriteKind::Normal, now);
+        system
+            .periph
+            .watchdog
+            .write(0, 1 << 30, WriteKind::Normal, now);
+        *system = Rp2040System::from_state(system.to_state()).unwrap();
+        system.run_until(Tick(now + 1_000));
+    }
+    let count =
+        |system: &Rp2040System| system.periph.watchdog.read(0, system.current_tick.0) & 0x00ff_ffff;
+    assert_eq!(count(&reference), count(&restored));
+    assert_ne!(count(&reference), count(&default));
+    assert_state_bytes_equal(&reference, &restored);
+}
+
+#[test]
 fn sram_loop_continues_after_restore() {
     let mut uninterrupted = loop_firmware();
     let mut split = loop_firmware();
@@ -148,8 +191,16 @@ fn continuation(make: impl Fn() -> Rp2040System, split: u64, end: u64, stepped: 
     if restored.current_tick.0 < end && !restored.is_halted() {
         restored.step_one();
     }
-    advance(&mut reference, end, stepped);
-    advance(&mut restored, end, !stepped);
+    let mut reference_gpio = Vec::new();
+    let mut restored_gpio = Vec::new();
+    for chunk in 1..=64 {
+        let target = split + (end - split) * chunk / 64;
+        advance(&mut reference, target, stepped);
+        advance(&mut restored, target, !stepped);
+        reference_gpio.push(reference.pin_levels());
+        restored_gpio.push(restored.pin_levels());
+    }
+    assert_eq!(reference_gpio, restored_gpio, "GPIO trace at split {split}");
     for (dst, extra) in reference_output.iter_mut().zip(drain(&mut reference)) {
         dst.extend(extra);
     }
@@ -175,6 +226,14 @@ fn continuation(make: impl Fn() -> Rp2040System, split: u64, end: u64, stepped: 
     assert_eq!(
         reference.current_tick, restored.current_tick,
         "tick at split {split}"
+    );
+    let mut reference_snapshots = essiun_rp2040::snapshot::SnapshotRecorder::new();
+    let mut restored_snapshots = essiun_rp2040::snapshot::SnapshotRecorder::new();
+    reference_snapshots.capture(&reference, "end");
+    restored_snapshots.capture(&restored, "end");
+    assert_eq!(
+        format!("{:?}", reference_snapshots.all()),
+        format!("{:?}", restored_snapshots.all())
     );
     let expected = reference.save_state().unwrap();
     let actual = restored.save_state().unwrap();

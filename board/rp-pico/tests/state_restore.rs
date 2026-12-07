@@ -24,6 +24,56 @@ fn board() -> PicoSystem {
 }
 
 #[test]
+fn pico_variant_and_override_continue_after_restore() {
+    use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+    use essiun_rp2040::bus::WriteKind;
+    use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+    let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+    let mut original = PicoSystem::with_errata(
+        ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
+    )
+    .unwrap();
+    original.run_until(Tick(200));
+    let bytes = original.save_state().unwrap();
+    let mut restored = PicoSystem::new();
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.soc().variant(), variant);
+    assert!(!restored.soc().errata().has(RP2040_E1));
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    let mut default = PicoSystem::new();
+    for board in [&mut original, &mut restored, &mut default] {
+        let now = board.soc().current_tick.0;
+        board
+            .soc_mut()
+            .periph
+            .watchdog
+            .write(4, 100, WriteKind::Normal, now);
+        board
+            .soc_mut()
+            .periph
+            .watchdog
+            .write(0, 1 << 30, WriteKind::Normal, now);
+        let staged = board.save_state().unwrap();
+        board.restore_state(&staged).unwrap();
+        board.run_until(Tick(now + 1_000));
+    }
+    let remaining = |board: &PicoSystem| {
+        board
+            .soc()
+            .periph
+            .watchdog
+            .read(0, board.soc().current_tick.0)
+            & 0x00ff_ffff
+    };
+    assert_eq!(remaining(&original), remaining(&restored));
+    assert_ne!(remaining(&original), remaining(&default));
+    assert_eq!(
+        original.save_state().unwrap(),
+        restored.save_state().unwrap()
+    );
+}
+
+#[test]
 fn board_inputs_and_paced_rx_continue_after_restore() {
     let mut original = board();
     original.drive_gpio(2, Some(true)).unwrap();

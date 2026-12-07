@@ -1,4 +1,5 @@
 use essiun_core::board::{BoardControl, BoardSystem};
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_stm32f411::gpio::PortId;
@@ -93,6 +94,46 @@ fn take_trace(board: &mut NucleoF411reSystem) -> Trace {
             .collect(),
         markers: (0..word::COUNT as u32).map(|i| marker(board, i)).collect(),
     }
+}
+fn advance_with_rx(board: &mut NucleoF411reSystem, end: u64) {
+    for injection in [100_000, 130_000, 160_000] {
+        if board.current_tick().0 < injection && injection < end {
+            board.run_until(Tick(injection));
+        }
+        if board.current_tick().0 == injection && injection < end {
+            inject(board, injection);
+        }
+    }
+    board.run_until(Tick(end));
+}
+
+#[test]
+fn freertos_board_restore_across_uart_rx() {
+    let Some(elf) = firmware() else { return };
+    let start = std::time::Instant::now();
+    for split in [99_999, 100_001, 129_999, 130_001, 159_999, 160_001] {
+        let mut reference = NucleoF411reSystem::new();
+        reference.load_elf(elf).unwrap();
+        reference.soc_mut().bus_mut().set_pad_edge_recording(true);
+        advance_with_rx(&mut reference, split);
+        let _prefix = take_trace(&mut reference);
+        let bytes = reference.save_state().unwrap();
+        let mut restored = NucleoF411reSystem::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        restored.soc_mut().bus_mut().set_pad_edge_recording(true);
+        advance_with_rx(&mut reference, END);
+        advance_with_rx(&mut restored, END);
+        let left = take_trace(&mut reference);
+        let right = take_trace(&mut restored);
+        assert_eq!(left, right, "post-split trace at {split}");
+        assert_eq!(
+            reference.save_state().unwrap(),
+            restored.save_state().unwrap(),
+            "state at {split}"
+        );
+    }
+    eprintln!("FreeRTOS Nucleo restore: {:.2?}", start.elapsed());
 }
 fn run(
     elf: &[u8],

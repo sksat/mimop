@@ -2,6 +2,39 @@ use essiun_core::state::SaveState;
 use essiun_rp2350::system::Rp2350System;
 
 #[test]
+fn variant_package_and_override_continue_after_restore() {
+    use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+    use essiun_rp2350::errata::{ChipVariant, ErrataConfig, Override, RP2350_E2};
+    let variant = ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn80).unwrap();
+    let mut original = Rp2350System::with_errata(
+        ErrataConfig::new(variant).with_override("RP2350-E2", Override::ForceOff),
+    )
+    .unwrap();
+    original.run_until(essiun_core::time::Tick(200));
+    let bytes = original.save_state().unwrap();
+    let mut restored = Rp2350System::new();
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.variant(), variant);
+    assert!(!restored.errata().has(RP2350_E2));
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    let default = Rp2350System::new();
+    let readout = |system: &Rp2350System| {
+        (
+            system.periph.sysctrl.sysinfo.read(0),
+            system.periph.sysctrl.sysinfo.read(4),
+        )
+    };
+    assert_eq!(readout(&original), readout(&restored));
+    assert_ne!(readout(&restored), readout(&default));
+    original.run_until(essiun_core::time::Tick(500));
+    restored.run_until(essiun_core::time::Tick(500));
+    assert_eq!(
+        original.save_state().unwrap(),
+        restored.save_state().unwrap()
+    );
+}
+
+#[test]
 fn canonical_fresh_restore_and_fork() {
     let mut a = Rp2350System::new();
     a.run_until(essiun_core::time::Tick(20));
@@ -67,8 +100,24 @@ fn continue_from(make: impl Fn() -> Rp2350System, split: u64, end: u64) {
     if a.current_tick.0 < end && !a.is_halted() {
         a.step_one();
     }
-    a.run_until(Tick(end));
-    fresh.run_until(Tick(end));
+    let mut a_gpio = Vec::new();
+    let mut fresh_gpio = Vec::new();
+    for chunk in 1..=64 {
+        let target = split + (end - split) * chunk / 64;
+        a.run_until(Tick(target));
+        fresh.run_until(Tick(target));
+        a_gpio.push((a.resolved_gpio.clone(), a.resolved_gpio_hi.clone()));
+        fresh_gpio.push((fresh.resolved_gpio.clone(), fresh.resolved_gpio_hi.clone()));
+    }
+    assert_eq!(a_gpio, fresh_gpio);
+    let mut a_snapshots = essiun_rp2350::snapshot::SnapshotRecorder::new();
+    let mut fresh_snapshots = essiun_rp2350::snapshot::SnapshotRecorder::new();
+    a_snapshots.capture(&a, "end");
+    fresh_snapshots.capture(&fresh, "end");
+    assert_eq!(
+        format!("{:?}", a_snapshots.all()),
+        format!("{:?}", fresh_snapshots.all())
+    );
     assert_eq!(a.periph.uart0.drain_tx(), fresh.periph.uart0.drain_tx());
     assert_eq!(a.resolved_gpio, fresh.resolved_gpio);
     assert_eq!(a.resolved_gpio_hi, fresh.resolved_gpio_hi);

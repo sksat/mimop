@@ -2,6 +2,16 @@ use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::state::{SaveState, StateError};
 use essiun_core::time::Tick;
 
+fn advance(system: &mut Atmega328pSystem, target: u64, stepped: bool) {
+    if stepped {
+        while system.current_tick.0 < target && !system.is_halted() {
+            system.step_one();
+        }
+    } else {
+        system.run_until(Tick(target));
+    }
+}
+
 fn loop_program() -> Atmega328pSystem {
     let mut system = Atmega328pSystem::new();
     // LDI R16, 0xff; OUT DDRB, R16; RJMP -1.
@@ -27,8 +37,8 @@ fn continuation_and_fork() {
         let mut restored = Atmega328pSystem::new();
         restored.restore_state(&saved).unwrap();
         assert_eq!(restored.save_state().unwrap(), saved);
-        reference.run_until(Tick(200));
-        restored.run_until(Tick(200));
+        advance(&mut reference, 200, split % 2 == 0);
+        advance(&mut restored, 200, split % 2 != 0);
         assert_eq!(reference.current_tick, restored.current_tick);
         assert_eq!(reference.is_halted(), restored.is_halted());
         assert_eq!(reference.gpio.portb.port(), restored.gpio.portb.port());
@@ -110,8 +120,8 @@ fn peripheral_in_flight_state_continues() {
         let mut restored = Atmega328pSystem::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.save_state().unwrap(), bytes);
-        reference.run_until(Tick(150));
-        restored.run_until(Tick(150));
+        advance(&mut reference, 150, split % 2 == 0);
+        advance(&mut restored, 150, split % 2 != 0);
         assert_eq!(reference.usart0.drain_tx(), restored.usart0.drain_tx());
         assert_eq!(reference.gpio.portb.port(), restored.gpio.portb.port());
         assert_eq!(reference.current_tick, restored.current_tick);
@@ -158,8 +168,8 @@ fn built_avr_firmware_continues_when_available() {
         let bytes = candidate.save_state().unwrap();
         let mut restored = Atmega328pSystem::new();
         restored.restore_state(&bytes).unwrap();
-        reference.run_until(Tick(300));
-        restored.run_until(Tick(300));
+        advance(&mut reference, 300, split % 2 == 0);
+        advance(&mut restored, 300, split % 2 != 0);
         assert_eq!(reference.usart0.drain_tx(), restored.usart0.drain_tx());
         assert_eq!(
             reference.save_state().unwrap(),
@@ -183,8 +193,8 @@ proptest::proptest! {
             restored.restore_state(&bytes).unwrap();
             candidate = restored;
         }
-        reference.run_until(Tick(150));
-        candidate.run_until(Tick(150));
+        advance(&mut reference, 150, false);
+        advance(&mut candidate, 150, true);
         proptest::prop_assert_eq!(reference.save_state().unwrap(), candidate.save_state().unwrap());
     }
 }
@@ -208,8 +218,8 @@ fn pending_timer_irq_after_sei_restores_inhibit_latch() {
     let mut restored = Atmega328pSystem::new();
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.save_state().unwrap(), saved);
-    reference.run_until(Tick(30));
-    restored.run_until(Tick(30));
+    advance(&mut reference, 30, true);
+    advance(&mut restored, 30, false);
     assert_eq!(reference.current_tick, restored.current_tick);
     assert_eq!(reference.cpu, restored.cpu);
     assert_eq!(

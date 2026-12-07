@@ -1,4 +1,5 @@
 //! Upstream FreeRTOS RP2040 SMP port on deterministic virtual time.
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware::{M0Project, build_m0_project};
@@ -83,6 +84,69 @@ fn firmware() -> Option<&'static Vec<u8>> {
             })
         })
         .as_ref()
+}
+
+#[test]
+fn freertos_smp_restore_continuations() {
+    let Some(elf) = firmware() else { return };
+    let start = Instant::now();
+    let make = || {
+        let mut system = Rp2040System::new();
+        system.load_elf(elf).unwrap();
+        system
+    };
+    let mut probe = make();
+    let mut both_sleeping = None;
+    while probe.current_tick.0 < 3_000_000 {
+        probe.run_until(Tick((probe.current_tick.0 + 100).min(3_000_000)));
+        if probe.core0.is_sleeping() && probe.core1.is_sleeping() {
+            both_sleeping = Some(probe.current_tick.0);
+            break;
+        }
+    }
+    let both_sleeping = both_sleeping.expect("both FreeRTOS cores sleep");
+    for split in [100_000, 500_000, 2_400_000, both_sleeping, 4_000_000] {
+        let mut reference = make();
+        reference.run_until(Tick(split));
+        let mut uart = reference.periph.uart0.drain_tx();
+        let bytes = reference.save_state().unwrap();
+        let mut restored = Rp2040System::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        let mut restored_uart = uart.clone();
+        let step_end = split + 5_000;
+        while restored.current_tick.0 < step_end && !restored.is_halted() {
+            restored.step_one();
+        }
+        reference.run_until(Tick(step_end));
+        uart.extend(reference.periph.uart0.drain_tx());
+        restored_uart.extend(restored.periph.uart0.drain_tx());
+        reference.run_until(Tick(4_600_000));
+        restored.run_until(Tick(4_600_000));
+        uart.extend(reference.periph.uart0.drain_tx());
+        restored_uart.extend(restored.periph.uart0.drain_tx());
+        assert_eq!(uart, restored_uart, "UART at {split}");
+        assert_eq!(
+            reference.pin_levels(),
+            restored.pin_levels(),
+            "pins at {split}"
+        );
+        assert_eq!(
+            reference.is_halted(),
+            restored.is_halted(),
+            "halt at {split}"
+        );
+        assert_eq!(
+            reference.current_tick, restored.current_tick,
+            "tick at {split}"
+        );
+        assert_eq!(
+            reference.save_state().unwrap(),
+            restored.save_state().unwrap(),
+            "state at {split}"
+        );
+    }
+    eprintln!("FreeRTOS SMP restore: {:.2?}", start.elapsed());
 }
 #[derive(Debug, PartialEq, Eq)]
 struct Observation {

@@ -12424,27 +12424,13 @@ impl Rp2350System {
                     _ => AdcLayout::RP2350A,
                 }
             || system.periph.sysctrl.sysinfo != crate::sysctrl::Sysinfo::new(system.variant)
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.adc).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.mpu0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.mpu1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.sysctrl.watchdog)
-                .is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.dma).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.hstx).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.sio.fifo).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio2).is_err()
         {
             return Err(StateError::InvalidState("RP2350 state geometry".into()));
         }
         essiun_core::state::RestoreState::validate_restored(&system.periph)?;
+        essiun_core::state::RestoreState::validate_restored(&system.mpu0)?;
+        essiun_core::state::RestoreState::validate_restored(&system.mpu1)?;
+        essiun_core::state::RestoreState::validate_restored(&system.dma)?;
         for pio in [
             &mut system.periph.pio0,
             &mut system.periph.pio1,

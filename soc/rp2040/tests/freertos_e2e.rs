@@ -1,4 +1,5 @@
 //! FreeRTOS GCC ARM_CM0 integration on deterministic RP2040 virtual time.
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware::{M0Project, build_m0_project};
@@ -83,6 +84,59 @@ fn firmware() -> Option<&'static Vec<u8>> {
             })
         })
         .as_ref()
+}
+
+#[test]
+fn freertos_restore_continuations() {
+    let Some(elf) = firmware() else { return };
+    let start = std::time::Instant::now();
+    for split in [300_000, 415_000, 789_000, 1_200_000, 2_170_000] {
+        let make = || {
+            let mut system = Rp2040System::new();
+            system.load_elf(elf).unwrap();
+            system
+        };
+        let mut reference = make();
+        reference.run_until(Tick(split));
+        let mut transcript = reference.periph.uart0.drain_tx();
+        let bytes = reference.save_state().unwrap();
+        let mut restored = Rp2040System::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored.save_state().unwrap(), bytes);
+        let mut resumed_transcript = transcript.clone();
+        let step_end = (split + 5_000).min(2_300_000);
+        while restored.current_tick.0 < step_end && !restored.is_halted() {
+            restored.step_one();
+        }
+        reference.run_until(Tick(step_end));
+        transcript.extend(reference.periph.uart0.drain_tx());
+        resumed_transcript.extend(restored.periph.uart0.drain_tx());
+        reference.run_until(Tick(2_300_000));
+        restored.run_until(Tick(2_300_000));
+        transcript.extend(reference.periph.uart0.drain_tx());
+        resumed_transcript.extend(restored.periph.uart0.drain_tx());
+        assert_eq!(transcript, resumed_transcript, "UART at {split}");
+        assert_eq!(
+            reference.pin_levels(),
+            restored.pin_levels(),
+            "pins at {split}"
+        );
+        assert_eq!(
+            reference.is_halted(),
+            restored.is_halted(),
+            "halt at {split}"
+        );
+        assert_eq!(
+            reference.current_tick, restored.current_tick,
+            "tick at {split}"
+        );
+        assert_eq!(
+            reference.save_state().unwrap(),
+            restored.save_state().unwrap(),
+            "state at {split}"
+        );
+    }
+    eprintln!("FreeRTOS RP2040 restore: {:.2?}", start.elapsed());
 }
 
 #[test]

@@ -45,6 +45,27 @@ fn wfi_systick() -> Stm32f411System {
     system
 }
 
+#[test]
+fn hse_clock_selection_after_restore() {
+    let mut reference = Stm32f411System::new(Some(8_000_000));
+    let bytes = reference.save_state().unwrap();
+    let mut restored = Stm32f411System::new(None);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    let mut default = Stm32f411System::new(None);
+    for system in [&mut reference, &mut restored, &mut default] {
+        system.bus_mut().write32(&(), m::RCC_BASE, 1 << 16).unwrap();
+        system.bus_mut().write32(&(), m::RCC_BASE + 8, 1).unwrap();
+    }
+    assert_eq!(reference.bus().rcc().clocks().sysclk_hz, 8_000_000);
+    assert_eq!(restored.bus().rcc().clocks().sysclk_hz, 8_000_000);
+    assert_ne!(default.bus().rcc().clocks().sysclk_hz, 8_000_000);
+    assert_eq!(
+        reference.save_state().unwrap(),
+        restored.save_state().unwrap()
+    );
+}
+
 fn advance(system: &mut Stm32f411System, tick: u64, steps: bool) {
     if steps {
         while system.current_tick().0 < tick && !system.is_halted() {
@@ -71,7 +92,7 @@ fn continuation(make: fn() -> Stm32f411System, split: u64, end: u64, steps: bool
         bytes,
         "canonical at {split}"
     );
-    advance(&mut reference, end, !steps);
+    advance(&mut reference, end, steps);
     advance(&mut restored, end, !steps);
     assert_eq!(reference.current_tick(), restored.current_tick());
     assert_eq!(reference.is_halted(), restored.is_halted());
@@ -159,7 +180,7 @@ proptest! {
             fresh.restore_state(&bytes).unwrap();
             candidate = fresh;
         }
-        advance(&mut reference, 150, false);
+        advance(&mut reference, 150, true);
         advance(&mut candidate, 150, false);
         prop_assert_eq!(reference.save_state().unwrap(), candidate.save_state().unwrap());
     }
@@ -238,8 +259,8 @@ fn assembled_m4_firmware_continues_when_available() {
         let bytes = candidate.save_state().unwrap();
         let mut restored = Stm32f411System::new(None);
         restored.restore_state(&bytes).unwrap();
-        reference.run_until(Tick(2_000));
-        restored.run_until(Tick(2_000));
+        advance(&mut reference, 2_000, true);
+        advance(&mut restored, 2_000, false);
         assert_eq!(reference.cpu(), restored.cpu());
         assert_eq!(
             reference.save_state().unwrap(),

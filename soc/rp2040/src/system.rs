@@ -2339,17 +2339,7 @@ impl Rp2040System {
                 .iter()
                 .zip(&expected_stubs)
                 .all(|(actual, expected)| actual.geometry() == expected.geometry())
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.adc).is_err()
             || system.periph.pwm.num_slices() != crate::pwm::NUM_SLICES
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.sio.fifo).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.spi1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.i2c1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.uart1).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio0).is_err()
-            || essiun_core::state::RestoreState::validate_restored(&system.periph.pio1).is_err()
         {
             return Err(StateError::InvalidState("RP2040 state geometry".into()));
         }

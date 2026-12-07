@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::ExternalCircuit;
@@ -110,7 +110,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Absolute virtual tick limit (on restore, default is restored tick + 100000)
+    /// Absolute virtual tick limit (with --semihosting: 10 s of virtual time; on restore, default is restored tick + 100000)
     #[arg(long)]
     pub timeout: Option<u64>,
 
@@ -886,15 +886,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     };
     let board = if let Some(bytes) = &state_bytes {
         let header = essiun_core::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
-        let from_file = match header.id.as_str() {
-            "rp-pico" => Board::Pico,
-            "xiao-rp2040" => Board::XiaoRp2040,
-            "rp-pico2" => Board::Pico2,
-            "xiao-rp2350" => Board::XiaoRp2350,
-            "arduino-uno" => Board::ArduinoUno,
-            "nucleo-f411re" => Board::NucleoF411re,
-            other => return Err(format!("state file has unknown board '{other}'")),
-        };
+        let from_file = Board::value_variants()
+            .iter()
+            .copied()
+            .find(|board| board_id(*board) == header.id)
+            .ok_or_else(|| format!("state file has unknown board '{}'", header.id))?;
         if let Some(explicit) = args.board
             && explicit != from_file
         {
