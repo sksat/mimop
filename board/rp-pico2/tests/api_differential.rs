@@ -22,7 +22,11 @@ fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<essiun_core::debug::Breakpoint
         }
         Ext::SaveRestore if fast => {
             let bytes = b.save_state().expect("save state");
+            // Profile counters are diagnostics outside the saved state; the
+            // harness carries them so the `profile` build's equality still holds.
+            let profile = b.soc().profile.clone();
             b.restore_state(&bytes).expect("restore state");
+            b.soc_mut().profile = profile;
         }
         Ext::SaveRestore => {}
     }

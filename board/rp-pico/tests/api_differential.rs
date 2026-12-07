@@ -106,19 +106,18 @@ fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool)
             );
         }
         Ext::SaveRestore => {
-            // Debugger state is host-side and not saved, so both sides drop it;
-            // only the fast side restores, making the reference an uninterrupted run.
-            for id in breaks.drain(..) {
-                assert!(b.soc_mut().clear_breakpoint(id));
-            }
-            b.soc_mut().resume(0);
-            b.soc_mut().resume(1);
-            if fast {
-                let bytes = b.save_state().unwrap();
-                let mut fresh = PicoSystem::new();
-                fresh.restore_state(&bytes).unwrap();
-                *b = fresh;
-            }
+            // Both sides restore: the decode cache comes back cold, which the
+            // `profile` build's bus-read counters see, so an uninterrupted
+            // reference would differ in counters alone. The SoC `state_restore`
+            // suite pins continuation against an uninterrupted run. Debugger
+            // state is host-side and not saved, so the breakpoint IDs go too.
+            breaks.clear();
+            let bytes = b.save_state().unwrap();
+            let mut fresh = PicoSystem::new();
+            fresh.restore_state(&bytes).unwrap();
+            // Profile counters are diagnostics outside the saved state.
+            fresh.soc_mut().profile = b.soc().profile.clone();
+            *b = fresh;
         }
     }
 }
