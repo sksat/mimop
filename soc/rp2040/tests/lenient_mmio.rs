@@ -1,0 +1,309 @@
+use essiun_core::board::{FaultPolicy, MmioPolicy};
+use essiun_core::debug::DebugTarget;
+use essiun_rp2040::bus::WriteKind;
+use essiun_rp2040::system::Rp2040System;
+
+const PC: u32 = 0x2000_0000;
+const TBMAN: u32 = 0x4006_c000;
+const STR: u16 = 0x6008;
+const LDR: u16 = 0x6808;
+const STRB: u16 = 0x7008;
+const LDRB: u16 = 0x7808;
+const STRH: u16 = 0x8008;
+const LDRH: u16 = 0x8808;
+
+fn system(policy: MmioPolicy) -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    sys.core0.cpu.sp_main = 0x2004_2000;
+    sys.set_mmio_policy(policy);
+    sys
+}
+
+fn spin_elf() -> Vec<u8> {
+    let base = 0x2000_0000u32;
+    let mut segment = Vec::new();
+    segment.extend_from_slice(&0x2004_2000u32.to_le_bytes());
+    segment.extend_from_slice(&(base + 9).to_le_bytes());
+    segment.extend_from_slice(&0xe7feu16.to_le_bytes());
+
+    let mut elf = vec![0x7f, b'E', b'L', b'F', 1, 1, 1, 0];
+    elf.extend_from_slice(&[0; 8]);
+    elf.extend_from_slice(&2u16.to_le_bytes());
+    elf.extend_from_slice(&40u16.to_le_bytes());
+    elf.extend_from_slice(&1u32.to_le_bytes());
+    elf.extend_from_slice(&base.to_le_bytes());
+    elf.extend_from_slice(&52u32.to_le_bytes());
+    elf.extend_from_slice(&0u32.to_le_bytes());
+    elf.extend_from_slice(&0u32.to_le_bytes());
+    elf.extend_from_slice(&52u16.to_le_bytes());
+    elf.extend_from_slice(&32u16.to_le_bytes());
+    elf.extend_from_slice(&1u16.to_le_bytes());
+    elf.extend_from_slice(&40u16.to_le_bytes());
+    elf.extend_from_slice(&0u16.to_le_bytes());
+    elf.extend_from_slice(&0u16.to_le_bytes());
+    elf.extend_from_slice(&1u32.to_le_bytes());
+    elf.extend_from_slice(&84u32.to_le_bytes());
+    elf.extend_from_slice(&base.to_le_bytes());
+    elf.extend_from_slice(&base.to_le_bytes());
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());
+    elf.extend_from_slice(&5u32.to_le_bytes());
+    elf.extend_from_slice(&4u32.to_le_bytes());
+    elf.extend_from_slice(&segment);
+    elf
+}
+
+fn exec0(sys: &mut Rp2040System, instruction: u16) {
+    sys.bus.sram_mut().load(PC, &instruction.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+    sys.step_one();
+    assert!(
+        !sys.is_halted(),
+        "instruction {instruction:#06x} halted: {:?}",
+        sys.halt_reason()
+    );
+}
+
+fn write32(sys: &mut Rp2040System, address: u32, value: u32) {
+    sys.core0.cpu.r[0] = value;
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, STR);
+}
+
+fn read32(sys: &mut Rp2040System, address: u32) -> u32 {
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, LDR);
+    sys.core0.cpu.r[0]
+}
+
+fn write8(sys: &mut Rp2040System, address: u32, value: u8) {
+    sys.core0.cpu.r[0] = u32::from(value);
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, STRB);
+}
+
+fn read8(sys: &mut Rp2040System, address: u32) -> u8 {
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, LDRB);
+    sys.core0.cpu.r[0] as u8
+}
+
+fn write16(sys: &mut Rp2040System, address: u32, value: u16) {
+    sys.core0.cpu.r[0] = u32::from(value);
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, STRH);
+}
+
+fn read16(sys: &mut Rp2040System, address: u32) -> u16 {
+    sys.core0.cpu.r[1] = address;
+    exec0(sys, LDRH);
+    sys.core0.cpu.r[0] as u16
+}
+
+#[test]
+fn strict_is_the_default_and_unmodelled_slave_access_halts_as_before() {
+    let mut sys = Rp2040System::new();
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    sys.core0.cpu.sp_main = 0x2004_2000;
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Strict);
+    assert!(sys.lenient_mmio_warnings().is_empty());
+
+    sys.core0.cpu.r[1] = TBMAN;
+    sys.bus.sram_mut().load(PC, &LDR.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+    sys.step_one();
+
+    assert!(sys.is_halted());
+    assert_eq!(
+        sys.halt_reason(),
+        Some("BusError(Unmapped { address: 1074184192 }) at core 0 PC=0x20000000, tick=0")
+    );
+}
+
+#[test]
+fn lenient_registers_merge_lanes_and_apply_atomic_aliases_to_selected_lanes() {
+    let mut sys = system(MmioPolicy::Lenient);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+
+    write32(&mut sys, TBMAN, 0x1122_3344);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1122_3344);
+
+    write8(&mut sys, TBMAN + 1, 0xaa);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1122_aa44);
+    write16(&mut sys, TBMAN + 2, 0xbbcc);
+    assert_eq!(read32(&mut sys, TBMAN), 0xbbcc_aa44);
+    assert_eq!(read8(&mut sys, TBMAN + 1), 0xaa);
+    assert_eq!(read16(&mut sys, TBMAN), 0xaa44);
+
+    write32(&mut sys, TBMAN, 0x1122_3344);
+    write8(&mut sys, TBMAN + 0x1001, 0xff);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1122_cc44);
+    write8(&mut sys, TBMAN + 0x2002, 0xf0);
+    assert_eq!(read32(&mut sys, TBMAN), 0x11f2_cc44);
+    write8(&mut sys, TBMAN + 0x3003, 0x0f);
+    assert_eq!(read32(&mut sys, TBMAN), 0x10f2_cc44);
+    assert_eq!(read32(&mut sys, TBMAN + 0x1000), 0x10f2_cc44);
+
+    assert!(!sys.is_halted());
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+}
+
+#[test]
+fn first_narrow_alias_write_warning_keeps_original_address_and_width() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write8(&mut sys, TBMAN + 0x1001, 0xa5);
+
+    assert_eq!(read32(&mut sys, TBMAN), 0x0000_a500);
+    assert_eq!(
+        sys.lenient_mmio_warnings(),
+        vec![
+            "lenient MMIO: unmodelled peripheral TBMAN (0x4006c000) treated as plain registers; first access: write8 at 0x4006d001"
+        ]
+    );
+}
+
+#[test]
+fn lenient_mode_still_halts_on_a_bus_hole() {
+    let mut sys = system(MmioPolicy::Lenient);
+    sys.core0.cpu.r[1] = 0x4006_8000;
+    sys.bus.sram_mut().load(PC, &LDR.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+    sys.step_one();
+
+    assert!(sys.is_halted());
+    assert_eq!(
+        sys.halt_reason(),
+        Some("BusError(Unmapped { address: 1074167808 }) at core 0 PC=0x20000000, tick=0")
+    );
+    assert!(sys.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn both_cpu_cores_share_one_lenient_store() {
+    let mut sys = system(MmioPolicy::Lenient);
+    sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+    sys.core0.cpu.r[0] = 0xcafe_babe;
+    sys.core0.cpu.r[1] = TBMAN;
+
+    let core1_pc = 0x2000_0100;
+    sys.bus.sram_mut().load(core1_pc, &0x680a_u16.to_le_bytes());
+    sys.launch_core1(core1_pc, 0x2004_1000, 0);
+    sys.core1.cpu.r[1] = TBMAN;
+
+    sys.step_one();
+
+    assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.core1.cpu.r[2], 0xcafe_babe);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+}
+
+#[test]
+fn dma_does_not_read_or_write_the_lenient_store() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN, 0xdead_beef);
+    sys.bus.sram_mut().load(PC, &0xe7fe_u16.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+
+    let destination = 0x2000_3000;
+    sys.bus
+        .sram_mut()
+        .load(destination, &0x1234_5678_u32.to_le_bytes());
+    sys.dma.write_reg(0x00, TBMAN, WriteKind::Normal);
+    sys.dma.write_reg(0x04, destination, WriteKind::Normal);
+    sys.dma.write_reg(0x08, 1, WriteKind::Normal);
+    sys.dma
+        .write_reg(0x0c, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+
+    sys.step_one();
+
+    assert_eq!(sys.bus.sram().read32(destination), Some(0));
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+
+    sys.dma.write_reg(0x00, destination, WriteKind::Normal);
+    sys.dma.write_reg(0x04, TBMAN, WriteKind::Normal);
+    sys.dma.write_reg(0x08, 1, WriteKind::Normal);
+    sys.dma
+        .write_reg(0x0c, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+    sys.step_one();
+
+    assert_eq!(read32(&mut sys, TBMAN), 0xdead_beef);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+}
+
+#[test]
+fn chip_and_debugger_resets_clear_values_but_keep_policy_and_warnings() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN, 0xdead_beef);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+
+    sys.run_pin_reset();
+
+    assert_eq!(read32(&mut sys, TBMAN), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+
+    write32(&mut sys, TBMAN, 0xcafe_babe);
+    DebugTarget::reset(&mut sys);
+
+    assert_eq!(read32(&mut sys, TBMAN), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+}
+
+#[test]
+fn watchdog_reset_clears_values_but_keeps_warnings() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN, 0xdead_beef);
+    sys.bus.sram_mut().load(PC, &0xe7fe_u16.to_le_bytes());
+    sys.core0.cpu.pc = PC;
+    sys.set_boot_params(PC, 0x2004_2000, 0);
+    sys.periph
+        .watchdog
+        .write(0, 1 << 31, WriteKind::Set, sys.current_tick.0);
+    sys.refresh_system_deadline();
+
+    sys.step_one();
+
+    assert_eq!(read32(&mut sys, TBMAN), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
+}
+
+#[test]
+fn firmware_reload_drops_values_and_warning_history() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN, 0xdead_beef);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+
+    sys.load_elf(&spin_elf()).unwrap();
+
+    assert!(sys.lenient_mmio_warnings().is_empty());
+    assert_eq!(read32(&mut sys, TBMAN), 0);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert!(sys.lenient_mmio_warnings()[0].contains("first access: read32 at 0x4006c000"));
+
+    write32(&mut sys, TBMAN, 0xcafe_babe);
+    let warnings = sys.lenient_mmio_warnings();
+    assert!(sys.load_elf(&[]).is_err());
+    assert_eq!(read32(&mut sys, TBMAN), 0xcafe_babe);
+    assert_eq!(sys.lenient_mmio_warnings(), warnings);
+}
+
+#[test]
+fn debugger_peek_and_poke_do_not_access_the_lenient_store() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN, 0xdead_beef);
+    let warnings = sys.lenient_mmio_warnings();
+
+    let mut bytes = [0xff; 4];
+    assert_eq!(DebugTarget::read_memory(&sys, TBMAN, &mut bytes), 0);
+    assert_eq!(
+        DebugTarget::write_memory(&mut sys, TBMAN, &1u32.to_le_bytes()),
+        0
+    );
+
+    assert_eq!(read32(&mut sys, TBMAN), 0xdead_beef);
+    assert_eq!(sys.lenient_mmio_warnings(), warnings);
+}

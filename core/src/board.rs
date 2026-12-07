@@ -5,6 +5,7 @@
 //! See DESIGN.md §10.3.
 
 use crate::assert_dsl::MemWidth;
+pub use crate::lenient_mmio::MmioPolicy;
 use crate::rtt_poller::RttCapability;
 use crate::time::Tick;
 
@@ -238,6 +239,30 @@ pub trait BoardSystem {
     /// selectable fault delivery.
     fn fault_policy(&self) -> Option<FaultPolicy> {
         None
+    }
+
+    /// Select how accesses to unmodelled MMIO peripherals are handled.
+    ///
+    /// Strict is accepted by default. Lenient requires an SoC bus fallback and
+    /// is unsupported by boards whose address map already cannot distinguish
+    /// those accesses. In particular, AVR's 0x20..0xFF I/O space is already a
+    /// plain register array, so unmodelled AVR peripherals never halt.
+    fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
+        match policy {
+            MmioPolicy::Strict => Ok(()),
+            MmioPolicy::Lenient => Err("lenient MMIO is not supported on this board".to_string()),
+        }
+    }
+
+    /// The active [`MmioPolicy`], or `None` when the board has no selectable
+    /// MMIO fault policy.
+    fn mmio_policy(&self) -> Option<MmioPolicy> {
+        None
+    }
+
+    /// Human-readable first-access records emitted by lenient MMIO mode.
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Structured report of a core lockup (a fault that could not be
@@ -813,6 +838,18 @@ mod tests {
         assert!(sys.set_fault_policy(FaultPolicy::Deliver).is_err());
         assert!(sys.lockup_report().is_none());
         assert_eq!(FaultPolicy::default(), FaultPolicy::Deliver);
+    }
+
+    #[test]
+    fn mmio_policy_defaults_to_strict_only() {
+        let mut sys = dummy("stubby", 0);
+        assert_eq!(sys.mmio_policy(), None);
+        assert!(sys.lenient_mmio_warnings().is_empty());
+        assert_eq!(sys.set_mmio_policy(MmioPolicy::Strict), Ok(()));
+        assert_eq!(
+            sys.set_mmio_policy(MmioPolicy::Lenient),
+            Err("lenient MMIO is not supported on this board".to_string())
+        );
     }
 
     #[test]

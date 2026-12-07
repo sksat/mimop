@@ -8,6 +8,7 @@ pub mod defmt_bridge;
 pub mod event;
 pub mod hex;
 pub mod isa_spec;
+pub mod lenient_mmio;
 pub mod profile;
 pub mod rtt;
 pub mod rtt_poller;

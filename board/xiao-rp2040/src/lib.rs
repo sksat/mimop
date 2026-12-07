@@ -405,6 +405,19 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         Some(self.system.fault_policy())
     }
 
+    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+
+    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
+    }
+
     fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
         self.system.lockup_report()
     }

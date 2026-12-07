@@ -27,6 +27,7 @@ pub mod pwm;
 pub mod qspi;
 pub mod resets;
 pub mod rtc;
+pub mod silicon_map;
 pub mod sio;
 pub mod snapshot;
 pub mod spi;

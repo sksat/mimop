@@ -1,0 +1,259 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const LOAD_ADDR: u32 = 0x2000_0000;
+const CODE_OFFSET: u32 = 0x40;
+const TBMAN: u32 = 0x4006_c000;
+const WARNING: &str = "warning: lenient MMIO: unmodelled peripheral TBMAN (0x4006c000) treated as plain registers; first access: read32 at 0x4006c000";
+
+#[derive(Clone, Copy)]
+enum Firmware {
+    Loop,
+    Halt,
+    SemihostExit,
+}
+
+fn arm_elf(firmware: Firmware) -> Vec<u8> {
+    let (instructions, literals): (&[u16], &[u32]) = match firmware {
+        Firmware::Loop => (&[0x4901, 0x6808, 0xe7fe, 0x0000], &[TBMAN]),
+        Firmware::Halt => (&[0x4901, 0x6808, 0xde00, 0x0000], &[TBMAN]),
+        Firmware::SemihostExit => (
+            &[0x4903, 0x6808, 0x2018, 0x4901, 0xbeab, 0xe7fe],
+            &[0x0002_0026, TBMAN],
+        ),
+    };
+    let mut image = vec![0u8; CODE_OFFSET as usize];
+    image[0..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&(LOAD_ADDR + CODE_OFFSET + 1).to_le_bytes());
+    for instruction in instructions {
+        image.extend_from_slice(&instruction.to_le_bytes());
+    }
+    for literal in literals {
+        image.extend_from_slice(&literal.to_le_bytes());
+    }
+
+    const EHDR: u32 = 52;
+    const PHDR: u32 = 32;
+    let data_off = EHDR + PHDR;
+    let mut elf = Vec::new();
+    elf.extend_from_slice(&[0x7f, b'E', b'L', b'F', 1, 1, 1, 0]);
+    elf.extend_from_slice(&[0; 8]);
+    let h16 = |value: u16| value.to_le_bytes();
+    let h32 = |value: u32| value.to_le_bytes();
+    elf.extend_from_slice(&h16(2));
+    elf.extend_from_slice(&h16(40));
+    elf.extend_from_slice(&h32(1));
+    elf.extend_from_slice(&h32(LOAD_ADDR + CODE_OFFSET + 1));
+    elf.extend_from_slice(&h32(EHDR));
+    elf.extend_from_slice(&h32(0));
+    elf.extend_from_slice(&h32(0x0500_0200));
+    elf.extend_from_slice(&h16(EHDR as u16));
+    elf.extend_from_slice(&h16(PHDR as u16));
+    elf.extend_from_slice(&h16(1));
+    elf.extend_from_slice(&h16(40));
+    elf.extend_from_slice(&h16(0));
+    elf.extend_from_slice(&h16(0));
+    elf.extend_from_slice(&h32(1));
+    elf.extend_from_slice(&h32(data_off));
+    elf.extend_from_slice(&h32(LOAD_ADDR));
+    elf.extend_from_slice(&h32(LOAD_ADDR));
+    elf.extend_from_slice(&h32(image.len() as u32));
+    elf.extend_from_slice(&h32(image.len() as u32));
+    elf.extend_from_slice(&h32(7));
+    elf.extend_from_slice(&h32(4));
+    elf.extend_from_slice(&image);
+    elf
+}
+
+fn write_firmware(dir: &Path, name: &str, firmware: Firmware) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, arm_elf(firmware)).unwrap();
+    path
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(args)
+        .output()
+        .expect("run essiun")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn assert_lenient_warning(output: &Output) {
+    let stderr = stderr(output);
+    assert_eq!(
+        stderr.matches("warning: lenient MMIO:").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains(WARNING), "{stderr}");
+}
+
+#[test]
+fn strict_default_halts_and_lenient_runs_on_both_rp2040_boards() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-boards");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let elf = elf.to_str().unwrap();
+    for board in ["pico", "xiao-rp2040"] {
+        let strict = run(&[
+            "run",
+            elf,
+            "--board",
+            board,
+            "--steps",
+            "2",
+            "--fault-policy",
+            "halt",
+        ]);
+        assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
+        assert!(stderr(&strict).contains("Unmapped"), "{}", stderr(&strict));
+        assert!(
+            !stderr(&strict).contains("lenient MMIO"),
+            "{}",
+            stderr(&strict)
+        );
+
+        let lenient = run(&[
+            "run", elf, "--board", board, "--steps", "2", "--mmio", "lenient",
+        ]);
+        assert_eq!(lenient.status.code(), Some(0), "{}", stderr(&lenient));
+        assert_lenient_warning(&lenient);
+    }
+}
+
+#[test]
+fn run_and_check_print_warnings_on_pass_failure_and_halt() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-outcomes");
+    let loop_elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let halt_elf = write_firmware(dir.path(), "halt.elf", Firmware::Halt);
+    let loop_elf = loop_elf.to_str().unwrap();
+    let halt_elf = halt_elf.to_str().unwrap();
+
+    let halted_run = run(&[
+        "run",
+        halt_elf,
+        "--steps",
+        "3",
+        "--fault-policy",
+        "halt",
+        "--mmio",
+        "lenient",
+    ]);
+    assert_eq!(halted_run.status.code(), Some(1), "{}", stderr(&halted_run));
+    assert_lenient_warning(&halted_run);
+
+    for (extra, expected) in [
+        (&["--assert", "r0 == 0", "--expect-no-halt"][..], 0),
+        (&["--assert", "r0 == 1", "--expect-no-halt"][..], 1),
+    ] {
+        let mut args = vec!["check", loop_elf, "--steps", "2", "--mmio", "lenient"];
+        args.extend_from_slice(extra);
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(expected), "{}", stderr(&output));
+        assert_lenient_warning(&output);
+    }
+
+    for (extra, expected) in [(&["--expect-halt"][..], 0), (&["--expect-no-halt"][..], 1)] {
+        let mut args = vec![
+            "check",
+            halt_elf,
+            "--steps",
+            "3",
+            "--fault-policy",
+            "halt",
+            "--mmio",
+            "lenient",
+        ];
+        args.extend_from_slice(extra);
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(expected), "{}", stderr(&output));
+        assert_lenient_warning(&output);
+    }
+}
+
+#[test]
+fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-semihost");
+    let loop_elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let halt_elf = write_firmware(dir.path(), "halt.elf", Firmware::Halt);
+    let exit_elf = write_firmware(dir.path(), "exit.elf", Firmware::SemihostExit);
+    let loop_elf = loop_elf.to_str().unwrap();
+    let halt_elf = halt_elf.to_str().unwrap();
+    let exit_elf = exit_elf.to_str().unwrap();
+
+    for (elf, expected) in [(exit_elf, 0), (halt_elf, 101), (loop_elf, 124)] {
+        let output = run(&[
+            "run",
+            elf,
+            "--semihosting",
+            "--timeout",
+            "20",
+            "--mmio",
+            "lenient",
+        ]);
+        assert_eq!(output.status.code(), Some(expected), "{}", stderr(&output));
+        assert_lenient_warning(&output);
+    }
+
+    for (extra, expected) in [(&["--expect-no-halt"][..], 0), (&["--expect-halt"][..], 1)] {
+        let mut args = vec![
+            "check",
+            exit_elf,
+            "--semihosting",
+            "--timeout",
+            "20",
+            "--mmio",
+            "lenient",
+        ];
+        args.extend_from_slice(extra);
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(expected), "{}", stderr(&output));
+        assert_lenient_warning(&output);
+    }
+
+    let runner = run(&[
+        "test-runner",
+        "--timeout",
+        "20",
+        "--mmio",
+        "lenient",
+        exit_elf,
+    ]);
+    assert_eq!(runner.status.code(), Some(0), "{}", stderr(&runner));
+    assert_lenient_warning(&runner);
+}
+
+#[test]
+fn arduino_uno_rejects_lenient_mmio_after_loading_firmware() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-avr");
+    let firmware = dir.join("empty.hex");
+    std::fs::write(&firmware, ":00000001FF\n").unwrap();
+    let output = run(&[
+        "run",
+        firmware.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+        "--mmio",
+        "lenient",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("--mmio: lenient MMIO is not supported on this board"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn invalid_mmio_value_is_a_usage_error() {
+    let output = run(&["run", "missing.elf", "--mmio", "ignore"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("strict") && stderr.contains("lenient"),
+        "{stderr}"
+    );
+}

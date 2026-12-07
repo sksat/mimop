@@ -76,6 +76,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     };
 
+    run::print_lenient_mmio_warnings(board.as_ref());
     let (mut failures, assertion_failures) =
         evaluate_checks(args, &parsed_assertions, board.as_ref(), &result.uart0_tx);
 

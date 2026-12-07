@@ -7,7 +7,7 @@ use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::board::BoardControl as BoardControlTrait;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::board::Registers;
-use essiun_core::board::{FaultPolicy, LockupReport};
+use essiun_core::board::{FaultPolicy, LockupReport, MmioPolicy};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
@@ -86,6 +86,22 @@ impl From<FaultPolicyArg> for FaultPolicy {
         match arg {
             FaultPolicyArg::Deliver => FaultPolicy::Deliver,
             FaultPolicyArg::Halt => FaultPolicy::HaltBeforeDelivery,
+        }
+    }
+}
+
+/// Handling for CPU accesses to real but unmodelled peripheral slaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum MmioPolicyArg {
+    Strict,
+    Lenient,
+}
+
+impl From<MmioPolicyArg> for MmioPolicy {
+    fn from(arg: MmioPolicyArg) -> Self {
+        match arg {
+            MmioPolicyArg::Strict => MmioPolicy::Strict,
+            MmioPolicyArg::Lenient => MmioPolicy::Lenient,
         }
     }
 }
@@ -233,6 +249,11 @@ pub struct RunArgs {
     /// stops before delivery with the raw CPU error.
     #[arg(long, value_enum)]
     pub fault_policy: Option<FaultPolicyArg>,
+
+    /// Unmodelled peripheral MMIO handling: `strict` (default) halts on an
+    /// unmapped access; `lenient` treats real peripheral slaves as registers.
+    #[arg(long, value_enum)]
+    pub mmio: Option<MmioPolicyArg>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -953,6 +974,12 @@ fn validate_state_options(args: &RunArgs) -> Result<(), String> {
 }
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
+pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
+    for warning in board.lenient_mmio_warnings() {
+        eprintln!("warning: {warning}");
+    }
+}
+
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     validate_state_options(args)?;
     let state_bytes = if let Some(path) = &args.load_state {
@@ -1144,6 +1171,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let Some(policy) = args.fault_policy {
         BoardSystemTrait::set_fault_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--fault-policy: {e}"))?;
+    }
+    if let Some(policy) = args.mmio {
+        BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
+            .map_err(|e| format!("--mmio: {e}"))?;
     }
 
     if let Some(gdb_port) = args.gdb {
@@ -1638,6 +1669,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
     match execute(args) {
         Ok((board, result, scenario)) => {
+            print_lenient_mmio_warnings(board.as_ref());
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
                 print!("{}", text);

@@ -7,7 +7,7 @@ use std::{
 use crate::{
     errata_cmd::{self, VariantArgs},
     rtt_reader::RttReader,
-    run::{Board, CliBoard, FaultPolicyArg, RunArgs},
+    run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, RunArgs},
 };
 use clap::Args;
 use essiun_core::{
@@ -42,6 +42,9 @@ pub struct TestRunnerArgs {
     /// HardFault vector catch; `deliver` runs the firmware's fault handlers)
     #[arg(long, value_enum)]
     fault_policy: Option<FaultPolicyArg>,
+    /// Unmodelled peripheral MMIO handling (default: strict)
+    #[arg(long, value_enum)]
+    mmio: Option<MmioPolicyArg>,
     /// ELF firmware followed by raw arguments passed to SYS_GET_CMDLINE
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
     firmware_and_args: Vec<String>,
@@ -88,6 +91,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     rtt: RttMode,
     verbose: bool,
     fault_policy: Option<FaultPolicyArg>,
+    mmio: Option<MmioPolicyArg>,
     board_name: Board,
 ) -> Result<Outcome, String> {
     let loaded = board.load_elf(data)?;
@@ -105,6 +109,11 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         board
             .set_fault_policy(policy.into())
             .map_err(|e| format!("--fault-policy: {e}"))?;
+    }
+    if let Some(policy) = mmio {
+        board
+            .set_mmio_policy(policy.into())
+            .map_err(|e| format!("--mmio: {e}"))?;
     }
     if verbose {
         eprintln!("ELF loaded: entry=0x{:08x}", loaded.entry_point);
@@ -183,6 +192,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             }
         }
     };
+    crate::run::print_lenient_mmio_warnings(&board);
     let uart = board.drain_uart_tx(0);
     io::stdout().write_all(&uart).map_err(|e| e.to_string())?;
     io::stdout().flush().map_err(|e| e.to_string())?;
@@ -205,6 +215,7 @@ fn execute(
     verbose: bool,
     circuit: Option<&Path>,
     fault_policy: Option<FaultPolicyArg>,
+    mmio: Option<MmioPolicyArg>,
 ) -> Result<Outcome, String> {
     let resolved = errata_cmd::resolve(board, variant)?;
     if verbose && let Some((config, set)) = &resolved {
@@ -238,6 +249,7 @@ fn execute(
                 rtt,
                 verbose,
                 fault_policy,
+                mmio,
                 board_name,
             )
         }};
@@ -262,6 +274,7 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
         args.verbose,
         None,
         args.fault_policy,
+        args.mmio,
     ) {
         Ok(out) => out.status,
         Err(e) => {
@@ -360,6 +373,7 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
         args.verbose,
         args.circuit.as_deref(),
         args.fault_policy,
+        args.mmio,
     )
 }
 

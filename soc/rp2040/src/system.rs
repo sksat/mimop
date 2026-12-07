@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use essiun_core::board::{FaultPolicy, LockupReport, UartRxAccept};
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
+use essiun_core::lenient_mmio::{LenientMmio, MmioAccessDirection, MmioPolicy, MmioWriteKind};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
@@ -90,6 +91,10 @@ pub struct Peripherals {
     pub psm: Psm,
     pub resets: Resets,
     pub vreg: Vreg,
+    /// Chip-level resets clear values but retain warnings. Per-block RESETS
+    /// bits do not clear values; that reset granularity is not modelled here.
+    #[serde(skip)]
+    lenient_mmio: Option<LenientMmio>,
     uart_clock_refresh_at: Option<u64>,
 }
 
@@ -160,6 +165,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             psm,
             resets,
             vreg,
+            lenient_mmio: _,
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
@@ -205,6 +211,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             psm,
             resets,
             vreg,
+            lenient_mmio: _,
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
@@ -2515,6 +2522,7 @@ impl Rp2040System {
                 psm: Psm::new(),
                 resets: Resets::new(),
                 vreg: Vreg::new(),
+                lenient_mmio: None,
                 uart_clock_refresh_at: None,
             },
             dma: DmaController::new(),
@@ -2580,6 +2588,31 @@ impl Rp2040System {
     /// Return the selected architectural fault delivery policy.
     pub fn fault_policy(&self) -> FaultPolicy {
         self.fault_policy
+    }
+
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        match policy {
+            MmioPolicy::Strict => self.periph.lenient_mmio = None,
+            MmioPolicy::Lenient if self.periph.lenient_mmio.is_none() => {
+                self.periph.lenient_mmio = Some(LenientMmio::default());
+            }
+            MmioPolicy::Lenient => {}
+        }
+    }
+
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        if self.periph.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
+    }
+
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.periph
+            .lenient_mmio
+            .as_ref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
 
     /// Return a lockup report; ARMv6-M has no CFSR or HFSR.
@@ -2766,6 +2799,9 @@ impl Rp2040System {
             crate::elf::load_elf(&mut self.bus, elf_data)?
         };
         self.image_loaded = true;
+        if let Some(store) = &mut self.periph.lenient_mmio {
+            store.clear_all();
+        }
         if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
             return Ok(result);
         }
@@ -5640,6 +5676,10 @@ impl DebugTarget for Rp2040System {
         let variant = self.variant;
         let fault_policy = self.fault_policy;
         let bootsel = self.periph.bootsel;
+        let mut lenient_mmio = self.periph.lenient_mmio.take();
+        if let Some(store) = &mut lenient_mmio {
+            store.clear_values();
+        }
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
@@ -5654,6 +5694,7 @@ impl DebugTarget for Rp2040System {
             0
         };
         self.fault_policy = fault_policy;
+        self.periph.lenient_mmio = lenient_mmio;
         self.errata = errata;
         self.periph
             .watchdog
@@ -6806,6 +6847,75 @@ impl<'a> SystemBus<'a> {
             }
         }
     }
+
+    #[cold]
+    #[inline(never)]
+    fn lenient_read(&mut self, address: u32, width: u8) -> Option<u32> {
+        let slave = crate::silicon_map::slave_for_address(address)?;
+        let store = self.periph.lenient_mmio.as_mut()?;
+        store.record_access(
+            slave.name,
+            slave.base,
+            address,
+            MmioAccessDirection::Read,
+            width,
+        );
+        let word = store.read(crate::silicon_map::canonical_word_address(address));
+        let shift = match width {
+            1 => (address & 3) * 8,
+            2 => ((address >> 1) & 1) * 16,
+            _ => 0,
+        };
+        let mask = match width {
+            1 => 0xff,
+            2 => 0xffff,
+            4 => u32::MAX,
+            _ => return None,
+        };
+        Some((word >> shift) & mask)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lenient_write(&mut self, address: u32, width: u8, value: u32) -> bool {
+        let Some(slave) = crate::silicon_map::slave_for_address(address) else {
+            return false;
+        };
+        let Some(store) = self.periph.lenient_mmio.as_mut() else {
+            return false;
+        };
+        store.record_access(
+            slave.name,
+            slave.base,
+            address,
+            MmioAccessDirection::Write,
+            width,
+        );
+        let shift = match width {
+            1 => (address & 3) * 8,
+            2 => ((address >> 1) & 1) * 16,
+            _ => 0,
+        };
+        let lane_mask = match width {
+            1 => 0xff << shift,
+            2 => 0xffff << shift,
+            4 => u32::MAX,
+            _ => return false,
+        };
+        let kind = match (address >> 12) & 3 {
+            1 => MmioWriteKind::Xor,
+            2 => MmioWriteKind::Set,
+            3 => MmioWriteKind::Clr,
+            _ => MmioWriteKind::Normal,
+        };
+        store.write(
+            crate::silicon_map::canonical_word_address(address),
+            value << shift,
+            lane_mask,
+            kind,
+        );
+        true
+    }
 }
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
@@ -6822,6 +6932,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
+        if let Some(value) = self.lenient_read(address, 1) {
+            return Ok(value as u8);
+        }
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
@@ -6836,6 +6949,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
+        if let Some(value) = self.lenient_read(address, 2) {
+            return Ok(value as u16);
+        }
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
@@ -6848,6 +6964,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         }
         if let Some(v) = self.route_read32(address) {
             return Ok(v);
+        }
+        if let Some(value) = self.lenient_read(address, 4) {
+            return Ok(value);
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
@@ -6876,6 +6995,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
+        if self.lenient_write(address, 1, u32::from(value)) {
+            return Ok(());
+        }
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
@@ -6903,6 +7025,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
+        if self.lenient_write(address, 2, u32::from(value)) {
+            return Ok(());
+        }
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
@@ -6917,6 +7042,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             return Ok(());
         }
         if self.route_write32(address, value) {
+            return Ok(());
+        }
+        if self.lenient_write(address, 4, value) {
             return Ok(());
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
