@@ -213,14 +213,15 @@ impl XiaoRp2040System {
     }
 
     /// Query BOOTSEL button state.
-    /// Stored only: the QSPI_SS effect and USB boot mode are not modelled.
+    /// The state is propagated to the SoC's QSPI SS input.
     pub fn bootsel_pressed(&self) -> bool {
         self.bootsel_pressed
     }
 
-    /// Set BOOTSEL state; holding it during RUN reset does not select USB boot.
+    /// Set the BOOTSEL button state on the SoC's QSPI SS input.
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.bootsel_pressed = pressed;
+        self.system.set_bootsel(pressed);
     }
 
     /// Load an external circuit from a graph definition.

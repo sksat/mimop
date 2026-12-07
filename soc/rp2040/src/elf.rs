@@ -25,6 +25,52 @@ pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResul
     Ok(result)
 }
 
+/// Flash boot leaves SRAM initialization to boot2 and the application's crt0.
+pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+    let header = FileHeader32::<LittleEndian>::parse(elf_data)
+        .map_err(|e| ElfError::ParseError(format!("ELF header: {e}")))?;
+    if header.e_machine(LittleEndian) != object::elf::EM_ARM {
+        return Err(ElfError::UnsupportedMachine {
+            e_machine: header.e_machine(LittleEndian),
+        });
+    }
+    let segments = header
+        .program_headers(LittleEndian, elf_data)
+        .map_err(|e| ElfError::ParseError(format!("program headers: {e}")))?;
+    let mut count = 0;
+    let mut bytes_loaded = 0;
+    for phdr in segments {
+        if phdr.p_type(LittleEndian) != PT_LOAD || phdr.p_filesz(LittleEndian) == 0 {
+            continue;
+        }
+        let address = phdr.p_paddr(LittleEndian);
+        let size = phdr.p_filesz(LittleEndian) as usize;
+        let offset = phdr.p_offset(LittleEndian) as usize;
+        let end = address
+            .checked_add(size as u32)
+            .ok_or_else(|| ElfError::ParseError("segment address overflow".into()))?;
+        if !(0x1000_0000..=0x1020_0000).contains(&address) || end > 0x1020_0000 {
+            continue;
+        }
+        let data = elf_data
+            .get(offset..offset.saturating_add(size))
+            .ok_or_else(|| ElfError::ParseError("segment exceeds ELF file".into()))?;
+        bus.flash_mut().load(address, data);
+        count += 1;
+        bytes_loaded += size;
+    }
+    if count == 0 {
+        return Err(ElfError::NoLoadSegments);
+    }
+    Ok(ElfLoadResult {
+        entry_point: 0,
+        initial_sp: 0,
+        vtor: 0,
+        segments_loaded: count,
+        bytes_loaded,
+    })
+}
+
 /// Whether one loaded segment of the ELF covers the whole 256-byte boot2 slot
 /// at the XIP base. The loader has already validated the headers.
 fn supplies_boot2_region(elf_data: &[u8]) -> bool {
@@ -87,6 +133,27 @@ mod tests {
         table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
         table[4..].copy_from_slice(&0x1000_01c1u32.to_le_bytes());
         table
+    }
+
+    #[test]
+    fn loaded_elf_blocks_later_rom_flash_selection() {
+        let mut table = [0u8; 8];
+        table[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        table[4..].copy_from_slice(&0x1000_0009u32.to_le_bytes());
+        let elf = make_minimal_elf(0x1000_0008, 0x1000_0000, &table);
+        let mut sys = crate::system::Rp2040System::new();
+        sys.load_elf(&elf).unwrap();
+        let before = sys.bus.flash().as_slice()[..8].to_vec();
+        let mut rom_bytes = vec![0; crate::bootrom::ROM_SIZE];
+        rom_bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        rom_bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        rom_bytes[16..19].copy_from_slice(b"Mu\x01");
+        let rom = crate::bootrom::BootRom::new(rom_bytes).unwrap();
+        assert!(
+            sys.set_boot_mode(crate::bootrom::BootMode::RomFlash(rom))
+                .is_err()
+        );
+        assert_eq!(&sys.bus.flash().as_slice()[..8], before.as_slice());
     }
 
     #[test]

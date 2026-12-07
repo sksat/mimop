@@ -47,6 +47,9 @@ pub(crate) struct BootParams {
     vtor: u32,
 }
 
+#[cfg(test)]
+mod rom_flash_wiring_tests;
+
 /// MMIO peripherals grouped behind a single struct so the per-step bus
 /// views (`SystemBus`, `DmaBus`) borrow ONE `&mut Peripherals` instead of
 /// ~10 individual references. This halves the pointer stores when the view
@@ -57,6 +60,13 @@ pub(crate) struct BootParams {
 /// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
+    // RomFlash boot state is not part of the schema yet; save_state refuses it.
+    #[serde(skip)]
+    pub qspi: crate::qspi::Qspi,
+    #[serde(skip)]
+    bootsel: bool,
+    #[serde(skip)]
+    rom_flash: bool,
     sysinfo_variant: ChipVariant,
     pub sio: Sio,
     pub timer: Timer,
@@ -120,6 +130,9 @@ impl essiun_core::state::RestoreState for Sio {
 impl essiun_core::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         let Self {
+            qspi: _,
+            bootsel: _,
+            rom_flash: _,
             sysinfo_variant: _,
             sio,
             timer,
@@ -159,6 +172,9 @@ impl essiun_core::state::RestoreState for Peripherals {
     }
     fn rebuild_caches(&mut self) {
         let Self {
+            qspi: _,
+            bootsel: _,
+            rom_flash: _,
             sysinfo_variant: _,
             sio,
             timer,
@@ -231,6 +247,9 @@ const CPU_EFFECT_SYSTEM_DEADLINE_DIRTY: u32 = 1 << 4;
 const CPU_EFFECT_PSM_PROC1_RELEASE: u32 = 1 << 5;
 const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 const CPU_EFFECT_SIO_SETTLE: u32 = 1 << 7;
+const CPU_EFFECT_ROM_USB_BOOT: u32 = 1 << 8;
+const CPU_EFFECT_PSM_PROC0_RESET: u32 = 1 << 9;
+const CPU_EFFECT_PSM_PROC0_RELEASE: u32 = 1 << 10;
 
 /// A FIFO write the core 1 boot ROM has not completed yet.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -247,14 +266,24 @@ fn write_psm(
     write_kind: WriteKind,
 ) {
     let was_done = periph.psm.done(16);
+    let was_proc0_done = periph.psm.done(15);
     let off = periph.psm.write(addr & 0xfff, value, write_kind);
     if off & (1 << 14) != 0 {
         periph.sio = Sio::new();
+        if periph.rom_flash {
+            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+        }
         effects.gpio_dirty = true;
         effects.cpu_flags |= CPU_EFFECT_SIO_RESET;
     }
     if off & (1 << 16) != 0 {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RESET;
+    }
+    if periph.rom_flash && off & (1 << 15) != 0 {
+        effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RESET;
+    }
+    if periph.rom_flash && !was_proc0_done && periph.psm.done(15) {
+        effects.cpu_flags |= CPU_EFFECT_PSM_PROC0_RELEASE;
     }
     if !was_done && periph.psm.done(16) {
         effects.cpu_flags |= CPU_EFFECT_PSM_PROC1_RELEASE;
@@ -2081,6 +2110,8 @@ fn poll_fast_forward<const INLINE_DMA: bool>(
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
 /// from essiun-core for deterministic tie-breaking.
 pub struct Rp2040System {
+    boot_mode: crate::bootrom::BootMode,
+    image_loaded: bool,
     pub core0: Core,
     pub core1: Core,
     pub bus: ArbitratedBus,
@@ -2182,6 +2213,11 @@ impl Default for Rp2040System {
 
 impl essiun_core::state::SaveState for Rp2040System {
     fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "RomFlash boot state cannot be saved yet".into(),
+            ));
+        }
         essiun_core::state::encode_state(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2040",
@@ -2217,6 +2253,8 @@ impl Rp2040System {
     /// Capture architectural state without an envelope.
     pub fn to_state(&self) -> crate::state::Rp2040StateV1 {
         let Self {
+            boot_mode: _,
+            image_loaded: _,
             core0,
             core1,
             bus,
@@ -2370,10 +2408,15 @@ impl Rp2040System {
         let mut watchdog = Watchdog::new();
         watchdog.set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
         let mut system = Self {
+            boot_mode: crate::bootrom::BootMode::DirectElf,
+            image_loaded: false,
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
             bus: ArbitratedBus::new(),
             periph: Peripherals {
+                qspi: crate::qspi::Qspi::default(),
+                bootsel: false,
+                rom_flash: false,
                 sysinfo_variant: config.variant,
                 sio: Sio::new(),
                 timer: Timer::new(),
@@ -2644,7 +2687,15 @@ impl Rp2040System {
         &mut self,
         elf_data: &[u8],
     ) -> Result<crate::elf::ElfLoadResult, crate::elf::ElfError> {
-        let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
+        let result = if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            crate::elf::load_flash_elf(&mut self.bus, elf_data)?
+        } else {
+            crate::elf::load_elf(&mut self.bus, elf_data)?
+        };
+        self.image_loaded = true;
+        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            return Ok(result);
+        }
         self.core0.cpu.pc = result.entry_point;
         self.core0.cpu.sp_main = result.initial_sp;
         self.core0
@@ -2659,15 +2710,123 @@ impl Rp2040System {
         Ok(result)
     }
 
+    /// Active boot path, including the identity of a supplied mask ROM.
+    pub fn boot_mode(&self) -> &crate::bootrom::BootMode {
+        &self.boot_mode
+    }
+
+    /// Select the boot path before loading an image; RomFlash starts erased.
+    /// Rejects changes after an image load so no loaded bytes are discarded.
+    pub fn set_boot_mode(&mut self, mode: crate::bootrom::BootMode) -> Result<(), String> {
+        if self.image_loaded {
+            return Err("boot mode must be selected before loading an image".into());
+        }
+        self.boot_mode = mode;
+        self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
+        self.periph.sio.gpio_hi_in = if self.periph.rom_flash {
+            self.periph.qspi.hi_in(self.periph.bootsel)
+        } else {
+            0
+        };
+        if matches!(self.boot_mode, crate::bootrom::BootMode::DirectElf) {
+            self.bus.set_xip_gate(true);
+            return Ok(());
+        }
+        if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+            self.bus.rom_mut().load(0, rom.bytes());
+            let flash_size = self.bus.flash().size();
+            self.bus
+                .flash_mut()
+                .load(0x1000_0000, &vec![0xff; flash_size]);
+            self.bus.set_xip_gate(false);
+            self.core0.cpu = crate::cpu::state::CpuState::default();
+            self.core0.cpu.pc = rom.reset_pc();
+            self.core0.cpu.sp_main = rom.initial_sp();
+            self.core0.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+            self.boot_params = None;
+            self.flush_code_caches();
+        }
+        Ok(())
+    }
+
+    /// BOOTSEL pulls QSPI SS low while the pad is not driven.
+    pub fn set_bootsel(&mut self, pressed: bool) {
+        self.periph.bootsel = pressed;
+        if self.periph.rom_flash {
+            self.periph.sio.gpio_hi_in = self.periph.qspi.hi_in(pressed);
+        }
+    }
+
+    /// Test support for the state immediately before the B2 ROM branches to boot2.
+    /// A valid CRC is required because the ROM would otherwise enter USB boot.
+    #[doc(hidden)]
+    pub fn start_rom_flash_boot2_for_test(&mut self) -> Result<(), String> {
+        if !matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            return Err("RomFlash mode required".into());
+        }
+        let block = self
+            .bus
+            .flash()
+            .as_slice()
+            .get(..256)
+            .ok_or_else(|| "flash is shorter than boot2".to_owned())?
+            .to_vec();
+        if !crate::boot2::has_valid_boot2(&block) {
+            return Err("invalid boot2 CRC".into());
+        }
+        self.bus.sram_mut().load(0x2004_1f00, &block);
+        // program_flash_generic.c::flash_init_spi is the ROM's last SSI
+        // configuration before flash_read_data returns to _flash_boot.
+        for (offset, value) in [(0x08, 0), (0x14, 6), (0x00, 7 << 16), (0x10, 1), (0x08, 1)] {
+            let handled = sysctrl::write(
+                &mut self.periph,
+                &mut self.bus,
+                &mut self.effects,
+                0x1800_0000 + offset,
+                value,
+                WriteKind::Normal,
+                self.current_tick.0,
+            );
+            debug_assert!(handled);
+        }
+        self.core0.cpu = crate::cpu::state::CpuState::default();
+        self.core0.cpu.pc = 0x2004_1f00;
+        // B2 ROM's _stacktop is below the boot2 slot. SRAM_END would make
+        // boot2 PUSH overwrite its own literal pool (bootrom.ld).
+        self.core0.cpu.sp_main = 0x2004_1f00;
+        self.core0.cpu.lr = 0;
+        self.core0.scs.write(0xE000_ED08, 0, self.current_tick.0);
+        self.core0.invalidate_decode_cache();
+        self.bus.set_xip_gate(false);
+        Ok(())
+    }
+
     /// Save boot parameters for debugger reset. Call this after setting up
     /// the CPU from a non-ELF load (raw binary, UF2, or test setup).
     /// `load_elf()` calls this automatically.
     pub fn set_boot_params(&mut self, entry_point: u32, initial_sp: u32, vtor: u32) {
+        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            return;
+        }
         self.boot_params = Some(BootParams {
             entry_point,
             initial_sp,
             vtor,
         });
+    }
+
+    /// Load bytes into external flash without changing the ROM reset state.
+    pub fn load_flash_bytes(&mut self, address: u32, data: &[u8]) -> Result<(), String> {
+        let offset = address.wrapping_sub(0x1000_0000) as usize;
+        if offset
+            .checked_add(data.len())
+            .is_none_or(|end| end > self.bus.flash().size())
+        {
+            return Err("flash load outside RP2040 XIP array".into());
+        }
+        self.bus.flash_mut().load(address, data);
+        self.image_loaded = true;
+        Ok(())
     }
 
     /// Launch Core 1 with the given entry point, stack pointer, and VTOR.
@@ -3982,6 +4141,19 @@ impl Rp2040System {
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
+        if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
+            && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
+            && (0x1000_0000..0x1020_0000).contains(address)
+            && self.bus.xip().size() == 0
+        {
+            self.halt_reason = Some(format!(
+                "XIP read while SSI not configured for XIP: {:?} at {address:#010x}",
+                self.periph.qspi.readiness()
+            ));
+            self.halted = true;
+            self.effects.batch_break = true;
+            return;
+        }
         if self.fault_policy == FaultPolicy::Deliver
             && execute::classify(&e) == execute::FaultClass::HardFault
         {
@@ -4261,6 +4433,27 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn handle_step_effects(&mut self, flags: u32) {
+        if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
+            && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
+        {
+            self.core0 = Core::new(false);
+            self.core0.cpu.pc = rom.reset_pc();
+            self.core0.cpu.sp_main = rom.initial_sp();
+            self.pending_exception_entry[0] = false;
+            self.flush_code_caches();
+        }
+        if flags & CPU_EFFECT_PSM_PROC0_RELEASE != 0 && self.periph.psm.done(15) {
+            self.core0.set_running(true);
+        }
+        if flags & CPU_EFFECT_ROM_USB_BOOT != 0
+            && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
+            && self.core0.cpu.pc < 0x4000
+        {
+            // _usb_boot first asserts RESETS.RESET_USBCTRL, before touching
+            // USBCTRL. This event identifies both BOOTSEL and CRC failure.
+            self.halted = true;
+            self.halt_reason = Some("RP2040 boot ROM entered USB boot (BOOTSEL held / no valid boot2): USB mass-storage boot is not modelled".into());
+        }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
@@ -5327,9 +5520,12 @@ impl DebugTarget for Rp2040System {
         // NOT clear RAM. The firmware's crt0/startup code is responsible for
         // re-initializing .bss and .data from flash on restart.
         let rom_snapshot = self.bus.rom().clone();
-        let xip_snapshot = self.bus.xip().clone();
+        let xip_snapshot = self.bus.flash().clone();
+        let flash_model = self.periph.qspi.flash.clone();
         let sram_snapshot = self.bus.sram().clone();
         let boot_params = self.boot_params.take();
+        let boot_mode = self.boot_mode.clone();
+        let image_loaded = self.image_loaded;
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
         let ext_gpio = self.external_gpio_input;
@@ -5338,9 +5534,20 @@ impl DebugTarget for Rp2040System {
         let errata = self.errata;
         let variant = self.variant;
         let fault_policy = self.fault_policy;
+        let bootsel = self.periph.bootsel;
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
+        self.boot_mode = boot_mode;
+        self.image_loaded = image_loaded;
+        self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
+        self.periph.bootsel = bootsel;
+        self.periph.qspi.flash = flash_model;
+        self.periph.sio.gpio_hi_in = if self.periph.rom_flash {
+            self.periph.qspi.hi_in(bootsel)
+        } else {
+            0
+        };
         self.fault_policy = fault_policy;
         self.errata = errata;
         self.periph
@@ -5349,7 +5556,10 @@ impl DebugTarget for Rp2040System {
 
         // Restore memory contents
         *self.bus.rom_mut() = rom_snapshot;
-        *self.bus.xip_mut() = xip_snapshot;
+        *self.bus.flash_mut() = xip_snapshot;
+        if matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_)) {
+            self.bus.set_xip_gate(false);
+        }
         *self.bus.sram_mut() = sram_snapshot;
         // Restore GPIO inputs
         self.external_gpio_input = ext_gpio;
@@ -5365,6 +5575,12 @@ impl DebugTarget for Rp2040System {
                 .write(0xE000ED08, params.vtor, self.current_tick.0);
         }
         self.boot_params = boot_params;
+        if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+            self.core0.cpu.pc = rom.reset_pc();
+            self.core0.cpu.sp_main = rom.initial_sp();
+            self.core0.scs.write(0xE000ED08, 0, self.current_tick.0);
+            self.boot_params = None;
+        }
 
         // Propagate restored GPIO inputs into resolved state so the first
         // instruction after reset sees correct pin levels.
@@ -5470,6 +5686,7 @@ impl DebugTarget for Rp2040System {
                 || (Resets::contains(addr) && addr & 0x3fff == 4))
             && sysctrl::write(
                 &mut self.periph,
+                &mut self.bus,
                 &mut self.effects,
                 addr,
                 u32::from_le_bytes(data.try_into().unwrap()),
@@ -5772,7 +5989,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                sysctrl::read(self.periph, addr, self.current_tick.0)
+                sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
             }
         }
     }
@@ -5924,6 +6141,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                     }
                     sysctrl::write(
                         self.periph,
+                        self.bus,
                         self.effects,
                         addr,
                         value,
@@ -6284,7 +6502,7 @@ impl<'a> SystemBus<'a> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
-                sysctrl::read(self.periph, addr, self.current_tick.0)
+                sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
             }
         }
     }
@@ -6472,6 +6690,7 @@ impl<'a> SystemBus<'a> {
                     }
                     sysctrl::write(
                         self.periph,
+                        self.bus,
                         self.effects,
                         addr,
                         value,

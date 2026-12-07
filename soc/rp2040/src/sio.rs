@@ -274,6 +274,10 @@ pub enum SioWriteEffect {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sio {
     pub gpio: GpioState,
+    /// Latched QSPI input pins, refreshed when their observable sources change.
+    // RomFlash-only state; not part of the schema until RomFlash state is saved.
+    #[serde(skip)]
+    pub(crate) gpio_hi_in: u32,
     /// Per-core HW divider state (core 0 and core 1 have independent dividers).
     divider: [HwDivider; 2],
     /// Inter-core FIFO for core-to-core communication.
@@ -286,6 +290,7 @@ impl Default for Sio {
     fn default() -> Self {
         Self {
             gpio: GpioState::new(),
+            gpio_hi_in: 0,
             divider: Default::default(),
             fifo: InterCoreFifo::default(),
             spinlocks: 0,
@@ -305,6 +310,7 @@ impl Sio {
         match offset {
             0x000 => core_id,
             0x004 => self.gpio.input(),
+            0x008 => self.gpio_hi_in,
             0x010 => self.gpio.out(),
             0x020 => self.gpio.oe(),
             0x060 => div.udividend,
@@ -337,6 +343,7 @@ impl Sio {
         match offset {
             0x000 => core_id,           // CPUID
             0x004 => self.gpio.input(), // GPIO_IN
+            0x008 => self.gpio_hi_in,   // GPIO_HI_IN
             0x010 => self.gpio.out(),   // GPIO_OUT
             0x020 => self.gpio.oe(),    // GPIO_OE
             // HW divider results (per-core)

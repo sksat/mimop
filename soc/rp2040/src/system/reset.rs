@@ -76,6 +76,11 @@ impl Rp2040System {
         }
         if domains & (1 << 12) != 0 {
             Self::reset_stub(p, 0x1800_0000);
+            if p.rom_flash {
+                p.qspi
+                    .reset_ssi(self.bus.flash_storage_mut().as_mut_slice());
+            }
+            p.qspi.reset_xip_ctrl();
         }
         if domains & (1 << 13) != 0 && watchdog {
             p.vreg.reset_psm_domain();
@@ -99,6 +104,16 @@ impl Rp2040System {
         if peripherals & (1 << 5) != 0 {
             p.io_bank0 = IoBank0::new(0x4001_4000, 30);
             self.effects.gpio_dirty = true;
+        }
+        if peripherals & (1 << 6) != 0 {
+            p.qspi
+                .reset_io(now.0, self.bus.flash_storage_mut().as_mut_slice());
+        }
+        if peripherals & (1 << 9) != 0 {
+            p.qspi.reset_pads();
+        }
+        if p.rom_flash {
+            p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
         }
         if peripherals & (1 << 8) != 0 {
             Self::reset_stub(p, 0x4001_c000);
@@ -130,6 +145,9 @@ impl Rp2040System {
         if peripherals & (1 << 17) != 0 {
             p.spi1 = Spi::new();
         }
+        if peripherals & (1 << 18) != 0 {
+            p.qspi.reset_syscfg();
+        }
         if peripherals & (1 << 21) != 0 {
             p.timer.reset_at(now);
         }
@@ -157,11 +175,15 @@ impl Rp2040System {
             self.halted = false;
             self.halt_reason = None;
             self.lockup_report = None;
-            let scratch_magic = watchdog && p.watchdog.scratch(4) == 0xb007_c0d3;
+            let scratch_magic = watchdog && !p.rom_flash && p.watchdog.scratch(4) == 0xb007_c0d3;
             if scratch_magic {
                 p.watchdog.set_scratch(4, 0);
             }
-            if scratch_magic && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d {
+            if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                self.core0.cpu.sp_main = rom.initial_sp();
+                self.core0.cpu.pc = rom.reset_pc();
+            } else if scratch_magic && p.watchdog.scratch(5) == p.watchdog.scratch(7) ^ 0x4ff8_3f2d
+            {
                 self.core0.cpu.sp_main = p.watchdog.scratch(6);
                 self.core0.cpu.pc = p.watchdog.scratch(7) & !1;
             } else if let Some(params) = &self.boot_params {
@@ -169,6 +191,11 @@ impl Rp2040System {
                 self.core0.cpu.sp_main = params.initial_sp;
                 self.core0.scs.write(0xE000_ED08, params.vtor, now.0);
             }
+        }
+        if p.rom_flash {
+            self.bus.set_xip_gate(
+                p.qspi.readiness() == essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready,
+            );
         }
         if domains & (1 << 16) != 0 {
             self.core1 = Core::new(false);

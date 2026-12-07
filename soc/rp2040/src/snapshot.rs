@@ -35,6 +35,11 @@ pub struct CoreSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    /// Snapshot records identity and peripheral state, not the ROM/flash arrays.
+    pub boot_rom_sha256: Option<String>,
+    /// Flash protocol state, including write enable and modification generation.
+    pub qspi: crate::qspi::Qspi,
+    pub xip_mapped: bool,
     /// Construction-time silicon and errata selection affect later behaviour.
     pub variant: essiun_rp_common::errata::ChipVariant,
     pub errata: essiun_rp_common::errata::ErrataSet,
@@ -171,6 +176,12 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick,
+            boot_rom_sha256: match sys.boot_mode() {
+                crate::bootrom::BootMode::DirectElf => None,
+                crate::bootrom::BootMode::RomFlash(rom) => Some(rom.sha256_hex().to_owned()),
+            },
+            qspi: sys.periph.qspi.clone(),
+            xip_mapped: sys.bus.xip().size() != 0,
             variant: sys.variant(),
             errata: *sys.errata(),
             dma: sys.dma.settle_state(),

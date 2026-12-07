@@ -106,6 +106,15 @@ pub const PICO_SDK_HELLO_TIMER_PREFIX: &[u8] = b"Hello Timer!\r\n";
 /// or toolchain returns `None` locally, or panics with
 /// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
 pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
+    build_pico_sdk_examples(manifest_dir, false)
+}
+
+/// Build the same stock SDK examples for Pico, including its selected boot2.
+pub fn build_pico_sdk_rp2040(manifest_dir: &str) -> Option<SdkElfs> {
+    build_pico_sdk_examples(manifest_dir, true)
+}
+
+fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let sdk = pico_sdk_path();
     let examples = workspace.join("third_party/pico-examples");
@@ -135,7 +144,11 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     sdk.hash(&mut hasher);
     dir.hash(&mut hasher);
-    let out = std::env::temp_dir().join(format!("essiun-pico-sdk-rp2350-{:016x}", hasher.finish()));
+    let platform = if rp2040 { "rp2040" } else { "rp2350" };
+    let out = std::env::temp_dir().join(format!(
+        "essiun-pico-sdk-{platform}-{:016x}",
+        hasher.finish()
+    ));
     std::fs::create_dir_all(&out).unwrap();
     let lock = std::fs::File::create(out.join("build.lock")).unwrap();
     lock.lock().unwrap();
@@ -166,12 +179,21 @@ pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
                 .arg(&dir)
                 .arg("-B")
                 .arg(&out)
-                .args([
-                    "-DPICO_PLATFORM=rp2350-arm-s",
-                    "-DPICO_BOARD=pico2",
-                    "-DPICO_NO_PICOTOOL=1",
-                    "-DCMAKE_BUILD_TYPE=Release",
-                ])
+                .args(if rp2040 {
+                    [
+                        "-DPICO_PLATFORM=rp2040",
+                        "-DPICO_BOARD=pico",
+                        "-DPICO_NO_PICOTOOL=1",
+                        "-DCMAKE_BUILD_TYPE=Release",
+                    ]
+                } else {
+                    [
+                        "-DPICO_PLATFORM=rp2350-arm-s",
+                        "-DPICO_BOARD=pico2",
+                        "-DPICO_NO_PICOTOOL=1",
+                        "-DCMAKE_BUILD_TYPE=Release",
+                    ]
+                })
                 .env("PICO_SDK_PATH", &sdk),
         );
     }

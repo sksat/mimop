@@ -24,6 +24,35 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
     sram_size: 264 * 1024, // 264KB
 };
 
+/// Mutable flash access that invalidates decoded code only after a byte change.
+pub struct FlashMut<'a> {
+    memory: &'a mut FlatMemory,
+    previous: Vec<u8>,
+    code_dirty: &'a mut bool,
+}
+
+impl std::ops::Deref for FlashMut<'_> {
+    type Target = FlatMemory;
+
+    fn deref(&self) -> &Self::Target {
+        self.memory
+    }
+}
+
+impl std::ops::DerefMut for FlashMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.memory
+    }
+}
+
+impl Drop for FlashMut<'_> {
+    fn drop(&mut self) {
+        if self.memory.as_slice() != self.previous {
+            *self.code_dirty = true;
+        }
+    }
+}
+
 const CODE_LINE_BYTES: u32 = 32;
 const CODE_LINE_COUNT: usize = (264 * 1024) / CODE_LINE_BYTES as usize;
 
@@ -256,6 +285,9 @@ impl BankTracker {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ArbitratedBus {
     inner: SimpleBus,
+    // RomFlash boot state is not part of the schema yet; save_state refuses it.
+    #[serde(skip)]
+    parked_flash: Option<FlatMemory>,
     tracker: BankTracker,
     // Cache: no SRAM line is marked as decoded after both core caches are cold.
     #[serde(skip)]
@@ -310,6 +342,7 @@ impl ArbitratedBus {
     pub fn new() -> Self {
         Self {
             inner: SimpleBus::with_map(&RP2040_MEMORY_MAP),
+            parked_flash: None,
             tracker: BankTracker::default(),
             code_lines: CodeLineMap::default(),
             code_dirty: false,
@@ -430,6 +463,56 @@ impl ArbitratedBus {
         self.inner.xip_mut()
     }
 
+    /// Flash array bytes remain available while the CPU XIP gate is closed.
+    pub fn flash(&self) -> &FlatMemory {
+        self.parked_flash
+            .as_ref()
+            .unwrap_or_else(|| self.inner.xip())
+    }
+
+    /// Mutable flash array access for loaders; changed bytes invalidate decoded code.
+    pub fn flash_mut(&mut self) -> FlashMut<'_> {
+        let memory = self
+            .parked_flash
+            .as_mut()
+            .unwrap_or_else(|| self.inner.xip_mut());
+        let previous = memory.as_slice().to_vec();
+        FlashMut {
+            memory,
+            previous,
+            code_dirty: &mut self.code_dirty,
+        }
+    }
+
+    /// SSI access to flash storage does not itself modify array bytes.
+    pub(crate) fn flash_storage_mut(&mut self) -> &mut FlatMemory {
+        self.parked_flash
+            .as_mut()
+            .unwrap_or_else(|| self.inner.xip_mut())
+    }
+
+    /// Mark decoded XIP instructions stale after an SSI array modification.
+    pub(crate) fn mark_flash_modified(&mut self) {
+        self.code_dirty = true;
+    }
+
+    /// Emptying the mapped slot makes every XIP alias miss the existing bus
+    /// region lookup. The flash model always uses the slot holding the bytes.
+    pub fn set_xip_gate(&mut self, ready: bool) {
+        if ready == self.parked_flash.is_none() {
+            return;
+        }
+        if ready {
+            *self.inner.xip_mut() = self.parked_flash.take().unwrap();
+        } else {
+            self.parked_flash = Some(std::mem::replace(
+                self.inner.xip_mut(),
+                FlatMemory::new(0x1000_0000, 0, true),
+            ));
+        }
+        self.code_dirty = true;
+    }
+
     pub fn sram(&self) -> &FlatMemory {
         self.inner.sram()
     }
@@ -513,6 +596,17 @@ impl BusAccessor<MasterId> for ArbitratedBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_mut_marks_only_changed_bytes() {
+        let mut bus = ArbitratedBus::new();
+        let _ = bus.flash_mut();
+        assert!(!bus.is_code_dirty());
+        bus.flash_mut().load(0x1000_0000, &[0]);
+        assert!(!bus.is_code_dirty());
+        bus.flash_mut().load(0x1000_0000, &[1]);
+        assert!(bus.take_code_dirty());
+    }
 
     #[test]
     fn code_line_map_marks_all_touched_lines() {

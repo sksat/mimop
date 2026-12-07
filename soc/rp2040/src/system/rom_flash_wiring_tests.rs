@@ -1,0 +1,270 @@
+use super::*;
+use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
+use essiun_core::bus::BusAccessor;
+
+fn rom_system() -> Rp2040System {
+    let mut bytes = vec![0; ROM_SIZE];
+    bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    bytes[16..19].copy_from_slice(b"Mu\x01");
+    let mut sys = Rp2040System::new();
+    sys.set_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap()))
+        .unwrap();
+    sys
+}
+
+fn write(sys: &mut Rp2040System, addr: u32, value: u32) {
+    assert!(sysctrl::write(
+        &mut sys.periph,
+        &mut sys.bus,
+        &mut sys.effects,
+        addr,
+        value,
+        WriteKind::Normal,
+        sys.current_tick.0
+    ));
+}
+
+#[test]
+fn gate_opens_for_generic_boot2_and_closes_when_ssi_disabled() {
+    let mut sys = rom_system();
+    sys.bus.flash_mut().load(0x1000_0000, &[0x00, 0xbf]);
+    assert!(sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).is_err());
+    write(&mut sys, 0x1800_0014, 2); // BAUDR
+    write(&mut sys, 0x1800_0000, (31 << 16) | (3 << 8));
+    write(&mut sys, 0x1800_00f4, (3 << 24) | (2 << 8) | (6 << 2));
+    write(&mut sys, 0x1800_0010, 1); // SER
+    write(&mut sys, 0x1800_0008, 1); // SSIENR
+    assert_eq!(
+        sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).unwrap(),
+        0xbf00
+    );
+    write(&mut sys, 0x4001_800c, 2 << 8);
+    assert!(sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).is_err());
+    write(&mut sys, 0x4001_800c, 0);
+    assert_eq!(
+        sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).unwrap(),
+        0xbf00
+    );
+    sys.core0.cpu.pc = 0x1000_0000;
+    sys.step_one();
+    write(&mut sys, 0x1800_0008, 0);
+    assert!(sys.bus.read16(&MasterId::Cpu0, 0x1000_0000).is_err());
+    sys.core0.cpu.pc = 0x1000_0000;
+    sys.step_one();
+    assert!(sys.is_halted());
+    assert!(sys.halt_reason().unwrap().contains("XIP read while SSI"));
+}
+
+#[test]
+fn bootsel_and_cs_override_change_ss_input() {
+    let mut sys = rom_system();
+    assert_eq!(sysctrl::read(&sys.periph, 0x4001_800c, 0), Some(0x1f));
+    assert!(sys.periph.qspi.ss_level(false));
+    sys.set_bootsel(true);
+    assert!(!sys.periph.qspi.ss_level(sys.periph.bootsel));
+    assert_eq!(sys.periph.qspi.hi_in(sys.periph.bootsel) & 2, 0);
+    sys.bus.sram_mut().load(
+        0x2000_0000,
+        &[
+            0x00, 0x48, // ldr r0, [pc, #0]
+            0x00, 0x68, // ldr r0, [r0]
+            0x08, 0x00, 0x00, 0xd0,
+        ],
+    );
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.step_one();
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.r[0] & 2, 0);
+    write(&mut sys, 0x4001_800c, 3 << 8);
+    assert!(sys.periph.qspi.ss_level(sys.periph.bootsel));
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.step_one();
+    sys.step_one();
+    assert_ne!(sys.core0.cpu.r[0] & 2, 0);
+    write(&mut sys, 0x4001_800c, 2 << 8);
+    assert!(!sys.periph.qspi.ss_level(sys.periph.bootsel));
+    write(&mut sys, 0x4002_000c, 0x88); // SD1 output disabled, pull-up
+    assert_ne!(sys.periph.qspi.hi_in(sys.periph.bootsel) & (1 << 3), 0);
+    assert_eq!(sysctrl::read(&sys.periph, 0x4006_c000, 0), Some(1));
+    assert_eq!(sysctrl::read(&sys.periph, 0x1400_0008, 0), Some(3));
+    assert_eq!(
+        sysctrl::read(&sys.periph, 0x4000_4008, 0),
+        Some(0x1000_0000)
+    );
+    assert_eq!(sysctrl::read(&sys.periph, 0x4000_4014, 0), Some(0x66));
+}
+
+#[test]
+fn reset_paths_keep_flash_and_restart_rom() {
+    let mut sys = rom_system();
+    sys.bus.flash_mut().load(0x1000_0000, &[0x55]);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.run_pin_reset();
+    assert_eq!(sys.core0.cpu.pc, 0x100);
+    assert_eq!(sys.bus.flash().read8(0x1000_0000), Some(0x55));
+    sys.periph.watchdog.set_scratch(4, 0xb007_c0d3);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.periph.psm.write(8, 1 << 15, WriteKind::Normal);
+    sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
+    sys.watchdog_reset();
+    assert_eq!(sys.core0.cpu.pc, 0x100);
+}
+
+#[test]
+fn psm_proc0_reset_restarts_rom_after_release() {
+    let mut sys = rom_system();
+    sys.core0.cpu.pc = 0x2000_0000;
+    write(&mut sys, 0x4001_0004, 1 << 15);
+    let flags = sys.effects.cpu_flags;
+    sys.handle_step_effects(flags);
+    assert_eq!(sys.core0.cpu.pc, 0x100);
+    assert!(!sys.core0.is_running());
+    write(&mut sys, 0x4001_0004, 0);
+    let flags = sys.effects.cpu_flags;
+    sys.handle_step_effects(flags);
+    assert!(sys.core0.is_running());
+}
+
+#[test]
+fn boot2_helper_requires_crc_and_preserves_rom_vector() {
+    let mut sys = rom_system();
+    assert!(sys.start_rom_flash_boot2_for_test().is_err());
+    let mut block = [0u8; 256];
+    block[0..2].copy_from_slice(&0xbf00u16.to_le_bytes());
+    let crc = crate::boot2::boot2_crc32(&block[..252]);
+    block[252..].copy_from_slice(&crc.to_le_bytes());
+    sys.bus.flash_mut().load(0x1000_0000, &block);
+    sys.start_rom_flash_boot2_for_test().unwrap();
+    assert_eq!(sys.core0.cpu.pc, 0x2004_1f00);
+    assert_eq!(sys.core0.cpu.sp_main, 0x2004_1f00);
+    assert_eq!(sys.bus.sram().read8(0x2004_1f00), Some(0));
+    assert_eq!(sys.bus.xip().size(), 0);
+}
+
+#[test]
+fn rom_usb_reset_event_has_specific_halt_reason() {
+    let mut sys = rom_system();
+    write(&mut sys, 0x4000_c000, 1 << 24);
+    let flags = sys.effects.cpu_flags;
+    sys.handle_step_effects(flags);
+    assert!(sys.is_halted());
+    assert!(sys.halt_reason().unwrap().contains("USB mass-storage boot"));
+}
+
+#[test]
+fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
+    let mut sys = Rp2040System::new();
+    let flushes = sys.code_cache_flushes();
+    write(&mut sys, 0x4001_800c, 3 << 8);
+    write(&mut sys, 0x4000_4014, 0x66);
+    assert!(!sys.bus.is_code_dirty());
+    sys.step_one();
+    assert_eq!(sys.code_cache_flushes(), flushes);
+    assert_eq!(sys.periph.sio.read(0, 8), 0);
+}
+
+#[test]
+fn mode_change_after_flash_load_preserves_image() {
+    let mut sys = Rp2040System::new();
+    sys.load_flash_bytes(0x1000_0000, &[0x42]).unwrap();
+    let rom = match rom_system().boot_mode().clone() {
+        BootMode::RomFlash(rom) => rom,
+        BootMode::DirectElf => unreachable!(),
+    };
+    assert!(sys.set_boot_mode(BootMode::RomFlash(rom)).is_err());
+    assert_eq!(sys.bus.flash().read8(0x1000_0000), Some(0x42));
+    assert!(matches!(sys.boot_mode(), BootMode::DirectElf));
+}
+
+#[test]
+fn ssi_page_program_invalidates_executed_xip_instruction() {
+    let mut sys = rom_system();
+    sys.load_flash_bytes(0x1000_0000, &[0x00, 0xbf]).unwrap();
+    for (offset, value) in [
+        (0x14, 2),
+        (0x00, (31 << 16) | (3 << 8)),
+        (0xf4, (3 << 24) | (2 << 8) | (6 << 2)),
+        (0x10, 1),
+        (0x08, 1),
+    ] {
+        write(&mut sys, 0x1800_0000 + offset, value);
+    }
+    sys.core0.cpu.pc = 0x1000_0000;
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.pc, 0x1000_0002);
+    let flushes = sys.code_cache_flushes();
+
+    let mut now = sys.current_tick.0;
+    fn ssi_write(sys: &mut Rp2040System, now: &mut u64, offset: u32, value: u32) {
+        *now += 1000;
+        assert!(sysctrl::write(
+            &mut sys.periph,
+            &mut sys.bus,
+            &mut sys.effects,
+            0x1800_0000 + offset,
+            value,
+            WriteKind::Normal,
+            *now,
+        ));
+    }
+    ssi_write(&mut sys, &mut now, 0x08, 0);
+    ssi_write(&mut sys, &mut now, 0x00, 7 << 16);
+    ssi_write(&mut sys, &mut now, 0xf4, 0);
+    ssi_write(&mut sys, &mut now, 0x08, 1);
+    now += 1000;
+    assert!(sysctrl::write(
+        &mut sys.periph,
+        &mut sys.bus,
+        &mut sys.effects,
+        0x1800_0060,
+        0x06,
+        WriteKind::Normal,
+        now
+    ));
+    let _ = sysctrl::read_timed(&mut sys.periph, &mut sys.bus, 0x1800_0028, now + 1000);
+    assert!(sys.periph.qspi.flash.write_enabled(), "WREN did not latch");
+    now += 2000;
+    for byte in [0x02, 0x00, 0x00, 0x00, 0x00, 0xaf] {
+        assert!(sysctrl::write(
+            &mut sys.periph,
+            &mut sys.bus,
+            &mut sys.effects,
+            0x1800_0060,
+            byte,
+            WriteKind::Normal,
+            now
+        ));
+    }
+    let _ = sysctrl::read_timed(&mut sys.periph, &mut sys.bus, 0x1800_0028, now + 1000);
+    ssi_write(&mut sys, &mut now, 0x08, 0);
+    assert_eq!(sys.bus.flash().read16(0x1000_0000), Some(0xaf00));
+    assert!(sys.bus.is_code_dirty());
+
+    ssi_write(&mut sys, &mut now, 0x00, (31 << 16) | (3 << 8));
+    ssi_write(&mut sys, &mut now, 0xf4, (3 << 24) | (2 << 8) | (6 << 2));
+    ssi_write(&mut sys, &mut now, 0x08, 1);
+    sys.core0.cpu.pc = 0x1000_0000;
+    sys.step_one();
+    assert!(sys.code_cache_flushes() > flushes);
+    assert_eq!(sys.core0.cpu.r[7], sys.core0.cpu.sp_main);
+}
+
+#[test]
+fn snapshot_keeps_rom_identity_and_flash_protocol_state() {
+    let mut sys = rom_system();
+    let hash = match sys.boot_mode() {
+        BootMode::RomFlash(rom) => rom.sha256_hex().to_owned(),
+        BootMode::DirectElf => unreachable!(),
+    };
+    let mut data = [0xff];
+    let lines = essiun_peripheral_ip::spi_nor::LineLevels::default();
+    sys.periph.qspi.flash.set_selected(true, &mut data);
+    sys.periph.qspi.flash.shift(0x06, 8, 1, lines, &mut data);
+    sys.periph.qspi.flash.set_selected(false, &mut data);
+    let mut snapshots = crate::snapshot::SnapshotRecorder::new();
+    snapshots.capture(&sys, "flash");
+    assert_eq!(snapshots[0].boot_rom_sha256.as_deref(), Some(hash.as_str()));
+    assert_eq!(snapshots[0].qspi.flash, sys.periph.qspi.flash);
+    assert!(snapshots[0].qspi.flash.write_enabled());
+}

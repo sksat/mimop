@@ -57,6 +57,7 @@ pub struct SpiNor {
     address: u32,
     read_index: usize,
     write_count: usize,
+    modification_generation: u64,
 }
 impl Default for SpiNor {
     fn default() -> Self {
@@ -83,10 +84,15 @@ impl Default for SpiNor {
             address: 0,
             read_index: 0,
             write_count: 0,
+            modification_generation: 0,
         }
     }
 }
 impl SpiNor {
+    /// Changes only when a program or erase alters an array byte.
+    pub fn modification_generation(&self) -> u64 {
+        self.modification_generation
+    }
     pub fn write_enabled(&self) -> bool {
         self.wel
     }
@@ -126,11 +132,17 @@ impl SpiNor {
                     };
                     let base = ((self.address as usize % self.capacity) / size) * size;
                     let end = base.saturating_add(size).min(storage.len());
-                    if base < end {
+                    if base < end && storage[base..end].iter().any(|&byte| byte != 0xff) {
                         storage[base..end].fill(0xff);
+                        self.modification_generation = self.modification_generation.wrapping_add(1);
                     }
                 }
-                0xc7 | 0x60 => storage.fill(0xff),
+                0xc7 | 0x60 => {
+                    if storage.iter().any(|&byte| byte != 0xff) {
+                        storage.fill(0xff);
+                        self.modification_generation = self.modification_generation.wrapping_add(1);
+                    }
+                }
                 _ => {}
             }
             self.wel = false;
@@ -273,10 +285,9 @@ impl SpiNor {
                         self.address = value;
                     }
                     self.phase = match self.command {
-                        0x03 => Phase::Read,
-                        0x0b | 0x3b | 0x6b | 0xbb | 0xeb => Phase::Dummy(match self.command {
+                        0x03 | 0xbb => Phase::Read,
+                        0x0b | 0x3b | 0x6b | 0xeb => Phase::Dummy(match self.command {
                             0xeb => 16,
-                            0xbb => 4,
                             0x6b => 32,
                             0x3b => 16,
                             _ => 8,
@@ -387,7 +398,12 @@ impl SpiNor {
                     let page = (self.address as usize % self.capacity) & !255;
                     let offset = (self.address as usize + self.write_count) & 255;
                     if let Some(cell) = storage.get_mut(page + offset) {
-                        *cell &= byte;
+                        let programmed = *cell & byte;
+                        if programmed != *cell {
+                            *cell = programmed;
+                            self.modification_generation =
+                                self.modification_generation.wrapping_add(1);
+                        }
                     }
                 }
                 _ => {}
@@ -414,6 +430,19 @@ impl SpiNor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dual_io_read_starts_immediately_after_eight_mode_bits() {
+        let mut flash = SpiNor::default();
+        let mut data = vec![0xff; flash.capacity];
+        data[0x123] = 0xa5;
+        flash.set_selected(true, &mut data);
+        flash.shift(0xbb, 8, 1, LineLevels::default(), &mut data);
+        flash.shift(0x0001_2320, 32, 2, LineLevels::default(), &mut data);
+        assert_eq!(flash.shift(0, 8, 2, LineLevels::default(), &mut data), 0xa5);
+        flash.set_selected(false, &mut data);
+        assert!(flash.continuous_read());
+    }
     fn transaction(f: &mut SpiNor, data: &mut [u8], bytes: &[u8]) -> Vec<u8> {
         f.set_selected(true, data);
         let out = bytes

@@ -1,14 +1,55 @@
 //! Shared decode for RP2040 system-control registers outside the IO_BANK0 path.
 
 use super::{Leniency, Peripherals, StepEffects, WriteKind, write_psm};
+use crate::bus::ArbitratedBus;
 use crate::clocks::Clocks;
 use crate::psm::Psm;
 use crate::resets::Resets;
 use crate::vreg::Vreg;
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
+use essiun_peripheral_ip::dw_apb_ssi::XipReadiness;
+
+pub(super) fn read_timed(
+    periph: &mut Peripherals,
+    bus: &mut ArbitratedBus,
+    addr: u32,
+    now: u64,
+) -> Option<u32> {
+    if crate::qspi::Qspi::contains(addr)
+        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
+    {
+        let ssi = (0x1800_0000..0x1800_1000).contains(&addr);
+        let before = periph.qspi.flash.modification_generation();
+        let value = if ssi {
+            periph.qspi.read(
+                addr,
+                now,
+                bus.flash_storage_mut().as_mut_slice(),
+                periph.bootsel,
+            )
+        } else {
+            periph.qspi.peek(addr, periph.bootsel)
+        };
+        if periph.qspi.flash.modification_generation() != before {
+            bus.mark_flash_modified();
+        }
+        if periph.rom_flash {
+            // SSI advances on QSPI MMIO; no other CPU path changes its SS output.
+            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
+        }
+        return Some(value);
+    }
+    read(periph, addr, now)
+}
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if crate::qspi::Qspi::contains(addr)
+        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
+    {
+        return Some(periph.qspi.peek(addr, periph.bootsel));
+    }
     if (0x4000_0000..0x4000_1000).contains(&addr) {
         return Some(match addr & 0xfff {
             // RP2040 SYSINFO CHIP_ID table: PART=2 and PLATFORM=ASIC; pico-sdk platform.c includes the JEP-106 stop bit (manufacturer 0x927).
@@ -58,12 +99,40 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
 
 pub(super) fn write(
     periph: &mut Peripherals,
+    bus: &mut ArbitratedBus,
     effects: &mut StepEffects,
     addr: u32,
     value: u32,
     kind: WriteKind,
     now: u64,
 ) -> bool {
+    if crate::qspi::Qspi::contains(addr)
+        && (periph.rom_flash || !(0x1800_0000..0x1800_1000).contains(&addr))
+    {
+        let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
+            || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
+        let before = periph.qspi.flash.modification_generation();
+        if needs_storage {
+            periph.qspi.write(
+                addr,
+                value,
+                kind,
+                now,
+                bus.flash_storage_mut().as_mut_slice(),
+            );
+        } else {
+            periph.qspi.write(addr, value, kind, now, &mut []);
+        }
+        if periph.qspi.flash.modification_generation() != before {
+            bus.mark_flash_modified();
+        }
+        if periph.rom_flash {
+            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+            bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
+        }
+        effects.batch_break = true;
+        return true;
+    }
     if (0x4001_c000..0x4001_d000).contains(&addr)
         && let Some(stub) = periph.stubs.iter_mut().find(|s| s.contains(addr))
     {
@@ -72,13 +141,39 @@ pub(super) fn write(
     }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
-        if !periph.psm.done(15) {
+        if !periph.rom_flash && !periph.psm.done(15) {
             periph.leniency.record(Leniency::PsmProc0ResetIgnored);
         }
         return true;
     }
     if Resets::contains(addr) {
+        if periph.rom_flash
+            && addr & 0xfff == 0
+            && value & (1 << 24) != 0
+            && matches!(kind, WriteKind::Normal | WriteKind::Set)
+        {
+            effects.cpu_flags |= super::CPU_EFFECT_ROM_USB_BOOT;
+        }
+        let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
+        let asserted = periph.resets.read(0) & !before;
+        if asserted & (1 << 6) != 0 {
+            periph
+                .qspi
+                .reset_io(now, bus.flash_storage_mut().as_mut_slice());
+            if periph.rom_flash {
+                periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+            }
+        }
+        if asserted & (1 << 9) != 0 {
+            periph.qspi.reset_pads();
+            if periph.rom_flash {
+                periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
+            }
+        }
+        if asserted & (1 << 18) != 0 {
+            periph.qspi.reset_syscfg();
+        }
         if addr & 0xfff == 0 {
             periph.leniency.record(Leniency::ResetsAccessUngated);
         }

@@ -25,6 +25,11 @@ impl FlatMemory {
         &self.data
     }
 
+    /// Mutable backing bytes for device models that share this memory array.
+    pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
     #[inline]
     pub fn size(&self) -> usize {
         self.data.len()

@@ -452,7 +452,7 @@ impl DwApbSsi {
             if !flash.continuous_read() || (command >> 4) & 3 != 2 {
                 return XipReadiness::ContinuousModeRequired;
             }
-            if addr != 8 {
+            if addr * 4 < 24 || addr * 4 > 32 {
                 return XipReadiness::WrongAddress;
             }
             if lanes != 4 && lanes != 2 {
@@ -463,6 +463,9 @@ impl DwApbSsi {
             }
             if wait != if lanes == 4 { 4 } else { 2 } {
                 return XipReadiness::WrongWaitCycles;
+            }
+            if addr * 4 + wait * u32::from(lanes) < 32 {
+                return XipReadiness::WrongAddress;
             }
             if lanes == 4 && !flash.quad_enabled() {
                 return XipReadiness::QuadNotEnabled;
@@ -477,7 +480,15 @@ impl DwApbSsi {
             if inst != 2 || !matches!(command, 0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb) {
                 return XipReadiness::WrongCommand;
             }
-            if addr != if matches!(command, 0xbb | 0xeb) { 8 } else { 6 } {
+            if addr
+                != if command == 0xbb && wait == 2 {
+                    7
+                } else if command == 0xeb {
+                    8
+                } else {
+                    6
+                }
+            {
                 return XipReadiness::WrongAddress;
             }
             if (command == 0x03 && lanes != 1)
@@ -552,6 +563,48 @@ mod tests {
             f.shift(u32::from(*byte), 8, 1, LineLevels::default(), d);
         }
         f.set_selected(false, d);
+    }
+    #[test]
+    fn sdk_xip_register_sequences() {
+        // Values mirror the RP2040 pico-sdk boot_stage2 SPI_CTRLR0_XIP macros.
+        for (name, lanes, addr_l, wait, command, continuous) in [
+            ("generic_03h", 1u32, 6u32, 0u32, 0x03u32, false),
+            ("w25q080", 4, 8, 4, 0x20, true),
+            ("at25sf128a", 4, 8, 4, 0x20, true),
+            ("is25lp080", 4, 8, 4, 0x20, true),
+            ("w25x10cl", 2, 7, 2, 0x20, true),
+        ] {
+            let (mut s, mut f, mut d) = setup(2);
+            s.write_reg(SSIENR, 0, 0, &mut f, &mut d, LineLevels::default());
+            if lanes == 4 {
+                flash_command(&mut f, &mut d, &[0x06]);
+                flash_command(&mut f, &mut d, &[0x31, 0x02]);
+            }
+            if continuous {
+                // The flash enters continuous mode during boot2's first I/O read.
+                f.set_selected(true, &mut d);
+                f.shift(
+                    if lanes == 2 { 0xbb } else { 0xeb },
+                    8,
+                    1,
+                    LineLevels::default(),
+                    &mut d,
+                );
+                f.shift(0x0000_0020, 32, lanes as u8, LineLevels::default(), &mut d);
+                f.set_selected(false, &mut d);
+            }
+            let ctrlr0 =
+                (31 << 16) | (3 << 8) | ((lanes == 2) as u32) << 21 | ((lanes == 4) as u32) << 22;
+            let spi = (command << 24)
+                | (wait << 11)
+                | (if continuous { 0 } else { 2 } << 8)
+                | (addr_l << 2)
+                | (if continuous { 2 } else { 0 });
+            s.write_reg(CTRLR0, ctrlr0, 0, &mut f, &mut d, LineLevels::default());
+            s.write_reg(SPI_CTRLR0, spi, 0, &mut f, &mut d, LineLevels::default());
+            s.write_reg(SSIENR, 1, 0, &mut f, &mut d, LineLevels::default());
+            assert_eq!(s.xip_readiness(&f), XipReadiness::Ready, "{name}");
+        }
     }
     fn boot2_transaction(
         s: &mut DwApbSsi,
