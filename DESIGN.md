@@ -1186,13 +1186,13 @@ RP2350 では、44f3663 は両方の CPU で 71b6cf5 と同等か速い。例外
 **macro の撤去 (2026-12-07)**: 計画の 4. を、slow path を trait object にせずに行った。slow path の呼び出しの連鎖は `CpuState<P>`、`P::Ports<'_>`、coprocessor の hook を通して SoC の profile にも依存するので、bus だけを `dyn` にしても上流 crate の generic な instance であることは変わらない (外部レビュー (gpt-6-sol) も同じ判断)。代わりに、slow path が実際にまれな経路になるようにした。
 
 - 原因の切り分け: 撤去の前 (e586581) に `perturb.py` で `essiun-cortex-m` の `execute.rs` の `apply_imm_shift_c`、`execute_data_proc`、`execute_hot_body` だけを末尾に移すと、RP2350 の Ir はすべて変わらなかった。macro の本体の `execute_one_fused`、`execute_checked_fetch` だけを移すと、`run_until` が −0.1〜+5.0% (dma_uart_tx_loop +5.03%、dma_ws2812 +4.37%、pio_blink +3.11%、dualcore_idle +3.03%) 動いた。順序に敏感だったのは、SoC crate に展開された local な定義だけである。上流 crate の instance は SoC の CGU の中で symbol 名の順に並ぶ (`item_sort_key`) ので、source の中の位置に依らない。
-- 397f000: macro の本体を通常の module `essiun_cortex_m::mainline::fused` にし、RP2350 と STM32F411 は `execute_one_cached_classified` を re-export して使う。macro のために `#[doc(hidden)] pub` にしていた項目は `pub(crate)` に戻し、`__core` の re-export を消した。
-- 88e0ac6: slow path は SoC crate で export される instance になったので、hot な経路が通ってはいけない。しかし FAST_VFP の命令はすべて `execute_resolved_slow` を通っていた (fp_loop の `run_until` の Ir の 54% がこの関数の自身の命令)。window の中で FP の gate を一度通した後 (`fp_ready`) は gate が no-op なので、`execute_one_fused` が out-of-line の `execute_cold_body` を直接呼ぶ。`fp_ready` の前の FP 命令 (window の最初の FP 命令。rollback-free でない命令はここで gate を通す)、IT block の中の命令、fault などは slow path のままである。`fp_ready` の後は、rollback-free でない FAST_VFP 命令もこの arm を通る。slow path も `fp_ready` の後は同じ `execute_fast_vfp(fp_ready = true)` を通していたので、動作は変わらない。FAST の arm と retirement を共有する形は dualcore_idle が +12% になった。loop を変えずに slow path を小さな振り分けと一般の経路に分ける形は、fp_loop が逆に +1.2% になった。どちらも採らなかった。
-- 定義の順序への感度: 88e0ac6 で、SoC crate の側の `soc/rp2350/src/system.rs` の `quiet_step`、`run_core0_quiet`、`run_dual_quiet` を `perturb.py` で末尾に移しても、RP2350 の全 workload の Ir が 1 つも変わらない。slow path の 3 関数 (`execute_resolved_slow`、`execute_fast_in_it`、`execute_checked_fetch`) を、symbol 名の順が変わる名前 (`a0_resolved_slow`、`a1_fast_in_it`、`zz_checked_fetch`) にした probe でも、RP2350 と STM32F411 の Ir は 1 つも変わらない。これが順序に依らないことの根拠である。`fused.rs` の中の並べ替えは、上の仕組みから SoC の生成コードを変えようがないので、根拠にはならない。ただし、この性質は rustc が上流の instance を symbol 名で並べること (`item_sort_key`) に依っている。rustc がこの並べ方を変えると、生成コードは再び定義の順序や名前で動きうる。toolchain を上げるときは、この 2 つの probe を測り直す。
+- 6e2a1f4: macro の本体を通常の module `essiun_cortex_m::mainline::fused` にし、RP2350 と STM32F411 は `execute_one_cached_classified` を re-export して使う。macro のために `#[doc(hidden)] pub` にしていた項目は `pub(crate)` に戻し、`__core` の re-export を消した。
+- 6712358: slow path は SoC crate で export される instance になったので、hot な経路が通ってはいけない。しかし FAST_VFP の命令はすべて `execute_resolved_slow` を通っていた (fp_loop の `run_until` の Ir の 54% がこの関数の自身の命令)。window の中で FP の gate を一度通した後 (`fp_ready`) は gate が no-op なので、`execute_one_fused` が out-of-line の `execute_cold_body` を直接呼ぶ。`fp_ready` の前の FP 命令 (window の最初の FP 命令。rollback-free でない命令はここで gate を通す)、IT block の中の命令、fault などは slow path のままである。`fp_ready` の後は、rollback-free でない FAST_VFP 命令もこの arm を通る。slow path も `fp_ready` の後は同じ `execute_fast_vfp(fp_ready = true)` を通していたので、動作は変わらない。FAST の arm と retirement を共有する形は dualcore_idle が +12% になった。loop を変えずに slow path を小さな振り分けと一般の経路に分ける形は、fp_loop が逆に +1.2% になった。どちらも採らなかった。
+- 定義の順序への感度: 6712358 で、SoC crate の側の `soc/rp2350/src/system.rs` の `quiet_step`、`run_core0_quiet`、`run_dual_quiet` を `perturb.py` で末尾に移しても、RP2350 の全 workload の Ir が 1 つも変わらない。slow path の 3 関数 (`execute_resolved_slow`、`execute_fast_in_it`、`execute_checked_fetch`) を、symbol 名の順が変わる名前 (`a0_resolved_slow`、`a1_fast_in_it`、`zz_checked_fetch`) にした probe でも、RP2350 と STM32F411 の Ir は 1 つも変わらない。これが順序に依らないことの根拠である。`fused.rs` の中の並べ替えは、上の仕組みから SoC の生成コードを変えようがないので、根拠にはならない。ただし、この性質は rustc が上流の instance を symbol 名で並べること (`item_sort_key`) に依っている。rustc がこの並べ方を変えると、生成コードは再び定義の順序や名前で動きうる。toolchain を上げるときは、この 2 つの probe を測り直す。
 
 Ir / tick (icount gate の container、Ryzen 7 3700X、同じ firmware) を示す。右端は e586581 との差である。RP2040 の 22 と AVR の 6 の workload は、3 つの版で Ir が 1 つも違わない (たとえば RP2040 の arith_loop 63.02、dma_uart_tx_loop 63.86、dualcore_idle 84.15、pio_blink 174.21)。
 
-| workload | e586581 | 397f000 | 88e0ac6 | 差 |
+| workload | e586581 | 6e2a1f4 | 6712358 | 差 |
 |---|---|---|---|---|
 | rp2350 fp_loop | 163.31 | 165.57 | 149.11 | −8.7% |
 | rp2350 dualcore_idle | 132.01 | 132.01 | 128.01 | −3.0% |
@@ -1216,11 +1216,11 @@ Ir / tick (icount gate の container、Ryzen 7 3700X、同じ firmware) を示�
 | stm32f411 freertos | 12.28 | 12.27 | 12.31 | +0.2% |
 | stm32f411 busy_loop `step_one` | 296.03 | 297.03 | 297.03 | +0.3% |
 
-397f000 だけでは、fp_loop (+1.4%)、dualcore_compute (+1.4%)、dualcore_pio (+0.8%)、blink_sio (+0.5%)、blink_sio_mpu (+0.5%) が許容幅 0.5% を超えて増える。88e0ac6 は fp_loop と dualcore_idle を減らすが、新しい arm を通らない整数だけの loop (blink_sio、blink_sio_mpu、pio_blink、arith_loop) が 1.3〜2.8% 増える。out-of-line の関数の集合は同じで、差は loop の本体のレジスタ割り当てである。この arm は loop の本体に分岐を 1 つ足す、生成コードに依る局所的な選択であり、loop の本体が変わると損得が入れ替わりうる。
+6e2a1f4 だけでは、fp_loop (+1.4%)、dualcore_compute (+1.4%)、dualcore_pio (+0.8%)、blink_sio (+0.5%)、blink_sio_mpu (+0.5%) が許容幅 0.5% を超えて増える。6712358 は fp_loop と dualcore_idle を減らすが、新しい arm を通らない整数だけの loop (blink_sio、blink_sio_mpu、pio_blink、arith_loop) が 1.3〜2.8% 増える。out-of-line の関数の集合は同じで、差は loop の本体のレジスタ割り当てである。この arm は loop の本体に分岐を 1 つ足す、生成コードに依る局所的な選択であり、loop の本体が変わると損得が入れ替わりうる。
 
 この増加を消すため、loop に arm を足さない 2 つの形を試した (2026-12-07)。A は FAST の arm の条件を `FAST | (FAST_VFP & fp_ready)` にして、VFP 命令を `execute_hot_body` の既定の arm (`execute_cold_body`) で実行する。B は `FusedState` に `fast_mask` (`fp_ready` の前は `FAST`、後は `FAST | FAST_VFP`) を持たせ、`flags & fast_mask != 0` の 1 回の判定にする (`fp_ready` は mask から求める)。どちらも test は通り、e586581 との Ir の差は次のとおりである。
 
-| workload (RP2350 `run_until`) | 88e0ac6 | A | B |
+| workload (RP2350 `run_until`) | 6712358 | A | B |
 |---|---|---|---|
 | fp_loop | −8.7% | −5.7% | −8.7% |
 | dualcore_idle | −3.0% | +9.1% | +1.5% |
@@ -1234,9 +1234,9 @@ Ir / tick (icount gate の container、Ryzen 7 3700X、同じ firmware) を示�
 | blink_sio | +2.8% | +7.4% | +1.7% |
 | blink_sio_mpu | +2.7% | +7.2% | +1.6% |
 
-STM32F411 の busy_loop はどの形でも +0.8% だった。A はすべての loop で悪い。B は single core の多くの loop を許容幅に戻すが、blink_sio と dual core の 3 つが許容幅を超える。どの形でも、許容幅を超える workload の組が入れ替わるだけである。これは loop の本体のレジスタ割り当てを合わせ込む局所的な調整にあたるので、§12.1 の方針により、これ以上は試さず 88e0ac6 の形のままにした。
+STM32F411 の busy_loop はどの形でも +0.8% だった。A はすべての loop で悪い。B は single core の多くの loop を許容幅に戻すが、blink_sio と dual core の 3 つが許容幅を超える。どの形でも、許容幅を超える workload の組が入れ替わるだけである。これは loop の本体のレジスタ割り当てを合わせ込む局所的な調整にあたるので、§12.1 の方針により、これ以上は試さず 6712358 の形のままにした。
 
-実時間は `placement.py` で、5 配置 (seed 0〜4、mold) について e586581、397f000、88e0ac6 を交互に実行し、配置ごとの中央値の e586581 に対する比を平均した (2026-12-07)。どちらも 5 回で、1 回は 0.5〜1.2 秒になるように tick 数を workload ごとに決めた。Zen 4 は Ryzen 7 7840U (load average 1.2〜4.5、16 thread)、Zen 2 は yohanesu の Ryzen 7 3700X (共有の host、load average 2〜7) である。ユーザー CPU 時間の分解能は 10 ms で、1 回の 1〜2% にあたる。pio_uart_tx は tick のほぼすべてが poll の早送りで core の loop を測れず、freertos は firmware が早く終わるので除いた。397f000 / 88e0ac6 [88e0ac6 の配置ごとの範囲] で示す。
+実時間は `placement.py` で、5 配置 (seed 0〜4、mold) について e586581、6e2a1f4、6712358 を交互に実行し、配置ごとの中央値の e586581 に対する比を平均した (2026-12-07)。どちらも 5 回で、1 回は 0.5〜1.2 秒になるように tick 数を workload ごとに決めた。Zen 4 は Ryzen 7 7840U (load average 1.2〜4.5、16 thread)、Zen 2 は yohanesu の Ryzen 7 3700X (共有の host、load average 2〜7) である。ユーザー CPU 時間の分解能は 10 ms で、1 回の 1〜2% にあたる。pio_uart_tx は tick のほぼすべてが poll の早送りで core の loop を測れず、freertos は firmware が早く終わるので除いた。6e2a1f4 / 6712358 [6712358 の配置ごとの範囲] で示す。
 
 | workload (`run_until`) | Zen 4 | Zen 2 |
 |---|---|---|
@@ -1259,21 +1259,21 @@ STM32F411 の busy_loop はどの形でも +0.8% だった。A はすべての l
 | rp2040 pio_blink | 0.0% / 0.0% [0.0〜0.0] | −0.2% / +0.2% [0.0〜+1.1] |
 | stm32f411 busy_loop | −2.3% / −4.1% [−14.9〜+5.3] | +0.5% / +1.7% [−8.9〜+10.6] |
 
-88e0ac6 は fp_loop、dualcore_idle、dualcore_compute で両方の CPU とも配置によらず速い。Ir が 1.3〜2.8% 増えた整数の loop は、実時間では両方向に 0〜2% 動くだけで、Zen 2 の blink_sio_mpu (+1.6% [+1.0〜+3.1]) と blink_sio (+1.1% [0.0〜+2.1]) だけが全配置で遅くない側にある。RP2040 は Ir が同じなので、その行の差は配置と測定の揺れの大きさを示す。stm32f411 busy_loop は配置ごとに ±10〜15% 振れ、判断できない。
+6712358 は fp_loop、dualcore_idle、dualcore_compute で両方の CPU とも配置によらず速い。Ir が 1.3〜2.8% 増えた整数の loop は、実時間では両方向に 0〜2% 動くだけで、Zen 2 の blink_sio_mpu (+1.6% [+1.0〜+3.1]) と blink_sio (+1.1% [0.0〜+2.1]) だけが全配置で遅くない側にある。RP2040 は Ir が同じなので、その行の差は配置と測定の揺れの大きさを示す。stm32f411 busy_loop は配置ごとに ±10〜15% 振れ、判断できない。
 
-基準値 (`perf/icount-baseline.toml`) は、e586581 から許容幅を超えて下がった 5 個 (rp2350 の fp_loop と dualcore_idle の `run_until`、arith_loop、blink_sio、fp_loop の `step_one`) だけを `--update --only` で更新した。許容幅を超えて上がった 8 個 (rp2350 の blink_sio、blink_sio_mpu、pio_blink、arith_loop、freertos、multiword_loop、dualcore_compute の `run_until`、stm32f411 busy_loop の `run_until`) は e586581 の値のまま残したので、gate はこれらを後退として報告する (CI では non-blocking)。macro は、許容幅を超える後退なしには外せなかった。fp_loop の −8.7% と dualcore_idle の −3.0% と引き換えにこの後退を受け入れるかは、ユーザーの判断を待つ。受け入れる場合は、この 8 個を同じ container で `--update --only` を使って更新する。
+基準値 (`perf/icount-baseline.toml`) は、e586581 から許容幅を超えて下がった 5 個 (rp2350 の fp_loop と dualcore_idle の `run_until`、arith_loop、blink_sio、fp_loop の `step_one`) だけを `--update --only` で更新した。許容幅を超えて上がった 8 個 (rp2350 の blink_sio、blink_sio_mpu、pio_blink、arith_loop、freertos、multiword_loop、dualcore_compute の `run_until`、stm32f411 busy_loop の `run_until`) は e586581 の値のまま残したので、gate はこれらを後退として報告する (CI では non-blocking)。macro は、許容幅を超える後退なしには外せなかった。fp_loop の −8.7% と dualcore_idle の −3.0% と引き換えにこの後退を受け入れるかはユーザーの判断に委ね、ユーザーは受け入れた。67da391 で、この 8 個を同じ container で `--update --only` を使って更新した。
 
 残る揺れは、定義の順序ではなく fused loop の本体の中身への感度である。巨大な 1 つの loop 関数に命令ごとの処理を inline しているので、loop の中の分岐を 1 つ足すと、通らない workload でもレジスタ割り当てが変わる (上の A と B が例)。これを小さくするには、loop に inline する本体そのものを小さくするか (計画の 2.)、decode 時の表現で分岐を減らす (`Reg` 型など) 必要がある。
 
-**整数 loop の Ir の回復の試み (2026-12-07、採らなかった)**: 上の後退は受け入れた (67da391) が、VFP の arm を必要とするのは FP を実行する firmware だけなので、loop の instantiation を workload の性質で選ぶ形 (C) を試した (外部レビュー (gpt-6-sol) は、実時間で確かめることを条件に賛成)。A・B のように loop の本体の分岐を変えるのではなく、arm の無い loop と有る loop を別の instantiation として持ち、命令の境界で切り替える。
+**整数 loop の Ir の回復の試み (2026-12-07、未解決)**: 上の後退は受け入れた (67da391) が、VFP の arm を必要とするのは FP を実行する firmware だけなので、loop の instantiation を workload の性質で選ぶ形 (C) を試した (外部レビュー (gpt-6-sol) は、実時間で確かめることを条件に賛成)。A・B のように loop の本体の分岐を変えるのではなく、arm の無い loop と有る loop を別の instantiation として持ち、命令の境界で切り替える。C の実装は main に入れておらず、手元の commit 8f32848 (branch `intrec-vfp-arm-specialization`、push していない) にある。
 
-- `execute_one_cached_classified` / `execute_one_fused` に `const VFP_ARM: bool` を足す。`VFP_ARM = false` の instantiation は FAST_VFP の arm を持たない 397f000 の loop の形で、VFP 命令は従来どおり slow path を通る。slow path (または checked fetch の経路) が VFP 命令を retire し、その呼び出しで `fp_ready` が false から true になったときだけ、`FusedOutcome` に `FP_SWITCH` (0x200) を立てる。fault や IT block で skip された VFP 命令では立てない。
+- `execute_one_cached_classified` / `execute_one_fused` に `const VFP_ARM: bool` を足す。`VFP_ARM = false` の instantiation は FAST_VFP の arm を持たない 6e2a1f4 の loop の形で、VFP 命令は従来どおり slow path を通る。slow path (または checked fetch の経路) が VFP 命令を retire し、その呼び出しで `fp_ready` が false から true になったときだけ、`FusedOutcome` に `FP_SWITCH` (0x200) を立てる。fault や IT block で skip された VFP 命令では立てない。
 - RP2350 の `run_core0_quiet` は `FP_SWITCH` を exit にし (命令は retire 済みの通常の exit)、core ごとの hint `vfp_seen` を立てて、次の入口から `VFP_ARM = true` の instantiation を選ぶ (POLL_FF の切り替えと同じ形)。dual core の loop は常に arm 付き。STM32F411 は `run_until` を `run_until_with::<VFP_ARM>` を選ぶ dispatcher にし、`FP_SWITCH` だけの命令は batch を抜けるだけにする (同じ命令が SCS に書いたときは従来どおり `handle_exit`)。`vfp_seen` は snapshot に入れない性能の hint で、CPU の reset と ELF の load で下げる。
 - テストは、encoding sweep で `VFP_ARM = false` の結果・状態・memory・`fp_ready` が一致すること、`FP_SWITCH` が最初に retire した VFP 命令だけに立つこと、切り替えをまたぐ `run_until` の分割が `step_one` と一致すること、FP の store による AIRCR の reset 要求が切り替えで失われないこと、を確かめた。
 
-Ir / tick (icount gate の container、Ryzen 7 3700X、88e0ac6 の形 → C) は狙いどおり戻った。rp2350 の `run_until` は arith_loop 112.11 → 109.60、blink_sio 90.28 → 87.82、blink_sio_mpu 92.57 → 90.11、pio_blink 231.01 → 226.01、multiword_loop 153.54 → 152.25、dma_uart_tx_loop 99.63 → 98.65、dma_ws2812 119.65 → 118.57 で、e586581 との差はどれも +0.4% 以下になった。fp_loop (149.11)、dualcore_idle (128.01) は変わらず、freertos は FP を使うので 101.12 → 101.32 (切り替えの exit が 1 回増える)、dualcore_compute 186.41 → 186.09、dualcore_pio 345.60 → 345.27 である。stm32f411 は busy_loop 102.46 → 101.26、freertos 11.79 → 11.83。RP2040、AVR とすべての `step_one` は (stm32f411 busy_loop の 271.03 → 270.03 を除いて) 変わらない。`run_core0_quiet` と `run_until_with` の instance が 2 倍になり、`essiun-wasm` の release の `.wasm` (wasm-opt の前) は 2,783,799 → 2,901,644 byte (+4.2%、gzip -9 で +2.4%) になる。
+Ir / tick (icount gate の container、Ryzen 7 3700X、6712358 の形 → C。両方を同じ container で測り直した) は狙いどおり戻った。rp2350 の `run_until` は arith_loop 112.11 → 109.60、blink_sio 90.28 → 87.82、blink_sio_mpu 92.57 → 90.11、pio_blink 231.01 → 226.01、multiword_loop 153.54 → 152.25、dma_uart_tx_loop 99.63 → 98.65、dma_ws2812 119.65 → 118.57、dma_memcpy_loop 289.61 → 287.79 である。e586581 と比べると、arith_loop −0.9%、blink_sio と blink_sio_mpu +0.01%、pio_blink +0.44%、multiword_loop −0.3%、dma_uart_tx_loop −0.7%、dma_ws2812 −0.7%、dma_memcpy_loop −0.3% で、許容幅 0.5% の中に戻った。fp_loop (149.11)、dualcore_idle (128.01) は変わらない。freertos は FP を使うので 101.12 → 101.32 (切り替えの exit が 1 回増える) で、e586581 (100.23) からは +1.1% と許容幅を超えたままである。dualcore_compute 186.41 → 186.09 (e586581 から +0.35%)、dualcore_pio 345.60 → 345.27 (+0.18%)、pio_uart_tx 2.16 → 2.17、pio_ws2812 17.86 → 17.87 である。stm32f411 は busy_loop 102.46 → 101.26、`step_one` の busy_loop 271.03 → 270.03 で、embassy_blinky は 0.04 Ir / tick の +1.2% (ほぼ WFE の早送りだけの workload で、1 回の測定に一定量の Ir が足された分) が gate の後退になる。stm32f411 の値が上の表と違うのは、6712358 の後の STM32F411 の周辺の commit で firmware と計測の基準が変わり、67da391 で基準値を取り直したためである (stm32f411 freertos は C でも HEAD でも 11.83 で、基準値の 11.79 との差は C によらない)。RP2040 の 22 と AVR の 6 の workload、RP2350 の 3 つの `step_one` は Ir が変わらない。`run_core0_quiet` と `run_until_with` の instance が 2 倍になり、`essiun-wasm` の release の `.wasm` (wasm-opt の前) は 2,783,799 → 2,901,644 byte (+4.2%、gzip -9 で +2.4%) になる。
 
-しかし実時間は改善しなかった。`placement.py` で HEAD (88e0ac6 の形) と C を交互に実行した (5 配置、比は配置ごとの中央値の平均 [配置ごとの範囲])。
+実時間は `placement.py` で HEAD (6712358 の形) と C を交互に実行した (5 配置、比は配置ごとの中央値の平均 [配置ごとの範囲])。
 
 | workload (`run_until`) | Zen 4 (mold、5 回) | Zen 2 (lld、7 回) |
 |---|---|---|
@@ -1286,7 +1286,9 @@ Ir / tick (icount gate の container、Ryzen 7 3700X、88e0ac6 の形 → C) は
 | rp2350 dualcore_compute | −0.2% [−5.4〜+3.4] | +2.2% [−1.2〜+3.8] |
 | stm32f411 busy_loop | −0.4% [−8.6〜+5.3] | +3.5% [−1.0〜+7.3] |
 
-Zen 4 (Ryzen 7 7840U、load average 2〜5) では、Ir が 2〜3% 減った arith_loop、blink_sio、blink_sio_mpu が、別の CPU に pin した再測定でも全配置で 2〜10% 遅い。Zen 2 の `perf stat` でも、multiword_loop は命令数が −0.8% なのに cycles が 3 配置とも +3〜+10% だった (cycles は同じ binary でも配置で大きく動く。busy_loop の HEAD は seed 1 が 4.07 G、seed 2 が 6.95 G)。arm の無い loop が Ir では有利でも、実時間で有利とは限らないことは、上の 88e0ac6 の実時間の表 (Ir が増えた整数の loop が実時間では 0〜2% しか動かない) とも合う。C は Ir の gate を戻すために、利用者の CPU の実時間と code size を悪くするので採らず、88e0ac6 の形のままにした。整数の loop の Ir は、上に書いたとおり、loop に inline する本体を小さくするか decode 時の表現を変える形で、実時間とあわせて戻す。C の実装は branch `intrec-vfp-arm-specialization` に残した。
+実時間の結果は CPU によって符号が変わる。Zen 4 (Ryzen 7 7840U、load average 2〜5 の手元の laptop) では、Ir が 2〜3% 減った arith_loop、blink_sio、blink_sio_mpu が遅くなり、別の CPU に pin した再測定では全配置で 2〜10% 遅かった (最初の blink_sio の測定は範囲が 0.0〜+10.0% で、遅くない配置を含む)。Zen 2 (icount gate と同じ Ryzen 7 3700X) では同じ 3 つは −0.7〜0.0% で変わらないか少し速く、遅くなったのは pio_blink (+5.2%) と busy_loop (+3.5%) だが、どちらも配置ごとの範囲が広い。Zen 2 の `perf stat` では、multiword_loop は命令数が −0.8% なのに cycles が 3 配置とも +3〜+10% だった (cycles は同じ binary でも配置で大きく動く。busy_loop の HEAD は seed 1 が 4.07 G、seed 2 が 6.95 G)。測定から言えるのは、C が実時間を改善するとは示せず、code size は確実に増える、ということである。Ir が実時間とずれることは、上の 6712358 の実時間の表 (Ir が増えた整数の loop が実時間では 0〜2% しか動かない) とも合う。
+
+したがって、整数の loop の Ir を戻すという目標は達していない。C を入れれば gate の Ir は戻るが (e586581 から +1.1% のままの rp2350 freertos と、後退する stm32f411 embassy_blinky を除く)、実時間の利得は示せず、Zen 4 では遅くなることがあり、`.wasm` は +4.2% になる。6712358 の形のままにすれば、67da391 で受け入れた Ir の後退 (+1.3〜2.8%) が残る。どちらを選ぶかはユーザーの判断を待ち、それまでは main を 6712358 の形のままにする。§10.13 の他の 2 つの構造的な候補、loop に inline する命令ごとの本体を小さくすること (計画の 2.) と、decode 時の表現で分岐を減らすこと (`Reg` 型など) は、まだ試していない。どちらも fused loop の本体のレジスタ割り当ての感度そのものを下げる変更で、C のような instance の切り替えを要らなくする候補である。試すときは、Ir に加えて両方の CPU の実時間で判断する。
 
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 
