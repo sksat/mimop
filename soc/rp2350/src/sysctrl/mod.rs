@@ -38,7 +38,7 @@ pub use self::{
 pub use bootram::BASE as BOOTRAM;
 pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SysCtrl {
     pub clocks: Clocks,
     pub resets: Resets,

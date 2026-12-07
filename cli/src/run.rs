@@ -307,19 +307,8 @@ pub(crate) trait CliBoard:
     /// Load firmware from raw bytes. Board-specific format detection.
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String>;
 
-    fn save_board_state(&self) -> Result<Vec<u8>, String> {
-        Err(format!(
-            "state save/restore is not supported for board {} yet",
-            self.board_name()
-        ))
-    }
-
-    fn restore_board_state(&mut self, _bytes: &[u8]) -> Result<(), String> {
-        Err(format!(
-            "state save/restore is not supported for board {} yet",
-            self.board_name()
-        ))
-    }
+    fn save_board_state(&self) -> Result<Vec<u8>, String>;
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String>;
 
     /// Profiling counters for the result summary. Boards that track
     /// profiling (RP2040) override this; others report empty counters.
@@ -533,6 +522,12 @@ impl CliBoard for XiaoRp2040System {
 }
 
 impl CliBoard for Pico2System {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
         self.soc_mut().periph.uart1.write(0x30, 0);
@@ -564,6 +559,12 @@ impl CliBoard for Pico2System {
 }
 
 impl CliBoard for XiaoRp2350System {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
         self.soc_mut().periph.uart1.write(0x30, 0);
@@ -889,17 +890,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         );
     }
     let mut sys = create_board(args.board, &args.variant)?;
-    if (args.save_state.is_some() || args.load_state.is_some())
-        && !matches!(
-            args.board,
-            Board::Pico | Board::XiaoRp2040 | Board::ArduinoUno | Board::NucleoF411re
-        )
-    {
-        return Err(format!(
-            "state save/restore is not supported for board {} yet",
-            sys.board_name()
-        ));
-    }
     let data = if let Some(path) = &args.load_state {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("failed to read state {}: {e}", path.display()))?;

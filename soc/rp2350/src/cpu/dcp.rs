@@ -192,7 +192,9 @@ pub const CONVERSION_NAN_POLICY: &str = "NaN -> 0, out of range -> saturate";
 
 /// Per-instance DCP register state. Six 32-bit words of architected state:
 /// `xm`, `ym` (64 bits each), and `REFD` (exponents, flags, status).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct DcpState {
     /// X mantissa (Q62 after an unpack: bit 62 = implicit one).
     pub xm: u64,

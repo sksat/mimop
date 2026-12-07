@@ -4,7 +4,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4004_8000;
 pub const XOSC_HZ: u64 = 12_000_000;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Xosc {
     ctrl: u32,
     startup: u32,

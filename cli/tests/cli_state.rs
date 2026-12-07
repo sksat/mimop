@@ -152,7 +152,7 @@ fn state_option_errors_are_clear() {
         ),
         (
             vec!["run", "--load-state", state, "--board", "pico2"],
-            "not supported for board pico2 yet",
+            "state file was saved for board",
         ),
     ] {
         let result = run(&args);
@@ -185,13 +185,6 @@ fn state_option_errors_are_clear() {
                 .contains(&format!("cannot be combined with {flag}")),
             "{args:?}: {}",
             String::from_utf8_lossy(&result.stderr)
-        );
-    }
-    for board in ["pico2", "xiao-rp2350"] {
-        let result = run(&["run", "--load-state", state, "--board", board]);
-        assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains(&format!("not supported for board {board} yet"))
         );
     }
     #[cfg(feature = "scenario")]
@@ -277,5 +270,104 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
     assert_eq!(
         std::fs::read(final_state).unwrap(),
         std::fs::read(reference_state).unwrap()
+    );
+}
+
+fn pico2_elf(path: &Path) {
+    let mut elf = vec![0u8; 0x100];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 1; // ELF32
+    elf[5] = 1; // little endian
+    elf[6] = 1; // ELF version
+    elf[16..18].copy_from_slice(&2u16.to_le_bytes()); // executable
+    elf[18..20].copy_from_slice(&40u16.to_le_bytes()); // ARM
+    elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+    elf[24..28].copy_from_slice(&0x2000_0109u32.to_le_bytes());
+    elf[28..32].copy_from_slice(&52u32.to_le_bytes());
+    elf[40..42].copy_from_slice(&52u16.to_le_bytes());
+    elf[42..44].copy_from_slice(&32u16.to_le_bytes());
+    elf[44..46].copy_from_slice(&1u16.to_le_bytes());
+    elf[52..56].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    elf[56..60].copy_from_slice(&0x100u32.to_le_bytes());
+    elf[60..64].copy_from_slice(&0x2000_0100u32.to_le_bytes());
+    elf[64..68].copy_from_slice(&0x2000_0100u32.to_le_bytes());
+    elf[68..72].copy_from_slice(&10u32.to_le_bytes());
+    elf[72..76].copy_from_slice(&10u32.to_le_bytes());
+    elf[76..80].copy_from_slice(&7u32.to_le_bytes());
+    elf[80..84].copy_from_slice(&4u32.to_le_bytes());
+    elf.extend_from_slice(&0x2008_0000u32.to_le_bytes());
+    elf.extend_from_slice(&0x2000_0109u32.to_le_bytes());
+    elf.extend_from_slice(&0xe7feu16.to_le_bytes()); // B .
+    std::fs::write(path, elf).unwrap();
+}
+
+#[test]
+fn pico2_save_resume_matches_uninterrupted() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-pico2");
+    let fw = dir.path().join("loop.elf");
+    let mid = dir.path().join("mid.state");
+    let end = dir.path().join("end.state");
+    let reference = dir.path().join("reference.state");
+    pico2_elf(&fw);
+    let fw = fw.to_str().unwrap();
+    let mid = mid.to_str().unwrap();
+    let end = end.to_str().unwrap();
+    let reference = reference.to_str().unwrap();
+    let first = run(&[
+        "run",
+        fw,
+        "--board",
+        "pico2",
+        "--save-state",
+        mid,
+        "--save-state-at",
+        "60",
+        "--timeout",
+        "160",
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let second = run(&[
+        "run",
+        "--load-state",
+        mid,
+        "--board",
+        "pico2",
+        "--save-state",
+        end,
+        "--timeout",
+        "160",
+    ]);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let full = run(&[
+        "run",
+        fw,
+        "--board",
+        "pico2",
+        "--save-state",
+        reference,
+        "--timeout",
+        "160",
+    ]);
+    assert!(
+        full.status.success(),
+        "{}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+    assert_eq!(
+        std::fs::read(end).unwrap(),
+        std::fs::read(reference).unwrap()
+    );
+    let wrong_board = run(&["run", "--load-state", mid, "--board", "xiao-rp2350"]);
+    assert!(!wrong_board.status.success());
+    assert!(
+        String::from_utf8_lossy(&wrong_board.stderr).contains("state file was saved for board")
     );
 }

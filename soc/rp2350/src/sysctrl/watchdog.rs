@@ -9,13 +9,13 @@ use essiun_rp_common::write_kind::WriteKind;
 pub const BASE: u32 = 0x400d_8000;
 const WATCHDOG_MASK: u32 = 0x00ff_ffff;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WatchdogCause {
     Timer,
     Force,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Watchdog {
     ctrl: u32,
     remaining: u32,
@@ -24,6 +24,8 @@ pub struct Watchdog {
     scratch: [u32; 8],
     triggered: bool,
     reason: u32,
+    // Cache: restore_caches derives it from the saved counter and rate.
+    #[serde(skip)]
     deadline: u64,
     period_num: u128,
     period_den: u128,
@@ -47,6 +49,19 @@ impl Default for Watchdog {
 }
 
 impl Watchdog {
+    /// Reject invalid rate fractions before clock arithmetic can divide by zero.
+    pub fn valid_saved_state(&self) -> bool {
+        self.period_num != 0
+            && self.period_den != 0
+            && self.period_num <= u128::from(u64::MAX)
+            && self.period_den <= u128::from(u64::MAX)
+    }
+
+    /// Derive the next deadline from the saved counter and rate.
+    pub fn restore_caches(&mut self) {
+        self.refresh_deadline();
+    }
+
     fn time(&self, now: u64) -> u32 {
         if self.ctrl & (1 << 30) == 0 || !self.tick_running {
             self.remaining

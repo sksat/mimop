@@ -1098,6 +1098,7 @@ dependencies = [
  "essiun-rp2350",
  "essiun-testkit",
  "proptest",
+ "serde",
  "serde_json",
 ]
 
@@ -1132,7 +1133,9 @@ dependencies = [
  "essiun-testkit",
  "num-bigint 0.5.1",
  "object 0.38.1",
+ "postcard",
  "proptest",
+ "serde",
  "serde_json",
  "toml 1.0.6+spec-1.1.0",
 ]
@@ -1239,6 +1242,7 @@ dependencies = [
  "essiun-rp-common",
  "essiun-rp2350",
  "essiun-testkit",
+ "serde",
  "serde_json",
 ]
 

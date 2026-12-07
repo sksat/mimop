@@ -107,7 +107,7 @@ pub const RCP_INTXOR: u32 = 0x9600_9600;
 pub const PRNG_OUTPUT_BEFORE_STEP: bool = true;
 
 /// Why the RCP raised a fault.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RcpFaultKind {
     /// `rcp_panic`.
     Panic,
@@ -142,7 +142,7 @@ pub enum RcpFaultKind {
 }
 
 /// One core's RCP instance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RcpCoreState {
     /// 64-bit salt (meaningful only while `salt_valid`).
     pub salt: u64,
@@ -155,7 +155,7 @@ pub struct RcpCoreState {
 
 /// Both cores' RCP instances. Reset (= construction) leaves both salts
 /// invalid, counters 0 and PRNG state 0.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rcp {
     pub cores: [RcpCoreState; 2],
     /// First RCP fault, latched by the system when it delivers the fault

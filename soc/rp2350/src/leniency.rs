@@ -50,7 +50,7 @@ impl Leniency {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LeniencyBits(u32);
 
 impl LeniencyBits {

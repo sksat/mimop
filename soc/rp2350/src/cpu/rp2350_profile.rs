@@ -8,10 +8,10 @@ use super::mainline::{FpExtension, MainlineArch};
 use super::rcp;
 use essiun_core::bus::BusAccessor;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350M33;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350CoprocState {
     /// Double-precision coprocessor instances of this core (DCP is per
     /// core, not shared): `[0]` = Secure instance, reached through CP4 (the

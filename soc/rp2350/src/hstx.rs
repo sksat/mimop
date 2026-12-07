@@ -153,7 +153,7 @@ const OP_NOP: u16 = 0xf;
 /// One recorded HSTX cycle. Bit `i` of `p` / `n` is output `i` (GPIO
 /// `12 + i`) during the first / second half of the cycle. On a bubble
 /// (`shifted = false`) `p` / `n` are the held pad values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HstxSample {
     pub tick: Tick,
     pub p: u8,
@@ -164,7 +164,7 @@ pub struct HstxSample {
 /// Internal HSTX datapath state (see [`Hstx::datapath_state`]). `fifo`
 /// holds the queued words oldest first; entries at and above `fifo_level`
 /// are 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HstxDatapathState {
     pub bit: [u32; HSTX_PIN_COUNT],
     pub expand_shift: u32,
@@ -184,7 +184,7 @@ pub struct HstxDatapathState {
 }
 
 /// Command expander state (§12.11.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExpanderState {
     /// Next FIFO word is a command.
     NeedCommand,
@@ -198,7 +198,7 @@ pub enum ExpanderState {
     Unsupported,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Expander {
     state: ExpanderState,
     /// Current command is RAW_REPEAT (vs RAW).
@@ -249,14 +249,14 @@ impl Expander {
 }
 
 /// Bounded sample ring (opt-in).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Trace {
     cap: usize,
     buf: VecDeque<HstxSample>,
 }
 
 /// RP2350 HSTX peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Hstx {
     csr: u32,
     bit: [u32; HSTX_PIN_COUNT],
@@ -289,6 +289,17 @@ impl Default for Hstx {
 }
 
 impl Hstx {
+    /// Validate bounded FIFO and trace geometry from saved state.
+    pub fn valid_saved_state(&self) -> bool {
+        self.fifo.len() <= HSTX_FIFO_DEPTH
+            && self.clk_phase < 2 * self.clkdiv()
+            && self.shreg_count <= self.n_shifts()
+            && self
+                .trace
+                .as_ref()
+                .is_none_or(|trace| trace.cap > 0 && trace.buf.len() <= trace.cap)
+    }
+
     /// Power-on / reset state.
     pub fn new() -> Self {
         let mut h = Self {

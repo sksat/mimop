@@ -2,7 +2,7 @@
 
 pub const BASE: u32 = 0x4000_0000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sysinfo {
     variant: essiun_rp_common::errata::ChipVariant,
 }

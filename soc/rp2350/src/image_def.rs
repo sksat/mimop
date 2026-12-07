@@ -20,7 +20,7 @@ pub const BLOCK_MARKER_START: u32 = 0xFFFF_DED3;
 pub const BLOCK_MARKER_END: u32 = 0xAB12_3579;
 
 /// Boot state derived from an `IMAGE_DEF` block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BootTarget {
     /// Initial PC, Thumb bit cleared (the M33 PC stores instruction addresses).
     pub pc: u32,

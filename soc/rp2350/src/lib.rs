@@ -28,6 +28,7 @@ pub mod nvic;
 pub mod scs;
 pub mod sio;
 pub mod snapshot;
+pub mod state;
 pub mod sysctrl;
 pub mod sysexc;
 pub mod system;

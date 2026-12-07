@@ -49,6 +49,11 @@ impl IoBank0 {
         true
     }
 
+    /// MMIO base selected by the mounted SoC.
+    pub fn base(&self) -> u32 {
+        self.base
+    }
+
     /// The configured pin count is fixed by the mounted SoC.
     pub fn pin_count(&self) -> usize {
         self.funcsel.len()

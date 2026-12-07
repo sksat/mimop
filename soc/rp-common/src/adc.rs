@@ -225,6 +225,11 @@ impl Default for Adc {
 }
 
 impl Adc {
+    /// Package and clock geometry selected at construction.
+    pub fn layout(&self) -> AdcLayout {
+        self.layout
+    }
+
     /// Guard indices used by the conversion FIFO after untrusted restore.
     pub fn valid_saved_state(&self) -> bool {
         self.fifo_head < FIFO_DEPTH

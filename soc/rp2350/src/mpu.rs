@@ -126,7 +126,7 @@ impl From<BusAccessKind> for Access {
 
 /// A precompiled enabled region: inclusive `[base, limit]` and the
 /// decoded permissions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Region {
     base: u32,
     limit: u32,
@@ -137,7 +137,7 @@ struct Region {
 }
 
 /// MPU state of one core (single bank, see the module docs).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Mpu {
     ctrl: u32,
     rnr: u32,
@@ -145,6 +145,8 @@ pub struct Mpu {
     rlar: [u32; REGIONS],
     mair: [u32; 2],
     /// Enabled regions only, recompiled on every register write.
+    // Cache: restore_caches recompiles it from RBAR/RLAR/CTRL.
+    #[serde(skip)]
     compiled: Vec<Region>,
 }
 
@@ -168,6 +170,16 @@ fn default_map_permits(address: u32, access: Access) -> bool {
 }
 
 impl Mpu {
+    /// Validate selector geometry before it can index an MPU region.
+    pub fn valid_saved_state(&self) -> bool {
+        self.rnr < REGIONS as u32 && self.ctrl & !ctrl::MASK == 0
+    }
+
+    /// Rebuild the compiled region table from architectural registers.
+    pub fn restore_caches(&mut self) {
+        self.compile();
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

@@ -366,6 +366,39 @@ impl<const N: usize> Default for DmaControllerN<N> {
 }
 
 impl<const N: usize> DmaControllerN<N> {
+    /// Validate channel bitmaps before the scheduler indexes the channel array.
+    pub fn valid_saved_state(&self) -> bool {
+        let mask = if N >= 32 {
+            u32::MAX
+        } else {
+            u32::MAX >> (32 - N)
+        };
+        let bitmaps = [
+            self.busy_mask,
+            self.zero_new,
+            self.zero_ready,
+            self.abort_new,
+            self.abort_ready,
+            self.abort_retrigger,
+            self.abort_retiring,
+            self.retrigger_completion,
+            self.intr,
+            self.inte0,
+            self.intf0,
+            self.inte1,
+            self.intf1,
+            self.inte2,
+            self.intf2,
+            self.inte3,
+            self.intf3,
+        ];
+        bitmaps.iter().all(|bits| bits & !mask == 0)
+            && self.last_writer.is_none_or(|index| usize::from(index) < N)
+            && self.channels.iter().enumerate().all(|(index, channel)| {
+                self.busy_mask & (1 << index) == 0 || (channel.busy && channel.remaining > 0)
+            })
+    }
+
     /// Rebuild interrupt and settle caches after restoring channel state.
     pub fn restore_caches(&mut self) {
         let map = reg_map::<N>();

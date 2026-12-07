@@ -49,7 +49,7 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 /// WFE wake (B3.10) is mask-independent: a pending IRQ above the
 /// *active-IRQ* execution priority wakes the core regardless of these
 /// fields. The mask is only consulted on the dispatch path.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IrqMask {
     pub primask: bool,
     pub basepri: u8,
@@ -133,12 +133,13 @@ const fn word_mask(word: usize) -> u32 {
 }
 
 /// RP2350 NVIC state (MVP).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Nvic {
     enabled: [u32; 2],
     pending: [u32; 2],
     active: [u32; 2],
     /// Per-IRQ raw byte (only the upper nibble is meaningful).
+    #[serde(with = "essiun_core::state::array")]
     priority: [u8; NUM_IRQS],
 }
 

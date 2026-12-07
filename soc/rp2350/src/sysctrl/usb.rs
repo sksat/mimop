@@ -235,9 +235,11 @@ const USB_SPECS: &[RegSpec] = &[
     }, // USB_DEV_SM_WATCHDOG
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Usb {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; 0x118 / 4],
+    #[serde(with = "essiun_core::state::array")]
     dpram: [u32; 1024],
     pub enabled: bool,
 }

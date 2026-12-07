@@ -169,8 +169,9 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
     }, // IO_QSPI_DORMANT_WAKE_INTS
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IoQspi {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; 0x240 / 4],
 }
 

@@ -4,7 +4,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4000_8000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Syscfg {
     regs: [u32; 6],
 }

@@ -10,6 +10,8 @@
 //! pins (GPIO26-28 → ADC0-2), and D3 is GPIO5 — this is where the XIAO RP2350
 //! diverges from the XIAO RP2040, whose D3 is GPIO29/ADC3.
 
+pub mod state;
+
 pub use essiun_core::time::Tick;
 pub use essiun_rp2350 as rp2350;
 

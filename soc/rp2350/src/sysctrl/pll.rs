@@ -4,7 +4,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 pub const SYS_BASE: u32 = 0x4005_0000;
 pub const USB_BASE: u32 = 0x4005_8000;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pll {
     cs: u32,
     pwr: u32,

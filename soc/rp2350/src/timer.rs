@@ -75,7 +75,7 @@ pub(crate) const REG_INTS: u32 = 0x48;
 
 /// Single TIMER instance. RP2350 has two of these (TIMER0/TIMER1) and they
 /// are entirely independent: distinct counter offsets, alarms, interrupts.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Timer {
     /// Counter offset (us): `current_us = tick_to_us(tick) + offset`.
     /// Wraps at i64 width — software typically only writes small offsets.

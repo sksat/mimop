@@ -1,5 +1,5 @@
 /// Width of a bus access.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AccessWidth {
     Byte,     // 8-bit
     HalfWord, // 16-bit
@@ -7,7 +7,7 @@ pub enum AccessWidth {
 }
 
 /// Error from a bus access.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BusError {
     Unmapped {
         address: u32,

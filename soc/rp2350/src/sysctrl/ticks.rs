@@ -3,7 +3,7 @@ use crate::timer::SYS_CLK_HZ;
 use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4010_8000;
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Ticks {
     ctrl: [u32; 6],
     cycles: [u32; 6],

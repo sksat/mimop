@@ -79,7 +79,7 @@ pub const SIO_IRQ_FIFO: u8 = 25;
 /// - RDY (bit 1) for core N: "the FIFO core N writes into is not full"
 /// - WOF (bit 2): sticky per-core, set when core N pushes into a full FIFO
 /// - ROE (bit 3): sticky per-core, set when core N reads an empty FIFO
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct InterCoreFifo {
     fifo_0to1: std::collections::VecDeque<u32>,
     fifo_1to0: std::collections::VecDeque<u32>,
@@ -88,6 +88,10 @@ pub struct InterCoreFifo {
 }
 
 impl InterCoreFifo {
+    pub fn valid_saved_state(&self) -> bool {
+        self.fifo_0to1.len() <= FIFO_CAPACITY && self.fifo_1to0.len() <= FIFO_CAPACITY
+    }
+
     /// Compose FIFO_ST for `core_id` from the current FIFO state and the
     /// per-core sticky WOF/ROE flags.
     pub fn read_st(&self, core_id: u32) -> u32 {
@@ -213,7 +217,7 @@ pub enum SioWriteEffect {
 }
 
 /// RP2350 SIO block (R-2 subset + multicore MVP).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sio {
     /// GPIO0-31.
     pub gpio: GpioState,

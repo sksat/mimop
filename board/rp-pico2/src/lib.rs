@@ -5,6 +5,8 @@
 //!
 //! See DESIGN.md §10.11.
 
+pub mod state;
+
 pub use essiun_core::time::Tick;
 pub use essiun_rp2350 as rp2350;
 

@@ -4,7 +4,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4001_8000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Psm {
     regs: [u32; 3],
     pub forced_off: bool,

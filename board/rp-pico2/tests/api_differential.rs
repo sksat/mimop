@@ -1,3 +1,4 @@
+use essiun_core::state::SaveState;
 use essiun_rp_pico2::Pico2System;
 use essiun_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
@@ -9,12 +10,21 @@ const SRAM_END: u64 = 0x2008_2000;
 #[derive(Clone, Debug)]
 enum Ext {
     WriteSram(u8),
+    SaveRestore,
 }
 
-fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
-    let Ext::WriteSram(v) = *op;
-    if let Some(cap) = b.rtt_capability() {
-        cap.memory.write_memory(0x2000_0100, &[v]);
+fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, fast: bool) {
+    match *op {
+        Ext::WriteSram(v) => {
+            if let Some(cap) = b.rtt_capability() {
+                cap.memory.write_memory(0x2000_0100, &[v]);
+            }
+        }
+        Ext::SaveRestore if fast => {
+            let bytes = b.save_state().expect("save state");
+            b.restore_state(&bytes).expect("restore state");
+        }
+        Ext::SaveRestore => {}
     }
 }
 
@@ -59,7 +69,10 @@ fn public_api_sequences() {
     let cases = AtomicU64::new(0);
     runner
         .run(
-            &board_diff::strategy(any::<u8>().prop_map(Ext::WriteSram)),
+            &board_diff::strategy(prop_oneof![
+                any::<u8>().prop_map(Ext::WriteSram),
+                Just(Ext::SaveRestore)
+            ]),
             |(start_fw, mut ops)| {
                 ops.insert(0, Op::Run(1_000));
                 ticks.fetch_add(

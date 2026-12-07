@@ -576,14 +576,14 @@ const PIO_RXF0: u32 = 0x020;
 const PIO_RXF3: u32 = 0x02C;
 
 /// Per-core architecture selection (OTP ARCHSEL bit0=core0, bit1=core1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Arch {
     Arm,
     RiscV,
 }
 
 /// Architecture selection for both cores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ArchSel {
     pub core0: Arch,
     pub core1: Arch,
@@ -608,7 +608,7 @@ impl Default for ArchSel {
 /// added to `CpuState` in FPU PoC step F0. Boxing `CpuState` would touch
 /// every `CpuCore::Arm(..)` match site and is out of scope for the FPU
 /// foundation step; revisit if the RISC-V variant gains comparable state.
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum CpuCore {
     /// ARM Cortex-M33 (ARMv8-M, Thumb-2, NVIC with 52 IRQ / 4-bit priority).
@@ -630,6 +630,7 @@ pub enum CpuCore {
 /// (NVIC / SCS / MPU), the exclusive monitor and the RCP also stay in
 /// [`Rp2350System`]: they are selected by core id or borrowed by other
 /// views (MPU decorator, coprocessor ports).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
     /// Sticky once firmware writes SPI, I2C, ADC or PWM, or a host injects
     /// I2C data. Reset register values cannot schedule ADC/PWM work or SPI
@@ -10285,6 +10286,21 @@ mod tests {
     }
 
     #[test]
+    fn restored_pio2_uses_rp2350_mmio_layout() {
+        use essiun_core::state::SaveState;
+        let mut sys = Rp2350System::new();
+        let addr = PIO2_BASE + RP2350_PIO_MAP.irq0_intf;
+        sysbus_write32(&mut sys, addr, 0x11);
+        let bytes = sys.save_state().unwrap();
+        let mut restored = Rp2350System::new();
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(sysbus_read32(&mut restored, addr), 0x11);
+        sysbus_write32(&mut restored, addr, 0x22);
+        assert_eq!(sysbus_read32(&mut restored, addr), 0x22);
+        assert_eq!(restored.save_state().unwrap().len(), bytes.len());
+    }
+
+    #[test]
     fn hstx_mmio_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
         assert_eq!(sysbus_read32(&mut sys, HSTX_CSR), 0x1005_0600, "CSR reset");
@@ -12095,5 +12111,280 @@ mod host_input_contract_tests {
                 assert_eq!(variant_read32(&mut off, 0xd000_005c) & 1, 1);
             }
         }
+    }
+}
+
+impl essiun_core::state::SaveState for Rp2350System {
+    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state(
+            "essiun-rp2350",
+            &postcard::to_allocvec(&self.variant)
+                .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+            crate::state::RP2350_STATE_SCHEMA_VERSION,
+            &self.to_state(),
+        )
+    }
+
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2350StateV1>(
+            bytes,
+            "essiun-rp2350",
+            crate::state::RP2350_STATE_SCHEMA_VERSION,
+        )?;
+        let new = Self::from_state(state)?;
+        let variant = postcard::to_allocvec(&new.variant)
+            .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
+        if variant != header.variant {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "variant header mismatch".into(),
+            ));
+        }
+        *self = new;
+        Ok(())
+    }
+}
+
+impl Rp2350System {
+    pub fn to_state(&self) -> crate::state::Rp2350StateV1 {
+        let Self {
+            variant,
+            errata,
+            e19_watchdog_hang,
+            core0,
+            core1,
+            bus,
+            periph,
+            dma,
+            nvic0,
+            nvic1,
+            scs0,
+            scs1,
+            mpu0,
+            mpu1,
+            fault_policy,
+            lockup,
+            core1_running,
+            event_register,
+            wfe_sleeping,
+            wfi_sleeping,
+            irq_lines,
+            boot_protocol,
+            boot_target,
+            rcp,
+            global_monitor,
+            decode_cache: _, // cache: decode memo is keyed by raw encoding
+            resolved_gpio,
+            resolved_gpio_hi,
+            gpio_dirty,
+            batch_break,
+            batched_ticks: _,        // diagnostic counter
+            batch_windows: _,        // diagnostic counter
+            fused_ticks: _,          // diagnostic counter
+            asleep_skipped_ticks: _, // diagnostic counter
+            quiet_loop_entries: _,   // diagnostic counter
+            poll_ff_ticks: _,        // diagnostic counter
+            poll_ff_armed: _,        // performance-only poll hint
+            poll_ff_backoff: _,      // performance-only poll hint
+            poll_lap_cache: _,       // cache: poll proof can be rebuilt
+            fused_dual_ticks: _,     // diagnostic counter
+            batch_exits: _,          // diagnostic counter
+            current_tick,
+            halted,
+            halt_reason,
+            profile: _, // diagnostic counter
+        } = self;
+        let Peripherals {
+            apb_active,
+            pwm_written,
+            sysctrl,
+            sio,
+            io_bank0,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            adc,
+            pwm,
+            timer0,
+            timer1,
+            pio0,
+            pio1,
+            pio2,
+            hstx,
+        } = periph;
+        let _ = (
+            apb_active,
+            pwm_written,
+            sysctrl,
+            sio,
+            io_bank0,
+            uart0,
+            uart1,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            adc,
+            pwm,
+            timer0,
+            timer1,
+            pio0,
+            pio1,
+            pio2,
+            hstx,
+        ); // every peripheral is retained in the typed aggregate
+        crate::state::Rp2350StateV1 {
+            variant: *variant,
+            errata: *errata,
+            e19_watchdog_hang: *e19_watchdog_hang,
+            core0: core0.clone(),
+            core1: core1.clone(),
+            bus: bus.clone(),
+            periph: periph.clone(),
+            dma: dma.clone(),
+            nvic0: nvic0.clone(),
+            nvic1: nvic1.clone(),
+            scs0: scs0.clone(),
+            scs1: scs1.clone(),
+            mpu0: mpu0.clone(),
+            mpu1: mpu1.clone(),
+            fault_policy: *fault_policy,
+            lockup: lockup.clone(),
+            core1_running: *core1_running,
+            event_register: *event_register,
+            wfe_sleeping: *wfe_sleeping,
+            wfi_sleeping: *wfi_sleeping,
+            irq_lines: *irq_lines,
+            boot_protocol: boot_protocol.clone(),
+            boot_target: *boot_target,
+            rcp: *rcp,
+            global_monitor: global_monitor.clone(),
+            resolved_gpio: resolved_gpio.clone(),
+            resolved_gpio_hi: resolved_gpio_hi.clone(),
+            gpio_dirty: *gpio_dirty,
+            batch_break: *batch_break,
+            current_tick: *current_tick,
+            halted: *halted,
+            halt_reason: halt_reason.clone(),
+        }
+    }
+
+    pub fn from_state(
+        state: crate::state::Rp2350StateV1,
+    ) -> Result<Self, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        let arch = ArchSel {
+            core0: if matches!(state.core0, CpuCore::Arm(_)) {
+                Arch::Arm
+            } else {
+                Arch::RiscV
+            },
+            core1: if matches!(state.core1, CpuCore::Arm(_)) {
+                Arch::Arm
+            } else {
+                Arch::RiscV
+            },
+        };
+        let config = state.errata.config(state.variant, crate::errata::ERRATA);
+        let mut system = Self::with_arch_and_errata(arch, config)
+            .map_err(|e| StateError::InvalidState(e.to_string()))?;
+        if system.errata != state.errata
+            || state.e19_watchdog_hang != state.errata.has(crate::errata::RP2350_E19)
+        {
+            return Err(StateError::InvalidState("RP2350 errata".into()));
+        }
+        system.variant = state.variant;
+        system.errata = state.errata;
+        system.e19_watchdog_hang = state.e19_watchdog_hang;
+        system.core0 = state.core0;
+        system.core1 = state.core1;
+        system.bus = state.bus;
+        system.periph = state.periph;
+        system.dma = state.dma;
+        system.nvic0 = state.nvic0;
+        system.nvic1 = state.nvic1;
+        system.scs0 = state.scs0;
+        system.scs1 = state.scs1;
+        system.mpu0 = state.mpu0;
+        system.mpu1 = state.mpu1;
+        system.fault_policy = state.fault_policy;
+        system.lockup = state.lockup;
+        system.core1_running = state.core1_running;
+        system.event_register = state.event_register;
+        system.wfe_sleeping = state.wfe_sleeping;
+        system.wfi_sleeping = state.wfi_sleeping;
+        system.irq_lines = state.irq_lines;
+        system.boot_protocol = state.boot_protocol;
+        system.boot_target = state.boot_target;
+        system.rcp = state.rcp;
+        system.global_monitor = state.global_monitor;
+        system.resolved_gpio = state.resolved_gpio;
+        system.resolved_gpio_hi = state.resolved_gpio_hi;
+        system.gpio_dirty = state.gpio_dirty;
+        system.batch_break = state.batch_break;
+        system.current_tick = state.current_tick;
+        system.halted = state.halted;
+        system.halt_reason = state.halt_reason;
+        let map = RP2350_MEMORY_MAP;
+        if system.bus.rom().size() != map.rom_size
+            || system.bus.xip().size() != map.xip_size
+            || system.bus.sram().size() != map.sram_size
+            || system.bus.rom().base() != map.rom_base
+            || system.bus.xip().base() != map.xip_base
+            || system.bus.sram().base() != map.sram_base
+            || !system.bus.rom().is_read_only()
+            || !system.bus.xip().is_read_only()
+            || system.bus.sram().is_read_only()
+            || system.periph.io_bank0.pin_count() != GPIO_COUNT
+            || system.periph.io_bank0.base() != IO_BANK0_BASE
+            || system.periph.pwm.num_slices() != 12
+            || system.periph.adc.layout()
+                != match system.variant.package {
+                    Package::Qfn80 => AdcLayout::RP2350B,
+                    _ => AdcLayout::RP2350A,
+                }
+            || system.periph.sysctrl.sysinfo != crate::sysctrl::Sysinfo::new(system.variant)
+            || !system.periph.adc.valid_saved_state()
+            || !system.mpu0.valid_saved_state()
+            || !system.mpu1.valid_saved_state()
+            || !system.periph.sysctrl.watchdog.valid_saved_state()
+            || !system.dma.valid_saved_state()
+            || !system.periph.hstx.valid_saved_state()
+            || !system.periph.sio.fifo.valid_saved_state()
+            || !system.periph.uart0.valid_saved_state()
+            || !system.periph.uart1.valid_saved_state()
+            || !system.periph.pio0.valid_saved_state()
+            || !system.periph.pio1.valid_saved_state()
+            || !system.periph.pio2.valid_saved_state()
+        {
+            return Err(StateError::InvalidState("RP2350 state geometry".into()));
+        }
+        if !system.periph.io_bank0.restore_caches() {
+            return Err(StateError::InvalidState(
+                "IO_BANK0 function selectors".into(),
+            ));
+        }
+        system.mpu0.restore_caches();
+        system.mpu1.restore_caches();
+        system.periph.sysctrl.watchdog.restore_caches();
+        system.periph.pwm.restore_caches();
+        system.periph.uart0.restore_caches();
+        system.periph.uart1.restore_caches();
+        system.dma.restore_caches();
+        for pio in [
+            &mut system.periph.pio0,
+            &mut system.periph.pio1,
+            &mut system.periph.pio2,
+        ] {
+            pio.regmap = &RP2350_PIO_MAP;
+            pio.restore_caches();
+        }
+        Ok(system)
+    }
+
+    pub fn fork(&self) -> Self {
+        Self::from_state(self.to_state()).expect("valid RP2350 state")
     }
 }

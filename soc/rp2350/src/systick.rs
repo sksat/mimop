@@ -67,7 +67,7 @@ pub const REF_TICKS_PER_COUNT: u64 = SYS_CLK_HZ / 1_000_000;
 pub const NEVER: u64 = u64::MAX;
 
 /// One core's SysTick.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SysTick {
     enable: bool,
     tickint: bool,

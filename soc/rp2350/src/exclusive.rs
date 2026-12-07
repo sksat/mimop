@@ -65,7 +65,7 @@ pub fn supports_exclusive(addr: u32) -> bool {
 }
 
 /// A bus manager whose writes the monitor observes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Master {
     /// Core 0 or core 1 load/store port.
     Core(u32),
@@ -76,7 +76,7 @@ pub enum Master {
 }
 
 /// A PE's reservation: granule base address + access size in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reservation {
     /// Base address of the 16-byte reservation granule.
     pub granule: u32,
@@ -85,7 +85,7 @@ pub struct Reservation {
 }
 
 /// Outcome of an exclusive write presented to the monitor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExclusiveWrite {
     /// Reservation matched: the write commits and the store reports success.
     Pass,
@@ -97,7 +97,7 @@ pub enum ExclusiveWrite {
 }
 
 /// Global exclusive monitor state: one reservation slot per core.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GlobalMonitor {
     reservations: [Option<Reservation>; 2],
 }

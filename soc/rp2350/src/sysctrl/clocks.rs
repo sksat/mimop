@@ -119,7 +119,7 @@ const RESET: [u32; 53] = [
     0,
     0,
 ];
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Clock {
     Ref,
     Sys,
@@ -136,8 +136,9 @@ pub const FC0_FAIL: u32 = 1 << 16;
 pub const FC0_FAST: u32 = 1 << 24;
 pub const FC0_SLOW: u32 = 1 << 20;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; 53],
     fc0_started_at: Option<u64>,
     fc0_result: u32,

@@ -51,7 +51,7 @@
 //! non-goals here and live behind `KNOWN LIMITATIONS`.
 
 /// System Control Space register set (MVP).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scs {
     vtor: u32,
     aircr_prigroup: u8,

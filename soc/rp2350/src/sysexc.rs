@@ -247,7 +247,7 @@ pub(crate) fn execution_priority_is_negative(state: &CpuState, scs: &Scs) -> boo
 }
 
 /// Why a synchronous exception (or a lockup) happened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FaultCause {
     /// UsageFault UNDEFINSTR (architecturally undefined encoding / UDF).
     UndefInstr,
@@ -529,7 +529,7 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
 /// A core locked up: a fault occurred that could not be taken (execution
 /// priority already <= -1) or the exception entry itself failed. The
 /// emulator halts with this as the structured reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Lockup {
     pub core: u32,
     /// ICSR.VECTACTIVE at the time of the lockup (0 = Thread mode).

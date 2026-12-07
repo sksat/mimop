@@ -5,7 +5,7 @@ pub const BASE: u32 = 0x4002_0000;
 pub const MASK: u32 = 0x1fff_ffff;
 const BOOT_RELEASED: u32 = (1 << 7) | (1 << 10) | (1 << 28);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Resets {
     pub reset: u32,
     wdsel: u32,
