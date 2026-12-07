@@ -94,6 +94,7 @@ pub struct Stm32f411Bus {
     tim_deadline_dirty: std::cell::Cell<u8>,
     next_event: std::cell::Cell<Option<Tick>>,
     events_dirty: std::cell::Cell<bool>,
+    boundary_generation: u64,
     tim_irq_dirty: bool,
     tim_irq_active: bool,
     serial_irq_dirty: bool,
@@ -131,6 +132,7 @@ impl DerefMut for DmaGuard<'_> {
 }
 impl Drop for DmaGuard<'_> {
     fn drop(&mut self) {
+        self.bus.bump_boundary_generation();
         self.bus.dma_irq_dirty = true;
         self.bus.refresh_dma_active();
     }
@@ -225,6 +227,7 @@ impl Stm32f411Bus {
             tim_deadline_dirty: std::cell::Cell::new(u8::MAX),
             next_event: std::cell::Cell::new(None),
             events_dirty: std::cell::Cell::new(true),
+            boundary_generation: 0,
             tim_irq_dirty: true,
             tim_irq_active: false,
             serial_irq_dirty: true,
@@ -309,12 +312,14 @@ impl Stm32f411Bus {
     }
 
     fn invalidate_serial_deadline(&mut self) {
+        self.bump_boundary_generation();
         self.serial_deadline_dirty.set(true);
         self.events_dirty.set(true);
         self.serial_irq_dirty = true;
     }
 
     fn invalidate_tim_deadline(&mut self, index: usize) {
+        self.bump_boundary_generation();
         self.tim_deadline_dirty
             .set(self.tim_deadline_dirty.get() | (1 << index));
         self.events_dirty.set(true);
@@ -322,9 +327,19 @@ impl Stm32f411Bus {
     }
 
     fn invalidate_all_tim_deadlines(&mut self) {
+        self.bump_boundary_generation();
         self.tim_deadline_dirty.set(u8::MAX);
         self.events_dirty.set(true);
         self.tim_irq_dirty = true;
+    }
+
+    /// Changes made by a peripheral read that require instruction-boundary work.
+    pub(crate) fn boundary_generation(&self) -> u64 {
+        self.boundary_generation
+    }
+
+    fn bump_boundary_generation(&mut self) {
+        self.boundary_generation = self.boundary_generation.wrapping_add(1);
     }
 
     #[cold]
@@ -606,6 +621,7 @@ impl Stm32f411Bus {
         self.exti_sample_dirty
     }
     pub(crate) fn sample_exti(&mut self) -> bool {
+        self.bump_boundary_generation();
         self.exti_sample_dirty = false;
         let old_pending = self.exti.read(0x14);
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
@@ -618,6 +634,7 @@ impl Stm32f411Bus {
         std::mem::take(&mut self.exti_irq_dirty)
     }
     pub(crate) fn invalidate_exti_irq(&mut self) {
+        self.bump_boundary_generation();
         self.exti_irq_dirty = true;
     }
     fn reset_exti_sample(&mut self) {
@@ -628,6 +645,7 @@ impl Stm32f411Bus {
     /// Mutably access GPIO pad hooks or registers.
     pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
         // Mutable host GPIO access may change an EXTI input before the next boundary.
+        self.bump_boundary_generation();
         self.exti_sample_dirty = true;
         &mut self.gpio[id.index()]
     }
@@ -1010,6 +1028,7 @@ impl Stm32f411Bus {
         if !self.enabled(target) {
             return Ok(());
         }
+        self.bump_boundary_generation();
         let shift = (address & 3) * 8;
         let value = value << shift;
         match target {

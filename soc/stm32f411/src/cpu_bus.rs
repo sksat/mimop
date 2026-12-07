@@ -21,6 +21,10 @@ pub struct CpuBus<'a> {
     pub(crate) tick: Tick,
     /// Whether the current instruction reached a peripheral or system register.
     pub(crate) touched_mmio: bool,
+    /// Whether an access since the batch started requires an instruction
+    /// boundary. Sticky: the batch ends right after the setting instruction,
+    /// so it is never reset inside the hot loop.
+    pub(crate) needs_boundary: bool,
 }
 impl<'a> CpuBus<'a> {
     /// Bind CPU-visible buses for one execution batch.
@@ -33,15 +37,21 @@ impl<'a> CpuBus<'a> {
             touched_scs: false,
             tick: Tick(0),
             touched_mmio: false,
+            needs_boundary: false,
         }
     }
-    fn sync_peripheral_time(&mut self, address: u32) {
-        let memory = address < m::FLASH_SIZE
+    fn ordinary_memory(address: u32) -> bool {
+        address < m::FLASH_SIZE
             || (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address)
             || (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address)
-            || (0x2200_0000..0x2200_0000 + m::SRAM_SIZE * 32).contains(&address);
-        if !memory {
+            || (0x2200_0000..0x2200_0000 + m::SRAM_SIZE * 32).contains(&address)
+    }
+    fn sync_peripheral_time(&mut self, address: u32) {
+        if !Self::ordinary_memory(address) {
             self.touched_mmio = true;
+            // Inside a run_until batch tick < batch_end <= next_event, so this
+            // only advances lazy counters and never services a due event; that
+            // is what lets a pure read continue the batch.
             self.bus.set_now(self.tick);
         }
     }
@@ -116,7 +126,18 @@ impl<'a> CpuBus<'a> {
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        if Self::ordinary_memory(address) {
+            return self.read_inner(address, width);
+        }
+        let generation = self.bus.boundary_generation();
         self.sync_peripheral_time(address);
+        let result = self.read_inner(address, width);
+        if self.bus.boundary_generation() != generation {
+            self.needs_boundary = true;
+        }
+        result
+    }
+    fn read_inner(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         if self.ppb(address, false)? {
             if Self::nvic_address(address) {
                 return match width {
@@ -145,6 +166,9 @@ impl<'a> CpuBus<'a> {
         }
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        if !Self::ordinary_memory(address) {
+            self.needs_boundary = true;
+        }
         self.sync_peripheral_time(address);
         if self.ppb(address, true)? {
             self.touched_scs = true;

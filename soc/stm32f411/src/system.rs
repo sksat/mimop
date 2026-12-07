@@ -206,7 +206,7 @@ impl Stm32f411System {
                     if exit {
                         break Some((pc, fused.finish(outcome)));
                     }
-                    if outcome.flags().has(InsnFlags::MEM) && wrapper.touched_mmio {
+                    if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
                         break None;
                     }
                     if self.tick >= batch_end {
@@ -483,6 +483,10 @@ impl Stm32f411System {
     /// Instructions executed through multi-instruction `run_until` batches.
     pub fn batched_ticks(&self) -> u64 {
         self.path_counters.batched_ticks
+    }
+    /// Number of `run_until` instruction batches completed.
+    pub fn batch_exits(&self) -> u64 {
+        self.path_counters.batch_exits
     }
     /// Virtual ticks skipped while sleeping inside `run_until`.
     pub fn sleep_ff_ticks(&self) -> u64 {
