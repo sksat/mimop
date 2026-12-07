@@ -4,6 +4,8 @@
 //! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
 //! 16 MHz clock, and Arduino pin mapping.
 
+pub mod state;
+
 use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,

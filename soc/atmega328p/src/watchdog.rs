@@ -100,7 +100,7 @@ pub const WDT_TIMEOUT_CYCLES: [u32; 16] = [
 pub const WDCE_WINDOW_CYCLES: u32 = 4;
 
 /// ATmega328P Watchdog Timer peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrWatchdog {
     /// WDTCSR storage. WDCE is exposed here for reads but its lifetime is
     /// also tracked by `wdce_remaining`.

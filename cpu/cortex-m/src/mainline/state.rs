@@ -3,7 +3,7 @@ use super::profile::MainlineProfile;
 use std::marker::PhantomData;
 
 /// CPU execution mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ExecMode {
     #[default]
     Thread,
@@ -14,7 +14,7 @@ pub enum ExecMode {
 ///
 /// Extends M0+ with Q (saturation) and `GE[3:0]` (SIMD/DSP).
 // Match the concrete core's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
-#[derive(Copy, Eq, Default)]
+#[derive(Copy, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Apsr<P: MainlineProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
@@ -109,7 +109,7 @@ impl<P: MainlineProfile> Apsr<P> {
 /// - CONTROL has 4 bits (nPRIV, SPSEL, FPCA, SFPA)
 /// - Apsr includes Q flag and `GE[3:0]`
 /// - ITSTATE tracks If-Then block progress
-#[derive(Debug, Eq)]
+#[derive(Debug, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 pub struct Registers<P: MainlineProfile> {
     /// `r[13]` is MSP iff Handler mode or CONTROL.SPSEL is clear.
@@ -535,7 +535,7 @@ impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
 /// Cortex-M33 CPU state.
 ///
 /// Contains the register file plus execution control state.
-#[derive(Debug, Default, Eq)]
+#[derive(Debug, Default, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CpuState<P: MainlineProfile> {
     /// Register file.
     pub reg: Registers<P>,
@@ -581,7 +581,7 @@ impl<P: MainlineProfile> PartialEq for CpuState<P> {
 }
 
 /// Address + size tagged by a load-exclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ExclusiveTag {
     pub addr: u32,
     pub size: u8,

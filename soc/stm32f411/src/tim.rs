@@ -3,7 +3,7 @@ use crate::{memory_map as map, merge};
 use essiun_core::time::Tick;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DeadlineOverflow;
 
 /// Timer register offsets.
@@ -52,7 +52,7 @@ pub mod reg {
     pub const OR: u32 = 80;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// STM32 timer instance.
 pub enum TimId {
     /// TIM1.
@@ -72,7 +72,7 @@ pub enum TimId {
     /// TIM11.
     Eleven,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Hardware capabilities of a timer instance.
 pub struct TimCapabilities {
     /// Counter width in bits.
@@ -173,7 +173,7 @@ impl TimId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Timer register and counter state.
 pub struct Tim {
     id: TimId,
@@ -189,6 +189,12 @@ pub struct Tim {
     repetition: u32,
 }
 impl Tim {
+    pub(crate) fn valid_saved_state(&self, expected: TimId) -> bool {
+        self.id == expected
+            && self.divider != 0
+            && self.hclk_phase < self.divider
+            && self.psc_phase <= self.active_psc as u64
+    }
     /// Create a reset timer.
     pub fn new(id: TimId) -> Self {
         let regs = [0; 21];

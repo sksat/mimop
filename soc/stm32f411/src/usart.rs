@@ -69,7 +69,7 @@ const CR2_WRITABLE: u32 = 0x7f6f;
 const CR3_WRITABLE: u32 = 0x0fff;
 
 /// USART instance on the SoC bus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UsartId {
     /// APB2 USART1.
     One,
@@ -114,32 +114,32 @@ impl UsartId {
 }
 
 /// Completed transmit frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TxFrame {
     /// Data bits as written; parity is not synthesized.
     pub data: u16,
     /// Exact final tick of the frame.
     pub end: Tick,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Shift {
     data: Option<u16>,
     end: Tick,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Rx {
     data: u16,
     end: Tick,
     enabled_at_start: bool,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     data: u16,
     at: Tick,
 }
 
 /// USART register and wire state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Usart {
     sr: u32,
     dr: u16,
@@ -168,6 +168,9 @@ impl Default for Usart {
 }
 
 impl Usart {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.apb != 0
+    }
     /// Writable register bits (RM0383 §19.6).
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {

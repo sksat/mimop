@@ -55,7 +55,7 @@ fn ctc_event_edges(count: u64, top: u64, compare_b: u64, needed: u8) -> u64 {
 }
 
 /// 8-bit Timer/Counter (Timer0 or Timer2).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Timer8 {
     /// TCCR0A: WGM bits `[1:0]` + COM bits
     pub tccra: u8,
@@ -74,7 +74,18 @@ pub struct Timer8 {
     /// Prescaler counter (counts system clocks until next timer tick)
     prescaler_count: u32,
     /// Prescaler lookup table (Timer0/1 and Timer2 have different divisors).
+    #[serde(skip, default = "default_prescaler_table")]
     prescaler_table: &'static [u32; 8],
+}
+
+fn default_prescaler_table() -> &'static [u32; 8] {
+    &PRESCALER_01
+}
+
+impl Timer8 {
+    pub(crate) fn restore_timer2_table(&mut self) {
+        self.prescaler_table = &PRESCALER_2;
+    }
 }
 
 impl Default for Timer8 {
@@ -326,7 +337,7 @@ impl Timer8 {
 }
 
 /// Which timer base these registers belong to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimerBase {
     Timer0,
     Timer1,
@@ -334,7 +345,7 @@ pub enum TimerBase {
 }
 
 /// Timer interrupt type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimerIrq {
     Overflow,
     CompareA,
@@ -392,7 +403,7 @@ pub fn timer2_vector(irq: TimerIrq) -> u32 {
 /// AVR 16-bit timer registers use a shared TEMP register for atomic access:
 /// - Write: high byte is buffered in `temp`, committed when low byte is written
 /// - Read: reading the low byte latches the high byte into `temp`
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Timer16 {
     pub tccra: u8,
     pub tccrb: u8,

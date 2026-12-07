@@ -21,6 +21,7 @@ const SRAM_END: u32 = SRAM_BASE + SRAM_SIZE as u32; // 0x0900
 /// I/O register reads/writes are dispatched to peripheral handlers via callbacks
 /// set by the system. Unhandled I/O registers return 0
 /// on read and silently ignore writes.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Atmega328pBus {
     /// Register file shadow (0x00-0x1F).
     /// Refreshed around slow instructions; fast instructions leave it stale.
@@ -28,14 +29,18 @@ pub struct Atmega328pBus {
     /// `BoardSystem::read_memory` rather than this mirror.
     pub reg_shadow: [u8; 32],
     /// SRAM (2KB).
+    #[serde(with = "essiun_core::state::array")]
     sram: [u8; SRAM_SIZE],
     /// I/O + extended I/O register space (0x20-0xFF, 224 bytes).
     /// Index 0 = address 0x20 (I/O reg 0).
+    #[serde(with = "essiun_core::state::array")]
     io_regs: [u8; 224],
     /// Dirty flags: tracks which I/O registers were written during execution.
     /// Used by system to detect UDR0 writes, PINx toggles, etc.
+    #[serde(with = "essiun_core::state::array")]
     io_dirty: [bool; 224],
     /// Snapshot of I/O register values before instruction execution.
+    #[serde(with = "essiun_core::state::array")]
     io_pre_snapshot: [u8; 224],
     /// PINx write accumulator for toggle semantics.
     /// When PINx is written via SBI/OUT, the written value is stored here

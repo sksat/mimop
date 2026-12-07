@@ -595,6 +595,12 @@ impl CliBoard for XiaoRp2350System {
 }
 
 impl CliBoard for ArduinoUnoSystem {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn print_trace_line(&self, regs: bool) {
         output::print_avr_trace_line(self.soc(), regs);
     }
@@ -628,6 +634,12 @@ impl CliBoard for ArduinoUnoSystem {
 }
 
 impl CliBoard for NucleoF411reSystem {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn print_trace_line(&self, regs: bool) {
         output::print_f411_trace_line(self.soc(), regs);
     }
@@ -878,7 +890,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
     let mut sys = create_board(args.board, &args.variant)?;
     if (args.save_state.is_some() || args.load_state.is_some())
-        && !matches!(args.board, Board::Pico | Board::XiaoRp2040)
+        && !matches!(
+            args.board,
+            Board::Pico | Board::XiaoRp2040 | Board::ArduinoUno | Board::NucleoF411re
+        )
     {
         return Err(format!(
             "state save/restore is not supported for board {} yet",

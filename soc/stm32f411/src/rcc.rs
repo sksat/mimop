@@ -74,7 +74,7 @@ pub mod bit {
 }
 
 /// Peripherals with modelled RCC gate and reset bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum PeripheralId {
     /// GPIOA.
     GpioA,
@@ -176,7 +176,7 @@ impl PeripheralId {
 }
 
 /// A model block controlled by an RCC gate and reset line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PeripheralBlock {
     /// DMA controller.
     Dma(usize),
@@ -193,7 +193,7 @@ pub enum PeripheralBlock {
 }
 
 /// First invalid PLL operating constraint (RM0383 §6.3.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PllConfigError {
     /// Input oscillator is unavailable.
     SourceUnavailable,
@@ -212,7 +212,7 @@ pub enum PllConfigError {
 }
 
 /// Derived frequencies and APB divisors in HCLK cycles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     /// System clock in Hz.
     pub sysclk_hz: u32,
@@ -229,8 +229,9 @@ pub struct Clocks {
 }
 
 /// RCC register bank.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; 36],
     hse: Option<u32>,
     lse: bool,

@@ -19,7 +19,7 @@ const APB1FZ_WRITABLE: u32 = 0x00e0_1c0f;
 const APB2FZ_WRITABLE: u32 = 0x0007_0001;
 
 /// Debug identification and freeze controls.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Dbgmcu {
     regs: [u32; 4],
 }

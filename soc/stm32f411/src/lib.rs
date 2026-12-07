@@ -21,6 +21,7 @@ pub mod scs;
 pub mod silicon_map;
 pub mod sleep;
 pub mod snapshot;
+pub mod state;
 pub mod syscfg;
 pub mod system;
 pub mod tim;

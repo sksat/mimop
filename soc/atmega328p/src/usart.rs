@@ -66,7 +66,7 @@ const RX_PENDING_CAP: usize = 512;
 const SYS_CLK_HZ: u64 = 16_000_000;
 
 /// Outcome of a paced RX injection ([`AvrUsart::inject_rx_after_frame`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RxEnqueue {
     /// Frame queued on the wire.
     Accepted,
@@ -89,7 +89,7 @@ pub enum RxEnqueue {
 /// sizes the bit is ignored on receive. It is also reused as the "address bit"
 /// in MPCM0 multi-processor mode: when MPCM0=1 only frames with `bit9=true`
 /// pass the address filter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RxFrame {
     pub byte: u8,
     /// 9th data bit (only meaningful in 9-bit mode / MPCM0 address frames).
@@ -123,7 +123,7 @@ impl RxFrame {
 }
 
 /// USART0 peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrUsart {
     ucsr0a: u8,
     ucsr0b: u8,
@@ -156,7 +156,7 @@ pub struct AvrUsart {
 }
 
 /// A frame in flight on the RX wire, delivered after `cycles_left` system clocks.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     frame: RxFrame,
     cycles_left: u64,
@@ -183,6 +183,13 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.rx_buffer.len() <= RX_FIFO_CAPACITY
+            && self.rx_pending.len() <= RX_PENDING_CAP
+            && self.tx_buffer.len() == self.tx_bit9_buffer.len()
+            && self.rx_pending.iter().all(|f| f.cycles_left > 0)
+            && self.rx_baud_override.is_none_or(|baud| baud > 0)
+    }
     pub fn reset(&mut self) {
         *self = Self {
             tx_buffer: std::mem::take(&mut self.tx_buffer),

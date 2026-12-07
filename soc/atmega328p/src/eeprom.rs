@@ -82,7 +82,7 @@ pub const EEPROM_SIZE: usize = 1024;
 const EE_ADDR_MASK: u16 = (EEPROM_SIZE as u16) - 1;
 
 /// `EEPM[5:4]` program mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EepromMode {
     /// 00: erase-then-write (atomic, default).
     EraseAndWrite,
@@ -106,7 +106,7 @@ impl EepromMode {
 }
 
 /// In-progress program/erase operation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingWrite {
     addr: u16,
     data: u8,
@@ -117,7 +117,7 @@ struct PendingWrite {
 }
 
 /// ATmega328P EEPROM peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrEeprom {
     /// Nonvolatile cells. Reset value is 0xFF (erased).
     cells: Vec<u8>,
@@ -146,6 +146,13 @@ impl Default for AvrEeprom {
 }
 
 impl AvrEeprom {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.cells.len() == EEPROM_SIZE
+            && self.eear < EEPROM_SIZE as u16
+            && self
+                .pending
+                .is_none_or(|write| (write.addr as usize) < EEPROM_SIZE)
+    }
     pub fn reset(&mut self) {
         let pending = self.pending;
         *self = Self {

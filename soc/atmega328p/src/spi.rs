@@ -66,7 +66,7 @@ const SPR_DIVISOR: [u32; 4] = [4, 16, 64, 128];
 const TRANSFER_BITS: u32 = 8;
 
 /// ATmega328P SPI peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrSpi {
     /// SPCR: SPIE, SPE, DORD, MSTR, CPOL, CPHA, SPR1:0
     spcr: u8,

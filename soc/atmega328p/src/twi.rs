@@ -87,7 +87,7 @@ pub const TW_MR_DATA_NACK: u8 = 0x58;
 const DEFAULT_ACTION_CYCLES: u32 = 9;
 
 /// Result of a bus partner responding to a master action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TwiResponse {
     /// Slave acknowledged.
     Ack,
@@ -128,7 +128,7 @@ pub trait TwiBusModel {
 ///     post-increments. SLA+R does **not** reset the pointer, so the firmware's
 ///     selected register (set by a preceding write) is honoured. This models
 ///     the common `SLA+W → reg-addr → repeated START → SLA+R` read sequence.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MemSlave {
     addr: u8,
     mem: Vec<u8>,
@@ -206,7 +206,7 @@ impl TwiBusModel for MemSlave {
 }
 
 /// A bus model that NACKs every address (no devices present).
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct EmptyBus;
 
 impl TwiBusModel for EmptyBus {
@@ -225,7 +225,7 @@ impl TwiBusModel for EmptyBus {
 }
 
 /// What action the master is currently executing (after TWINT was cleared).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum PendingAction {
     None,
     Start,
@@ -236,7 +236,7 @@ enum PendingAction {
 }
 
 /// ATmega328P TWI master peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrTwi {
     /// TWBR: bit rate generator.
     twbr: u8,

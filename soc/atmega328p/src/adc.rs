@@ -52,7 +52,7 @@ const NORMAL_CONVERSION_ADC_CLOCKS: u32 = 13;
 const FIRST_CONVERSION_ADC_CLOCKS: u32 = 25;
 
 /// ATmega328P ADC peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrAdc {
     /// ADMUX: REFS[7:6], ADLAR[5], MUX[3:0]
     admux: u8,

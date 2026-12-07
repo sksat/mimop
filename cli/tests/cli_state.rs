@@ -154,19 +154,6 @@ fn state_option_errors_are_clear() {
             vec!["run", "--load-state", state, "--board", "pico2"],
             "not supported for board pico2 yet",
         ),
-        (
-            vec![
-                "run",
-                fw,
-                "--load-addr",
-                "0x20000100",
-                "--save-state",
-                state,
-                "--board",
-                "arduino-uno",
-            ],
-            "not supported for board arduino-uno yet",
-        ),
     ] {
         let result = run(&args);
         assert!(!result.status.success());
@@ -200,7 +187,7 @@ fn state_option_errors_are_clear() {
             String::from_utf8_lossy(&result.stderr)
         );
     }
-    for board in ["pico2", "xiao-rp2350", "arduino-uno", "nucleo-f411re"] {
+    for board in ["pico2", "xiao-rp2350"] {
         let result = run(&["run", "--load-state", state, "--board", board]);
         assert!(
             String::from_utf8_lossy(&result.stderr)
@@ -214,4 +201,81 @@ fn state_option_errors_are_clear() {
             String::from_utf8_lossy(&result.stderr).contains("cannot be combined with --scenario")
         );
     }
+}
+
+#[test]
+fn arduino_uno_save_resume_matches_uninterrupted() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-avr");
+    let fw = dir.path().join("uart.bin");
+    let middle = dir.path().join("middle.state");
+    let final_state = dir.path().join("final.state");
+    let reference_state = dir.path().join("reference.state");
+    let words = [0xe008u16, 0x9300, 0x00c1, 0xe408, 0x9300, 0x00c6, 0xcffc];
+    std::fs::write(
+        &fw,
+        words
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let fw = fw.to_str().unwrap();
+    let middle = middle.to_str().unwrap();
+    let final_state = final_state.to_str().unwrap();
+    let reference_state = reference_state.to_str().unwrap();
+    let first = run(&[
+        "run",
+        fw,
+        "--board",
+        "arduino-uno",
+        "--save-state",
+        middle,
+        "--save-state-at",
+        "50",
+        "--timeout",
+        "150",
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let resumed = run(&[
+        "run",
+        "--board",
+        "arduino-uno",
+        "--load-state",
+        middle,
+        "--save-state",
+        final_state,
+        "--timeout",
+        "150",
+    ]);
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let reference = run(&[
+        "run",
+        fw,
+        "--board",
+        "arduino-uno",
+        "--save-state",
+        reference_state,
+        "--timeout",
+        "150",
+    ]);
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let mut output = first.stdout;
+    output.extend(resumed.stdout);
+    assert_eq!(output, reference.stdout);
+    assert_eq!(
+        std::fs::read(final_state).unwrap(),
+        std::fs::read(reference_state).unwrap()
+    );
 }

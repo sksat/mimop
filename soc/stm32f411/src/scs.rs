@@ -6,7 +6,7 @@ use essiun_cortex_m::mainline::exception::LazyFpContext;
 use essiun_cortex_m::v6m::systick::{self, SysTick};
 
 const BASE: u32 = 0xe000_e000;
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 /// Implemented Cortex-M4 system control registers.
 pub struct Scs {
     vtor: u32,
@@ -26,6 +26,7 @@ pub struct Scs {
     fpccr: u32,
     fpcar: u32,
     fpdscr: u32,
+    #[serde(skip)]
     unsupported: Option<&'static str>,
     pendsv: bool,
     pendst: bool,
@@ -56,6 +57,9 @@ pub struct ScsFlags {
     pub unsupported_request: Option<&'static str>,
 }
 impl Scs {
+    pub(crate) fn has_unsupported_state(&self) -> bool {
+        self.unsupported.is_some()
+    }
     pub(crate) fn has_control_request(&self) -> bool {
         self.reset_request || self.unsupported.is_some()
     }

@@ -36,7 +36,7 @@ const CR_WRITABLE: u32 = 0x0301_037f;
 const OPTCR_WRITABLE: u32 = 0x80ff_ffef;
 
 /// Flash control state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FlashInterface {
     acr: u32,
     sr: u32,

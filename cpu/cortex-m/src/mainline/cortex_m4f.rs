@@ -8,7 +8,7 @@ use super::{FpExtension, MainlineArch};
 use essiun_core::bus::BusAccessor;
 
 /// Static Cortex-M4F instruction and FP profile for an SoC to reuse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CortexM4F;
 
 /// No external coprocessor fault exists on this profile.

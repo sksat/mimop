@@ -4,7 +4,7 @@ use crate::merge;
 const LINES: u32 = 0x7f_ffff;
 
 /// EXTI register bank and sampled GPIO levels (RM0383 §10.3).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Exti {
     regs: [u32; 6],
     previous: u16,

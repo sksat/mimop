@@ -1,18 +1,34 @@
 use essiun_core::board_io::BoardInput;
+use essiun_core::state::SaveState;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 
-fn button(
-    board: &mut NucleoF411reSystem,
-    pressed: &bool,
-    _: &mut Vec<essiun_core::debug::BreakpointId>,
-    _: bool,
-) {
-    board.set_button("B1", *pressed).unwrap();
+#[derive(Clone, Debug)]
+enum Ext {
+    Button(bool),
+    SaveRestore,
 }
 
-fn config() -> Option<Config<NucleoF411reSystem, bool>> {
+fn button(
+    board: &mut NucleoF411reSystem,
+    pressed: &Ext,
+    _: &mut Vec<essiun_core::debug::BreakpointId>,
+    fast: bool,
+) {
+    match pressed {
+        Ext::Button(pressed) => board.set_button("B1", *pressed).unwrap(),
+        Ext::SaveRestore if fast => {
+            let bytes = board.save_state().unwrap();
+            let mut fresh = NucleoF411reSystem::new();
+            fresh.restore_state(&bytes).unwrap();
+            *board = fresh;
+        }
+        Ext::SaveRestore => {}
+    }
+}
+
+fn config() -> Option<Config<NucleoF411reSystem, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     Some(Config {
         make: NucleoF411reSystem::new,
@@ -34,11 +50,17 @@ fn public_api_sequences() {
     };
     let mut runner = proptest::test_runner::TestRunner::new(board_diff::proptest_config());
     runner
-        .run(&board_diff::strategy(any::<bool>()), |(start, mut ops)| {
-            ops.insert(0, Op::Run(1_000));
-            board_diff::replay(&cfg, start, &ops);
-            Ok(())
-        })
+        .run(
+            &board_diff::strategy(prop_oneof![
+                any::<bool>().prop_map(Ext::Button),
+                Just(Ext::SaveRestore)
+            ]),
+            |(start, mut ops)| {
+                ops.insert(0, Op::Run(1_000));
+                board_diff::replay(&cfg, start, &ops);
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
@@ -53,9 +75,9 @@ fn blink_and_button_across_slices() {
         0,
         &[
             Op::RunSplit(60_000, vec![1, 139, 4_096]),
-            Op::Ext(true),
+            Op::Ext(Ext::Button(true)),
             Op::RunSplit(50_000, vec![1, 7, 1_000]),
-            Op::Ext(false),
+            Op::Ext(Ext::Button(false)),
             Op::Run(70_000),
         ],
     );

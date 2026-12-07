@@ -14,7 +14,7 @@ pub const SREG_T: u8 = 6; // Bit Copy Storage
 pub const SREG_I: u8 = 7; // Global Interrupt Enable
 
 /// AVR CPU state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AvrCpuState {
     /// General-purpose registers R0-R31.
     pub r: [u8; 32],

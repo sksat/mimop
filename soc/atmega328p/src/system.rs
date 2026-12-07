@@ -177,6 +177,8 @@ pub struct Atmega328pSystem {
     /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn TwiBusModel>,
+    /// Host model state cannot be serialized. True after set_twi_bus.
+    custom_twi_bus: bool,
     pub current_tick: Tick,
     pub(crate) halted: bool,
     pub(crate) halt_reason: Option<String>,
@@ -222,6 +224,7 @@ impl Atmega328pSystem {
             extint: AvrExtInt::new(),
             wdt: AvrWatchdog::new(),
             twi_bus: Box::new(EmptyBus),
+            custom_twi_bus: false,
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
@@ -256,6 +259,7 @@ impl Atmega328pSystem {
     /// empty bus). Used to wire a simulated slave for firmware tests.
     pub fn set_twi_bus(&mut self, bus: Box<dyn TwiBusModel>) {
         self.twi_bus = bus;
+        self.custom_twi_bus = true;
     }
 
     pub fn halt_reason(&self) -> Option<&str> {
@@ -1601,6 +1605,165 @@ impl Atmega328pSystem {
 impl Default for Atmega328pSystem {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Atmega328pSystem {
+    /// Capture architectural state at a public execution boundary.
+    pub fn to_state(
+        &self,
+    ) -> Result<crate::state::Atmega328pStateV1, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        let Self {
+            cpu,
+            flash,
+            bus,
+            decode_cache: _, // cache: cold DecodeCache::new() is safe
+            gpio,
+            usart0,
+            timer0,
+            timer1,
+            timer2,
+            adc,
+            ac,
+            spi,
+            twi,
+            eeprom,
+            extint,
+            wdt,
+            twi_bus: _, // host-side: default empty bus has no state
+            custom_twi_bus,
+            current_tick,
+            halted,
+            halt_reason,
+            irq_inhibit,
+            periph_lag,
+            window_insns: _,       // diagnostic counter
+            window_io_accesses: _, // diagnostic counter
+            timer1_tcnt_h_snap,
+            timer1_icr_h_snap,
+            adc_result_snap,
+            spi_spsr_snap,
+        } = self;
+        if *custom_twi_bus {
+            return Err(StateError::Unsupported(
+                "a custom TWI bus model is installed".into(),
+            ));
+        }
+        if *periph_lag != 0 {
+            return Err(StateError::InvalidState(
+                "peripheral lag at save boundary".into(),
+            ));
+        }
+        let mut bus = bus.clone();
+        // The register shadow may lag fast instructions. Normalize the copy at
+        // the public boundary; the next instruction refreshes it again.
+        bus.reg_shadow = cpu.r;
+        bus.clear_dirty();
+        let mut state = crate::state::Atmega328pStateV1 {
+            cpu: cpu.clone(),
+            flash: flash.clone(),
+            bus,
+            gpio: gpio.clone(),
+            usart0: usart0.clone(),
+            timer0: timer0.clone(),
+            timer1: timer1.clone(),
+            timer2: timer2.clone(),
+            adc: adc.clone(),
+            ac: ac.clone(),
+            spi: spi.clone(),
+            twi: twi.clone(),
+            eeprom: eeprom.clone(),
+            extint: extint.clone(),
+            wdt: wdt.clone(),
+            current_tick: *current_tick,
+            halted: *halted,
+            halt_reason: halt_reason.clone(),
+            irq_inhibit: *irq_inhibit,
+            timer1_tcnt_h_snap: *timer1_tcnt_h_snap,
+            timer1_icr_h_snap: *timer1_icr_h_snap,
+            adc_result_snap: *adc_result_snap,
+            spi_spsr_snap: *spi_spsr_snap,
+        };
+        let mut canonical = Self::from_state(state.clone())?;
+        canonical.sync_io_to_bus();
+        canonical.bus.clear_dirty();
+        state.bus = canonical.bus;
+        state.timer1_tcnt_h_snap = canonical.timer1_tcnt_h_snap;
+        state.timer1_icr_h_snap = canonical.timer1_icr_h_snap;
+        state.adc_result_snap = canonical.adc_result_snap;
+        state.spi_spsr_snap = canonical.spi_spsr_snap;
+        Ok(state)
+    }
+
+    /// Validate and rebuild an ATmega328P system.
+    pub fn from_state(
+        state: crate::state::Atmega328pStateV1,
+    ) -> Result<Self, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        if state.flash.len() != FLASH_SIZE
+            || !state.eeprom.valid_saved_state()
+            || !state.usart0.valid_saved_state()
+        {
+            return Err(StateError::InvalidState("ATmega328P state geometry".into()));
+        }
+        let mut system = Self::new();
+        system.cpu = state.cpu;
+        system.flash = state.flash;
+        system.bus = state.bus;
+        system.gpio = state.gpio;
+        system.usart0 = state.usart0;
+        system.timer0 = state.timer0;
+        system.timer1 = state.timer1;
+        system.timer2 = state.timer2;
+        system.timer2.restore_timer2_table();
+        system.adc = state.adc;
+        system.ac = state.ac;
+        system.spi = state.spi;
+        system.twi = state.twi;
+        system.eeprom = state.eeprom;
+        system.extint = state.extint;
+        system.wdt = state.wdt;
+        system.current_tick = state.current_tick;
+        system.halted = state.halted;
+        system.halt_reason = state.halt_reason;
+        system.irq_inhibit = state.irq_inhibit;
+        system.timer1_tcnt_h_snap = state.timer1_tcnt_h_snap;
+        system.timer1_icr_h_snap = state.timer1_icr_h_snap;
+        system.adc_result_snap = state.adc_result_snap;
+        system.spi_spsr_snap = state.spi_spsr_snap;
+        Ok(system)
+    }
+
+    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+        Self::from_state(self.to_state()?)
+    }
+}
+
+impl essiun_core::state::SaveState for Atmega328pSystem {
+    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state(
+            "essiun-atmega328p",
+            &[],
+            crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
+            &self.to_state()?,
+        )
+    }
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+        use essiun_core::state::{StateError, decode_state};
+        if self.custom_twi_bus {
+            return Err(StateError::Unsupported(
+                "a custom TWI bus model is installed".into(),
+            ));
+        }
+        let (_, state) = decode_state(
+            bytes,
+            "essiun-atmega328p",
+            crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
+        )?;
+        let restored = Self::from_state(state)?;
+        *self = restored;
+        Ok(())
     }
 }
 

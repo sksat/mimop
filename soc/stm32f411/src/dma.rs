@@ -223,7 +223,7 @@ pub const FCR_MASK: u32 = FCR_FTH | FCR_DMDIS | FCR_FEIE;
 const FLAG_MASK: u32 = FEIF | DMEIF | TEIF | HTIF | TCIF;
 const SHIFT: [u32; 4] = [0, 6, 16, 22];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Architected stream registers and deterministic transfer cursor.
 pub struct Stream {
     /// Stream control register.
@@ -258,6 +258,13 @@ impl Default for Stream {
     }
 }
 impl Stream {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.ndtr <= 0xffff
+            && self.programmed <= 0xffff
+            && self.peripheral_offset <= 0xffff * 4
+            && self.memory_offset <= 0xffff * 4
+            && (!self.enabled() || self.ndtr <= self.programmed)
+    }
     /// Report the EN state exposed by SxCR (RM0383 §9.5.4).
     pub fn enabled(&self) -> bool {
         self.cr & CR_EN != 0
@@ -334,7 +341,7 @@ fn size(field: u32) -> Option<usize> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// DMA controller register bank and eight streams.
 pub struct Dma {
     /// Eight stream register banks.
@@ -348,6 +355,9 @@ impl Default for Dma {
     }
 }
 impl Dma {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.streams.iter().all(Stream::valid_saved_state)
+    }
     /// Construct reset register values (RM0383 §9.5).
     pub fn new() -> Self {
         Self {

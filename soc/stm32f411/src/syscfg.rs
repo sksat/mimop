@@ -2,7 +2,7 @@
 use crate::merge;
 
 /// SYSCFG register bank and GPIO interrupt mux (RM0383 §7.2).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Syscfg {
     regs: [u32; 9],
 }

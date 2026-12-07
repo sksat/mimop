@@ -647,3 +647,100 @@ fn fresh_cpu() -> CpuState {
         local_monitor: None,
     }
 }
+
+impl Stm32f411System {
+    /// Capture state at a public execution boundary.
+    pub fn to_state(
+        &self,
+    ) -> Result<crate::state::Stm32f411StateV1, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        let Self {
+            cpu,
+            cache: _, // cache: a cold DecodeCache::new() is safe
+            bus,
+            scs,
+            tick,
+            halt,
+            executed,         // public instruction counter reported by BoardSystem
+            path_counters: _, // diagnostic counters
+            hse_hz,
+            fault_policy,
+            sleep,
+            boundary_dirty: _,  // cache: true forces boundary resampling
+            poll_ff_backoff: _, // performance-only polling hint
+        } = self;
+        if scs.has_unsupported_state() {
+            return Err(StateError::Unsupported(
+                "pending unsupported SCS access".into(),
+            ));
+        }
+        Ok(crate::state::Stm32f411StateV1 {
+            cpu: cpu.clone(),
+            bus: bus.clone(),
+            scs: scs.clone(),
+            tick: *tick,
+            halt: halt.clone(),
+            executed: *executed,
+            hse_hz: *hse_hz,
+            fault_policy: *fault_policy,
+            sleep: sleep.clone(),
+        })
+    }
+
+    /// Validate memory geometry and restore deadline caches to dirty.
+    pub fn from_state(
+        state: crate::state::Stm32f411StateV1,
+    ) -> Result<Self, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        if !state.bus.valid_saved_state() {
+            return Err(StateError::InvalidState("STM32F411 memory geometry".into()));
+        }
+        if state
+            .cpu
+            .local_monitor
+            .is_some_and(|tag| !matches!(tag.size, 1 | 2 | 4))
+        {
+            return Err(StateError::InvalidState(
+                "Cortex-M exclusive monitor size".into(),
+            ));
+        }
+        let mut system = Self::new(state.hse_hz);
+        system.cpu = state.cpu;
+        system.bus = state.bus;
+        system.bus.restore_caches();
+        system.scs = state.scs;
+        system.tick = state.tick;
+        system.halt = state.halt;
+        system.executed = state.executed;
+        system.hse_hz = state.hse_hz;
+        system.fault_policy = state.fault_policy;
+        system.sleep = state.sleep;
+        system.boundary_dirty = true;
+        Ok(system)
+    }
+
+    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+        Self::from_state(self.to_state()?)
+    }
+}
+
+impl essiun_core::state::SaveState for Stm32f411System {
+    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state(
+            "essiun-stm32f411",
+            &[],
+            crate::state::STM32F411_STATE_SCHEMA_VERSION,
+            &self.to_state()?,
+        )
+    }
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+        let (_, state) = essiun_core::state::decode_state(
+            bytes,
+            "essiun-stm32f411",
+            crate::state::STM32F411_STATE_SCHEMA_VERSION,
+        )?;
+        let restored = Self::from_state(state)?;
+        *self = restored;
+        Ok(())
+    }
+}

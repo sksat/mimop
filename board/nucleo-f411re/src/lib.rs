@@ -8,6 +8,8 @@
 //! GPIO snapshots use MCU pin numbering: PA0–15 = 0–15, PB = 16–31,
 //! PC = 32–47, PD = 48–63. Ports E and H do not fit the `u64` snapshot and
 //! are left out of the board input and signal APIs.
+pub mod state;
+
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,

@@ -30,6 +30,34 @@ use essiun_core::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
+fn default_tim_dirty() -> std::cell::Cell<u8> {
+    std::cell::Cell::new(u8::MAX)
+}
+fn default_events_dirty() -> std::cell::Cell<bool> {
+    std::cell::Cell::new(true)
+}
+
+mod sorted_reset {
+    use super::PeripheralId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashSet;
+    pub fn serialize<S: Serializer>(
+        set: &HashSet<PeripheralId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut values: Vec<_> = set.iter().copied().collect();
+        values.sort_by_key(|v| *v as u8);
+        values.serialize(serializer)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<HashSet<PeripheralId>, D::Error> {
+        Ok(Vec::<PeripheralId>::deserialize(deserializer)?
+            .into_iter()
+            .collect())
+    }
+}
+
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {
         AccessWidth::Byte => 1,
@@ -122,7 +150,7 @@ fn poll_register(target: Target) -> Option<PollRegister> {
 }
 
 /// One observed GPIO pad level transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PadEdge {
     pub tick: Tick,
     pub port: PortId,
@@ -131,6 +159,7 @@ pub struct PadEdge {
 }
 
 /// Owns flash, SRAM, and the modelled STM32F411 peripheral banks.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stm32f411Bus {
     flash: Vec<u8>,
     sram: Vec<u8>,
@@ -149,11 +178,17 @@ pub struct Stm32f411Bus {
     dma_active: bool,
     dma_irq_dirty: bool,
     dma_irq_active: bool,
+    #[serde(skip)]
     next_tim_event: std::cell::Cell<Option<Tick>>,
+    #[serde(skip)]
     tim_events: [std::cell::Cell<Option<Tick>>; 8],
+    #[serde(skip, default = "default_tim_dirty")]
     tim_deadline_dirty: std::cell::Cell<u8>,
+    #[serde(skip)]
     next_event: std::cell::Cell<Option<Tick>>,
+    #[serde(skip, default = "default_events_dirty")]
     events_dirty: std::cell::Cell<bool>,
+    #[serde(skip)] // performance-only boundary cache generation
     boundary_generation: u64,
     tim_irq_dirty: bool,
     tim_irq_active: bool,
@@ -163,8 +198,11 @@ pub struct Stm32f411Bus {
     exti_irq_dirty: bool,
     unsupported: Option<String>,
     now: Tick,
+    #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
+    #[serde(skip, default = "default_events_dirty")]
     serial_deadline_dirty: std::cell::Cell<bool>,
+    #[serde(with = "sorted_reset")]
     reset: HashSet<PeripheralId>,
     pad_edges: Option<Vec<PadEdge>>,
 }
@@ -226,6 +264,34 @@ impl Drop for RccGuard<'_> {
 }
 
 impl Stm32f411Bus {
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.flash.len() == m::FLASH_SIZE as usize
+            && self.sram.len() == m::SRAM_SIZE as usize
+            && !self.dma_servicing
+            && self
+                .gpio
+                .iter()
+                .zip(PortId::ALL)
+                .all(|(port, id)| port.valid_saved_state(id))
+            && self
+                .tim
+                .iter()
+                .zip(TimId::ALL)
+                .all(|(timer, id)| timer.valid_saved_state(id))
+            && self.usart.iter().all(Usart::valid_saved_state)
+            && self.dma.iter().all(Dma::valid_saved_state)
+    }
+    pub(crate) fn restore_caches(&mut self) {
+        self.next_tim_event.set(None);
+        for entry in &self.tim_events {
+            entry.set(None);
+        }
+        self.tim_deadline_dirty.set(u8::MAX);
+        self.next_serial_event.set(None);
+        self.serial_deadline_dirty.set(true);
+        self.next_event.set(None);
+        self.events_dirty.set(true);
+    }
     /// Identify idempotent MMIO reads eligible for polling (RM0383 §§8.4, 9.5, 13.4, 19.6).
     pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
@@ -1337,5 +1403,25 @@ mod poll_tests {
             bus.poll_value(m::TIM2_BASE + 0x14, AccessWidth::Word, Tick(0))
                 .is_none()
         );
+    }
+    #[test]
+    fn rejects_bad_state_geometry_and_timer_divider() {
+        use essiun_core::state::StateError;
+        let mut state = crate::system::Stm32f411System::new(None)
+            .to_state()
+            .unwrap();
+        state.bus.sram.pop();
+        assert!(matches!(
+            crate::system::Stm32f411System::from_state(state),
+            Err(StateError::InvalidState(_))
+        ));
+        let mut state = crate::system::Stm32f411System::new(None)
+            .to_state()
+            .unwrap();
+        state.bus.tim[0] = Tim::new(TimId::Two);
+        assert!(matches!(
+            crate::system::Stm32f411System::from_state(state),
+            Err(StateError::InvalidState(_))
+        ));
     }
 }

@@ -6,7 +6,7 @@ pub const IRQ_COUNT: usize = 86;
 /// The 57 implemented positions include FPU position 81 (RM0383 Table 37); FPSCR sources are not wired.
 pub const IMPLEMENTED: [u32; 3] = [0xff87_ffff, 0x1f0e_877f, 0x0032_03f8];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
 pub struct NvicState {
     /// ISER/ICER enable bits (DDI 0403E B3.4.4).
@@ -18,16 +18,18 @@ pub struct NvicState {
     /// Sampled peripheral line levels retained across returns (DDI 0403E B1.5.5).
     pub line: [u32; 3],
     /// IPR priority bytes, with unimplemented low bits zero (DDI 0403E B3.4.7).
+    #[serde(with = "essiun_core::state::array")]
     pub priority: [u8; IRQ_COUNT],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for RM0383 Table 37 positions (DDI 0403E B3.4).
 pub struct Nvic {
     enabled: [u32; 3],
     pending: [u32; 3],
     active: [u32; 3],
     line: [u32; 3],
+    #[serde(with = "essiun_core::state::array")]
     priority: [u8; IRQ_COUNT],
 }
 impl Nvic {

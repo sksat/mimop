@@ -1,7 +1,7 @@
 //! ARMv7-M event register and sleep state (DDI 0403E B1.5.17-B1.5.19).
 use crate::{cpu::CpuState, exception, scs::Scs};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepKind {
     /// Wait for interrupt eligibility under DDI 0403E B1.5.19.
     Wfi,
@@ -9,7 +9,7 @@ pub enum SleepKind {
     Wfe,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SleepState {
     pub kind: Option<SleepKind>,
     pub event: bool,

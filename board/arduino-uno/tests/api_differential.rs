@@ -1,6 +1,7 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::BoardSystem;
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::state::SaveState;
 use essiun_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,16 +11,30 @@ enum Ext {
     Int0(bool),
     Adc(u16),
     Reset,
+    SaveRestore,
     ArmWatchdog { wdp_cycles: u32, interrupt: bool },
 }
 
-fn ext(b: &mut ArduinoUnoSystem, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
+fn ext(
+    b: &mut ArduinoUnoSystem,
+    op: &Ext,
+    _: &mut Vec<essiun_core::debug::BreakpointId>,
+    fast: bool,
+) {
     match *op {
         Ext::Int0(high) => {
             b.drive_gpio(17, Some(high)).unwrap();
         }
         Ext::Adc(raw) => b.soc_mut().adc.set_channel_raw(0, raw),
         Ext::Reset => b.reset().unwrap(),
+        Ext::SaveRestore => {
+            if fast {
+                let bytes = b.save_state().unwrap();
+                let mut fresh = ArduinoUnoSystem::new();
+                fresh.restore_state(&bytes).unwrap();
+                *b = fresh;
+            }
+        }
         Ext::ArmWatchdog {
             wdp_cycles,
             interrupt,
@@ -57,6 +72,7 @@ fn ext_strategy() -> impl Strategy<Value = Ext> {
         any::<bool>().prop_map(Ext::Int0),
         (0u16..1024).prop_map(Ext::Adc),
         Just(Ext::Reset),
+        Just(Ext::SaveRestore),
         (50u32..5000, any::<bool>()).prop_map(|(wdp_cycles, interrupt)| Ext::ArmWatchdog {
             wdp_cycles,
             interrupt

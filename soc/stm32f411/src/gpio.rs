@@ -32,7 +32,7 @@ pub mod bit {
 }
 
 /// Available GPIO port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortId {
     /// Port A.
     A,
@@ -92,7 +92,7 @@ impl PortId {
 }
 
 /// Observable pad drive state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PinDrive {
     /// Push-pull or open-drain low.
     Low,
@@ -107,7 +107,7 @@ pub enum PinDrive {
 }
 
 /// GPIO registers, lock state, and external pad hooks.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GpioPort {
     id: PortId,
     regs: [u32; 10],
@@ -119,6 +119,9 @@ pub struct GpioPort {
 }
 
 impl GpioPort {
+    pub(crate) fn valid_saved_state(&self, expected: PortId) -> bool {
+        self.id == expected && self.phase <= 4
+    }
     /// Writable register bits (RM0383 §8.4).
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {

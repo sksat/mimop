@@ -969,6 +969,7 @@ dependencies = [
  "essiun-testkit",
  "ihex",
  "proptest",
+ "serde",
  "serde_json",
 ]
 
@@ -980,6 +981,7 @@ dependencies = [
  "essiun-testkit",
  "object 0.38.1",
  "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -1050,6 +1052,7 @@ dependencies = [
  "essiun-stm32f411",
  "essiun-testkit",
  "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -1163,6 +1166,7 @@ dependencies = [
  "object 0.38.1",
  "proptest",
  "roxmltree",
+ "serde",
 ]
 
 [[package]]

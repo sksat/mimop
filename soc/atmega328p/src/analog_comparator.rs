@@ -63,7 +63,7 @@ const ACIS_FALLING: u8 = 0b10;
 const ACIS_RISING: u8 = 0b11;
 
 /// ATmega328P Analog Comparator peripheral.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrAnalogComparator {
     /// ACSR (without ACO; ACO is recomputed on every observation).
     acsr: u8,

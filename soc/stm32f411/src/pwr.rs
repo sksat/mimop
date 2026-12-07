@@ -1,7 +1,7 @@
 //! Power control registers (RM0383 §5.4).
 use crate::merge;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// STM32 power control register state.
 pub struct Pwr {
     cr: u32,

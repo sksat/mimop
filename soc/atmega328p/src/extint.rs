@@ -42,7 +42,7 @@ pub const PCINT1_VECT: u32 = 4;
 pub const PCINT2_VECT: u32 = 5;
 
 /// Trigger mode for an external interrupt source (ISC encoding).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum IscMode {
     /// 00 — low level generates an interrupt request while held.
     LowLevel,
@@ -69,7 +69,7 @@ impl IscMode {
 ///
 /// The numeric values match the PCMSK/PCIE index (0=PORTB, 1=PORTC, 2=PORTD)
 /// so the same enum drives PCINT bookkeeping.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Port {
     B = 0,
     C = 1,
@@ -82,7 +82,7 @@ pub enum Port {
 /// [`AvrExtInt::observe_ports`] with the live PINB/PINC/PIND values and the
 /// controller diffs them against its previous snapshot to detect edges /
 /// pin-changes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrExtInt {
     // External interrupts (INT0/INT1)
     eicra: u8,

@@ -11,7 +11,7 @@
 //! - PIND=0x29, DDRD=0x2A, PORTD=0x2B
 
 /// A single GPIO port (8 pins).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GpioPort {
     /// Data direction (1=output, 0=input).
     pub ddr: u8,
@@ -88,7 +88,7 @@ impl GpioPort {
 }
 
 /// All three GPIO ports on ATmega328P.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct AvrGpio {
     pub portb: GpioPort,
     pub portc: GpioPort,
