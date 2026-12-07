@@ -75,6 +75,27 @@ fn sram_loop_continues_after_restore() {
     assert_state_bytes_equal(&uninterrupted, &restored);
 }
 
+#[test]
+fn debug_halt_survives_restore() {
+    use essiun_core::debug::DebugTarget;
+    // The watchdog's PAUSE_DBG view and the core run state follow the debug
+    // halt; a restore that dropped the halt alone would resume a core whose
+    // peripherals still treat it as halted.
+    let mut original = loop_firmware();
+    original.run_until(Tick(40));
+    DebugTarget::halt(&mut original, 0);
+    let bytes = original.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&bytes).unwrap();
+    assert!(DebugTarget::is_halted(&restored, 0));
+    for sys in [&mut original, &mut restored] {
+        sys.run_until(Tick(80));
+        DebugTarget::resume(sys, 0);
+        sys.run_until(Tick(160));
+    }
+    assert_state_bytes_equal(&original, &restored);
+}
+
 fn advance(sys: &mut Rp2040System, target: u64, stepped: bool) {
     if stepped {
         while sys.current_tick.0 < target && !sys.is_halted() {

@@ -15,7 +15,9 @@ use crate::system::{BootParams, Peripherals, RomSend, StepEffects};
 pub const RP2040_STATE_SCHEMA_VERSION: u32 = 1;
 
 /// Architectural fields retained across an RP2040 restore.
-/// Debugger clients must reapply host software breakpoints and halt state.
+/// Debugger clients must reapply host software breakpoints. Debug halt is
+/// kept: the watchdog's PAUSE_DBG and the cores' run state already reflect it,
+/// so dropping it alone would leave a restored system internally inconsistent.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2040StateV1 {
     pub(crate) core0: Core,
@@ -36,6 +38,7 @@ pub struct Rp2040StateV1 {
     pub(crate) boot_protocol: essiun_rp_common::multicore::Core1BootProtocol,
     pub(crate) rom_send: Option<RomSend>,
     pub(crate) pending_exception_entry: [bool; 2],
+    pub(crate) debug_halted: [bool; 2],
     pub(crate) core_debug: [CoreDebugRegs; 2],
     pub(crate) fpb: Rp2040FpbUnit,
     pub(crate) boot_params: Option<BootParams>,

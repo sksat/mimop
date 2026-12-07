@@ -2122,7 +2122,7 @@ impl Rp2040System {
             halt_reason,
             boot_protocol,
             rom_send,
-            debug_halted: _, // host-side: debugger re-applies halt state
+            debug_halted,
             skip_bp_once: _, // host-side: debugger resume hint
             pending_exception_entry,
             breakpoints: _, // host-side: debugger re-applies software breakpoints
@@ -2218,6 +2218,7 @@ impl Rp2040System {
             boot_protocol: boot_protocol.clone(),
             rom_send: *rom_send,
             pending_exception_entry: *pending_exception_entry,
+            debug_halted: *debug_halted,
             core_debug: core_debug.clone(),
             fpb: fpb.clone(),
             boot_params: boot_params.clone(),
@@ -2250,6 +2251,7 @@ impl Rp2040System {
         system.boot_protocol = state.boot_protocol;
         system.rom_send = state.rom_send;
         system.pending_exception_entry = state.pending_exception_entry;
+        system.debug_halted = state.debug_halted;
         system.core_debug = state.core_debug;
         system.fpb = state.fpb;
         system.boot_params = state.boot_params;

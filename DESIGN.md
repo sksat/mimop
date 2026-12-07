@@ -1880,7 +1880,7 @@ DTO は内部の struct と保存形式を分けるために置いた。SoC の 
 - **キャッシュ**：decode cache、poll lap cache、DMA / PIO / PWM / IO bank の派生マスク、UART や STM32 bus の期限キャッシュ。`from_state` が `restore_caches()` で再計算するか、「要再計算」の値 (STM32 bus の dirty flag など) に戻す。0 に戻すだけでは古い期限を読む恐れがあるため、そうしない。
 - **診断カウンタ**：`profile`、batched / fused / poll_ff の tick 数、path counter。復元後は 0 から数え直す。
 - **性能だけに効くヒント**：`poll_ff_armed`、`poll_ff_backoff` など。fast-forward は厳密なので、初期値に戻しても速度とカウンタしか変わらない。
-- **ホスト側の状態**：software breakpoint の表、debugger の halt flag、外部回路、AVR に host が差した `TwiBusModel`。debugger は復元後に breakpoint を張り直す。外部回路と host の TWI model は動的な状態を持つので、付いている間は保存も復元も `StateError::Unsupported` で拒否する。
+- **ホスト側の状態**：software breakpoint の表と resume 直後の breakpoint 読み飛ばし、外部回路、AVR に host が差した `TwiBusModel`。debugger は復元後に breakpoint を張り直す。RP2040 の debug halt は保存する。watchdog の PAUSE_DBG とコアの実行状態が halt に従っているので、halt だけを落とすと復元後の状態が食い違うからである。外部回路と host の TWI model は動的な状態を持つので、付いている間は保存も復元も `StateError::Unsupported` で拒否する。
 
 flash、SRAM、全周辺の in-flight 状態 (UART の線上キュー、DMA 転送、PIO FIFO、EEPROM 書き込み、IRQ pending、例外 entry の保留、WFE / WFI) と、結果を変える設定 (`fault_policy`、errata と chip variant、STM32 の HSE 周波数) は保存する。共有型の `PioBlock` は register map を RP2040 の既定値で skip するので、RP2350 は復元時に RP2350 の map を付け直す。AVR は公開境界で peripheral lag が 0 であることを要求し、bus の register shadow を live な値にそろえてから保存して、バイト列を正準にする。
 
