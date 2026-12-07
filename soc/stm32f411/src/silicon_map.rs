@@ -75,9 +75,13 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     {
         return None;
     }
+    // ADC_Common and the OTG FS host/device/power blocks nest inside the
+    // ADC1 and OTG_FS_GLOBAL ranges; the innermost (highest) base names the
+    // block in lenient warnings.
     PERIPHERAL_BASES
         .iter()
-        .find(|&&(base, _)| (base..base + block_size(base)).contains(&address))
+        .filter(|&&(base, _)| (base..base + block_size(base)).contains(&address))
+        .max_by_key(|&&(base, _)| base)
         .map(|&(base, name)| PeripheralBlock { base, name })
 }
 
@@ -98,5 +102,25 @@ fn block_size(base: u32) -> u32 {
         // ADC common registers occupy the last quarter of the ADC1 block.
         0x4001_2300 => 0x100,
         _ => 0x400,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_blocks_resolve_to_the_innermost_name() {
+        for (address, name) in [
+            (0x4001_2000, "ADC1"),
+            (0x4001_2304, "ADC_Common"),
+            (0x5000_0000, "OTG_FS_GLOBAL"),
+            (0x5000_0404, "OTG_FS_HOST"),
+            (0x5000_0804, "OTG_FS_DEVICE"),
+            (0x5000_0e00, "OTG_FS_PWRCLK"),
+            (0x5000_2000, "OTG_FS_GLOBAL"),
+        ] {
+            assert_eq!(unmodelled_block(address).map(|b| b.name), Some(name));
+        }
     }
 }
