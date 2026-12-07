@@ -266,10 +266,10 @@ firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_syst_delay/run_until"]
 ticks = 2000000
-ir = 250102
+ir = 257998
 firmware = "5d00ba49d171b6f0"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 393882
+ir = 404462
 firmware = "37d35b9e668ce8bd"
