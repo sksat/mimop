@@ -258,6 +258,9 @@ essiun run firmware.elf --verbose --timeout 200000000
 # Step-by-step trace
 essiun run firmware.elf --trace --steps 100
 
+# Opt in to plain-register fallbacks for unmodelled peripherals (default: strict)
+essiun run firmware.elf --mmio lenient
+
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
 essiun run firmware.elf --board nucleo-f411re
