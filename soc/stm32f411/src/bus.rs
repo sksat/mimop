@@ -1169,14 +1169,15 @@ impl DmaPort for Stm32f411Bus {
         self.rcc.clock_enabled(id) && !self.rcc.in_reset(id)
     }
 
-    fn request_mapped(
+    fn request_register(
         &self,
         controller: usize,
         stream: usize,
         channel: u32,
         direction: u32,
-    ) -> bool {
-        dma_request_usart(controller, stream, channel, direction).is_some()
+    ) -> Option<u32> {
+        dma_request_usart(controller, stream, channel, direction)
+            .map(|u| UsartId::ALL[u].base() + crate::usart::reg::DR)
     }
 
     fn request(

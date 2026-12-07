@@ -502,6 +502,45 @@ fn usart2_rx_dma_immediate_and_circular() {
 }
 
 #[test]
+fn circular_usart2_rx_rejects_non_dr_par_and_pinc() {
+    for (par, pinc) in [(m::SRAM_BASE, false), (m::USART2_BASE + 4, true)] {
+        let mut bus = Stm32f411Bus::new(None);
+        write(&mut bus, m::RCC_BASE + reg::AHB1ENR, (1 << 21) | 1);
+        write(&mut bus, m::RCC_BASE + reg::APB1ENR, 1 << 17);
+        write(&mut bus, m::GPIOA_BASE, 0xa800_0080);
+        write(&mut bus, m::GPIOA_BASE + 0x20, 7 << 12);
+        write(&mut bus, m::USART2_BASE + 12, 0x2004);
+        write(&mut bus, m::USART2_BASE + 20, 1 << 6);
+        let st = m::DMA1_BASE + 0x10 + 5 * 0x18;
+        write(&mut bus, st + 4, 1);
+        write(&mut bus, st + 8, par);
+        write(&mut bus, st + 12, m::SRAM_BASE + 16);
+        write(&mut bus, st, 4 << 25 | 1 << 8 | (u32::from(pinc) << 9) | 1);
+        assert!(bus.inject_rx_on_pin(PortId::A, 3, b'A' as u16, Tick(0)));
+        assert_eq!(read(&mut bus, st + 4), 1);
+        assert_eq!(bus.read8(&(), m::SRAM_BASE + 16).unwrap(), 0);
+        assert_ne!(read(&mut bus, m::USART2_BASE) & (1 << 5), 0);
+        assert_eq!(
+            bus.take_unsupported().as_deref(),
+            Some("unsupported: DMA peripheral address is not the request's data register")
+        );
+    }
+}
+
+#[test]
+fn circular_usart2_tx_rejects_non_dr_par() {
+    let (mut bus, st) = tx_setup(1);
+    write(&mut bus, st + 8, m::SRAM_BASE + 16);
+    write(&mut bus, st, 4 << 25 | 1 << 6 | 1 << 8 | 1);
+    assert_eq!(read(&mut bus, st + 4), 1);
+    assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
+    assert_eq!(
+        bus.take_unsupported().as_deref(),
+        Some("unsupported: DMA peripheral address is not the request's data register")
+    );
+}
+
+#[test]
 fn paced_rx_dma_services_each_frame_before_the_next_arrives() {
     // RM0383 §19.3.3: RXNE must be drained at each event tick to avoid an artificial ORE.
     let mut bus = Stm32f411Bus::new(None);

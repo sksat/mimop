@@ -6,13 +6,13 @@ pub(crate) trait DmaPort {
     fn dma(&self, controller: usize) -> &Dma;
     fn dma_mut(&mut self, controller: usize) -> &mut Dma;
     fn controller_clocked(&self, controller: usize) -> bool;
-    fn request_mapped(
+    fn request_register(
         &self,
         controller: usize,
         stream: usize,
         channel: u32,
         direction: u32,
-    ) -> bool;
+    ) -> Option<u32>;
     fn request(
         &self,
         controller: usize,
@@ -73,13 +73,23 @@ pub(crate) fn validate_start(
     if let Some(reason) = reason {
         return DmaStart::Unsupported(reason.into());
     }
-    if s.direction() != 2 && !port.request_mapped(controller, stream, s.channel(), s.direction()) {
-        return DmaStart::Unsupported(format!(
-            "unsupported: DMA{} stream {} channel {} request",
-            controller + 1,
-            stream,
-            s.channel()
-        ));
+    if s.direction() != 2 {
+        let Some(register) = port.request_register(controller, stream, s.channel(), s.direction())
+        else {
+            return DmaStart::Unsupported(format!(
+                "unsupported: DMA{} stream {} channel {} request",
+                controller + 1,
+                stream,
+                s.channel()
+            ));
+        };
+        // USART requests clear only on DR access; another PAR leaves a level request
+        // asserted and a zero-latency circular stream would never return.
+        if s.par != register || cr & bit::CR_PINC != 0 {
+            return DmaStart::Unsupported(
+                "unsupported: DMA peripheral address is not the request's data register".into(),
+            );
+        }
     }
     DmaStart::Valid
 }
