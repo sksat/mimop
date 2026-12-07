@@ -2279,9 +2279,6 @@ impl Rp2350System {
     /// handling (event-register consume dance) and EXC_RETURN unstacking.
     /// Returns `false` if a CPU error halted the system.
     fn step_core<const CORE: u32>(&mut self) -> bool {
-        if self.lenient_mmio.is_some() {
-            return self.step_core_lenient::<CORE>();
-        }
         let core_id = CORE;
         self.batch_break = false;
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
@@ -2369,15 +2366,12 @@ impl Rp2350System {
 
     #[cold]
     #[inline(never)]
-    fn step_core_lenient<const CORE: u32>(&mut self) -> bool {
-        // Mirror the strict per-core step; keep scheduling, faults and contention in sync.
-
-        let core_id = CORE;
-        self.batch_break = false;
-        if self.wfe_sleeping[core_id as usize] || self.wfi_sleeping[core_id as usize] {
-            return true;
-        }
-
+    fn retry_unmapped_core_step(
+        &mut self,
+        core_id: u32,
+        pc_before: u32,
+        effects: &mut BusEffects,
+    ) -> Result<(), crate::cpu::execute::CpuError> {
         let (state, nvic, scs, mpu, bus, periph, dma, rcp, monitor) = {
             let core = if core_id == 0 {
                 &mut self.core0
@@ -2385,11 +2379,7 @@ impl Rp2350System {
                 &mut self.core1
             };
             let CpuCore::Arm(state) = core else {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "core{core_id} is RISC-V (execution not implemented, R-1.5)"
-                ));
-                return false;
+                unreachable!("checked above")
             };
             let (nvic, scs, mpu) = if core_id == 0 {
                 (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
@@ -2408,50 +2398,40 @@ impl Rp2350System {
                 &mut self.global_monitor,
             )
         };
-        let decode_cache = &mut self.decode_cache;
-
-        let mut effects = BusEffects {
-            gpio_dirty: self.gpio_dirty,
-            ..BusEffects::default()
-        };
-        let (pc_before, it_before) = (state.pc(), state.it_state);
         let privileged = crate::cpu::coproc::is_privileged(state);
         let negative = mpu_negative_priority(mpu, state, scs);
-        let result = {
-            let sys_bus = SystemBus {
-                bus,
-                periph,
-                dma,
-                monitor,
-                tick: self.current_tick,
-                local: CoreBusBinding {
-                    nvic,
-                    scs,
-                    irq_mask: crate::sysexc::icsr_mask_of(state),
-                    core_id,
-                },
-                effects: &mut effects,
-            };
-            let mut ports = CoprocPorts {
-                rcp: Some(RcpPort {
-                    rcp,
-                    core_id: core_id as usize,
-                }),
-            };
-            let wrapper = LenientBus::new(
-                sys_bus,
-                self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
-                pc_before,
-                self.current_tick.0,
-                RpPolicy {
-                    lookup: crate::silicon_map::slave_for_address,
-                    exclusive_write_success: false,
-                },
-            );
-            let mut cpu_bus = MpuCheckedBus::new(wrapper, mpu, privileged, negative);
-            execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
+        let sys_bus = SystemBus {
+            bus,
+            periph,
+            dma,
+            monitor,
+            tick: self.current_tick,
+            local: CoreBusBinding {
+                nvic,
+                scs,
+                irq_mask: crate::sysexc::icsr_mask_of(state),
+                core_id,
+            },
+            effects,
         };
-        self.finish_core_step(core_id, result, effects, pc_before, it_before)
+        let mut ports = CoprocPorts {
+            rcp: Some(RcpPort {
+                rcp,
+                core_id: core_id as usize,
+            }),
+        };
+        let wrapper = LenientBus::new(
+            sys_bus,
+            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+            pc_before,
+            self.current_tick.0,
+            RpPolicy {
+                lookup: crate::silicon_map::slave_for_address,
+                exclusive_write_success: false,
+            },
+        );
+        let mut cpu_bus = MpuCheckedBus::new(wrapper, mpu, privileged, negative);
+        execute_one_cached(state, &mut cpu_bus, &(), &mut ports, &mut self.decode_cache)
     }
 
     #[inline(always)]
@@ -2661,6 +2641,35 @@ impl Rp2350System {
         fifo_event: Option<u32>,
         fifo_drained: bool,
     ) -> bool {
+        let mut e = e;
+        let mut fifo_event = fifo_event;
+        let mut fifo_drained = fifo_drained;
+        if matches!(
+            e,
+            crate::cpu::execute::CpuError::BusError(BusError::Unmapped { .. })
+        ) && self.lenient_mmio.is_some()
+        {
+            let mut effects = BusEffects {
+                gpio_dirty: self.gpio_dirty,
+                fifo_event,
+                fifo_drained,
+                ..BusEffects::default()
+            };
+            let result = self.retry_unmapped_core_step(core_id, pc_before, &mut effects);
+            fifo_event = effects.fifo_event.or(fifo_event);
+            fifo_drained |= effects.fifo_drained;
+            self.gpio_dirty = effects.gpio_dirty;
+            self.batch_break = true;
+            match result {
+                Ok(()) => {
+                    effects.fifo_event = fifo_event;
+                    effects.fifo_drained = fifo_drained;
+                    effects.mmio_accessed = true;
+                    return self.finish_core_step(core_id, Ok(()), effects, pc_before, it_before);
+                }
+                Err(retry_error) => e = retry_error,
+            }
+        }
         let cause = match self.fault_policy {
             FaultPolicy::Deliver => crate::sysexc::classify(&e),
             FaultPolicy::HaltBeforeDelivery => {

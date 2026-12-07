@@ -14,6 +14,11 @@ const STRB: u16 = 0x7008;
 const LDRB: u16 = 0x7808;
 const STRH: u16 = 0x8008;
 const LDRH: u16 = 0x8808;
+const PUSH_R0_R1: u16 = 0xb403;
+const POP_R0: u16 = 0xbc01;
+const STM_R0_R1_R2: u16 = 0xc006;
+const LDM_R0_R0_R1: u16 = 0xc803;
+const LDM_R0_R1_R2: u16 = 0xc806;
 
 fn system(policy: MmioPolicy) -> Rp2040System {
     let mut sys = Rp2040System::new();
@@ -102,6 +107,86 @@ fn read16(sys: &mut Rp2040System, address: u32) -> u16 {
     sys.core0.cpu.r[1] = address;
     exec0(sys, LDRH);
     sys.core0.cpu.r[0] as u16
+}
+
+#[test]
+fn lenient_push_retries_from_the_original_stack_pointer() {
+    let mut sys = system(MmioPolicy::Lenient);
+    let sp = TBMAN + 0x100;
+    sys.core0.cpu.sp_main = sp;
+    sys.core0.cpu.r[0] = 0x1234_5678;
+    sys.core0.cpu.r[1] = 0x9abc_def0;
+
+    exec0(&mut sys, PUSH_R0_R1);
+
+    assert_eq!(sys.core0.cpu.sp_main, sp - 8);
+    assert_eq!(read32(&mut sys, sp - 8), 0x1234_5678);
+    assert_eq!(read32(&mut sys, sp - 4), 0x9abc_def0);
+}
+
+#[test]
+fn lenient_ldm_with_base_in_list_loads_both_words() {
+    let mut sys = system(MmioPolicy::Lenient);
+    write32(&mut sys, TBMAN + 4, 0x1234_5678);
+    sys.core0.cpu.r[0] = TBMAN;
+
+    exec0(&mut sys, LDM_R0_R0_R1);
+
+    assert_eq!(sys.core0.cpu.r[0], 5);
+    assert_eq!(sys.core0.cpu.r[1], 0x1234_5678);
+}
+
+#[test]
+fn lenient_pop_and_stm_retry_on_the_first_word() {
+    let mut sys = system(MmioPolicy::Lenient);
+    let address = TBMAN + 0x100;
+    sys.core0.cpu.r[0] = address;
+    sys.core0.cpu.r[1] = 0x1234_5678;
+    sys.core0.cpu.r[2] = 0x9abc_def0;
+
+    exec0(&mut sys, STM_R0_R1_R2);
+    assert_eq!(sys.core0.cpu.r[0], address + 8);
+    assert_eq!(read32(&mut sys, address), 0x1234_5678);
+    assert_eq!(read32(&mut sys, address + 4), 0x9abc_def0);
+
+    sys.core0.cpu.sp_main = address;
+    exec0(&mut sys, POP_R0);
+    assert_eq!(sys.core0.cpu.r[0], 0x1234_5678);
+    assert_eq!(sys.core0.cpu.sp_main, address + 4);
+}
+
+#[test]
+fn straddling_multiword_transfers_keep_the_strict_fault() {
+    const LAST_SRAM_WORD: u32 = 0x2004_1ffc;
+    for instruction in [LDM_R0_R1_R2, STM_R0_R1_R2] {
+        let run = |policy| {
+            let mut sys = system(policy);
+            sys.bus
+                .sram_mut()
+                .load(LAST_SRAM_WORD, &0x1357_9bdf_u32.to_le_bytes());
+            sys.core0.cpu.r[0] = LAST_SRAM_WORD;
+            sys.core0.cpu.r[1] = 0x1234_5678;
+            sys.core0.cpu.r[2] = 0x9abc_def0;
+            sys.bus.sram_mut().load(PC, &instruction.to_le_bytes());
+            sys.core0.cpu.pc = PC;
+            sys.step_one();
+            sys
+        };
+        let strict = run(MmioPolicy::Strict);
+        let lenient = run(MmioPolicy::Lenient);
+
+        assert!(strict.is_halted(), "{instruction:#06x}");
+        assert_eq!(lenient.halt_reason(), strict.halt_reason());
+        assert_eq!(
+            format!("{:?}", lenient.core0.cpu),
+            format!("{:?}", strict.core0.cpu)
+        );
+        assert_eq!(
+            lenient.bus.sram().read32(LAST_SRAM_WORD),
+            strict.bus.sram().read32(LAST_SRAM_WORD)
+        );
+        assert!(lenient.lenient_mmio_warnings().is_empty());
+    }
 }
 
 #[test]

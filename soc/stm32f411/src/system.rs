@@ -115,9 +115,6 @@ impl Stm32f411System {
     }
     /// Execute one instruction and service due serial events.
     pub fn step_one(&mut self) -> bool {
-        if self.lenient_mmio.is_some() {
-            return self.step_one_lenient();
-        }
         self.execute::<false>()
     }
     fn execute<const FUSED: bool>(&mut self) -> bool {
@@ -151,67 +148,6 @@ impl Stm32f411System {
         let result = fused.finish(outcome);
         let touched = wrapper.touched_mmio || wrapper.touched_scs;
         let control_exit = wrapper.touched_scs
-            || self.scs.has_control_request()
-            || self.cpu.wfi_requested
-            || self.cpu.wfe_requested
-            || self.cpu.sev_requested
-            || (self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
-        self.tick = Tick(self.tick.0 + 1);
-        self.executed += 1;
-        if result.is_err() || control_exit {
-            self.handle_exit(result, pc);
-        }
-        if self.scs.systick_deadline() <= self.tick.0 {
-            self.scs.consume_systick(self.tick.0);
-        }
-        let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
-        if touched || event_due {
-            self.sample_irq_lines();
-            self.sleep.observe_pending(&self.scs);
-        }
-        self.halt.is_none()
-    }
-    #[cold]
-    #[inline(never)]
-    fn step_one_lenient(&mut self) -> bool {
-        if self.halt.is_some() {
-            self.bus.set_now(self.tick);
-            return false;
-        }
-        let deadline = self.service_boundary();
-        if self.halt.is_some() {
-            return false;
-        }
-        if self.sleep.kind.is_some() {
-            self.tick = Tick(self.tick.0 + 1);
-            let _ = self.service_boundary();
-            return self.halt.is_none();
-        }
-        let pc = self.cpu.pc();
-        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
-        inner.tick = self.tick;
-        let mut wrapper = LenientBus::new(
-            inner,
-            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
-            pc,
-            self.tick.0,
-            crate::lenient_policy::Stm32Policy,
-        );
-        let mut fused = FusedState::new();
-        let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
-            &mut self.cpu,
-            &mut wrapper,
-            &(),
-            &mut (),
-            &mut self.cache,
-            &mut DirectFetch,
-            &mut fused,
-        );
-        let result = fused.finish(outcome);
-        let touched = wrapper.inner.touched_mmio || wrapper.inner.touched_scs || wrapper.accessed;
-        let control_exit = wrapper.inner.touched_scs
             || self.scs.has_control_request()
             || self.cpu.wfi_requested
             || self.cpu.wfe_requested
@@ -489,12 +425,59 @@ impl Stm32f411System {
     }
 
     #[cold]
+    #[inline(never)]
+    fn retry_unmapped_step(
+        &mut self,
+        pc: u32,
+    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        inner.tick = Tick(self.tick.0 - 1);
+        let mut wrapper = LenientBus::new(
+            inner,
+            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+            pc,
+            self.tick.0 - 1,
+            crate::lenient_policy::Stm32Policy,
+        );
+        let mut fused = FusedState::new();
+        let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
+            &mut self.cpu,
+            &mut wrapper,
+            &(),
+            &mut (),
+            &mut self.cache,
+            &mut DirectFetch,
+            &mut fused,
+        );
+        fused.finish(outcome)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn retry_unmapped_error(
+        &mut self,
+        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        pc: u32,
+    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+        if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
+            && self.lenient_mmio.is_some()
+        {
+            self.retry_unmapped_step(pc)
+        } else {
+            Err(error)
+        }
+    }
+
+    #[cold]
     fn handle_exit(
         &mut self,
         result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
-        if let Err(error) = result {
+        if let Err(error) = result
+            && let Err(error) = self.retry_unmapped_error(error, pc)
+        {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
                 && crate::silicon_map::unmodelled_silicon(*address)
@@ -534,32 +517,32 @@ impl Stm32f411System {
                 _ => String::new(),
             };
             self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
-        } else {
-            if self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            return;
+        }
+        if self.cpu.mode() == ExecMode::Handler
+            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+        {
+            if let Err(reason) =
+                exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
             {
-                if let Err(reason) =
-                    exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
-                {
-                    self.halt = Some(reason);
-                    return;
-                }
-                self.sleep.event = true;
-                if self.cpu.mode() == ExecMode::Thread
-                    && self.scs.active_count() == 0
-                    && self.scs.scr() & (1 << 1) != 0
-                {
-                    if self.scs.scr() & (1 << 2) != 0 {
-                        self.halt = Some(format!(
-                            "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
-                        ));
-                    } else {
-                        self.sleep.kind = Some(SleepKind::Wfi);
-                    }
+                self.halt = Some(reason);
+                return;
+            }
+            self.sleep.event = true;
+            if self.cpu.mode() == ExecMode::Thread
+                && self.scs.active_count() == 0
+                && self.scs.scr() & (1 << 1) != 0
+            {
+                if self.scs.scr() & (1 << 2) != 0 {
+                    self.halt = Some(format!(
+                        "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
+                    ));
+                } else {
+                    self.sleep.kind = Some(SleepKind::Wfi);
                 }
             }
-            self.handle_hint_and_control(pc);
         }
+        self.handle_hint_and_control(pc);
     }
 
     fn handle_hint_and_control(&mut self, pc: u32) {

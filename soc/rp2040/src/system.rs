@@ -4214,9 +4214,6 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
-        if self.lenient_mmio.is_some() {
-            return self.step_cpu_lenient(core_id);
-        }
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -4305,94 +4302,93 @@ impl Rp2040System {
 
     #[cold]
     #[inline(never)]
-    fn step_cpu_lenient(&mut self, core_id: usize) {
-        // Mirror the strict per-core step; keep scheduling, faults and contention in sync.
-
-        if self.bus.take_code_dirty() {
-            self.flush_code_caches();
+    fn retry_unmapped_cpu_step(
+        &mut self,
+        core_id: usize,
+        error: execute::CpuError,
+    ) -> Result<(), execute::CpuError> {
+        let execute::CpuError::BusError(BusError::Unmapped { address }) = error else {
+            return Err(error);
+        };
+        if self.lenient_mmio.is_none() {
+            return Err(error);
         }
-        self.profile.inc_cpu_steps();
         let master_id = if core_id == 0 {
             MasterId::Cpu0
         } else {
             MasterId::Cpu1
         };
-
-        let snapshot = if core_id != 0 && self.bus.has_prior_sram_owner() {
-            Some(self.core1.cpu.clone())
-        } else {
-            None
-        };
-
         let (cpu, nvic, decode_cache) = if core_id == 0 {
             self.core0.as_parts_mut()
         } else {
             self.core1.as_parts_mut()
         };
-
-        let mut lenient_accessed = false;
-        let result = {
-            let decoded = {
-                let mut fetch_bus = SystemBus {
-                    bus: &mut self.bus,
-                    nvic: &mut *nvic,
-                    ipsr: [cpu.ipsr; 2],
-                    core_id: core_id as u32,
-                    periph: &mut self.periph,
-                    dma: &mut self.dma,
-                    current_tick: self.current_tick,
-                    profile: &mut self.profile,
-                    effects: &mut self.effects,
-                };
-                cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
+        let decoded = {
+            let mut fetch_bus = SystemBus {
+                bus: &mut self.bus,
+                nvic: &mut *nvic,
+                ipsr: [cpu.ipsr; 2],
+                core_id: core_id as u32,
+                periph: &mut self.periph,
+                dma: &mut self.dma,
+                current_tick: self.current_tick,
+                profile: &mut self.profile,
+                effects: &mut self.effects,
             };
-            match decoded {
-                Ok((insn, width, _full)) => {
-                    let execute_bus = SystemBus {
-                        bus: &mut self.bus,
-                        nvic,
-                        ipsr: [cpu.ipsr; 2],
-                        core_id: core_id as u32,
-                        periph: &mut self.periph,
-                        dma: &mut self.dma,
-                        current_tick: self.current_tick,
-                        profile: &mut self.profile,
-                        effects: &mut self.effects,
-                    };
-                    let mut wrapper = LenientBus::new(
-                        execute_bus,
-                        self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
-                        cpu.pc,
-                        self.current_tick.0,
-                        RpPolicy {
-                            lookup: crate::silicon_map::slave_for_address,
-                            exclusive_write_success: true,
-                        },
-                    );
-                    let result =
-                        execute::execute_decoded(cpu, &mut wrapper, &master_id, insn, width);
-                    lenient_accessed = wrapper.accessed;
-                    result
-                }
-                Err(e) => Err(e),
-            }
+            cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
         };
-
-        // A lenient MMIO access cannot also contend on SRAM.
-        debug_assert!(!lenient_accessed || !self.bus.was_stalled(&master_id));
-        if let Some(cpu_snap) = snapshot
-            && self.bus.was_stalled(&master_id)
-        {
-            self.core1.cpu = cpu_snap;
-            self.profile.inc_cpu_stalls();
-            self.effects.cpu_flags = 0;
-            return; // Skip all post-execution processing
+        let Ok((insn, width, _full)) = decoded else {
+            return Err(error);
+        };
+        // A straddling LDM with its base in the list passes this guard only if an earlier word loads the fault address into the base.
+        match &insn {
+            DecodedInsn::Push { register_list, lr } => {
+                if address != cpu.sp() {
+                    return Err(error);
+                }
+                let count = register_list.count_ones() + u32::from(*lr);
+                let original_sp = cpu.sp().wrapping_add(count * 4);
+                cpu.set_sp(original_sp);
+            }
+            DecodedInsn::Pop { .. } if address != cpu.sp() => return Err(error),
+            DecodedInsn::Stm { rn, .. } | DecodedInsn::Ldm { rn, .. }
+                if address != cpu.read_reg(*rn) =>
+            {
+                return Err(error);
+            }
+            _ => {}
         }
-
-        self.finish_cpu_step(core_id, result);
+        let execute_bus = SystemBus {
+            bus: &mut self.bus,
+            nvic,
+            ipsr: [cpu.ipsr; 2],
+            core_id: core_id as u32,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            current_tick: self.current_tick,
+            profile: &mut self.profile,
+            effects: &mut self.effects,
+        };
+        let mut wrapper = LenientBus::new(
+            execute_bus,
+            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+            cpu.pc,
+            self.current_tick.0,
+            RpPolicy {
+                lookup: crate::silicon_map::slave_for_address,
+                exclusive_write_success: true,
+            },
+        );
+        let result = execute::execute_decoded(cpu, &mut wrapper, &master_id, insn, width);
+        debug_assert!(!wrapper.accessed || !self.bus.was_stalled(&master_id));
+        result
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
+        let e = match self.retry_unmapped_cpu_step(core_id, e) {
+            Ok(()) => return,
+            Err(e) => e,
+        };
         if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
             && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
             && matches!(
