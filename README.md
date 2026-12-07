@@ -95,8 +95,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   FPU (FPv5-SP, with lazy FP context stacking), ARMv8-M exception model
   (HardFault/UsageFault/BusFault/MemManage, NMI, SysTick, PendSV, BASEPRI /
   FAULTMASK, WFI/WFE), dual core, global exclusive monitor.
-- Peripherals: SIO (48 GPIOs, FIFO, spinlocks), IO_BANK0, UART0/1, TIMER0/1,
-  DMA (16 channels, CHAIN_TO, CHAN_ABORT and zero-length transfers), PIO
+- Peripherals: SIO (48 GPIOs, FIFO, spinlocks), IO_BANK0, UART0/1, SPI0/1,
+  I2C0/1, PWM, ADC, TIMER0/1, DMA (16 channels, CHAIN_TO, CHAN_ABORT and
+  zero-length transfers), PIO
   (three blocks; partial, see below), HSTX raw path, and the GPIO /
   redundancy (RCP) / double precision (DCP, a subset of operations)
   coprocessors.
@@ -108,8 +109,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   tests yet.
 - pico-sdk: unmodified pico-sdk 2.3.1 firmware (Arm Secure build) boots
   from its IMAGE_DEF the way the boot ROM does. The pico-examples
-  `hello_serial`, `blink` and `hello_timer` run to completion on Pico 2 and
-  XIAO RP2350. The system-control blocks that `runtime_init` touches are
+  `hello_serial`, `blink`, `hello_timer`, `hello_adc`,
+  `onboard_temperature` and `pwm_led_fade` run to completion on Pico 2 and
+  XIAO RP2350. A separate `spi_dma_loopback` firmware tests DMA-paced SPI.
+  The system-control blocks that `runtime_init` touches are
   modelled: RESETS, CLOCKS (including the FC0 frequency counter), XOSC,
   PLL_SYS/USB, TICKS, WATCHDOG (it halts on expiry, with no reset), PSM,
   PADS, IO_QSPI, SYSINFO (reports A4 silicon), SYSCFG, BOOTRAM, and the
@@ -128,7 +131,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   halts with the function's name. There is no USB stdio and no loading of
   UF2 RP2350 images.
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
-  configurations; SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU, OTP;
+  configurations; TrustZone / Secure state, MPU, OTP;
   HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
   and `--rtt` (RP2040 / Nucleo-F411RE only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /

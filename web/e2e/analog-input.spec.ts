@@ -89,15 +89,30 @@ test("shared sample restores analog level at tick zero", async ({ page, context,
   }
 });
 
-test("UNO exposes six analog channels and Pico 2 exposes none", async ({ page }) => {
+test("UNO, Pico 2 and XIAO RP2350 expose their analog channels", async ({ page }) => {
+  async function openAnalogInputs() {
+    const list = page.locator("details.analog-input-list");
+    if (!(await list.evaluate((element: HTMLDetailsElement) => element.open))) {
+      await list.locator("summary").click();
+    }
+  }
   await page.goto("/");
   await page.getByRole("combobox", { name: "Board" }).selectOption("arduino-uno");
-  await page.getByText("Analog inputs", { exact: true }).click();
+  await openAnalogInputs();
   for (let channel = 0; channel < 6; channel++) {
     await expect(page.getByRole("spinbutton", { name: `A${channel} mV` })).toBeVisible();
   }
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico2");
-  await expect(page.getByText("Analog inputs", { exact: true })).toHaveCount(0);
+  await openAnalogInputs();
+  for (const label of ["ADC0 (GP26)", "ADC1 (GP27)", "ADC2 (GP28)", "ADC3 (VSYS/3)"]) {
+    await expect(page.getByRole("spinbutton", { name: `${label} mV` })).toBeVisible();
+  }
+  await page.getByRole("combobox", { name: "Board" }).selectOption("xiao-rp2350");
+  await openAnalogInputs();
+  for (const label of ["A0 (D0)", "A1 (D1)", "A2 (D2)"]) {
+    await expect(page.getByRole("spinbutton", { name: `${label} mV` })).toBeVisible();
+  }
+  await expect(page.getByRole("spinbutton", { name: "A3 (D3) mV" })).toHaveCount(0);
 });
 
 test.describe("phone viewport", () => {
