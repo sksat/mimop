@@ -1,3 +1,4 @@
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
 use essiun_rp2040::system::Rp2040System;
@@ -315,4 +316,149 @@ fn real_rom_drivers_reach_identical_fixed_state_when_supplied() {
         .map(|kind| drive_to_fixed_tick(make(), kind, limit))
         .collect();
     assert_driver_equivalence(systems, limit);
+}
+
+fn assert_boot_continuation(make: impl Fn() -> Rp2040System, real_rom: bool) {
+    let limit = 1_000_000;
+    let mut probe = make();
+    let mut boot2_entry = None;
+    let mut mid_transfer = None;
+    let mut continuous_setup = None;
+    let mut last_closed = None;
+    let mut gate_open = None;
+    let mut app_start = None;
+    while probe.current_tick.0 < limit {
+        let tick = probe.current_tick.0;
+        let closed = probe.bus.xip().size() == 0;
+        if closed {
+            last_closed = Some(tick);
+        } else if gate_open.is_none() {
+            gate_open = Some(tick);
+        }
+        if probe.core0.cpu.pc == 0x2004_1f00 && boot2_entry.is_none() {
+            boot2_entry = Some(tick);
+        }
+        if boot2_entry.is_some() && probe.periph.qspi.ssi.next_event_tick().is_some() {
+            if mid_transfer.is_none() {
+                mid_transfer = Some(tick);
+            }
+            if closed && probe.periph.qspi.flash.quad_enabled() && continuous_setup.is_none() {
+                continuous_setup = Some(tick);
+            }
+        }
+        if app_start.is_none()
+            && !closed
+            && (0x1000_0000..0x1100_0000).contains(&probe.core0.cpu.pc)
+        {
+            app_start = Some(tick);
+        }
+        if gate_open.is_some() && app_start.is_some() && mid_transfer.is_some() {
+            break;
+        }
+        probe.step_one();
+        assert!(!probe.is_halted(), "{}", probe.debug_summary());
+    }
+    let mid_transfer = mid_transfer.expect("boot2 did not schedule an SSI transfer");
+    let last_closed = last_closed.expect("XIP gate was never closed");
+    let gate_open = gate_open.expect("XIP gate never opened");
+    let app_start = app_start.expect("application did not start");
+    let mut checkpoints = Vec::new();
+    if real_rom {
+        checkpoints.push(("ROM code", 100));
+    }
+    checkpoints.push((
+        "boot2 entry",
+        boot2_entry.expect("boot2 entry not observed"),
+    ));
+    checkpoints.push(("SSI transfer", mid_transfer));
+    checkpoints.push((
+        "continuous-read setup",
+        continuous_setup.expect("no SSI transfer pending in quad mode with the XIP gate closed"),
+    ));
+    checkpoints.push(("last closed XIP gate", last_closed));
+    checkpoints.push(("application XIP", app_start));
+    assert!(mid_transfer < gate_open);
+    assert!(last_closed < gate_open);
+
+    let (reference, reference_output) = drive_to_fixed_tick(make(), 0, limit);
+    assert!(reference_output.starts_with(PICO_SDK_HELLO_SERIAL_LINE));
+    let reference_state = reference.save_state().unwrap();
+    for (phase, tick) in checkpoints {
+        let mut before = make();
+        before.run_until(Tick(tick));
+        assert_eq!(before.current_tick.0, tick, "{phase}");
+        assert!(!before.is_halted(), "{phase}: {}", before.debug_summary());
+        if phase == "ROM code" {
+            assert!(before.core0.cpu.pc < ROM_SIZE as u32);
+        }
+        if phase == "boot2 entry" {
+            assert_eq!(before.core0.cpu.pc, 0x2004_1f00);
+        }
+        if phase == "SSI transfer" {
+            assert!(before.periph.qspi.ssi.next_event_tick().is_some());
+            assert_eq!(before.bus.xip().size(), 0);
+        }
+        if phase == "continuous-read setup" {
+            assert!(before.periph.qspi.ssi.next_event_tick().is_some());
+            assert!(before.periph.qspi.flash.quad_enabled());
+            assert_eq!(before.bus.xip().size(), 0);
+        }
+        if phase == "last closed XIP gate" {
+            assert_eq!(before.bus.xip().size(), 0);
+        }
+        if phase == "application XIP" {
+            assert!(before.bus.xip().size() > 0);
+        }
+        eprintln!("{phase} checkpoint tick: {tick}");
+        let mut output = before.periph.uart0.drain_tx();
+        let state = before.save_state().unwrap();
+        let mut restored = Rp2040System::new();
+        restored.restore_state(&state).unwrap();
+        assert_eq!(restored.save_state().unwrap(), state, "{phase}");
+        restored.run_until(Tick(limit));
+        assert_eq!(restored.current_tick.0, limit, "{phase}");
+        output.extend(restored.periph.uart0.drain_tx());
+        assert_eq!(output, reference_output, "{phase}");
+        assert_eq!(restored.save_state().unwrap(), reference_state, "{phase}");
+        assert_eq!(
+            restored.bus.xip().size(),
+            reference.bus.xip().size(),
+            "{phase}"
+        );
+    }
+}
+
+#[test]
+fn synthetic_boot2_state_continues_through_ssi_and_xip() {
+    let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
+        eprintln!("synthetic boot2 continuation skipped: SDK toolchain unavailable");
+        return;
+    };
+    let Some(app) = app_elf() else {
+        eprintln!("synthetic boot2 continuation skipped: app toolchain unavailable");
+        return;
+    };
+    assert_boot_continuation(|| synthetic_boot2_system(&fw, &app), false);
+}
+
+#[test]
+fn real_rom_state_continues_through_rom_boot2_and_xip_when_supplied() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+        eprintln!("real ROM continuation skipped: ROM not supplied");
+        return;
+    };
+    let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
+        eprintln!("real ROM continuation skipped: SDK toolchain unavailable");
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    assert_boot_continuation(
+        || {
+            let mut sys = Rp2040System::new();
+            sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+            sys.load_elf(&fw.hello_serial).unwrap();
+            sys
+        },
+        true,
+    );
 }
