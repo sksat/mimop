@@ -4761,6 +4761,12 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return true;
         }
         let word_addr = address & !3;
+        if self
+            .periph
+            .apb_write_narrow(decode_mmio(word_addr), address, value as u32, 2, self.tick)
+        {
+            return true;
+        }
         if let Some(current) = self.route_read32(word_addr) {
             let hw_idx = (address >> 1) & 1;
             let mask = 0xFFFFu32 << (hw_idx * 16);
@@ -4778,6 +4784,12 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return true;
         }
         let word_addr = address & !3;
+        if self
+            .periph
+            .apb_write_narrow(decode_mmio(word_addr), address, value as u32, 1, self.tick)
+        {
+            return true;
+        }
         if let Some(current) = self.route_read32(word_addr) {
             let byte_idx = address & 3;
             let mask = 0xFFu32 << (byte_idx * 8);
@@ -5501,6 +5513,16 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         let word_addr = address & !3;
+        let region = decode_mmio(word_addr);
+        if matches!(region, MmioRegion::Pwm { .. }) {
+            self.effects.gpio_dirty = true;
+        }
+        if self
+            .periph
+            .apb_write_narrow(region, address, value as u32, 1, self.tick)
+        {
+            return Ok(());
+        }
         if let Some(current) = self.route_read32(ctx, word_addr) {
             let byte_idx = address & 3;
             let mask = 0xFFu32 << (byte_idx * 8);
@@ -5549,6 +5571,16 @@ impl<'a, L> SystemBus<'a, L> {
             return Ok(());
         }
         let word_addr = address & !3;
+        let region = decode_mmio(word_addr);
+        if matches!(region, MmioRegion::Pwm { .. }) {
+            self.effects.gpio_dirty = true;
+        }
+        if self
+            .periph
+            .apb_write_narrow(region, address, value as u32, 2, self.tick)
+        {
+            return Ok(());
+        }
         if let Some(current) = self.route_read32(ctx, word_addr) {
             let hw_idx = (address >> 1) & 1;
             let mask = 0xFFFFu32 << (hw_idx * 16);

@@ -159,4 +159,55 @@ impl Peripherals {
             _ => false,
         }
     }
+
+    pub(super) fn apb_write_narrow(
+        &mut self,
+        region: MmioRegion,
+        address: u32,
+        value: u32,
+        width_bytes: u32,
+        tick: Tick,
+    ) -> bool {
+        let shift = (address & 3) * 8;
+        let lane = value << shift;
+        let mask = if width_bytes == 1 { 0xff } else { 0xffff } << shift;
+        let write_kind = match region {
+            MmioRegion::Spi { write_kind, .. }
+            | MmioRegion::I2c { write_kind, .. }
+            | MmioRegion::Adc { write_kind, .. }
+            | MmioRegion::Pwm { write_kind, .. } => write_kind,
+            _ => return false,
+        };
+        let effective = if write_kind == WriteKind::Normal {
+            let current = match region {
+                MmioRegion::Spi { index, offset, .. } => self.spi_mut(index).read(offset),
+                MmioRegion::I2c { index, offset, .. } => {
+                    if i2c_offset_has_read_side_effect(offset) {
+                        0
+                    } else {
+                        self.i2c_mut(index).read(offset)
+                    }
+                }
+                MmioRegion::Adc { offset, .. } => {
+                    if offset == 0x0c {
+                        0
+                    } else {
+                        self.adc.debug_read(offset) & !essiun_rp_common::adc::w1c_mask(offset)
+                    }
+                }
+                MmioRegion::Pwm { offset, .. } => {
+                    if offset == 0xf4 {
+                        0
+                    } else {
+                        self.pwm.debug_read(offset)
+                    }
+                }
+                _ => unreachable!(),
+            };
+            (current & !mask) | lane
+        } else {
+            lane
+        };
+        self.apb_write(region, effective, tick)
+    }
 }

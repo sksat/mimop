@@ -15,6 +15,95 @@ fn parked() -> Rp2350System {
     sys
 }
 
+fn cpu_narrow_write(sys: &mut Rp2350System, address: u32, value: u32, width: u32) {
+    let mut effects = BusEffects::default();
+    let mut bus = SystemBus {
+        bus: &mut sys.bus,
+        periph: &mut sys.periph,
+        dma: &mut sys.dma,
+        monitor: &mut sys.global_monitor,
+        tick: sys.current_tick,
+        local: CoreBusBinding {
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            core_id: 0,
+        },
+        effects: &mut effects,
+    };
+    match width {
+        1 => bus.write8(&(), address, value as u8).unwrap(),
+        2 => bus.write16(&(), address, value as u16).unwrap(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn narrow_i2c_clear_write_keeps_pending_interrupt() {
+    let mut sys = parked();
+    let _ = sys.periph.i2c0.read_data_cmd();
+    assert_ne!(sys.periph.i2c0.raw_intr_stat() & 1, 0);
+    cpu_narrow_write(&mut sys, I2C0_BASE + 0x44, 0, 1);
+    assert_ne!(sys.periph.i2c0.raw_intr_stat() & 1, 0);
+}
+
+#[test]
+fn narrow_adc_writes_keep_fifo_and_sticky_flags() {
+    let mut sys = parked();
+    sys.periph.adc.set_channel_mv(0, 3300);
+    sys.periph.adc.write(Tick(0), 8, 1);
+    sys.periph.adc.write(Tick(0), 0, 5);
+    sys.periph.adc.step(Tick(300));
+    assert_eq!((sys.periph.adc.debug_read(8) >> 16) & 0xf, 1);
+    cpu_narrow_write(&mut sys, ADC_BASE + 0x0c, 0, 1);
+    assert_eq!((sys.periph.adc.debug_read(8) >> 16) & 0xf, 1);
+    let _ = sys.periph.adc.read(0x0c);
+    let _ = sys.periph.adc.read(0x0c);
+    sys.periph.adc.write(Tick(300), 0, 1 | (1 << 3));
+    sys.periph.adc.step(Tick(1800));
+    assert_eq!(sys.periph.adc.debug_read(8) & (3 << 10), 3 << 10);
+    cpu_narrow_write(&mut sys, ADC_BASE + 8, 1, 2);
+    assert_eq!(sys.periph.adc.debug_read(8) & (3 << 10), 3 << 10);
+}
+
+#[test]
+fn narrow_pwm_w1c_alias_and_plain_rw() {
+    let mut sys = parked();
+    for slice in [0, 8] {
+        let base = slice * 0x14;
+        sys.periph.pwm.write(base + 4, 0x10);
+        sys.periph.pwm.write(base + 0x10, 0);
+        sys.periph.pwm.write(base, 1);
+    }
+    sys.periph.pwm.step();
+    assert_eq!(sys.periph.pwm.read(0xf4) & 0x101, 0x101);
+    cpu_narrow_write(&mut sys, PWM_BASE + 0xf4, 1, 1);
+    assert_eq!(sys.periph.pwm.read(0xf4) & 0x101, 0x100);
+
+    sys.periph.pwm.write(0x0c, 0x1234_5678);
+    cpu_narrow_write(&mut sys, PWM_BASE + 0x0d, 0xab, 1);
+    assert_eq!(sys.periph.pwm.read(0x0c), 0x1234_ab78);
+    cpu_narrow_write(&mut sys, PWM_BASE + 0x300c, 0x08, 1);
+    assert_eq!(sys.periph.pwm.read(0x0c), 0x1234_ab70);
+}
+
+#[test]
+fn dma_narrow_pwm_alias_clears_only_selected_lane() {
+    let mut sys = parked();
+    sys.periph.pwm.write(0x0c, 0x1234_5678);
+    sys.bus.sram_mut().load(0x2000_1000, &[0x08]);
+    for (offset, value) in [
+        (0, 0x2000_1000),
+        (4, PWM_BASE + 0x300c),
+        (8, 1),
+        (12, 1 | (0x3f << 17)),
+    ] {
+        sys.dma.write_reg(offset, value, WriteKind::Normal);
+    }
+    sys.step_one();
+    assert_eq!(sys.periph.pwm.read(0x0c), 0x1234_5670);
+}
+
 #[test]
 fn decode_pwm_adc_aliases_and_rp2350_registers() {
     for (base, pwm) in [(0x400a_0000, false), (0x400a_8000, true)] {
