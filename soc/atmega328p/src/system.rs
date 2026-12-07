@@ -1739,9 +1739,9 @@ impl Atmega328pSystem {
         system.bus = state.bus;
         system.gpio = state.gpio;
         system.usart0 = state.usart0;
-        system.timer0 = state.timer0;
+        system.timer0.restore_registers_from(state.timer0);
         system.timer1 = state.timer1;
-        system.timer2 = state.timer2;
+        system.timer2.restore_registers_from(state.timer2);
         system.adc = state.adc;
         system.ac = state.ac;
         system.spi = state.spi;

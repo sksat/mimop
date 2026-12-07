@@ -1,4 +1,5 @@
 use essiun_atmega328p::system::Atmega328pSystem;
+use essiun_atmega328p::timer::TimerBase;
 use essiun_core::state::{SaveState, StateError};
 use essiun_core::time::Tick;
 
@@ -19,6 +20,33 @@ fn loop_program() -> Atmega328pSystem {
         system.load_flash(addr, &word.to_le_bytes());
     }
     system
+}
+
+#[test]
+fn timer_prescalers_keep_their_identity_after_restore() {
+    let mut reference = loop_program();
+    reference.timer0.io_write(TimerBase::Timer0, 0x45, 3);
+    reference.timer2.io_write(TimerBase::Timer2, 0xb1, 3);
+
+    reference.run_until(Tick(256));
+    assert_eq!(reference.timer0.tcnt, 4);
+    assert_eq!(reference.timer2.tcnt, 8);
+
+    reference.run_until(Tick(280));
+    let saved = reference.save_state().unwrap();
+    let mut restored = Atmega328pSystem::new();
+    restored.restore_state(&saved).unwrap();
+    assert_eq!(restored.save_state().unwrap(), saved);
+
+    let end = reference.current_tick.0 + 4096;
+    reference.run_until(Tick(end));
+    restored.run_until(Tick(end));
+    assert_eq!(restored.timer0.tcnt, reference.timer0.tcnt);
+    assert_eq!(restored.timer2.tcnt, reference.timer2.tcnt);
+    assert_eq!(
+        restored.save_state().unwrap(),
+        reference.save_state().unwrap()
+    );
 }
 
 #[test]

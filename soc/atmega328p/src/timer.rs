@@ -83,8 +83,11 @@ fn default_prescaler_table() -> &'static [u32; 8] {
 }
 
 impl Timer8 {
-    pub(crate) fn restore_timer2_table(&mut self) {
-        self.prescaler_table = &PRESCALER_2;
+    pub(crate) fn restore_registers_from(&mut self, saved: Self) {
+        *self = Self {
+            prescaler_table: self.prescaler_table,
+            ..saved
+        };
     }
 }
 
@@ -699,9 +702,7 @@ impl essiun_core::state::RestoreState for Timer8 {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         Ok(())
     }
-    fn rebuild_caches(&mut self) {
-        self.restore_timer2_table();
-    }
+    fn rebuild_caches(&mut self) {}
 }
 
 impl essiun_core::state::RestoreState for Timer16 {
