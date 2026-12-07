@@ -24,11 +24,19 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
     sram_size: 264 * 1024, // 264KB
 };
 
-/// Mutable flash access that invalidates decoded code only after a byte change.
+/// Range loads compare written bytes; unrestricted mutation invalidates decoded code.
 pub struct FlashMut<'a> {
     memory: &'a mut FlatMemory,
-    previous: Vec<u8>,
     code_dirty: &'a mut bool,
+}
+
+impl FlashMut<'_> {
+    pub fn load(&mut self, address: u32, data: &[u8]) {
+        let offset = (address - self.memory.base()) as usize;
+        let existing = &self.memory.as_slice()[offset..offset + data.len()];
+        *self.code_dirty |= existing != data;
+        self.memory.load(address, data);
+    }
 }
 
 impl std::ops::Deref for FlashMut<'_> {
@@ -41,15 +49,8 @@ impl std::ops::Deref for FlashMut<'_> {
 
 impl std::ops::DerefMut for FlashMut<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        *self.code_dirty = true;
         self.memory
-    }
-}
-
-impl Drop for FlashMut<'_> {
-    fn drop(&mut self) {
-        if self.memory.as_slice() != self.previous {
-            *self.code_dirty = true;
-        }
     }
 }
 
@@ -441,6 +442,10 @@ impl ArbitratedBus {
     /// The underlying memory-region bus (rp-common). Used by the shared
     /// ELF loader; peripheral routing stays in SystemBus.
     pub fn memory_mut(&mut self) -> &mut SimpleBus {
+        debug_assert!(
+            self.parked_flash.is_none(),
+            "memory_mut cannot load parked flash"
+        );
         self.code_dirty = true;
         &mut self.inner
     }
@@ -459,6 +464,10 @@ impl ArbitratedBus {
     }
 
     pub fn xip_mut(&mut self) -> &mut FlatMemory {
+        debug_assert!(
+            self.parked_flash.is_none(),
+            "xip_mut cannot load parked flash"
+        );
         self.code_dirty = true;
         self.inner.xip_mut()
     }
@@ -470,16 +479,14 @@ impl ArbitratedBus {
             .unwrap_or_else(|| self.inner.xip())
     }
 
-    /// Mutable flash array access for loaders; changed bytes invalidate decoded code.
+    /// Mutable flash array access for loaders.
     pub fn flash_mut(&mut self) -> FlashMut<'_> {
         let memory = self
             .parked_flash
             .as_mut()
             .unwrap_or_else(|| self.inner.xip_mut());
-        let previous = memory.as_slice().to_vec();
         FlashMut {
             memory,
-            previous,
             code_dirty: &mut self.code_dirty,
         }
     }
@@ -606,6 +613,19 @@ mod tests {
         assert!(!bus.is_code_dirty());
         bus.flash_mut().load(0x1000_0000, &[1]);
         assert!(bus.take_code_dirty());
+    }
+
+    #[test]
+    fn small_flash_blocks_compare_only_written_ranges() {
+        let mut bus = ArbitratedBus::new();
+        for block in 0..1024 {
+            bus.flash_mut().load(0x1000_0000 + block * 4, &[0, 0, 0, 0]);
+        }
+        assert!(!bus.is_code_dirty());
+        bus.flash_mut().load(0x1000_0ffc, &[0, 0, 1, 0]);
+        assert!(bus.take_code_dirty());
+        bus.flash_mut().load(0x1000_0ffc, &[0, 0, 1, 0]);
+        assert!(!bus.is_code_dirty());
     }
 
     #[test]

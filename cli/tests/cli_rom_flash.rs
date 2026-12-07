@@ -78,7 +78,10 @@ fn boot_flags_and_errors() {
         "--verbose",
     ]);
     let stderr = String::from_utf8_lossy(&unknown.stderr);
-    assert!(!stderr.contains("error:"), "{stderr}");
+    assert!(
+        stderr.contains("rom-flash requires a flash-range payload"),
+        "{stderr}"
+    );
     assert!(stderr.contains("RP2040 boot ROM SHA-256:"), "{stderr}");
     assert!(
         stderr.contains("warning: unknown RP2040 boot ROM SHA-256"),
@@ -173,6 +176,9 @@ fn real_rom_sdk_hello_when_supplied() {
         ])
         .output()
         .unwrap();
-    assert_eq!(fallback.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&fallback.stderr).contains("USB boot not modelled"));
+    assert_eq!(fallback.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&fallback.stderr)
+            .contains("rom-flash requires a flash-range payload")
+    );
 }

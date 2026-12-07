@@ -1523,6 +1523,15 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
 
 fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(), String> {
     let end = addr as u64 + data.len() as u64;
+    if matches!(sys.boot_mode(), BootMode::RomFlash(_)) {
+        if addr < 0x1000_0000 || end > 0x1020_0000 {
+            return Err(format!(
+                "rom-flash requires a flash-range payload: 0x{addr:08X} ({} bytes)",
+                data.len()
+            ));
+        }
+        return sys.load_flash_bytes(addr, data);
+    }
     if addr < 0x00004000 && end <= 0x00004000 {
         sys.bus.rom_mut().load(addr, data);
     } else if addr >= 0x10000000 && end <= 0x10200000 {
@@ -1757,6 +1766,83 @@ mod reset_tests {
         block[32..32 + payload.len()].copy_from_slice(payload);
         block[508..512].copy_from_slice(&UF2_MAGIC_END.to_le_bytes());
         block
+    }
+
+    fn rom_flash_sys() -> Rp2040System {
+        let mut rom = vec![0; ROM_SIZE];
+        rom[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        rom[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        rom[16..19].copy_from_slice(b"Mu\x01");
+        let mut sys = Rp2040System::new();
+        sys.set_boot_mode(BootMode::RomFlash(BootRom::new(rom).unwrap()))
+            .unwrap();
+        sys
+    }
+
+    fn hex_record(address: u16, kind: u8, data: &[u8]) -> String {
+        let mut bytes = vec![data.len() as u8];
+        bytes.extend_from_slice(&address.to_be_bytes());
+        bytes.push(kind);
+        bytes.extend_from_slice(data);
+        let checksum =
+            0u8.wrapping_sub(bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)));
+        let mut line = String::from(":");
+        for byte in bytes.into_iter().chain([checksum]) {
+            line.push_str(&format!("{byte:02X}"));
+        }
+        line.push('\n');
+        line
+    }
+
+    #[test]
+    fn rom_flash_non_elf_formats_load_parked_array() {
+        let bytes = [0x32, 0x54, 0x76, 0x98];
+        let args = TestArgs::try_parse_from([
+            "test",
+            "test.bin",
+            "--boot",
+            "rom-flash",
+            "--load-addr",
+            "0x10000000",
+        ])
+        .unwrap()
+        .run;
+        let mut sys = rom_flash_sys();
+        load_raw_bin(&mut sys, &bytes, &args).unwrap();
+        assert_eq!(&sys.bus.flash().as_slice()[..4], &bytes);
+        assert_eq!(sys.bus.xip().size(), 0);
+
+        let mut sys = rom_flash_sys();
+        load_uf2(&mut sys, &uf2_block(0x1000_0000, &bytes), &args).unwrap();
+        assert_eq!(&sys.bus.flash().as_slice()[..4], &bytes);
+        assert_eq!(sys.bus.xip().size(), 0);
+
+        let hex = format!(
+            "{}{}{}",
+            hex_record(0, 4, &[0x10, 0]),
+            hex_record(0, 0, &bytes),
+            hex_record(0, 1, &[])
+        );
+        let mut sys = rom_flash_sys();
+        assert_eq!(
+            load_ihex_rp2040(&mut sys, hex.as_bytes()).unwrap(),
+            bytes.len()
+        );
+        assert_eq!(&sys.bus.flash().as_slice()[..4], &bytes);
+        assert_eq!(sys.bus.xip().size(), 0);
+    }
+
+    #[test]
+    fn rom_flash_rejects_sram_uf2() {
+        let mut sys = rom_flash_sys();
+        let args = TestArgs::try_parse_from(["test", "test.uf2", "--boot", "rom-flash"])
+            .unwrap()
+            .run;
+        let error = load_uf2(&mut sys, &uf2_block(0x2000_0000, &[0x42]), &args).unwrap_err();
+        assert!(
+            error.contains("rom-flash requires a flash-range payload"),
+            "{error}"
+        );
     }
 
     #[test]
