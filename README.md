@@ -159,19 +159,25 @@ silicon yet (hardware-in-the-loop testing is planned).
   no HSE. Firmware input is ELF only. Exception delivery covers faults, SVC,
   PendSV, SysTick interrupts and lazy FP stacking; NVIC supports 56 SVD IRQ
   positions plus FPU position 81 (its interrupt source is not wired).
-- Peripherals: GPIO A–E/H, RCC, FLASH, DBGMCU, USART1/2/6 with IRQs, and
-  EXTI/SYSCFG. LD2 is PA5, B1 is PC13 on EXTI15_10, and virtual COM is
-  USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events; FreeRTOS
-  ARM_CM4F runs in an E2E test.
+- Peripherals: GPIO A–E/H, RCC, FLASH, DBGMCU, USART1/2/6 with IRQs,
+  EXTI/SYSCFG, PWR, TIM1–5/9–11, and DMA1/DMA2 (USART requests and DMA2
+  memory-to-memory; transfers take zero time, so FIFO thresholds and
+  FEIF/DMEIF are not modelled). LD2 is PA5, B1 is PC13 on EXTI15_10, and
+  virtual COM is USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events;
+  FreeRTOS ARM_CM4F runs in an E2E test. `run_until` fast-forwards
+  status-register polling loops (TIM, SysTick, USART, RCC, PWR, DMA) that it
+  can prove repeat unchanged.
 - Limitations: SLEEPDEEP (Stop/Standby), CCR.BFHFNMIGN and STKALIGN=0 halt.
-  MPU and debug registers halt as unmodelled. DMA is not modelled.
+  MPU and debug registers halt as unmodelled. DMA FIFO packing, bursts,
+  peripheral flow control and TIM DMA requests halt as unsupported.
 - HAL E2E: stm32f4xx-hal 0.23.0 `delay-syst-blinky` and `blinky-timer-irq`
   run directly from upstream; `blinky`, `delay-timer-blinky`, and `serial`
   use Nucleo PA5/USART2 and HSI ports. Tests compare clock rates, LED edge
   times, USART2 frames, and deterministic replay.
-- Embassy E2E: embassy-stm32 0.6.0 `blinky`, `button_exti`, `usart`, and
-  `usart_buffered` run with TIM4 as the 32,768 Hz time driver. The board
-  advertises its 128 KiB SRAM for RTT, so `--rtt` decodes their defmt logs.
+- Embassy E2E: embassy-stm32 0.6.0 `blinky`, `button_exti`, `usart`,
+  `usart_buffered`, and `usart_dma` run with TIM4 as the 32,768 Hz time
+  driver. The board advertises its 128 KiB SRAM for RTT, so `--rtt`
+  decodes their defmt logs.
 
 ## Install
 
