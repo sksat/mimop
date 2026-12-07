@@ -725,7 +725,8 @@ mod tests {
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
-        assert!(!sys.has_rtt());
+        // The board advertises its SRAM for the defmt-rtt control block.
+        assert!(sys.has_rtt());
     }
 
     #[test]
