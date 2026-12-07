@@ -52,23 +52,43 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0xe0042000, "DBG"),
 ];
 
-/// Distinguish an unmodelled silicon slave from an unpopulated bus hole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PeripheralBlock {
+    pub base: u32,
+    pub name: &'static str,
+}
+
+/// Distinguish a device peripheral slave from an unpopulated bus hole.
+/// Flash, system memory, OTP and PPB are not candidates for lenient MMIO.
 pub fn unmodelled_slave(address: u32) -> bool {
-    if (0x4001_3800..0x4001_4000).contains(&address)
+    unmodelled_block(address).is_some()
+}
+
+pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
+    if !(0x4000_0000..0x6000_0000).contains(&address)
+        || (0x4001_3800..0x4001_4000).contains(&address)
         || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
         || (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address)
         || TimId::ALL
             .iter()
             .any(|tim| (tim.base()..tim.base() + 0x400).contains(&address))
     {
-        return false;
+        return None;
     }
     PERIPHERAL_BASES
         .iter()
-        .any(|&(base, _)| (base..base + block_size(base)).contains(&address))
+        .find(|&&(base, _)| (base..base + block_size(base)).contains(&address))
+        .map(|&(base, name)| PeripheralBlock { base, name })
+}
+
+/// Keep the existing visible halt classification for unmodelled non-device
+/// silicon separate from the device-only lenient gate.
+pub(crate) fn unmodelled_silicon(address: u32) -> bool {
+    unmodelled_slave(address)
         || (0x0808_0000..0x0820_0000).contains(&address)
         || (0x1fff_0000..0x2000_0000).contains(&address)
         || (0xe000_0000..0xe004_0000).contains(&address)
+        || (m::DBGMCU_BASE..m::DBGMCU_BASE + 0x400).contains(&address)
 }
 
 fn block_size(base: u32) -> u32 {

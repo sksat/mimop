@@ -2,9 +2,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const LOAD_ADDR: u32 = 0x2000_0000;
+const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
 const CODE_OFFSET: u32 = 0x40;
 const TBMAN: u32 = 0x4006_c000;
+const I2C1: u32 = 0x4000_5400;
 const WARNING: &str = "warning: lenient MMIO: unmodelled peripheral TBMAN (0x4006c000) treated as plain registers; first access: read32 at 0x4006c000";
+const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled peripheral I2C1 (0x40005400) treated as plain registers; first access: read32 at 0x40005400";
 
 #[derive(Clone, Copy)]
 enum Firmware {
@@ -22,9 +25,27 @@ fn arm_elf(firmware: Firmware) -> Vec<u8> {
             &[0x0002_0026, TBMAN],
         ),
     };
+    arm_elf_image(LOAD_ADDR, 0x2004_0000, instructions, literals)
+}
+
+fn nucleo_loop_elf() -> Vec<u8> {
+    arm_elf_image(
+        NUCLEO_LOAD_ADDR,
+        0x2002_0000,
+        &[0x4901, 0x6808, 0xe7fe, 0x0000],
+        &[I2C1],
+    )
+}
+
+fn arm_elf_image(
+    load_addr: u32,
+    initial_sp: u32,
+    instructions: &[u16],
+    literals: &[u32],
+) -> Vec<u8> {
     let mut image = vec![0u8; CODE_OFFSET as usize];
-    image[0..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
-    image[4..8].copy_from_slice(&(LOAD_ADDR + CODE_OFFSET + 1).to_le_bytes());
+    image[0..4].copy_from_slice(&initial_sp.to_le_bytes());
+    image[4..8].copy_from_slice(&(load_addr + CODE_OFFSET + 1).to_le_bytes());
     for instruction in instructions {
         image.extend_from_slice(&instruction.to_le_bytes());
     }
@@ -43,7 +64,7 @@ fn arm_elf(firmware: Firmware) -> Vec<u8> {
     elf.extend_from_slice(&h16(2));
     elf.extend_from_slice(&h16(40));
     elf.extend_from_slice(&h32(1));
-    elf.extend_from_slice(&h32(LOAD_ADDR + CODE_OFFSET + 1));
+    elf.extend_from_slice(&h32(load_addr + CODE_OFFSET + 1));
     elf.extend_from_slice(&h32(EHDR));
     elf.extend_from_slice(&h32(0));
     elf.extend_from_slice(&h32(0x0500_0200));
@@ -55,8 +76,8 @@ fn arm_elf(firmware: Firmware) -> Vec<u8> {
     elf.extend_from_slice(&h16(0));
     elf.extend_from_slice(&h32(1));
     elf.extend_from_slice(&h32(data_off));
-    elf.extend_from_slice(&h32(LOAD_ADDR));
-    elf.extend_from_slice(&h32(LOAD_ADDR));
+    elf.extend_from_slice(&h32(load_addr));
+    elf.extend_from_slice(&h32(load_addr));
     elf.extend_from_slice(&h32(image.len() as u32));
     elf.extend_from_slice(&h32(image.len() as u32));
     elf.extend_from_slice(&h32(7));
@@ -122,6 +143,42 @@ fn strict_default_halts_and_lenient_runs_on_both_rp2040_boards() {
         assert_eq!(lenient.status.code(), Some(0), "{}", stderr(&lenient));
         assert_lenient_warning(&lenient);
     }
+}
+
+#[test]
+fn nucleo_strict_halts_and_lenient_runs_with_a_block_warning() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-nucleo");
+    let path = dir.join("loop.elf");
+    std::fs::write(&path, nucleo_loop_elf()).unwrap();
+    let elf = path.to_str().unwrap();
+
+    let strict = run(&["run", elf, "--board", "nucleo-f411re", "--steps", "2"]);
+    assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
+    assert!(
+        stderr(&strict).contains("unmodelled silicon address 0x40005400"),
+        "{}",
+        stderr(&strict)
+    );
+    assert!(
+        !stderr(&strict).contains("lenient MMIO"),
+        "{}",
+        stderr(&strict)
+    );
+
+    let lenient = run(&[
+        "run",
+        elf,
+        "--board",
+        "nucleo-f411re",
+        "--steps",
+        "2",
+        "--mmio",
+        "lenient",
+    ]);
+    assert_eq!(lenient.status.code(), Some(0), "{}", stderr(&lenient));
+    let stderr = stderr(&lenient);
+    assert_eq!(stderr.matches("warning: lenient MMIO:").count(), 1);
+    assert!(stderr.contains(NUCLEO_WARNING), "{stderr}");
 }
 
 #[test]

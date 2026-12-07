@@ -145,8 +145,10 @@ impl Default for NucleoF411reSystem {
 impl BoardSystem for NucleoF411reSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
+        let mmio_policy = self.system.mmio_policy();
         self.system = Stm32f411System::new(None);
         self.system.set_fault_policy(policy);
+        self.system.set_mmio_policy(mmio_policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
@@ -245,6 +247,16 @@ impl BoardSystem for NucleoF411reSystem {
     fn set_fault_policy(&mut self, policy: FaultPolicy) -> Result<(), String> {
         self.system.set_fault_policy(policy);
         Ok(())
+    }
+    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
     }
     fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         Some(RttCapability {
@@ -454,5 +466,28 @@ mod rtt_tests {
             board.rtt_capability().unwrap().scan_range,
             RttScanRange::stm32f411re()
         );
+    }
+}
+
+#[cfg(test)]
+mod mmio_tests {
+    use super::*;
+    use essiun_core::board::MmioPolicy;
+
+    #[test]
+    fn board_forwards_mmio_policy_and_warning_records() {
+        let mut board = NucleoF411reSystem::new();
+        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
+        board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Lenient));
+
+        board
+            .soc_mut()
+            .cpu_write32(0x4000_5400, 0xcafe_babe)
+            .unwrap();
+        assert_eq!(board.soc_mut().cpu_read32(0x4000_5400), Ok(0xcafe_babe));
+        let warnings = board.lenient_mmio_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("I2C1 (0x40005400)"));
     }
 }

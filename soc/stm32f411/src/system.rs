@@ -11,7 +11,7 @@ use crate::{
     sleep::{SleepKind, SleepState},
 };
 use essiun_core::{
-    board::FaultPolicy,
+    board::{FaultPolicy, MmioPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
@@ -59,9 +59,11 @@ impl Stm32f411System {
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
+        let mmio_policy = self.mmio_policy();
         let mut staged = Stm32f411Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
+        self.set_mmio_policy(mmio_policy);
         self.tick = Tick(0);
         self.executed = 0;
         self.path_counters = PathCounters::default();
@@ -413,7 +415,7 @@ impl Stm32f411System {
         if let Err(error) = result {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
-                && crate::silicon_map::unmodelled_slave(*address)
+                && crate::silicon_map::unmodelled_silicon(*address)
                 && !(matches!(error, CpuError::FetchError(_))
                     && exception::default_map_xn(*address))
             {
@@ -575,6 +577,18 @@ impl Stm32f411System {
     /// Select whether synchronous faults halt before delivery.
     pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
         self.fault_policy = policy;
+    }
+    /// Select whether unmodelled device peripherals fault or act as plain registers.
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        self.bus.set_mmio_policy(policy);
+    }
+    /// Report the active unmodelled-MMIO policy.
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        self.bus.mmio_policy()
+    }
+    /// Return first-access diagnostics recorded by lenient MMIO mode.
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.bus.lenient_mmio_warnings()
     }
     /// Inspect memory and peripherals.
     pub fn bus(&self) -> &Stm32f411Bus {
