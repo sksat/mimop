@@ -1347,6 +1347,7 @@ pub struct F411EmbassyElfs {
     pub button_exti: Vec<u8>,
     pub usart: Vec<u8>,
     pub usart_buffered: Vec<u8>,
+    pub usart_dma: Vec<u8>,
 }
 
 /// Build the standalone F411 Embassy workspace (DEFMT_LOG comes from its .cargo/config.toml).
@@ -1379,6 +1380,7 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
         button_exti: read_elf(&elves.join("button_exti")),
         usart: read_elf(&elves.join("usart")),
         usart_buffered: read_elf(&elves.join("usart_buffered")),
+        usart_dma: read_elf(&elves.join("usart_dma")),
     })
 }
 

@@ -191,6 +191,11 @@ const PIN_EMBASSY_USART: &[KnownBuild<'_>] = &[
         ],
     },
 ];
+const PIN_EMBASSY_USART_DMA: &[KnownBuild<'_>] = &[KnownBuild {
+    fingerprint: "482d6eff9258b639",
+    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+    values: &[("first_frame", 5454), ("first_wrote_dma", 30221)],
+}];
 
 static FIRMWARE: OnceLock<Option<F411EmbassyElfs>> = OnceLock::new();
 fn firmware() -> Option<&'static F411EmbassyElfs> {
@@ -483,6 +488,67 @@ fn embassy_usart_buffered() {
         &t,
         PIN_EMBASSY_USART_BUFFERED,
     );
+}
+
+#[test]
+fn embassy_usart_dma() {
+    let Some(fw) = firmware() else { return };
+    let t = check_replay(&fw.usart_dma, 200_000, &[], &[]);
+    let bytes: Vec<u8> = t.frames.iter().map(|frame| frame.data as u8).collect();
+    assert!(
+        bytes.starts_with(b"Hello DMA World 0!\r\nHello DMA World 1!\r\nHello DMA World 2!\r\n"),
+        "{bytes:?}"
+    );
+    let writes = t
+        .lines
+        .iter()
+        .filter(|line| line.contains("wrote DMA"))
+        .collect::<Vec<_>>();
+    assert!(writes.len() >= 3, "{:?}", t.lines);
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(&fw.usart_dma).unwrap();
+    let range = board.rtt_capability().unwrap().scan_range;
+    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+        symbol_addr: None,
+        sram_base: range.sram_base,
+        sram_size: range.sram_size,
+    });
+    let mut decoder = DefmtDecoder::from_elf(&fw.usart_dma).unwrap();
+    let first_wrote_dma = loop {
+        assert!(board.step_one(), "{:?}", board.halt_reason());
+        if let Some((bytes, _)) = poller.poll(board.rtt_capability().unwrap().memory)
+            && decoder
+                .decode(&bytes)
+                .iter()
+                .any(|line| line.contains("wrote DMA"))
+        {
+            break board.current_tick().0;
+        }
+        assert!(board.current_tick().0 < 100_000);
+    };
+    check_pin(
+        "embassy_usart_dma",
+        &fw.usart_dma,
+        PIN_EMBASSY_USART_DMA,
+        &[
+            ("first_frame", t.frames[0].end.0),
+            ("first_wrote_dma", first_wrote_dma),
+        ],
+    );
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release-only: full step_one run")]
+fn embassy_usart_dma_full_step_one_equivalence() {
+    let Some(fw) = firmware() else { return };
+    let step = replay(&fw.usart_dma, 200_000, 0, &[], &[], 0);
+    let fast = replay(&fw.usart_dma, 200_000, u64::MAX, &[], &[], 0);
+    assert_eq!(step.snapshot, fast.snapshot);
+    assert_eq!(step.edges, fast.edges);
+    assert_eq!(step.frames, fast.frames);
+    assert_eq!(step.lines, fast.lines);
+    assert_eq!(step.sleep_ticks, 0);
+    assert!(fast.sleep_ticks > 0);
 }
 
 #[test]
