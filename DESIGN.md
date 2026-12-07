@@ -1900,12 +1900,14 @@ CLI の `essiun run` は `--save-state FILE` で停止時の状態を書き、`-
 
 | board / firmware | 生 postcard | codec 2 の envelope | 参考: zstd 1.5 -1 | 保存の追加時間 | 復元 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pico / dma_uart_tx_loop | 2,385,588 B | 40,698 B | 1,088 B | +17 ms | 11 ms |
-| Pico / dualcore_pio_uart | 2,385,583 B | 53,820 B | 1,049 B | +17 ms | 11 ms |
+| Pico / dma_uart_tx_loop | 2,385,747 B | 40,759 B | 1,130 B | +17 ms | 11 ms |
+| Pico / dualcore_pio_uart | 2,385,742 B | 53,873 B | 1,094 B | +17 ms | 11 ms |
 | Pico 2 / freertos | 4,763,674 B | 50,668 B | 14,226 B | +32 ms | 18 ms |
 | Pico 2 / dma_uart_tx_loop | 4,763,571 B | 33,264 B | 1,482 B | +35 ms | 17 ms |
 | Nucleo-F411RE / freertos | 656,795 B | 55,158 B | 12,396 B | +7 ms | 6 ms |
 | Arduino UNO / timer0_irq | 36,848 B | 5,245 B | 246 B | +2 ms | 3 ms |
+
+Pico の 2 行の大きさは RP2040 の schema 2 (QSPI・SPI NOR・SYSCFG・boot mode の追加) で 2026-12-08 に測り直した値で、時間は schema 1 での計測のままである (同じ CPU で測り直していない)。RomFlash の状態は ROM image を含まない。合成 ROM (reset vector が自分への分岐) で flash に 2 byte を置いて 2M tick 走らせた状態は生 postcard 2,369,330 B で、同じ program を DirectElf で SRAM から走らせた状態 (2,385,691 B) より 16,361 B 小さい。ROM の 16,384 B が抜け、SSI・SPI NOR の状態などで 23 B 増える。
 
 codec 2 は ruzstd 0.9.1 の encoder を使う。pure Rust で WASM にもそのまま入るからである。この版で実装されているのは `Fastest` だけで (`Default` 以降は未実装)、表のとおり参照実装の zstd -1 より 4〜51 倍大きい。それでも生の payload の 1/7〜1/143 になる。codec 2 の中身は標準の zstd frame なので、encoder を良いものに替えても形式は変わらず、既存のファイルもそのまま読める。消去済みの flash とゼロの RAM は zstd が取り除くので、zero-page の省略は形式に加えない。メモリの差分は基準となる状態への参照が必要になるので、URL 共有の設計で扱う。実行経路のコードは変えていない。icount gate の 52 workload (ubuntu:24.04 の container、Ryzen 7 3700X) の Ir / tick は、この変更の前 (46b7118) と後で全て同じだった (例: `step_one` の rp2350 blink_sio 413.44、rp2040 arith_loop 292.88)。
 
