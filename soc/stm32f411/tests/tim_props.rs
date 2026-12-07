@@ -22,7 +22,7 @@ proptest! {
         tim.write(reg::DIER, dier, u32::MAX, Tick(0));
         tim.write(reg::CR1, (cr1 & 0x0e) | 1, u32::MAX, Tick(0));
         let original = tim.peek(reg::SR);
-        if let Some(due) = tim.flag_deadline() {
+        if let Some(due) = tim.flag_deadline().unwrap() {
             prop_assert!(due.0 > 0);
             let mut before = tim.clone();
             before.sync(Tick(due.0 - 1));

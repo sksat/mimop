@@ -245,8 +245,8 @@ impl Stm32f411Bus {
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 3;
         let deadline = match poll_register(target)? {
-            PollRegister::TimSr(i) => self.tim[i].flag_deadline(),
-            PollRegister::TimCnt(i) => self.tim[i].counter_deadline(),
+            PollRegister::TimSr(i) => self.tim[i].flag_deadline().ok()?,
+            PollRegister::TimCnt(i) => self.tim[i].counter_deadline().ok()?,
             PollRegister::TimCr1(i) => self.tim[i].next_event(),
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),

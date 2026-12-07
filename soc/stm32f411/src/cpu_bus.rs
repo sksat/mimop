@@ -25,12 +25,11 @@ pub struct CpuBus<'a> {
     /// boundary. Sticky: the batch ends right after the setting instruction,
     /// so it is never reset inside the hot loop.
     pub(crate) needs_boundary: bool,
-    /// A pure read of a pollable register; the armed batch loop consumes it
-    /// right after the instruction, the unarmed one ends the batch.
-    pub(crate) poll_hint: bool,
-    /// Unarmed batches end at a pollable read (through `needs_boundary`, so
-    /// their hot loop keeps a single MEM-path test) to re-enter armed.
+    /// Whether a pollable read pauses the instruction loop for a proof attempt.
     pub(crate) poll_hint_ends_batch: bool,
+    /// `needs_boundary` was raised only to pause at a pollable read, so the
+    /// batch may resume after the proof without a full boundary.
+    pub(crate) poll_paused: bool,
 }
 impl<'a> CpuBus<'a> {
     /// Bind CPU-visible buses for one execution batch.
@@ -44,8 +43,8 @@ impl<'a> CpuBus<'a> {
             tick: Tick(0),
             touched_mmio: false,
             needs_boundary: false,
-            poll_hint: false,
             poll_hint_ends_batch: false,
+            poll_paused: false,
         }
     }
     fn ordinary_memory(address: u32) -> bool {
@@ -142,9 +141,14 @@ impl<'a> CpuBus<'a> {
         let result = self.read_inner(address, width);
         if self.bus.boundary_generation() != generation {
             self.needs_boundary = true;
-        } else if result.is_ok() && crate::poll_ff::is_poll_register(self.bus, address, width) {
-            self.poll_hint = true;
-            self.needs_boundary |= self.poll_hint_ends_batch;
+        } else if self.poll_hint_ends_batch
+            && result.is_ok()
+            && crate::poll_ff::is_poll_register(self.bus, address, width)
+        {
+            // Raised through needs_boundary so the hot loop keeps its single
+            // MEM-path test.
+            self.needs_boundary = true;
+            self.poll_paused = true;
         }
         result
     }
@@ -179,6 +183,7 @@ impl<'a> CpuBus<'a> {
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         if !Self::ordinary_memory(address) {
             self.needs_boundary = true;
+            self.poll_paused = false;
         }
         self.sync_peripheral_time(address);
         if self.ppb(address, true)? {

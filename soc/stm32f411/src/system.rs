@@ -36,7 +36,6 @@ pub struct Stm32f411System {
     fault_policy: FaultPolicy,
     sleep: SleepState,
     boundary_dirty: bool,
-    poll_ff_armed: bool,
     poll_ff_backoff: Backoff,
 }
 impl Stm32f411System {
@@ -55,7 +54,6 @@ impl Stm32f411System {
             fault_policy: FaultPolicy::Deliver,
             sleep: SleepState::default(),
             boundary_dirty: true,
-            poll_ff_armed: false,
             poll_ff_backoff: Backoff::default(),
         }
     }
@@ -92,7 +90,6 @@ impl Stm32f411System {
         self.halt = None;
         self.sleep = SleepState::default();
         self.boundary_dirty = true;
-        self.poll_ff_armed = false;
         self.poll_ff_backoff = Backoff::default();
     }
     fn boot_vectors(&mut self) -> Result<(), String> {
@@ -163,31 +160,22 @@ impl Stm32f411System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
-        // Each instantiation returns early when a batch flips `poll_ff_armed`,
-        // and a flip needs an executed batch, so this loop always progresses.
-        loop {
-            if self.poll_ff_armed {
-                self.run_until_impl::<true>(limit);
-            } else {
-                self.run_until_impl::<false>(limit);
-            }
-            if self.tick >= limit || self.halt.is_some() {
-                break;
-            }
-        }
+        self.run_until_impl(limit);
     }
 
-    #[inline(never)]
-    fn run_until_impl<const POLL_FF: bool>(&mut self, limit: Tick) {
+    fn run_until_impl(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
         }
         self.bus.set_now(self.tick);
+        let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
-            let _ = self.service_boundary();
-            if self.halt.is_some() {
-                break;
+            if !std::mem::take(&mut resumed) {
+                let _ = self.service_boundary();
+                if self.halt.is_some() {
+                    break;
+                }
             }
             if self.sleep.kind.is_some() {
                 let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
@@ -200,17 +188,26 @@ impl Stm32f411System {
             let before = self.executed;
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
-            let batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
+            let mut batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
+            let try_poll = self.poll_ff_backoff.try_batch();
+            if !try_poll {
+                batch_end = Tick(
+                    batch_end.0.min(
+                        self.tick
+                            .0
+                            .saturating_add(self.poll_ff_backoff.suppressed_batch_span()),
+                    ),
+                );
+            }
             let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
             let exit_flags = if self.cpu.mode() == ExecMode::Handler {
                 InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
             } else {
                 InsnFlags::EXIT
             };
-            let mut polled = false;
-            let (cold, hint_left) = {
+            let (cold, paused) = {
                 let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
-                wrapper.poll_hint_ends_batch = !POLL_FF;
+                wrapper.poll_hint_ends_batch = try_poll;
                 let cold = loop {
                     let pc = self.cpu.pc();
                     wrapper.tick = self.tick;
@@ -232,34 +229,26 @@ impl Stm32f411System {
                     if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
                         break None;
                     }
-                    if POLL_FF && outcome.flags().has(InsnFlags::MEM) && wrapper.poll_hint {
-                        wrapper.poll_hint = false;
-                        polled = true;
-                        let skipped = poll_ff::fast_forward(
-                            &self.cpu,
-                            &mut self.cache,
-                            wrapper.bus,
-                            wrapper.scs,
-                            self.tick,
-                            batch_end,
-                            &mut self.poll_ff_backoff,
-                            &mut self.path_counters.poll_proof_attempts,
-                        );
-                        self.tick = Tick(self.tick.0 + skipped);
-                        self.executed += skipped;
-                        self.path_counters.poll_ff_ticks += skipped;
-                    }
                     if self.tick >= batch_end {
                         break None;
                     }
                 };
-                (cold, wrapper.poll_hint)
+                (cold, wrapper.poll_paused)
             };
-            // Armed only while windows keep polling: the armed loop carries the
-            // fast-forward call, which costs a loop that never polls ~2-7% Ir
-            // (busy_loop after its RCC ready-bit polling at boot).
-            let armed = polled || hint_left;
-            self.path_counters.record_batch(self.executed - before);
+            let ran = self.executed - before;
+            if cold.is_none() && paused && self.tick < batch_end {
+                self.poll_pause(batch_end);
+                // The paused read changed no boundary-visible state and a
+                // proof only advances CPU state and tick inside the window,
+                // so execution resumes without the tail or the boundary
+                // service; the pause is not a batch exit.
+                if self.tick < batch_end {
+                    self.path_counters.batched_ticks += ran;
+                    resumed = true;
+                    continue;
+                }
+            }
+            self.path_counters.record_batch(ran);
             if let Some((pc, result)) = cold {
                 self.handle_exit(result, pc);
             }
@@ -267,11 +256,32 @@ impl Stm32f411System {
             self.bus.set_now(self.tick);
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
-            if armed != POLL_FF {
-                self.poll_ff_armed = armed;
-                return;
-            }
         }
+    }
+
+    /// Prove and skip polling laps after a batch paused at a pollable read.
+    #[cold]
+    #[inline(never)]
+    fn poll_pause(&mut self, batch_end: Tick) {
+        let pc = self.cpu.pc();
+        let skipped = poll_ff::fast_forward(
+            &self.cpu,
+            &mut self.cache,
+            &self.bus,
+            &self.scs,
+            self.tick,
+            batch_end,
+            &mut self.poll_ff_backoff,
+            &mut self.path_counters.poll_proof_attempts,
+        );
+        // A window too short for one lap says nothing about provability.
+        if batch_end.0.saturating_sub(self.tick.0) >= 16 {
+            self.poll_ff_backoff.finish_batch(skipped != 0, pc);
+        }
+        self.tick = Tick(self.tick.0 + skipped);
+        self.executed += skipped;
+        self.path_counters.poll_ff_ticks += skipped;
+        self.path_counters.batched_ticks += skipped;
     }
 
     fn service_boundary(&mut self) -> Option<Tick> {

@@ -2,6 +2,10 @@
 use crate::{memory_map as map, merge};
 use essiun_core::time::Tick;
 
+/// Poll deadline arithmetic exceeded the virtual tick range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeadlineOverflow;
+
 /// Timer register offsets.
 pub mod reg {
     /// CR1 register offset.
@@ -721,10 +725,10 @@ impl Tim {
 
     /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).
     /// This is local to polling; an unmasked status flag must not wake the bus.
-    pub fn flag_deadline(&self) -> Option<Tick> {
+    pub fn flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
         let possible = (1 << (self.id.channels() + 1)) - 1;
         if self.get(reg::SR) & possible == possible {
-            return None;
+            return Ok(None);
         }
         let mut future = self.clone();
         // Only UIF and CCxIF are raised by this model without a CPU write.
@@ -732,18 +736,20 @@ impl Tim {
         // expose every flag that can still rise (RM0383 §§13.3.3, 13.4.5).
         for _ in 0..260 {
             let before = future.get(reg::SR);
-            let due = future.candidate_flag_deadline()?;
+            let Some(due) = future.candidate_flag_deadline()? else {
+                return Ok(None);
+            };
             future.sync(due);
             if future.get(reg::SR) != before {
-                return Some(due);
+                return Ok(Some(due));
             }
         }
-        None
+        Ok(None)
     }
 
-    fn candidate_flag_deadline(&self) -> Option<Tick> {
+    fn candidate_flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
         if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
-            return None;
+            return Ok(None);
         }
         let mut steps = self.steps_to_update();
         for i in 0..self.id.channels() {
@@ -751,24 +757,52 @@ impl Tim {
                 steps = steps.min(d);
             }
         }
-        self.deadline_for_steps(steps)
+        self.deadline_for_steps(steps).map(Some)
     }
 
     /// First prescaled counter transition (RM0383 §13.3.9).
-    pub fn counter_deadline(&self) -> Option<Tick> {
+    pub fn counter_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
         if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
-            return None;
+            return Ok(None);
         }
-        self.deadline_for_steps(1)
+        self.deadline_for_steps(1).map(Some)
     }
 
-    fn deadline_for_steps(&self, steps: u64) -> Option<Tick> {
+    fn deadline_for_steps(&self, steps: u64) -> Result<Tick, DeadlineOverflow> {
+        debug_assert!(steps >= 1);
+        debug_assert!(self.psc_phase < self.active_psc as u64 + 1);
+        debug_assert!(self.divider > 0 && self.hclk_phase < self.divider);
         let clocks = steps
-            .checked_mul(self.active_psc as u64 + 1)?
-            .checked_sub(self.psc_phase)?;
+            .checked_mul(self.active_psc as u64 + 1)
+            .and_then(|n| n.checked_sub(self.psc_phase))
+            .ok_or(DeadlineOverflow)?;
         let ticks = clocks
-            .checked_mul(self.divider)?
-            .checked_sub(self.hclk_phase)?;
-        Some(Tick(self.anchor.0.checked_add(ticks)?))
+            .checked_mul(self.divider)
+            .and_then(|n| n.checked_sub(self.hclk_phase))
+            .ok_or(DeadlineOverflow)?;
+        self.anchor
+            .0
+            .checked_add(ticks)
+            .map(Tick)
+            .ok_or(DeadlineOverflow)
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn deadline_overflow_is_distinct_from_no_event() {
+        let mut tim = Tim::new(TimId::Two);
+        tim.enabled = true;
+        tim.regs[reg::CR1 as usize / 4] = 1;
+        tim.active_arr = 100;
+        tim.active_psc = 4;
+        tim.anchor = Tick(u64::MAX - 1);
+        assert_eq!(tim.counter_deadline(), Err(DeadlineOverflow));
+        assert_eq!(tim.flag_deadline(), Err(DeadlineOverflow));
+        tim.enabled = false;
+        assert_eq!(tim.counter_deadline(), Ok(None));
     }
 }

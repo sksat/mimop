@@ -70,6 +70,7 @@ fn pure_mmio_poll_uses_long_batches() {
         "{} skipped",
         sys.poll_ff_ticks()
     );
+    assert!(sys.batched_ticks() >= sys.poll_ff_ticks());
 }
 
 #[test]
@@ -97,6 +98,31 @@ fn two_mem_nonprovable_lap_backs_off_proofs() {
         sys.poll_proof_attempts() <= 8 + 10_000 / 4 / 65,
         "{} attempts",
         sys.poll_proof_attempts()
+    );
+}
+
+#[test]
+fn two_pollable_reads_do_not_end_every_lap() {
+    let mut sys = poll(m::TIM2_BASE + 0x10);
+    let mut image = [0xff; 14];
+    image[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0x6808u16.to_le_bytes()); // ldr r0, [r1]
+    image[10..12].copy_from_slice(&0x681au16.to_le_bytes()); // ldr r2, [r3]
+    image[12..14].copy_from_slice(&0xe7fcu16.to_le_bytes()); // b 0x08000008
+    sys.bus_mut().load_flash(0, &image);
+    sys.reset().unwrap();
+    sys.cpu_mut().r[1] = m::TIM2_BASE + 0x10;
+    sys.cpu_mut().r[3] = m::TIM2_BASE + 0x24;
+    sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+    sys.run_until(Tick(10_000));
+    assert_eq!(sys.poll_ff_ticks(), 0);
+    // ~3333 three-instruction laps: a batch per lap would be thousands; the
+    // capped backoff keeps it to a few per 16 laps during the ramp.
+    assert!(
+        sys.batch_exits() < 10_000 / 3 / 16,
+        "{} batches",
+        sys.batch_exits()
     );
 }
 
@@ -204,7 +230,13 @@ fn dma_m2m_rewrites_sram_poll_code_between_slices() {
     }
     batched.run_until(Tick(1000));
     assert_eq!(reference.snapshot(), batched.snapshot());
-    assert!(batched.poll_ff_ticks() > 900);
+    assert!(
+        batched.poll_ff_ticks() > 900,
+        "{} skipped, {} attempts, {} batches",
+        batched.poll_ff_ticks(),
+        batched.poll_proof_attempts(),
+        batched.batch_exits()
+    );
     let skipped_before = batched.poll_ff_ticks();
     for sys in [&mut reference, &mut batched] {
         sys.bus_mut()

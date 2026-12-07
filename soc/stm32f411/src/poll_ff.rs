@@ -57,6 +57,8 @@ pub(crate) fn is_poll_register(bus: &Stm32f411Bus, address: u32, width: AccessWi
 #[derive(Default)]
 pub(crate) struct Backoff {
     entries: [BackoffEntry; 8],
+    batch_delay: u64,
+    batch_skip: u64,
 }
 #[derive(Default, Clone, Copy)]
 struct BackoffEntry {
@@ -65,22 +67,48 @@ struct BackoffEntry {
     skip: u64,
 }
 impl Backoff {
+    pub(crate) fn try_batch(&mut self) -> bool {
+        if self.batch_skip == 0 {
+            true
+        } else {
+            self.batch_skip -= 1;
+            false
+        }
+    }
+    pub(crate) fn suppressed_batch_span(&self) -> u64 {
+        // Retry newly warmed laps soon; amortize batches after repeated failures.
+        if self.batch_delay <= 4 {
+            16
+        } else {
+            16 * self.batch_delay
+        }
+    }
+    /// Size hint suppression from the paused PC's own backoff, so a one-off
+    /// failing read (boot code) costs one short batch while a loop that keeps
+    /// failing is suppressed as long as its per-PC delay.
+    pub(crate) fn finish_batch(&mut self, success: bool, pc: u32) {
+        if success {
+            self.batch_delay = 0;
+            self.batch_skip = 0;
+        } else {
+            let delay = self.entry(pc).delay.max(1);
+            self.batch_delay = delay;
+            self.batch_skip = delay;
+        }
+    }
     fn entry(&mut self, pc: u32) -> &mut BackoffEntry {
         &mut self.entries[((pc >> 1) as usize) & 7]
     }
     fn fail(&mut self, pc: u32) {
         let entry = self.entry(pc);
-        entry.delay = if entry.pc == pc {
-            entry.delay.saturating_mul(2).clamp(1, 64)
-        } else {
-            1
-        };
+        // Colliding PCs share the delay so alternating hints cannot restart it.
+        entry.delay = entry.delay.saturating_mul(2).clamp(1, 64);
         entry.pc = pc;
         entry.skip = entry.delay;
     }
     fn ready(&mut self, pc: u32) -> bool {
         let entry = self.entry(pc);
-        if entry.pc == pc && entry.skip != 0 {
+        if entry.skip != 0 {
             entry.skip -= 1;
             false
         } else {
@@ -401,5 +429,15 @@ mod tests {
             attempts <= 2 * (7 + 1024 / 65 + 1),
             "{attempts} proof attempts"
         );
+    }
+
+    #[test]
+    fn colliding_poll_pcs_keep_growing_delay() {
+        let mut backoff = Backoff::default();
+        let pcs = [0x0800_000a, 0x0800_001a];
+        for (i, expected) in [1, 2, 4, 8, 16, 32, 64, 64].into_iter().enumerate() {
+            backoff.fail(pcs[i & 1]);
+            assert_eq!(backoff.entry(pcs[0]).delay, expected);
+        }
     }
 }
