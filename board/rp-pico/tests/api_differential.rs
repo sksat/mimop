@@ -2,6 +2,7 @@ use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::BoardSystem;
 use essiun_core::board_io::BoardInput;
 use essiun_core::debug::{BreakpointId, DebugTarget};
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
 use essiun_testkit::board_diff::{self, Config, Op};
@@ -41,6 +42,7 @@ enum Ext {
         wdsel_resets: bool,
     },
     TriggerWatchdog,
+    SaveRestore,
 }
 
 fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool) {
@@ -102,6 +104,21 @@ fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool)
                     .write_memory(0x4005_8000, &(1u32 << 31).to_le_bytes()),
                 4
             );
+        }
+        Ext::SaveRestore => {
+            // Debugger state is host-side and not saved, so both sides drop it;
+            // only the fast side restores, making the reference an uninterrupted run.
+            for id in breaks.drain(..) {
+                assert!(b.soc_mut().clear_breakpoint(id));
+            }
+            b.soc_mut().resume(0);
+            b.soc_mut().resume(1);
+            if fast {
+                let bytes = b.save_state().unwrap();
+                let mut fresh = PicoSystem::new();
+                fresh.restore_state(&bytes).unwrap();
+                *b = fresh;
+            }
         }
     }
 }
@@ -176,6 +193,7 @@ fn ext_strategy() -> impl Strategy<Value = Ext> {
             }
         }),
         Just(Ext::TriggerWatchdog),
+        Just(Ext::SaveRestore),
         (1u64..5_000).prop_map(Ext::DebugContinue),
     ]
 }

@@ -11,6 +11,7 @@ use essiun_core::board::{FaultPolicy, LockupReport};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
@@ -72,7 +73,20 @@ impl From<FaultPolicyArg> for FaultPolicy {
 #[derive(Args, Clone)]
 pub struct RunArgs {
     /// Firmware file (ELF, raw binary, UF2, or Intel HEX)
-    pub firmware: PathBuf,
+    #[arg(required_unless_present = "load_state", conflicts_with = "load_state")]
+    pub firmware: Option<PathBuf>,
+
+    /// Save board state to FILE when execution stops
+    #[arg(long, value_name = "FILE")]
+    pub save_state: Option<PathBuf>,
+
+    /// Stop and save at the first step boundary at or after TICK
+    #[arg(long, requires = "save_state", value_name = "TICK")]
+    pub save_state_at: Option<u64>,
+
+    /// Restore board state from FILE instead of loading firmware
+    #[arg(long, value_name = "FILE")]
+    pub load_state: Option<PathBuf>,
 
     /// Board to emulate
     #[arg(long, value_enum, default_value_t = Board::Pico)]
@@ -293,6 +307,20 @@ pub(crate) trait CliBoard:
     /// Load firmware from raw bytes. Board-specific format detection.
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String>;
 
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        Err(format!(
+            "state save/restore is not supported for board {} yet",
+            self.board_name()
+        ))
+    }
+
+    fn restore_board_state(&mut self, _bytes: &[u8]) -> Result<(), String> {
+        Err(format!(
+            "state save/restore is not supported for board {} yet",
+            self.board_name()
+        ))
+    }
+
     /// Profiling counters for the result summary. Boards that track
     /// profiling (RP2040) override this; others report empty counters.
     fn profile_counters(&self) -> ProfileCounters {
@@ -327,6 +355,13 @@ pub(crate) trait CliBoard:
 }
 
 impl CliBoard for PicoSystem {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
             self.soc()
@@ -360,7 +395,8 @@ impl CliBoard for PicoSystem {
     }
 
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        let firmware_path = args.firmware.to_string_lossy();
+        let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
+        let firmware_path = firmware_file.to_string_lossy();
         let soc = self.soc_mut();
         if firmware_path.ends_with(".elf") || is_elf(data) {
             let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
@@ -396,7 +432,7 @@ impl CliBoard for PicoSystem {
         } else {
             return Err(format!(
                 "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
-                args.firmware.display()
+                firmware_file.display()
             ));
         }
         Ok(())
@@ -408,6 +444,13 @@ impl CliBoard for PicoSystem {
 }
 
 impl CliBoard for XiaoRp2040System {
+    fn save_board_state(&self) -> Result<Vec<u8>, String> {
+        self.save_state().map_err(|e| e.to_string())
+    }
+
+    fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.restore_state(bytes).map_err(|e| e.to_string())
+    }
     fn leniencies(&self) -> Vec<&'static str> {
         describe_leniencies(
             self.soc()
@@ -441,7 +484,8 @@ impl CliBoard for XiaoRp2040System {
     }
 
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        let firmware_path = args.firmware.to_string_lossy();
+        let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
+        let firmware_path = firmware_file.to_string_lossy();
         let soc = self.soc_mut();
         if firmware_path.ends_with(".elf") || is_elf(data) {
             let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
@@ -477,7 +521,7 @@ impl CliBoard for XiaoRp2040System {
         } else {
             return Err(format!(
                 "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
-                args.firmware.display()
+                firmware_file.display()
             ));
         }
         Ok(())
@@ -556,7 +600,11 @@ impl CliBoard for ArduinoUnoSystem {
     }
 
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        let firmware_path = args.firmware.to_string_lossy();
+        let firmware_path = args
+            .firmware
+            .as_ref()
+            .ok_or("firmware file is required")?
+            .to_string_lossy();
         if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
             let addr = args.load_addr.unwrap_or(0) as usize;
             self.soc_mut().load_flash(addr, data);
@@ -735,9 +783,83 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
         true
     }
 }
+
+fn validate_state_options(args: &RunArgs) -> Result<(), String> {
+    if args.load_state.is_some() && args.firmware.is_some() {
+        return Err("firmware cannot be combined with --load-state".into());
+    }
+    if args.load_state.is_none() && args.firmware.is_none() {
+        return Err("firmware is required unless --load-state is given".into());
+    }
+    if args.save_state_at.is_some() && args.save_state.is_none() {
+        return Err("--save-state-at requires --save-state".into());
+    }
+    // The saved state carries its silicon and errata selection; a flag here
+    // would be silently overridden by the restore.
+    if args.load_state.is_some()
+        && (args.variant.stepping.is_some()
+            || args.variant.package.is_some()
+            || !args.variant.overrides.is_empty())
+    {
+        return Err(
+            "--stepping/--package/--erratum cannot be combined with --load-state (the state file fixes the chip variant)"
+                .into(),
+        );
+    }
+    if args.load_state.is_none() && args.save_state.is_none() {
+        return Ok(());
+    }
+    let mut incompatible = Vec::new();
+    if !args.input.is_empty() {
+        incompatible.push("--input");
+    }
+    if !args.stimulus.is_empty() {
+        incompatible.push("--stimulus");
+    }
+    if args.record_input.is_some() {
+        incompatible.push("--record-input");
+    }
+    #[cfg(feature = "scenario")]
+    if args.scenario.is_some() {
+        incompatible.push("--scenario");
+    }
+    if args.circuit.is_some() {
+        incompatible.push("--circuit");
+    }
+    if args.gdb.is_some() {
+        incompatible.push("--gdb");
+    }
+    if args.bmp.is_some() {
+        incompatible.push("--bmp");
+    }
+    if args.rtt {
+        incompatible.push("--rtt");
+    }
+    if args.vcd.is_some() {
+        incompatible.push("--vcd");
+    }
+    if args.semihosting {
+        incompatible.push("--semihosting");
+    }
+    if args.gpio_in.is_some() {
+        incompatible.push("--gpio-in");
+    }
+    if !args.press_button.is_empty() {
+        incompatible.push("--press-button");
+    }
+    if incompatible.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "--load-state/--save-state cannot be combined with {} (session inputs and output cursors are not saved)",
+            incompatible.join(", ")
+        ))
+    }
+}
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
+    validate_state_options(args)?;
     let resolved_variant = errata_cmd::resolve(args.board, &args.variant)?;
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
@@ -754,10 +876,24 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .into(),
         );
     }
-    let data = std::fs::read(&args.firmware)
-        .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
-
     let mut sys = create_board(args.board, &args.variant)?;
+    if (args.save_state.is_some() || args.load_state.is_some())
+        && !matches!(args.board, Board::Pico | Board::XiaoRp2040)
+    {
+        return Err(format!(
+            "state save/restore is not supported for board {} yet",
+            sys.board_name()
+        ));
+    }
+    let data = if let Some(path) = &args.load_state {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("failed to read state {}: {e}", path.display()))?;
+        sys.restore_board_state(&bytes)?;
+        Vec::new()
+    } else {
+        let path = args.firmware.as_ref().ok_or("firmware file is required")?;
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
+    };
     if args.verbose
         && let Some((config, set)) = &resolved_variant
     {
@@ -826,7 +962,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
 
     // Load firmware (board-specific format detection). Fully qualified:
     // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
-    CliBoard::load_firmware(&mut *sys, &data, args)?;
+    if args.load_state.is_none() {
+        CliBoard::load_firmware(&mut *sys, &data, args)?;
+    }
 
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
@@ -893,7 +1031,14 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
 
     let trace = args.trace || args.trace_regs;
     let default_limit = 100_000;
-    let limit = Tick(args.timeout.unwrap_or(default_limit));
+    let timeout = args.timeout.unwrap_or(default_limit);
+    if args.load_state.is_some() && timeout < sys.current_tick().0 {
+        return Err(format!(
+            "--timeout {timeout} is earlier than restored tick {}",
+            sys.current_tick().0
+        ));
+    }
+    let limit = Tick(timeout.min(args.save_state_at.unwrap_or(u64::MAX)));
 
     // RTT reader uses the board's advertised SRAM window.
     let mut rtt_reader = if args.rtt {
@@ -965,6 +1110,12 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
+            if args
+                .save_state_at
+                .is_some_and(|at| sys.current_tick().0 >= at)
+            {
+                break;
+            }
             if !session.step(sys.as_mut())? {
                 break;
             }
@@ -1037,6 +1188,13 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         eprintln!("input: {warning}");
     }
     write_recorded_input(args, &report.applied)?;
+    if let Some(path) = &args.save_state {
+        let bytes = sys.save_board_state()?;
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        if args.save_state_at.is_some() {
+            eprintln!("state saved at tick {}", sys.current_tick().0);
+        }
+    }
     let result = sys.collect_result(circuit_devices, report.uart_tx);
 
     Ok((sys, result, None))
@@ -1263,6 +1421,10 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
 
 /// Run subcommand: execute firmware and print UART output.
 pub fn cmd_run(args: &RunArgs) -> i32 {
+    if let Err(error) = validate_state_options(args) {
+        eprintln!("error: {error}");
+        return 2;
+    }
     if args.semihosting {
         return crate::semihost_cmd::cmd_run(args);
     }

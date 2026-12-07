@@ -12,6 +12,8 @@ pub use essiun_circuit as circuit;
 pub use essiun_core::time::Tick;
 pub use essiun_rp2040 as rp2040;
 
+mod state;
+
 use essiun_circuit::compile::CompileError;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};

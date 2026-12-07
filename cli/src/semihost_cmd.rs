@@ -351,7 +351,9 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
     execute(
         args.board,
         &args.variant,
-        &args.firmware,
+        args.firmware
+            .as_deref()
+            .ok_or("firmware file is required")?,
         &[],
         args.timeout,
         if args.rtt { RttMode::On } else { RttMode::Off },

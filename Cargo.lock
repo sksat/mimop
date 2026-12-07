@@ -1080,7 +1080,9 @@ dependencies = [
  "essiun-rp-common",
  "essiun-rp2040",
  "essiun-testkit",
+ "essiun-xiao-rp2040",
  "proptest",
+ "serde",
  "serde_json",
 ]
 
@@ -1221,6 +1223,7 @@ dependencies = [
  "essiun-rp2040",
  "essiun-testkit",
  "proptest",
+ "serde",
  "serde_json",
 ]
 

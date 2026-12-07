@@ -33,11 +33,35 @@ pub enum StateError {
     InvalidHeader,
     Codec(String),
     InvalidState(String),
+    Unsupported(String),
 }
 
 impl std::fmt::Display for StateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::BadMagic => write!(f, "not an essiun state file (invalid magic)"),
+            Self::UnknownEnvelopeVersion(version) => write!(
+                f,
+                "state envelope version {version} is not supported (expected {VERSION})"
+            ),
+            Self::UnknownCodec(codec) => write!(f, "state codec {codec} is not supported"),
+            Self::IdMismatch { expected, actual } => write!(
+                f,
+                "state file was saved for board '{actual}' but this board is '{expected}'"
+            ),
+            Self::SchemaMismatch { expected, actual } => write!(
+                f,
+                "state schema version {actual} is not supported (expected {expected})"
+            ),
+            Self::ChecksumMismatch => write!(f, "state file is corrupted (checksum mismatch)"),
+            Self::Truncated => write!(f, "state file is truncated"),
+            Self::TrailingBytes => write!(f, "state file contains trailing bytes"),
+            Self::PayloadTooLarge => write!(f, "state payload is too large"),
+            Self::InvalidHeader => write!(f, "state file has an invalid header"),
+            Self::Codec(reason) => write!(f, "state payload could not be decoded: {reason}"),
+            Self::InvalidState(reason) => write!(f, "state data is invalid: {reason}"),
+            Self::Unsupported(reason) => write!(f, "state save/restore is not supported: {reason}"),
+        }
     }
 }
 
@@ -301,5 +325,44 @@ mod tests {
         let a = encode_state("map", b"", 1, &RegisterMap { registers: first }).unwrap();
         let b = encode_state("map", b"", 1, &RegisterMap { registers: second }).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn payload_remainder_is_rejected_even_with_valid_checksum() {
+        let mut bytes = sample();
+        let payload_len_at = 8 + 2 + 1 + 4 + 2 + 6 + 2 + 2;
+        let len = u64::from_le_bytes(
+            bytes[payload_len_at..payload_len_at + 8]
+                .try_into()
+                .unwrap(),
+        );
+        bytes[payload_len_at..payload_len_at + 8].copy_from_slice(&(len + 1).to_le_bytes());
+        bytes.insert(bytes.len() - 4, 0);
+        recalc(&mut bytes);
+        assert_eq!(decode(&bytes).unwrap_err(), StateError::TrailingBytes);
+    }
+
+    #[test]
+    fn errors_have_user_facing_messages() {
+        assert_eq!(
+            StateError::ChecksumMismatch.to_string(),
+            "state file is corrupted (checksum mismatch)"
+        );
+        assert_eq!(
+            StateError::SchemaMismatch {
+                expected: 1,
+                actual: 2
+            }
+            .to_string(),
+            "state schema version 2 is not supported (expected 1)"
+        );
+        assert_eq!(
+            StateError::IdMismatch {
+                expected: "xiao-rp2040".into(),
+                actual: "rp-pico".into()
+            }
+            .to_string(),
+            "state file was saved for board 'rp-pico' but this board is 'xiao-rp2040'"
+        );
     }
 }
