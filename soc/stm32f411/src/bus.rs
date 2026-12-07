@@ -465,7 +465,9 @@ impl Stm32f411Bus {
         match policy {
             MmioPolicy::Strict => self.lenient_mmio = None,
             MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
-                self.lenient_mmio = Some(LenientMmio::default());
+                self.lenient_mmio = Some(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                ));
             }
             MmioPolicy::Lenient => {}
         }
@@ -1115,13 +1117,16 @@ impl Stm32f411Bus {
     fn lenient_read(&mut self, address: u32, width: AccessWidth) -> Option<u32> {
         self.lenient_mmio.as_ref()?;
         let block = crate::silicon_map::unmodelled_block(address)?;
+        let first_tick = self.now.0;
         let store = self.lenient_mmio.as_mut()?;
         store.record_access(
             block.name,
             block.base,
+            address & !3,
             address,
             MmioAccessDirection::Read,
             essiun_core::bus::width_bytes(width) as u8,
+            first_tick,
         );
         let (_, lanes) = access_lanes(address, width);
         let word = store.read(address & !3);
@@ -1137,15 +1142,18 @@ impl Stm32f411Bus {
         let Some(block) = crate::silicon_map::unmodelled_block(address) else {
             return false;
         };
+        let first_tick = self.now.0;
         let Some(store) = self.lenient_mmio.as_mut() else {
             return false;
         };
         store.record_access(
             block.name,
             block.base,
+            address & !3,
             address,
             MmioAccessDirection::Write,
             essiun_core::bus::width_bytes(width) as u8,
+            first_tick,
         );
         let (_, lanes) = access_lanes(address, width);
         let shift = (address & 3) * 8;

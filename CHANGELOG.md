@@ -17,7 +17,8 @@ All crates in the workspace share one version and are released together.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `--mmio strict|lenient` for RP2040, RP2350 and STM32F411. Strict remains the
   default; lenient mode treats real but unmodelled peripheral blocks as
-  deterministic plain registers and warns once per block.
+  deterministic plain registers with their documented reset values (0 if
+  unknown) and warns once per register with the first-access tick.
 - RP2350 SPI0/1, I2C0/1, ADC and PWM models, with host ADC inputs on Pico 2 and XIAO RP2350.
 - RP2040 WATCHDOG timeout and forced resets, scratch-vector boot, RP2040-E1 erratum, and RUN-pin reset input on Pico and XIAO RP2040.
 - RP2350: unmodified pico-sdk 2.3.1 firmware (pico-examples `hello_serial`,

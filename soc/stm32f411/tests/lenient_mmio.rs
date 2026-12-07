@@ -4,6 +4,7 @@
 use essiun_core::{
     board::{FaultPolicy, MmioPolicy},
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    time::Tick,
 };
 use essiun_stm32f411::{
     memory_map as m, rcc::reg as rcc_reg, silicon_map, system::Stm32f411System,
@@ -12,7 +13,8 @@ use essiun_stm32f411::{
 const PC: u32 = m::FLASH_BASE + 0x40;
 /// A real APB1 peripheral with no register model in `Stm32f411Bus`.
 const I2C1: u32 = 0x4000_5400;
-/// Another unmodelled peripheral, to check per-block warning records.
+const I2C1_TRISE: u32 = I2C1 + 0x20;
+/// Another unmodelled peripheral, to check warning order across blocks.
 const SPI2: u32 = 0x4000_3800;
 /// Gap between USART2 and I2C1: RM0383 Table 1 assigns no peripheral here.
 const HOLE: u32 = 0x4000_4800;
@@ -152,22 +154,27 @@ fn lenient_registers_merge_byte_and_halfword_lanes() {
 }
 
 #[test]
-fn warnings_keep_the_first_access_and_are_recorded_once_per_block() {
+fn warnings_keep_the_first_access_and_are_recorded_once_per_register() {
     let mut sys = system(MmioPolicy::Lenient);
     write8(&mut sys, I2C1 + 1, 0xa5);
     assert_eq!(read32(&mut sys, I2C1), 0x0000_a500);
     write16(&mut sys, I2C1 + 2, 0xbbcc);
+    write32(&mut sys, I2C1 + 4, 7);
     write32(&mut sys, SPI2, 3);
     read32(&mut sys, SPI2);
 
     let warnings = sys.lenient_mmio_warnings();
-    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings.len(), 3);
     assert_eq!(
         warnings[0],
-        "lenient MMIO: unmodelled peripheral I2C1 (0x40005400) treated as plain registers; first access: write8 at 0x40005401"
+        "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write8 at 0x40005401, tick 0"
     );
-    assert!(warnings[1].contains("SPI2 (0x40003800)"));
-    assert!(warnings[1].contains("first access: write32 at 0x40003800"));
+    assert_eq!(
+        warnings[1],
+        "lenient MMIO: unmodelled register 0x40005404 in I2C1 (0x40005400) treated as a plain register; first access: write32 at 0x40005404, tick 3"
+    );
+    assert!(warnings[2].contains("register 0x40003800 in SPI2 (0x40003800)"));
+    assert!(warnings[2].ends_with("first access: write32 at 0x40003800, tick 4"));
 }
 
 #[test]
@@ -295,6 +302,74 @@ fn system_reset_clears_values_but_keeps_policy_and_warnings() {
     assert_eq!(read32(&mut sys, I2C1), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert!(sys.lenient_mmio_warnings()[0].contains("first access: write32 at 0x40005400"));
+}
+
+#[test]
+fn documented_reset_values_are_read_and_restored_by_system_reset() {
+    let mut sys = system(MmioPolicy::Lenient);
+    assert_eq!(read32(&mut sys, I2C1_TRISE), 2);
+    write32(&mut sys, I2C1_TRISE, 0xdead_beef);
+    assert_eq!(read32(&mut sys, I2C1_TRISE), 0xdead_beef);
+
+    sys.reset().unwrap();
+
+    assert_eq!(read32(&mut sys, I2C1_TRISE), 2);
+    assert_eq!(sys.lenient_mmio_warnings().len(), 1);
+    assert!(sys.lenient_mmio_warnings()[0].ends_with("tick 0"));
+}
+
+fn lenient_equivalence_system() -> Stm32f411System {
+    let mut sys = system(MmioPolicy::Lenient);
+    let code: [u16; 8] = [
+        0x6008, // str r0, [r1]
+        0x7014, // strb r4, [r2]
+        0x601f, // str r7, [r3]
+        0x680c, // ldr r4, [r1]
+        0x6815, // ldr r5, [r2]
+        0x681e, // ldr r6, [r3]
+        0x7810, // ldrb r0, [r2]
+        0xe7fe, // b .
+    ];
+    let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+    sys.bus_mut().load_flash(0x40, &bytes);
+    sys.cpu_mut().r[..8].copy_from_slice(&[
+        0x1122_3344,
+        I2C1,
+        I2C1 + 4,
+        SPI2,
+        0xaa,
+        0,
+        0,
+        0xaabb_ccdd,
+    ]);
+    sys
+}
+
+#[test]
+fn lenient_step_one_and_run_until_agree() {
+    const STEPS: u64 = 12;
+    let mut stepped = lenient_equivalence_system();
+    let mut batched = lenient_equivalence_system();
+    for _ in 0..STEPS {
+        assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
+    }
+    batched.run_until(Tick(STEPS));
+
+    assert!(!batched.is_halted(), "{:?}", batched.halt_reason());
+    assert_eq!(batched.current_tick(), Tick(STEPS));
+    assert_eq!(stepped.current_tick(), batched.current_tick());
+    assert_eq!(stepped.snapshot(), batched.snapshot());
+    assert_eq!(batched.cpu().r[0], 0xaa);
+    assert_eq!(batched.cpu().r[4], 0x1122_3344);
+    assert_eq!(batched.cpu().r[5], 0xaa);
+    assert_eq!(batched.cpu().r[6], 0xaabb_ccdd);
+    let expected_warnings = [
+        "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write32 at 0x40005400, tick 0",
+        "lenient MMIO: unmodelled register 0x40005404 in I2C1 (0x40005400) treated as a plain register; first access: write8 at 0x40005404, tick 1",
+        "lenient MMIO: unmodelled register 0x40003800 in SPI2 (0x40003800) treated as a plain register; first access: write32 at 0x40003800, tick 2",
+    ];
+    assert_eq!(stepped.lenient_mmio_warnings(), expected_warnings);
+    assert_eq!(batched.lenient_mmio_warnings(), expected_warnings);
 }
 
 #[test]

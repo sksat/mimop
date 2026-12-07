@@ -5,9 +5,11 @@ const LOAD_ADDR: u32 = 0x2000_0000;
 const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
 const CODE_OFFSET: u32 = 0x40;
 const TBMAN: u32 = 0x4006_c000;
+const RP2350_TBMAN: u32 = 0x4016_0000;
 const I2C1: u32 = 0x4000_5400;
-const WARNING: &str = "warning: lenient MMIO: unmodelled peripheral TBMAN (0x4006c000) treated as plain registers; first access: read32 at 0x4006c000";
-const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled peripheral I2C1 (0x40005400) treated as plain registers; first access: read32 at 0x40005400";
+const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1";
+const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1";
+const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: read32 at 0x40005400, tick 1";
 
 #[derive(Clone, Copy)]
 enum Firmware {
@@ -26,6 +28,15 @@ fn arm_elf(firmware: Firmware) -> Vec<u8> {
         ),
     };
     arm_elf_image(LOAD_ADDR, 0x2004_0000, instructions, literals)
+}
+
+fn rp2350_loop_elf() -> Vec<u8> {
+    arm_elf_image(
+        LOAD_ADDR,
+        0x2004_0000,
+        &[0x4901, 0x6808, 0xe7fe, 0x0000],
+        &[RP2350_TBMAN],
+    )
 }
 
 fn nucleo_loop_elf() -> Vec<u8> {
@@ -103,14 +114,18 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-fn assert_lenient_warning(output: &Output) {
+fn assert_single_lenient_warning(output: &Output, warning: &str) {
     let stderr = stderr(output);
     assert_eq!(
         stderr.matches("warning: lenient MMIO:").count(),
         1,
         "{stderr}"
     );
-    assert!(stderr.contains(WARNING), "{stderr}");
+    assert!(stderr.contains(warning), "{stderr}");
+}
+
+fn assert_lenient_warning(output: &Output) {
+    assert_single_lenient_warning(output, WARNING);
 }
 
 #[test]
@@ -146,7 +161,36 @@ fn strict_default_halts_and_lenient_runs_on_both_rp2040_boards() {
 }
 
 #[test]
-fn nucleo_strict_halts_and_lenient_runs_with_a_block_warning() {
+fn rp2350_boards_accept_lenient_mmio_on_a_real_unmodelled_slave() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-rp2350-boards");
+    let path = dir.join("loop.elf");
+    std::fs::write(&path, rp2350_loop_elf()).unwrap();
+    let elf = path.to_str().unwrap();
+
+    for board in ["pico2", "xiao-rp2350"] {
+        let strict = run(&[
+            "run",
+            elf,
+            "--board",
+            board,
+            "--steps",
+            "2",
+            "--fault-policy",
+            "halt",
+        ]);
+        assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
+        assert!(stderr(&strict).contains("Unmapped"), "{}", stderr(&strict));
+
+        let lenient = run(&[
+            "run", elf, "--board", board, "--steps", "2", "--mmio", "lenient",
+        ]);
+        assert_eq!(lenient.status.code(), Some(0), "{}", stderr(&lenient));
+        assert_single_lenient_warning(&lenient, RP2350_WARNING);
+    }
+}
+
+#[test]
+fn nucleo_strict_halts_and_lenient_runs_with_a_register_warning() {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-nucleo");
     let path = dir.join("loop.elf");
     std::fs::write(&path, nucleo_loop_elf()).unwrap();
@@ -203,7 +247,7 @@ fn run_and_check_print_warnings_on_pass_failure_and_halt() {
     assert_lenient_warning(&halted_run);
 
     for (extra, expected) in [
-        (&["--assert", "r0 == 0", "--expect-no-halt"][..], 0),
+        (&["--assert", "r0 == 5", "--expect-no-halt"][..], 0),
         (&["--assert", "r0 == 1", "--expect-no-halt"][..], 1),
     ] {
         let mut args = vec!["check", loop_elf, "--steps", "2", "--mmio", "lenient"];
@@ -310,8 +354,65 @@ fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
     assert_lenient_warning(&runner);
 }
 
+#[cfg(feature = "scenario")]
+fn write_scenario(dir: &Path) -> PathBuf {
+    let path = dir.join("lenient.ts");
+    std::fs::write(
+        &path,
+        "export default async function(s) { await s.sleep('24ns'); }\n",
+    )
+    .unwrap();
+    path
+}
+
+#[cfg(feature = "scenario")]
 #[test]
-fn arduino_uno_rejects_lenient_mmio_after_loading_firmware() {
+fn run_scenario_prints_lenient_warnings() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-scenario");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let scenario = write_scenario(dir.path());
+    let output = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--scenario",
+        scenario.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stderr(&output).contains("scenario passed"));
+    assert_lenient_warning(&output);
+}
+
+#[cfg(feature = "scenario")]
+#[test]
+fn scenario_report_error_after_execution_still_prints_warning_once() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-scenario-error");
+    let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let scenario = write_scenario(dir.path());
+    let report = dir.path().join("missing").join("report.json");
+    let output = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--scenario",
+        scenario.to_str().unwrap(),
+        "--scenario-report",
+        report.to_str().unwrap(),
+        "--mmio",
+        "lenient",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("error:"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains(report.to_str().unwrap()),
+        "{}",
+        stderr(&output)
+    );
+    assert_lenient_warning(&output);
+}
+
+#[test]
+fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-avr");
     let firmware = dir.join("empty.hex");
     std::fs::write(&firmware, ":00000001FF\n").unwrap();
@@ -320,12 +421,14 @@ fn arduino_uno_rejects_lenient_mmio_after_loading_firmware() {
         firmware.to_str().unwrap(),
         "--board",
         "arduino-uno",
+        "--steps",
+        "1",
         "--mmio",
         "lenient",
     ]);
-    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
-        stderr(&output).contains("--mmio: lenient MMIO is not supported on this board"),
+        !stderr(&output).contains("lenient MMIO"),
         "{}",
         stderr(&output)
     );

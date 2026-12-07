@@ -11,6 +11,8 @@ pub(crate) mod exception;
 pub mod exti;
 pub mod flash_interface;
 pub mod gpio;
+#[doc(hidden)]
+pub mod lenient_reset_values;
 pub mod memory_map;
 pub mod nvic;
 mod path_counters;

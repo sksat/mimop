@@ -120,6 +120,9 @@ pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, Stri
         }
         Err(e) => {
             eprintln!("BMP: error: {}", e);
+            for warning in server.sys.lenient_mmio_warnings() {
+                eprintln!("warning: {warning}");
+            }
             Err(e)
         }
     }

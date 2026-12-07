@@ -8,7 +8,7 @@ pub mod state;
 
 use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::board::{
-    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
 use essiun_core::time::Tick;
 
@@ -22,6 +22,7 @@ pub struct ArduinoUnoSystem {
     host_drive: essiun_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
     firmware_fingerprint: Option<[u8; 32]>,
+    mmio_policy: MmioPolicy,
 }
 
 impl ArduinoUnoSystem {
@@ -41,6 +42,7 @@ impl ArduinoUnoSystem {
             host_drive: essiun_core::board_io::GpioDrive::default(),
             host_adc: [None; 6],
             firmware_fingerprint: None,
+            mmio_policy: MmioPolicy::Strict,
         };
         board.apply_host_drive();
         board
@@ -179,6 +181,15 @@ impl BoardSystem for ArduinoUnoSystem {
         } else {
             self.load_elf(data)
         }
+    }
+
+    fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
+        self.mmio_policy = policy;
+        Ok(())
+    }
+
+    fn mmio_policy(&self) -> Option<MmioPolicy> {
+        Some(self.mmio_policy)
     }
 }
 
@@ -329,6 +340,22 @@ mod tests {
         assert_eq!(sys.current_tick(), Tick(0));
         assert!(!sys.led_on());
         assert_eq!(sys.sys_clk_hz(), 16_000_000);
+    }
+
+    #[test]
+    fn lenient_mmio_is_accepted_as_the_existing_io_register_behaviour() {
+        use essiun_core::board::MmioPolicy;
+
+        let mut sys = ArduinoUnoSystem::new();
+        assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Strict));
+        sys.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Lenient));
+        assert!(sys.lenient_mmio_warnings().is_empty());
+
+        sys.load_firmware(b":00000001FF\n").unwrap();
+        assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Lenient));
+        sys.set_mmio_policy(MmioPolicy::Strict).unwrap();
+        assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Strict));
     }
 
     #[test]

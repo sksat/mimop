@@ -51,7 +51,8 @@ pub fn write(store: &mut LenientMmio, address: u32, width: u8, value: u32, alias
     true
 }
 
-fn word_address(address: u32, aliases: bool) -> u32 {
+/// Return the word that backs an access, including RP atomic-alias selection.
+pub fn word_address(address: u32, aliases: bool) -> u32 {
     if aliases {
         address & !0x3003
     } else {

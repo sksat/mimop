@@ -2594,7 +2594,9 @@ impl Rp2040System {
         match policy {
             MmioPolicy::Strict => self.periph.lenient_mmio = None,
             MmioPolicy::Lenient if self.periph.lenient_mmio.is_none() => {
-                self.periph.lenient_mmio = Some(LenientMmio::default());
+                self.periph.lenient_mmio = Some(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                ));
             }
             MmioPolicy::Lenient => {}
         }
@@ -6852,13 +6854,17 @@ impl<'a> SystemBus<'a> {
     #[inline(never)]
     fn lenient_read(&mut self, address: u32, width: u8) -> Option<u32> {
         let slave = crate::silicon_map::slave_for_address(address)?;
+        let word_address = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
+        let first_tick = self.current_tick.0;
         let store = self.periph.lenient_mmio.as_mut()?;
         store.record_access(
             slave.name,
             slave.base,
+            word_address,
             address,
             MmioAccessDirection::Read,
             width,
+            first_tick,
         );
         essiun_rp_common::lenient_mmio::read(store, address, width, slave.aliases)
     }
@@ -6869,15 +6875,19 @@ impl<'a> SystemBus<'a> {
         let Some(slave) = crate::silicon_map::slave_for_address(address) else {
             return false;
         };
+        let word_address = essiun_rp_common::lenient_mmio::word_address(address, slave.aliases);
+        let first_tick = self.current_tick.0;
         let Some(store) = self.periph.lenient_mmio.as_mut() else {
             return false;
         };
         store.record_access(
             slave.name,
             slave.base,
+            word_address,
             address,
             MmioAccessDirection::Write,
             width,
+            first_tick,
         );
         essiun_rp_common::lenient_mmio::write(store, address, width, value, slave.aliases)
     }

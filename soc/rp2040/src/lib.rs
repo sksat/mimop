@@ -18,6 +18,8 @@ pub mod errata;
 pub mod i2c;
 pub mod isa_spec;
 pub mod leniency;
+#[doc(hidden)]
+pub mod lenient_reset_values;
 pub mod multicore;
 pub mod nvic;
 pub mod pio;

@@ -980,6 +980,16 @@ pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
     }
 }
 
+pub(crate) fn print_lenient_mmio_warnings_on_error<T>(
+    board: &dyn CliBoard,
+    result: Result<T, String>,
+) -> Result<T, String> {
+    if result.is_err() {
+        print_lenient_mmio_warnings(board);
+    }
+    result
+}
+
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     validate_state_options(args)?;
     let state_bytes = if let Some(path) = &args.load_state {
@@ -1288,7 +1298,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     // At 125MHz, 100ms = 12_500_000 ticks.
     const RTT_POLL_TICKS: u64 = 12_500_000;
 
-    let schedule = wave_schedule(args, sys.as_ref())?;
+    let schedule = wave_schedule(args, sys.as_ref());
+    let schedule = print_lenient_mmio_warnings_on_error(sys.as_ref(), schedule)?;
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some(),
     });
@@ -1304,9 +1315,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
     #[cfg(feature = "scenario")]
     if let Some(compiled) = scenario_source {
-        let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled)?;
-        let (report, outcome) = outcome;
+        let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled);
         print_lenient_mmio_warnings(sys.as_ref());
+        let (report, outcome) = outcome?;
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
@@ -1316,12 +1327,16 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         return Ok((sys, result, Some(outcome)));
     }
     if let Some(path) = &args.vcd {
-        let gpio_count = sys.gpio_output_state().pin_count;
-        let port_mask = sys.input_capabilities().paced_uart_ports;
-        let ports = (8 - port_mask.leading_zeros()) as u8;
-        let selected = signal::select(args.vcd_signals.as_deref(), gpio_count, ports)?;
-        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        session.start_recording(sys.as_mut(), std::io::BufWriter::new(file), selected)?;
+        let setup = (|| {
+            let gpio_count = sys.gpio_output_state().pin_count;
+            let port_mask = sys.input_capabilities().paced_uart_ports;
+            let ports = (8 - port_mask.leading_zeros()) as u8;
+            let selected = signal::select(args.vcd_signals.as_deref(), gpio_count, ports)?;
+            let file =
+                std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            session.start_recording(sys.as_mut(), std::io::BufWriter::new(file), selected)
+        })();
+        print_lenient_mmio_warnings_on_error(sys.as_ref(), setup)?;
     }
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
@@ -1332,7 +1347,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             {
                 break;
             }
-            if !session.step(sys.as_mut())? {
+            let stepped = session.step(sys.as_mut());
+            if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
                 break;
             }
             if trace {
@@ -1354,7 +1370,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     } else if trace || args.vcd.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick() < limit && !sys.is_halted() {
-            if !session.step(sys.as_mut())? {
+            let stepped = session.step(sys.as_mut());
+            if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
                 break;
             }
             if trace {
@@ -1378,7 +1395,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             } else {
                 limit.0
             };
-            session.run_until(sys.as_mut(), limit.0.min(rtt_stop))?;
+            let advanced = session.run_until(sys.as_mut(), limit.0.min(rtt_stop));
+            print_lenient_mmio_warnings_on_error(sys.as_ref(), advanced)?;
             if let Some(ref mut reader) = rtt_reader
                 && let Some(cap) = sys.rtt_capability()
             {
@@ -1812,7 +1830,12 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, Ru
             let board = Box::new(PicoSystem::from_soc(target.sys));
             Ok((board, result))
         }
-        Err(e) => Err(format!("GDB server error: {:?}", e)),
+        Err(e) => {
+            for warning in target.sys.lenient_mmio_warnings() {
+                eprintln!("warning: {warning}");
+            }
+            Err(format!("GDB server error: {:?}", e))
+        }
     }
 }
 

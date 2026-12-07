@@ -287,6 +287,13 @@ essiun check firmware.elf --timeout 200000000 \
 essiun check firmware.elf --fixture path/to/fixture.toml
 ```
 
+Lenient registers are plain storage only: they have no side effects, interrupt
+or DMA requests, or timing behaviour, and status/ready bits never change on
+their own. They start at the documented reset value (0 if unknown). Addresses
+with no peripheral (holes) still halt/fault. Only CPU accesses use this store;
+DMA stays strict, and the debugger and `check --assert mem32[...]` do not see
+lenient values. Warnings are printed once per register at the end of the run.
+
 ELF, raw binary (`--load-addr`), UF2 and Intel HEX input formats are
 supported. Run `essiun run --help` for every option.
 

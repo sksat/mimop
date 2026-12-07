@@ -24,6 +24,7 @@ impl SaveState for ArduinoUnoSystem {
             system,
             host_drive,
             host_adc,
+            mmio_policy: _, // host setting: the UNO's lenient mode changes nothing
         } = self;
         encode_state(
             essiun_core::state::StateMeta {
@@ -53,6 +54,7 @@ impl SaveState for ArduinoUnoSystem {
                 level: state.host_drive_level,
             },
             host_adc: state.host_adc,
+            mmio_policy: self.mmio_policy,
         };
         Ok(())
     }

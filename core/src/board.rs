@@ -243,14 +243,15 @@ pub trait BoardSystem {
 
     /// Select how accesses to unmodelled MMIO peripherals are handled.
     ///
-    /// Strict is accepted by default. Lenient requires an SoC bus fallback and
-    /// is unsupported by boards whose address map already cannot distinguish
-    /// those accesses. In particular, AVR's 0x20..0xFF I/O space is already a
-    /// plain register array, so unmodelled AVR peripherals never halt.
+    /// Strict is accepted by default. Lenient requires either an SoC bus
+    /// fallback or pre-existing plain-register semantics for the whole
+    /// unmodelled peripheral space.
     fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
         match policy {
             MmioPolicy::Strict => Ok(()),
-            MmioPolicy::Lenient => Err("lenient MMIO is not supported on this board".to_string()),
+            MmioPolicy::Lenient => {
+                Err("this board does not provide lenient MMIO semantics".to_string())
+            }
         }
     }
 
@@ -848,7 +849,7 @@ mod tests {
         assert_eq!(sys.set_mmio_policy(MmioPolicy::Strict), Ok(()));
         assert_eq!(
             sys.set_mmio_policy(MmioPolicy::Lenient),
-            Err("lenient MMIO is not supported on this board".to_string())
+            Err("this board does not provide lenient MMIO semantics".to_string())
         );
     }
 

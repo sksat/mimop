@@ -143,12 +143,15 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         let stop = run_semihosting_until(&mut board, &mut host, next);
         let out = host.take_stdout();
         if !out.is_empty() {
-            io::stdout().write_all(&out).map_err(|e| e.to_string())?;
-            io::stdout().flush().map_err(|e| e.to_string())?;
+            let written = io::stdout().write_all(&out).map_err(|e| e.to_string());
+            crate::run::print_lenient_mmio_warnings_on_error(&board, written)?;
+            let flushed = io::stdout().flush().map_err(|e| e.to_string());
+            crate::run::print_lenient_mmio_warnings_on_error(&board, flushed)?;
         }
-        io::stderr()
+        let written = io::stderr()
             .write_all(&host.take_stderr())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string());
+        crate::run::print_lenient_mmio_warnings_on_error(&board, written)?;
         for message in host.take_warnings() {
             eprintln!("warning: semihosting: {message}");
         }
