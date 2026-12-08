@@ -11,21 +11,25 @@ struct Before {
     depth: usize,
     eligible: bool,
     running: bool,
+    wfe_sleeping: bool,
+    runnable: bool,
 }
 
 impl Rp2040System {
     fn observe_before(&self, id: usize) -> Before {
         let core = if id == 0 { &self.core0 } else { &self.core1 };
+        let runnable = (id == 0 || core.is_running())
+            && !self.debug_halted[id]
+            && !self.pending_exception_entry[id];
         Before {
             pc: core.cpu.pc,
             msp: core.cpu.sp_main,
             ipsr: core.cpu.ipsr,
             depth: core.active_exception_depth(),
             running: core.is_running(),
-            eligible: (id == 0 || core.is_running())
-                && !core.is_sleeping()
-                && !self.debug_halted[id]
-                && !self.pending_exception_entry[id],
+            wfe_sleeping: core.is_wfe_sleeping(),
+            runnable,
+            eligible: runnable && !core.is_sleeping(),
         }
     }
     fn observe_word(&self, address: u32) -> Option<u32> {
@@ -67,7 +71,18 @@ impl Rp2040System {
             let stalled = id == 1
                 && (self.bus.was_stalled(&MasterId::Cpu1)
                     || (self.bus.contention_count() > contention_before && new.pc == old.pc));
-            if result.is_some() && old.eligible && !stalled && !fault && !self.halted {
+            let woke_and_ran = old.runnable
+                && old.wfe_sleeping
+                && !new.wfe_sleeping
+                && new.pc != old.pc
+                && entries[id].is_none();
+            // A woken core executing `b .` leaves no observable PC change.
+            if result.is_some()
+                && (old.eligible || woke_and_ran)
+                && !stalled
+                && !fault
+                && (!self.halted || new.pc != old.pc)
+            {
                 obs.retired(id as u8, old.pc, tick, 1);
             }
         }

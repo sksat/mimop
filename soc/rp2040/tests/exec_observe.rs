@@ -1,3 +1,4 @@
+use essiun_core::board::FaultPolicy;
 use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
 use essiun_core::state::SaveState;
 use essiun_rp2040::system::Rp2040System;
@@ -223,5 +224,61 @@ fn self_branch_retires_before_irq_with_same_return_pc() {
                 tick: 0
             },
         ]
+    );
+}
+
+#[test]
+fn sev_wakes_core1_and_both_retire_on_same_tick() {
+    let mut sys = machine();
+    let c1 = 0x2000_1000;
+    sys.bus.sram_mut().load(BASE, &0xbf00u16.to_le_bytes());
+    sys.bus.sram_mut().load(BASE + 2, &0xbf40u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1, &0xbf20u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1 + 2, &0xbf00u16.to_le_bytes());
+    sys.launch_core1(c1, 0x2004_1000, 0x1000_0000);
+    let mut obs = RecordingObserver::default();
+    assert!(sys.step_one_observed(&mut obs).is_some());
+    assert!(sys.core1.is_sleeping());
+    obs.events.clear();
+    assert!(sys.step_one_observed(&mut obs).is_some());
+    assert_eq!(
+        obs.events,
+        [
+            ExecEvent::Retired {
+                core: 0,
+                pc: BASE + 2,
+                tick: 1,
+                ticks: 1
+            },
+            ExecEvent::Retired {
+                core: 1,
+                pc: c1,
+                tick: 1,
+                ticks: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn core1_halt_keeps_core0_retirement() {
+    let mut sys = machine();
+    let c1 = 0x2000_1000;
+    sys.bus.sram_mut().load(BASE, &0xbf00u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1, &0x6808u16.to_le_bytes());
+    sys.launch_core1(c1, 0x2004_1000, 0x1000_0000);
+    sys.core1.cpu.r[1] = 0xf000_0000;
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    let mut obs = RecordingObserver::default();
+    let _ = sys.step_one_observed(&mut obs);
+    assert!(sys.is_halted());
+    assert_eq!(
+        obs.events,
+        [ExecEvent::Retired {
+            core: 0,
+            pc: BASE,
+            tick: 0,
+            ticks: 1
+        }]
     );
 }

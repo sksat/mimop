@@ -12,6 +12,7 @@ struct Before {
     ipsr: u16,
     eligible: bool,
     running: bool,
+    wfe_sleeping: bool,
 }
 impl Rp2350System {
     fn observe_before(&self, id: usize) -> Before {
@@ -30,6 +31,7 @@ impl Rp2350System {
                 depth,
                 ipsr: (cpu.xpsr() & 0x1ff) as u16,
                 running,
+                wfe_sleeping: self.wfe_sleeping[id],
                 eligible: running && !self.wfe_sleeping[id] && !self.wfi_sleeping[id],
             }
         } else {
@@ -40,6 +42,7 @@ impl Rp2350System {
                 depth,
                 ipsr: 0,
                 running,
+                wfe_sleeping: false,
                 eligible: false,
             }
         }
@@ -98,7 +101,16 @@ impl Rp2350System {
             }
             let fault =
                 entries[id].is_some_and(|(n, ret, _)| (3..=7).contains(&n) && ret == old.pc);
-            if old.eligible && !fault && (!self.halted || reset_due) {
+            let woke_and_ran = old.running
+                && old.wfe_sleeping
+                && !new.wfe_sleeping
+                && new.pc != old.pc
+                && entries[id].is_none();
+            // A woken core executing `b .` leaves no observable PC change.
+            if (old.eligible || woke_and_ran)
+                && !fault
+                && (!self.halted || reset_due || new.pc != old.pc)
+            {
                 obs.retired(id as u8, old.pc, tick, 1);
             }
         }

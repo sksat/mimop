@@ -1,3 +1,4 @@
+use essiun_core::board::FaultPolicy;
 use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
 use essiun_core::state::SaveState;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
@@ -237,5 +238,60 @@ fn returning_to_preempted_handler_is_not_an_entry() {
             .filter(|event| matches!(event, ExecEvent::ExceptionEntry { .. }))
             .count(),
         2
+    );
+}
+
+#[test]
+fn sev_wakes_core1_and_both_retire_on_same_tick() {
+    let mut sys = machine();
+    let c1 = 0x2000_1000;
+    sys.bus.sram_mut().load(BASE, &0xbf00u16.to_le_bytes());
+    sys.bus.sram_mut().load(BASE + 2, &0xbf40u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1, &0xbf20u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1 + 2, &0xbf00u16.to_le_bytes());
+    sys.launch_core1(c1 | 1, 0x2007_0000, 0x2000_2000);
+    let mut obs = RecordingObserver::default();
+    assert!(sys.step_one_observed(&mut obs));
+    assert!(sys.is_wfe_sleeping(1));
+    obs.events.clear();
+    assert!(sys.step_one_observed(&mut obs));
+    assert_eq!(
+        obs.events,
+        [
+            ExecEvent::Retired {
+                core: 0,
+                pc: BASE + 2,
+                tick: 1,
+                ticks: 1
+            },
+            ExecEvent::Retired {
+                core: 1,
+                pc: c1 + 2,
+                tick: 1,
+                ticks: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn core1_halt_keeps_core0_retirement() {
+    let mut sys = machine();
+    let c1 = 0x2000_1000;
+    sys.bus.sram_mut().load(BASE, &0xbf00u16.to_le_bytes());
+    sys.bus.sram_mut().load(c1, &0xde00u16.to_le_bytes());
+    sys.launch_core1(c1 | 1, 0x2007_0000, 0x2000_2000);
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    let mut obs = RecordingObserver::default();
+    assert!(!sys.step_one_observed(&mut obs));
+    assert!(sys.is_halted());
+    assert_eq!(
+        obs.events,
+        [ExecEvent::Retired {
+            core: 0,
+            pc: BASE,
+            tick: 0,
+            ticks: 1
+        }]
     );
 }
