@@ -105,9 +105,13 @@ impl PicoSystem {
     /// and the skip-once resume hint. A saved state file excludes these host values.
     pub fn fork(&self) -> Result<Self, StateError> {
         let bytes = self.save_state()?;
+        let system = self.system.fork()?;
         let mut fork = Self::new();
+        fork.system
+            .set_boot_mode(self.system.boot_mode().clone())
+            .map_err(StateError::InvalidState)?;
         fork.restore_state(&bytes)?;
-        fork.system = self.system.fork()?;
+        fork.system = system;
         Ok(fork)
     }
 }
@@ -116,6 +120,21 @@ impl PicoSystem {
 mod format_tests {
     use super::*;
     use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use essiun_rp2040::bootrom::BootRom;
+
+    #[test]
+    fn fork_preserves_rom_flash_boot_mode() {
+        let mut image = vec![0; 16 * 1024];
+        image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
+        let rom = BootRom::new(image).unwrap();
+        let source = PicoSystem::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+
+        let fork = source.fork().unwrap();
+        assert_eq!(fork.system.boot_mode(), &BootMode::RomFlash(rom));
+        assert_eq!(fork.save_state().unwrap(), source.save_state().unwrap());
+    }
 
     #[test]
     fn default_payload_hash() {
