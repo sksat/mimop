@@ -13,7 +13,7 @@ use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
-use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov};
+use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -240,6 +240,10 @@ pub struct RunArgs {
     /// Write virtual-tick flat profile JSON (requires ELF)
     #[arg(long, value_name = "FILE")]
     pub profile_json: Option<PathBuf>,
+
+    /// Print the N functions with the most exclusive virtual ticks per core (requires ELF)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub profile_top: Option<u32>,
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
@@ -1018,6 +1022,7 @@ fn observed_requested(args: &RunArgs) -> bool {
         || args.coverage_json.is_some()
         || args.profile_folded.is_some()
         || args.profile_json.is_some()
+        || args.profile_top.is_some()
 }
 
 fn write_observed_outputs(
@@ -1040,6 +1045,9 @@ fn write_observed_outputs(
         if let Some(path) = path {
             std::fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))?;
         }
+    }
+    if let Some(limit) = args.profile_top {
+        eprint!("{}", report::top(collector, limit as usize));
     }
     if args.verbose {
         let summary = collector.summary();

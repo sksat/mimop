@@ -38,7 +38,6 @@ pub fn write(collector: &Collector, strip_prefix: Option<&str>) -> Result<String
                 .unwrap_or("reason unavailable")
         )
     })?;
-    let hits: BTreeMap<_, _> = collector.instruction_hits().into_iter().collect();
     let path = |file: &str| {
         strip_prefix
             .and_then(|prefix| file.strip_prefix(prefix))
@@ -47,7 +46,10 @@ pub fn write(collector: &Collector, strip_prefix: Option<&str>) -> Result<String
     };
     let files = line_counts(collector, strip_prefix).expect("line table checked above");
     let mut functions: BTreeMap<String, BTreeSet<(u32, String, u32)>> = BTreeMap::new();
-    for function in &collector.firmware.symbols.functions {
+    let entries = collector.function_entries();
+    let mut entry_by_start = BTreeMap::new();
+    for (index, function) in collector.firmware.symbols.functions.iter().enumerate() {
+        entry_by_start.insert(function.start, entries[index]);
         if let Some(row) = lines.line_of(function.start) {
             functions.entry(path(&row.file)).or_default().insert((
                 row.line,
@@ -65,7 +67,7 @@ pub fn write(collector: &Collector, strip_prefix: Option<&str>) -> Result<String
         }
         let mut found = 0;
         for (_, name, addr) in &funcs {
-            let entries = hits.get(addr).copied().unwrap_or(0);
+            let entries = entry_by_start.get(addr).copied().unwrap_or(0);
             found += usize::from(entries > 0);
             out.push_str(&format!("FNDA:{entries},{name}\n"));
         }

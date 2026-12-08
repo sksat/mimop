@@ -53,6 +53,52 @@ fn fixture() -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
 }
 
 #[test]
+fn entry_loop_counts_one_function_entry() {
+    let Some((_firmware_dir, fw)) = fixture_from("coverage_entry_loop") else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-entry-loop");
+    let lcov = dir.join("entry.lcov");
+    let coverage = dir.join("entry.json");
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--steps",
+        "9",
+        "--coverage",
+        lcov.to_str().unwrap(),
+        "--coverage-json",
+        coverage.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let trace = std::fs::read_to_string(lcov).unwrap();
+    assert!(trace.contains("FNDA:1,loop_fn"), "{trace}");
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(coverage).unwrap()).unwrap();
+    let function = value["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "loop_fn")
+        .unwrap();
+    assert_eq!(function["entries"], 1);
+    let start = function["start"].as_u64().unwrap();
+    assert_eq!(
+        value["instructions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["addr"] == start)
+            .unwrap()["count"],
+        3
+    );
+}
+
+#[test]
 fn pico_branch_call_graph_has_exact_counts_and_weights() {
     let Some((_firmware_dir, fw)) = fixture_from("coverage_branch_call") else {
         return;
@@ -74,6 +120,8 @@ fn pico_branch_call_graph_has_exact_counts_and_weights() {
         folded.to_str().unwrap(),
         "--profile-json",
         profile.to_str().unwrap(),
+        "--profile-top",
+        "2",
     ]);
     assert!(
         out.status.success(),
@@ -110,9 +158,13 @@ fn pico_branch_call_graph_has_exact_counts_and_weights() {
     assert_eq!(
         value["cores"][0]["functions"],
         serde_json::json!([
-            {"name":"classify","self_ticks":20,"retired":20},
-            {"name":"reset_handler","self_ticks":14,"retired":14},
+            {"name":"classify","self_ticks":20,"inclusive_ticks":20,"retired":20},
+            {"name":"reset_handler","self_ticks":14,"inclusive_ticks":34,"retired":14},
         ])
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "core0 (total 34 ticks)\nrank  self ticks  self %  inclusive ticks  inclusive %  retired  name\n   1          20   58.82%               20        58.82%       20  classify\n   2          14   41.18%               34       100.00%       14  reset_handler\n"
     );
     assert_eq!(
         std::fs::read_to_string(folded).unwrap(),
@@ -192,8 +244,8 @@ fn avr_branch_call_graph_has_exact_counts_and_weights() {
     assert_eq!(
         value["cores"][0]["functions"],
         serde_json::json!([
-            {"name":"classify","self_ticks":36,"retired":22},
-            {"name":"__ctors_end","self_ticks":29,"retired":18},
+            {"name":"classify","self_ticks":36,"inclusive_ticks":36,"retired":22},
+            {"name":"__ctors_end","self_ticks":29,"inclusive_ticks":65,"retired":18},
         ])
     );
     assert_eq!(
@@ -321,6 +373,8 @@ fn observed_and_plain_check_agree() {
         "r0 > 0",
         "--coverage-json",
         coverage.to_str().unwrap(),
+        "--profile-top",
+        "1",
         "--verbose",
     ]);
     assert!(
@@ -334,6 +388,7 @@ fn observed_and_plain_check_agree() {
         String::from_utf8_lossy(&observed.stderr)
     );
     assert_eq!(plain.stdout, observed.stdout);
+    assert!(String::from_utf8_lossy(&observed.stderr).contains("rank  self ticks  self %"));
     let plain_run = run(&["run", fw.to_str().unwrap(), "--timeout", "100", "--verbose"]);
     let observed_run = run(&[
         "run",
@@ -464,6 +519,7 @@ fn incompatible_options_and_raw_binary_are_rejected() {
             output.to_str().unwrap(),
             "--semihosting",
         ],
+        vec!["check", raw.to_str().unwrap(), "--profile-top", "3"],
     ];
     for args in cases {
         let out = run(&args);
@@ -729,13 +785,13 @@ fn pico_dual_core_profiles_distinct_core1_function() {
     assert_eq!(
         value["cores"][0]["functions"],
         serde_json::json!([
-            {"name": "core0_main", "self_ticks": 200, "retired": 200},
+            {"name": "core0_main", "self_ticks": 200, "inclusive_ticks": 200, "retired": 200},
         ])
     );
     assert_eq!(
         value["cores"][1]["functions"],
         serde_json::json!([
-            {"name": "core1_main", "self_ticks": 181, "retired": 181},
+            {"name": "core1_main", "self_ticks": 181, "inclusive_ticks": 182, "retired": 181},
         ])
     );
     assert_eq!(value["cores"][0]["total_ticks"], 200);

@@ -18,13 +18,17 @@
 //! | [`stm32f411`] | `essiun-stm32f411` | STM32F411 SoC (Cortex-M4F) |
 //! | [`atmega328p`] | `essiun-atmega328p` | ATmega328P SoC (AVR) |
 //! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno`, `essiun-nucleo-f411re` | board profiles |
+//! | [`coverage`] | `essiun-coverage` | firmware coverage and virtual-time profiling |
+//! | [`wave`] | `essiun-wave` | waveform capture and export |
 
 pub use essiun_atmega328p as atmega328p;
 pub use essiun_circuit as circuit;
 pub use essiun_core as core;
+pub use essiun_coverage as coverage;
 pub use essiun_rp2040 as rp2040;
 pub use essiun_rp2350 as rp2350;
 pub use essiun_stm32f411 as stm32f411;
+pub use essiun_wave as wave;
 
 /// Board profiles: a SoC plus its fixed on-board wiring.
 pub mod boards {

@@ -6,6 +6,7 @@ pub mod isa;
 pub mod json;
 pub mod lcov;
 pub mod lines;
+pub mod report;
 pub mod symbols;
 
 pub use collector::{Collector, Summary};

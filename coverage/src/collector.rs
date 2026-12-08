@@ -1,38 +1,12 @@
 //! Exact instruction hits and a best-effort shadow-stack time profile.
 use crate::{elf::FirmwareInfo, isa, symbols::SymId};
 use essiun_core::exec_observe::ExecObserver;
-use std::{
-    collections::HashMap,
-    hash::{BuildHasherDefault, Hasher},
-};
+use rustc_hash::FxHashMap;
+use std::collections::HashMap;
 
 const CAP: usize = 256;
 
-// These keys come from emulator state, not untrusted requests; output is sorted separately.
-#[derive(Default)]
-struct FastHasher(u64);
-
-impl Hasher for FastHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-    fn write_u32(&mut self, value: u32) {
-        self.write_u64(u64::from(value));
-    }
-    fn write_u64(&mut self, value: u64) {
-        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    fn write_usize(&mut self, value: usize) {
-        self.write_u64(value as u64);
-    }
-}
-
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+type FastMap<K, V> = FxHashMap<K, V>;
 
 #[derive(Default)]
 struct HitSection {
@@ -82,6 +56,7 @@ pub(crate) struct Core {
     pub(crate) first_tick: Option<u64>,
     pub(crate) next_free: Option<u64>,
     last_pc: Option<u32>,
+    entry_boundary: bool,
     frames: Vec<Frame>,
     truncated: bool,
     root: usize,
@@ -91,6 +66,7 @@ pub(crate) struct Core {
     sparse_hits: FastMap<u32, u64>,
     pub(crate) self_ticks: Vec<u64>,
     pub(crate) retired: Vec<u64>,
+    entries: Vec<u64>,
     pub(crate) idle_ticks: u64,
     pub(crate) total_ticks: u64,
     cached: Option<(u32, u32, SymId)>,
@@ -165,6 +141,9 @@ impl Collector {
             self.cores[index]
                 .retired
                 .resize(self.firmware.symbols.len(), 0);
+            self.cores[index]
+                .entries
+                .resize(self.firmware.symbols.functions.len(), 0);
             self.cores[index].hits = self
                 .firmware
                 .executable_sections
@@ -363,6 +342,48 @@ impl Collector {
             Label::Idle => "[idle]".into(),
         }
     }
+    /// Function entry counts merged across cores, in symbol-table order.
+    pub fn function_entries(&self) -> Vec<u64> {
+        (0..self.firmware.symbols.functions.len())
+            .map(|id| {
+                self.cores
+                    .iter()
+                    .map(|core| core.entries.get(id).copied().unwrap_or(0))
+                    .sum()
+            })
+            .collect()
+    }
+    /// Per-core inclusive ticks from weighted stacks, counting each symbol once per stack.
+    pub fn inclusive_ticks(&self) -> Vec<Vec<u64>> {
+        let mut totals = self
+            .cores
+            .iter()
+            .map(|c| vec![0; c.self_ticks.len()])
+            .collect::<Vec<_>>();
+        let mut seen = totals
+            .iter()
+            .map(|row| vec![0; row.len()])
+            .collect::<Vec<_>>();
+        for (node, &ticks) in self.weights.iter().enumerate() {
+            if ticks == 0 {
+                continue;
+            }
+            let stack = self.stack(node);
+            let Some(Label::Core(core)) = stack.first() else {
+                continue;
+            };
+            let core = *core as usize;
+            for label in stack {
+                if let Label::Sym(id) = label
+                    && seen[core][id] != node + 1
+                {
+                    totals[core][id] += ticks;
+                    seen[core][id] = node + 1;
+                }
+            }
+        }
+        totals
+    }
     /// Materializes per-core exact hits, indexed by core number.
     pub fn core_hits(&self, core: u8) -> Option<HashMap<u32, u64>> {
         self.cores
@@ -405,6 +426,21 @@ impl ExecObserver for Collector {
             }
         }
         let id = self.sym(c, pc);
+        if let Ok(function) = self
+            .firmware
+            .symbols
+            .functions
+            .binary_search_by_key(&pc, |f| f.start)
+        {
+            let f = &self.firmware.symbols.functions[function];
+            let previous_outside = self.cores[c].last_pc.is_none_or(|previous| {
+                previous < f.start || previous >= f.start.saturating_add(f.size)
+            });
+            if self.cores[c].entry_boundary || previous_outside {
+                self.cores[c].entries[function] += 1;
+            }
+        }
+        self.cores[c].entry_boundary = false;
         let parent = self.parent(c);
         let node = self.leaf(c, parent, id);
         self.weight(c, node, u64::from(ticks));
@@ -429,6 +465,7 @@ impl ExecObserver for Collector {
         self.gap(c, tick);
         self.push(c, return_pc, return_pc, Kind::Exception(exception));
         self.cores[c].last_pc = Some(handler_pc);
+        self.cores[c].entry_boundary = true;
         self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
     }
     fn exception_return(&mut self, core: u8, return_pc: u32, tick: u64) {
@@ -452,6 +489,7 @@ impl ExecObserver for Collector {
         self.cores[c].truncated = false;
         self.cores[c].root = self.cores[c].raw_root;
         self.cores[c].last_pc = Some(pc);
+        self.cores[c].entry_boundary = true;
         self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
     }
     fn board_reset(&mut self, tick: u64) {
@@ -463,6 +501,7 @@ impl ExecObserver for Collector {
             self.cores[c].frames.clear();
             self.cores[c].truncated = false;
             self.cores[c].root = self.cores[c].raw_root;
+            self.cores[c].entry_boundary = true;
             self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
         }
     }

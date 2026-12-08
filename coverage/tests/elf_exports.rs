@@ -145,8 +145,8 @@ fn arm_dwarf_and_determinism() {
             "cores": [{
                 "core": 0, "first_tick": 0, "total_ticks": 8, "idle_ticks": 4,
                 "functions": [
-                    {"name": "start", "self_ticks": 3, "retired": 2},
-                    {"name": "target", "self_ticks": 1, "retired": 1},
+                    {"name": "start", "self_ticks": 3, "inclusive_ticks": 8, "retired": 2},
+                    {"name": "target", "self_ticks": 1, "inclusive_ticks": 2, "retired": 1},
                 ],
             }],
         })
@@ -155,6 +155,25 @@ fn arm_dwarf_and_determinism() {
         a.3,
         "core0;start 3\ncore0;start;[idle] 2\ncore0;start;start;[idle] 1\ncore0;start;target 1\ncore0;start;target;[idle] 1\n"
     );
+
+    let mut entries = Collector::new(c.firmware.clone());
+    entries.retired(0, start, 0, 1);
+    entries.retired(0, start + 4, 1, 1);
+    entries.retired(0, start, 2, 1);
+    entries.exception_entry(0, 5, start + 4, start, 3);
+    entries.retired(0, start, 3, 1);
+    entries.core_reset(0, start, 4);
+    entries.retired(0, start, 4, 1);
+    entries.board_reset(5);
+    entries.retired(0, start, 5, 1);
+    entries.retired(1, start, 0, 1);
+    assert!(
+        lcov::write(&entries, None)
+            .unwrap()
+            .contains("FNDA:5,start")
+    );
+    let counted: serde_json::Value = serde_json::from_str(&json::coverage(&entries)).unwrap();
+    assert_eq!(counted["functions"][0]["entries"], 5);
 }
 
 #[test]

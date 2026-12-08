@@ -29,6 +29,7 @@ struct Coverage<'a> {
 struct FlatFunction {
     name: String,
     self_ticks: u64,
+    inclusive_ticks: u64,
     retired: u64,
 }
 
@@ -63,19 +64,16 @@ pub fn coverage(collector: &Collector) -> String {
         prefix.push(prefix.last().copied().unwrap() + count);
     }
     let mut functions = Vec::new();
-    for f in &collector.firmware.symbols.functions {
+    let entries = collector.function_entries();
+    for (index, f) in collector.firmware.symbols.functions.iter().enumerate() {
         let first = hits.partition_point(|&(addr, _)| addr < f.start);
         let end = hits.partition_point(|&(addr, _)| addr < f.start.saturating_add(f.size));
-        let entries = hits
-            .get(first)
-            .filter(|&&(addr, _)| addr == f.start)
-            .map_or(0, |x| x.1);
         let retired = prefix[end] - prefix[first];
         functions.push(Function {
             name: f.name.clone(),
             start: f.start,
             size: f.size,
-            entries,
+            entries: entries[index],
             retired,
         });
     }
@@ -92,6 +90,7 @@ pub fn coverage(collector: &Collector) -> String {
 /// Per-core best-effort flat profile. Time is based solely on virtual ticks and the shadow stack.
 pub fn profile(collector: &Collector) -> String {
     let mut cores = Vec::new();
+    let inclusive = collector.inclusive_ticks();
     for (number, c) in collector.cores.iter().enumerate() {
         let Some(first_tick) = c.first_tick else {
             continue;
@@ -104,6 +103,7 @@ pub fn profile(collector: &Collector) -> String {
             .map(|(id, &self_ticks)| FlatFunction {
                 name: collector.firmware.symbols.name(id).into(),
                 self_ticks,
+                inclusive_ticks: inclusive[number][id],
                 retired: c.retired[id],
             })
             .collect::<Vec<_>>();

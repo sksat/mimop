@@ -487,11 +487,30 @@ The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)
 `main`. See [web/README.md](https://github.com/sksat/essiun/blob/main/web/README.md)
 for local development.
 
+## Firmware coverage and profiling
+
+`run` and `check` accept an ELF and can export source coverage, instruction hits,
+and virtual-time profiles:
+
+```bash
+essiun run firmware.elf --coverage coverage.info --coverage-json hits.json \
+  --profile-folded stacks.folded --profile-json profile.json --profile-top 10
+genhtml coverage.info --output-directory coverage-html
+flamegraph.pl stacks.folded > flamegraph.svg
+inferno-flamegraph stacks.folded > flamegraph-inferno.svg
+```
+
+`--profile-top` prints to stderr. The profile uses observed single stepping;
+`--coverage` also needs DWARF line information. `--profile-folded` has its own
+name because `--profile` prints the separate emulator counters.
+
 ## Workspace layout
 
 | Crate | Description |
 |---|---|
 | [`essiun-core`](https://crates.io/crates/essiun-core) | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
+| [`essiun-coverage`](https://crates.io/crates/essiun-coverage) | Firmware coverage and virtual-time profiling |
+| [`essiun-wave`](https://crates.io/crates/essiun-wave) | Waveform capture and export |
 | [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) |
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |

@@ -1,5 +1,5 @@
 use essiun_core::exec_observe::ExecObserver;
-use essiun_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json};
+use essiun_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json, report};
 use proptest::prelude::*;
 
 fn firmware(isa: Isa, words: &[u16]) -> FirmwareInfo {
@@ -193,6 +193,36 @@ fn recursive_calls_pop_one_frame_per_return() {
     assert_eq!(
         folded::write(&c),
         "core0;[unknown] 2\ncore0;[unknown];[unknown] 2\n"
+    );
+    let value: serde_json::Value = serde_json::from_str(&json::profile(&c)).unwrap();
+    assert_eq!(
+        value["cores"][0]["functions"],
+        serde_json::json!([
+            {"name":"[unknown]","self_ticks":4,"inclusive_ticks":4,"retired":4}
+        ])
+    );
+}
+
+#[test]
+fn recursive_stack_counts_inclusive_ticks_once_and_keeps_exception_time() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0, 0]));
+    c.retired(0, 0, 0, 2);
+    c.retired(0, 0, 2, 3);
+    c.exception_entry(0, 5, 2, 4, 5);
+    c.retired(0, 4, 5, 4);
+    c.exception_return(0, 2, 9);
+    c.retired(0, 2, 9, 1);
+    c.finish(10);
+    let value: serde_json::Value = serde_json::from_str(&json::profile(&c)).unwrap();
+    assert_eq!(
+        value["cores"][0]["functions"],
+        serde_json::json!([
+            {"name":"[unknown]","self_ticks":10,"inclusive_ticks":10,"retired":4}
+        ])
+    );
+    assert_eq!(
+        report::top(&c, 1),
+        "core0 (total 10 ticks)\nrank  self ticks  self %  inclusive ticks  inclusive %  retired  name\n   1          10  100.00%               10       100.00%        4  [unknown]\n"
     );
 }
 
