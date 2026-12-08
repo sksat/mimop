@@ -1886,6 +1886,8 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 `reset` 入力は pico と xiao-rp2040 で RUN pin reset として適用し、pico2、xiao-rp2350、arduino-uno では unsupported action として拒否する。`InputSchedule::next_due` / `pop_due` と `apply` は pull 型の入力 API である。`Session` は境界ごとに入力適用 → sample → 実行の順を守る。TypeScript scenario runtime の境界順序は §11.7 を参照。`core::trace::TraceReplayer` は削除し、`TraceRecorder` は peripheral contract の出力 trace 形式として残した。VCD と stimulus の仕様は §11.6 を参照。
 
+入力 script version 1 の `fault = "sram-xor"` は、`addr` の data SRAM 1 byte に非ゼロの `xor` を一度適用する。期限 tick 以降の最初の入力境界で適用し、記録には適用 tick と解決済みの引数を残す。SoC は SRAM の主アドレス範囲だけを受け付け、MMIO・ROM・XIP・OTP・不明な alias を拒否する。AVR の `addr` は data space の 0x0100..=0x08FF である。書き換えは bus の副作用や時間経過を起こさず、SRAM 上で実行済みの命令と polling の cache を無効化する。CLI の `essiun faults --board` は各 board の受理範囲を表示する。
+
 ### 13.5.1 状態の保存と復元 (snapshot / restore)
 
 エミュレータの状態を保存して後から再開できる。用途は、一度 boot した状態から複数のテストを fork して boot の時間を省くこと、CLI で保存した地点から再開すること、将来 Web UI で実行中の状態を URL で共有することである。§10.3 の `snapshot_all_json` や `soc/*/src/snapshot.rs` は等価性テストのための観測用で、復元はできない。

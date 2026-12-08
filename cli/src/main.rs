@@ -1,6 +1,7 @@
 mod assert_cmd;
 mod check;
 mod errata_cmd;
+mod faults_cmd;
 mod output;
 mod rtt_reader;
 mod run;
@@ -31,6 +32,8 @@ enum Commands {
     Check(check::CheckArgs),
     /// List RP silicon errata for a board variant
     Errata(errata_cmd::ErrataArgs),
+    /// List host fault injection capabilities for a board
+    Faults(faults_cmd::FaultsArgs),
     /// Run an ELF as a Cargo runner using Arm semihosting
     TestRunner(semihost_cmd::TestRunnerArgs),
     #[cfg(feature = "scenario")]
@@ -45,6 +48,7 @@ fn main() {
         Commands::Run(args) => run::cmd_run(&args),
         Commands::Check(args) => check::cmd_check(&args),
         Commands::Errata(args) => errata_cmd::cmd_errata(&args),
+        Commands::Faults(args) => faults_cmd::cmd_faults(&args),
         Commands::TestRunner(args) => semihost_cmd::cmd_test_runner(&args),
         #[cfg(feature = "scenario")]
         Commands::ScenarioTypes => {

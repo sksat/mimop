@@ -1,3 +1,4 @@
+use crate::fault::{Fault, FaultCapabilities};
 use std::fmt;
 
 /// One board-held host stimulus layer, independent of circuit and fixed wiring.
@@ -42,6 +43,12 @@ impl std::error::Error for InputError {}
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    fn fault_capabilities(&self) -> FaultCapabilities {
+        FaultCapabilities::default()
+    }
+    fn inject_fault(&mut self, fault: &Fault) -> Result<(), InputError> {
+        Err(InputError::Unsupported(fault.kind_name().into()))
+    }
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities::default()
     }

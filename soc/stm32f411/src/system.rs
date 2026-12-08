@@ -41,6 +41,33 @@ pub struct Stm32f411System {
     poll_ff_backoff: Backoff,
 }
 impl Stm32f411System {
+    pub fn inject_sram_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        use essiun_core::bus::BusAccessor;
+        if !(0x2000_0000..0x2002_0000).contains(&addr) || xor == 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "SRAM XOR at {addr:#x}"
+            )));
+        }
+        let addr = addr as u32;
+        let value = self
+            .bus
+            .peek(addr, 1)
+            .ok_or_else(|| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?
+            as u8
+            ^ xor;
+        self.bus
+            .write8(&(), addr, value)
+            .map_err(|e| InputError::InvalidArgument(format!("{e:?}")))?;
+        self.cache = DecodeCache::new();
+        self.boundary_dirty = true;
+        self.poll_ff_backoff = Backoff::default();
+        Ok(())
+    }
     /// Create a machine with the optional HSE frequency.
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self {

@@ -1,4 +1,5 @@
 use crate::time::parse_time_fs;
+use essiun_core::fault::Fault;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEvent {
@@ -42,6 +43,7 @@ pub enum Action {
         volts: f64,
     },
     Reset,
+    Fault(Fault),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputScript {
@@ -89,6 +91,12 @@ struct RawEvent {
     volts: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reset: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fault: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addr: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xor: Option<u8>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,11 +130,36 @@ impl InputScript {
                     + usize::from(r.button.is_some())
                     + usize::from(r.uart.is_some())
                     + usize::from(r.adc.is_some())
-                    + usize::from(r.reset.is_some());
+                    + usize::from(r.reset.is_some())
+                    + usize::from(r.fault.is_some());
                 if count != 1 {
                     return Err("exactly one action is required".into());
                 }
-                let action = if let Some(pin) = r.gpio {
+                let fault_fields = r.addr.is_some() || r.xor.is_some();
+                if r.fault.is_none() && fault_fields {
+                    return Err("unexpected fault fields".into());
+                }
+                let action = if let Some(kind) = r.fault {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for fault".into());
+                    }
+                    match kind.as_str() {
+                        "sram-xor" => Action::Fault(Fault::SramXor {
+                            addr: r.addr.ok_or("sram-xor requires addr")?,
+                            xor: r
+                                .xor
+                                .filter(|n| *n != 0)
+                                .ok_or("sram-xor requires nonzero xor")?,
+                        }),
+                        _ => return Err(format!("unknown fault {kind}")),
+                    }
+                } else if let Some(pin) = r.gpio {
                     let level = match r.level.ok_or("gpio requires level")? {
                         RawLevel::Word(s) => match s.as_str() {
                             "high" => Level::High,
@@ -238,6 +271,9 @@ impl InputScript {
                     adc: None,
                     volts: None,
                     reset: None,
+                    fault: None,
+                    addr: None,
+                    xor: None,
                 };
                 match ev.at {
                     At::Tick(n) => r.tick = Some(n),
@@ -282,10 +318,21 @@ impl InputScript {
                         r.volts = Some(*volts)
                     }
                     Action::Reset => r.reset = Some(true),
+                    Action::Fault(fault) => match fault {
+                        Fault::SramXor { addr, xor } => {
+                            if *xor == 0 {
+                                return Err("sram-xor requires nonzero xor".into());
+                            }
+                            r.fault = Some(fault.kind_name().into());
+                            r.addr = Some(*addr);
+                            r.xor = Some(*xor);
+                        }
+                        _ => return Err(format!("unsupported fault {}", fault.kind_name())),
+                    },
                 }
-                r
+                Ok(r)
             })
-            .collect();
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(RawScript { version: 1, events })
     }
     pub fn to_toml(&self) -> Result<String, String> {
@@ -299,6 +346,7 @@ impl InputScript {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use essiun_core::fault::Fault;
     use proptest::prelude::*;
     #[test]
     fn parse_actions_and_reject_ambiguous() {
@@ -312,6 +360,46 @@ mod tests {
             InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
             script
         );
+    }
+    #[test]
+    fn sram_fault_round_trips_and_rejects_invalid_fields() {
+        let source = "version=1\n[[event]]\ntick=3\nfault='sram-xor'\naddr=0x20000100\nxor=1\n";
+        let script = InputScript::from_toml(source).unwrap();
+        assert_eq!(
+            script.events[0].action,
+            Action::Fault(Fault::SramXor {
+                addr: 0x2000_0100,
+                xor: 1
+            })
+        );
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+        assert_eq!(
+            InputScript::from_json(&script.to_json().unwrap()).unwrap(),
+            script
+        );
+        for fields in [
+            "xor=0",
+            "xor=1",
+            "addr=536871168\nxor=1\nreset=true",
+            "addr=536871168\nxor=1\nlevel='high'",
+        ] {
+            let input = format!("version=1\n[[event]]\ntick=3\nfault='sram-xor'\n{fields}\n");
+            assert!(InputScript::from_toml(&input).is_err(), "{input}");
+        }
+        let invalid = InputScript {
+            version: 1,
+            events: vec![InputEvent {
+                at: At::Tick(0),
+                action: Action::Fault(Fault::SramXor {
+                    addr: 0x2000_0000,
+                    xor: 0,
+                }),
+            }],
+        };
+        assert!(invalid.to_toml().is_err());
     }
     #[test]
     fn adc_export_floats_parse_to_exact_millivolts() {

@@ -2,6 +2,7 @@ use crate::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use crate::time::fs_to_tick_ceil;
 use essiun_core::board::{BoardControl, UartRxAccept};
 use essiun_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
+use essiun_core::fault::Fault;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEvent {
     pub tick: u64,
@@ -27,6 +28,7 @@ impl InputSchedule {
     pub fn validate(
         &self,
         caps: &InputCapabilities,
+        fault_caps: &essiun_core::fault::FaultCapabilities,
         names: &[String],
         board: &str,
         gpio_in: bool,
@@ -46,6 +48,14 @@ impl InputSchedule {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
                 Action::Reset => !caps.reset,
+                Action::Fault(Fault::SramXor { addr, xor }) => {
+                    *xor == 0
+                        || !fault_caps
+                            .sram
+                            .iter()
+                            .any(|region| *addr >= region.base && *addr - region.base < region.len)
+                }
+                Action::Fault(_) => true,
             };
             if unsupported {
                 if event.source == 0 && gpio_in {
@@ -172,6 +182,7 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::Reset => board.reset()?,
+        Action::Fault(fault) => board.inject_fault(fault)?,
         Action::Uart { port, bytes, baud } => {
             if *port >= 8 || board.input_capabilities().paced_uart_ports & (1 << port) == 0 {
                 return Err(InputError::Unsupported(format!("paced UART {port}")));
@@ -283,6 +294,101 @@ pub(crate) fn source_label(source: usize, index: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use essiun_core::fault::Fault;
+    #[test]
+    fn fault_order_and_unsupported_board() {
+        let fault = Action::Fault(Fault::SramXor {
+            addr: 0x2000_0000,
+            xor: 1,
+        });
+        let mut schedule = InputSchedule::new(
+            vec![vec![
+                InputEvent {
+                    at: At::Tick(2),
+                    action: fault.clone(),
+                },
+                InputEvent {
+                    at: At::Tick(2),
+                    action: Action::Reset,
+                },
+            ]],
+            1,
+            &|_| None,
+        )
+        .unwrap();
+        let due = schedule.pop_due(2);
+        assert_eq!(due[0].action, fault);
+        assert_eq!(due[1].action, Action::Reset);
+        let mut board = Fake { calls: Vec::new() };
+        assert!(matches!(
+            apply(&mut board, &due[0], 2),
+            Err(InputError::Unsupported(_))
+        ));
+        let schedule = InputSchedule::new(
+            vec![vec![InputEvent {
+                at: At::Tick(2),
+                action: fault.clone(),
+            }]],
+            1,
+            &|_| None,
+        )
+        .unwrap();
+        assert!(
+            schedule
+                .validate(
+                    &InputCapabilities::default(),
+                    &Default::default(),
+                    &[],
+                    "fake",
+                    false
+                )
+                .is_err()
+        );
+        let caps = essiun_core::fault::FaultCapabilities {
+            sram: vec![essiun_core::fault::MemRegion {
+                name: "SRAM".into(),
+                base: 0x2000_0000,
+                len: 1,
+            }],
+        };
+        assert!(
+            schedule
+                .validate(&InputCapabilities::default(), &caps, &[], "fake", false)
+                .is_ok()
+        );
+    }
+    #[test]
+    fn recorded_fault_uses_applied_boundary_tick() {
+        let fault = Action::Fault(Fault::SramXor {
+            addr: 0x2000_0000,
+            xor: 1,
+        });
+        let mut log = AppliedLog::default();
+        let ev = ResolvedEvent {
+            tick: 3,
+            seq: 0,
+            source: 0,
+            index: 0,
+            action: fault.clone(),
+        };
+        log.record(
+            &ev,
+            5,
+            &ApplyOutcome {
+                delivered: vec![],
+                continuation: None,
+                warnings: vec![],
+            },
+        );
+        assert_eq!(log.entries[0].applied_tick, 5);
+        assert_eq!(
+            log.to_script().events,
+            vec![InputEvent {
+                at: At::Tick(5),
+                action: fault
+            }]
+        );
+    }
     #[test]
     fn validate_scenario_source_without_a_name() {
         let mut schedule = InputSchedule::new(vec![], 1_000_000, &|_| None).unwrap();
@@ -294,7 +400,13 @@ mod tests {
             action: Action::Reset,
         });
         let error = schedule
-            .validate(&InputCapabilities::default(), &[], "fake", false)
+            .validate(
+                &InputCapabilities::default(),
+                &Default::default(),
+                &[],
+                "fake",
+                false,
+            )
             .unwrap_err();
         assert!(error.contains("scenario request 3"), "{error}");
     }

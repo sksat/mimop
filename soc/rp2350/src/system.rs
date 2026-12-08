@@ -1546,6 +1546,37 @@ fn step_due_pio_and_settle_gpio_with(
 }
 
 impl Rp2350System {
+    pub fn inject_sram_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let addr = u32::try_from(addr)
+            .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
+        if !(0x2000_0000..0x2008_2000).contains(&addr) || xor == 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "SRAM XOR at {addr:#x}"
+            )));
+        }
+        let value = self
+            .bus
+            .sram()
+            .read8(addr)
+            .ok_or_else(|| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?
+            ^ xor;
+        if !self.bus.sram_mut().write8(addr, value) {
+            return Err(InputError::InvalidArgument(format!(
+                "SRAM address {addr:#x}"
+            )));
+        }
+        self.decode_cache = DecodeCache::new();
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff::default();
+        self.poll_lap_cache = None;
+        self.global_monitor.observe_write(Master::Debugger, addr, 1);
+        Ok(())
+    }
     /// Apply the host input word before the next instruction or PIO sample.
     pub fn set_external_gpio_input(&mut self, levels: u64) {
         self.resolved_gpio.set_input(levels as u32);
@@ -6797,6 +6828,16 @@ mod tests {
     }
 
     #[test]
+    fn riscv_selected_system_accepts_sram_fault() {
+        let mut sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        });
+        sys.inject_sram_xor(0x2000_0100, 0x20).unwrap();
+        assert_eq!(sys.bus.sram().read8(0x2000_0100), Some(0x20));
+    }
+
+    #[test]
     fn mixed_arm_riscv() {
         let sys = Rp2350System::with_arch(ArchSel {
             core0: Arch::Arm,
@@ -11671,6 +11712,33 @@ mod tests {
         assert_eq!(sys.write_memory(DC_CODE, &0x2004u16.to_le_bytes()), 2);
         dc_step(&mut sys, 2);
         assert_eq!(f3_state(&sys).reg.r[0], 4);
+    }
+
+    #[test]
+    fn injected_sram_code_matches_step_and_run_until() {
+        let mut step = dc_boot(&[0x2001, 0xE7FD]);
+        let mut batch = dc_boot(&[0x2001, 0xE7FD]);
+        dc_step(&mut step, 2);
+        dc_step(&mut batch, 2);
+        for sys in [&mut step, &mut batch] {
+            sys.inject_sram_xor(u64::from(DC_CODE), 2).unwrap();
+        }
+        dc_step(&mut step, 4);
+        batch.run_until(step.current_tick());
+        assert_eq!(f3_state(&step).reg.r[0], 3);
+        assert_eq!(f3_state(&batch).reg.r[0], 3);
+        assert_eq!(f3_state(&step).reg.pc(), f3_state(&batch).reg.pc());
+    }
+
+    #[test]
+    fn injected_data_is_seen_by_next_load() {
+        let mut sys = dc_boot(&[0x6808, 0xE7FD]);
+        let data = DC_CODE + 0x100;
+        f3_state_mut(&mut sys, 0).reg.r[1] = data;
+        dc_step(&mut sys, 2);
+        sys.inject_sram_xor(u64::from(data), 0x7b).unwrap();
+        dc_step(&mut sys, 1);
+        assert_eq!(f3_state(&sys).reg.r[0], 0x7b);
     }
 
     #[test]

@@ -332,6 +332,29 @@ impl BoardControl for NucleoF411reSystem {
     }
 }
 impl BoardInput for NucleoF411reSystem {
+    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        essiun_core::fault::FaultCapabilities {
+            sram: vec![essiun_core::fault::MemRegion {
+                name: "SRAM".into(),
+                base: 536870912,
+                len: 131072,
+            }],
+        }
+    }
+    fn inject_fault(
+        &mut self,
+        fault: &essiun_core::fault::Fault,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        match fault {
+            essiun_core::fault::Fault::SramXor { addr, xor } => {
+                self.system.inject_sram_xor(*addr, *xor)
+            }
+            _ => Err(essiun_core::board_io::InputError::Unsupported(
+                fault.kind_name().into(),
+            )),
+        }
+    }
+
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,

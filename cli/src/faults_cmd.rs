@@ -1,0 +1,36 @@
+use clap::Args;
+use essiun_core::board_io::BoardInput;
+
+use crate::run::Board;
+
+#[derive(Args)]
+pub struct FaultsArgs {
+    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    pub board: Board,
+    #[arg(long)]
+    pub json: bool,
+}
+
+pub fn cmd_faults(args: &FaultsArgs) -> i32 {
+    let caps = match args.board {
+        Board::Pico => essiun_rp_pico::PicoSystem::new().fault_capabilities(),
+        Board::XiaoRp2040 => essiun_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
+        Board::Pico2 => essiun_rp_pico2::Pico2System::new().fault_capabilities(),
+        Board::XiaoRp2350 => essiun_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
+        Board::ArduinoUno => essiun_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
+        Board::NucleoF411re => essiun_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
+    };
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&caps).unwrap());
+    } else {
+        for region in caps.sram {
+            println!(
+                "{}: {:#x}..{:#x}",
+                region.name,
+                region.base,
+                region.base + region.len
+            );
+        }
+    }
+    0
+}

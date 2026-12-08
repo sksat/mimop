@@ -798,6 +798,29 @@ mod board_io_contract_tests {
 }
 
 impl essiun_core::board_io::BoardInput for Pico2System {
+    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        essiun_core::fault::FaultCapabilities {
+            sram: vec![essiun_core::fault::MemRegion {
+                name: "SRAM".into(),
+                base: 536870912,
+                len: 532480,
+            }],
+        }
+    }
+    fn inject_fault(
+        &mut self,
+        fault: &essiun_core::fault::Fault,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        match fault {
+            essiun_core::fault::Fault::SramXor { addr, xor } => {
+                self.system.inject_sram_xor(*addr, *xor)
+            }
+            _ => Err(essiun_core::board_io::InputError::Unsupported(
+                fault.kind_name().into(),
+            )),
+        }
+    }
+
     fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
         essiun_core::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,

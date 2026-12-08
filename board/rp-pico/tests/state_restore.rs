@@ -1,6 +1,7 @@
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::debug::DebugTarget;
+use essiun_core::fault::Fault;
 use essiun_core::state::{SaveState, StateError};
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
@@ -21,6 +22,57 @@ fn board() -> PicoSystem {
         .load(pc + 12, &0x4003_4000u32.to_le_bytes());
     board.soc_mut().core0.cpu.pc = pc;
     board
+}
+
+#[test]
+fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
+    let mut step = PicoSystem::new();
+    let pc = 0x2000_0100;
+    step.soc_mut()
+        .bus
+        .sram_mut()
+        .load(pc, &[0x01, 0x20, 0xfd, 0xe7]);
+    step.soc_mut().core0.cpu.pc = pc;
+    assert!(BoardSystem::step_one(&mut step));
+    assert!(BoardSystem::step_one(&mut step));
+    assert_eq!(step.soc().core0.cpu.r[0], 1);
+    step.inject_fault(&Fault::SramXor {
+        addr: u64::from(pc),
+        xor: 2,
+    })
+    .unwrap();
+    let bytes = step.save_state().unwrap();
+    let mut batch = PicoSystem::new();
+    batch.restore_state(&bytes).unwrap();
+    for _ in 0..4 {
+        assert!(BoardSystem::step_one(&mut step));
+    }
+    batch.run_until(step.current_tick());
+    assert_eq!(step.soc().core0.cpu.r[0], 3);
+    assert_eq!(step.save_state().unwrap(), batch.save_state().unwrap());
+}
+
+#[test]
+fn injected_data_is_seen_by_next_load() {
+    let mut board = PicoSystem::new();
+    let pc = 0x2000_0100;
+    board
+        .soc_mut()
+        .bus
+        .sram_mut()
+        .load(pc, &[0x08, 0x68, 0xfd, 0xe7]);
+    board.soc_mut().core0.cpu.pc = pc;
+    board.soc_mut().core0.cpu.r[1] = 0x2000_0200;
+    assert!(BoardSystem::step_one(&mut board));
+    assert!(BoardSystem::step_one(&mut board));
+    board
+        .inject_fault(&Fault::SramXor {
+            addr: 0x2000_0200,
+            xor: 0x45,
+        })
+        .unwrap();
+    assert!(BoardSystem::step_one(&mut board));
+    assert_eq!(board.soc().core0.cpu.r[0], 0x45);
 }
 
 #[test]

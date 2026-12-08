@@ -2259,6 +2259,36 @@ impl essiun_core::state::SaveState for Rp2040System {
 }
 
 impl Rp2040System {
+    pub fn inject_sram_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let addr = u32::try_from(addr)
+            .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
+        if !(0x2000_0000..0x2004_2000).contains(&addr) || xor == 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "SRAM XOR at {addr:#x}"
+            )));
+        }
+        let value = self
+            .bus
+            .sram()
+            .read8(addr)
+            .ok_or_else(|| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?
+            ^ xor;
+        if !self.bus.sram_mut().write8(addr, value) {
+            return Err(InputError::InvalidArgument(format!(
+                "SRAM address {addr:#x}"
+            )));
+        }
+        self.core0.invalidate_decode_cache();
+        self.core1.invalidate_decode_cache();
+        self.poll_lap_cache.lap = None;
+        self.poll_ff_armed = false;
+        Ok(())
+    }
     /// Capture architectural state without an envelope.
     pub fn to_state(&self) -> crate::state::Rp2040State {
         let Self {

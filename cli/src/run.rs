@@ -848,6 +848,7 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
         .map_err(|e| e.to_string())?;
     schedule.validate(
         &board.input_capabilities(),
+        &board.fault_capabilities(),
         &source_names,
         board.board_name(),
         args.gpio_in.is_some(),
