@@ -21,14 +21,12 @@ pub struct ObserveState {
     pub seq: u64,
     /// Recent transitions in commit order by sequence modulo four.
     pub transitions: [Transition; 4],
-    /// Wrapping count of committed entries.
-    pub entry_seq: u64,
-    /// Last committed entry: exception number, stacked PC, handler PC.
-    pub entry: (u16, u32, u32),
-    /// Wrapping count of committed returns.
-    pub return_seq: u64,
-    /// Last resumed PC.
-    pub return_pc: u32,
+}
+
+/// Position in an observed step's transition log.
+#[derive(Clone, Copy, Default)]
+pub struct ObserveCursor {
+    seq: u64,
 }
 
 impl std::fmt::Debug for ObserveState {
@@ -39,12 +37,17 @@ impl std::fmt::Debug for ObserveState {
 }
 
 impl ObserveState {
+    /// Snapshot the transition position before an observed step.
+    pub fn cursor(&self) -> ObserveCursor {
+        ObserveCursor { seq: self.seq }
+    }
+
     fn record(&mut self, transition: Transition) {
         self.transitions[self.seq as usize % self.transitions.len()] = transition;
         self.seq = self.seq.wrapping_add(1);
     }
     /// Transitions committed after `old`, in commit order.
-    pub fn since(&self, old: Self) -> impl Iterator<Item = Transition> + '_ {
+    pub fn since(&self, old: ObserveCursor) -> impl Iterator<Item = Transition> + '_ {
         let count = self.seq.wrapping_sub(old.seq);
         debug_assert!(count <= self.transitions.len() as u64);
         (0..count.min(self.transitions.len() as u64)).map(move |offset| {
@@ -54,14 +57,10 @@ impl ObserveState {
     /// Record a completed entry, after the handler PC is installed.
     pub fn entry(&mut self, exception: u16, return_pc: u32, handler_pc: u32) {
         self.record(Transition::Entry(exception, return_pc, handler_pc));
-        self.entry = (exception, return_pc, handler_pc);
-        self.entry_seq = self.entry_seq.wrapping_add(1);
     }
     /// Record a completed return, after the resumed PC is installed.
     pub fn return_to(&mut self, pc: u32) {
         self.record(Transition::Return(pc));
-        self.return_pc = pc;
-        self.return_seq = self.return_seq.wrapping_add(1);
     }
 }
 
@@ -73,10 +72,16 @@ pub fn retires_before_entry(
     old_runnable: bool,
     old_wfe_sleeping: bool,
     new_wfe_sleeping: bool,
-    old: ObserveState,
-    new: ObserveState,
+    old: ObserveCursor,
+    new: &ObserveState,
 ) -> bool {
-    let entry = (new.entry_seq != old.entry_seq).then_some(new.entry);
+    let entry = new
+        .since(old)
+        .filter_map(|transition| match transition {
+            Transition::Entry(n, ret, handler) => Some((n, ret, handler)),
+            _ => None,
+        })
+        .last();
     let sync_fault = entry.is_some_and(|(n, ret, _)| (3..=7).contains(&n) && ret == old_pc);
     let woke_and_ran = old_runnable
         && old_wfe_sleeping
@@ -90,8 +95,8 @@ pub fn retires_before_entry(
 pub fn emit_transitions<O: essiun_core::exec_observe::ExecObserver + ?Sized>(
     obs: &mut O,
     core: u8,
-    old: ObserveState,
-    new: ObserveState,
+    old: ObserveCursor,
+    new: &ObserveState,
     tick: u64,
 ) {
     for transition in new.since(old) {
@@ -111,12 +116,12 @@ mod tests {
     use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
     #[test]
     fn committed_return_precedes_reentry_and_sync_fault_does_not_retire() {
-        let old = ObserveState::default();
-        let mut new = old;
+        let mut new = ObserveState::default();
+        let old = new.cursor();
         new.return_to(0x102);
         new.entry(15, 0x102, 0x200);
         let mut obs = RecordingObserver::default();
-        emit_transitions(&mut obs, 0, old, new, 7);
+        emit_transitions(&mut obs, 0, old, &new, 7);
         assert_eq!(
             obs.events,
             [
@@ -135,17 +140,17 @@ mod tests {
             ]
         );
         assert!(retires_before_entry(
-            0x100, 0x200, true, true, false, false, old, new
+            0x100, 0x200, true, true, false, false, old, &new
         ));
         new.entry(3, 0x100, 0x200);
         assert!(!retires_before_entry(
-            0x100, 0x200, true, true, false, false, old, new
+            0x100, 0x200, true, true, false, false, old, &new
         ));
     }
     #[test]
     fn ring_preserves_two_entries_and_a_return_in_one_step() {
-        let old = ObserveState::default();
-        let mut new = old;
+        let mut new = ObserveState::default();
+        let old = new.cursor();
         new.entry(14, 0x100, 0x200);
         new.return_to(0x100);
         new.entry(15, 0x100, 0x300);

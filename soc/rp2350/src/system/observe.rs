@@ -1,12 +1,11 @@
 //! Architectural observation outside the RP2350 tick path.
 use super::{CpuCore, Rp2350System};
 use essiun_core::exec_observe::ExecObserver;
-use essiun_cortex_m::observe_frame::{emit_transitions, retires_before_entry};
+use essiun_cortex_m::observe_frame::{ObserveCursor, emit_transitions, retires_before_entry};
 
 #[derive(Clone, Copy)]
 struct Before {
     pc: u32,
-    observe: essiun_cortex_m::observe_frame::ObserveState,
     eligible: bool,
     running: bool,
     wfe_sleeping: bool,
@@ -19,7 +18,6 @@ impl Rp2350System {
         if let CpuCore::Arm(cpu) = core {
             Before {
                 pc: cpu.pc(),
-                observe: cpu.observe.as_deref().copied().unwrap_or_default(),
                 running,
                 wfe_sleeping: self.wfe_sleeping[id],
                 eligible: running && !self.wfe_sleeping[id] && !self.wfi_sleeping[id],
@@ -27,7 +25,6 @@ impl Rp2350System {
         } else {
             Before {
                 pc: 0,
-                observe: Default::default(),
                 running,
                 wfe_sleeping: false,
                 eligible: false,
@@ -44,6 +41,14 @@ impl Rp2350System {
         if let CpuCore::Arm(cpu) = &mut self.core1 {
             cpu.observe.get_or_insert_with(Default::default);
         }
+        let cursor = |core: &CpuCore| match core {
+            CpuCore::Arm(cpu) => cpu
+                .observe
+                .as_deref()
+                .map_or_else(ObserveCursor::default, |record| record.cursor()),
+            _ => ObserveCursor::default(),
+        };
+        let cursors = [cursor(&self.core0), cursor(&self.core1)];
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.sysctrl.watchdog.watchdog_deadline() <= tick;
@@ -57,20 +62,10 @@ impl Rp2350System {
         for id in 0..2 {
             let old = before[id];
             let new = after[id];
-            // A watchdog reset can halt the system after the core retired.
-            if retires_before_entry(
-                old.pc,
-                new.pc,
-                old.eligible,
-                old.running,
-                old.wfe_sleeping,
-                new.wfe_sleeping,
-                old.observe,
-                new.observe,
-            ) && (!self.halted || reset_due || new.pc != old.pc)
-            {
-                obs.retired(id as u8, old.pc, tick, 1);
-            }
+            let record = match if id == 0 { &self.core0 } else { &self.core1 } {
+                CpuCore::Arm(cpu) => cpu.observe.as_deref(),
+                _ => None,
+            };
             let reset_selected = reset_due
                 && reset_domains
                     & (if id == 0 {
@@ -79,9 +74,30 @@ impl Rp2350System {
                         (1 << 0) | (1 << 24)
                     })
                     != 0;
+            // A watchdog reset can halt the system after the core retired.
+            let retired = if reset_selected {
+                old.eligible
+                    || (old.running && old.wfe_sleeping && !new.wfe_sleeping && new.pc != old.pc)
+            } else {
+                record.is_some_and(|record| {
+                    retires_before_entry(
+                        old.pc,
+                        new.pc,
+                        old.eligible,
+                        old.running,
+                        old.wfe_sleeping,
+                        new.wfe_sleeping,
+                        cursors[id],
+                        record,
+                    )
+                })
+            };
+            if retired && (!self.halted || reset_due || new.pc != old.pc) {
+                obs.retired(id as u8, old.pc, tick, 1);
+            }
             // The reset event discards the old stack and its transitions.
-            if !reset_selected {
-                emit_transitions(obs, id as u8, old.observe, new.observe, tick + 1);
+            if !reset_selected && let Some(record) = record {
+                emit_transitions(obs, id as u8, cursors[id], record, tick + 1);
             }
             let launched = !before[id].running && after[id].running;
             if reset_selected || launched {

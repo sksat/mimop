@@ -12,7 +12,6 @@ pub(super) struct Observation {
 #[derive(Clone, Copy)]
 struct Before {
     pc: u32,
-    observe: essiun_cortex_m::observe_frame::ObserveState,
     eligible: bool,
     running: bool,
     wfe_sleeping: bool,
@@ -27,10 +26,6 @@ impl Rp2040System {
             && !self.pending_exception_entry[id];
         Before {
             pc: core.cpu.pc,
-            observe: self
-                .observe
-                .as_ref()
-                .map_or_else(Default::default, |record| record.cores[id]),
             running: core.is_running(),
             wfe_sleeping: core.is_wfe_sleeping(),
             runnable,
@@ -42,6 +37,10 @@ impl Rp2040System {
     /// leaves identical PC, SP, and exception state is otherwise ambiguous.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> Option<Tick> {
         self.observe.get_or_insert_with(Default::default);
+        let cursors = [
+            self.observe.as_ref().unwrap().cores[0].cursor(),
+            self.observe.as_ref().unwrap().cores[1].cursor(),
+        ];
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.watchdog.deadline() <= tick;
@@ -57,6 +56,7 @@ impl Rp2040System {
         for id in 0..2 {
             let old = before[id];
             let new = after[id];
+            let record = &self.observe.as_ref().unwrap().cores[id];
             let stalled = id == 1
                 && (self.bus.was_stalled(&MasterId::Cpu1)
                     || (self.bus.contention_count() > contention_before && new.pc == old.pc));
@@ -70,8 +70,8 @@ impl Rp2040System {
                     old.runnable,
                     old.wfe_sleeping,
                     new.wfe_sleeping,
-                    old.observe,
-                    new.observe,
+                    cursors[id],
+                    record,
                 )
                 && !stalled
                 && (!self.halted || new.pc != old.pc)
@@ -83,7 +83,7 @@ impl Rp2040System {
             // A reset discards the interrupted stack, so pre-reset transitions
             // cannot be replayed against the new CPU state.
             if !reset_selected && !psm_reset {
-                emit_transitions(obs, id as u8, old.observe, new.observe, tick + 1);
+                emit_transitions(obs, id as u8, cursors[id], record, tick + 1);
             }
             let launched = !before[id].running && after[id].running;
             if reset_selected || launched || psm_reset {

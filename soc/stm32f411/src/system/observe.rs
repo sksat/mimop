@@ -9,11 +9,11 @@ impl Stm32f411System {
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> bool {
         self.cpu.observe.get_or_insert_with(Default::default);
         let pc = self.cpu.pc();
-        let before = **self.cpu.observe.as_ref().unwrap();
+        let before = self.cpu.observe.as_ref().unwrap().cursor();
         let executed = self.executed;
         let tick = self.tick.0;
         let result = self.step_one();
-        let after = **self.cpu.observe.as_ref().unwrap();
+        let after = self.cpu.observe.as_ref().unwrap();
         let did_execute = self.executed != executed;
         let boundary = match after.since(before).next() {
             Some(Transition::Entry(n, ret, handler)) if ret == pc && !(3..=7).contains(&n) => {
