@@ -554,6 +554,9 @@ pub struct CpuState<P: MainlineProfile> {
     /// and always return the monitor to Open Access; CLREX, exception
     /// entry and exception return clear it too.
     pub local_monitor: Option<ExclusiveTag>,
+    /// Exception transitions committed by cold entry and return paths.
+    #[serde(skip)]
+    pub observe: Option<Box<crate::observe_frame::ObserveState>>,
 }
 
 impl<P: MainlineProfile> Clone for CpuState<P> {
@@ -565,6 +568,7 @@ impl<P: MainlineProfile> Clone for CpuState<P> {
             sev_requested: self.sev_requested,
             coproc: self.coproc.clone(),
             local_monitor: self.local_monitor,
+            observe: self.observe.clone(),
         }
     }
 }

@@ -10,7 +10,6 @@ use essiun_cortex_m::mainline::{
     execute::CpuError,
     state::ExecMode,
 };
-use essiun_cortex_m::observe_frame::ObserveState;
 
 /// Compute the current preemption ceiling from active handlers and masks.
 pub(crate) fn execution_priority(cpu: &CpuState, scs: &Scs) -> i16 {
@@ -84,7 +83,6 @@ pub(crate) fn take(
     cpu: &mut CpuState,
     bus: &mut Stm32f411Bus,
     scs: &mut Scs,
-    observe: &mut Option<Box<ObserveState>>,
     n: u16,
 ) -> Result<(), String> {
     let requested = n;
@@ -114,7 +112,6 @@ pub(crate) fn take(
     if scs.fault_enabled(4) && exec > scs.group_priority(scs.priority(4)) {
         capture |= 1 << 5;
     }
-    let return_pc = cpu.pc();
     let result = {
         let mut wrapper = CpuBus::new(bus, scs, true);
         push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy)
@@ -128,9 +125,6 @@ pub(crate) fn take(
                 scs.record_lazy_fp(address, capture);
             }
             activate(scs, n);
-            if let Some(record) = observe.as_deref_mut() {
-                record.entry(n, return_pc, cpu.pc());
-            }
             Ok(())
         }
         Err(failure) => {
@@ -151,9 +145,6 @@ pub(crate) fn take(
             let (target, vector) = vector(bus, scs, target)?;
             enter_after_failed_stacking(cpu, &failure, target, vector);
             activate(scs, target);
-            if let Some(record) = observe.as_deref_mut() {
-                record.entry(target, return_pc, cpu.pc());
-            }
             Ok(())
         }
     }
@@ -164,7 +155,6 @@ pub(crate) fn return_from(
     cpu: &mut CpuState,
     bus: &mut Stm32f411Bus,
     scs: &mut Scs,
-    observe: &mut Option<Box<ObserveState>>,
     instruction_pc: u32,
 ) -> Result<(), String> {
     let value = cpu.pc();
@@ -178,7 +168,7 @@ pub(crate) fn return_from(
         || (value & 8 == 0 && scs.active_count() <= 1)
     {
         cpu.set_pc(instruction_pc);
-        return fault(cpu, bus, scs, observe, 6, 1 << 18, None);
+        return fault(cpu, bus, scs, 6, 1 << 18, None);
     }
     scs.set_system_active(current, false);
     if current >= 16 {
@@ -194,20 +184,15 @@ pub(crate) fn return_from(
     scs.set_vectactive(0);
     if let Some(next) = choose(cpu, scs) {
         let (next, handler) = vector(bus, scs, next)?;
-        enter_tail_chained(cpu, next, handler, value);
-        // A tail chain leaves the frame stacked; peek its PC only when observed.
-        if let Some(record) = observe.as_deref_mut() {
-            let frame_sp = if value & 4 != 0 {
-                cpu.sp_process()
-            } else {
-                cpu.sp_main()
-            };
-            let return_pc = bus
-                .peek(frame_sp.wrapping_add(24), 4)
-                .unwrap_or(instruction_pc);
-            record.return_to(return_pc & !1);
-            record.entry(next, return_pc, cpu.pc());
-        }
+        let frame_sp = if value & 4 != 0 {
+            cpu.sp_process()
+        } else {
+            cpu.sp_main()
+        };
+        let return_pc = bus
+            .peek(frame_sp.wrapping_add(24), 4)
+            .unwrap_or(instruction_pc);
+        enter_tail_chained(cpu, next, handler, value, return_pc, true);
         activate(scs, next);
         return Ok(());
     }
@@ -248,12 +233,9 @@ pub(crate) fn return_from(
                     scs.nvic.set_active((current - 16) as usize, true);
                 }
                 scs.set_vectactive(current);
-                return fault(cpu, bus, scs, observe, 6, 1 << 18, None);
+                return fault(cpu, bus, scs, 6, 1 << 18, None);
             }
             scs.set_vectactive(cpu.exception_number);
-            if let Some(record) = observe.as_deref_mut() {
-                record.return_to(cpu.pc());
-            }
             Ok(())
         }
         Ok(false) => Ok(()),
@@ -268,13 +250,10 @@ pub(crate) fn return_from(
                 ));
             }
             let (target, handler) = vector(bus, scs, target)?;
-            enter_tail_chained(cpu, target, handler, value);
-            if let Some(record) = observe.as_deref_mut() {
-                let return_pc = bus
-                    .peek(frame_sp.wrapping_add(24), 4)
-                    .unwrap_or(instruction_pc);
-                record.entry(target, return_pc, cpu.pc());
-            }
+            let return_pc = bus
+                .peek(frame_sp.wrapping_add(24), 4)
+                .unwrap_or(instruction_pc);
+            enter_tail_chained(cpu, target, handler, value, return_pc, false);
             activate(scs, target);
             Ok(())
         }
@@ -296,7 +275,6 @@ pub(crate) fn fault(
     cpu: &mut CpuState,
     bus: &mut Stm32f411Bus,
     scs: &mut Scs,
-    observe: &mut Option<Box<ObserveState>>,
     primary: u16,
     bits: u32,
     bfar: Option<u32>,
@@ -312,7 +290,7 @@ pub(crate) fn fault(
             cpu.pc()
         ));
     }
-    take(cpu, bus, scs, observe, target)
+    take(cpu, bus, scs, target)
 }
 
 /// Map CPU errors to configurable fault status and vectors.

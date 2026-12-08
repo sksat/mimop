@@ -1060,7 +1060,20 @@ pub fn deliver_unstacking_fault<Ctx, B: BusAccessor<Ctx>>(
         return Err(lockup(core, state, scs, cause));
     };
     let (target, vector) = fetch_vector(core, state, bus, ctx, scs, target, exec)?;
-    enter_tail_chained(state, target.number(), vector, exc_return);
+    let frame_sp = if exc_return & 4 != 0 {
+        state.sp_process()
+    } else {
+        state.sp_main()
+    };
+    // The frame stays stacked; read its PC only when observed so plain
+    // execution makes no extra bus access.
+    let return_pc = if state.observe.is_some() {
+        bus.read32(ctx, frame_sp.wrapping_add(24))
+            .unwrap_or(state.pc())
+    } else {
+        state.pc()
+    };
+    enter_tail_chained(state, target.number(), vector, exc_return, return_pc, false);
     activate(scs, nvic, target);
     Ok(target)
 }

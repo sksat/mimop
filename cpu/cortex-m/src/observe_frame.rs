@@ -52,20 +52,12 @@ impl ObserveState {
         })
     }
     /// Record a completed entry, after the handler PC is installed.
-    // Called from SoC exception commit sites that inline into the hot run
-    // loops; keeping the recorder out of line leaves those loops' codegen as
-    // it is without an observer (RP2350 DMA workloads moved +5-6% Ir/tick
-    // when this was inlined).
-    #[cold]
-    #[inline(never)]
     pub fn entry(&mut self, exception: u16, return_pc: u32, handler_pc: u32) {
         self.record(Transition::Entry(exception, return_pc, handler_pc));
         self.entry = (exception, return_pc, handler_pc);
         self.entry_seq = self.entry_seq.wrapping_add(1);
     }
     /// Record a completed return, after the resumed PC is installed.
-    #[cold]
-    #[inline(never)]
     pub fn return_to(&mut self, pc: u32) {
         self.record(Transition::Return(pc));
         self.return_pc = pc;
