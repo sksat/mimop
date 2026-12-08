@@ -1,4 +1,5 @@
 //! Single-core Cortex-M4F machine.
+mod observe;
 use crate::{
     bus::Stm32f411Bus,
     cpu::{CpuState, DecodeCache},

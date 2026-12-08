@@ -10,6 +10,7 @@
 //! LED-blink / UART firmware. NVIC, DMA, PIO and the RISC-V core arrive
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
+mod observe;
 use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};

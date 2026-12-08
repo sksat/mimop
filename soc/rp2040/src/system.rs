@@ -1,3 +1,4 @@
+mod observe;
 pub mod reset;
 mod sysctrl;
 use std::collections::HashMap;

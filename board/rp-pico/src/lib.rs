@@ -494,6 +494,17 @@ impl essiun_core::board::BoardSystem for PicoSystem {
         PicoSystem::step_one(self).is_some()
     }
 
+    fn step_one_observed(
+        &mut self,
+        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        let tick = self.system.step_one_observed(obs);
+        if let Some(circuit) = &mut self.circuit {
+            circuit.propagate_output(u64::from(self.system.pin_levels()));
+        }
+        Ok(tick.is_some())
+    }
+
     fn run_until(&mut self, limit: Tick) {
         PicoSystem::run_until(self, limit);
     }

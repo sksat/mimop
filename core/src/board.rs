@@ -5,6 +5,7 @@
 //! See DESIGN.md §10.3.
 
 use crate::assert_dsl::MemWidth;
+use crate::exec_observe::ExecObserver;
 pub use crate::lenient_mmio::MmioPolicy;
 use crate::rtt_poller::RttCapability;
 use crate::time::Tick;
@@ -26,6 +27,12 @@ pub trait BoardSystem {
 
     /// Execute one scheduler step. Returns `true` if progress was made.
     fn step_one(&mut self) -> bool;
+
+    /// Single-step execution with architectural instruction and exception events.
+    fn step_one_observed(&mut self, obs: &mut dyn ExecObserver) -> Result<bool, String> {
+        let _ = obs;
+        Err("execution observation is not supported on this board".into())
+    }
 
     /// Run until the given tick limit. Stops early on halt.
     fn run_until(&mut self, limit: Tick);
@@ -842,6 +849,17 @@ mod tests {
             pio: "{}".into(),
             caps: "{}".into(),
         }
+    }
+
+    #[test]
+    fn observation_defaults_to_unsupported() {
+        let mut sys = dummy("stubby", 0);
+        let mut obs = crate::exec_observe::RecordingObserver::default();
+        assert_eq!(
+            sys.step_one_observed(&mut obs),
+            Err("execution observation is not supported on this board".into())
+        );
+        assert!(obs.events.is_empty());
     }
 
     #[test]

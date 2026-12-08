@@ -233,6 +233,13 @@ impl BoardSystem for XiaoRp2350System {
         self.system.step_one()
     }
 
+    fn step_one_observed(
+        &mut self,
+        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        Ok(self.system.step_one_observed(obs))
+    }
+
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);
     }

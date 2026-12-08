@@ -300,7 +300,15 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
-        self.step_inner(board, true)
+        self.step_inner(board, true, |board| Ok(board.step_one()))
+    }
+    /// Execute one board step while collecting architectural execution events.
+    pub fn step_observed<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        self.step_inner(board, true, |board| board.step_one_observed(obs))
     }
     /// Step without applying inputs at the new boundary, so an observer can
     /// sample that boundary before applying scheduled and scenario inputs.
@@ -308,13 +316,18 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
-        self.step_inner(board, false)
+        self.step_inner(board, false, |board| Ok(board.step_one()))
     }
-    fn step_inner<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    fn step_inner<B, F>(
         &mut self,
         board: &mut B,
         apply_final: bool,
-    ) -> Result<bool, String> {
+        step: F,
+    ) -> Result<bool, String>
+    where
+        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        F: FnOnce(&mut B) -> Result<bool, String>,
+    {
         let applied = if !board.is_halted() {
             self.apply_due(board)?
         } else {
@@ -329,7 +342,7 @@ impl<'a> Session<'a> {
         if board.is_halted() {
             return Ok(false);
         }
-        if !board.step_one() {
+        if !step(board)? {
             return Ok(false);
         }
         self.drain_uart(board)?;
@@ -466,6 +479,18 @@ mod tests {
                 self.tick += if self.tick.is_multiple_of(2) { 2 } else { 3 };
                 true
             }
+        }
+        fn step_one_observed(
+            &mut self,
+            obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        ) -> Result<bool, String> {
+            let pc = self.tick as u32 * 2;
+            let tick = self.tick;
+            let progress = self.step_one();
+            if progress {
+                obs.retired(0, pc, tick, 1);
+            }
+            Ok(progress)
         }
         fn run_until(&mut self, limit: Tick) {
             self.calls.push(limit.0);
@@ -618,6 +643,33 @@ mod tests {
         assert_eq!(s.uart_tx(0), b"ok\n");
         assert_eq!(s.uart_tx(0), b"ok\n");
         assert_eq!(s.finish(&mut b).unwrap().uart_tx[0], b"ok\n");
+    }
+    #[test]
+    fn observed_step_preserves_uart_and_recording() {
+        let mut plain_board = board(100);
+        let mut seen_board = board(100);
+        plain_board.tx = b"ok\n".to_vec();
+        seen_board.tx = b"ok\n".to_vec();
+        let mut plain_vcd = Vec::new();
+        let mut seen_vcd = Vec::new();
+        let mut plain = Session::new(SessionOptions { step_mode: true });
+        let mut seen = Session::new(SessionOptions { step_mode: true });
+        plain
+            .start_recording(&mut plain_board, &mut plain_vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        seen.start_recording(&mut seen_board, &mut seen_vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        assert!(plain.step(&mut plain_board).unwrap());
+        let mut obs = essiun_core::exec_observe::RecordingObserver::default();
+        assert!(seen.step_observed(&mut seen_board, &mut obs).unwrap());
+        assert_eq!(plain.uart_tx(0), seen.uart_tx(0));
+        assert_eq!(plain_board.tick, seen_board.tick);
+        assert_eq!(
+            plain.finish(&mut plain_board).unwrap().uart_tx[0],
+            seen.finish(&mut seen_board).unwrap().uart_tx[0]
+        );
+        assert_eq!(plain_vcd, seen_vcd);
+        assert_eq!(obs.events.len(), 1);
     }
     #[test]
     fn reset_applies_at_boundary_without_rewinding_uart_tee() {

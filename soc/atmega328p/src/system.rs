@@ -2,6 +2,7 @@
 //!
 //! Owns CPU, flash, data bus, GPIO, and USART. Provides step_one() scheduler.
 
+mod observe;
 use essiun_core::board::UartRxAccept;
 use essiun_core::time::Tick;
 
