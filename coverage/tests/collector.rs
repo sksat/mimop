@@ -1,0 +1,153 @@
+use essiun_core::exec_observe::ExecObserver;
+use essiun_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json};
+use proptest::prelude::*;
+
+fn firmware(isa: Isa, words: &[u16]) -> FirmwareInfo {
+    FirmwareInfo {
+        isa,
+        image: CodeImage::from_bytes(0, words.iter().flat_map(|w| w.to_le_bytes()).collect()),
+        symbols: Symbols::default(),
+        lines: None,
+        lines_error: Some("synthetic firmware has no line table".into()),
+    }
+}
+
+#[test]
+fn call_return_and_idle() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0, 0]));
+    c.retired(0, 0, 0, 2);
+    c.retired(0, 4, 4, 1);
+    c.retired(0, 2, 7, 1);
+    c.finish(10);
+    assert_eq!(c.instruction_hits(), vec![(0, 1), (2, 1), (4, 1)]);
+    assert_eq!(
+        folded::write(&c),
+        "core0;[unknown] 3\ncore0;[unknown];[idle] 2\ncore0;[unknown];[unknown] 1\ncore0;[unknown];[unknown];[idle] 4\n"
+    );
+    assert!(json::coverage(&c).contains("\"addr\":4"));
+}
+
+#[test]
+fn reset_and_exception_tail_chain() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0, 0]));
+    c.retired(0, 0, 0, 1);
+    c.exception_entry(0, 5, 2, 0, 2);
+    c.exception_entry(0, 6, 2, 0, 3);
+    c.retired(0, 0, 4, 1);
+    c.retired(0, 2, 6, 1);
+    c.core_reset(0, 0, 8);
+    c.finish(10);
+    let out = folded::write(&c);
+    assert!(out.contains("[exception_6]"));
+    assert!(!out.contains("[exception_5];[unknown];[exception_6]"));
+    assert_eq!(c.instruction_hits(), vec![(0, 2), (2, 1)]);
+}
+
+proptest! { #[test] fn folded_weight_sum(events in prop::collection::vec((0u8..3,1u32..5,0u8..3),1..100)) { let mut c=Collector::new(firmware(Isa::Avr,&[])); let mut ticks=[0u64;3]; let mut first=[None;3]; for (core,duration,kind) in events { let i=core as usize; let tick=ticks[i]+u64::from(duration%3); first[i].get_or_insert(tick); match kind { 0=>c.core_reset(core,0,tick), 1=>c.exception_entry(core,1,2,0,tick), _=>c.retired(core,0,tick,duration) } ticks[i]=tick+if kind==2 { u64::from(duration) } else { 0 }; } let end=*ticks.iter().max().unwrap()+3; c.finish(end); let mut sums=[0u64;3]; for line in folded::write(&c).lines() { let (stack,weight)=line.rsplit_once(' ').unwrap(); let core=stack.as_bytes()[4]-b'0'; sums[core as usize]+=weight.parse::<u64>().unwrap(); } for i in 0..3 { if let Some(start)=first[i] { prop_assert_eq!(sums[i],end-start); } } } }
+#[test]
+fn stack_cap_marks_truncation() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0]));
+    for tick in 0..260 {
+        c.retired(0, 0, tick, 1);
+    }
+    c.finish(261);
+    assert!(
+        folded::write(&c)
+            .lines()
+            .any(|line| line.starts_with("core0;[truncated];"))
+    );
+}
+
+#[test]
+fn nested_return_unwinds_all_frames() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0, 0xd000, 0, 0]));
+    c.retired(0, 0, 0, 1);
+    c.retired(0, 4, 1, 1);
+    c.retired(0, 8, 2, 1);
+    c.retired(0, 2, 3, 1);
+    c.finish(4);
+    assert!(folded::write(&c).contains("core0;[unknown] 2"));
+}
+
+#[test]
+fn recursive_calls_pop_one_frame_per_return() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0]));
+    c.retired(0, 0, 0, 1);
+    c.retired(0, 0, 1, 1);
+    c.retired(0, 2, 2, 1);
+    c.retired(0, 2, 3, 1);
+    c.finish(4);
+    assert_eq!(
+        folded::write(&c),
+        "core0;[unknown] 2\ncore0;[unknown];[unknown] 2\n"
+    );
+}
+
+fn lined_firmware() -> FirmwareInfo {
+    use essiun_coverage::lines::{LineRow, LineTable};
+
+    let mut firmware = firmware(Isa::Avr, &vec![0; 1_000]);
+    firmware.lines = Some(LineTable {
+        rows: (0..1_000)
+            .map(|index| LineRow {
+                start: index * 2,
+                end: index * 2 + 2,
+                file: "synthetic.c".into(),
+                line: index + 1,
+            })
+            .collect(),
+    });
+    firmware.lines_error = None;
+    firmware
+}
+
+#[test]
+fn identical_streams_have_identical_exports() {
+    use essiun_coverage::lcov;
+
+    let mut first = Collector::new(lined_firmware());
+    let mut second = Collector::new(lined_firmware());
+    for collector in [&mut first, &mut second] {
+        for index in 0..2_000u32 {
+            let core = (index % 2) as u8;
+            collector.retired(core, (index * 37 % 1_000) * 2, u64::from(index) * 2, 1);
+        }
+        collector.finish(4_002);
+    }
+    let exports = |collector: &Collector| {
+        (
+            lcov::write(collector, Some("synthetic")).unwrap(),
+            json::coverage(collector),
+            json::profile(collector),
+            folded::write(collector),
+        )
+    };
+    assert_eq!(exports(&first), exports(&second));
+}
+
+#[test]
+fn large_stream_scales() {
+    use essiun_coverage::lcov;
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut collector = Collector::new(lined_firmware());
+    for index in 0..100_000u32 {
+        collector.retired(0, (index % 1_000) * 2, u64::from(index), 1);
+    }
+    collector.finish(100_000);
+    assert_eq!(collector.instruction_hits().len(), 1_000);
+    assert_eq!(
+        lcov::write(&collector, None)
+            .unwrap()
+            .matches("DA:")
+            .count(),
+        1_000
+    );
+    assert!(json::coverage(&collector).contains("\"count\":100"));
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "scaling smoke test took {:?}",
+        start.elapsed()
+    );
+}
