@@ -33,6 +33,7 @@ fn reset_and_exception_tail_chain() {
     let mut c = Collector::new(firmware(Isa::Avr, &[0, 0]));
     c.retired(0, 0, 0, 1);
     c.exception_entry(0, 5, 2, 0, 2);
+    c.exception_return(0, 2, 3);
     c.exception_entry(0, 6, 2, 0, 3);
     c.retired(0, 0, 4, 1);
     c.retired(0, 2, 6, 1);
@@ -42,6 +43,57 @@ fn reset_and_exception_tail_chain() {
     assert!(out.contains("[exception_6]"));
     assert!(!out.contains("[exception_5];[unknown];[exception_6]"));
     assert_eq!(c.instruction_hits(), vec![(0, 2), (2, 1)]);
+}
+
+#[test]
+fn shared_return_address_does_not_pop_exception() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0, 0, 0]));
+    c.retired(0, 0, 0, 1);
+    c.exception_entry(0, 5, 2, 4, 1);
+    c.retired(0, 2, 1, 1);
+    c.exception_return(0, 2, 2);
+    c.retired(0, 2, 2, 1);
+    c.finish(3);
+    let out = folded::write(&c);
+    assert!(
+        out.lines()
+            .any(|line| line.contains("[exception_5]") && line.ends_with(" 1"))
+    );
+    assert_eq!(
+        out.lines()
+            .filter(|line| line.contains("[exception_5]"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn exception_return_unwinds_call_at_same_return_address() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0, 0, 0]));
+    c.retired(0, 0, 0, 1);
+    c.retired(0, 6, 1, 1);
+    c.exception_entry(0, 5, 2, 4, 2);
+    c.retired(0, 4, 2, 1);
+    c.exception_return(0, 2, 3);
+    c.retired(0, 2, 3, 1);
+    c.retired(0, 4, 4, 1);
+    c.finish(5);
+    assert_eq!(
+        folded::write(&c),
+        "core0;[unknown] 3\ncore0;[unknown];[unknown] 1\ncore0;[unknown];[unknown];[exception_5];[unknown] 1\n"
+    );
+}
+
+#[test]
+fn boundary_rewind_never_counts_phantom_idle() {
+    let mut c = Collector::new(firmware(Isa::Avr, &[0]));
+    c.retired(0, 0, 0, 3);
+    c.exception_entry(0, 1, 2, 4, 1);
+    c.exception_return(0, 2, 1);
+    c.core_reset(0, 0, 1);
+    c.board_reset(1);
+    c.finish(4);
+    assert_eq!(c.summary().profile_ticks, 4);
 }
 
 #[test]
@@ -67,7 +119,44 @@ fn dense_and_sparse_hits_merge_in_address_order() {
     assert_eq!(c.core_hits(0).unwrap().get(&0x100), Some(&1));
 }
 
-proptest! { #[test] fn folded_weight_sum(events in prop::collection::vec((0u8..3,1u32..5,0u8..3),1..100)) { let mut c=Collector::new(firmware(Isa::Avr,&[])); let mut ticks=[0u64;3]; let mut first=[None;3]; for (core,duration,kind) in events { let i=core as usize; let tick=ticks[i]+u64::from(duration%3); first[i].get_or_insert(tick); match kind { 0=>c.core_reset(core,0,tick), 1=>c.exception_entry(core,1,2,0,tick), _=>c.retired(core,0,tick,duration) } ticks[i]=tick+if kind==2 { u64::from(duration) } else { 0 }; } let end=*ticks.iter().max().unwrap()+3; c.finish(end); let mut sums=[0u64;3]; for line in folded::write(&c).lines() { let (stack,weight)=line.rsplit_once(' ').unwrap(); let core=stack.as_bytes()[4]-b'0'; sums[core as usize]+=weight.parse::<u64>().unwrap(); } for i in 0..3 { if let Some(start)=first[i] { prop_assert_eq!(sums[i],end-start); } } } }
+fn run_weight_stream(events: Vec<(u8, u32, u8)>) -> ([u64; 3], [Option<u64>; 3], u64) {
+    let mut c = Collector::new(firmware(Isa::Avr, &[]));
+    let mut ticks = [0u64; 3];
+    let mut first = [None; 3];
+    for (core, duration, kind) in events {
+        let i = core as usize;
+        let tick = ticks[i] + u64::from(duration % 3);
+        first[i].get_or_insert(tick);
+        match kind {
+            0 => c.core_reset(core, 0, tick),
+            1 => c.exception_entry(core, 1, 2, 0, tick),
+            2 => c.retired(core, 0, tick, duration),
+            _ => c.exception_return(core, 2, tick),
+        }
+        ticks[i] = tick + if kind == 2 { u64::from(duration) } else { 0 };
+    }
+    let end = *ticks.iter().max().unwrap() + 3;
+    c.finish(end);
+    let mut sums = [0u64; 3];
+    for line in folded::write(&c).lines() {
+        let (stack, weight) = line.rsplit_once(' ').unwrap();
+        let core = stack.as_bytes()[4] - b'0';
+        sums[core as usize] += weight.parse::<u64>().unwrap();
+    }
+    (sums, first, end)
+}
+
+proptest! {
+    #[test]
+    fn folded_weight_sum(events in prop::collection::vec((0u8..3, 1u32..5, 0u8..4), 1..100)) {
+        let (sums, first, end) = run_weight_stream(events);
+        for i in 0..3 {
+            if let Some(start) = first[i] {
+                prop_assert_eq!(sums[i], end - start);
+            }
+        }
+    }
+}
 #[test]
 fn stack_cap_marks_truncation() {
     let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0]));

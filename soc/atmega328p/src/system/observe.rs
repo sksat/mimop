@@ -13,6 +13,7 @@ impl Atmega328pSystem {
         let i_enabled = self.cpu.flag(SREG_I);
         let tick = self.current_tick.0;
         let wdrf = self.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0;
+        let reti = self.flash.get(pc as usize * 2..pc as usize * 2 + 2) == Some(&[0x18, 0x95][..]);
         let result = self.step_one();
         let delta = self.current_tick.0.saturating_sub(tick);
         // The entry's return-address push is the last stack write of the
@@ -32,6 +33,9 @@ impl Atmega328pSystem {
         });
         if result.is_some() && !self.halted {
             obs.retired(0, pc * 2, tick, cycles as u32);
+            if reti {
+                obs.exception_return(0, self.cpu.pc * 2, tick + cycles);
+            }
         }
         if entry {
             let lo = self.bus.peek_u8(self.cpu.sp.wrapping_add(1) as u32);

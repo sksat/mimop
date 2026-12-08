@@ -53,6 +53,156 @@ fn fixture() -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
 }
 
 #[test]
+fn pico_branch_call_graph_has_exact_counts_and_weights() {
+    let Some((_firmware_dir, fw)) = fixture_from("coverage_branch_call") else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-branch-call");
+    let lcov = dir.join("branch.lcov");
+    let folded = dir.join("branch.folded");
+    let profile = dir.join("branch.profile.json");
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "pico",
+        "--steps",
+        "34",
+        "--coverage",
+        lcov.to_str().unwrap(),
+        "--profile-folded",
+        folded.to_str().unwrap(),
+        "--profile-json",
+        profile.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lcov = std::fs::read_to_string(lcov).unwrap();
+    let lines: Vec<_> = lcov
+        .lines()
+        .filter(|line| line.starts_with("DA:") || line.starts_with("FNDA:"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "FNDA:1,reset_handler",
+            "FNDA:4,classify",
+            "DA:10,1",
+            "DA:11,1",
+            "DA:13,4",
+            "DA:14,4",
+            "DA:15,4",
+            "DA:16,0",
+            "DA:22,4",
+            "DA:23,4",
+            "DA:24,4",
+            "DA:25,2",
+            "DA:26,2",
+            "DA:28,2",
+            "DA:29,2",
+        ]
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+    assert_eq!(
+        value["cores"][0]["functions"],
+        serde_json::json!([
+            {"name":"classify","self_ticks":20,"retired":20},
+            {"name":"reset_handler","self_ticks":14,"retired":14},
+        ])
+    );
+    assert_eq!(
+        std::fs::read_to_string(folded).unwrap(),
+        "core0;reset_handler 14\ncore0;reset_handler;classify 20\n"
+    );
+}
+
+#[test]
+fn avr_branch_call_graph_has_exact_counts_and_weights() {
+    let Some(firmware) =
+        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "coverage_branch_call")
+    else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-avr-branch-call");
+    let elf = dir.join("branch.elf");
+    let coverage = dir.join("branch.json");
+    let folded = dir.join("branch.folded");
+    let profile = dir.join("branch.profile.json");
+    std::fs::write(&elf, firmware).unwrap();
+    let out = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+        "--steps",
+        "40",
+        "--coverage-json",
+        coverage.to_str().unwrap(),
+        "--profile-folded",
+        folded.to_str().unwrap(),
+        "--profile-json",
+        profile.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hits: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(coverage).unwrap()).unwrap();
+    let actual: Vec<_> = hits["instructions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["addr"].as_u64().unwrap(),
+                row["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (0, 1),
+            (2, 1),
+            (4, 1),
+            (6, 1),
+            (8, 1),
+            (10, 1),
+            (12, 4),
+            (14, 4),
+            (16, 4),
+            (20, 4),
+            (22, 4),
+            (24, 4),
+            (26, 2),
+            (28, 2),
+            (30, 2),
+            (32, 2),
+            (34, 2),
+        ]
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+    assert_eq!(
+        value["cores"][0]["functions"],
+        serde_json::json!([
+            {"name":"classify","self_ticks":36,"retired":22},
+            {"name":"__ctors_end","self_ticks":29,"retired":18},
+        ])
+    );
+    assert_eq!(
+        std::fs::read_to_string(folded).unwrap(),
+        "core0;ctors_end 29\ncore0;ctors_end;classify 36\n"
+    );
+}
+
+#[test]
 fn pico_outputs_are_exact_and_repeatable() {
     let Some((_firmware_dir, fw)) = fixture() else {
         return;
@@ -400,34 +550,41 @@ fn other_boards_export_observed_execution() {
         };
         let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-coverage-{board}"));
         let elf = dir.join("firmware.elf");
-        let coverage = dir.join("coverage.json");
-        let folded = dir.join("profile.folded");
         std::fs::write(&elf, firmware).unwrap();
-        let out = run(&[
-            "run",
-            elf.to_str().unwrap(),
-            "--board",
-            board,
-            "--timeout",
-            "500",
-            "--coverage-json",
-            coverage.to_str().unwrap(),
-            "--profile-folded",
-            folded.to_str().unwrap(),
-        ]);
-        assert!(
-            out.status.success(),
-            "{board}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let value: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(coverage).unwrap()).unwrap();
-        assert!(
-            !value["instructions"].as_array().unwrap().is_empty(),
-            "{board}"
-        );
-        let stacks = std::fs::read_to_string(folded).unwrap();
-        assert!(stacks.contains(symbol), "{board}: {stacks}");
+        let mut previous = None;
+        for index in 0..2 {
+            let coverage = dir.join(format!("coverage-{index}.json"));
+            let folded = dir.join(format!("profile-{index}.folded"));
+            let out = run(&[
+                "run",
+                elf.to_str().unwrap(),
+                "--board",
+                board,
+                "--timeout",
+                "500",
+                "--coverage-json",
+                coverage.to_str().unwrap(),
+                "--profile-folded",
+                folded.to_str().unwrap(),
+            ]);
+            assert!(
+                out.status.success(),
+                "{board}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let coverage = std::fs::read(coverage).unwrap();
+            let folded = std::fs::read(folded).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&coverage).unwrap();
+            assert!(
+                !value["instructions"].as_array().unwrap().is_empty(),
+                "{board}"
+            );
+            assert!(String::from_utf8_lossy(&folded).contains(symbol), "{board}");
+            if let Some(first) = &previous {
+                assert_eq!(&(coverage.clone(), folded.clone()), first, "{board}");
+            }
+            previous = Some((coverage, folded));
+        }
     }
 }
 
@@ -464,4 +621,134 @@ fn timer_irq_profile_contains_exception_and_handler() {
             .any(|line| line.contains(";[exception_16];timer_irq_handler ")),
         "{stacks}"
     );
+}
+
+#[test]
+fn repeated_irq_unwinds_to_thread_without_stack_growth() {
+    let Some((_firmware_dir, fw)) = fixture_from("coverage_repeat_irq") else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-repeat-irq");
+    let folded = dir.join("repeat.folded");
+    let profile = dir.join("repeat.profile.json");
+    let out = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "pico",
+        "--steps",
+        "2000",
+        "--profile-folded",
+        folded.to_str().unwrap(),
+        "--profile-json",
+        profile.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stacks = std::fs::read_to_string(folded).unwrap();
+    assert!(
+        stacks.contains("[exception_15];systick_handler"),
+        "{stacks}"
+    );
+    assert!(stacks.contains("thread_only"), "{stacks}");
+    assert!(!stacks.contains("[truncated]"), "{stacks}");
+    assert!(
+        stacks
+            .lines()
+            .all(|line| line.split(' ').next().unwrap().split(';').count() <= 6),
+        "{stacks}"
+    );
+    let handler_ticks: u64 = stacks
+        .lines()
+        .filter(|line| line.contains("[exception_15]"))
+        .map(|line| line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap())
+        .sum();
+    assert!(handler_ticks > 100, "{stacks}");
+    assert!(
+        !stacks
+            .lines()
+            .any(|line| line.contains("[exception_15];thread_only")),
+        "{stacks}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+    let total: u64 = stacks
+        .lines()
+        .map(|line| line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(total, value["cores"][0]["total_ticks"].as_u64().unwrap());
+    assert_eq!(
+        total,
+        value["end_tick"].as_u64().unwrap() - value["cores"][0]["first_tick"].as_u64().unwrap()
+    );
+}
+
+#[test]
+fn pico_dual_core_profiles_distinct_core1_function() {
+    let Some(firmware) =
+        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "multicore_simple")
+    else {
+        return;
+    };
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-dual-core");
+    let elf = dir.join("dual.elf");
+    let folded = dir.join("dual.folded");
+    let profile = dir.join("dual.profile.json");
+    std::fs::write(&elf, firmware).unwrap();
+    let out = run(&[
+        "run",
+        elf.to_str().unwrap(),
+        "--board",
+        "pico",
+        "--steps",
+        "200",
+        "--profile-folded",
+        folded.to_str().unwrap(),
+        "--profile-json",
+        profile.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stacks = std::fs::read_to_string(folded).unwrap();
+    assert!(
+        stacks
+            .lines()
+            .any(|line| line.starts_with("core1;core1_main ")),
+        "{stacks}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+    let end = value["end_tick"].as_u64().unwrap();
+    assert_eq!(end, 200);
+    assert_eq!(
+        value["cores"][0]["functions"],
+        serde_json::json!([
+            {"name": "core0_main", "self_ticks": 200, "retired": 200},
+        ])
+    );
+    assert_eq!(
+        value["cores"][1]["functions"],
+        serde_json::json!([
+            {"name": "core1_main", "self_ticks": 181, "retired": 181},
+        ])
+    );
+    assert_eq!(value["cores"][0]["total_ticks"], 200);
+    assert_eq!(value["cores"][1]["total_ticks"], 182);
+    assert_eq!(value["cores"][1]["idle_ticks"], 1);
+    for core in 0..2 {
+        let data = &value["cores"][core];
+        let total: u64 = stacks
+            .lines()
+            .filter(|line| line.starts_with(&format!("core{core};")))
+            .map(|line| line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap())
+            .sum();
+        assert_eq!(total, data["total_ticks"].as_u64().unwrap());
+        assert_eq!(total, end - data["first_tick"].as_u64().unwrap());
+    }
 }

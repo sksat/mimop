@@ -69,7 +69,13 @@ fn fixture(source: &str, assembler: &str, args: &[&str]) -> Option<Vec<u8>> {
 
 #[test]
 fn arm_dwarf_and_determinism() {
-    let source = ".syntax unified\n.thumb\n.text\n.global start\n.type start,%function\nstart:\n bl target\n nop\n.size start,.-start\n.global target\n.type target,%function\ntarget:\n bx lr\n nop\n.size target,.-target\n";
+    let source = concat!(
+        ".syntax unified\n.thumb\n.text\n",
+        ".global start\n.type start,%function\nstart:\n bl target\n nop\n",
+        ".size start,.-start\n",
+        ".global target\n.type target,%function\ntarget:\n bx lr\n nop\n",
+        ".size target,.-target\n",
+    );
     let Some(bytes) = fixture(source, "arm-none-eabi-as", &["-g", "-mcpu=cortex-m0"]) else {
         return;
     };
@@ -114,16 +120,36 @@ fn arm_dwarf_and_determinism() {
             "TN:\nSF:{source_path}\nFN:7,start\nFN:13,target\nFNDA:1,start\nFNDA:1,target\nFNF:2\nFNH:2\nDA:7,1\nDA:8,1\nDA:13,1\nDA:14,0\nLF:4\nLH:3\nend_of_record\n"
         )
     );
+    let coverage: serde_json::Value = serde_json::from_str(&a.1).unwrap();
     assert_eq!(
-        a.1,
-        format!(
-            "{{\"schema_version\":1,\"isa\":\"thumb\",\"instructions\":[{{\"addr\":{start},\"count\":1}},{{\"addr\":{},\"count\":1}},{{\"addr\":{target},\"count\":1}}],\"functions\":[{{\"name\":\"start\",\"start\":{start},\"size\":6,\"entries\":1,\"retired\":2}},{{\"name\":\"target\",\"start\":{target},\"size\":4,\"entries\":1,\"retired\":1}}]}}",
-            start + 4
-        )
+        coverage,
+        serde_json::json!({
+            "schema_version": 1,
+            "isa": "thumb",
+            "instructions": [
+                {"addr": start, "count": 1},
+                {"addr": start + 4, "count": 1},
+                {"addr": target, "count": 1},
+            ],
+            "functions": [
+                {"name": "start", "start": start, "size": 6, "entries": 1, "retired": 2},
+                {"name": "target", "start": target, "size": 4, "entries": 1, "retired": 1},
+            ],
+        })
     );
+    let profile: serde_json::Value = serde_json::from_str(&a.2).unwrap();
     assert_eq!(
-        a.2,
-        "{\"schema_version\":1,\"best_effort\":true,\"unit\":\"tick\",\"end_tick\":8,\"cores\":[{\"core\":0,\"first_tick\":0,\"total_ticks\":8,\"idle_ticks\":4,\"functions\":[{\"name\":\"start\",\"self_ticks\":3,\"retired\":2},{\"name\":\"target\",\"self_ticks\":1,\"retired\":1}]}]}"
+        profile,
+        serde_json::json!({
+            "schema_version": 1, "best_effort": true, "unit": "tick", "end_tick": 8,
+            "cores": [{
+                "core": 0, "first_tick": 0, "total_ticks": 8, "idle_ticks": 4,
+                "functions": [
+                    {"name": "start", "self_ticks": 3, "retired": 2},
+                    {"name": "target", "self_ticks": 1, "retired": 1},
+                ],
+            }],
+        })
     );
     assert_eq!(
         a.3,

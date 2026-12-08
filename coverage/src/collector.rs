@@ -287,6 +287,15 @@ impl Collector {
             self.rebuild(core);
         }
     }
+    fn pop_resumed_calls(&mut self, core: usize, pc: u32) {
+        while self.cores[core]
+            .frames
+            .last()
+            .is_some_and(|f| matches!(f.kind, Kind::Call) && f.return_addr == pc)
+        {
+            self.cores[core].frames.pop();
+        }
+    }
     /// Attributes final idle time through `end_tick`. Repeated calls at the same tick are harmless.
     pub fn finish(&mut self, end_tick: u64) {
         self.end_tick = end_tick;
@@ -380,12 +389,20 @@ impl ExecObserver for Collector {
     fn retired(&mut self, core: u8, pc: u32, tick: u64, ticks: u32) {
         let c = self.core(core, tick);
         self.gap(c, tick);
-        if let Some(i) = self.cores[c]
+        let floor = self.cores[c]
             .frames
             .iter()
-            .rposition(|f| f.return_addr == pc)
+            .rposition(|f| matches!(f.kind, Kind::Exception(_)))
+            .map_or(0, |i| i + 1);
+        if let Some(i) = self.cores[c].frames[floor..]
+            .iter()
+            .rposition(|f| matches!(f.kind, Kind::Call) && f.return_addr == pc)
         {
-            self.cores[c].frames.truncate(i);
+            let unwound_multiple = floor + i + 1 < self.cores[c].frames.len();
+            self.cores[c].frames.truncate(floor + i);
+            if unwound_multiple {
+                self.pop_resumed_calls(c, pc);
+            }
         }
         let id = self.sym(c, pc);
         let parent = self.parent(c);
@@ -410,16 +427,23 @@ impl ExecObserver for Collector {
     ) {
         let c = self.core(core, tick);
         self.gap(c, tick);
-        if self.cores[c]
-            .frames
-            .last()
-            .is_some_and(|f| matches!(f.kind, Kind::Exception(_)) && f.return_addr == return_pc)
-        {
-            self.cores[c].frames.pop();
-        }
         self.push(c, return_pc, return_pc, Kind::Exception(exception));
         self.cores[c].last_pc = Some(handler_pc);
-        self.cores[c].next_free = Some(tick);
+        self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
+    }
+    fn exception_return(&mut self, core: u8, return_pc: u32, tick: u64) {
+        let c = self.core(core, tick);
+        self.gap(c, tick);
+        if let Some(i) = self.cores[c]
+            .frames
+            .iter()
+            .rposition(|f| matches!(f.kind, Kind::Exception(_)))
+        {
+            self.cores[c].frames.truncate(i);
+        }
+        self.pop_resumed_calls(c, return_pc);
+        self.cores[c].last_pc = Some(return_pc);
+        self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
     }
     fn core_reset(&mut self, core: u8, pc: u32, tick: u64) {
         let c = self.core(core, tick);
@@ -428,7 +452,7 @@ impl ExecObserver for Collector {
         self.cores[c].truncated = false;
         self.cores[c].root = self.cores[c].raw_root;
         self.cores[c].last_pc = Some(pc);
-        self.cores[c].next_free = Some(tick);
+        self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
     }
     fn board_reset(&mut self, tick: u64) {
         for c in 0..self.cores.len() {
@@ -439,7 +463,7 @@ impl ExecObserver for Collector {
             self.cores[c].frames.clear();
             self.cores[c].truncated = false;
             self.cores[c].root = self.cores[c].raw_root;
-            self.cores[c].next_free = Some(tick);
+            self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
         }
     }
 }

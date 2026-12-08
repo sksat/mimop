@@ -876,6 +876,7 @@ fn fresh_cpu() -> CpuState {
         sev_requested: false,
         coproc: (),
         local_monitor: None,
+        observe: Default::default(),
     }
 }
 

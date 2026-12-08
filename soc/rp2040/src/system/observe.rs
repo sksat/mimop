@@ -1,14 +1,12 @@
 //! Architectural observation outside the RP2040 tick path.
 use super::{MasterId, Rp2040System};
 use essiun_core::{exec_observe::ExecObserver, time::Tick};
-use essiun_cortex_m::observe_frame::locate;
+use essiun_cortex_m::observe_frame::{emit_transitions, retires_before_entry};
 
 #[derive(Clone, Copy)]
 struct Before {
     pc: u32,
-    msp: u32,
-    ipsr: u8,
-    depth: usize,
+    observe: essiun_cortex_m::observe_frame::ObserveState,
     eligible: bool,
     running: bool,
     wfe_sleeping: bool,
@@ -23,17 +21,12 @@ impl Rp2040System {
             && !self.pending_exception_entry[id];
         Before {
             pc: core.cpu.pc,
-            msp: core.cpu.sp_main,
-            ipsr: core.cpu.ipsr,
-            depth: core.active_exception_depth(),
+            observe: core.cpu.observe,
             running: core.is_running(),
             wfe_sleeping: core.is_wfe_sleeping(),
             runnable,
             eligible: runnable && !core.is_sleeping(),
         }
-    }
-    fn observe_word(&self, address: u32) -> Option<u32> {
-        self.bus.peek_read32(address)
     }
     /// Execute one tick and derive each core's committed architectural events.
     /// Watchdog domain resets and core 1 launches are visible. A reset that
@@ -48,56 +41,40 @@ impl Rp2040System {
             0
         };
         let contention_before = self.bus.contention_count();
+        let reset_before = self.effects.reset_commits;
         let result = self.step_one();
         let after = [self.observe_before(0), self.observe_before(1)];
-        let mut entries = [None; 2];
         for id in 0..2 {
             let old = before[id];
             let new = after[id];
-            let core = if id == 0 { &self.core0 } else { &self.core1 };
-            if new.ipsr != 0 && new.ipsr != old.ipsr && new.depth >= old.depth {
-                let (base, offset) = locate(old.msp, core.cpu.sp_process, core.cpu.lr, true);
-                if let Some(return_pc) = self.observe_word(base + offset) {
-                    let vtor = core.scs.nvic.vtor();
-                    let handler = self
-                        .observe_word(vtor + u32::from(new.ipsr) * 4)
-                        .map(|pc| pc & !1)
-                        .unwrap_or(core.cpu.pc);
-                    entries[id] = Some((new.ipsr as u16, return_pc, handler));
-                }
-            }
-            let fault =
-                entries[id].is_some_and(|(n, ret, _)| (3..=7).contains(&n) && ret == old.pc);
             let stalled = id == 1
                 && (self.bus.was_stalled(&MasterId::Cpu1)
                     || (self.bus.contention_count() > contention_before && new.pc == old.pc));
-            let woke_and_ran = old.runnable
-                && old.wfe_sleeping
-                && !new.wfe_sleeping
-                && new.pc != old.pc
-                && entries[id].is_none();
-            // A woken core executing `b .` leaves no observable PC change.
+            // SRAM bank contention rolls back core 1's instruction after execution.
+            // RP2040 returns None when the scheduler made no tick of progress.
             if result.is_some()
-                && (old.eligible || woke_and_ran)
+                && retires_before_entry(
+                    old.pc,
+                    new.pc,
+                    old.eligible,
+                    old.runnable,
+                    old.wfe_sleeping,
+                    new.wfe_sleeping,
+                    old.observe,
+                    new.observe,
+                )
                 && !stalled
-                && !fault
                 && (!self.halted || new.pc != old.pc)
             {
                 obs.retired(id as u8, old.pc, tick, 1);
             }
-        }
-        for id in 0..2 {
-            if let Some((n, ret, handler)) = entries[id] {
-                obs.exception_entry(id as u8, n, ret, handler, tick);
-            }
             let reset_selected = reset_due && reset_domains & (1 << (15 + id)) != 0;
+            let psm_reset = self.effects.reset_commits[id] != reset_before[id];
+            if !reset_selected && !psm_reset {
+                emit_transitions(obs, id as u8, old.observe, new.observe, tick + 1);
+            }
             let launched = !before[id].running && after[id].running;
-            // A reset with identical vector state remains observationally ambiguous.
-            let reset_vector = before[id].pc != after[id].pc
-                && after[id].ipsr == 0
-                && after[id].pc == 0
-                && after[id].msp != before[id].msp;
-            if reset_selected || launched || reset_vector {
+            if reset_selected || launched || psm_reset {
                 obs.core_reset(id as u8, after[id].pc, tick);
             }
         }
@@ -110,6 +87,30 @@ mod tests {
     use super::*;
     use crate::bus::WriteKind;
     use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    #[test]
+    fn psm_proc0_reset_under_rom_flash_reports_rom_pc() {
+        let mut sys = Rp2040System::new();
+        let mut rom = vec![0; crate::bootrom::ROM_SIZE];
+        rom[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        rom[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        rom[16..20].copy_from_slice(b"Mu\x01\x03");
+        sys.set_boot_mode(crate::bootrom::BootMode::RomFlash(
+            crate::bootrom::BootRom::new(rom).unwrap(),
+        ))
+        .unwrap();
+        let pc = 0x2000_0000;
+        sys.bus.sram_mut().load(pc, &0x6008u16.to_le_bytes());
+        sys.core0.cpu.pc = pc;
+        sys.core0.cpu.r[0] = 1 << 14;
+        sys.core0.cpu.r[1] = 0x4001_0004;
+        let mut obs = RecordingObserver::default();
+        sys.step_one_observed(&mut obs);
+        assert!(obs.events.contains(&ExecEvent::CoreReset {
+            core: 0,
+            pc: 0x100,
+            tick: 0
+        }));
+    }
     #[test]
     fn watchdog_reset_reports_selected_cores() {
         let mut sys = Rp2040System::new();

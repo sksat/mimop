@@ -184,7 +184,15 @@ pub(crate) fn return_from(
     scs.set_vectactive(0);
     if let Some(next) = choose(cpu, scs) {
         let (next, handler) = vector(bus, scs, next)?;
-        enter_tail_chained(cpu, next, handler, value);
+        let frame_sp = if value & 4 != 0 {
+            cpu.sp_process()
+        } else {
+            cpu.sp_main()
+        };
+        let return_pc = bus
+            .read32(&(), frame_sp.wrapping_add(24))
+            .unwrap_or(instruction_pc);
+        enter_tail_chained(cpu, next, handler, value, return_pc, true);
         activate(scs, next);
         return Ok(());
     }
@@ -242,7 +250,10 @@ pub(crate) fn return_from(
                 ));
             }
             let (target, handler) = vector(bus, scs, target)?;
-            enter_tail_chained(cpu, target, handler, value);
+            let return_pc = bus
+                .read32(&(), frame_sp.wrapping_add(24))
+                .unwrap_or(instruction_pc);
+            enter_tail_chained(cpu, target, handler, value, return_pc, false);
             activate(scs, target);
             Ok(())
         }

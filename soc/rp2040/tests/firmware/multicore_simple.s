@@ -42,6 +42,7 @@
 .section .text
 .thumb_func
 .global core0_main
+.type core0_main, %function
 core0_main:
     @ Prepare FIFO_WR address in R6
     ldr  r6, =FIFO_WR
@@ -93,12 +94,14 @@ core0_main:
 
     @ Done — spin
     b    .
+.size core0_main, . - core0_main
 
 @ ════════════════════════════════════════════
 @ Core 1 code: write marker, then loop
 @ ════════════════════════════════════════════
 .thumb_func
 .global core1_main
+.type core1_main, %function
 core1_main:
     ldr  r2, =MARKER_CORE1
     ldr  r3, =0xC1C1
@@ -106,5 +109,6 @@ core1_main:
 
     @ Done — spin
     b    .
+.size core1_main, . - core1_main
 
 .pool

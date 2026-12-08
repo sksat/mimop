@@ -94,6 +94,28 @@ fn interrupt_entry_reports_vector_and_byte_return_pc() {
 }
 
 #[test]
+fn reti_reports_committed_return() {
+    let mut sys = Atmega328pSystem::new();
+    sys.load_flash(0, &0x0000u16.to_le_bytes());
+    sys.load_flash(4, &0x9518u16.to_le_bytes());
+    sys.cpu.sp = 0x08ff;
+    sys.cpu
+        .set_flag(essiun_atmega328p::cpu::state::SREG_I, true);
+    sys.extint.io_write(0x3d, 1);
+    let mut obs = RecordingObserver::default();
+    sys.step_one_observed(&mut obs);
+    sys.step_one_observed(&mut obs);
+    assert_eq!(
+        obs.events.last(),
+        Some(&ExecEvent::ExceptionReturn {
+            core: 0,
+            return_pc: 2,
+            tick: 9,
+        })
+    );
+}
+
+#[test]
 fn watchdog_reset_reports_new_reset_pc() {
     let mut sys = machine();
     sys.wdt.force_pending_reset_for_test();

@@ -170,3 +170,74 @@ fn psp_thread_entry_reads_psp_frame() {
         }
     );
 }
+
+#[test]
+fn tail_chain_reports_original_interrupted_pc() {
+    let mut sys = machine();
+    sys.bus_mut()
+        .load_flash(14 * 4, &0x0800_0081u32.to_le_bytes());
+    sys.bus_mut()
+        .load_flash(15 * 4, &0x0800_00a1u32.to_le_bytes());
+    sys.bus_mut().load_flash(0x80, &0x4770u16.to_le_bytes());
+    sys.bus_mut().load_flash(0xa0, &0xe7feu16.to_le_bytes());
+    sys.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    let mut obs = RecordingObserver::default();
+    sys.step_one_observed(&mut obs);
+    sys.cpu_write32(0xe000_ed04, 1 << 26).unwrap();
+    sys.step_one_observed(&mut obs);
+    assert!(obs.events.windows(2).any(|pair| matches!(
+        pair,
+        [
+            ExecEvent::ExceptionReturn {
+                return_pc: BASE,
+                ..
+            },
+            ExecEvent::ExceptionEntry {
+                exception: 15,
+                return_pc: BASE,
+                handler_pc: 0x0800_00a0,
+                ..
+            }
+        ]
+    )));
+}
+
+#[test]
+fn boundary_handler_svc_records_both_entries() {
+    let mut sys = machine();
+    sys.bus_mut()
+        .load_flash(14 * 4, &0x0800_0081u32.to_le_bytes());
+    sys.bus_mut()
+        .load_flash(11 * 4, &0x0800_00a1u32.to_le_bytes());
+    sys.bus_mut().load_flash(0x80, &0xdf00u16.to_le_bytes());
+    sys.bus_mut().load_flash(0xa0, &0xe7feu16.to_le_bytes());
+    sys.cpu_write32(0xe000_ed20, 0x00ff_0000).unwrap();
+    sys.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    let mut obs = RecordingObserver::default();
+    sys.step_one_observed(&mut obs);
+    assert_eq!(
+        obs.events,
+        [
+            ExecEvent::ExceptionEntry {
+                core: 0,
+                exception: 14,
+                return_pc: BASE,
+                handler_pc: 0x0800_0080,
+                tick: 0
+            },
+            ExecEvent::Retired {
+                core: 0,
+                pc: 0x0800_0080,
+                tick: 0,
+                ticks: 1
+            },
+            ExecEvent::ExceptionEntry {
+                core: 0,
+                exception: 11,
+                return_pc: 0x0800_0082,
+                handler_pc: 0x0800_00a0,
+                tick: 1
+            },
+        ]
+    );
+}

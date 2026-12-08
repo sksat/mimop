@@ -75,8 +75,8 @@ fn observed_steps_preserve_machine_state() {
 #[test]
 fn exception_entry_reports_committed_handler_and_return_pc() {
     let mut sys = machine();
-    let vtor = 0x2000_4000;
-    let handler = 0x2000_2000;
+    let vtor = 0x2000_4000u32;
+    let handler = 0x2000_2000u32;
     sys.bus
         .sram_mut()
         .load(vtor + 8, &(handler | 1u32).to_le_bytes());
@@ -106,6 +106,60 @@ fn exception_entry_reports_committed_handler_and_return_pc() {
 }
 
 #[test]
+fn push_before_systick_uses_committed_stacked_pc() {
+    let mut sys = machine();
+    let vtor = 0x2000_4000u32;
+    let handler = 0x2000_2000u32;
+    sys.bus.sram_mut().load(BASE, &0xb510u16.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 15 * 4, &(handler | 1).to_le_bytes());
+    sys.bus.sram_mut().load(handler, &0xe7feu16.to_le_bytes());
+    if let CpuCore::Arm(cpu) = &mut sys.core0 {
+        cpu.reg.r[4] = 0x1234_5678;
+    }
+    sys.scs0.write(0xd08, vtor);
+    sys.scs0.write(0xd04, 1 << 26);
+    let mut obs = RecordingObserver::default();
+    sys.step_one_observed(&mut obs);
+    assert_eq!(
+        obs.events[1],
+        ExecEvent::ExceptionEntry {
+            core: 0,
+            exception: 15,
+            return_pc: BASE + 2,
+            handler_pc: handler,
+            tick: 1,
+        }
+    );
+}
+
+#[test]
+fn exception_return_precedes_pending_entry() {
+    let mut sys = machine();
+    let vtor = 0x2000_4000u32;
+    let handler = 0x2000_2000u32;
+    let next = 0x2000_2020u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 15 * 4, &(handler | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 14 * 4, &(next | 1).to_le_bytes());
+    sys.bus.sram_mut().load(handler, &0x4770u16.to_le_bytes());
+    sys.bus.sram_mut().load(next, &0xe7feu16.to_le_bytes());
+    sys.scs0.write(0xd08, vtor);
+    sys.scs0.write(0xd04, 1 << 26);
+    let mut obs = RecordingObserver::default();
+    sys.step_one_observed(&mut obs);
+    sys.scs0.write(0xd04, 1 << 28);
+    sys.step_one_observed(&mut obs);
+    assert!(obs.events.windows(2).any(|pair| matches!(pair,
+        [ExecEvent::ExceptionReturn { return_pc, .. }, ExecEvent::ExceptionEntry { exception: 14, return_pc: entry_pc, .. }]
+            if *return_pc == BASE + 8 && *entry_pc == BASE + 8)));
+}
+
+#[test]
 fn svc_retires_before_synchronous_exception() {
     let mut sys = machine();
     let vtor = 0x2000_4000;
@@ -132,7 +186,7 @@ fn svc_retires_before_synchronous_exception() {
                 exception: 11,
                 return_pc: BASE + 2,
                 handler_pc: handler,
-                tick: 0
+                tick: 1
             },
         ]
     );

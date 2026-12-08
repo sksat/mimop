@@ -11,6 +11,8 @@ pub trait ExecObserver {
     /// committed. `exception` is the architectural number, `return_pc` is the
     /// byte address resumed on return, and `handler_pc` is the first handler
     /// instruction byte address (the vector slot on AVR).
+    /// `tick` is the commit tick, at least `tick + ticks` of any instruction
+    /// retired earlier on this core in the same step.
     fn exception_entry(
         &mut self,
         core: u8,
@@ -20,6 +22,13 @@ pub trait ExecObserver {
         tick: u64,
     ) {
         let _ = (core, exception, return_pc, handler_pc, tick);
+    }
+
+    /// An exception return committed and resumed at `return_pc` (byte address).
+    /// `tick` is the commit tick, at least the end of any instruction retired
+    /// earlier on this core in the same step.
+    fn exception_return(&mut self, core: u8, return_pc: u32, tick: u64) {
+        let _ = (core, return_pc, tick);
     }
 
     /// The core was reset, discarding its call stack. `pc` is its new byte PC.
@@ -66,6 +75,15 @@ pub enum ExecEvent {
         /// Handler entry byte address.
         handler_pc: u32,
         /// Virtual tick at entry.
+        tick: u64,
+    },
+    /// An exception return committed.
+    ExceptionReturn {
+        /// Hardware core index.
+        core: u8,
+        /// Resumed instruction byte address.
+        return_pc: u32,
+        /// Virtual tick at return.
         tick: u64,
     },
     /// A core reset.
@@ -120,6 +138,14 @@ impl ExecObserver for RecordingObserver {
 
     fn core_reset(&mut self, core: u8, pc: u32, tick: u64) {
         self.events.push(ExecEvent::CoreReset { core, pc, tick });
+    }
+
+    fn exception_return(&mut self, core: u8, return_pc: u32, tick: u64) {
+        self.events.push(ExecEvent::ExceptionReturn {
+            core,
+            return_pc,
+            tick,
+        });
     }
 
     fn board_reset(&mut self, tick: u64) {

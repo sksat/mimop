@@ -120,6 +120,9 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     if !state.epsr_t && exception == Exception::HardFault {
         return Err(ExceptionError::Lockup);
     }
+    state
+        .observe
+        .entry(exception.number() as u16, return_address, state.pc);
     Ok(())
 }
 
@@ -194,6 +197,7 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
         ExecMode::Handler
     };
     state.control = (state.control & !2) | (u8::from(psp) << 1);
+    state.observe.return_to(state.pc);
     Ok(true)
 }
 

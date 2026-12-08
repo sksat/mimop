@@ -303,6 +303,9 @@ fn write_psm(
 /// construction-cost reason as [`Peripherals`].
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct StepEffects {
+    /// Per-core PSM reset commits, retained across steps for observation.
+    #[serde(skip)]
+    reset_commits: [u64; 2],
     /// Dirty flag for GPIO output resolution. Set when SIO/PIO/IO_BANK0
     /// writes may have changed GPIO output or FUNCSEL configuration.
     /// When false, `resolve_gpio()` is skipped in `step_one()`.
@@ -4810,6 +4813,7 @@ impl Rp2040System {
         if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
             && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
         {
+            self.effects.reset_commits[0] = self.effects.reset_commits[0].wrapping_add(1);
             self.core0 = Core::new(false);
             self.core0.cpu.pc = rom.reset_pc();
             self.core0.cpu.sp_main = rom.initial_sp();
@@ -4829,6 +4833,7 @@ impl Rp2040System {
             self.halt_reason = Some("RP2040 boot ROM entered USB boot (BOOTSEL held / no valid boot2): USB mass-storage boot is not modelled".into());
         }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
+            self.effects.reset_commits[1] = self.effects.reset_commits[1].wrapping_add(1);
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
             self.rom_send = None;
