@@ -73,6 +73,23 @@ fn reject_unknown(args: &[String], known: &[&str]) -> Result<(), String> {
 fn path(args: &[String], name: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(required(args, name)?))
 }
+/// What the executable says about the measured entry point, for a zero-Ir
+/// failure that only reproduces on one host.
+fn measured_symbol_diagnostic(exe: &Path) -> String {
+    match Command::new("nm").arg(exe).output() {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let hits: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains("essiun_icount_measured"))
+                .collect();
+            format!("nm {}: {:?}", exe.display(), hits)
+        }
+        Ok(out) => format!("nm exited {}", out.status),
+        Err(e) => format!("nm unavailable: {e}"),
+    }
+}
+
 fn callgrind_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{}.callgrind", id.replace('/', "__")))
 }
@@ -88,7 +105,9 @@ fn measure_one(
     let output = Command::new(valgrind)
         .arg("--tool=callgrind")
         .arg("--collect-atstart=no")
-        .arg("--toggle-collect=essiun_icount_measured")
+        // The wildcard also matches a decorated name (e.g. a linker-local alias)
+        // should a toolchain emit one for the measured entry point.
+        .arg("--toggle-collect=*essiun_icount_measured*")
         .arg(format!("--callgrind-out-file={}", file.display()))
         .arg(exe)
         .arg("run")
@@ -124,7 +143,8 @@ fn measure_one(
     if parsed.id != id || parsed.ticks == 0 {
         return Err(format!("{id}: invalid result"));
     }
-    let ir = callgrind::parse_ir(&std::fs::read_to_string(file).map_err(|e| e.to_string())?)?;
+    let ir = callgrind::parse_ir(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("{e}; {}", measured_symbol_diagnostic(exe)))?;
     Ok((
         Entry {
             ticks: parsed.ticks,
