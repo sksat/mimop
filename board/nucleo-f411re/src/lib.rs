@@ -302,39 +302,23 @@ impl BoardControl for NucleoF411reSystem {
         }
     }
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        if index != 0 {
-            return UartRxAccept::UnknownPort;
-        }
-        let gpio = self.system.bus().gpio(PortId::A);
-        let pa3_routed = (gpio.config(gpio_reg::MODER) >> 6) & 3 == 2
-            && (gpio.config(gpio_reg::AFRL) >> 12) & 15 == 7;
-        if !pa3_routed || !self.system.bus().usart(UsartId::Two).rx_enabled() {
-            return UartRxAccept::ReceiverDisabled;
-        }
-        let Some(duration) = self.system.bus().usart(UsartId::Two).frame_ticks() else {
-            return UartRxAccept::BaudUnconfigured;
-        };
-        let now = self.system.current_tick().0;
-        let start = now.max(self.next_rx_start);
-        if self
-            .system
-            .push_rx_on_pin(PortId::A, 3, u16::from(byte), Tick(start))
-        {
-            self.next_rx_start = start.saturating_add(duration);
-            UartRxAccept::Accepted {
-                due_tick: Some(self.next_rx_start),
-            }
-        } else {
-            UartRxAccept::QueueFull {
-                retry_tick: self.next_rx_start,
-            }
-        }
+        self.push_uart_rx_paced_with_error(index, byte, None)
     }
     fn push_uart_rx_paced_error(
         &mut self,
         index: u8,
         byte: u8,
         error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+}
+impl NucleoF411reSystem {
+    fn push_uart_rx_paced_with_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: Option<essiun_core::fault::UartLineError>,
     ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;
@@ -350,10 +334,16 @@ impl BoardControl for NucleoF411reSystem {
         };
         let now = self.system.current_tick().0;
         let start = now.max(self.next_rx_start);
-        if self
-            .system
-            .push_rx_error_on_pin(PortId::A, 3, u16::from(byte), error, Tick(start))
-        {
+        let accepted = match error {
+            Some(error) => {
+                self.system
+                    .push_rx_error_on_pin(PortId::A, 3, u16::from(byte), error, Tick(start))
+            }
+            None => self
+                .system
+                .push_rx_on_pin(PortId::A, 3, u16::from(byte), Tick(start)),
+        };
+        if accepted {
             self.next_rx_start = start.saturating_add(duration);
             UartRxAccept::Accepted {
                 due_tick: Some(self.next_rx_start),
