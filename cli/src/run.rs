@@ -1340,6 +1340,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
+        print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
         let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
         let result = sys.collect_result(circuit_devices, report.uart_tx);
@@ -1442,6 +1443,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     for warning in &report.warnings {
         eprintln!("input: {warning}");
     }
+    print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
     if let Some(path) = &args.save_state {
         if let Some(at) = args.save_state_at
@@ -1466,6 +1468,54 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let result = sys.collect_result(circuit_devices, report.uart_tx);
 
     Ok((sys, result, None))
+}
+
+fn print_applied_faults(args: &RunArgs, applied: &essiun_wave::replay::AppliedLog) {
+    if !(args.verbose || args.trace || args.trace_regs) {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in &applied.entries {
+        let Action::Fault(fault) = &entry.action else {
+            continue;
+        };
+        if matches!(fault, essiun_core::fault::Fault::UartRx { .. }) && entry.delivered.is_empty() {
+            continue;
+        }
+        if !seen.insert((entry.source, entry.index)) {
+            continue;
+        }
+        let fault = applied
+            .entries
+            .iter()
+            .find(|first| first.source == entry.source && first.index == entry.index)
+            .and_then(|first| match &first.action {
+                Action::Fault(fault) => Some(fault),
+                _ => None,
+            })
+            .unwrap_or(fault);
+        let detail = match fault {
+            essiun_core::fault::Fault::SramXor { addr, xor } => {
+                format!("sram-xor addr={addr:#x} xor={xor:#04x}")
+            }
+            essiun_core::fault::Fault::WatchdogReset => "watchdog-reset".into(),
+            essiun_core::fault::Fault::UartRx { port, bytes, error } => format!(
+                "uart-rx-error uart={port} error={} bytes=[{}]",
+                format!("{error:?}").to_lowercase(),
+                bytes
+                    .iter()
+                    .map(|byte| format!("{byte:#04x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            essiun_core::fault::Fault::DmaBusError { channel, kind } => format!(
+                "dma-bus-error channel={channel} access={}",
+                format!("{kind:?}").to_lowercase()
+            ),
+            _ => fault.kind_name().into(),
+        };
+        eprintln!("fault applied at tick {}: {detail}", entry.applied_tick);
+    }
 }
 
 fn write_recorded_input(

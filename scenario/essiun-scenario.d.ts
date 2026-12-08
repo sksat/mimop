@@ -87,41 +87,70 @@ declare module "essiun-scenario" {
   }
   export interface FaultMap {
     "arduino-uno": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
-      uartRxError(port: 0, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
     };
     "nucleo-f411re": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
-      uartRxError(port: 0, data: string | Uint8Array | number[], error: "break" | "framing" | "noise" | "parity"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "framing" | "noise" | "parity"): void;
     };
     "pico": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
-      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
-      dmaBusError(channel: 0 | 1 | 10 | 11 | 2 | 3 | 4 | 5 |
-      6 | 7 | 8 | 9, access: "read" | "write"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0 | 1, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
+      /** Halts a BUSY DMA channel at the next input boundary, once; an idle channel fails the run with InputRejected at apply time. */
+      dmaBusError(channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11, access: "read" | "write"): void;
     };
     "pico2": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
-      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
-      dmaBusError(channel: 0 | 1 | 10 | 11 | 12 | 13 | 14 | 15 |
-      2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, access: "read" | "write"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0 | 1, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
+      /** Halts a BUSY DMA channel at the next input boundary, once; an idle channel fails the run with InputRejected at apply time. */
+      dmaBusError(channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15, access: "read" | "write"): void;
     };
     "xiao-rp2040": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
-      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
-      dmaBusError(channel: 0 | 1 | 10 | 11 | 2 | 3 | 4 | 5 |
-      6 | 7 | 8 | 9, access: "read" | "write"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0 | 1, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
+      /** Halts a BUSY DMA channel at the next input boundary, once; an idle channel fails the run with InputRejected at apply time. */
+      dmaBusError(channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11, access: "read" | "write"): void;
     };
     "xiao-rp2350": {
+      /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
-      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
-      dmaBusError(channel: 0 | 1 | 10 | 11 | 12 | 13 | 14 | 15 |
-      2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, access: "read" | "write"): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0 | 1, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "framing" | "parity"): void;
+      /** Halts a BUSY DMA channel at the next input boundary, once; an idle channel fails the run with InputRejected at apply time. */
+      dmaBusError(channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15, access: "read" | "write"): void;
     };
   }
   export type PinOf<B extends BoardName> = PinMap[B];

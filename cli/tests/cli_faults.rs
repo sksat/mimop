@@ -217,3 +217,45 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
         String::from_utf8_lossy(&direct.stderr)
     );
 }
+
+#[test]
+fn run_verbose_reports_applied_fault_once() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-fault-verbose");
+    let fw = dir.path().join("loop.bin");
+    let input = dir.path().join("fault.toml");
+    std::fs::write(&fw, [0x01, 0x20, 0xfd, 0xe7]).unwrap();
+    std::fs::write(
+        &input,
+        "version=1\n[[event]]\ntick=2\nfault='sram-xor'\naddr=536871168\nxor=1\n",
+    )
+    .unwrap();
+    for flag in ["--verbose", "--trace"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .args([
+                "run",
+                fw.to_str().unwrap(),
+                "--load-addr",
+                "0x20000000",
+                "--timeout",
+                "12",
+                "--input",
+                input.to_str().unwrap(),
+                flag,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr
+                .matches("fault applied at tick 2: sram-xor addr=0x20000100 xor=0x01")
+                .count(),
+            1,
+            "{stderr}"
+        );
+    }
+}

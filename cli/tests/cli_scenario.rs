@@ -194,6 +194,50 @@ fn examples_pass() {
     passed(&output);
 }
 #[test]
+fn fault_noise_example_records_and_replays() {
+    let Some((_fw_dir, fw)) = build("s1") else {
+        return;
+    };
+    let dir = scratch("fault-noise-replay");
+    let record = dir.join("replay.toml");
+    let timeout = "10000000";
+    let first = run_example(
+        &fw,
+        &example("fault_noise.ts"),
+        &[
+            "--timeout",
+            timeout,
+            "--verbose",
+            "--record-input",
+            record.to_str().unwrap(),
+        ],
+    );
+    passed(&first);
+    assert!(String::from_utf8_lossy(&first.stderr).contains("fault applied at tick"));
+    let text = std::fs::read_to_string(&record).unwrap();
+    assert!(text.contains("uart-rx-error"), "{text}");
+    assert!(text.contains("sram-xor"), "{text}");
+    let replay = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--input",
+        record.to_str().unwrap(),
+        "--timeout",
+        timeout,
+    ]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(first.stdout, replay.stdout);
+    let stdout = String::from_utf8_lossy(&first.stdout);
+    assert!(
+        stdout.contains("ready") && stdout.contains("pressed"),
+        "{stdout}"
+    );
+}
+#[test]
 fn failure_and_input_errors() {
     let Some((_fw_dir, fw)) = build("s6") else {
         return;

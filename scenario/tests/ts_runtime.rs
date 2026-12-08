@@ -19,6 +19,50 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
     .unwrap()
 }
 #[test]
+fn uart_break_overload_and_missing_data_errors() {
+    let run_break = |source: &str| {
+        let mut board = pico();
+        board.soc_mut().periph.uart0.write(0x030, 0x301);
+        board
+            .soc_mut()
+            .periph
+            .uart0
+            .set_rx_baud_override(Some(115_200));
+        run_ts(
+            &mut board,
+            RunConfig {
+                seed: 42,
+                limit_ticks: Some(1000),
+            },
+            source,
+            "test.ts",
+        )
+        .unwrap()
+    };
+    let two = run_break("export default function(s) { s.fault.uartRxError(0, 'break'); }");
+    assert!(two.passed, "{two}");
+    assert!(
+        two.inputs
+            .iter()
+            .any(|i| i.action.contains("UartRx") && i.action.contains("Break"))
+    );
+    for data in ["[]", "''"] {
+        let old = run_break(&format!(
+            "export default function(s) {{ s.fault.uartRxError(0, {data}, 'break'); }}"
+        ));
+        assert!(old.passed, "{old}");
+    }
+    for call in [
+        "s.fault.uartRxError(0, undefined, 'framing')",
+        "s.fault.uartRxError(0, 4, 'framing')",
+    ] {
+        let outcome = run(&format!("export default function(s) {{ {call}; }}"));
+        let failure = outcome.failure.unwrap();
+        assert_eq!(failure.kind, FailureKind::ScriptError);
+        assert!(failure.site.is_some(), "{failure:?}");
+    }
+}
+#[test]
 fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
     let mut board = pico();
     board.soc_mut().dma.write_reg(

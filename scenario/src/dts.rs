@@ -76,6 +76,21 @@ fn union(items: impl IntoIterator<Item = String>) -> String {
     }
 }
 
+fn numeric_union(items: impl IntoIterator<Item = u8>) -> String {
+    let mut items: Vec<_> = items.into_iter().collect();
+    items.sort_unstable();
+    items.dedup();
+    if items.is_empty() {
+        "never".into()
+    } else {
+        items
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
 fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
     let mut aliases: Vec<_> = pins
         .iter()
@@ -139,7 +154,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                 .map(|b| {
                     (
                         b.name.as_str(),
-                        union(b.adc_channels.iter().map(u8::to_string)),
+                        numeric_union(b.adc_channels.iter().copied()),
                     )
                 })
                 .collect(),
@@ -148,12 +163,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
             "UartMap",
             boards
                 .iter()
-                .map(|b| {
-                    (
-                        b.name.as_str(),
-                        union(b.uart_ports.iter().map(u8::to_string)),
-                    )
-                })
+                .map(|b| (b.name.as_str(), numeric_union(b.uart_ports.iter().copied())))
                 .collect(),
         ),
         (
@@ -184,36 +194,50 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     for board in &boards {
         out.push_str(&format!("    {:?}: {{\n", board.name));
         if !board.fault.sram.is_empty() {
+            out.push_str("      /** Flips SRAM bits at the next input boundary, once. */\n");
             out.push_str("      sramXor(addr: number, xor: number): void;\n");
         }
         if board.fault.watchdog_reset {
+            out.push_str(
+                "      /** Triggers a watchdog-cause reset at the next input boundary, once. */\n",
+            );
             out.push_str("      watchdogReset(): void;\n");
         }
         if !board.fault.uart_rx_errors.is_empty() {
-            let ports = union(
-                board
-                    .fault
-                    .uart_rx_errors
-                    .iter()
-                    .map(|(port, _)| port.to_string()),
-            );
+            let ports = numeric_union(board.fault.uart_rx_errors.iter().map(|(port, _)| *port));
+            let has_break = board
+                .fault
+                .uart_rx_errors
+                .iter()
+                .any(|(_, errors)| errors.contains(&UartLineError::Break));
             let errors = union(board.fault.uart_rx_errors.iter().flat_map(|(_, errors)| {
-                errors.iter().map(|e| {
-                    format!(
-                        "{:?}",
-                        match e {
-                            UartLineError::Framing => "framing",
-                            UartLineError::Parity => "parity",
-                            UartLineError::Break => "break",
-                            UartLineError::Noise => "noise",
-                        }
-                    )
-                })
+                errors
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{:?}",
+                            match e {
+                                UartLineError::Framing => "framing",
+                                UartLineError::Parity => "parity",
+                                UartLineError::Break => "break",
+                                UartLineError::Noise => "noise",
+                            }
+                        )
+                    })
+                    .filter(|e| e != "\"break\"")
             }));
+            if has_break {
+                out.push_str("      /** Injects a one-shot break frame with no payload at the next input boundary. */\n");
+                out.push_str(&format!(
+                    "      uartRxError(port: {ports}, error: \"break\"): void;\n"
+                ));
+            }
+            out.push_str("      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */\n");
             out.push_str(&format!("      uartRxError(port: {ports}, data: string | Uint8Array | number[], error: {errors}): void;\n"));
         }
         if board.fault.dma_channels > 0 {
-            let channels = union((0..board.fault.dma_channels).map(|n| n.to_string()));
+            let channels = numeric_union(0..board.fault.dma_channels);
+            out.push_str("      /** Halts a BUSY DMA channel at the next input boundary, once; an idle channel fails the run with InputRejected at apply time. */\n");
             out.push_str(&format!(
                 "      dmaBusError(channel: {channels}, access: \"read\" | \"write\"): void;\n"
             ));

@@ -7,6 +7,9 @@ fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
     let generated = generate(&[pico2]);
     assert!(generated.find("\"GP2\"").unwrap() < generated.find("\"GP10\"").unwrap());
     assert!(generated.contains("dmaBusError(channel:"));
+    assert!(generated.contains("channel: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11"));
+    assert!(generated.contains("uartRxError(port: 0 | 1, error: \"break\"): void;"));
+    assert!(generated.contains("/** Halts a BUSY DMA channel"));
     assert!(generated.contains("watchdogReset(): void"));
 }
 #[test]

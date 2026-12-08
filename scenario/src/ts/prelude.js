@@ -52,7 +52,10 @@ const s = {
   fault: {
     sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),
     watchdogReset: () => invoke('input', { kind: 'fault', fault: 'watchdog-reset', site: site() }),
-    uartRxError: (port, data, error) => invoke('input', { kind: 'fault', fault: 'uart-rx-error', port, text: typeof data === 'string' ? data : undefined, bytes: typeof data === 'string' ? undefined : Array.from(data), error, site: site() }),
+    uartRxError: (port, data, error) => {
+      if (error === undefined && data === 'break') { error = 'break'; data = []; }
+      return invoke('input', { kind: 'fault', fault: 'uart-rx-error', port, text: typeof data === 'string' ? data : undefined, bytes: typeof data === 'string' ? undefined : Array.isArray(data) || data instanceof Uint8Array ? Array.from(data) : undefined, error, site: site() });
+    },
     dmaBusError: (channel, access) => invoke('input', { kind: 'fault', fault: 'dma-bus-error', channel, access, site: site() })
   },
   reset: () => invoke('input', { kind: 'reset', site: site() }),
