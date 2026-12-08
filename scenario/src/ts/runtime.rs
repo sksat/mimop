@@ -6,6 +6,7 @@ use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use crate::rust_api::Shared;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::fault::{DmaBusErrorKind, Fault, UartLineError};
 use essiun_wave::input::{Action, Level, PinRef};
 use essiun_wave::session::Session;
 use rquickjs::function::Func;
@@ -312,7 +313,58 @@ impl Host {
     }
     fn input(&mut self, v: &Value) -> Result<(), String> {
         let caps = self.shared.borrow().caps.clone();
+        let fault_caps = self.shared.borrow().fault_caps.clone();
         let action = match str_field(v, "kind")? {
+            "fault" => {
+                let fault = match str_field(v, "fault")? {
+                    "sram-xor" => Fault::SramXor {
+                        addr: number(v, "addr")?,
+                        xor: small(v, "xor")?,
+                    },
+                    "watchdog-reset" => Fault::WatchdogReset,
+                    "uart-rx-error" => {
+                        let error = match str_field(v, "error")? {
+                            "framing" => UartLineError::Framing,
+                            "parity" => UartLineError::Parity,
+                            "break" => UartLineError::Break,
+                            "noise" => UartLineError::Noise,
+                            _ => return Err("invalid UART line error".into()),
+                        };
+                        let bytes = if let Some(text) = v.get("text").and_then(Value::as_str) {
+                            text.as_bytes().to_vec()
+                        } else {
+                            field(v, "bytes")?
+                                .as_array()
+                                .ok_or("invalid bytes")?
+                                .iter()
+                                .map(|x| {
+                                    x.as_u64()
+                                        .and_then(|n| u8::try_from(n).ok())
+                                        .ok_or("invalid byte")
+                                })
+                                .collect::<Result<Vec<_>, _>>()?
+                        };
+                        Fault::UartRx {
+                            port: small(v, "port")?,
+                            bytes,
+                            error,
+                        }
+                    }
+                    "dma-bus-error" => Fault::DmaBusError {
+                        channel: small(v, "channel")?,
+                        kind: match str_field(v, "access")? {
+                            "read" => DmaBusErrorKind::Read,
+                            "write" => DmaBusErrorKind::Write,
+                            _ => return Err("invalid DMA access".into()),
+                        },
+                    },
+                    _ => return Err("invalid fault".into()),
+                };
+                if !fault_caps.supports(&fault) {
+                    return Err(format!("unsupported fault {}", fault.kind_name()));
+                }
+                Action::Fault(fault)
+            }
             "reset" => {
                 if !caps.reset {
                     return Err("unsupported reset".into());

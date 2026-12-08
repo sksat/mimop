@@ -347,6 +347,65 @@ fn determinism_vcd_and_replay() {
     assert_eq!(output.stdout, output_again.stdout);
 }
 #[test]
+fn scenario_fault_recording_replays_uart_and_gpio() {
+    let Some((_fw_dir, fw)) = build("s1") else {
+        return;
+    };
+    let dir = scratch("fault-replay");
+    let script = dir.join("fault.ts");
+    let recording = dir.join("fault.toml");
+    let report = dir.join("fault.json");
+    let source = std::fs::read_to_string(example("s1_ready_press.ts")).unwrap();
+    std::fs::write(
+        &script,
+        source.replace(
+            "s.gpio(2).set(true);",
+            "s.fault.sramXor(0x20000100, 1);\n  s.gpio(2).set(true);",
+        ),
+    )
+    .unwrap();
+    let first = run_example(
+        &fw,
+        &script,
+        &[
+            "--record-input",
+            recording.to_str().unwrap(),
+            "--scenario-report",
+            report.to_str().unwrap(),
+            "--verbose",
+        ],
+    );
+    passed(&first);
+    assert!(
+        std::fs::read_to_string(&recording)
+            .unwrap()
+            .contains("sram-xor")
+    );
+    let end = json(&report)["end_tick"].as_u64().unwrap();
+    let second = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--input",
+        recording.to_str().unwrap(),
+        "--timeout",
+        &end.saturating_add(100_000).to_string(),
+        "--verbose",
+    ]);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(first.stdout, second.stdout);
+    let gpio_line = |output: &Output| {
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .find(|line| line.starts_with("GPIO:"))
+            .map(str::to_owned)
+    };
+    assert_eq!(gpio_line(&first), gpio_line(&second));
+}
+#[test]
 fn check_scenario_and_assert() {
     let Some((_fw_dir, fw)) = build("s1") else {
         return;

@@ -1,6 +1,7 @@
 //! Stable TypeScript declarations for board-specific scenario APIs.
 use essiun_core::board::BoardSystem;
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::fault::{FaultCapabilities, UartLineError};
 
 #[derive(Clone, Debug)]
 pub struct BoardTypeInfo {
@@ -10,6 +11,7 @@ pub struct BoardTypeInfo {
     pub adc_channels: Vec<u8>,
     pub uart_ports: Vec<u8>,
     pub buttons: Vec<String>,
+    pub fault: FaultCapabilities,
 }
 
 impl BoardTypeInfo {
@@ -54,6 +56,7 @@ impl BoardTypeInfo {
                 .into_iter()
                 .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
                 .collect(),
+            fault: board.fault_capabilities(),
         }
     }
 }
@@ -177,6 +180,47 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
         }
         out.push_str("  }\n");
     }
+    out.push_str("  export interface FaultMap {\n");
+    for board in &boards {
+        out.push_str(&format!("    {:?}: {{\n", board.name));
+        if !board.fault.sram.is_empty() {
+            out.push_str("      sramXor(addr: number, xor: number): void;\n");
+        }
+        if board.fault.watchdog_reset {
+            out.push_str("      watchdogReset(): void;\n");
+        }
+        if !board.fault.uart_rx_errors.is_empty() {
+            let ports = union(
+                board
+                    .fault
+                    .uart_rx_errors
+                    .iter()
+                    .map(|(port, _)| port.to_string()),
+            );
+            let errors = union(board.fault.uart_rx_errors.iter().flat_map(|(_, errors)| {
+                errors.iter().map(|e| {
+                    format!(
+                        "{:?}",
+                        match e {
+                            UartLineError::Framing => "framing",
+                            UartLineError::Parity => "parity",
+                            UartLineError::Break => "break",
+                            UartLineError::Noise => "noise",
+                        }
+                    )
+                })
+            }));
+            out.push_str(&format!("      uartRxError(port: {ports}, data: string | Uint8Array | number[], error: {errors}): void;\n"));
+        }
+        if board.fault.dma_channels > 0 {
+            let channels = union((0..board.fault.dma_channels).map(|n| n.to_string()));
+            out.push_str(&format!(
+                "      dmaBusError(channel: {channels}, access: \"read\" | \"write\"): void;\n"
+            ));
+        }
+        out.push_str("    };\n");
+    }
+    out.push_str("  }\n");
     out.push_str(r#"  export type PinOf<B extends BoardName> = PinMap[B];
   export type AdcOf<B extends BoardName> = AdcMap[B];
   export type UartOf<B extends BoardName> = UartMap[B];
@@ -209,6 +253,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    fault: FaultMap[B];
     /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
     reset(): void;
     gpio(pin: PinOf<B> | number): Gpio;

@@ -247,6 +247,7 @@ impl<'a> ScenarioRun<'a> {
         let shared = rust_api::shared(
             Engine::new(config.seed, tick, hz),
             caps,
+            board.fault_capabilities(),
             info.gpio_count,
             pins,
         );

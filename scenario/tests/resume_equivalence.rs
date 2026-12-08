@@ -421,6 +421,15 @@ fn existing_ts_runner_uses_identical_result_path() {
 }
 #[cfg(feature = "ts")]
 #[test]
+fn fault_requests_match_across_resume_budgets() {
+    let source = "export default async function(s) { const r=s.rng('noise'); await s.sleep('24ns'); s.fault.sramXor(0x20000100, 1 << r.int(0,7)); await s.sleep('24ns'); s.fault.sramXor(0x20000101, 1 << r.int(0,7)); }";
+    let expected = ts_case(&mut common::pico(), source, 100, &[u64::MAX]);
+    for budgets in [&[1][..], &[0, 1][..], &[2, 7][..]] {
+        assert_eq!(ts_case(&mut common::pico(), source, 100, budgets), expected);
+    }
+}
+#[cfg(feature = "ts")]
+#[test]
 fn compile_diagnostics_serialize() {
     let error = essiun_scenario::ts::compile("export default function() {", "bad.ts").unwrap_err();
     let json = serde_json::to_value(&error).unwrap();

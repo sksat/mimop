@@ -39,3 +39,5 @@ proptest = { workspace = true }
 essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
 essiun-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
 essiun-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
+essiun-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
+essiun-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }

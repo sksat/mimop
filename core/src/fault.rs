@@ -58,3 +58,28 @@ pub struct FaultCapabilities {
     pub uart_rx_errors: Vec<(u8, Vec<UartLineError>)>,
     pub dma_channels: u8,
 }
+
+impl FaultCapabilities {
+    /// The single acceptance rule shared by input-script validation and the
+    /// scenario front ends, so a request a scenario accepts always replays.
+    pub fn supports(&self, fault: &Fault) -> bool {
+        match fault {
+            Fault::SramXor { addr, xor } => {
+                *xor != 0
+                    && self
+                        .sram
+                        .iter()
+                        .any(|r| *addr >= r.base && *addr - r.base < r.len)
+            }
+            Fault::WatchdogReset => self.watchdog_reset,
+            Fault::UartRx { port, bytes, error } => {
+                (*error == UartLineError::Break) == bytes.is_empty()
+                    && self
+                        .uart_rx_errors
+                        .iter()
+                        .any(|(p, errors)| p == port && errors.contains(error))
+            }
+            Fault::DmaBusError { channel, .. } => *channel < self.dma_channels,
+        }
+    }
+}

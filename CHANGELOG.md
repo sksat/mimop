@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.

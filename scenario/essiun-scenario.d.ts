@@ -85,6 +85,45 @@ declare module "essiun-scenario" {
     "xiao-rp2040": never;
     "xiao-rp2350": never;
   }
+  export interface FaultMap {
+    "arduino-uno": {
+      sramXor(addr: number, xor: number): void;
+      watchdogReset(): void;
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+    };
+    "nucleo-f411re": {
+      sramXor(addr: number, xor: number): void;
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "break" | "framing" | "noise" | "parity"): void;
+    };
+    "pico": {
+      sramXor(addr: number, xor: number): void;
+      watchdogReset(): void;
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+      dmaBusError(channel: 0 | 1 | 10 | 11 | 2 | 3 | 4 | 5 |
+      6 | 7 | 8 | 9, access: "read" | "write"): void;
+    };
+    "pico2": {
+      sramXor(addr: number, xor: number): void;
+      watchdogReset(): void;
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+      dmaBusError(channel: 0 | 1 | 10 | 11 | 12 | 13 | 14 | 15 |
+      2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, access: "read" | "write"): void;
+    };
+    "xiao-rp2040": {
+      sramXor(addr: number, xor: number): void;
+      watchdogReset(): void;
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+      dmaBusError(channel: 0 | 1 | 10 | 11 | 2 | 3 | 4 | 5 |
+      6 | 7 | 8 | 9, access: "read" | "write"): void;
+    };
+    "xiao-rp2350": {
+      sramXor(addr: number, xor: number): void;
+      watchdogReset(): void;
+      uartRxError(port: 0 | 1, data: string | Uint8Array | number[], error: "break" | "framing" | "parity"): void;
+      dmaBusError(channel: 0 | 1 | 10 | 11 | 12 | 13 | 14 | 15 |
+      2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, access: "read" | "write"): void;
+    };
+  }
   export type PinOf<B extends BoardName> = PinMap[B];
   export type AdcOf<B extends BoardName> = AdcMap[B];
   export type UartOf<B extends BoardName> = UartMap[B];
@@ -117,6 +156,7 @@ declare module "essiun-scenario" {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    fault: FaultMap[B];
     /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
     reset(): void;
     gpio(pin: PinOf<B> | number): Gpio;

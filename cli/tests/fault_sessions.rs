@@ -236,3 +236,177 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
         .is_err()
     );
 }
+
+fn pico_wfi_fault(script: &str, step_mode: bool, uart: bool, limit: u64) -> (Vec<u8>, String, u8) {
+    let mut board = PicoSystem::new();
+    let soc = board.soc_mut();
+    soc.bus
+        .sram_mut()
+        .load(0x2000_0100, &[0x30, 0xbf, 0xfd, 0xe7]);
+    soc.bus.sram_mut().load(0x2000_0300, &[0xfe, 0xe7]);
+    let irq = if uart { 20 } else { 11 };
+    soc.bus
+        .sram_mut()
+        .load(0x2000_0200 + 4 * (16 + irq), &0x2000_0301u32.to_le_bytes());
+    soc.core0.cpu.pc = 0x2000_0100;
+    soc.core0.cpu.sp_main = 0x2000_4000;
+    soc.core0.scs.write(0xE000_ED08, 0x2000_0200, 0);
+    soc.core0.scs.nvic.write_reg(0xE000_E100, 1 << irq);
+    if uart {
+        soc.periph.uart0.write(0x030, 0x301);
+        soc.periph.uart0.write(0x038, 1 << 7);
+        soc.periph.uart0.set_rx_baud_override(Some(115_200));
+    } else {
+        soc.dma.write_reg(
+            0,
+            0x2000_0400,
+            essiun_rp_common::write_kind::WriteKind::Normal,
+        );
+        soc.dma.write_reg(
+            4,
+            0x2000_0500,
+            essiun_rp_common::write_kind::WriteKind::Normal,
+        );
+        soc.dma
+            .write_reg(8, 20, essiun_rp_common::write_kind::WriteKind::Normal);
+        soc.dma.write_reg(
+            0xc,
+            1 | (1 << 4) | (1 << 5) | (63 << 15),
+            essiun_rp_common::write_kind::WriteKind::Normal,
+        );
+        soc.dma
+            .write_reg(0x404, 1, essiun_rp_common::write_kind::WriteKind::Normal);
+    }
+    let parsed = InputScript::from_toml(script).unwrap();
+    let schedule = InputSchedule::new(vec![parsed.events], board.sys_clk_hz(), &|_| None).unwrap();
+    let mut session = Session::new(SessionOptions { step_mode });
+    session.set_schedule(schedule);
+    session.run_until(&mut board, limit).unwrap();
+    let active = board.soc().core0.cpu.ipsr;
+    (
+        board.save_state().unwrap(),
+        session
+            .finish(&mut board)
+            .unwrap()
+            .applied
+            .to_script()
+            .to_toml()
+            .unwrap(),
+        active,
+    )
+}
+
+#[test]
+fn pico_wfi_dma_fault_interrupt_matches_step_and_batch() {
+    let script = "version=1\n[[event]]\ntick=4\nfault='dma-bus-error'\nchannel=0\naccess='read'\n";
+    let first = first_entry(30, |limit| {
+        pico_wfi_fault(script, true, false, limit).2 == 27
+    });
+    let batch_first = first_entry(30, |limit| {
+        pico_wfi_fault(script, false, false, limit).2 == 27
+    });
+    assert_eq!(first, batch_first);
+    assert_eq!(
+        pico_wfi_fault(script, true, false, first),
+        pico_wfi_fault(script, false, false, first)
+    );
+    assert_eq!(
+        pico_wfi_fault(script, true, false, 30),
+        pico_wfi_fault(script, false, false, 30)
+    );
+}
+
+#[test]
+fn pico_wfi_uart_error_interrupt_matches_step_and_batch() {
+    let script = "version=1\n[[event]]\ntick=4\nfault='uart-rx-error'\nuart=0\nerror='framing'\nbytes=[70]\n";
+    let first = first_entry(20_000, |limit| {
+        pico_wfi_fault(script, true, true, limit).2 == 36
+    });
+    let batch_first = first_entry(20_000, |limit| {
+        pico_wfi_fault(script, false, true, limit).2 == 36
+    });
+    assert_eq!(first, batch_first);
+    assert_eq!(
+        pico_wfi_fault(script, true, true, first),
+        pico_wfi_fault(script, false, true, first)
+    );
+    assert_eq!(
+        pico_wfi_fault(script, true, true, 20_000),
+        pico_wfi_fault(script, false, true, 20_000)
+    );
+}
+
+fn pico2_wfi_dma_fault(step_mode: bool, limit: u64) -> (Vec<u8>, String, u16) {
+    let mut board = essiun_rp_pico2::Pico2System::new();
+    let soc = board.soc_mut();
+    soc.bus
+        .sram_mut()
+        .load(0x2000_0100, &[0x30, 0xbf, 0xfd, 0xe7]);
+    soc.bus.sram_mut().load(0x2000_0300, &[0xfe, 0xe7]);
+    soc.bus
+        .sram_mut()
+        .load(0x2000_0200 + 4 * 26, &0x2000_0301u32.to_le_bytes());
+    let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut soc.core0 else {
+        panic!()
+    };
+    cpu.reg.set_pc(0x2000_0100);
+    cpu.reg.set_sp_main(0x2007_0000);
+    soc.scs0.write(0xD08, 0x2000_0200);
+    soc.nvic0.write_reg(0x100, 1 << 10);
+    let kind = essiun_rp_common::write_kind::WriteKind::Normal;
+    soc.dma.write_reg(0, 0x2000_0400, kind);
+    soc.dma.write_reg(4, 0x2000_0500, kind);
+    soc.dma.write_reg(8, 20, kind);
+    soc.dma
+        .write_reg(0xc, 1 | (1 << 4) | (1 << 5) | (63 << 17), kind);
+    soc.dma.write_reg(0x404, 1, kind);
+    let parsed = InputScript::from_toml(
+        "version=1\n[[event]]\ntick=4\nfault='dma-bus-error'\nchannel=0\naccess='read'\n",
+    )
+    .unwrap();
+    let schedule = InputSchedule::new(vec![parsed.events], board.sys_clk_hz(), &|_| None).unwrap();
+    let mut session = Session::new(SessionOptions { step_mode });
+    session.set_schedule(schedule);
+    session.run_until(&mut board, limit).unwrap();
+    let active = board.soc().scs0.vectactive();
+    (
+        board.save_state().unwrap(),
+        session
+            .finish(&mut board)
+            .unwrap()
+            .applied
+            .to_script()
+            .to_toml()
+            .unwrap(),
+        active,
+    )
+}
+
+#[test]
+fn pico2_wfi_dma_fault_interrupt_matches_step_and_batch() {
+    let first = first_entry(30, |limit| pico2_wfi_dma_fault(true, limit).2 == 26);
+    let batch_first = first_entry(30, |limit| pico2_wfi_dma_fault(false, limit).2 == 26);
+    assert_eq!(first, batch_first);
+    assert_eq!(
+        pico2_wfi_dma_fault(true, first),
+        pico2_wfi_dma_fault(false, first)
+    );
+    assert_eq!(
+        pico2_wfi_dma_fault(true, 30),
+        pico2_wfi_dma_fault(false, 30)
+    );
+}
+
+fn first_entry(mut high: u64, mut entered: impl FnMut(u64) -> bool) -> u64 {
+    assert!(entered(high));
+    let mut low = 0;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if entered(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    high
+}

@@ -1195,6 +1195,8 @@ version = "0.1.0"
 dependencies = [
  "essiun-arduino-uno",
  "essiun-core",
+ "essiun-nucleo-f411re",
+ "essiun-rp-common",
  "essiun-rp-pico",
  "essiun-rp-pico2",
  "essiun-wave",

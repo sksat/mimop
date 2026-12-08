@@ -390,7 +390,7 @@ impl Uart {
 
     /// Read UARTDR, popping from RX FIFO.
     ///
-    /// UARTDR[10:8] belongs to the FIFO character; UARTDR[11] follows the
+    /// UARTDR bits 10:8 belong to the FIFO character; bit 11 follows the
     /// receiver's overrun latch (PL011 TRM, UARTDR and UARTRSR/UARTECR).
     pub fn read_dr(&mut self) -> u32 {
         // Sample the error bits *before* the pop, then let the pop clear

@@ -4,6 +4,7 @@ use crate::engine::{Condition, Engine, Event, ReadyResult, State};
 use crate::report::{Failure, FailureKind, SourceSite};
 use crate::rng::Rng;
 use essiun_core::board_io::InputCapabilities;
+use essiun_core::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
 use essiun_wave::input::{Action, Level, PinRef};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ pub(crate) type Task = Pin<Box<dyn Future<Output = Result<(), Failure>>>>;
 pub(crate) struct Shared {
     pub engine: Engine,
     pub caps: InputCapabilities,
+    pub fault_caps: FaultCapabilities,
     pub pin_count: u8,
     pub pins: BTreeMap<String, u8>,
     pub results: BTreeMap<u64, ReadyResult>,
@@ -170,6 +172,11 @@ impl Scenario {
         self.shared.borrow_mut().engine.queue_input(Action::Reset);
         Ok(())
     }
+    pub fn fault(&self) -> FaultInput {
+        FaultInput {
+            scenario: self.clone(),
+        }
+    }
     #[track_caller]
     pub fn wait(&self, condition: Condition) -> WaitBuilder {
         let caller = std::panic::Location::caller();
@@ -273,6 +280,51 @@ impl Scenario {
                 column: caller.column(),
             },
         }
+    }
+}
+pub struct FaultInput {
+    scenario: Scenario,
+}
+impl FaultInput {
+    #[track_caller]
+    fn queue(&self, fault: Fault) -> Result<(), Failure> {
+        let supported = self.scenario.shared.borrow().fault_caps.supports(&fault);
+        if !supported {
+            return Err(self
+                .scenario
+                .error(format!("unsupported fault {}", fault.kind_name())));
+        }
+        self.scenario
+            .shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Fault(fault));
+        Ok(())
+    }
+    #[track_caller]
+    pub fn sram_xor(&self, addr: u64, xor: u8) -> Result<(), Failure> {
+        self.queue(Fault::SramXor { addr, xor })
+    }
+    #[track_caller]
+    pub fn watchdog_reset(&self) -> Result<(), Failure> {
+        self.queue(Fault::WatchdogReset)
+    }
+    #[track_caller]
+    pub fn uart_rx_error(
+        &self,
+        port: u8,
+        bytes: impl Into<Vec<u8>>,
+        error: UartLineError,
+    ) -> Result<(), Failure> {
+        self.queue(Fault::UartRx {
+            port,
+            bytes: bytes.into(),
+            error,
+        })
+    }
+    #[track_caller]
+    pub fn dma_bus_error(&self, channel: u8, kind: DmaBusErrorKind) -> Result<(), Failure> {
+        self.queue(Fault::DmaBusError { channel, kind })
     }
 }
 pub struct WaitBuilder {
@@ -598,12 +650,14 @@ impl MonitorHandle {
 pub(crate) fn shared(
     engine: Engine,
     caps: InputCapabilities,
+    fault_caps: FaultCapabilities,
     pin_count: u8,
     pins: BTreeMap<String, u8>,
 ) -> Rc<RefCell<Shared>> {
     Rc::new(RefCell::new(Shared {
         engine,
         caps,
+        fault_caps,
         pin_count,
         pins,
         results: BTreeMap::new(),

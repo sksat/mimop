@@ -48,26 +48,7 @@ impl InputSchedule {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
                 Action::Reset => !caps.reset,
-                Action::Fault(Fault::SramXor { addr, xor }) => {
-                    *xor == 0
-                        || !fault_caps
-                            .sram
-                            .iter()
-                            .any(|region| *addr >= region.base && *addr - region.base < region.len)
-                }
-                Action::Fault(Fault::WatchdogReset) => !fault_caps.watchdog_reset,
-                Action::Fault(Fault::DmaBusError { channel, .. }) => {
-                    *channel >= fault_caps.dma_channels
-                }
-                Action::Fault(Fault::UartRx { port, bytes, error }) => {
-                    (*error == essiun_core::fault::UartLineError::Break && !bytes.is_empty())
-                        || (*error != essiun_core::fault::UartLineError::Break && bytes.is_empty())
-                        || !fault_caps
-                            .uart_rx_errors
-                            .iter()
-                            .any(|(p, kinds)| p == port && kinds.contains(error))
-                }
-                Action::Fault(_) => true,
+                Action::Fault(fault) => !fault_caps.supports(fault),
             };
             if unsupported {
                 if event.source == 0 && gpio_in {

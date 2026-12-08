@@ -3,10 +3,122 @@ use essiun_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
 };
 use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+use essiun_core::fault::{DmaBusErrorKind, UartLineError};
 use essiun_core::time::Tick;
 use essiun_scenario::report::FailureKind;
 use essiun_scenario::rust_api::{gpio, ticks, uart};
 use essiun_scenario::{RunConfig, run};
+
+#[test]
+fn rust_fault_api_checks_capabilities_and_seeded_log() {
+    fn injected(seed: u64) -> Vec<String> {
+        let mut board = essiun_rp_pico::PicoSystem::new();
+        let result = run(
+            &mut board,
+            RunConfig {
+                seed,
+                limit_ticks: Some(100),
+            },
+            |s| async move {
+                let mut rng = s.rng("noise")?;
+                for index in 0..8 {
+                    let bit = rng.int(0, 7).unwrap() as u8;
+                    s.fault().sram_xor(0x2000_0100 + index, 1 << bit)?;
+                }
+                Ok(())
+            },
+        );
+        assert!(result.passed, "{result}");
+        result.inputs.into_iter().map(|i| i.action).collect()
+    }
+    assert_eq!(injected(4), injected(4));
+    assert_ne!(injected(4), injected(5));
+
+    let mut pico = essiun_rp_pico::PicoSystem::new();
+    let rejected = run(
+        &mut pico,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(10),
+        },
+        |s| async move {
+            s.fault().uart_rx_error(0, [1], UartLineError::Noise)?;
+            Ok(())
+        },
+    );
+    assert_eq!(rejected.failure.unwrap().kind, FailureKind::ScriptError);
+    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let rejected = run(
+        &mut uno,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(10),
+        },
+        |s| async move {
+            s.fault().dma_bus_error(0, DmaBusErrorKind::Read)?;
+            Ok(())
+        },
+    );
+    assert_eq!(rejected.failure.unwrap().kind, FailureKind::ScriptError);
+}
+
+#[test]
+fn rust_fault_api_records_each_supported_kind() {
+    let mut board = essiun_rp_pico::PicoSystem::new();
+    let kind = essiun_rp_common::write_kind::WriteKind::Normal;
+    board.soc_mut().dma.write_reg(0, 0x2000_0200, kind);
+    board.soc_mut().dma.write_reg(4, 0x2000_0300, kind);
+    board.soc_mut().dma.write_reg(8, 20, kind);
+    board
+        .soc_mut()
+        .dma
+        .write_reg(0xc, 1 | (1 << 4) | (1 << 5) | (63 << 15), kind);
+    board.soc_mut().periph.uart0.write(0x030, 0x301);
+    board
+        .soc_mut()
+        .periph
+        .uart0
+        .set_rx_baud_override(Some(115_200));
+    let result = run(
+        &mut board,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(100),
+        },
+        |s| async move {
+            s.fault().sram_xor(0x2000_0100, 1)?;
+            s.fault().dma_bus_error(0, DmaBusErrorKind::Read)?;
+            s.fault().uart_rx_error(0, [65], UartLineError::Framing)?;
+            Ok(())
+        },
+    );
+    assert!(result.passed, "{result}");
+    for kind in ["SramXor", "DmaBusError", "UartRx"] {
+        assert!(
+            result.inputs.iter().any(|i| i.action.contains(kind)),
+            "{kind}"
+        );
+    }
+    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let result = run(
+        &mut uno,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(100),
+        },
+        |s| async move {
+            s.fault().watchdog_reset()?;
+            Ok(())
+        },
+    );
+    assert!(result.passed, "{result}");
+    assert!(
+        result
+            .inputs
+            .iter()
+            .any(|i| i.action.contains("WatchdogReset"))
+    );
+}
 
 #[test]
 fn uno_rust_scenario_records_reset_at_boundary() {

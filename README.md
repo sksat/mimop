@@ -352,6 +352,8 @@ export default async function (s: Scenario<"pico">) {
 essiun run fw.elf --scenario s.ts
 essiun run fw.elf --scenario s.ts --seed 42 --scenario-report result.json --vcd out.vcd
 essiun scenario-types > essiun-scenario.d.ts
+essiun faults --board pico
+essiun run fw.elf --scenario noise.ts --record-input replay.toml
 ```
 
 For editor type checking, map the `essiun-scenario` module to the generated

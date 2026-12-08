@@ -49,6 +49,12 @@ function uart(port) {
 function monitor(kind, data) { const id = invoke('monitor', { kind, ...data, site: site() }); return { stop: () => invoke('stop', { id }) }; }
 const s = {
   gpio, uart,
+  fault: {
+    sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),
+    watchdogReset: () => invoke('input', { kind: 'fault', fault: 'watchdog-reset', site: site() }),
+    uartRxError: (port, data, error) => invoke('input', { kind: 'fault', fault: 'uart-rx-error', port, text: typeof data === 'string' ? data : undefined, bytes: typeof data === 'string' ? undefined : Array.from(data), error, site: site() }),
+    dmaBusError: (channel, access) => invoke('input', { kind: 'fault', fault: 'dma-bus-error', channel, access, site: site() })
+  },
   reset: () => invoke('input', { kind: 'reset', site: site() }),
   button: name => ({ press: () => invoke('input', { kind: 'button', name, pressed: true, site: site() }), release: () => invoke('input', { kind: 'button', name, pressed: false, site: site() }) }),
   adc: channel => ({ setVolts: volts => invoke('input', { kind: 'adc', channel, volts, site: site() }), setMillivolts: mv => invoke('input', { kind: 'adc', channel, volts: mv / 1000, site: site() }) }),

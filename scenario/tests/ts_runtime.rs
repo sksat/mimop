@@ -19,6 +19,65 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
     .unwrap()
 }
 #[test]
+fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
+    let mut board = pico();
+    board.soc_mut().dma.write_reg(
+        0,
+        0x2000_0200,
+        essiun_rp_common::write_kind::WriteKind::Normal,
+    );
+    board.soc_mut().dma.write_reg(
+        4,
+        0x2000_0300,
+        essiun_rp_common::write_kind::WriteKind::Normal,
+    );
+    board
+        .soc_mut()
+        .dma
+        .write_reg(8, 20, essiun_rp_common::write_kind::WriteKind::Normal);
+    board.soc_mut().dma.write_reg(
+        0xc,
+        1 | (1 << 4) | (1 << 5) | (63 << 15),
+        essiun_rp_common::write_kind::WriteKind::Normal,
+    );
+    board.soc_mut().periph.uart0.write(0x030, 0x301);
+    board
+        .soc_mut()
+        .periph
+        .uart0
+        .set_rx_baud_override(Some(115_200));
+    let outcome = run_ts(&mut board, RunConfig { seed: 42, limit_ticks: Some(1000) }, "export default function(s) { s.fault.sramXor(0x20000100, 1); s.fault.dmaBusError(0, 'read'); s.fault.uartRxError(0, [65], 'framing'); }", "fault.ts").unwrap();
+    assert!(outcome.passed, "{outcome}");
+    assert!(outcome.inputs.iter().any(|i| i.action.contains("SramXor")));
+    assert!(
+        outcome
+            .inputs
+            .iter()
+            .any(|i| i.action.contains("DmaBusError"))
+    );
+    assert!(outcome.inputs.iter().any(|i| i.action.contains("UartRx")));
+    let watchdog = run("export default function(s) { s.fault.watchdogReset(); }");
+    assert!(
+        watchdog
+            .inputs
+            .iter()
+            .any(|i| i.action.contains("WatchdogReset"))
+    );
+    let unsupported = run("export default function(s) { s.fault.uartRxError(0, [1], 'noise'); }");
+    assert_eq!(unsupported.failure.unwrap().kind, FailureKind::ScriptError);
+    let nucleo = run_ts(
+        &mut essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(100),
+        },
+        "export default function(s) { s.fault.watchdogReset(); }",
+        "unsupported.ts",
+    )
+    .unwrap();
+    assert_eq!(nucleo.failure.unwrap().kind, FailureKind::ScriptError);
+}
+#[test]
 fn pico_scenario_reset_applies_at_boundary() {
     let mut board = pico();
     board

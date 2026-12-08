@@ -6,6 +6,26 @@ fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
     assert!(pico2.pins.contains(&("GP29".into(), 29)));
     let generated = generate(&[pico2]);
     assert!(generated.find("\"GP2\"").unwrap() < generated.find("\"GP10\"").unwrap());
+    assert!(generated.contains("dmaBusError(channel:"));
+    assert!(generated.contains("watchdogReset(): void"));
+}
+#[test]
+fn unsupported_fault_kinds_are_absent_from_board_type() {
+    let nucleo = BoardTypeInfo::from_board(
+        "nucleo-f411re",
+        &essiun_nucleo_f411re::NucleoF411reSystem::new(),
+    );
+    let generated = generate(&[nucleo]);
+    let board = generated
+        .split("\"nucleo-f411re\": {")
+        .nth(1)
+        .unwrap()
+        .split("};")
+        .next()
+        .unwrap();
+    assert!(!board.contains("watchdogReset"));
+    assert!(!board.contains("dmaBusError"));
+    assert!(board.contains("\"noise\""));
 }
 #[test]
 fn uno_declares_only_its_board_aliases_and_buttons_are_closed() {
@@ -32,6 +52,7 @@ fn declarations_are_stable_and_include_board_maps() {
             adc_channels: vec![0, 1],
             uart_ports: vec![0, 1],
             buttons: vec!["bootsel".into()],
+            fault: Default::default(),
         },
         BoardTypeInfo {
             name: "uno".into(),
@@ -40,6 +61,7 @@ fn declarations_are_stable_and_include_board_maps() {
             adc_channels: vec![0],
             uart_ports: vec![0],
             buttons: vec![],
+            fault: Default::default(),
         },
     ];
     let a = generate(&boards);
