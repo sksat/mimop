@@ -174,6 +174,16 @@ fn arm_dwarf_and_determinism() {
     );
     let counted: serde_json::Value = serde_json::from_str(&json::coverage(&entries)).unwrap();
     assert_eq!(counted["functions"][0]["entries"], 5);
+
+    let mut warm_cache = Collector::new(c.firmware.clone());
+    warm_cache.retired(0, start + 4, 0, 1);
+    warm_cache.retired(0, target + 2, 1, 1);
+    warm_cache.retired(0, start + 4, 2, 1);
+    warm_cache.retired(0, target, 3, 1);
+    warm_cache.retired(0, target + 2, 4, 1);
+    warm_cache.retired(0, start, 5, 1);
+    warm_cache.retired(0, start, 6, 1);
+    assert_eq!(warm_cache.function_entries(), vec![1, 1]);
 }
 
 #[test]

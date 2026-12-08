@@ -58,6 +58,7 @@ pub(crate) struct Core {
     last_pc: Option<u32>,
     entry_boundary: bool,
     frames: Vec<Frame>,
+    exception_floor: usize,
     truncated: bool,
     root: usize,
     raw_root: usize,
@@ -69,7 +70,7 @@ pub(crate) struct Core {
     entries: Vec<u64>,
     pub(crate) idle_ticks: u64,
     pub(crate) total_ticks: u64,
-    cached: Option<(u32, u32, SymId)>,
+    cached: Option<(u32, u32, SymId, Option<usize>)>,
     leaf: Option<(usize, SymId, usize)>,
 }
 
@@ -161,15 +162,32 @@ impl Collector {
         index
     }
     fn sym(&mut self, core: usize, pc: u32) -> SymId {
-        if let Some((start, end, id)) = self.cores[core].cached
+        if let Some((start, end, id, _)) = self.cores[core].cached
             && pc >= start
             && pc < end
         {
             return id;
         }
         let (start, end, id) = self.firmware.symbols.lookup_range(pc);
-        self.cores[core].cached = Some((start, end, id));
+        let function = self
+            .firmware
+            .symbols
+            .functions
+            .binary_search_by_key(&start, |f| f.start)
+            .ok();
+        self.cores[core].cached = Some((start, end, id, function));
         id
+    }
+    fn truncate_frames(&mut self, core: usize, len: usize) {
+        let c = &mut self.cores[core];
+        c.frames.truncate(len);
+        if len < c.exception_floor {
+            c.exception_floor = c
+                .frames
+                .iter()
+                .rposition(|f| matches!(f.kind, Kind::Exception(_)))
+                .map_or(0, |i| i + 1);
+        }
     }
     fn parent(&self, core: usize) -> usize {
         self.cores[core]
@@ -257,8 +275,12 @@ impl Collector {
             kind,
             node,
         });
+        if matches!(kind, Kind::Exception(_)) {
+            self.cores[core].exception_floor = self.cores[core].frames.len();
+        }
         if self.cores[core].frames.len() > CAP {
             self.cores[core].frames.remove(0);
+            self.cores[core].exception_floor = self.cores[core].exception_floor.saturating_sub(1);
             if !self.cores[core].truncated {
                 self.cores[core].root = self.child(self.cores[core].raw_root, Label::Truncated);
             }
@@ -410,27 +432,21 @@ impl ExecObserver for Collector {
     fn retired(&mut self, core: u8, pc: u32, tick: u64, ticks: u32) {
         let c = self.core(core, tick);
         self.gap(c, tick);
-        let floor = self.cores[c]
-            .frames
-            .iter()
-            .rposition(|f| matches!(f.kind, Kind::Exception(_)))
-            .map_or(0, |i| i + 1);
+        let floor = self.cores[c].exception_floor;
         if let Some(i) = self.cores[c].frames[floor..]
             .iter()
             .rposition(|f| matches!(f.kind, Kind::Call) && f.return_addr == pc)
         {
             let unwound_multiple = floor + i + 1 < self.cores[c].frames.len();
-            self.cores[c].frames.truncate(floor + i);
+            self.truncate_frames(c, floor + i);
             if unwound_multiple {
                 self.pop_resumed_calls(c, pc);
             }
         }
         let id = self.sym(c, pc);
-        if let Ok(function) = self
-            .firmware
-            .symbols
-            .functions
-            .binary_search_by_key(&pc, |f| f.start)
+        if let Some(function) = self.cores[c]
+            .cached
+            .and_then(|(start, _, _, function)| (pc == start).then_some(function).flatten())
         {
             let f = &self.firmware.symbols.functions[function];
             let previous_outside = self.cores[c].last_pc.is_none_or(|previous| {
@@ -471,12 +487,8 @@ impl ExecObserver for Collector {
     fn exception_return(&mut self, core: u8, return_pc: u32, tick: u64) {
         let c = self.core(core, tick);
         self.gap(c, tick);
-        if let Some(i) = self.cores[c]
-            .frames
-            .iter()
-            .rposition(|f| matches!(f.kind, Kind::Exception(_)))
-        {
-            self.cores[c].frames.truncate(i);
+        if self.cores[c].exception_floor > 0 {
+            self.truncate_frames(c, self.cores[c].exception_floor - 1);
         }
         self.pop_resumed_calls(c, return_pc);
         self.cores[c].last_pc = Some(return_pc);
@@ -486,6 +498,7 @@ impl ExecObserver for Collector {
         let c = self.core(core, tick);
         self.gap(c, tick);
         self.cores[c].frames.clear();
+        self.cores[c].exception_floor = 0;
         self.cores[c].truncated = false;
         self.cores[c].root = self.cores[c].raw_root;
         self.cores[c].last_pc = Some(pc);
@@ -499,10 +512,52 @@ impl ExecObserver for Collector {
             }
             self.gap(c, tick);
             self.cores[c].frames.clear();
+            self.cores[c].exception_floor = 0;
             self.cores[c].truncated = false;
             self.cores[c].root = self.cores[c].raw_root;
             self.cores[c].entry_boundary = true;
             self.cores[c].next_free = Some(self.cores[c].next_free.unwrap_or(tick).max(tick));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        elf::{CodeImage, Isa},
+        symbols::Symbols,
+    };
+
+    #[test]
+    fn exception_floor_tracks_cap_and_truncation() {
+        let firmware = FirmwareInfo {
+            isa: Isa::Avr,
+            image: CodeImage::from_bytes(0, vec![]),
+            executable_sections: vec![],
+            symbols: Symbols::default(),
+            lines: None,
+            lines_error: None,
+        };
+        let mut c = Collector::new(firmware);
+        let core = c.core(0, 0);
+        c.push(core, 0, 2, Kind::Exception(1));
+        for _ in 0..CAP {
+            c.push(core, 0, 2, Kind::Call);
+        }
+        assert_eq!(c.cores[core].frames.len(), CAP);
+        assert_eq!(c.cores[core].exception_floor, 0);
+        c.push(core, 0, 2, Kind::Exception(2));
+        assert_eq!(c.cores[core].exception_floor, CAP);
+        c.push(core, 0, 2, Kind::Call);
+        assert_eq!(c.cores[core].exception_floor, CAP - 1);
+        c.exception_return(0, 2, 0);
+        assert_eq!(c.cores[core].exception_floor, 0);
+        assert!(
+            c.cores[core]
+                .frames
+                .iter()
+                .all(|f| matches!(f.kind, Kind::Call))
+        );
     }
 }
