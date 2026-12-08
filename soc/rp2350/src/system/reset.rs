@@ -3,6 +3,10 @@
 use super::*;
 
 impl Rp2350System {
+    pub fn inject_watchdog_reset(&mut self) {
+        self.periph.sysctrl.watchdog.fire_timer(self.current_tick.0);
+        self.reset_watchdog_domains();
+    }
     #[cold]
     #[inline(never)]
     pub(super) fn watchdog_reset(&mut self) {
@@ -268,6 +272,24 @@ mod tests {
     use super::*;
     use crate::errata::{ChipVariant, ErrataConfig, Override};
     use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
+    #[test]
+    fn injected_watchdog_timer_keeps_e19_boot_hang() {
+        let variant =
+            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn80).unwrap();
+        let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+        sys.boot_target = Some(image_def::BootTarget {
+            pc: 0x2000_0100,
+            sp: 0x2008_0000,
+            vtor: 0,
+            msplim: None,
+        });
+        sys.periph.sysctrl.psm.write(4, 1 << 21, WriteKind::Normal);
+        sys.periph.sysctrl.psm.write(8, 1 << 23, WriteKind::Normal);
+        sys.inject_watchdog_reset();
+        assert_eq!(sys.periph.sysctrl.watchdog.read(8, sys.current_tick.0), 1);
+        assert_eq!(sys.halt_reason(), Some("RP2350-E19 boot ROM hang"));
+    }
 
     #[test]
     fn e19_watchdog_boot_hang_and_workarounds() {

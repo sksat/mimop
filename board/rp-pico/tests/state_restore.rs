@@ -1,4 +1,4 @@
-use essiun_core::board::{BoardControl, BoardSystem};
+use essiun_core::board::{BoardControl, BoardSystem, UartRxAccept};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::debug::DebugTarget;
 use essiun_core::fault::Fault;
@@ -22,6 +22,46 @@ fn board() -> PicoSystem {
         .load(pc + 12, &0x4003_4000u32.to_le_bytes());
     board.soc_mut().core0.cpu.pc = pc;
     board
+}
+
+#[test]
+fn uart_error_pending_wire_restores_and_step_matches_batch() {
+    use essiun_core::fault::UartLineError;
+    let mut stepped = PicoSystem::new();
+    stepped
+        .soc_mut()
+        .bus
+        .sram_mut()
+        .load(0x2000_0100, &[0xfe, 0xe7]);
+    stepped.soc_mut().core0.cpu.pc = 0x2000_0100;
+    stepped.soc_mut().periph.uart0.write(0x030, 0x301);
+    stepped
+        .soc_mut()
+        .periph
+        .uart0
+        .set_rx_baud_override(Some(115_200));
+    let UartRxAccept::Accepted {
+        due_tick: Some(due),
+    } = stepped.push_uart_rx_paced_error(0, b'F', UartLineError::Framing)
+    else {
+        panic!()
+    };
+    let bytes = stepped.save_state().unwrap();
+    let mut batch = PicoSystem::new();
+    batch.restore_state(&bytes).unwrap();
+    while stepped.current_tick().0 <= due {
+        assert!(BoardSystem::step_one(&mut stepped));
+    }
+    batch.run_until(stepped.current_tick());
+    assert_eq!(stepped.save_state().unwrap(), batch.save_state().unwrap());
+    assert_eq!(
+        stepped.soc_mut().periph.uart0.read_dr(),
+        u32::from(b'F') | (1 << 8)
+    );
+    assert_eq!(
+        batch.soc_mut().periph.uart0.read_dr(),
+        u32::from(b'F') | (1 << 8)
+    );
 }
 
 #[test]

@@ -9,8 +9,7 @@
 //! BRR zero stalls starts; existing frames retain their latched end tick when
 //! APB or USART configuration changes. Parity is not synthesized, and break,
 //! LIN, smartcard, IrDA, half-duplex, and hardware flow control have no wire
-//! effects yet. CTS, LBD, PE, FE, and NF are never raised by this model.
-//! RM0383 Table 92 EIE can signal modelled ORE with DMAR; PEIE has no modelled source.
+//! effects yet. CTS and LBD are never raised by this model.
 //! Clearing TE during a frame aborts it (RM0383 §19.3.2), including an idle
 //! preamble; TC remains low after an abort until a later frame completes.
 //! Clearing UE lets the current byte finish but starts no next byte until
@@ -39,6 +38,8 @@ use essiun_core::time::Tick;
 use std::collections::VecDeque;
 /// USART control and status fields (RM0383 §19.6).
 pub mod bit {
+    pub const CR1_PEIE: u32 = 1 << 8;
+    pub const CR1_PCE: u32 = 1 << 10;
     pub const CR1_SBK: u32 = 1;
     pub const CR1_UE: u32 = 1 << 13;
     pub const CR1_M: u32 = 1 << 12;
@@ -56,6 +57,9 @@ pub mod bit {
     pub const SR_RXNE: u32 = 1 << 5;
     pub const SR_IDLE: u32 = 1 << 4;
     pub const SR_ORE: u32 = 1 << 3;
+    pub const SR_NF: u32 = 1 << 2;
+    pub const SR_FE: u32 = 1 << 1;
+    pub const SR_PE: u32 = 1;
     pub const CR3_DMAT: u32 = 1 << 7;
     pub const CR3_DMAR: u32 = 1 << 6;
     pub const CR3_EIE: u32 = 1;
@@ -129,12 +133,14 @@ struct Shift {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Rx {
     data: u16,
+    errors: u8,
     end: Tick,
     enabled_at_start: bool,
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
     data: u16,
+    errors: u8,
     at: Tick,
 }
 
@@ -169,7 +175,13 @@ impl Default for Usart {
 
 impl Usart {
     pub(crate) fn valid_saved_state(&self) -> bool {
+        const ERROR_MASK: u8 = (bit::SR_PE | bit::SR_FE | bit::SR_NF) as u8;
         self.apb != 0
+            && self
+                .rx
+                .iter()
+                .all(|pending| pending.errors & !ERROR_MASK == 0)
+            && self.rx_shift.is_none_or(|rx| rx.errors & !ERROR_MASK == 0)
     }
     /// Writable register bits (RM0383 §19.6).
     pub fn writable_mask(offset: u32) -> u32 {
@@ -274,6 +286,7 @@ impl Usart {
         let pending = self.rx.pop_front().unwrap();
         self.rx_shift = Some(Rx {
             data: pending.data & self.data_mask(),
+            errors: pending.errors,
             end: Tick(at.0 + d),
             enabled_at_start: self.enabled_rx(),
         });
@@ -319,7 +332,7 @@ impl Usart {
                         self.sr |= bit::SR_ORE;
                     } else {
                         self.dr = received.data;
-                        self.sr |= bit::SR_RXNE;
+                        self.sr |= bit::SR_RXNE | u32::from(received.errors);
                     }
                     self.idle_due = self.duration().map(|d| Tick(t.0 + d));
                 }
@@ -366,7 +379,8 @@ impl Usart {
                 let data = self.dr as u32;
                 self.sr &= !(bit::SR_RXNE);
                 if self.sr_read {
-                    self.sr &= !((bit::SR_ORE) | (bit::SR_IDLE));
+                    // RM0383 §19.6.1: SR read followed by DR read clears PE, FE, NF, ORE, IDLE.
+                    self.sr &= !(bit::SR_PE | bit::SR_FE | bit::SR_NF | bit::SR_ORE | bit::SR_IDLE);
                 }
                 self.sr_read = false;
                 data
@@ -534,6 +548,35 @@ impl Usart {
     /// Queue a paced wire frame; at most 512 outstanding frames are held.
     /// A late request cannot rewind virtual time, so it starts no earlier than `now`.
     pub fn push_rx(&mut self, data: u16, at: Tick) -> bool {
+        self.push_rx_with_errors(data, 0, at)
+    }
+
+    pub fn push_rx_error(
+        &mut self,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        use essiun_core::fault::UartLineError;
+        let (data, errors) = match error {
+            UartLineError::Framing => (data, bit::SR_FE),
+            // RM0383 §19.6.4 CR1.PCE: check parity only when enabled.
+            // Freeze the error with the queued frame even if CR1 later changes.
+            UartLineError::Parity => (
+                data,
+                if self.cr1 & bit::CR1_PCE != 0 {
+                    bit::SR_PE
+                } else {
+                    0
+                },
+            ),
+            UartLineError::Break => (0, bit::SR_FE),
+            UartLineError::Noise => (data, bit::SR_NF),
+        };
+        self.push_rx_with_errors(data, errors as u8, at)
+    }
+
+    fn push_rx_with_errors(&mut self, data: u16, errors: u8, at: Tick) -> bool {
         if self.rx.len() + usize::from(self.rx_shift.is_some()) >= 512 {
             return false;
         }
@@ -546,6 +589,7 @@ impl Usart {
             position,
             PendingRx {
                 data: data & DR_WRITABLE as u16,
+                errors,
                 at,
             },
         );
@@ -559,8 +603,9 @@ impl Usart {
             || (self.cr1 & bit::CR1_TCIE != 0 && self.sr & bit::SR_TC != 0)
             || (self.cr1 & bit::CR1_RXNEIE != 0 && self.sr & (bit::SR_RXNE | bit::SR_ORE) != 0)
             || (self.cr1 & bit::CR1_IDLEIE != 0 && self.sr & bit::SR_IDLE != 0)
+            || (self.cr1 & bit::CR1_PEIE != 0 && self.sr & bit::SR_PE != 0)
             || (self.cr3 & (bit::CR3_EIE | bit::CR3_DMAR) == (bit::CR3_EIE | bit::CR3_DMAR)
-                && self.sr & bit::SR_ORE != 0)
+                && self.sr & (bit::SR_ORE | bit::SR_FE | bit::SR_NF) != 0)
     }
 
     /// TX DMA request.
@@ -585,4 +630,66 @@ impl essiun_core::state::RestoreState for Usart {
         }
     }
     fn rebuild_caches(&mut self) {}
+}
+
+#[cfg(test)]
+mod line_error_tests {
+    use super::*;
+    use essiun_core::fault::UartLineError;
+
+    #[test]
+    fn error_flags_clear_after_sr_then_dr_and_irq_gates_follow_rm0383() {
+        let mut uart = Usart::new();
+        uart.write(reg::BRR, 16, u32::MAX, Tick(0));
+        uart.write(
+            reg::CR1,
+            bit::CR1_UE | bit::CR1_RE | bit::CR1_PEIE | bit::CR1_PCE,
+            u32::MAX,
+            Tick(0),
+        );
+        assert!(uart.push_rx_error(0x51, UartLineError::Parity, Tick(0)));
+        let due = uart.next_event().unwrap();
+        uart.sync(due);
+        assert_ne!(uart.read(reg::SR, due) & bit::SR_PE, 0);
+        assert!(uart.irq_line());
+        assert_eq!(uart.read(reg::DR, due), 0x51);
+        assert_eq!(uart.read(reg::SR, due) & bit::SR_PE, 0);
+        for (error, flag, data) in [
+            (UartLineError::Framing, bit::SR_FE, 0x51),
+            (UartLineError::Noise, bit::SR_NF, 0x51),
+            (UartLineError::Break, bit::SR_FE, 0),
+        ] {
+            let mut uart = Usart::new();
+            uart.write(reg::BRR, 16, u32::MAX, Tick(0));
+            uart.write(reg::CR1, bit::CR1_UE | bit::CR1_RE, u32::MAX, Tick(0));
+            uart.write(reg::CR3, bit::CR3_EIE, u32::MAX, Tick(0));
+            assert!(uart.push_rx_error(0x51, error, Tick(0)));
+            let due = uart.next_event().unwrap();
+            uart.sync(due);
+            assert_eq!(uart.read(reg::SR, due) & flag, flag);
+            assert!(!uart.irq_line());
+            uart.write(reg::CR3, bit::CR3_EIE | bit::CR3_DMAR, u32::MAX, due);
+            assert!(uart.irq_line());
+            assert_eq!(uart.read(reg::DR, due), data);
+            assert_eq!(uart.read(reg::SR, due) & flag, 0);
+        }
+    }
+
+    #[test]
+    fn parity_disabled_at_enqueue_delivers_data_without_error() {
+        let mut uart = Usart::new();
+        uart.write(reg::BRR, 16, u32::MAX, Tick(0));
+        uart.write(reg::CR1, bit::CR1_UE | bit::CR1_RE, u32::MAX, Tick(0));
+        assert!(uart.push_rx_error(0x51, UartLineError::Parity, Tick(0)));
+        uart.write(
+            reg::CR1,
+            bit::CR1_UE | bit::CR1_RE | bit::CR1_PCE,
+            u32::MAX,
+            Tick(0),
+        );
+        let due = uart.next_event().unwrap();
+        uart.sync(due);
+        assert_eq!(uart.read(reg::SR, due) & bit::SR_PE, 0);
+        assert_eq!(uart.read(reg::DR, due), 0x51);
+    }
 }

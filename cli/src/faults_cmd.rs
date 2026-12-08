@@ -31,6 +31,19 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
                 region.base + region.len
             );
         }
+        if caps.watchdog_reset {
+            println!("watchdog-reset");
+        }
+        for (port, errors) in caps.uart_rx_errors {
+            println!(
+                "uart-rx-error UART{port}: {}",
+                errors
+                    .iter()
+                    .map(|e| format!("{e:?}").to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
     }
     0
 }

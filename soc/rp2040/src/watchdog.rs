@@ -174,6 +174,11 @@ impl Watchdog {
         cause
     }
 
+    pub fn fire_timer(&mut self, now: u64) {
+        self.force_pending = false;
+        self.fire(now);
+    }
+
     pub fn reset_run(&mut self) {
         let dec = self.dec;
         *self = Self::new();

@@ -1,5 +1,7 @@
 use essiun_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
+    fault::UartLineError,
+    state::SaveState,
     time::Tick,
 };
 use essiun_nucleo_f411re::NucleoF411reSystem;
@@ -29,6 +31,27 @@ fn board() -> NucleoF411reSystem {
         .unwrap();
     s.cpu_write32(0xe000_e104, 1 << 6).unwrap();
     board
+}
+
+#[test]
+fn noise_frame_pending_wire_restores_identically() {
+    let mut stepped = board();
+    stepped.step_one();
+    let UartRxAccept::Accepted {
+        due_tick: Some(due),
+    } = stepped.push_uart_rx_paced_error(0, b'N', UartLineError::Noise)
+    else {
+        panic!()
+    };
+    let bytes = stepped.save_state().unwrap();
+    let mut batch = NucleoF411reSystem::new();
+    batch.restore_state(&bytes).unwrap();
+    while stepped.current_tick().0 < due + 3 {
+        assert!(BoardSystem::step_one(&mut stepped));
+    }
+    batch.run_until(stepped.current_tick());
+    assert_eq!(stepped.save_state().unwrap(), batch.save_state().unwrap());
+    assert_eq!(batch.soc().peek(0x2000_0000, 4), Some(b'N' as u32));
 }
 
 #[test]

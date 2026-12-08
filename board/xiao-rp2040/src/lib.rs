@@ -498,6 +498,14 @@ impl essiun_core::board::BoardControl for XiaoRp2040System {
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> essiun_core::board::UartRxAccept {
         self.system.push_uart_rx_paced(index, byte)
     }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> essiun_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced_error(index, byte, error)
+    }
 
     fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         self.system.set_uart_rx_baud_override(index, baud);
@@ -546,12 +554,18 @@ mod board_io_contract_tests {
 /// Duplicate circuit button labels resolve to the first device in graph order.
 impl essiun_core::board_io::BoardInput for XiaoRp2040System {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
         essiun_core::fault::FaultCapabilities {
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
-                base: 536870912,
-                len: 270336,
+                base: Rp2040System::SRAM_FAULT_BASE,
+                len: Rp2040System::SRAM_FAULT_LEN,
             }],
+            uart_rx_errors: vec![
+                (0, vec![Framing, Parity, Break]),
+                (1, vec![Framing, Parity, Break]),
+            ],
+            watchdog_reset: true,
         }
     }
     fn inject_fault(
@@ -561,6 +575,13 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
         match fault {
             essiun_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
+            }
+            essiun_core::fault::Fault::WatchdogReset => {
+                self.system.inject_watchdog_reset();
+                if let Some(circuit) = &mut self.circuit {
+                    circuit.propagate_output(u64::from(self.system.pin_levels()));
+                }
+                Ok(())
             }
             _ => Err(essiun_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),

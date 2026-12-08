@@ -19,7 +19,7 @@ use crate::interrupt;
 use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
 use crate::twi::{AvrTwi, EmptyBus, TwiBusModel};
-use crate::usart::{AvrUsart, RxEnqueue};
+use crate::usart::{AvrUsart, RxEnqueue, RxFrame};
 use crate::watchdog::AvrWatchdog;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -1140,7 +1140,34 @@ impl Atmega328pSystem {
     /// emulated line rate instead of landing in the 2-deep RX buffer all at
     /// once (which would drop all but the first two bytes).
     pub fn push_uart_rx_timed(&mut self, byte: u8) -> UartRxAccept {
-        match self.usart0.inject_rx_after_frame(byte) {
+        self.push_uart_rx_frame_timed(RxFrame::ok(byte))
+    }
+
+    pub fn push_uart_rx_error_timed(
+        &mut self,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        use essiun_core::fault::UartLineError;
+        // ATmega328P datasheet §20.7: UPE0 only reports a parity check when UPM enables it.
+        let frame = RxFrame {
+            byte: if error == UartLineError::Break {
+                0
+            } else {
+                byte
+            },
+            bit9: false,
+            frame_error: matches!(error, UartLineError::Framing | UartLineError::Break),
+            parity_error: error == UartLineError::Parity && self.usart0.parity_enabled(),
+        };
+        if error == UartLineError::Noise {
+            return UartRxAccept::UnknownPort;
+        }
+        self.push_uart_rx_frame_timed(frame)
+    }
+
+    fn push_uart_rx_frame_timed(&mut self, frame: RxFrame) -> UartRxAccept {
+        match self.usart0.inject_rx_frame_after(frame) {
             RxEnqueue::Accepted => UartRxAccept::Accepted { due_tick: None },
             RxEnqueue::ReceiverDisabled => UartRxAccept::ReceiverDisabled,
             RxEnqueue::BaudUnconfigured => UartRxAccept::BaudUnconfigured,

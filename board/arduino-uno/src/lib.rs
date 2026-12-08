@@ -237,6 +237,18 @@ impl BoardControl for ArduinoUnoSystem {
             UartRxAccept::UnknownPort
         }
     }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        if index == 0 {
+            self.system.push_uart_rx_error_timed(byte, error)
+        } else {
+            UartRxAccept::UnknownPort
+        }
+    }
 
     /// ATmega328P has a single USART, so only port 0 is addressable; a
     /// request for any other index is a no-op rather than a silent
@@ -498,12 +510,15 @@ mod board_io_contract_tests {
 
 impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
         essiun_core::fault::FaultCapabilities {
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
-                base: 256,
-                len: 2048,
+                base: essiun_atmega328p::bus::Atmega328pBus::SRAM_FAULT_BASE,
+                len: essiun_atmega328p::bus::Atmega328pBus::SRAM_FAULT_LEN,
             }],
+            uart_rx_errors: vec![(0, vec![Framing, Parity, Break])],
+            watchdog_reset: true,
         }
     }
     fn inject_fault(
@@ -513,6 +528,10 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         match fault {
             essiun_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.bus.inject_sram_xor(*addr, *xor)
+            }
+            essiun_core::fault::Fault::WatchdogReset => {
+                self.system.wdt_system_reset();
+                Ok(())
             }
             _ => Err(essiun_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),

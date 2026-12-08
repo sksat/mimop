@@ -41,6 +41,9 @@ pub struct Stm32f411System {
     poll_ff_backoff: Backoff,
 }
 impl Stm32f411System {
+    pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
+    pub const SRAM_FAULT_LEN: u64 = 0x2_0000;
+
     pub fn inject_sram_xor(
         &mut self,
         addr: u64,
@@ -48,7 +51,9 @@ impl Stm32f411System {
     ) -> Result<(), essiun_core::board_io::InputError> {
         use essiun_core::board_io::InputError;
         use essiun_core::bus::BusAccessor;
-        if !(0x2000_0000..0x2002_0000).contains(&addr) || xor == 0 {
+        if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
+            || xor == 0
+        {
             return Err(InputError::InvalidArgument(format!(
                 "SRAM XOR at {addr:#x}"
             )));
@@ -721,6 +726,19 @@ impl Stm32f411System {
         at: Tick,
     ) -> bool {
         let accepted = self.bus.push_rx_on_pin(port, pin, data, at);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
+    }
+    pub fn push_rx_error_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        let accepted = self.bus.push_rx_error_on_pin(port, pin, data, error, at);
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         accepted

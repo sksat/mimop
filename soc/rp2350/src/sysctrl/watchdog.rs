@@ -119,6 +119,11 @@ impl Watchdog {
         cause
     }
 
+    pub fn fire_timer(&mut self, now: u64) {
+        self.triggered = false;
+        self.fire(now);
+    }
+
     pub fn set_watchdog_tick_running(&mut self, running: bool, now: u64) {
         self.rebase(now);
         self.tick_running = running;

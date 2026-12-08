@@ -688,6 +688,23 @@ impl Stm32f411Bus {
         accepted
     }
 
+    pub fn push_rx_error_on_pin(
+        &mut self,
+        port: PortId,
+        pin: usize,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        let accepted = self.usart[id.index()].push_rx_error(data, error, at);
+        self.invalidate_serial_deadline();
+        self.service_dma();
+        accepted
+    }
+
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
         let (id, af) = crate::af::route(port, pin, signal)?;
         let gpio = &self.gpio[port.index()];

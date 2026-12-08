@@ -183,6 +183,9 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    pub fn parity_enabled(&self) -> bool {
+        self.ucsr0c & (1 << 5) != 0
+    }
     pub(crate) fn valid_saved_state(&self) -> bool {
         self.rx_buffer.len() <= RX_FIFO_CAPACITY
             && self.rx_pending.len() <= RX_PENDING_CAP

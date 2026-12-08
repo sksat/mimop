@@ -67,18 +67,23 @@ pub struct Atmega328pBus {
 }
 
 impl Atmega328pBus {
+    pub const SRAM_FAULT_BASE: u64 = 0x100;
+    pub const SRAM_FAULT_LEN: u64 = 0x800;
+
     pub fn inject_sram_xor(
         &mut self,
         addr: u64,
         xor: u8,
     ) -> Result<(), essiun_core::board_io::InputError> {
         use essiun_core::board_io::InputError;
-        if !(0x100..0x900).contains(&addr) || xor == 0 {
+        if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
+            || xor == 0
+        {
             return Err(InputError::InvalidArgument(format!(
                 "SRAM XOR at {addr:#x}"
             )));
         }
-        self.sram[(addr - 0x100) as usize] ^= xor;
+        self.sram[(addr - Self::SRAM_FAULT_BASE) as usize] ^= xor;
         Ok(())
     }
     pub fn reset(&mut self, registers: &[u8; 32]) {

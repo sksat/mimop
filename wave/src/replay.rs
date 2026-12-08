@@ -55,6 +55,15 @@ impl InputSchedule {
                             .iter()
                             .any(|region| *addr >= region.base && *addr - region.base < region.len)
                 }
+                Action::Fault(Fault::WatchdogReset) => !fault_caps.watchdog_reset,
+                Action::Fault(Fault::UartRx { port, bytes, error }) => {
+                    (*error == essiun_core::fault::UartLineError::Break && !bytes.is_empty())
+                        || (*error != essiun_core::fault::UartLineError::Break && bytes.is_empty())
+                        || !fault_caps
+                            .uart_rx_errors
+                            .iter()
+                            .any(|(p, kinds)| p == port && kinds.contains(error))
+                }
                 Action::Fault(_) => true,
             };
             if unsupported {
@@ -182,49 +191,102 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::Reset => board.reset()?,
+        Action::Fault(Fault::UartRx { port, bytes, error }) => {
+            apply_paced(board, ev, now, &mut out, *port, bytes, None, Some(*error))?;
+        }
         Action::Fault(fault) => board.inject_fault(fault)?,
         Action::Uart { port, bytes, baud } => {
-            if *port >= 8 || board.input_capabilities().paced_uart_ports & (1 << port) == 0 {
-                return Err(InputError::Unsupported(format!("paced UART {port}")));
-            }
-            if let Some(baud) = baud {
-                board.set_uart_rx_baud_override(*port, Some(*baud))
-            }
-            for (i, &byte) in bytes.iter().enumerate() {
-                match board.push_uart_rx_paced(*port, byte) {
-                    UartRxAccept::Accepted { due_tick } => out.delivered.push((byte, due_tick)),
-                    UartRxAccept::QueueFull { retry_tick } => {
-                        if retry_tick <= now {
-                            return Err(InputError::InvalidArgument(
-                                "UART retry tick does not advance".into(),
-                            ));
-                        }
-                        out.continuation = Some(ResolvedEvent {
-                            tick: retry_tick,
-                            seq: ev.seq,
-                            source: ev.source,
-                            index: ev.index,
-                            action: Action::Uart {
-                                port: *port,
-                                bytes: bytes[i..].to_vec(),
-                                baud: *baud,
-                            },
-                        });
-                        break;
-                    }
-                    reject => {
-                        out.warnings.push(format!(
-                            "tick {now}: {} UART byte(s) dropped: {}",
-                            bytes.len() - i,
-                            reject.reject_reason().unwrap_or("unknown reason")
-                        ));
-                        break;
-                    }
-                }
-            }
+            apply_paced(board, ev, now, &mut out, *port, bytes, *baud, None)?;
         }
     }
     Ok(out)
+}
+
+fn apply_paced<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
+    board: &mut B,
+    ev: &ResolvedEvent,
+    now: u64,
+    out: &mut ApplyOutcome,
+    port: u8,
+    bytes: &[u8],
+    baud: Option<u32>,
+    error: Option<essiun_core::fault::UartLineError>,
+) -> Result<(), InputError> {
+    if port >= 8 || board.input_capabilities().paced_uart_ports & (1 << port) == 0 {
+        return Err(InputError::Unsupported(format!("paced UART {port}")));
+    }
+    if let Some(kind) = error {
+        if (kind == essiun_core::fault::UartLineError::Break && !bytes.is_empty())
+            || (kind != essiun_core::fault::UartLineError::Break && bytes.is_empty())
+        {
+            return Err(InputError::InvalidArgument("UART error bytes".into()));
+        }
+        if !board
+            .fault_capabilities()
+            .uart_rx_errors
+            .iter()
+            .any(|(p, kinds)| *p == port && kinds.contains(&kind))
+        {
+            return Err(InputError::Unsupported(format!("UART {port} {kind:?}")));
+        }
+    }
+    if let Some(baud) = baud {
+        board.set_uart_rx_baud_override(port, Some(baud))
+    }
+    let break_byte = [0u8];
+    let wire_bytes = if error == Some(essiun_core::fault::UartLineError::Break) {
+        &break_byte[..]
+    } else {
+        bytes
+    };
+    for (i, &byte) in wire_bytes.iter().enumerate() {
+        let accept = match error {
+            Some(error) => board.push_uart_rx_paced_error(port, byte, error),
+            None => board.push_uart_rx_paced(port, byte),
+        };
+        match accept {
+            UartRxAccept::Accepted { due_tick } => out.delivered.push((byte, due_tick)),
+            UartRxAccept::QueueFull { retry_tick } => {
+                if retry_tick <= now {
+                    return Err(InputError::InvalidArgument(
+                        "UART retry tick does not advance".into(),
+                    ));
+                }
+                out.continuation = Some(ResolvedEvent {
+                    tick: retry_tick,
+                    seq: ev.seq,
+                    source: ev.source,
+                    index: ev.index,
+                    action: match error {
+                        Some(error) => Action::Fault(Fault::UartRx {
+                            port,
+                            bytes: if error == essiun_core::fault::UartLineError::Break {
+                                Vec::new()
+                            } else {
+                                wire_bytes[i..].to_vec()
+                            },
+                            error,
+                        }),
+                        None => Action::Uart {
+                            port,
+                            bytes: wire_bytes[i..].to_vec(),
+                            baud,
+                        },
+                    },
+                });
+                break;
+            }
+            reject => {
+                out.warnings.push(format!(
+                    "tick {now}: {} UART byte(s) dropped: {}",
+                    wire_bytes.len() - i,
+                    reject.reject_reason().unwrap_or("unknown reason")
+                ));
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppliedEntry {
@@ -264,6 +326,20 @@ impl AppliedLog {
                     bytes: out.delivered.iter().map(|(b, _)| *b).collect(),
                     baud: *baud,
                 }
+            }
+            Action::Fault(Fault::UartRx { port, error, .. }) => {
+                if out.delivered.is_empty() {
+                    return;
+                }
+                Action::Fault(Fault::UartRx {
+                    port: *port,
+                    bytes: if *error == essiun_core::fault::UartLineError::Break {
+                        Vec::new()
+                    } else {
+                        out.delivered.iter().map(|(b, _)| *b).collect()
+                    },
+                    error: *error,
+                })
             }
             a => a.clone(),
         };
@@ -350,6 +426,8 @@ mod tests {
                 base: 0x2000_0000,
                 len: 1,
             }],
+            watchdog_reset: false,
+            uart_rx_errors: vec![],
         };
         assert!(
             schedule
@@ -569,10 +647,17 @@ mod recording_tests {
 mod paced_uart_tests {
     use super::*;
     use essiun_core::board_io::InputCapabilities;
+    use essiun_core::fault::UartLineError;
     struct Full {
         pushes: usize,
     }
     impl BoardInput for Full {
+        fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+            essiun_core::fault::FaultCapabilities {
+                uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
+                ..Default::default()
+            }
+        }
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 paced_uart_ports: 1,
@@ -592,6 +677,14 @@ mod paced_uart_tests {
             } else {
                 UartRxAccept::Accepted { due_tick: Some(6) }
             }
+        }
+        fn push_uart_rx_paced_error(
+            &mut self,
+            port: u8,
+            byte: u8,
+            _: UartLineError,
+        ) -> UartRxAccept {
+            self.push_uart_rx_paced(port, byte)
         }
     }
     #[test]
@@ -613,6 +706,94 @@ mod paced_uart_tests {
         let continuation = out.continuation.unwrap();
         assert_eq!(continuation.tick, 7);
         assert!(matches!(continuation.action, Action::Uart { bytes, .. } if bytes == vec![2, 3]));
+    }
+    #[test]
+    fn queue_full_keeps_error_with_remaining_frames() {
+        let mut board = Full { pushes: 0 };
+        let ev = ResolvedEvent {
+            tick: 5,
+            seq: 0,
+            source: 0,
+            index: 0,
+            action: Action::Fault(Fault::UartRx {
+                port: 0,
+                bytes: vec![1, 2, 3],
+                error: UartLineError::Framing,
+            }),
+        };
+        let out = apply(&mut board, &ev, 5).unwrap();
+        assert_eq!(out.delivered, vec![(1, Some(6))]);
+        assert!(
+            matches!(out.continuation.unwrap().action, Action::Fault(Fault::UartRx { bytes, error: UartLineError::Framing, .. }) if bytes == vec![2, 3])
+        );
+    }
+    #[test]
+    fn recorded_uart_error_continuation_round_trips() {
+        let mut board = Full { pushes: 0 };
+        let event = ResolvedEvent {
+            tick: 5,
+            seq: 0,
+            source: 0,
+            index: 0,
+            action: Action::Fault(Fault::UartRx {
+                port: 0,
+                bytes: vec![1, 2, 3],
+                error: UartLineError::Framing,
+            }),
+        };
+        let first = apply(&mut board, &event, 5).unwrap();
+        let continuation = first.continuation.clone().unwrap();
+        let second = apply(&mut board, &continuation, 7).unwrap();
+        let mut log = AppliedLog::default();
+        log.record(&event, 5, &first);
+        log.record(&continuation, 7, &second);
+        let script = log.to_script();
+        assert_eq!(script.events.len(), 2);
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+    }
+    #[test]
+    fn fault_capabilities_reject_wrong_port_and_error_kind() {
+        let caps = essiun_core::fault::FaultCapabilities {
+            uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
+            ..Default::default()
+        };
+        for (port, error, supported) in [
+            (0, UartLineError::Framing, true),
+            (1, UartLineError::Framing, false),
+            (0, UartLineError::Noise, false),
+        ] {
+            let schedule = InputSchedule::new(
+                vec![vec![InputEvent {
+                    at: At::Tick(1),
+                    action: Action::Fault(Fault::UartRx {
+                        port,
+                        bytes: vec![1],
+                        error,
+                    }),
+                }]],
+                1,
+                &|_| None,
+            )
+            .unwrap();
+            assert_eq!(
+                schedule
+                    .validate(
+                        &InputCapabilities {
+                            paced_uart_ports: 1,
+                            ..Default::default()
+                        },
+                        &caps,
+                        &[],
+                        "fake",
+                        false
+                    )
+                    .is_ok(),
+                supported
+            );
+        }
     }
 }
 #[cfg(test)]

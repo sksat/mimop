@@ -454,6 +454,15 @@ pub trait BoardControl {
         UartRxAccept::Accepted { due_tick: None }
     }
 
+    fn push_uart_rx_paced_error(
+        &mut self,
+        _index: u8,
+        _byte: u8,
+        _error: crate::fault::UartLineError,
+    ) -> UartRxAccept {
+        UartRxAccept::UnsupportedError
+    }
+
     /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring whatever
     /// the firmware programmed (`None` restores register-derived pacing).
     ///
@@ -489,6 +498,8 @@ pub enum UartRxAccept {
     QueueFull { retry_tick: u64 },
     /// No such UART port on this board.
     UnknownPort,
+    /// This receiver does not model the requested line error.
+    UnsupportedError,
 }
 
 impl UartRxAccept {
@@ -525,6 +536,7 @@ impl UartRxAccept {
             ),
             UartRxAccept::QueueFull { .. } => Some("UART RX wire queue full"),
             UartRxAccept::UnknownPort => Some("no such UART port on this board"),
+            UartRxAccept::UnsupportedError => Some("UART line error is unsupported on this board"),
         }
     }
 }

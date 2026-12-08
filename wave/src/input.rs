@@ -1,5 +1,5 @@
 use crate::time::parse_time_fs;
-use essiun_core::fault::Fault;
+use essiun_core::fault::{Fault, UartLineError};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEvent {
@@ -94,6 +94,8 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     fault: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     addr: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     xor: Option<u8>,
@@ -128,35 +130,75 @@ impl InputScript {
                 };
                 let count = usize::from(r.gpio.is_some())
                     + usize::from(r.button.is_some())
-                    + usize::from(r.uart.is_some())
+                    + usize::from(r.uart.is_some() && r.fault.is_none())
                     + usize::from(r.adc.is_some())
                     + usize::from(r.reset.is_some())
                     + usize::from(r.fault.is_some());
                 if count != 1 {
                     return Err("exactly one action is required".into());
                 }
-                let fault_fields = r.addr.is_some() || r.xor.is_some();
+                let fault_fields = r.addr.is_some() || r.xor.is_some() || r.error.is_some();
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
                 let action = if let Some(kind) = r.fault {
                     if r.level.is_some()
                         || r.pressed.is_some()
-                        || r.text.is_some()
-                        || r.bytes.is_some()
                         || r.baud.is_some()
                         || r.volts.is_some()
                     {
                         return Err("unexpected fields for fault".into());
                     }
                     match kind.as_str() {
-                        "sram-xor" => Action::Fault(Fault::SramXor {
-                            addr: r.addr.ok_or("sram-xor requires addr")?,
-                            xor: r
-                                .xor
-                                .filter(|n| *n != 0)
-                                .ok_or("sram-xor requires nonzero xor")?,
-                        }),
+                        "sram-xor"
+                            if r.uart.is_none()
+                                && r.error.is_none()
+                                && r.text.is_none()
+                                && r.bytes.is_none() =>
+                        {
+                            Action::Fault(Fault::SramXor {
+                                addr: r.addr.ok_or("sram-xor requires addr")?,
+                                xor: r
+                                    .xor
+                                    .filter(|n| *n != 0)
+                                    .ok_or("sram-xor requires nonzero xor")?,
+                            })
+                        }
+                        "watchdog-reset"
+                            if !fault_fields
+                                && r.uart.is_none()
+                                && r.text.is_none()
+                                && r.bytes.is_none() =>
+                        {
+                            Action::Fault(Fault::WatchdogReset)
+                        }
+                        "uart-rx-error" if r.addr.is_none() && r.xor.is_none() => {
+                            let error = match r.error.as_deref() {
+                                Some("framing") => UartLineError::Framing,
+                                Some("parity") => UartLineError::Parity,
+                                Some("break") => UartLineError::Break,
+                                Some("noise") => UartLineError::Noise,
+                                _ => return Err("uart-rx-error requires valid error".into()),
+                            };
+                            let port = r.uart.ok_or("uart-rx-error requires uart")?;
+                            let bytes =
+                                if error == UartLineError::Break {
+                                    if r.text.is_some() || r.bytes.is_some() {
+                                        return Err("break forbids text and bytes".into());
+                                    }
+                                    Vec::new()
+                                } else {
+                                    match (r.text, r.bytes) {
+                                        (Some(s), None) => s.into_bytes(),
+                                        (None, Some(v)) => v,
+                                        _ => return Err(
+                                            "uart-rx-error requires exactly one of text or bytes"
+                                                .into(),
+                                        ),
+                                    }
+                                };
+                            Action::Fault(Fault::UartRx { port, bytes, error })
+                        }
                         _ => return Err(format!("unknown fault {kind}")),
                     }
                 } else if let Some(pin) = r.gpio {
@@ -272,6 +314,7 @@ impl InputScript {
                     volts: None,
                     reset: None,
                     fault: None,
+                    error: None,
                     addr: None,
                     xor: None,
                 };
@@ -327,6 +370,27 @@ impl InputScript {
                             r.addr = Some(*addr);
                             r.xor = Some(*xor);
                         }
+                        Fault::WatchdogReset => r.fault = Some(fault.kind_name().into()),
+                        Fault::UartRx { port, bytes, error } => {
+                            r.fault = Some(fault.kind_name().into());
+                            r.uart = Some(*port);
+                            r.error = Some(
+                                match error {
+                                    UartLineError::Framing => "framing",
+                                    UartLineError::Parity => "parity",
+                                    UartLineError::Break => "break",
+                                    UartLineError::Noise => "noise",
+                                }
+                                .into(),
+                            );
+                            if *error == UartLineError::Break {
+                                if !bytes.is_empty() {
+                                    return Err("break forbids bytes".into());
+                                }
+                            } else {
+                                r.bytes = Some(bytes.clone());
+                            }
+                        }
                         _ => return Err(format!("unsupported fault {}", fault.kind_name())),
                     },
                 }
@@ -346,7 +410,40 @@ impl InputScript {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::fault::Fault;
+    use essiun_core::fault::{Fault, UartLineError};
+    #[test]
+    fn uart_error_script_round_trips_and_break_is_one_frame() {
+        for (source, expected) in [
+            (
+                "version=1\n[[event]]\ntick=4\nfault='uart-rx-error'\nuart=0\nerror='framing'\nbytes=[65,66]\n",
+                Fault::UartRx {
+                    port: 0,
+                    bytes: vec![65, 66],
+                    error: UartLineError::Framing,
+                },
+            ),
+            (
+                "version=1\n[[event]]\ntick=4\nfault='uart-rx-error'\nuart=0\nerror='break'\n",
+                Fault::UartRx {
+                    port: 0,
+                    bytes: vec![],
+                    error: UartLineError::Break,
+                },
+            ),
+        ] {
+            let script = InputScript::from_toml(source).unwrap();
+            assert_eq!(script.events[0].action, Action::Fault(expected));
+            assert_eq!(
+                InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+                script
+            );
+            assert_eq!(
+                InputScript::from_json(&script.to_json().unwrap()).unwrap(),
+                script
+            );
+        }
+        assert!(InputScript::from_toml("version=1\n[[event]]\ntick=4\nfault='uart-rx-error'\nuart=0\nerror='break'\nbytes=[0]\n").is_err());
+    }
     use proptest::prelude::*;
     #[test]
     fn parse_actions_and_reject_ambiguous() {
@@ -402,6 +499,22 @@ mod tests {
         assert!(invalid.to_toml().is_err());
     }
     #[test]
+    fn watchdog_fault_round_trips_without_extra_fields() {
+        let source = "version=1\n[[event]]\ntick=3\nfault='watchdog-reset'\n";
+        let script = InputScript::from_toml(source).unwrap();
+        assert_eq!(script.events[0].action, Action::Fault(Fault::WatchdogReset));
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+        assert!(
+            InputScript::from_toml(
+                "version=1\n[[event]]\ntick=3\nfault='watchdog-reset'\naddr=1\n"
+            )
+            .is_err()
+        );
+    }
+    #[test]
     fn adc_export_floats_parse_to_exact_millivolts() {
         for (volts, mv) in [
             ("0.0", 0),
@@ -451,6 +564,28 @@ mod all_action_properties {
                 .prop_map(|(port, bytes, baud)| Action::Uart { port, bytes, baud }),
             (0u8..16, -10.0f64..10.0).prop_map(|(channel, volts)| Action::Adc { channel, volts }),
             Just(Action::Reset),
+            Just(Action::Fault(Fault::WatchdogReset)),
+            (any::<u64>(), 1u8..=255)
+                .prop_map(|(addr, xor)| Action::Fault(Fault::SramXor { addr, xor })),
+            (
+                0u8..4,
+                proptest::collection::vec(any::<u8>(), 1..16),
+                0u8..3
+            )
+                .prop_map(|(port, bytes, kind)| Action::Fault(Fault::UartRx {
+                    port,
+                    bytes,
+                    error: match kind {
+                        0 => UartLineError::Framing,
+                        1 => UartLineError::Parity,
+                        _ => UartLineError::Noise,
+                    }
+                })),
+            (0u8..4).prop_map(|port| Action::Fault(Fault::UartRx {
+                port,
+                bytes: vec![],
+                error: UartLineError::Break
+            })),
         ]
     }
     proptest! { #[test] fn every_action_round_trips(

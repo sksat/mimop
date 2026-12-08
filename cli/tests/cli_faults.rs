@@ -20,6 +20,9 @@ fn pico_fault_capabilities_json() {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["sram"][0]["base"], 0x2000_0000_u64);
     assert_eq!(json["sram"][0]["len"], 0x42000_u64);
+    assert_eq!(json["watchdog_reset"], true);
+    assert_eq!(json["uart_rx_errors"][0][0], 0);
+    assert_eq!(json["uart_rx_errors"][0][1][0], "Framing");
 }
 
 fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(

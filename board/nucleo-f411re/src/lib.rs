@@ -330,15 +330,52 @@ impl BoardControl for NucleoF411reSystem {
             }
         }
     }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        if index != 0 {
+            return UartRxAccept::UnknownPort;
+        }
+        let gpio = self.system.bus().gpio(PortId::A);
+        let pa3_routed = (gpio.config(gpio_reg::MODER) >> 6) & 3 == 2
+            && (gpio.config(gpio_reg::AFRL) >> 12) & 15 == 7;
+        if !pa3_routed || !self.system.bus().usart(UsartId::Two).rx_enabled() {
+            return UartRxAccept::ReceiverDisabled;
+        }
+        let Some(duration) = self.system.bus().usart(UsartId::Two).frame_ticks() else {
+            return UartRxAccept::BaudUnconfigured;
+        };
+        let now = self.system.current_tick().0;
+        let start = now.max(self.next_rx_start);
+        if self
+            .system
+            .push_rx_error_on_pin(PortId::A, 3, u16::from(byte), error, Tick(start))
+        {
+            self.next_rx_start = start.saturating_add(duration);
+            UartRxAccept::Accepted {
+                due_tick: Some(self.next_rx_start),
+            }
+        } else {
+            UartRxAccept::QueueFull {
+                retry_tick: self.next_rx_start,
+            }
+        }
+    }
 }
 impl BoardInput for NucleoF411reSystem {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         essiun_core::fault::FaultCapabilities {
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
-                base: 536870912,
-                len: 131072,
+                base: Stm32f411System::SRAM_FAULT_BASE,
+                len: Stm32f411System::SRAM_FAULT_LEN,
             }],
+            uart_rx_errors: vec![(0, vec![Framing, Parity, Break, Noise])],
+            watchdog_reset: false,
         }
     }
     fn inject_fault(

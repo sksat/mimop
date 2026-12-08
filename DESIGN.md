@@ -1888,6 +1888,9 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 入力 script version 1 の `fault = "sram-xor"` は、`addr` の data SRAM 1 byte に非ゼロの `xor` を一度適用する。期限 tick 以降の最初の入力境界で適用し、記録には適用 tick と解決済みの引数を残す。SoC は SRAM の主アドレス範囲だけを受け付け、MMIO・ROM・XIP・OTP・不明な alias を拒否する。AVR の `addr` は data space の 0x0100..=0x08FF である。書き換えは bus の副作用や時間経過を起こさず、SRAM 上で実行済みの命令と polling の cache を無効化する。CLI の `essiun faults --board` は各 board の受理範囲を表示する。
 
+入力 script version 1 の `fault = "watchdog-reset"` は入力境界で SoC の WATCHDOG timer reset path を実行し、REASON / MCUSR、reset domain、保持状態は §6.6 と一致する。STM32F411 は watchdog model がないため拒否する。`fault = "uart-rx-error"` は `uart`、`error` (`framing` / `parity` / `break`、STM32F411 のみ `noise`) と `text` または `bytes` を指定し、通常の paced UART 入力と同じ wire timing で各 frame の error を注入する。`break` だけは payload を指定せず 0x00 の 1 frame を送る。QueueFull continuation と入力記録は error kind を保持する。
+
+
 ### 13.5.1 状態の保存と復元 (snapshot / restore)
 
 エミュレータの状態を保存して後から再開できる。用途は、一度 boot した状態から複数のテストを fork して boot の時間を省くこと、CLI で保存した地点から再開すること、将来 Web UI で実行中の状態を URL で共有することである。§10.3 の `snapshot_all_json` や `soc/*/src/snapshot.rs` は等価性テストのための観測用で、復元はできない。
@@ -1903,7 +1906,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 lenient MMIO の policy、書き込み値、初回アクセス記録も保存し (UNO の policy は動作を変えないので保存せず、host の設定として復元後も保つ)、復元時には SoC 固有の静的な slave 表と reset 値表を付け直す。STM32F411 のホスト用 CPU view ヘルパー (`cpu_read32` / `cpu_write32`) は lenient の値を参照・更新するが、初回アクセス警告は記録しない。
 
-RP2040 の schema v2 (Pico と XIAO RP2040 の board schema も v2) は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代と code_dirty は後続の cache 無効化判断に使うため保存し、decode 済み SRAM line map だけ再構築する。RP2350 はこれらの peripheral-ip 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350、STM32F411 と、それを使う Pico 2、XIAO RP2350、Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。
+RP2040 の schema v2 (Pico と XIAO RP2040 の board schema も v2) は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代と code_dirty は後続の cache 無効化判断に使うため保存し、decode 済み SRAM line map だけ再構築する。RP2350 はこれらの peripheral-ip 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350、STM32F411 と、それを使う Pico 2、XIAO RP2350、Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。未リリースの schema 2 は PL011 の RX FIFO と pending frame の FE/PE/BE、STM32F411 USART の pending/shift frame の PE/FE/NF も保存する。AVR の RxFrame は既に per-frame error を保存しているので schema 1 のままである。
 
 flash、SRAM、全周辺の in-flight 状態 (UART の線上キュー、DMA 転送、PIO FIFO、EEPROM 書き込み、IRQ pending、例外 entry の保留、WFE / WFI) と、結果を変える設定 (`fault_policy`、errata と chip variant、STM32 の HSE 周波数) は保存する。共有型の `PioBlock` は register map を RP2040 の既定値で skip するので、RP2350 は復元時に RP2350 の map を付け直す。AVR は公開境界で peripheral lag が 0 であることを要求し、bus の register shadow を live な値にそろえてから保存して、バイト列を正準にする。
 

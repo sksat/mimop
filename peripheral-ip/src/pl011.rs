@@ -70,14 +70,14 @@ pub struct Uart {
     rt_due: Option<u64>,
     ifls: u32,
     dmacr: u32,
-    rx_fifo: VecDeque<u8>,
+    rx_fifo: VecDeque<u16>,
     cr: u32,
     lcr_h: u32,
     ibrd: u32,
     fbrd: u32,
     imsc: u32,
     ris: u32,
-    /// Receive status register (sticky FE/PE/BE/OE). Only OE is modelled.
+    /// Receive status register (sticky FE/PE/BE/OE).
     rsr: u32,
     /// UARTDR[11] (OE), which is *not* sticky — see [`Uart::dr_error_bits`].
     /// Set when a byte is dropped by a full RX FIFO, cleared as soon as the
@@ -106,7 +106,7 @@ pub struct Uart {
 /// not retime it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PendingRx {
-    byte: u8,
+    frame: u16,
     due: u64,
 }
 
@@ -194,7 +194,12 @@ impl Uart {
     pub fn valid_saved_state(&self) -> bool {
         self.tx_fifo.len() <= TX_FIFO_SIZE
             && self.rx_fifo.len() <= RX_FIFO_SIZE
+            && self.rx_fifo.iter().all(|frame| *frame & !0x7ff == 0)
             && self.rx_pending.len() <= RX_PENDING_CAP
+            && self
+                .rx_pending
+                .iter()
+                .all(|pending| pending.frame & !0x7ff == 0)
             && self.sys_clk_hz != 0
             && self.ref_clk_hz != 0
     }
@@ -347,7 +352,7 @@ impl Uart {
                 // UARTDR: read from RX FIFO (non-destructive read for register read)
                 // Actual FIFO pop happens on read — but we need &mut self for that.
                 // This read just peeks; the &mut version is read_dr().
-                self.rx_fifo.front().copied().unwrap_or(0) as u32 | self.dr_error_bits()
+                u32::from(self.rx_fifo.front().copied().unwrap_or(0)) | self.dr_error_bits()
             }
             0x004 => self.rsr,
             0x018 => {
@@ -385,9 +390,8 @@ impl Uart {
 
     /// Read UARTDR, popping from RX FIFO.
     ///
-    /// The returned word carries the receive error bits in `UARTDR[11:8]` —
-    /// currently only OE (bit 11). See `Self::dr_error_bits` for why that
-    /// bit does *not* share UARTRSR.OE's lifetime.
+    /// UARTDR[10:8] belongs to the FIFO character; UARTDR[11] follows the
+    /// receiver's overrun latch (PL011 TRM, UARTDR and UARTRSR/UARTECR).
     pub fn read_dr(&mut self) -> u32 {
         // Sample the error bits *before* the pop, then let the pop clear
         // them. The read that drains a full FIFO is the only read that can
@@ -395,7 +399,8 @@ impl Uart {
         // slot), and the slot it frees is exactly what the TRM says clears
         // DR[11] for every read after it.
         let errors = self.dr_error_bits();
-        let byte = self.rx_fifo.pop_front().unwrap_or(0) as u32;
+        let frame = u32::from(self.rx_fifo.pop_front().unwrap_or(0));
+        self.rsr |= (frame >> 8) & 7;
         if self.rx_fifo.len() < RX_FIFO_SIZE {
             self.dr_oe = false;
         }
@@ -405,7 +410,7 @@ impl Uart {
             self.ris &= !INT_RT;
         }
         self.refresh_wire_state();
-        byte | errors
+        frame | errors
     }
 
     /// Receive error bits as reported in UARTDR[11:8].
@@ -429,7 +434,7 @@ impl Uart {
     /// burst refills the FIFO to capacity, which under paced receive happens
     /// continuously while firmware drains a paste. Hence a separate
     /// non-sticky latch, set only by an actual drop
-    /// ([`Self::commit_rx_byte`]) and cleared by the space
+    /// ([`Self::commit_rx_frame`]) and cleared by the space
     /// ([`Self::read_dr`]).
     fn dr_error_bits(&self) -> u32 {
         if self.dr_oe { DR_OE } else { 0 }
@@ -557,15 +562,16 @@ impl Uart {
         // Immediate injections have no virtual arrival tick, so RT stays unarmed.
         self.rt_due = None;
         self.ris &= !INT_RT;
-        self.commit_rx_byte(byte);
+        self.commit_rx_frame(u16::from(byte));
         self.refresh_wire_state();
     }
 
     /// Move one byte into the RX FIFO, applying overrun semantics.
     /// Returns `false` when the byte was dropped by an overrun.
-    fn commit_rx_byte(&mut self, byte: u8) -> bool {
+    fn commit_rx_frame(&mut self, frame: u16) -> bool {
         if self.rx_fifo.len() < RX_FIFO_SIZE {
-            self.rx_fifo.push_back(byte);
+            self.rx_fifo.push_back(frame);
+            self.ris |= (u32::from(frame >> 8) & 7) << 7;
             self.update_rx_irq();
             true
         } else {
@@ -788,6 +794,31 @@ impl Uart {
     ///
     /// `now` is the current virtual tick (system-clock units).
     pub fn enqueue_rx_paced(&mut self, byte: u8, now: u64) -> RxEnqueue {
+        self.enqueue_rx_frame_paced(u16::from(byte), now)
+    }
+
+    pub fn enqueue_rx_paced_error(
+        &mut self,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+        now: u64,
+    ) -> RxEnqueue {
+        use essiun_core::fault::UartLineError;
+        // PL011 TRM UARTDR: a break enters one zero character with BE and FE.
+        let frame = match error {
+            UartLineError::Framing => u16::from(byte) | (1 << 8),
+            // PL011 TRM UARTLCR_H.PEN: no parity bit is checked when PEN is clear.
+            // Freeze this decision with the frame at enqueue time.
+            UartLineError::Parity => {
+                u16::from(byte) | (u16::from(self.lcr_h & LCR_H_PEN != 0) << 9)
+            }
+            UartLineError::Break => (1 << 8) | (1 << 10),
+            UartLineError::Noise => return RxEnqueue::ReceiverDisabled,
+        };
+        self.enqueue_rx_frame_paced(frame, now)
+    }
+
+    fn enqueue_rx_frame_paced(&mut self, frame: u16, now: u64) -> RxEnqueue {
         if !self.is_enabled() || !self.is_rx_enabled() {
             return RxEnqueue::ReceiverDisabled;
         }
@@ -809,7 +840,7 @@ impl Uart {
         // an overdue queue that has not been committed yet.
         let base = self.rx_pending.back().map_or(now, |p| p.due.max(now));
         let due = base.saturating_add(frame_ticks);
-        self.rx_pending.push_back(PendingRx { byte, due });
+        self.rx_pending.push_back(PendingRx { frame, due });
         self.refresh_wire_state();
         RxEnqueue::Accepted { due }
     }
@@ -846,12 +877,12 @@ impl Uart {
             if front.due > now {
                 break;
             }
-            let byte = self
+            let frame = self
                 .rx_pending
                 .pop_front()
                 .expect("front() just matched")
-                .byte;
-            if self.commit_rx_byte(byte) {
+                .frame;
+            if self.commit_rx_frame(frame) {
                 if let Some((numer, denom)) = self.rx_bits_ticks_ratio(32) {
                     self.rt_due = Some(now.saturating_add((numer / denom).max(1)));
                     self.ris &= !INT_RT;
@@ -914,6 +945,52 @@ impl essiun_core::state::RestoreState for Uart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paced_line_errors_are_per_character_and_interrupts_are_sticky() {
+        let mut uart = uart_115200();
+        uart.write(0x030, 0x301);
+        uart.write(0x02c, LCR_H_PEN);
+        uart.write(0x038, (1 << 7) | (1 << 8) | (1 << 9));
+        for (byte, error, bit) in [
+            (b'F', essiun_core::fault::UartLineError::Framing, 1 << 8),
+            (b'P', essiun_core::fault::UartLineError::Parity, 1 << 9),
+            (
+                0,
+                essiun_core::fault::UartLineError::Break,
+                (1 << 8) | (1 << 10),
+            ),
+        ] {
+            let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced_error(byte, error, 0) else {
+                panic!()
+            };
+            uart.commit_due_rx(due);
+            assert_eq!(uart.read(0x03c) & (bit >> 1), bit >> 1);
+            assert_eq!(uart.read(0x040) & (bit >> 1), bit >> 1);
+            assert!(uart.has_pending_interrupt());
+            assert_eq!(uart.read_dr() & (0xff | bit), u32::from(byte) | bit);
+            assert_ne!(uart.read(0x004) & (bit >> 8), 0);
+            uart.write(0x004, 0);
+            assert_eq!(uart.read(0x004), 0);
+        }
+        assert_ne!(uart.read(0x03c) & ((1 << 7) | (1 << 8) | (1 << 9)), 0);
+        uart.write(0x044, (1 << 7) | (1 << 8) | (1 << 9));
+        assert_eq!(uart.read(0x040) & ((1 << 7) | (1 << 8) | (1 << 9)), 0);
+    }
+
+    #[test]
+    fn parity_disabled_at_enqueue_delivers_data_without_error() {
+        let mut uart = uart_115200();
+        uart.write(0x030, 0x301);
+        let RxEnqueue::Accepted { due } =
+            uart.enqueue_rx_paced_error(b'P', essiun_core::fault::UartLineError::Parity, 0)
+        else {
+            panic!()
+        };
+        uart.write(0x02c, LCR_H_PEN);
+        uart.commit_due_rx(due);
+        assert_eq!(uart.read_dr(), u32::from(b'P'));
+    }
 
     #[test]
     fn cached_wire_deadline_tracks_rx_tx_and_timeout() {
@@ -1616,7 +1693,7 @@ mod tests {
         uart.write(0, b'B' as u32);
         uart.inject_rx(b'C');
         uart.rx_pending.push_back(PendingRx {
-            byte: b'D',
+            frame: u16::from(b'D'),
             due: 100,
         });
         uart.reset_keep_host_state();

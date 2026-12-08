@@ -18,6 +18,10 @@ const ALL_DOMAINS: u32 = 0x1ffff;
 const ALL_RESETS: u32 = 0x01ff_ffff;
 
 impl Rp2040System {
+    pub fn inject_watchdog_reset(&mut self) {
+        self.periph.watchdog.fire_timer(self.current_tick.0);
+        self.reset_with_cause(ResetCause::WatchdogTimer);
+    }
     /// Apply rst_n_run at the host's current step boundary.
     pub fn run_pin_reset(&mut self) {
         self.reset_with_cause(ResetCause::RunPin);

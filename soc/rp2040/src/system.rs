@@ -2259,6 +2259,9 @@ impl essiun_core::state::SaveState for Rp2040System {
 }
 
 impl Rp2040System {
+    pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
+    pub const SRAM_FAULT_LEN: u64 = 0x4_2000;
+
     pub fn inject_sram_xor(
         &mut self,
         addr: u64,
@@ -2267,7 +2270,10 @@ impl Rp2040System {
         use essiun_core::board_io::InputError;
         let addr = u32::try_from(addr)
             .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
-        if !(0x2000_0000..0x2004_2000).contains(&addr) || xor == 0 {
+        if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN)
+            .contains(&u64::from(addr))
+            || xor == 0
+        {
             return Err(InputError::InvalidArgument(format!(
                 "SRAM XOR at {addr:#x}"
             )));
@@ -5415,6 +5421,25 @@ impl Rp2040System {
             _ => return UartRxAccept::UnknownPort,
         };
         uart_enqueue_to_accept(uart.enqueue_rx_paced(byte, now))
+    }
+
+    pub fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        if error == essiun_core::fault::UartLineError::Noise {
+            return UartRxAccept::UnsupportedError;
+        }
+        let now = self.current_tick.0;
+        self.periph.refresh_uart_clock_if_due(now);
+        let uart = match index {
+            0 => &mut self.periph.uart0,
+            1 => &mut self.periph.uart1,
+            _ => return UartRxAccept::UnknownPort,
+        };
+        uart_enqueue_to_accept(uart.enqueue_rx_paced_error(byte, error, now))
     }
 
     /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring the

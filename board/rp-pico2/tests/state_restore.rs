@@ -1,5 +1,6 @@
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::fault::UartLineError;
 use essiun_core::state::SaveState;
 use essiun_rp_pico2::Pico2System;
 
@@ -27,4 +28,36 @@ fn host_inputs_and_canonical_state() {
     let mut fork = a.fork().unwrap();
     fork.drive_gpio(1, Some(false)).unwrap();
     assert_ne!(fork.external_gpio_drive(), a.external_gpio_drive());
+}
+
+#[test]
+fn uart_error_pending_frame_restores_with_error_bits() {
+    let mut board = Pico2System::new();
+    board.soc_mut().periph.uart0.write(0x030, 0x301);
+    board.soc_mut().periph.uart0.write(0x02c, 1 << 1);
+    board
+        .soc_mut()
+        .periph
+        .uart0
+        .set_rx_baud_override(Some(115_200));
+    let essiun_core::board::UartRxAccept::Accepted {
+        due_tick: Some(due),
+    } = board.push_uart_rx_paced_error(0, b'P', UartLineError::Parity)
+    else {
+        panic!()
+    };
+    let bytes = board.save_state().unwrap();
+    let mut restored = Pico2System::new();
+    restored.restore_state(&bytes).unwrap();
+    board.soc_mut().periph.uart0.commit_due_rx(due);
+    restored.soc_mut().periph.uart0.commit_due_rx(due);
+    assert_eq!(board.save_state().unwrap(), restored.save_state().unwrap());
+    assert_eq!(
+        board.soc_mut().periph.uart0.read_dr(),
+        u32::from(b'P') | (1 << 9)
+    );
+    assert_eq!(
+        restored.soc_mut().periph.uart0.read_dr(),
+        u32::from(b'P') | (1 << 9)
+    );
 }
