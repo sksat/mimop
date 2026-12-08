@@ -1,7 +1,16 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardControl;
+use essiun_core::board::{BoardControl, UartRxAccept};
 use essiun_core::fault::UartLineError;
 use essiun_core::state::SaveState;
+
+#[test]
+fn noise_is_an_unsupported_line_error() {
+    let mut board = ArduinoUnoSystem::new();
+    assert_eq!(
+        board.push_uart_rx_paced_error(0, b'N', UartLineError::Noise),
+        UartRxAccept::UnsupportedError
+    );
+}
 
 #[test]
 fn parity_requires_upm_and_pending_break_survives_restore() {

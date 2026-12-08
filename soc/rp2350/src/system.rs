@@ -1580,7 +1580,6 @@ impl Rp2350System {
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
-        self.global_monitor.observe_write(Master::Debugger, addr, 1);
         Ok(())
     }
     /// Apply the host input word before the next instruction or PIO sample.
@@ -6886,6 +6885,16 @@ mod tests {
         });
         sys.inject_sram_xor(0x2000_0100, 0x20).unwrap();
         assert_eq!(sys.bus.sram().read8(0x2000_0100), Some(0x20));
+    }
+
+    #[test]
+    fn sram_fault_preserves_exclusive_reservation() {
+        let mut sys = Rp2350System::new();
+        let addr = 0x2000_2010;
+        assert!(sys.global_monitor.exclusive_read(0, addr, 4));
+        let reservation = sys.global_monitor.reservation(0);
+        sys.inject_sram_xor(u64::from(addr), 1).unwrap();
+        assert_eq!(sys.global_monitor.reservation(0), reservation);
     }
 
     #[test]

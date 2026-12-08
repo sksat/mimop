@@ -1149,6 +1149,9 @@ impl Atmega328pSystem {
         error: essiun_core::fault::UartLineError,
     ) -> UartRxAccept {
         use essiun_core::fault::UartLineError;
+        if error == UartLineError::Noise {
+            return UartRxAccept::UnsupportedError;
+        }
         // ATmega328P datasheet §20.7: UPE0 only reports a parity check when UPM enables it.
         let frame = RxFrame {
             byte: if error == UartLineError::Break {
@@ -1160,9 +1163,6 @@ impl Atmega328pSystem {
             frame_error: matches!(error, UartLineError::Framing | UartLineError::Break),
             parity_error: error == UartLineError::Parity && self.usart0.parity_enabled(),
         };
-        if error == UartLineError::Noise {
-            return UartRxAccept::UnknownPort;
-        }
         self.push_uart_rx_frame_timed(frame)
     }
 
