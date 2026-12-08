@@ -183,7 +183,7 @@ fn arm_dwarf_and_determinism() {
     warm_cache.retired(0, target + 2, 4, 1);
     warm_cache.retired(0, start, 5, 1);
     warm_cache.retired(0, start, 6, 1);
-    assert_eq!(warm_cache.function_entries(), vec![1, 1]);
+    assert_eq!(warm_cache.function_entries(), vec![2, 1]);
 }
 
 #[test]

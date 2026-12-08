@@ -70,6 +70,47 @@ fn observed_steps_preserve_machine_state() {
 }
 
 #[test]
+fn firmware_reset_retires_store_and_rearms_observation() {
+    fn resetting_machine() -> Stm32f411System {
+        let mut sys = machine();
+        sys.bus_mut().load_flash(0x40, &0x6008u16.to_le_bytes());
+        sys.cpu_mut().r[0] = 0x05fa_0004;
+        sys.cpu_mut().r[1] = 0xe000_ed0c;
+        sys
+    }
+
+    let mut plain = resetting_machine();
+    let mut observed = resetting_machine();
+    let mut obs = RecordingObserver::default();
+    for _ in 0..2 {
+        assert_eq!(plain.step_one(), observed.step_one_observed(&mut obs));
+    }
+    assert_eq!(plain.save_state().unwrap(), observed.save_state().unwrap());
+    assert_eq!(
+        obs.events,
+        [
+            ExecEvent::Retired {
+                core: 0,
+                pc: BASE,
+                tick: 0,
+                ticks: 1
+            },
+            ExecEvent::CoreReset {
+                core: 0,
+                pc: BASE,
+                tick: 0
+            },
+            ExecEvent::Retired {
+                core: 0,
+                pc: BASE,
+                tick: 1,
+                ticks: 1
+            },
+        ]
+    );
+}
+
+#[test]
 fn svc_retirement_precedes_exception_entry() {
     let mut sys = machine();
     sys.bus_mut()

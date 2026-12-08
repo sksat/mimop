@@ -5,6 +5,7 @@ use essiun_cortex_m::observe_frame::Transition;
 
 impl Stm32f411System {
     /// Execute one step and derive boundary entry and instruction retirement.
+    /// Firmware-requested resets inside this step emit `core_reset`.
     /// Explicit `reset()` calls occur outside this step and emit no event.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> bool {
         self.cpu.observe.get_or_insert_with(Default::default);
@@ -13,6 +14,14 @@ impl Stm32f411System {
         let executed = self.executed;
         let tick = self.tick.0;
         let result = self.step_one();
+        if self.cpu.observe.is_none() {
+            if self.executed != executed && self.halt.is_none() {
+                obs.retired(0, pc, tick, 1);
+            }
+            obs.core_reset(0, self.cpu.pc(), tick);
+            self.cpu.observe = Some(Default::default());
+            return result;
+        }
         let after = self.cpu.observe.as_ref().unwrap();
         let did_execute = self.executed != executed;
         let boundary = match after.since(before).next() {

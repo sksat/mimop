@@ -48,6 +48,7 @@ struct Frame {
     call_site: u32,
     return_addr: u32,
     kind: Kind,
+    entered: bool,
     node: usize,
 }
 
@@ -273,6 +274,7 @@ impl Collector {
             call_site,
             return_addr,
             kind,
+            entered: false,
             node,
         });
         if matches!(kind, Kind::Exception(_)) {
@@ -452,7 +454,17 @@ impl ExecObserver for Collector {
             let previous_outside = self.cores[c].last_pc.is_none_or(|previous| {
                 previous < f.start || previous >= f.start.saturating_add(f.size)
             });
-            if self.cores[c].entry_boundary || previous_outside {
+            let fresh_call = self.cores[c].frames.len() > floor
+                && self.cores[c].frames.last_mut().is_some_and(|frame| {
+                    if matches!(frame.kind, Kind::Call) {
+                        let fresh = !frame.entered;
+                        frame.entered = true;
+                        fresh
+                    } else {
+                        false
+                    }
+                });
+            if self.cores[c].entry_boundary || previous_outside || fresh_call {
                 self.cores[c].entries[function] += 1;
             }
         }
@@ -526,8 +538,67 @@ mod tests {
     use super::*;
     use crate::{
         elf::{CodeImage, Isa},
+        lines::{LineRow, LineTable},
         symbols::Symbols,
     };
+
+    fn recursive_firmware() -> FirmwareInfo {
+        let mut bytes = vec![0; 0x20];
+        bytes[4..8].copy_from_slice(&[0x00, 0xf0, 0x00, 0xf8]);
+        FirmwareInfo {
+            isa: Isa::Thumb,
+            image: CodeImage::from_bytes(0x1000, bytes),
+            executable_sections: vec![(0x1000, 0x1020)],
+            symbols: Symbols::test_function("recursive", 0x1000, 0x20),
+            lines: Some(LineTable {
+                rows: vec![LineRow {
+                    start: 0x1000,
+                    end: 0x1020,
+                    file: "recursive.c".into(),
+                    line: 1,
+                }],
+            }),
+            lines_error: None,
+        }
+    }
+
+    #[test]
+    fn self_recursive_calls_count_each_function_entry() {
+        let mut c = Collector::new(recursive_firmware());
+        c.retired(0, 0x1000, 0, 1);
+        for depth in 0..3 {
+            c.retired(0, 0x1004, depth * 2 + 1, 1);
+            c.retired(0, 0x1000, depth * 2 + 2, 1);
+        }
+        assert_eq!(c.function_entries(), vec![4]);
+        assert!(
+            crate::lcov::write(&c, None)
+                .unwrap()
+                .contains("FNDA:4,recursive\n")
+        );
+    }
+
+    #[test]
+    fn loop_to_function_start_does_not_count_another_entry() {
+        let mut c = Collector::new(recursive_firmware());
+        c.retired(0, 0x1000, 0, 1);
+        c.retired(0, 0x1002, 1, 1);
+        c.retired(0, 0x1000, 2, 1);
+        assert_eq!(c.function_entries(), vec![1]);
+    }
+
+    #[test]
+    fn interrupt_before_recursive_callee_retains_pending_entry() {
+        let mut c = Collector::new(recursive_firmware());
+        c.retired(0, 0x1000, 0, 1);
+        c.retired(0, 0x1004, 1, 1);
+        c.exception_entry(0, 15, 0x1000, 0x2000, 2);
+        c.retired(0, 0x2000, 2, 1);
+        c.exception_return(0, 0x1000, 3);
+        c.retired(0, 0x1000, 3, 1);
+        c.retired(0, 0x1000, 4, 1);
+        assert_eq!(c.function_entries(), vec![2]);
+    }
 
     #[test]
     fn exception_floor_tracks_cap_and_truncation() {

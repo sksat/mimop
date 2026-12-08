@@ -37,6 +37,20 @@ impl Default for Symbols {
 }
 
 impl Symbols {
+    #[cfg(test)]
+    pub(crate) fn test_function(name: &str, start: u32, size: u32) -> Self {
+        Self {
+            functions: vec![Function {
+                name: name.into(),
+                start,
+                size,
+            }],
+            names: vec!["[unknown]".into(), name.into()],
+            ranges: vec![(start, start + size, 1)],
+            fallback: vec![(start, start + size, 1)],
+        }
+    }
+
     /// Construct from ELF symbols in executable sections.
     pub fn from_object(file: &object::File<'_>, isa: Isa, executable: &[(u64, u64)]) -> Self {
         let mut candidates = Vec::new();
