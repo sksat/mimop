@@ -64,6 +64,19 @@ pub struct Collector {
     pub end_tick: u64,
 }
 
+/// Aggregate execution counts for a finished collector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Summary {
+    /// Total retired instructions across cores.
+    pub retired: u64,
+    /// Distinct instruction addresses reached.
+    pub covered_instructions: usize,
+    /// Covered and available source lines, when DWARF lines exist.
+    pub covered_lines: Option<(usize, usize)>,
+    /// Total attributed virtual ticks across cores.
+    pub profile_ticks: u64,
+}
+
 impl Collector {
     /// Creates an empty collector for one firmware image.
     pub fn new(firmware: FirmwareInfo) -> Self {
@@ -217,6 +230,24 @@ impl Collector {
             }
         }
         hits.into_iter().collect()
+    }
+    /// Summarizes exact coverage and attributed profile time.
+    pub fn summary(&self) -> Summary {
+        let hits = self.instruction_hits();
+        let covered_lines = crate::lcov::line_counts(self, None).map(|files| {
+            files.values().fold((0, 0), |(covered, total), lines| {
+                (
+                    covered + lines.values().filter(|&&count| count > 0).count(),
+                    total + lines.len(),
+                )
+            })
+        });
+        Summary {
+            retired: hits.iter().map(|&(_, count)| count).sum(),
+            covered_instructions: hits.len(),
+            covered_lines,
+            profile_ticks: self.cores.iter().map(|core| core.total_ticks).sum(),
+        }
     }
     pub(crate) fn stack(&self, mut node: usize) -> Vec<Label> {
         let mut labels = Vec::new();

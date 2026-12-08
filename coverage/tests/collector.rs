@@ -102,6 +102,58 @@ fn lined_firmware() -> FirmwareInfo {
 }
 
 #[test]
+fn summary_uses_lcov_line_aggregation() {
+    use essiun_coverage::lines::{LineRow, LineTable};
+    use essiun_coverage::{Summary, lcov};
+
+    let mut firmware = firmware(Isa::Avr, &[0, 0, 0, 0]);
+    firmware.lines = Some(LineTable {
+        rows: vec![
+            LineRow {
+                start: 0,
+                end: 2,
+                file: "a.c".into(),
+                line: 1,
+            },
+            LineRow {
+                start: 2,
+                end: 4,
+                file: "a.c".into(),
+                line: 1,
+            },
+            LineRow {
+                start: 4,
+                end: 6,
+                file: "a.c".into(),
+                line: 2,
+            },
+            LineRow {
+                start: 6,
+                end: 8,
+                file: "b.c".into(),
+                line: 1,
+            },
+        ],
+    });
+    let mut collector = Collector::new(firmware);
+    collector.retired(0, 2, 0, 2);
+    collector.retired(0, 2, 2, 3);
+    collector.retired(1, 6, 0, 1);
+    collector.finish(6);
+    assert_eq!(
+        collector.summary(),
+        Summary {
+            retired: 3,
+            covered_instructions: 2,
+            covered_lines: Some((2, 3)),
+            profile_ticks: 12,
+        }
+    );
+    let trace = lcov::write(&collector, None).unwrap();
+    assert!(trace.contains("DA:1,2\nDA:2,0\nLF:2\nLH:1"), "{trace}");
+}
+
+#[test]
 fn identical_streams_have_identical_exports() {
     use essiun_coverage::lcov;
 

@@ -8,6 +8,6 @@ pub mod lcov;
 pub mod lines;
 pub mod symbols;
 
-pub use collector::Collector;
+pub use collector::{Collector, Summary};
 pub use elf::{CodeImage, FirmwareInfo, Isa};
 pub use symbols::{SymId, Symbols};

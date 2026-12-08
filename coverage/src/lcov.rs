@@ -3,6 +3,29 @@
 use crate::Collector;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) fn line_counts(
+    collector: &Collector,
+    strip_prefix: Option<&str>,
+) -> Option<BTreeMap<String, BTreeMap<u32, u64>>> {
+    let lines = collector.firmware.lines.as_ref()?;
+    let hits: BTreeMap<_, _> = collector.instruction_hits().into_iter().collect();
+    let mut files: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+    for row in &lines.rows {
+        let file = strip_prefix
+            .and_then(|prefix| row.file.strip_prefix(prefix))
+            .unwrap_or(&row.file)
+            .to_owned();
+        let count = hits
+            .range(row.start..row.end)
+            .map(|(_, &count)| count)
+            .max()
+            .unwrap_or(0);
+        let line = files.entry(file).or_default().entry(row.line).or_default();
+        *line = (*line).max(count);
+    }
+    Some(files)
+}
+
 /// Writes sorted source and function records. Returns an error without DWARF lines.
 pub fn write(collector: &Collector, strip_prefix: Option<&str>) -> Result<String, String> {
     let lines = collector.firmware.lines.as_ref().ok_or_else(|| {
@@ -22,17 +45,7 @@ pub fn write(collector: &Collector, strip_prefix: Option<&str>) -> Result<String
             .unwrap_or(file)
             .to_owned()
     };
-    let mut files: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
-    for row in &lines.rows {
-        let file = path(&row.file);
-        let count = hits
-            .range(row.start..row.end)
-            .map(|(_, &count)| count)
-            .max()
-            .unwrap_or(0);
-        let line = files.entry(file).or_default().entry(row.line).or_default();
-        *line = (*line).max(count);
-    }
+    let files = line_counts(collector, strip_prefix).expect("line table checked above");
     let mut functions: BTreeMap<String, BTreeSet<(u32, String, u32)>> = BTreeMap::new();
     for function in &collector.firmware.symbols.functions {
         if let Some(row) = lines.line_of(function.start) {

@@ -13,6 +13,7 @@ use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
+use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -219,6 +220,26 @@ pub struct RunArgs {
     /// Print profiling counters after execution
     #[arg(long)]
     pub profile: bool,
+
+    /// Write source coverage as lcov (requires ELF with DWARF)
+    #[arg(long, value_name = "FILE")]
+    pub coverage: Option<PathBuf>,
+
+    /// Write instruction coverage as JSON (requires ELF)
+    #[arg(long, value_name = "FILE")]
+    pub coverage_json: Option<PathBuf>,
+
+    /// Remove PREFIX from lcov source paths
+    #[arg(long, value_name = "PREFIX", requires = "coverage")]
+    pub coverage_strip_prefix: Option<String>,
+
+    /// Write virtual-tick folded stacks (requires ELF)
+    #[arg(long, value_name = "FILE")]
+    pub profile_folded: Option<PathBuf>,
+
+    /// Write virtual-tick flat profile JSON (requires ELF)
+    #[arg(long, value_name = "FILE")]
+    pub profile_json: Option<PathBuf>,
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
@@ -894,7 +915,25 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
     }
 }
 
-fn validate_state_options(args: &RunArgs) -> Result<(), String> {
+pub(crate) fn validate_state_options(args: &RunArgs) -> Result<(), String> {
+    if observed_requested(args) {
+        for (incompatible, present) in [
+            ("--load-state", args.load_state.is_some()),
+            ("--gdb", args.gdb.is_some()),
+            ("--bmp", args.bmp.is_some()),
+            ("--semihosting", args.semihosting),
+        ] {
+            if present {
+                return Err(format!(
+                    "coverage/profile output cannot be combined with {incompatible}"
+                ));
+            }
+        }
+        #[cfg(feature = "scenario")]
+        if args.scenario.is_some() {
+            return Err("coverage/profile output cannot be combined with --scenario".into());
+        }
+    }
     if args.load_state.is_some()
         && (args.load_addr.is_some() || args.entry_point.is_some() || args.initial_sp.is_some())
     {
@@ -973,6 +1012,49 @@ fn validate_state_options(args: &RunArgs) -> Result<(), String> {
         ))
     }
 }
+
+fn observed_requested(args: &RunArgs) -> bool {
+    args.coverage.is_some()
+        || args.coverage_json.is_some()
+        || args.profile_folded.is_some()
+        || args.profile_json.is_some()
+}
+
+fn write_observed_outputs(
+    args: &RunArgs,
+    collector: &mut Collector,
+    final_tick: u64,
+) -> Result<(), String> {
+    collector.finish(final_tick);
+    if let Some(path) = &args.coverage {
+        let trace = lcov::write(collector, args.coverage_strip_prefix.as_deref()).map_err(|e| {
+            format!("--coverage: {e}; use --coverage-json for address-level coverage")
+        })?;
+        std::fs::write(path, trace).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    for (path, content) in [
+        (args.coverage_json.as_ref(), json::coverage(collector)),
+        (args.profile_folded.as_ref(), folded::write(collector)),
+        (args.profile_json.as_ref(), json::profile(collector)),
+    ] {
+        if let Some(path) = path {
+            std::fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    if args.verbose {
+        let summary = collector.summary();
+        let lines = summary
+            .covered_lines
+            .map(|(covered, total)| format!("{covered}/{total}"))
+            .unwrap_or_else(|| "n/a".into());
+        eprintln!(
+            "coverage: {} retired, {} covered instructions, {lines} covered lines, {} profile ticks",
+            summary.retired, summary.covered_instructions, summary.profile_ticks
+        );
+    }
+    Ok(())
+}
+
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
@@ -1103,6 +1185,22 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     } else {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
+    };
+    let mut collector = if observed_requested(args) {
+        if !is_elf(&data) {
+            return Err("coverage/profile output requires ELF firmware; raw binary, UF2, and Intel HEX are unsupported".into());
+        }
+        let firmware =
+            FirmwareInfo::parse(&data).map_err(|e| format!("coverage/profile ELF: {e}"))?;
+        if args.coverage.is_some() && firmware.lines.is_none() {
+            return Err(format!(
+                "--coverage requires ELF DWARF line information ({}); use --coverage-json for address-level coverage",
+                firmware.lines_error.as_deref().unwrap_or("none found")
+            ));
+        }
+        Some(Collector::new(firmware))
+    } else {
+        None
     };
     // A restored board runs the variant stored in the file, not the board
     // default `resolved_variant` describes.
@@ -1320,7 +1418,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let schedule = wave_schedule(args, sys.as_ref());
     let schedule = print_lenient_mmio_warnings_on_error(sys.as_ref(), schedule)?;
     let mut session = Session::new(SessionOptions {
-        step_mode: args.steps.is_some() || trace || args.vcd.is_some(),
+        step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
     session.set_schedule(schedule);
     for label in pressed_labels {
@@ -1367,7 +1465,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             {
                 break;
             }
-            let stepped = session.step(sys.as_mut());
+            let stepped = if let Some(collector) = collector.as_mut() {
+                session.step_observed(sys.as_mut(), collector)
+            } else {
+                session.step(sys.as_mut())
+            };
             if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
                 break;
             }
@@ -1387,10 +1489,14 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 }
             }
         }
-    } else if trace || args.vcd.is_some() {
+    } else if trace || args.vcd.is_some() || collector.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick() < limit && !sys.is_halted() {
-            let stepped = session.step(sys.as_mut());
+            let stepped = if let Some(collector) = collector.as_mut() {
+                session.step_observed(sys.as_mut(), collector)
+            } else {
+                session.step(sys.as_mut())
+            };
             if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
                 break;
             }
@@ -1440,6 +1546,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         sys.flush_uart_on_halt();
     }
     let report = session.finish(sys.as_mut())?;
+    if let Some(collector) = collector.as_mut() {
+        write_observed_outputs(args, collector, sys.current_tick().0)?;
+    }
     for warning in &report.warnings {
         eprintln!("input: {warning}");
     }

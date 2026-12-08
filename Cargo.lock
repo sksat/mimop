@@ -994,6 +994,7 @@ dependencies = [
  "essiun-atmega328p",
  "essiun-circuit",
  "essiun-core",
+ "essiun-coverage",
  "essiun-nucleo-f411re",
  "essiun-rp-common",
  "essiun-rp-pico",
