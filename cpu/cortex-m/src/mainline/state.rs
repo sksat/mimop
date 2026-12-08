@@ -556,7 +556,7 @@ pub struct CpuState<P: MainlineProfile> {
     pub local_monitor: Option<ExclusiveTag>,
     /// Exception transitions committed by cold entry and return paths.
     #[serde(skip)]
-    pub observe: crate::observe_frame::ObserveState,
+    pub observe: Option<Box<crate::observe_frame::ObserveState>>,
 }
 
 impl<P: MainlineProfile> Clone for CpuState<P> {
@@ -568,7 +568,7 @@ impl<P: MainlineProfile> Clone for CpuState<P> {
             sev_requested: self.sev_requested,
             coproc: self.coproc.clone(),
             local_monitor: self.local_monitor,
-            observe: self.observe,
+            observe: self.observe.clone(),
         }
     }
 }

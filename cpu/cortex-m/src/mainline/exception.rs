@@ -304,7 +304,9 @@ fn commit_handler_entry<P: MainlineProfile>(
     state.set_mode(ExecMode::Handler);
     state.clear_control_bits(0x02);
     state.exception_number = exception_number;
-    state.observe.entry(exception_number, return_pc, state.pc());
+    if let Some(observe) = state.observe.as_deref_mut() {
+        observe.entry(exception_number, return_pc, state.reg.pc());
+    }
 }
 
 /// Enter `exception_number`'s handler after [`push_exception_frame`]
@@ -347,8 +349,8 @@ pub fn enter_tail_chained<P: MainlineProfile>(
     return_pc: u32,
     return_committed: bool,
 ) {
-    if return_committed {
-        state.observe.return_to(return_pc & !1);
+    if return_committed && let Some(observe) = state.observe.as_deref_mut() {
+        observe.return_to(return_pc & !1);
     }
     commit_handler_entry(state, exception_number, vector, exc_return, return_pc);
 }
@@ -486,7 +488,9 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // an NMI return (fault step F3).
     state.faultmask = false;
 
-    state.observe.return_to(state.pc());
+    if let Some(observe) = state.observe.as_deref_mut() {
+        observe.return_to(state.reg.pc());
+    }
 
     Ok(true)
 }

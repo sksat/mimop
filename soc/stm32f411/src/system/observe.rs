@@ -7,12 +7,13 @@ impl Stm32f411System {
     /// Execute one step and derive boundary entry and instruction retirement.
     /// Explicit `reset()` calls occur outside this step and emit no event.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> bool {
+        self.cpu.observe.get_or_insert_with(Default::default);
         let pc = self.cpu.pc();
-        let before = self.cpu.observe;
+        let before = **self.cpu.observe.as_ref().unwrap();
         let executed = self.executed;
         let tick = self.tick.0;
         let result = self.step_one();
-        let after = self.cpu.observe;
+        let after = **self.cpu.observe.as_ref().unwrap();
         let did_execute = self.executed != executed;
         let boundary = match after.since(before).next() {
             Some(Transition::Entry(n, ret, handler)) if ret == pc && !(3..=7).contains(&n) => {
@@ -41,5 +42,17 @@ impl Stm32f411System {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_step_does_not_enable_recording() {
+        let mut sys = Stm32f411System::new(None);
+        sys.step_one();
+        assert!(sys.cpu.observe.is_none());
     }
 }

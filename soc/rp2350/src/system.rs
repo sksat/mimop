@@ -2067,7 +2067,9 @@ impl Rp2350System {
             self.halt_reason = Some("launch_core1: core1 is RISC-V (unsupported in MVP)".into());
             return;
         };
+        let observe = state.observe.take();
         *state = crate::cpu::CpuState::default();
+        state.observe = observe;
         state.reg.set_pc(entry & !1); // strip Thumb bit, PC stores instr addr
         state.reg.set_sp_main(sp);
         self.nvic1 = Nvic::new();
