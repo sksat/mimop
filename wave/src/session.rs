@@ -51,6 +51,9 @@ pub struct Session<'a> {
     uart_tx_total: usize,
     warnings: Vec<String>,
     scenario_index: usize,
+    // Scheduled resets bypass the SoC step, so observers learn of them here.
+    resets_applied: u64,
+    resets_reported: u64,
 }
 
 impl<'a> Session<'a> {
@@ -65,6 +68,8 @@ impl<'a> Session<'a> {
             boundary_input_pending: false,
             uart_tx: std::array::from_fn(|_| Vec::new()),
             uart_tx_total: 0,
+            resets_applied: 0,
+            resets_reported: 0,
             warnings: Vec::new(),
             scenario_index: 0,
         }
@@ -263,6 +268,9 @@ impl<'a> Session<'a> {
                     }
                 }
             }
+            if matches!(event.action, Action::Reset) {
+                self.resets_applied += 1;
+            }
             self.applied.record(&event, now, &result);
             if let Some(next) = result.continuation {
                 schedule.push_continuation(next);
@@ -300,7 +308,7 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
-        self.step_inner(board, true, |board| Ok(board.step_one()))
+        self.step_inner(board, true, |board, _| Ok(board.step_one()))
     }
     /// Execute one board step while collecting architectural execution events.
     pub fn step_observed<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
@@ -308,7 +316,12 @@ impl<'a> Session<'a> {
         board: &mut B,
         obs: &mut dyn essiun_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
-        self.step_inner(board, true, |board| board.step_one_observed(obs))
+        self.step_inner(board, true, |board, reset| {
+            if reset {
+                obs.board_reset(board.current_tick().0);
+            }
+            board.step_one_observed(obs)
+        })
     }
     /// Step without applying inputs at the new boundary, so an observer can
     /// sample that boundary before applying scheduled and scenario inputs.
@@ -316,7 +329,7 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
-        self.step_inner(board, false, |board| Ok(board.step_one()))
+        self.step_inner(board, false, |board, _| Ok(board.step_one()))
     }
     fn step_inner<B, F>(
         &mut self,
@@ -326,7 +339,7 @@ impl<'a> Session<'a> {
     ) -> Result<bool, String>
     where
         B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
-        F: FnOnce(&mut B) -> Result<bool, String>,
+        F: FnOnce(&mut B, bool) -> Result<bool, String>,
     {
         let applied = if !board.is_halted() {
             self.apply_due(board)?
@@ -342,7 +355,9 @@ impl<'a> Session<'a> {
         if board.is_halted() {
             return Ok(false);
         }
-        if !step(board)? {
+        let reset = self.resets_applied != self.resets_reported;
+        self.resets_reported = self.resets_applied;
+        if !step(board, reset)? {
             return Ok(false);
         }
         self.drain_uart(board)?;
@@ -670,6 +685,44 @@ mod tests {
         );
         assert_eq!(plain_vcd, seen_vcd);
         assert_eq!(obs.events.len(), 1);
+    }
+    #[test]
+    fn observed_step_reports_scheduled_board_reset_before_stepping() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions { step_mode: true });
+        s.set_schedule(
+            InputSchedule::new(
+                vec![vec![InputEvent {
+                    at: At::Tick(1),
+                    action: Action::Reset,
+                }]],
+                1_000_000,
+                &|_| None,
+            )
+            .unwrap(),
+        );
+        let mut obs = essiun_core::exec_observe::RecordingObserver::default();
+        for _ in 0..3 {
+            assert!(s.step_observed(&mut b, &mut obs).unwrap());
+        }
+        use essiun_core::exec_observe::ExecEvent;
+        let resets: Vec<_> = obs
+            .events
+            .iter()
+            .filter(|e| matches!(e, ExecEvent::BoardReset { .. }))
+            .collect();
+        assert_eq!(b.resets.len(), 1);
+        assert_eq!(resets, [&ExecEvent::BoardReset { tick: b.resets[0] }]);
+        let reset_at = obs
+            .events
+            .iter()
+            .position(|e| matches!(e, ExecEvent::BoardReset { .. }))
+            .unwrap();
+        assert!(
+            obs.events[..reset_at]
+                .iter()
+                .all(|e| matches!(e, ExecEvent::Retired { tick: 0, .. }))
+        );
     }
     #[test]
     fn reset_applies_at_boundary_without_rewinding_uart_tee() {

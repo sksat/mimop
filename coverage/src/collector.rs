@@ -430,4 +430,16 @@ impl ExecObserver for Collector {
         self.cores[c].last_pc = Some(pc);
         self.cores[c].next_free = Some(tick);
     }
+    fn board_reset(&mut self, tick: u64) {
+        for c in 0..self.cores.len() {
+            if self.cores[c].first_tick.is_none() {
+                continue;
+            }
+            self.gap(c, tick);
+            self.cores[c].frames.clear();
+            self.cores[c].truncated = false;
+            self.cores[c].root = self.cores[c].raw_root;
+            self.cores[c].next_free = Some(tick);
+        }
+    }
 }

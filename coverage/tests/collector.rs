@@ -227,3 +227,21 @@ fn large_stream_scales() {
         start.elapsed()
     );
 }
+
+#[test]
+fn board_reset_drops_every_core_stack_and_keeps_tick_totals() {
+    // RCALL at 0 pushes a frame; a board reset must not leave it behind.
+    let mut c = Collector::new(firmware(Isa::Avr, &[0xd000, 0, 0]));
+    c.retired(0, 0, 0, 1);
+    c.retired(0, 4, 1, 1);
+    c.board_reset(2);
+    c.retired(0, 4, 3, 1);
+    c.finish(5);
+    let out = folded::write(&c);
+    assert!(!out.contains("[unknown];[unknown];[idle]"), "{out}");
+    let total: u64 = out
+        .lines()
+        .map(|l| l.rsplit(' ').next().unwrap().parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(total, 5);
+}

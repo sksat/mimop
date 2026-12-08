@@ -26,6 +26,12 @@ pub trait ExecObserver {
     fn core_reset(&mut self, core: u8, pc: u32, tick: u64) {
         let _ = (core, pc, tick);
     }
+
+    /// The host reset the whole board between steps (a scheduled reset
+    /// input), so every core's call stack is gone.
+    fn board_reset(&mut self, tick: u64) {
+        let _ = tick;
+    }
 }
 
 /// Observer that intentionally discards events.
@@ -71,6 +77,11 @@ pub enum ExecEvent {
         /// Virtual tick at reset.
         tick: u64,
     },
+    /// The host reset the whole board between steps.
+    BoardReset {
+        /// Virtual tick of the boundary.
+        tick: u64,
+    },
 }
 
 /// Observer that appends events in execution order.
@@ -109,6 +120,10 @@ impl ExecObserver for RecordingObserver {
 
     fn core_reset(&mut self, core: u8, pc: u32, tick: u64) {
         self.events.push(ExecEvent::CoreReset { core, pc, tick });
+    }
+
+    fn board_reset(&mut self, tick: u64) {
+        self.events.push(ExecEvent::BoardReset { tick });
     }
 }
 
