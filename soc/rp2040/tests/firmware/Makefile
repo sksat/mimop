@@ -10,7 +10,9 @@ ASM_SRCS := $(filter-out %_startup.s, $(wildcard *.s))
 ASM_ELFS := $(ASM_SRCS:.s=.elf)
 
 # C firmware with startup assembly (each .c file has a matching *_startup.s)
-C_SRCS := $(wildcard *.c)
+# rom_boot2_uart.c is a pico-sdk boot2 application that rom_flash_e2e.rs builds
+# with its own linker script; it has no *_startup.s pair here.
+C_SRCS := $(filter-out rom_boot2_uart.c, $(wildcard *.c))
 C_ELFS := $(C_SRCS:.c=.elf)
 
 all: $(ASM_ELFS) $(C_ELFS)
