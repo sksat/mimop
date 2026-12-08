@@ -790,6 +790,46 @@ mod board_io_contract_tests {
     use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
+    fn register_fault_capabilities_follow_core_architecture() {
+        use essiun_rp2350::system::Arch;
+
+        for (arch, expected_cores) in [
+            (ArchSel::default(), vec![0, 1]),
+            (
+                ArchSel {
+                    core0: Arch::RiscV,
+                    core1: Arch::Arm,
+                },
+                vec![1],
+            ),
+            (
+                ArchSel {
+                    core0: Arch::Arm,
+                    core1: Arch::RiscV,
+                },
+                vec![0],
+            ),
+            (
+                ArchSel {
+                    core0: Arch::RiscV,
+                    core1: Arch::RiscV,
+                },
+                vec![],
+            ),
+        ] {
+            let board = XiaoRp2350System::with_arch(arch);
+            let registers = board.fault_capabilities().registers;
+            assert_eq!(
+                registers.iter().map(|(core, _)| *core).collect::<Vec<_>>(),
+                expected_cores
+            );
+            for (_, names) in registers {
+                assert_eq!(names, essiun_core::fault::arm_register_names());
+            }
+        }
+    }
+
+    #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
         let mut board = XiaoRp2350System::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
@@ -831,10 +871,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Parity};
         essiun_core::fault::FaultCapabilities {
-            registers: vec![
-                (0, essiun_core::fault::arm_register_names()),
-                (1, essiun_core::fault::arm_register_names()),
-            ],
+            registers: self.system.fault_register_capabilities(),
             flash: vec![essiun_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0x1000_0000,

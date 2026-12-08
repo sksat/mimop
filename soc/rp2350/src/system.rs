@@ -1800,6 +1800,16 @@ impl Rp2350System {
         }
     }
 
+    /// Register fault capabilities for cores that support ARM register XOR injection.
+    pub fn fault_register_capabilities(&self) -> Vec<(u8, Vec<String>)> {
+        let arch = self.arch_sel();
+        [(0, arch.core0), (1, arch.core1)]
+            .into_iter()
+            .filter(|(_, selected)| *selected == Arch::Arm)
+            .map(|(core, _)| (core, essiun_core::fault::arm_register_names()))
+            .collect()
+    }
+
     pub fn current_tick(&self) -> Tick {
         self.current_tick
     }
