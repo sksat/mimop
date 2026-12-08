@@ -322,6 +322,45 @@ gpio = "GP2"
 level = "high"
 ```
 
+Faults are one-shot entries in the same `--input` file (there is no separate
+`--fault` option). Each applies at the first step boundary at or after `t`;
+`essiun faults --board <board>` lists what a board accepts, and
+`run --verbose` prints `fault applied at tick N: ...` for each one.
+
+```toml
+[[event]]
+t = "2ms"
+fault = "sram-xor"      # also "flash-xor": addr, xor (one byte)
+addr = 0x20000100
+xor = 0x04
+
+[[event]]
+t = "3ms"
+fault = "reg-xor"       # core (default 0), canonical register name, mask
+reg = "sp"
+xor = 0x10
+
+[[event]]
+t = "4ms"
+fault = "uart-rx-error" # framing | parity | break (no payload) | noise (STM32)
+uart = 0
+error = "framing"
+bytes = [0x41]          # or text = "..."
+
+[[event]]
+t = "5ms"
+fault = "dma-bus-error" # RP only; the channel must be busy when applied
+channel = 0
+access = "read"
+
+[[event]]
+t = "6ms"
+fault = "watchdog-reset"
+```
+
+See [DESIGN.md §11 フォールト注入](DESIGN.md#フォールト注入) for semantics
+and what is not modelled.
+
 UART lines in VCD are synthesized from bytes and line settings. GPIO is sampled
 at step boundaries, so transitions within one step are not visible. Recording
 runs through `step_one`; reset input is not supported yet. See [DESIGN.md §11.6](DESIGN.md#116-vcd-出力と-stimulus)
