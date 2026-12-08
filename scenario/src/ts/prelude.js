@@ -51,6 +51,8 @@ const s = {
   gpio, uart,
   fault: {
     sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),
+    regXor: (core, reg, xor) => invoke('input', { kind: 'fault', fault: 'reg-xor', core, reg, xor, site: site() }),
+    flashXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'flash-xor', addr, xor, site: site() }),
     watchdogReset: () => invoke('input', { kind: 'fault', fault: 'watchdog-reset', site: site() }),
     uartRxError: (port, data, error) => {
       if (error === undefined && data === 'break') { error = 'break'; data = []; }

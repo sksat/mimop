@@ -321,6 +321,15 @@ impl Host {
                         addr: number(v, "addr")?,
                         xor: small(v, "xor")?,
                     },
+                    "reg-xor" => Fault::RegXor {
+                        core: small(v, "core")?,
+                        reg: str_field(v, "reg")?.to_owned(),
+                        xor: u32::try_from(number(v, "xor")?).map_err(|_| "invalid xor")?,
+                    },
+                    "flash-xor" => Fault::FlashXor {
+                        addr: number(v, "addr")?,
+                        xor: small(v, "xor")?,
+                    },
                     "watchdog-reset" => Fault::WatchdogReset,
                     "uart-rx-error" => {
                         let error = match str_field(v, "error")? {

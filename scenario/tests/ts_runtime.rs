@@ -19,6 +19,17 @@ fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
     .unwrap()
 }
 #[test]
+fn typescript_register_and_flash_faults_are_recorded() {
+    let outcome = run(
+        "export default function(s) { s.fault.regXor(0, 'r0', 1); s.fault.flashXor(0x10000100, 1); }",
+    );
+    assert!(outcome.passed, "{outcome}");
+    assert!(outcome.inputs.iter().any(|i| i.action.contains("RegXor")));
+    assert!(outcome.inputs.iter().any(|i| i.action.contains("FlashXor")));
+    let invalid = run("export default function(s) { s.fault.regXor(0, 'xpsr', 1); }");
+    assert_eq!(invalid.failure.unwrap().kind, FailureKind::ScriptError);
+}
+#[test]
 fn uart_break_overload_and_missing_data_errors() {
     let run_break = |source: &str| {
         let mut board = pico();

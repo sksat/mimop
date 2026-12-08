@@ -89,6 +89,14 @@ declare module "essiun-scenario" {
     "arduino-uno": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0, reg: "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r13" | "r14" |
+      "r15" | "r16" | "r17" | "r18" | "r19" | "r2" | "r20" | "r21" |
+      "r22" | "r23" | "r24" | "r25" | "r26" | "r27" | "r28" | "r29" |
+      "r3" | "r30" | "r31" | "r4" | "r5" | "r6" | "r7" | "r8" |
+      "r9" | "sp" | "sreg", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
@@ -99,6 +107,12 @@ declare module "essiun-scenario" {
     "nucleo-f411re": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -107,6 +121,12 @@ declare module "essiun-scenario" {
     "pico": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0 | 1, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
@@ -119,6 +139,12 @@ declare module "essiun-scenario" {
     "pico2": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0 | 1, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
@@ -131,6 +157,12 @@ declare module "essiun-scenario" {
     "xiao-rp2040": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0 | 1, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
@@ -143,6 +175,12 @@ declare module "essiun-scenario" {
     "xiao-rp2350": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0 | 1, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
       /** Triggers a watchdog-cause reset at the next input boundary, once. */
       watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */

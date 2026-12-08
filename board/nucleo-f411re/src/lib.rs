@@ -359,6 +359,12 @@ impl BoardInput for NucleoF411reSystem {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         essiun_core::fault::FaultCapabilities {
+            registers: vec![(0, essiun_core::fault::arm_register_names())],
+            flash: vec![essiun_core::fault::MemRegion {
+                name: "FLASH".into(),
+                base: 0x0800_0000,
+                len: 512 * 1024,
+            }],
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Stm32f411System::SRAM_FAULT_BASE,
@@ -374,6 +380,12 @@ impl BoardInput for NucleoF411reSystem {
         fault: &essiun_core::fault::Fault,
     ) -> Result<(), essiun_core::board_io::InputError> {
         match fault {
+            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+                self.system.inject_reg_xor(*core, reg, *xor)
+            }
+            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+                self.system.inject_flash_xor(*addr, *xor)
+            }
             essiun_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }

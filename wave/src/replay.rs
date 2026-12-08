@@ -356,6 +356,46 @@ mod tests {
     use super::*;
     use essiun_core::fault::Fault;
     #[test]
+    fn new_faults_record_resolved_arguments() {
+        let mut log = AppliedLog::default();
+        for (index, action) in [
+            Action::Fault(Fault::RegXor {
+                core: 1,
+                reg: "sp".into(),
+                xor: 4,
+            }),
+            Action::Fault(Fault::FlashXor {
+                addr: 0x1000_0100,
+                xor: 1,
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            log.record(
+                &ResolvedEvent {
+                    tick: 2,
+                    seq: index as u64,
+                    source: 0,
+                    index,
+                    action,
+                },
+                3,
+                &ApplyOutcome {
+                    delivered: vec![],
+                    continuation: None,
+                    warnings: vec![],
+                },
+            );
+        }
+        let script = log.to_script();
+        assert!(script.events.iter().all(|event| event.at == At::Tick(3)));
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+    }
+    #[test]
     fn fault_order_and_unsupported_board() {
         let fault = Action::Fault(Fault::SramXor {
             addr: 0x2000_0000,
@@ -405,6 +445,8 @@ mod tests {
                 .is_err()
         );
         let caps = essiun_core::fault::FaultCapabilities {
+            registers: vec![],
+            flash: vec![],
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: 0x2000_0000,
@@ -639,6 +681,8 @@ mod paced_uart_tests {
     impl BoardInput for Full {
         fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
             essiun_core::fault::FaultCapabilities {
+                registers: vec![],
+                flash: vec![],
                 uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
                 ..Default::default()
             }
@@ -742,6 +786,8 @@ mod paced_uart_tests {
     #[test]
     fn fault_capabilities_reject_wrong_port_and_error_kind() {
         let caps = essiun_core::fault::FaultCapabilities {
+            registers: vec![],
+            flash: vec![],
             uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
             ..Default::default()
         };

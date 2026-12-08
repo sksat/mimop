@@ -1494,27 +1494,7 @@ fn print_applied_faults(args: &RunArgs, applied: &essiun_wave::replay::AppliedLo
                 _ => None,
             })
             .unwrap_or(fault);
-        let detail = match fault {
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
-                format!("sram-xor addr={addr:#x} xor={xor:#04x}")
-            }
-            essiun_core::fault::Fault::WatchdogReset => "watchdog-reset".into(),
-            essiun_core::fault::Fault::UartRx { port, bytes, error } => format!(
-                "uart-rx-error uart={port} error={} bytes=[{}]",
-                format!("{error:?}").to_lowercase(),
-                bytes
-                    .iter()
-                    .map(|byte| format!("{byte:#04x}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            essiun_core::fault::Fault::DmaBusError { channel, kind } => format!(
-                "dma-bus-error channel={channel} access={}",
-                format!("{kind:?}").to_lowercase()
-            ),
-            _ => fault.kind_name().into(),
-        };
-        eprintln!("fault applied at tick {}: {detail}", entry.applied_tick);
+        eprintln!("fault applied at tick {}: {fault}", entry.applied_tick);
     }
 }
 

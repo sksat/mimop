@@ -11,6 +11,8 @@ fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
     assert!(generated.contains("uartRxError(port: 0 | 1, error: \"break\"): void;"));
     assert!(generated.contains("/** Halts a BUSY DMA channel"));
     assert!(generated.contains("watchdogReset(): void"));
+    assert!(generated.contains("regXor(core: 0 | 1,"));
+    assert!(generated.contains("flashXor(addr: number, xor: number): void;"));
 }
 #[test]
 fn unsupported_fault_kinds_are_absent_from_board_type() {

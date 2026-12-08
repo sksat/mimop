@@ -2259,6 +2259,88 @@ impl essiun_core::state::SaveState for Rp2040System {
 }
 
 impl Rp2040System {
+    pub fn inject_reg_xor(
+        &mut self,
+        core: u8,
+        reg: &str,
+        xor: u32,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let mask = essiun_core::fault::register_xor_mask(reg, false)
+            .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
+        if xor == 0 || xor & !mask != 0 {
+            return Err(InputError::InvalidArgument(format!("register XOR {reg}")));
+        }
+        if core > 1 {
+            return Err(InputError::InvalidArgument(format!("core {core}")));
+        }
+        // SRAM contention can defer exception stacking across a tick; a register upset
+        // must wait for a complete architectural exception transition.
+        if self.pending_exception_entry[core as usize] {
+            return Err(InputError::Unsupported(format!(
+                "reg-xor during pending exception entry on core {core}"
+            )));
+        }
+        let cpu = match core {
+            0 => &mut self.core0.cpu,
+            1 => &mut self.core1.cpu,
+            _ => unreachable!(),
+        };
+        match reg {
+            "sp" => {
+                let value = cpu.sp() ^ xor;
+                cpu.set_sp(value);
+            }
+            "lr" => cpu.lr ^= xor,
+            "pc" => cpu.pc ^= xor,
+            "xpsr" => {
+                let value = cpu.xpsr() ^ xor;
+                cpu.restore_xpsr(value);
+            }
+            _ => {
+                let n: usize = reg[1..]
+                    .parse()
+                    .map_err(|_| InputError::InvalidArgument(format!("register {reg}")))?;
+                cpu.r[n] ^= xor;
+            }
+        }
+        self.poll_lap_cache.lap = None;
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff {
+            pc: u32::MAX,
+            skip: 0,
+            backoff: 0,
+        };
+        Ok(())
+    }
+
+    pub fn inject_flash_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        if xor == 0 || addr < 0x1000_0000 || addr - 0x1000_0000 >= self.bus.flash().size() as u64 {
+            return Err(InputError::InvalidArgument(format!(
+                "flash XOR at {addr:#x}"
+            )));
+        }
+        let addr = addr as u32;
+        let value = self
+            .bus
+            .flash()
+            .read8(addr)
+            .ok_or_else(|| InputError::InvalidArgument(format!("flash address {addr:#x}")))?
+            ^ xor;
+        if !self.bus.flash_mut().debug_write8(addr, value) {
+            return Err(InputError::InvalidArgument(format!(
+                "flash address {addr:#x}"
+            )));
+        }
+        self.flush_code_caches();
+        self.poll_ff_armed = false;
+        Ok(())
+    }
     pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
     pub const SRAM_FAULT_LEN: u64 = 0x4_2000;
 
@@ -10771,5 +10853,26 @@ mod tests {
             assert_eq!(sys.debug_read_peripheral(0x4000_0004), Some(2));
             assert_eq!(sys.bus.rom().read8(0x13), Some(rom_byte));
         }
+    }
+}
+
+#[cfg(test)]
+mod reg_xor_exception_boundary_tests {
+    use super::Rp2040System;
+    use essiun_core::board_io::InputError;
+
+    #[test]
+    fn rejects_during_deferred_exception_entry() {
+        let mut sys = Rp2040System::new();
+        sys.core0.cpu.r[0] = 7;
+        sys.pending_exception_entry[0] = true;
+        assert!(matches!(
+            sys.inject_reg_xor(0, "r0", 1),
+            Err(InputError::Unsupported(_))
+        ));
+        assert_eq!(sys.core0.cpu.r[0], 7);
+        sys.pending_exception_entry[0] = false;
+        sys.inject_reg_xor(0, "r0", 1).unwrap();
+        assert_eq!(sys.core0.cpu.r[0], 6);
     }
 }

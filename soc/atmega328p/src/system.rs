@@ -205,6 +205,49 @@ pub struct Atmega328pSystem {
 }
 
 impl Atmega328pSystem {
+    pub fn inject_reg_xor(
+        &mut self,
+        core: u8,
+        reg: &str,
+        xor: u32,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let mask = essiun_core::fault::register_xor_mask(reg, true)
+            .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
+        if core != 0 || xor == 0 || xor & !mask != 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "register XOR {reg} on core {core}"
+            )));
+        }
+        match reg {
+            "sreg" => self.cpu.sreg ^= xor as u8,
+            "sp" => self.cpu.sp ^= xor as u16,
+            "pc" => self.cpu.pc ^= xor,
+            _ => {
+                let n: usize = reg[1..]
+                    .parse()
+                    .map_err(|_| InputError::InvalidArgument(format!("register {reg}")))?;
+                self.cpu.r[n] ^= xor as u8;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn inject_flash_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        if xor == 0 || addr >= self.flash.len() as u64 {
+            return Err(InputError::InvalidArgument(format!(
+                "flash XOR at {addr:#x}"
+            )));
+        }
+        self.flash[addr as usize] ^= xor;
+        self.decode_cache = DecodeCache::new();
+        Ok(())
+    }
     pub fn new() -> Self {
         Self {
             cpu: AvrCpuState::new(),

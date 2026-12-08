@@ -63,6 +63,74 @@ fn faults_lists_dma_bus_error() {
     );
 }
 
+#[test]
+fn faults_lists_registers_and_canonical_flash() {
+    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(["faults", "--board", "pico"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("reg-xor core 0: r0"));
+    assert!(text.contains("reg-xor core 1: r0"));
+    assert!(text.contains("flash-xor FLASH: 0x10000000.."));
+}
+
+#[test]
+fn input_reg_xor_is_recorded_with_resolved_core() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-reg-fault");
+    let fw = dir.path().join("loop.bin");
+    let input = dir.path().join("reg.toml");
+    let record = dir.path().join("record.toml");
+    std::fs::write(&fw, [0x01, 0x20, 0xfd, 0xe7]).unwrap();
+    std::fs::write(
+        &input,
+        "version=1\n[[event]]\ntick=2\nfault='reg-xor'\nreg='r0'\nxor=2\n[[event]]\ntick=3\nfault='flash-xor'\naddr=268435712\nxor=1\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            fw.to_str().unwrap(),
+            "--load-addr",
+            "0x20000000",
+            "--timeout",
+            "8",
+            "--input",
+            input.to_str().unwrap(),
+            "--record-input",
+            record.to_str().unwrap(),
+            "--trace",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("reg-xor core=0 reg=r0 xor=0x00000002"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("flash-xor addr=0x10000100 xor=0x01"));
+    let recorded =
+        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
+            .unwrap();
+    assert_eq!(
+        recorded.events[0].action,
+        essiun_wave::input::Action::Fault(Fault::RegXor {
+            core: 0,
+            reg: "r0".into(),
+            xor: 2
+        })
+    );
+    assert_eq!(
+        recorded.events[1].action,
+        essiun_wave::input::Action::Fault(Fault::FlashXor {
+            addr: 0x1000_0100,
+            xor: 1
+        })
+    );
+}
+
 fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(
     mut board: B,
     mut restored: B,
@@ -103,6 +171,112 @@ fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(
     board.run_until(limit);
     restored.run_until(limit);
     assert_eq!(board.save_state().unwrap(), restored.save_state().unwrap());
+}
+
+fn board_register_flash_contract<B: BoardSystem + BoardInput + SaveState>(
+    mut board: B,
+    mut restored: B,
+) {
+    let caps = board.fault_capabilities();
+    assert!(!caps.registers.is_empty());
+    assert_eq!(caps.flash.len(), 1);
+    let flash = &caps.flash[0];
+    let before = board.read_memory(flash.base, MemWidth::U8).unwrap() as u8;
+    board
+        .inject_fault(&Fault::FlashXor {
+            addr: flash.base,
+            xor: 1,
+        })
+        .unwrap();
+    assert_eq!(
+        board.read_memory(flash.base, MemWidth::U8),
+        Some(u64::from(before ^ 1))
+    );
+    let saved = board.save_state().unwrap();
+    restored.restore_state(&saved).unwrap();
+    assert_eq!(
+        restored.read_memory(flash.base, MemWidth::U8),
+        Some(u64::from(before ^ 1))
+    );
+    for addr in [flash.base + flash.len, u64::MAX] {
+        assert!(!caps.supports(&Fault::FlashXor { addr, xor: 1 }));
+        assert!(
+            board
+                .inject_fault(&Fault::FlashXor { addr, xor: 1 })
+                .is_err()
+        );
+    }
+    let (core, names) = &caps.registers[0];
+    assert!(names.iter().any(|name| name == "r0"));
+    assert!(caps.supports(&Fault::RegXor {
+        core: *core,
+        reg: "r0".into(),
+        xor: 1
+    }));
+    board
+        .inject_fault(&Fault::RegXor {
+            core: *core,
+            reg: "r0".into(),
+            xor: 1,
+        })
+        .unwrap();
+    assert!(
+        board
+            .inject_fault(&Fault::RegXor {
+                core: *core,
+                reg: "sp".into(),
+                xor: 1
+            })
+            .is_err()
+            || names.iter().any(|name| name == "sreg")
+    );
+}
+
+#[test]
+fn all_boards_register_and_flash_contract() {
+    board_register_flash_contract(
+        essiun_rp_pico::PicoSystem::new(),
+        essiun_rp_pico::PicoSystem::new(),
+    );
+    board_register_flash_contract(
+        essiun_xiao_rp2040::XiaoRp2040System::new(),
+        essiun_xiao_rp2040::XiaoRp2040System::new(),
+    );
+    board_register_flash_contract(
+        essiun_rp_pico2::Pico2System::new(),
+        essiun_rp_pico2::Pico2System::new(),
+    );
+    board_register_flash_contract(
+        essiun_xiao_rp2350::XiaoRp2350System::new(),
+        essiun_xiao_rp2350::XiaoRp2350System::new(),
+    );
+    board_register_flash_contract(
+        essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        essiun_nucleo_f411re::NucleoF411reSystem::new(),
+    );
+}
+
+#[test]
+fn avr_flash_is_program_memory_and_survives_restore() {
+    let mut board = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let before = board.save_state().unwrap();
+    board
+        .inject_fault(&Fault::FlashXor { addr: 0, xor: 1 })
+        .unwrap();
+    let bytes = board.save_state().unwrap();
+    assert_ne!(bytes, before);
+    let mut restored = essiun_arduino_uno::ArduinoUnoSystem::new();
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    assert!(
+        board
+            .inject_fault(&Fault::RegXor {
+                core: 0,
+                reg: "sp".into(),
+                xor: 1
+            })
+            .is_ok()
+    );
 }
 
 #[test]

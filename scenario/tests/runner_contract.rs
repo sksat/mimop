@@ -63,6 +63,38 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
 }
 
 #[test]
+fn rust_register_and_flash_faults_are_recorded_and_validated() {
+    let mut board = essiun_rp_pico::PicoSystem::new();
+    let result = run(
+        &mut board,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(10),
+        },
+        |s| async move {
+            s.fault().reg_xor(0, "r0", 1)?;
+            s.fault().flash_xor(0x1000_0100, 1)?;
+            Ok(())
+        },
+    );
+    assert!(result.passed, "{result}");
+    assert!(result.inputs.iter().any(|i| i.action.contains("RegXor")));
+    assert!(result.inputs.iter().any(|i| i.action.contains("FlashXor")));
+    let rejected = run(
+        &mut board,
+        RunConfig {
+            seed: 1,
+            limit_ticks: Some(10),
+        },
+        |s| async move {
+            s.fault().reg_xor(0, "sp", 1)?;
+            Ok(())
+        },
+    );
+    assert_eq!(rejected.failure.unwrap().kind, FailureKind::ScriptError);
+}
+
+#[test]
 fn rust_fault_api_records_each_supported_kind() {
     let mut board = essiun_rp_pico::PicoSystem::new();
     let kind = essiun_rp_common::write_kind::WriteKind::Normal;

@@ -306,6 +306,18 @@ impl FaultInput {
         self.queue(Fault::SramXor { addr, xor })
     }
     #[track_caller]
+    pub fn reg_xor(&self, core: u8, reg: impl Into<String>, xor: u32) -> Result<(), Failure> {
+        self.queue(Fault::RegXor {
+            core,
+            reg: reg.into(),
+            xor,
+        })
+    }
+    #[track_caller]
+    pub fn flash_xor(&self, addr: u64, xor: u8) -> Result<(), Failure> {
+        self.queue(Fault::FlashXor { addr, xor })
+    }
+    #[track_caller]
     pub fn watchdog_reset(&self) -> Result<(), Failure> {
         self.queue(Fault::WatchdogReset)
     }

@@ -512,6 +512,12 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Parity};
         essiun_core::fault::FaultCapabilities {
+            registers: vec![(0, essiun_core::fault::avr_register_names())],
+            flash: vec![essiun_core::fault::MemRegion {
+                name: "FLASH".into(),
+                base: 0,
+                len: essiun_atmega328p::system::FLASH_SIZE as u64,
+            }],
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: essiun_atmega328p::bus::Atmega328pBus::SRAM_FAULT_BASE,
@@ -527,6 +533,12 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         fault: &essiun_core::fault::Fault,
     ) -> Result<(), essiun_core::board_io::InputError> {
         match fault {
+            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+                self.system.inject_reg_xor(*core, reg, *xor)
+            }
+            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+                self.system.inject_flash_xor(*addr, *xor)
+            }
             essiun_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.bus.inject_sram_xor(*addr, *xor)
             }

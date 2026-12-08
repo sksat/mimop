@@ -1546,6 +1546,81 @@ fn step_due_pio_and_settle_gpio_with(
 }
 
 impl Rp2350System {
+    pub fn inject_reg_xor(
+        &mut self,
+        core: u8,
+        reg: &str,
+        xor: u32,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let mask = essiun_core::fault::register_xor_mask(reg, false)
+            .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
+        if xor == 0 || xor & !mask != 0 {
+            return Err(InputError::InvalidArgument(format!("register XOR {reg}")));
+        }
+        let slot = match core {
+            0 => &mut self.core0,
+            1 => &mut self.core1,
+            _ => return Err(InputError::InvalidArgument(format!("core {core}"))),
+        };
+        let CpuCore::Arm(cpu) = slot else {
+            return Err(InputError::Unsupported("reg-xor on a RISC-V core".into()));
+        };
+        // Input events occur after a completed instruction, including any exception transition.
+        let regs = &mut cpu.reg;
+        match reg {
+            "sp" => {
+                let value = regs.sp() ^ xor;
+                regs.set_sp(value);
+            }
+            "lr" => regs.r[14] ^= xor,
+            "pc" => regs.r[15] ^= xor,
+            "xpsr" => {
+                let value = regs.xpsr() ^ xor;
+                regs.restore_xpsr(value);
+            }
+            _ => {
+                let n: usize = reg[1..]
+                    .parse()
+                    .map_err(|_| InputError::InvalidArgument(format!("register {reg}")))?;
+                regs.r[n] ^= xor;
+            }
+        }
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff::default();
+        self.poll_lap_cache = None;
+        Ok(())
+    }
+
+    pub fn inject_flash_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        if xor == 0 || addr < 0x1000_0000 || addr - 0x1000_0000 >= self.bus.xip().size() as u64 {
+            return Err(InputError::InvalidArgument(format!(
+                "flash XOR at {addr:#x}"
+            )));
+        }
+        let addr = addr as u32;
+        let value = self
+            .bus
+            .xip()
+            .read8(addr)
+            .ok_or_else(|| InputError::InvalidArgument(format!("flash address {addr:#x}")))?
+            ^ xor;
+        if !self.bus.xip_mut().debug_write8(addr, value) {
+            return Err(InputError::InvalidArgument(format!(
+                "flash address {addr:#x}"
+            )));
+        }
+        self.decode_cache = DecodeCache::new();
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff::default();
+        self.poll_lap_cache = None;
+        Ok(())
+    }
     pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
     pub const SRAM_FAULT_LEN: u64 = 0x8_2000;
 

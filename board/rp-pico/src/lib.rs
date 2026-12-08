@@ -663,6 +663,15 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Parity};
         essiun_core::fault::FaultCapabilities {
+            registers: vec![
+                (0, essiun_core::fault::arm_register_names()),
+                (1, essiun_core::fault::arm_register_names()),
+            ],
+            flash: vec![essiun_core::fault::MemRegion {
+                name: "FLASH".into(),
+                base: 0x1000_0000,
+                len: self.system.bus.flash().size() as u64,
+            }],
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Rp2040System::SRAM_FAULT_BASE,
@@ -681,6 +690,12 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
         fault: &essiun_core::fault::Fault,
     ) -> Result<(), essiun_core::board_io::InputError> {
         match fault {
+            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+                self.system.inject_reg_xor(*core, reg, *xor)
+            }
+            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+                self.system.inject_flash_xor(*addr, *xor)
+            }
             essiun_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }

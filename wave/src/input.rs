@@ -37,6 +37,37 @@ mod dma_fault_tests {
         );
     }
 }
+#[cfg(test)]
+mod new_fault_tests {
+    use super::*;
+    #[test]
+    fn reg_and_flash_round_trip() {
+        for (source, fault) in [
+            (
+                "version=1\n[[event]]\ntick=3\nfault='reg-xor'\nreg='sp'\nxor=4\n",
+                Fault::RegXor {
+                    core: 0,
+                    reg: "sp".into(),
+                    xor: 4,
+                },
+            ),
+            (
+                "version=1\n[[event]]\ntick=3\nfault='flash-xor'\naddr=268435456\nxor=1\n",
+                Fault::FlashXor {
+                    addr: 0x1000_0000,
+                    xor: 1,
+                },
+            ),
+        ] {
+            let parsed = InputScript::from_toml(source).unwrap();
+            assert_eq!(parsed.events[0].action, Action::Fault(fault));
+            assert_eq!(
+                InputScript::from_toml(&parsed.to_toml().unwrap()).unwrap(),
+                parsed
+            );
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum At {
     Tick(u64),
@@ -131,9 +162,13 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     access: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    core: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     addr: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    xor: Option<u8>,
+    xor: Option<u32>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +209,8 @@ impl InputScript {
                 }
                 let fault_fields = r.addr.is_some()
                     || r.xor.is_some()
+                    || r.core.is_some()
+                    || r.reg.is_some()
                     || r.error.is_some()
                     || r.channel.is_some()
                     || r.access.is_some();
@@ -189,8 +226,47 @@ impl InputScript {
                         return Err("unexpected fields for fault".into());
                     }
                     match kind.as_str() {
+                        "reg-xor"
+                            if r.addr.is_none()
+                                && r.uart.is_none()
+                                && r.channel.is_none()
+                                && r.access.is_none()
+                                && r.error.is_none()
+                                && r.text.is_none()
+                                && r.bytes.is_none() =>
+                        {
+                            Action::Fault(Fault::RegXor {
+                                core: r.core.unwrap_or(0),
+                                reg: r.reg.ok_or("reg-xor requires reg")?,
+                                xor: r
+                                    .xor
+                                    .filter(|n| *n != 0)
+                                    .ok_or("reg-xor requires nonzero xor")?,
+                            })
+                        }
+                        "flash-xor"
+                            if r.core.is_none()
+                                && r.reg.is_none()
+                                && r.uart.is_none()
+                                && r.channel.is_none()
+                                && r.access.is_none()
+                                && r.error.is_none()
+                                && r.text.is_none()
+                                && r.bytes.is_none() =>
+                        {
+                            Action::Fault(Fault::FlashXor {
+                                addr: r.addr.ok_or("flash-xor requires addr")?,
+                                xor: r
+                                    .xor
+                                    .and_then(|n| u8::try_from(n).ok())
+                                    .filter(|n| *n != 0)
+                                    .ok_or("flash-xor requires nonzero xor")?,
+                            })
+                        }
                         "sram-xor"
-                            if r.uart.is_none()
+                            if r.core.is_none()
+                                && r.reg.is_none()
+                                && r.uart.is_none()
                                 && r.channel.is_none()
                                 && r.access.is_none()
                                 && r.error.is_none()
@@ -201,6 +277,7 @@ impl InputScript {
                                 addr: r.addr.ok_or("sram-xor requires addr")?,
                                 xor: r
                                     .xor
+                                    .and_then(|n| u8::try_from(n).ok())
                                     .filter(|n| *n != 0)
                                     .ok_or("sram-xor requires nonzero xor")?,
                             })
@@ -214,7 +291,9 @@ impl InputScript {
                             Action::Fault(Fault::WatchdogReset)
                         }
                         "uart-rx-error"
-                            if r.addr.is_none()
+                            if r.core.is_none()
+                                && r.reg.is_none()
+                                && r.addr.is_none()
                                 && r.xor.is_none()
                                 && r.channel.is_none()
                                 && r.access.is_none() =>
@@ -246,7 +325,9 @@ impl InputScript {
                             Action::Fault(Fault::UartRx { port, bytes, error })
                         }
                         "dma-bus-error"
-                            if r.addr.is_none()
+                            if r.core.is_none()
+                                && r.reg.is_none()
+                                && r.addr.is_none()
                                 && r.xor.is_none()
                                 && r.error.is_none()
                                 && r.uart.is_none()
@@ -383,6 +464,8 @@ impl InputScript {
                     error: None,
                     channel: None,
                     access: None,
+                    core: None,
+                    reg: None,
                     addr: None,
                     xor: None,
                 };
@@ -430,13 +513,30 @@ impl InputScript {
                     }
                     Action::Reset => r.reset = Some(true),
                     Action::Fault(fault) => match fault {
+                        Fault::RegXor { core, reg, xor } => {
+                            if *xor == 0 {
+                                return Err("reg-xor requires nonzero xor".into());
+                            }
+                            r.fault = Some(fault.kind_name().into());
+                            r.core = Some(*core);
+                            r.reg = Some(reg.clone());
+                            r.xor = Some(*xor);
+                        }
+                        Fault::FlashXor { addr, xor } => {
+                            if *xor == 0 {
+                                return Err("flash-xor requires nonzero xor".into());
+                            }
+                            r.fault = Some(fault.kind_name().into());
+                            r.addr = Some(*addr);
+                            r.xor = Some(u32::from(*xor));
+                        }
                         Fault::SramXor { addr, xor } => {
                             if *xor == 0 {
                                 return Err("sram-xor requires nonzero xor".into());
                             }
                             r.fault = Some(fault.kind_name().into());
                             r.addr = Some(*addr);
-                            r.xor = Some(*xor);
+                            r.xor = Some(u32::from(*xor));
                         }
                         Fault::WatchdogReset => r.fault = Some(fault.kind_name().into()),
                         Fault::DmaBusError { channel, kind } => {

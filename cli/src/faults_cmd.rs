@@ -37,6 +37,17 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
                 region.base + region.len
             );
         }
+        for (core, names) in caps.registers {
+            println!("reg-xor core {core}: {}", names.join(", "));
+        }
+        for region in caps.flash {
+            println!(
+                "flash-xor {}: {:#x}..{:#x}",
+                region.name,
+                region.base,
+                region.base + region.len
+            );
+        }
         if caps.watchdog_reset {
             println!("watchdog-reset");
         }

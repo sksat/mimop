@@ -197,6 +197,24 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
             out.push_str("      /** Flips SRAM bits at the next input boundary, once. */\n");
             out.push_str("      sramXor(addr: number, xor: number): void;\n");
         }
+        if !board.fault.registers.is_empty() {
+            let cores = numeric_union(board.fault.registers.iter().map(|(core, _)| *core));
+            let regs = union(
+                board
+                    .fault
+                    .registers
+                    .iter()
+                    .flat_map(|(_, names)| names.iter().map(|name| format!("{name:?}"))),
+            );
+            out.push_str("      /** Flips architectural register bits at the next input boundary, once. */\n");
+            out.push_str(&format!(
+                "      regXor(core: {cores}, reg: {regs}, xor: number): void;\n"
+            ));
+        }
+        if !board.fault.flash.is_empty() {
+            out.push_str("      /** Flips one persistent flash array byte at the next input boundary, once. */\n");
+            out.push_str("      flashXor(addr: number, xor: number): void;\n");
+        }
         if board.fault.watchdog_reset {
             out.push_str(
                 "      /** Triggers a watchdog-cause reset at the next input boundary, once. */\n",

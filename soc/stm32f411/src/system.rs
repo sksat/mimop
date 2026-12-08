@@ -41,6 +41,72 @@ pub struct Stm32f411System {
     poll_ff_backoff: Backoff,
 }
 impl Stm32f411System {
+    pub fn inject_reg_xor(
+        &mut self,
+        core: u8,
+        reg: &str,
+        xor: u32,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let mask = essiun_core::fault::register_xor_mask(reg, false)
+            .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
+        if core != 0 || xor == 0 || xor & !mask != 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "register XOR {reg} on core {core}"
+            )));
+        }
+        // Input events occur after a completed instruction, including any exception transition.
+        let regs = &mut self.cpu.reg;
+        match reg {
+            "sp" => {
+                let value = regs.sp() ^ xor;
+                regs.set_sp(value);
+            }
+            "lr" => regs.r[14] ^= xor,
+            "pc" => regs.r[15] ^= xor,
+            "xpsr" => {
+                let value = regs.xpsr() ^ xor;
+                regs.restore_xpsr(value);
+            }
+            _ => {
+                let n: usize = reg[1..]
+                    .parse()
+                    .map_err(|_| InputError::InvalidArgument(format!("register {reg}")))?;
+                regs.r[n] ^= xor;
+            }
+        }
+        self.boundary_dirty = true;
+        self.poll_ff_backoff = Backoff::default();
+        Ok(())
+    }
+
+    pub fn inject_flash_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        if xor == 0
+            || addr < 0x0800_0000
+            || addr - 0x0800_0000 >= u64::from(crate::memory_map::FLASH_SIZE)
+        {
+            return Err(InputError::InvalidArgument(format!(
+                "flash XOR at {addr:#x}"
+            )));
+        }
+        let addr = addr as u32;
+        let value = self
+            .bus
+            .peek(addr, 1)
+            .ok_or_else(|| InputError::InvalidArgument(format!("flash address {addr:#x}")))?
+            as u8
+            ^ xor;
+        self.bus.load_flash((addr - 0x0800_0000) as usize, &[value]);
+        self.cache = DecodeCache::new();
+        self.boundary_dirty = true;
+        self.poll_ff_backoff = Backoff::default();
+        Ok(())
+    }
     pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
     pub const SRAM_FAULT_LEN: u64 = 0x2_0000;
 
