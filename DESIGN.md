@@ -582,6 +582,7 @@ essiun/
   circuit/        # SoC 非依存の外部回路モデル
   wave/           # 入力の適用と VCD 記録
   scenario/       # 決定的なシナリオ実行 (essiun-scenario)
+  coverage/       # firmware カバレッジと仮想時間プロファイラ (essiun-coverage、§11.8)
   probe/          # probe-rs Plugin (ProbeFactory 実装、将来追加)
   cli/            # CLI ツール (全ボード対応)
   testkit/        # テストインフラ (全アーキテクチャ対応)
@@ -1373,6 +1374,7 @@ GPIO / USART / TIM / PWR / DMA は ST 固有の IP で、現時点の利用者�
 - `run`: ファームウェアをロード・実行し、UART 出力を表示する。`--trace` で PC / レジスタのステップ実行トレース、`--verbose` で ELF ロード情報と最終状態サマリを表示する。
 - `check`: `run` の実行結果に対して期待値アサーションを行い、pass/fail を判定する。CI での自動テストに使用する。
 - `run` の `--save-state` / `--save-state-at` / `--load-state` で状態を保存して後から再開する (§13.5.1)。
+- `run` / `check` の `--coverage` / `--coverage-json` / `--profile-folded` / `--profile-json` で lcov、命令単位の coverage、仮想 tick の folded stack と関数別プロファイルを書く (§11.8)。
 - `run` / `check` / `test-runner` の `--stepping` (`--chip-rev` alias)、`--package`、反復可能な `--erratum ID=on|off` で RP2040/RP2350 の variant と errata を指定する。`--verbose` は解決した variant と有効な errata を表示し、`errata --board <board> [--stepping ...]` は適用条件・モデル状態・出典を一覧する。入力記録はイベントのみの形式なので、再実行には同じ variant フラグも指定する。
 
 ### 11.3 停止条件
@@ -1468,6 +1470,18 @@ scenario bridge の method が JSON の失敗結果ではなく例外を投げ�
 - 割り込みの消失と遅延。割り込み源や NVIC への配送の境界では意味を持ちうるが、源ごとにどの latch が失われるかの意味論を定めていない。現実の消失の多くは周辺側の原因 (FIFO overrun、DMA error など) で起き、それらは上の周辺フォールトで表せる。
 
 UART の pending error frame と DMA の error latch は状態保存に含まれ (§13.5.1、schema 2)、watchdog reset の原因は既存の reset 原因 register として復元される。errata registry は構築時に固定する silicon 挙動であり、フォールトは実行時に既存の peripheral code point で行う一回の状態変更である。いずれも CPU の hot path に毎 tick の検査を追加しない。icount gate の全 53 workload を main (8c2e99d) と比べると (2026-12-08、yohanesu の Ryzen 7 3700X 上の icount container、同じ firmware)、Ir / tick の差は最大 +0.012% (rp2040/dma_ws2812) で、tick 数と path guard は変わらない。
+
+### 11.8 カバレッジとプロファイラ
+
+`run` / `check` の `--coverage FILE` は lcov、`--coverage-json FILE` は命令アドレスごとの retire 回数、`--profile-folded FILE` は仮想 tick を重みとする folded stack (flamegraph.pl、inferno、speedscope 用)、`--profile-json FILE` は関数ごとの self tick と retire 回数を書く。どれか 1 つを指定すると `Session::step_observed` による single-step 実行になり、`run_until` の高速経路は使わない。ELF が必要で、lcov は DWARF の line table も要る。`--load-state`、`--gdb`、`--bmp`、`--semihosting`、`--scenario` とは併用できない。出力は firmware・入力・フラグだけで決まり、同じ実行を 2 回行うと byte 単位で一致する。
+
+収集は `BoardSystem::step_one_observed(&mut dyn ExecObserver)` で行う。各 SoC の `observe` module が、変更していない `step_one` の前後のアーキテクチャ状態から、core ごとの retire (`pc`、開始 tick、占有 tick)、例外エントリ (例外番号、戻りアドレス、handler の先頭)、core の reset と core 1 の起動を導く。retire と数えないのは、実行できない状態 (sleep、debug halt、例外エントリ待ち) の core、RP2040 core 1 の SRAM 競合による rollback、system の halt、同期 fault (積まれた戻りアドレスが実行前の PC に等しく、例外番号が 3〜7) である。SVC と、`b .` の後に入る IRQ は retire として数える。戻りアドレスは積まれた frame の +0x18 から読む。STM32F411 では境界で例外に入った直後に handler の先頭命令が同じ step で走り、push で SP が動くことがあるので、MSP の frame は実行前の MSP から PushStack の規則 (frame 長 0x20 / 0x68、STKALIGN による 8 byte 整列) で求める (`essiun_cortex_m::observe_frame`)。AVR の割り込みエントリは I flag が 1 → 0 になり、PC が vector slot に入り、SP が下がったことで判定し、retire の占有 tick から `IRQ_LATENCY_CYCLES` を除く。reset は watchdog の reset domain (RP2040 / RP2350) と MCUSR.WDRF の立ち上がり (AVR) で判定する。どちらも profile の shadow stack を捨てるためだけに使い、coverage は reset の検出に依存しない。
+
+実行経路には手を入れていない。最初は observer を generic parameter として `step_cpu` / `tick_tail` に通す案、次に cold path に event log を置く案を試したが、いずれも LLVM の inline 判断と配置を変え、同じ host・同じ firmware の Callgrind で RP2040 `step_one` が +3〜5.8%、AVR の timer IRQ `run_until` が +4.6〜5.3%、STM32 `step_one` が +1.5〜8.8% (Ir/tick) 増えた。前後の状態から導く現在の方式では icount gate の全 workload が base commit との差 ±0.02% に収まる。
+
+`essiun-coverage` の `Collector` が event を受ける。coverage は byte address ごとの retire 回数で、正確である。lcov の `DA` は行に属する命令の retire 回数の最大値、`FNDA` は関数の先頭命令の retire 回数とする。分岐の成否は retire からは分からないので `BRDA` は出さない。プロファイルは best effort である。core ごとの shadow stack は ELF の命令列から call (Thumb の `BL` / `BLX Rm`、AVR の `CALL` / `RCALL` / `ICALL` / `EICALL`) を decode して push し、retire した PC がある frame の戻りアドレスに一致すればその frame まで pop する (入れ子の return、tail call、longjmp に対応)。例外エントリは割り込まれた PC を戻り先とする frame を push し、tail-chain では置き換える。ELF に含まれない code (boot ROM、実行時に RAM へ書いた code) の call は decode できない。core が命令を retire しなかった tick (sleep、stall、例外エントリ) は `[idle]` として計上するので、core ごとの folded の重みの合計は最初の event から終了 tick までの tick 数に等しい。stack の label は `core<N>`、caller の関数名、`[exception_<N>]`、leaf の関数名の順で、256 段を超えると古い frame を捨て `[truncated]` を付ける。
+
+release の CLI で `--steps` の 100k と 300k の差から求めた Ir/step (Callgrind) は次のとおりで、括弧内が coverage と 2 種のプロファイル出力を付けた値である。RP2040 arith_loop 1097.9 (1577.5)、RP2040 timer_irq 1091.0 (1524.0)、RP2350 arith_loop 1235.1 (1757.8)、STM32F411 busy_loop 1105.3 (1464.1)、ATmega328P timer0_irq 1453.5 (2052.8)。plain の値は `Session::step` 自体の費用 (UART の drain と入力の確認だけで RP2040 で約 650 Ir/step) を含み、`run_until` よりかなり遅い。増分の内訳は RP2040 arith_loop で、前後の状態から event を導く処理が約 150、`Collector::retired` が約 300 Ir/step である。hit 数は ELF の実行可能 section ごとの密な配列で数え、section 外の PC だけを hash map に入れる。
 
 ## 12. 性能戦略と fidelity モード
 

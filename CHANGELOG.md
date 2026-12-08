@@ -14,6 +14,7 @@ All crates in the workspace share one version and are released together.
 ### Added
 
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
+- Deterministic firmware coverage and virtual-time profiling: `essiun run|check --coverage` (lcov from DWARF), `--coverage-json` (retired count per instruction), `--profile-folded` (folded stacks weighted in virtual ticks) and `--profile-json`, on every board. New `essiun-coverage` crate and `BoardSystem::step_one_observed` / `ExecObserver` API; the normal execution paths are unchanged.
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.
