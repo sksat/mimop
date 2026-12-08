@@ -3,6 +3,12 @@ use super::{MasterId, Rp2040System};
 use essiun_core::{exec_observe::ExecObserver, time::Tick};
 use essiun_cortex_m::observe_frame::{emit_transitions, retires_before_entry};
 
+#[derive(Default)]
+pub(super) struct Observation {
+    pub cores: [essiun_cortex_m::observe_frame::ObserveState; 2],
+    pub reset_commits: [u64; 2],
+}
+
 #[derive(Clone, Copy)]
 struct Before {
     pc: u32,
@@ -21,7 +27,10 @@ impl Rp2040System {
             && !self.pending_exception_entry[id];
         Before {
             pc: core.cpu.pc,
-            observe: core.cpu.observe.as_deref().copied().unwrap_or_default(),
+            observe: self
+                .observe
+                .as_ref()
+                .map_or_else(Default::default, |record| record.cores[id]),
             running: core.is_running(),
             wfe_sleeping: core.is_wfe_sleeping(),
             runnable,
@@ -32,9 +41,7 @@ impl Rp2040System {
     /// Watchdog domain resets and core 1 launches are visible. A reset that
     /// leaves identical PC, SP, and exception state is otherwise ambiguous.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> Option<Tick> {
-        self.core0.cpu.observe.get_or_insert_with(Default::default);
-        self.core1.cpu.observe.get_or_insert_with(Default::default);
-        self.reset_commits.get_or_insert_with(Default::default);
+        self.observe.get_or_insert_with(Default::default);
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.watchdog.deadline() <= tick;
@@ -44,7 +51,7 @@ impl Rp2040System {
             0
         };
         let contention_before = self.bus.contention_count();
-        let reset_before = **self.reset_commits.as_ref().unwrap();
+        let reset_before = self.observe.as_ref().unwrap().reset_commits;
         let result = self.step_one();
         let after = [self.observe_before(0), self.observe_before(1)];
         for id in 0..2 {
@@ -72,7 +79,7 @@ impl Rp2040System {
                 obs.retired(id as u8, old.pc, tick, 1);
             }
             let reset_selected = reset_due && reset_domains & (1 << (15 + id)) != 0;
-            let psm_reset = self.reset_commits.as_ref().unwrap()[id] != reset_before[id];
+            let psm_reset = self.observe.as_ref().unwrap().reset_commits[id] != reset_before[id];
             // A reset discards the interrupted stack, so pre-reset transitions
             // cannot be replayed against the new CPU state.
             if !reset_selected && !psm_reset {
@@ -96,9 +103,7 @@ mod tests {
     fn plain_step_does_not_enable_recording() {
         let mut sys = Rp2040System::new();
         sys.step_one();
-        assert!(sys.core0.cpu.observe.is_none());
-        assert!(sys.core1.cpu.observe.is_none());
-        assert!(sys.reset_commits.is_none());
+        assert!(sys.observe.is_none());
     }
     #[test]
     fn psm_proc0_reset_under_rom_flash_reports_rom_pc() {

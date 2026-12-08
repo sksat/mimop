@@ -266,7 +266,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     } else {
         state.set_sp_process(new_sp);
     }
-    commit_handler_entry(state, exception_number, vector, exc_return, return_pc);
+    commit_handler_entry(state, exception_number, vector, exc_return);
     Ok(lazy_area)
 }
 
@@ -278,7 +278,6 @@ fn commit_handler_entry<P: MainlineProfile>(
     exception_number: u16,
     vector: u32,
     exc_return: u32,
-    return_pc: u32,
 ) {
     // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
     // LDREX/STREX sequence must fail its store-exclusive and retry.
@@ -304,9 +303,6 @@ fn commit_handler_entry<P: MainlineProfile>(
     state.set_mode(ExecMode::Handler);
     state.clear_control_bits(0x02);
     state.exception_number = exception_number;
-    if let Some(observe) = state.observe.as_deref_mut() {
-        observe.entry(exception_number, return_pc, state.reg.pc());
-    }
 }
 
 /// Enter `exception_number`'s handler after [`push_exception_frame`]
@@ -326,33 +322,20 @@ pub fn enter_after_failed_stacking<P: MainlineProfile>(
     } else {
         state.set_sp_process(failure.sp);
     }
-    commit_handler_entry(
-        state,
-        exception_number,
-        vector,
-        failure.exc_return,
-        state.pc(),
-    );
+    commit_handler_entry(state, exception_number, vector, failure.exc_return);
 }
 
 /// Tail-chain into `exception_number` from a failed exception return
 /// (UNSTKERR, fault step F2): no frame is pushed or popped — the frame the
 /// return could not read stays where it is and the handler's LR is the
 /// same `exc_return`, so a later return retries the same unstacking.
-/// A normal priority tail chain sets `return_committed`; failed unstacking
-/// leaves it false because no return was committed.
 pub fn enter_tail_chained<P: MainlineProfile>(
     state: &mut GenericCpuState<P>,
     exception_number: u16,
     vector: u32,
     exc_return: u32,
-    return_pc: u32,
-    return_committed: bool,
 ) {
-    if return_committed && let Some(observe) = state.observe.as_deref_mut() {
-        observe.return_to(return_pc & !1);
-    }
-    commit_handler_entry(state, exception_number, vector, exc_return, return_pc);
+    commit_handler_entry(state, exception_number, vector, exc_return);
 }
 
 /// Return-from-exception triggered when a BX / POP-PC writes an EXC_RETURN
@@ -487,10 +470,6 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // it always clears; the SoC step loop restores FAULTMASK for
     // an NMI return (fault step F3).
     state.faultmask = false;
-
-    if let Some(observe) = state.observe.as_deref_mut() {
-        observe.return_to(state.reg.pc());
-    }
 
     Ok(true)
 }

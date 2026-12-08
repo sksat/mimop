@@ -30,6 +30,7 @@ pub struct Stm32f411System {
     cache: DecodeCache,
     bus: Stm32f411Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
+    observe: Option<Box<essiun_cortex_m::observe_frame::ObserveState>>,
     scs: Scs,
     tick: Tick,
     halt: Option<String>,
@@ -147,6 +148,7 @@ impl Stm32f411System {
             cache: DecodeCache::new(),
             bus: Stm32f411Bus::new(hse_hz),
             lenient_mmio: None,
+            observe: None,
             scs: Scs::new(),
             tick: Tick(0),
             halt: None,
@@ -429,7 +431,13 @@ impl Stm32f411System {
             return self.bus.next_event_if_dirty(deadline);
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
-            if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
+            if let Err(reason) = exception::take(
+                &mut self.cpu,
+                &mut self.bus,
+                &mut self.scs,
+                &mut self.observe,
+                n,
+            ) {
                 self.halt = Some(reason);
             } else {
                 self.sleep.event = true;
@@ -591,9 +599,15 @@ impl Stm32f411System {
             if self.fault_policy == FaultPolicy::Deliver
                 && let Some((n, bits, bfar)) = exception::classify(&error)
             {
-                if let Err(reason) =
-                    exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
-                {
+                if let Err(reason) = exception::fault(
+                    &mut self.cpu,
+                    &mut self.bus,
+                    &mut self.scs,
+                    &mut self.observe,
+                    n,
+                    bits,
+                    bfar,
+                ) {
                     self.halt = Some(reason);
                 } else {
                     self.sleep.event = true;
@@ -621,9 +635,13 @@ impl Stm32f411System {
         if self.cpu.mode() == ExecMode::Handler
             && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
         {
-            if let Err(reason) =
-                exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
-            {
+            if let Err(reason) = exception::return_from(
+                &mut self.cpu,
+                &mut self.bus,
+                &mut self.scs,
+                &mut self.observe,
+                pc,
+            ) {
                 self.halt = Some(reason);
                 return;
             }
@@ -876,7 +894,6 @@ fn fresh_cpu() -> CpuState {
         sev_requested: false,
         coproc: (),
         local_monitor: None,
-        observe: Default::default(),
     }
 }
 
@@ -889,6 +906,7 @@ impl Stm32f411System {
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
             lenient_mmio,
+            observe: _,
             scs,
             tick,
             halt,

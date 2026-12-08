@@ -1060,15 +1060,7 @@ pub fn deliver_unstacking_fault<Ctx, B: BusAccessor<Ctx>>(
         return Err(lockup(core, state, scs, cause));
     };
     let (target, vector) = fetch_vector(core, state, bus, ctx, scs, target, exec)?;
-    let frame_sp = if exc_return & 4 != 0 {
-        state.sp_process()
-    } else {
-        state.sp_main()
-    };
-    let return_pc = bus
-        .read32(ctx, frame_sp.wrapping_add(24))
-        .unwrap_or(state.pc());
-    enter_tail_chained(state, target.number(), vector, exc_return, return_pc, false);
+    enter_tail_chained(state, target.number(), vector, exc_return);
     activate(scs, nvic, target);
     Ok(target)
 }

@@ -296,9 +296,6 @@ pub struct CpuState<P: V6mProfile> {
     /// Address of the branch that performed an exception return; used as the
     /// HardFault return address when that return is rejected.
     pub exc_return_pc: u32,
-    /// Exception transitions committed by cold entry and return paths.
-    #[serde(skip)]
-    pub observe: Option<Box<crate::observe_frame::ObserveState>>,
 }
 
 impl<P: V6mProfile> CpuState<P> {
@@ -344,7 +341,6 @@ impl<P: V6mProfile> Clone for CpuState<P> {
             reg: self.reg.clone(),
             requests: self.requests,
             exc_return_pc: self.exc_return_pc,
-            observe: self.observe.clone(),
         }
     }
 }

@@ -832,6 +832,7 @@ pub struct Rp2350System {
     /// Chip-level resets clear values but retain warnings. Per-block RESETS
     /// bits do not clear values; that reset granularity is not modelled here.
     lenient_mmio: Option<Box<LenientMmio>>,
+    observe: Option<Box<[essiun_cortex_m::observe_frame::ObserveState; 2]>>,
     variant: crate::errata::ChipVariant,
     errata: crate::errata::ErrataSet,
     e19_watchdog_hang: bool,
@@ -1702,6 +1703,7 @@ impl Rp2350System {
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(config.variant);
         Ok(Self {
             lenient_mmio: None,
+            observe: None,
             variant: config.variant,
             errata,
             e19_watchdog_hang: errata.has(crate::errata::RP2350_E19),
@@ -2067,9 +2069,7 @@ impl Rp2350System {
             self.halt_reason = Some("launch_core1: core1 is RISC-V (unsupported in MVP)".into());
             return;
         };
-        let observe = state.observe.take();
         *state = crate::cpu::CpuState::default();
-        state.observe = observe;
         state.reg.set_pc(entry & !1); // strip Thumb bit, PC stores instr addr
         state.reg.set_sp_main(sp);
         self.nvic1 = Nvic::new();
@@ -2706,6 +2706,9 @@ impl Rp2350System {
                 exc_return,
             ) {
                 Ok(true) => {
+                    if let Some(record) = self.observe.as_deref_mut() {
+                        record[core_id as usize].return_to(state.pc());
+                    }
                     if returning_from_nmi {
                         state.faultmask = faultmask_before;
                     }
@@ -2746,7 +2749,7 @@ impl Rp2350System {
                         return_privileged,
                         return_negative,
                     );
-                    if let Err(lockup) = crate::sysexc::deliver_unstacking_fault(
+                    match crate::sysexc::deliver_unstacking_fault(
                         core_id,
                         state,
                         &mut bus,
@@ -2756,8 +2759,29 @@ impl Rp2350System {
                         exc_return,
                         e,
                     ) {
-                        self.enter_lockup(lockup);
-                        return false;
+                        Ok(entered) => {
+                            // The frame stays stacked; its PC is read only when observed
+                            // so plain execution makes no extra bus access.
+                            if let Some(record) = self.observe.as_deref_mut() {
+                                let frame_sp = if exc_return & 4 != 0 {
+                                    state.sp_process()
+                                } else {
+                                    state.sp_main()
+                                };
+                                let return_pc = bus
+                                    .read32(&(), frame_sp.wrapping_add(24))
+                                    .unwrap_or(state.pc());
+                                record[core_id as usize].entry(
+                                    entered.number(),
+                                    return_pc,
+                                    state.pc(),
+                                );
+                            }
+                        }
+                        Err(lockup) => {
+                            self.enter_lockup(lockup);
+                            return false;
+                        }
                     }
                 }
             }
@@ -3340,9 +3364,13 @@ impl Rp2350System {
                 crate::sysexc::take_exception_halting_on_stacking_fault
             }
         };
+        let return_pc = state.pc();
         let result = take(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
         match result {
-            Ok(_) => {
+            Ok(entered) => {
+                if let Some(record) = self.observe.as_deref_mut() {
+                    record[core_id as usize].entry(entered.number(), return_pc, state.pc());
+                }
                 // Taking the exception also wakes the core from WFE
                 // (architectural behaviour: pending IRQs above current
                 // priority are wake events independent of PRIMASK).
@@ -3419,8 +3447,14 @@ impl Rp2350System {
             state,
             scs,
         );
+        let return_pc = state.pc();
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
-            Ok(_) => true,
+            Ok(entered) => {
+                if let Some(record) = self.observe.as_deref_mut() {
+                    record[core_id as usize].entry(entered.number(), return_pc, state.pc());
+                }
+                true
+            }
             Err(lockup) => {
                 self.enter_lockup(lockup);
                 false
@@ -3462,9 +3496,18 @@ impl Rp2350System {
             state,
             scs,
         );
+        let return_pc = state.pc();
+        let active_count = scs.active_stack().len();
         match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
         {
-            Ok(_) => true,
+            Ok(_) => {
+                if scs.active_stack().len() > active_count
+                    && let Some(record) = self.observe.as_deref_mut()
+                {
+                    record[core_id as usize].entry(state.exception_number, return_pc, state.pc());
+                }
+                true
+            }
             Err(lockup) => {
                 self.enter_lockup(lockup);
                 false
@@ -12608,6 +12651,7 @@ impl Rp2350System {
             bus,
             periph,
             lenient_mmio,
+            observe: _,
             dma,
             nvic0,
             nvic1,

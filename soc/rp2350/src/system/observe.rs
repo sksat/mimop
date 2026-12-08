@@ -19,7 +19,10 @@ impl Rp2350System {
         if let CpuCore::Arm(cpu) = core {
             Before {
                 pc: cpu.pc(),
-                observe: cpu.observe.as_deref().copied().unwrap_or_default(),
+                observe: self
+                    .observe
+                    .as_ref()
+                    .map_or_else(Default::default, |record| record[id]),
                 running,
                 wfe_sleeping: self.wfe_sleeping[id],
                 eligible: running && !self.wfe_sleeping[id] && !self.wfi_sleeping[id],
@@ -38,12 +41,7 @@ impl Rp2350System {
     /// Watchdog domain resets and core 1 launches are visible. Other resets
     /// with unchanged architectural state cannot be inferred.
     pub fn step_one_observed<O: ExecObserver + ?Sized>(&mut self, obs: &mut O) -> bool {
-        if let CpuCore::Arm(cpu) = &mut self.core0 {
-            cpu.observe.get_or_insert_with(Default::default);
-        }
-        if let CpuCore::Arm(cpu) = &mut self.core1 {
-            cpu.observe.get_or_insert_with(Default::default);
-        }
+        self.observe.get_or_insert_with(Default::default);
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.sysctrl.watchdog.watchdog_deadline() <= tick;
@@ -100,10 +98,6 @@ mod tests {
     fn plain_step_does_not_enable_recording() {
         let mut sys = Rp2350System::new();
         sys.step_one();
-        for core in [&sys.core0, &sys.core1] {
-            if let CpuCore::Arm(cpu) = core {
-                assert!(cpu.observe.is_none());
-            }
-        }
+        assert!(sys.observe.is_none());
     }
 }

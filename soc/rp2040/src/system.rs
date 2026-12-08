@@ -2148,8 +2148,8 @@ pub struct Rp2040System {
     circuit_gpio_input: u32,
     /// Per-step bus side effects (GPIO dirty, FIFO events).
     effects: StepEffects,
-    /// Per-core PSM reset commits while execution is observed.
-    reset_commits: Option<Box<[u64; 2]>>,
+    /// Exception transitions and PSM resets for observed steps.
+    observe: Option<Box<observe::Observation>>,
     /// Set only when the current CPU-only window exits through a DMA slot.
     // Performance-only exit flag is consumed inside a run window.
     batch_dma_escaped: bool,
@@ -2398,7 +2398,7 @@ impl Rp2040System {
             profile: _, // diagnostic counter: restarts at zero
             circuit_gpio_input,
             effects,
-            reset_commits: _,     // observation history is not architectural state
+            observe: _,           // observation history is not architectural state
             batch_dma_escaped: _, // performance-only run window flag
             halted,
             fault_policy,
@@ -2669,7 +2669,7 @@ impl Rp2040System {
                 gpio_dirty: true,
                 ..StepEffects::default()
             },
-            reset_commits: None,
+            observe: None,
             batch_dma_escaped: false,
             halted: false,
             fault_policy: FaultPolicy::Deliver,
@@ -3111,9 +3111,7 @@ impl Rp2040System {
             return;
         }
         // Reset CPU + NVIC to Cortex-M0+ reset defaults, then set entry/SP/VTOR
-        let observe = self.core1.cpu.observe.take();
         self.core1.cpu = crate::cpu::state::CpuState::default();
-        self.core1.cpu.observe = observe;
         self.core1.cpu.pc = entry & !1; // Clear Thumb bit (PC stores instruction address)
         self.core1.cpu.sp_main = sp;
         self.core1.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
@@ -4748,7 +4746,12 @@ impl Rp2040System {
                 scs,
                 exc_return,
             ) {
-                Ok(returned) => returned,
+                Ok(returned) => {
+                    if returned && let Some(observe) = self.observe.as_deref_mut() {
+                        observe.cores[core_id].return_to(cpu.pc);
+                    }
+                    returned
+                }
                 Err(e) => {
                     if matches!(
                         e,
@@ -4816,8 +4819,8 @@ impl Rp2040System {
         if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
             && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
         {
-            if let Some(commits) = self.reset_commits.as_deref_mut() {
-                commits[0] = commits[0].wrapping_add(1);
+            if let Some(observe) = self.observe.as_deref_mut() {
+                observe.reset_commits[0] = observe.reset_commits[0].wrapping_add(1);
             }
             self.core0 = Core::new(false);
             self.core0.cpu.pc = rom.reset_pc();
@@ -4838,8 +4841,8 @@ impl Rp2040System {
             self.halt_reason = Some("RP2040 boot ROM entered USB boot (BOOTSEL held / no valid boot2): USB mass-storage boot is not modelled".into());
         }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
-            if let Some(commits) = self.reset_commits.as_deref_mut() {
-                commits[1] = commits[1].wrapping_add(1);
+            if let Some(observe) = self.observe.as_deref_mut() {
+                observe.reset_commits[1] = observe.reset_commits[1].wrapping_add(1);
             }
             self.core1 = Core::new(false);
             self.boot_protocol = Core1BootProtocol::new();
@@ -5090,7 +5093,16 @@ impl Rp2040System {
                 exception,
                 return_address,
             ) {
-                Ok(()) => true,
+                Ok(()) => {
+                    if let Some(observe) = self.observe.as_deref_mut() {
+                        observe.cores[core_id].entry(
+                            exception.number() as u16,
+                            return_address,
+                            cpu.pc,
+                        );
+                    }
+                    true
+                }
                 Err(e) => {
                     if e == crate::cpu::exception::ExceptionError::Lockup {
                         self.lock_up(
