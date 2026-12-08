@@ -54,6 +54,8 @@ pub struct FirmwareInfo {
     pub isa: Isa,
     /// Allocated, file-backed code and data sections.
     pub image: CodeImage,
+    /// File-backed executable address ranges, in ascending order.
+    pub executable_sections: Vec<(u32, u32)>,
     /// Function and fallback labels.
     pub symbols: Symbols,
     /// DWARF line rows, when present.
@@ -73,6 +75,7 @@ impl FirmwareInfo {
         };
         let mut image = CodeImage::default();
         let mut executable = Vec::new();
+        let mut executable_sections = Vec::new();
         for section in file.sections() {
             if let SectionFlags::Elf { sh_flags } = section.flags() {
                 if sh_flags & u64::from(object::elf::SHF_ALLOC) == 0 {
@@ -86,13 +89,21 @@ impl FirmwareInfo {
                 {
                     let addr = u32::try_from(section.address())
                         .map_err(|_| "section address exceeds u32")?;
-                    image
-                        .sections
-                        .push((addr, section.data().map_err(|e| e.to_string())?.to_vec()));
+                    let data = section.data().map_err(|e| e.to_string())?;
+                    if sh_flags & u64::from(object::elf::SHF_EXECINSTR) != 0 {
+                        let end = addr
+                            .checked_add(
+                                u32::try_from(data.len()).map_err(|_| "section too large")?,
+                            )
+                            .ok_or("section end exceeds u32")?;
+                        executable_sections.push((addr, end));
+                    }
+                    image.sections.push((addr, data.to_vec()));
                 }
             }
         }
         image.sections.sort_by_key(|x| x.0);
+        executable_sections.sort_by_key(|x| x.0);
         let symbols = Symbols::from_object(&file, isa, &executable);
         let (lines, lines_error) = match LineTable::from_object(&file, &executable) {
             Ok(table) if !table.rows.is_empty() => (Some(table), None),
@@ -102,6 +113,7 @@ impl FirmwareInfo {
         Ok(Self {
             isa,
             image,
+            executable_sections,
             symbols,
             lines,
             lines_error,

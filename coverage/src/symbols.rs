@@ -45,6 +45,9 @@ impl Symbols {
             if raw.is_empty()
                 || raw.starts_with(".L")
                 || matches!(sym.kind(), SymbolKind::Section | SymbolKind::File)
+                // Linker-script absolutes such as AVR `__TEXT_REGION_ORIGIN__`
+                // share the code's addresses but do not name code.
+                || sym.section_index().is_none()
                 || (isa == Isa::Thumb
                     && (raw == "$t"
                         || raw == "$a"

@@ -6,6 +6,7 @@ fn firmware(isa: Isa, words: &[u16]) -> FirmwareInfo {
     FirmwareInfo {
         isa,
         image: CodeImage::from_bytes(0, words.iter().flat_map(|w| w.to_le_bytes()).collect()),
+        executable_sections: vec![(0, (words.len() * 2) as u32)],
         symbols: Symbols::default(),
         lines: None,
         lines_error: Some("synthetic firmware has no line table".into()),
@@ -41,6 +42,29 @@ fn reset_and_exception_tail_chain() {
     assert!(out.contains("[exception_6]"));
     assert!(!out.contains("[exception_5];[unknown];[exception_6]"));
     assert_eq!(c.instruction_hits(), vec![(0, 2), (2, 1)]);
+}
+
+#[test]
+fn dense_and_sparse_hits_merge_in_address_order() {
+    let mut fw = firmware(Isa::Thumb, &[0, 0, 0, 0]);
+    fw.executable_sections = vec![(0, 4), (6, 8)];
+    let mut c = Collector::new(fw);
+    for (core, pc, tick) in [
+        (0, 0, 0),
+        (0, 6, 1),
+        (0, 4, 2),
+        (0, 0x100, 3),
+        (1, 0, 0),
+        (1, 5, 1),
+        (1, 0x100, 2),
+    ] {
+        c.retired(core, pc, tick, 1);
+    }
+    assert_eq!(
+        c.instruction_hits(),
+        vec![(0, 2), (4, 1), (5, 1), (6, 1), (0x100, 2)]
+    );
+    assert_eq!(c.core_hits(0).unwrap().get(&0x100), Some(&1));
 }
 
 proptest! { #[test] fn folded_weight_sum(events in prop::collection::vec((0u8..3,1u32..5,0u8..3),1..100)) { let mut c=Collector::new(firmware(Isa::Avr,&[])); let mut ticks=[0u64;3]; let mut first=[None;3]; for (core,duration,kind) in events { let i=core as usize; let tick=ticks[i]+u64::from(duration%3); first[i].get_or_insert(tick); match kind { 0=>c.core_reset(core,0,tick), 1=>c.exception_entry(core,1,2,0,tick), _=>c.retired(core,0,tick,duration) } ticks[i]=tick+if kind==2 { u64::from(duration) } else { 0 }; } let end=*ticks.iter().max().unwrap()+3; c.finish(end); let mut sums=[0u64;3]; for line in folded::write(&c).lines() { let (stack,weight)=line.rsplit_once(' ').unwrap(); let core=stack.as_bytes()[4]-b'0'; sums[core as usize]+=weight.parse::<u64>().unwrap(); } for i in 0..3 { if let Some(start)=first[i] { prop_assert_eq!(sums[i],end-start); } } } }

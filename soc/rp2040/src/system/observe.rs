@@ -38,7 +38,11 @@ impl Rp2040System {
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.watchdog.deadline() <= tick;
-        let reset_domains = self.periph.psm.watchdog_reset_domains();
+        let reset_domains = if reset_due {
+            self.periph.psm.watchdog_reset_domains()
+        } else {
+            0
+        };
         let contention_before = self.bus.contention_count();
         let result = self.step_one();
         let after = [self.observe_before(0), self.observe_before(1)];

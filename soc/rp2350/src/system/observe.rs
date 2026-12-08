@@ -60,7 +60,11 @@ impl Rp2350System {
         let before = [self.observe_before(0), self.observe_before(1)];
         let tick = self.current_tick.0;
         let reset_due = self.periph.sysctrl.watchdog.watchdog_deadline() <= tick;
-        let reset_domains = self.periph.sysctrl.psm.watchdog_reset_domains();
+        let reset_domains = if reset_due {
+            self.periph.sysctrl.psm.watchdog_reset_domains()
+        } else {
+            0
+        };
         let result = self.step_one();
         let after = [self.observe_before(0), self.observe_before(1)];
         let mut entries = [None; 2];

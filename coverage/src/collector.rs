@@ -1,9 +1,52 @@
 //! Exact instruction hits and a best-effort shadow-stack time profile.
 use crate::{elf::FirmwareInfo, isa, symbols::SymId};
 use essiun_core::exec_observe::ExecObserver;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
+};
 
 const CAP: usize = 256;
+
+// These keys come from emulator state, not untrusted requests; output is sorted separately.
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
+#[derive(Default)]
+struct HitSection {
+    start: u32,
+    end: u32,
+    counts: Vec<u64>,
+}
+
+impl HitSection {
+    fn slot(&self, pc: u32) -> Option<usize> {
+        let offset = pc.checked_sub(self.start)?;
+        (pc < self.end && offset % 2 == 0).then_some((offset / 2) as usize)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum Label {
@@ -43,7 +86,9 @@ pub(crate) struct Core {
     truncated: bool,
     root: usize,
     raw_root: usize,
-    pub(crate) hits: HashMap<u32, u64>,
+    hits: Vec<HitSection>,
+    hit_section: Option<usize>,
+    sparse_hits: FastMap<u32, u64>,
     pub(crate) self_ticks: Vec<u64>,
     pub(crate) retired: Vec<u64>,
     pub(crate) idle_ticks: u64,
@@ -58,7 +103,7 @@ pub struct Collector {
     pub firmware: FirmwareInfo,
     pub(crate) cores: Vec<Core>,
     nodes: Vec<Node>,
-    edges: HashMap<(usize, Label), usize>,
+    edges: FastMap<(usize, Label), usize>,
     pub(crate) weights: Vec<u64>,
     /// Last supplied end tick.
     pub end_tick: u64,
@@ -84,7 +129,7 @@ impl Collector {
             firmware,
             cores: Vec::new(),
             nodes: Vec::new(),
-            edges: HashMap::new(),
+            edges: FastMap::default(),
             weights: Vec::new(),
             end_tick: 0,
         }
@@ -120,6 +165,16 @@ impl Collector {
             self.cores[index]
                 .retired
                 .resize(self.firmware.symbols.len(), 0);
+            self.cores[index].hits = self
+                .firmware
+                .executable_sections
+                .iter()
+                .map(|&(start, end)| HitSection {
+                    start,
+                    end,
+                    counts: vec![0; (end - start).div_ceil(2) as usize],
+                })
+                .collect();
             self.cores[index].root = root;
             self.cores[index].raw_root = root;
             self.cores[index].first_tick = Some(tick);
@@ -158,6 +213,26 @@ impl Collector {
     fn weight(&mut self, core: usize, node: usize, ticks: u64) {
         self.weights[node] += ticks;
         self.cores[core].total_ticks += ticks;
+    }
+    fn hit(&mut self, core: usize, pc: u32) {
+        let c = &mut self.cores[core];
+        if let Some(section) = c.hit_section
+            && let Some(slot) = c.hits[section].slot(pc)
+        {
+            c.hits[section].counts[slot] += 1;
+            return;
+        }
+        if let Some((section, slot)) = c
+            .hits
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| s.slot(pc).map(|slot| (i, slot)))
+        {
+            c.hit_section = Some(section);
+            c.hits[section].counts[slot] += 1;
+        } else {
+            *c.sparse_hits.entry(pc).or_default() += 1;
+        }
     }
     fn gap(&mut self, core: usize, tick: u64) {
         let Some(next) = self.cores[core].next_free else {
@@ -225,7 +300,14 @@ impl Collector {
     pub fn instruction_hits(&self) -> Vec<(u32, u64)> {
         let mut hits = std::collections::BTreeMap::new();
         for c in &self.cores {
-            for (&addr, &count) in &c.hits {
+            for section in &c.hits {
+                for (slot, &count) in section.counts.iter().enumerate() {
+                    if count != 0 {
+                        *hits.entry(section.start + (slot as u32) * 2).or_default() += count;
+                    }
+                }
+            }
+            for (&addr, &count) in &c.sparse_hits {
                 *hits.entry(addr).or_default() += count;
             }
         }
@@ -272,12 +354,25 @@ impl Collector {
             Label::Idle => "[idle]".into(),
         }
     }
-    /// Per-core exact hits, indexed by core number.
-    pub fn core_hits(&self, core: u8) -> Option<&HashMap<u32, u64>> {
+    /// Materializes per-core exact hits, indexed by core number.
+    pub fn core_hits(&self, core: u8) -> Option<HashMap<u32, u64>> {
         self.cores
             .get(core as usize)
             .filter(|c| c.first_tick.is_some())
-            .map(|c| &c.hits)
+            .map(|c| {
+                let mut hits = HashMap::new();
+                for section in &c.hits {
+                    for (slot, &count) in section.counts.iter().enumerate() {
+                        if count != 0 {
+                            hits.insert(section.start + (slot as u32) * 2, count);
+                        }
+                    }
+                }
+                for (&pc, &count) in &c.sparse_hits {
+                    *hits.entry(pc).or_default() += count;
+                }
+                hits
+            })
     }
 }
 
@@ -298,7 +393,7 @@ impl ExecObserver for Collector {
         self.weight(c, node, u64::from(ticks));
         self.cores[c].self_ticks[id] += u64::from(ticks);
         self.cores[c].retired[id] += 1;
-        *self.cores[c].hits.entry(pc).or_default() += 1;
+        self.hit(c, pc);
         if let Some(len) = isa::call_len(self.firmware.isa, &self.firmware.image, pc) {
             self.push(c, pc, pc.saturating_add(len), Kind::Call);
         }
