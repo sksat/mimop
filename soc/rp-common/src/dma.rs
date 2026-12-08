@@ -5,7 +5,8 @@
 /// DMA is both a peripheral (CPU accesses MMIO via SystemBus) and a bus master
 /// (reads/writes memory and other peripherals via DmaBus).
 ///
-/// EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET and BUSY are
+/// EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET, BUSY,
+/// and sticky READ_ERROR/WRITE_ERROR are
 /// modelled. Trigger aliases, CHAIN_TO and CHAN_ABORT follow the documented
 /// controller behaviour. RING_SIZE, BSWAP and
 /// INCR_READ_REV/INCR_WRITE_REV read back but do not affect data movement yet;
@@ -14,6 +15,8 @@
 ///
 /// Reference: RP2040 Datasheet Table 125; RP2350 Datasheet Table 1259.
 use crate::write_kind::WriteKind;
+use essiun_core::board_io::InputError;
+use essiun_core::fault::DmaBusErrorKind;
 use essiun_core::time::Tick;
 
 // ---------------------------------------------------------------------------
@@ -142,6 +145,9 @@ const CTRL_EN: u32 = 1 << 0;
 const CTRL_DATA_SIZE_SHIFT: u32 = 2;
 const CTRL_DATA_SIZE_MASK: u32 = 0x3 << CTRL_DATA_SIZE_SHIFT;
 const CTRL_INCR_READ: u32 = 1 << 4;
+const CTRL_WRITE_ERROR: u32 = 1 << 29;
+const CTRL_READ_ERROR: u32 = 1 << 30;
+const CTRL_AHB_ERROR: u32 = 1 << 31;
 
 impl<const N: usize> essiun_core::state::RestoreState for DmaControllerN<N> {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
@@ -200,6 +206,8 @@ pub struct DmaChannel {
     trans_count_reload: u32,
     /// Control register bits.
     ctrl: u32,
+    /// Sticky bus error flags, cleared by writing one to their CTRL bits.
+    error_bits: u32,
     // Cache: write_ctrl decodes the saved CTRL register.
     #[serde(skip)]
     decoded: DecodedCtrl,
@@ -216,6 +224,7 @@ impl DmaChannel {
             write_addr: 0,
             trans_count_reload: 0,
             ctrl: 0,
+            error_bits: 0,
             decoded: DecodedCtrl::default(),
             remaining: 0,
             busy: false,
@@ -261,7 +270,10 @@ impl DmaChannel {
 
     /// Read the CTRL register value (with BUSY reflected).
     fn read_ctrl(&self, map: DmaRegMap) -> u32 {
-        let mut val = self.ctrl;
+        let mut val = self.ctrl | self.error_bits;
+        if self.error_bits != 0 {
+            val |= CTRL_AHB_ERROR;
+        }
         if self.busy {
             val |= map.busy_bit;
         }
@@ -270,6 +282,7 @@ impl DmaChannel {
 
     /// Write CTRL register bits (without trigger).
     fn write_ctrl(&mut self, value: u32, map: DmaRegMap) {
+        self.error_bits &= !(value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR));
         self.ctrl = value & map.ctrl_writable;
         self.decoded = DecodedCtrl {
             en: self.ctrl & CTRL_EN != 0,
@@ -286,9 +299,9 @@ impl DmaChannel {
         };
     }
 
-    /// Keep RP2350 MODE readable while BUSY exposes the live COUNT.
+    /// Keep RP2350 MODE readable and preserve the live COUNT after a bus-error halt.
     fn read_trans_count(&self, count_mask: u32) -> u32 {
-        if self.busy {
+        if self.busy || self.remaining != 0 {
             (self.trans_count_reload & !count_mask) | self.remaining
         } else {
             self.trans_count_reload
@@ -344,7 +357,7 @@ pub struct DmaControllerN<const N: usize> {
     abort_retrigger: u32,
     abort_retiring: u32,
     retrigger_completion: u32,
-    /// Raw interrupt status (W1C). Bit n = channel n completed.
+    /// Raw interrupt status (W1C). Bit n = channel n completion or bus error.
     intr: u32,
     /// IRQ0 enable mask.
     inte0: u32,
@@ -381,6 +394,43 @@ impl<const N: usize> Default for DmaControllerN<N> {
 }
 
 impl<const N: usize> DmaControllerN<N> {
+    /// Apply a bus error at an input boundary, without entering completion or abort sequencing.
+    /// RP2040 §2.5 / RP2350 §12.6: the channel IRQ flag rises even with IRQ_QUIET.
+    /// Address registers retain their current live pointers; silicon may report a lagging address.
+    pub fn inject_bus_error(
+        &mut self,
+        channel: u8,
+        kind: DmaBusErrorKind,
+    ) -> Result<(), InputError> {
+        let index = usize::from(channel);
+        if index >= N {
+            return Err(InputError::InvalidArgument(format!(
+                "channel {channel} is out of range"
+            )));
+        }
+        if !self.channels[index].busy {
+            return Err(InputError::InvalidArgument(format!(
+                "channel {channel} is idle"
+            )));
+        }
+        let bit = 1u32 << index;
+        self.channels[index].error_bits |= match kind {
+            DmaBusErrorKind::Read => CTRL_READ_ERROR,
+            DmaBusErrorKind::Write => CTRL_WRITE_ERROR,
+        };
+        self.channels[index].busy = false;
+        self.busy_mask &= !bit;
+        self.zero_new &= !bit;
+        self.zero_ready &= !bit;
+        self.abort_new &= !bit;
+        self.abort_ready &= !bit;
+        self.abort_retrigger &= !bit;
+        self.abort_retiring &= !bit;
+        self.retrigger_completion &= !bit;
+        self.settle_pending = self.zero_new | self.zero_ready | self.abort_new | self.abort_ready;
+        self.intr |= bit;
+        Ok(())
+    }
     /// Validate channel bitmaps before the scheduler indexes the channel array.
     pub fn valid_saved_state(&self) -> bool {
         let mask = if N >= 32 {
@@ -410,7 +460,9 @@ impl<const N: usize> DmaControllerN<N> {
         bitmaps.iter().all(|bits| bits & !mask == 0)
             && self.last_writer.is_none_or(|index| usize::from(index) < N)
             && self.channels.iter().enumerate().all(|(index, channel)| {
-                self.busy_mask & (1 << index) == 0 || (channel.busy && channel.remaining > 0)
+                channel.error_bits & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR) == 0
+                    && (self.busy_mask & (1 << index) == 0
+                        || (channel.busy && channel.remaining > 0))
             })
     }
 
@@ -769,7 +821,7 @@ impl<const N: usize> DmaControllerN<N> {
         (self.intr | self.intf3) & self.inte3
     }
 
-    /// Raw INTR (W1C, per-channel "completed" flags). Useful for snapshot
+    /// Raw INTR (W1C, per-channel completion or bus-error flags). Useful for snapshot
     /// recorders that want the raw status without the INTE/INTF mask. Masked
     /// to the architecturally-visible low 16 bits so the snapshot value
     /// matches what firmware reads at the MMIO offset (`read_reg(INTR)`),
@@ -794,7 +846,7 @@ impl<const N: usize> DmaControllerN<N> {
             write_addr: ch.write_addr,
             // TRANS_COUNT semantic: while busy, the live counter is the
             // "remaining transfers" view (matches `read_trans_count()`);
-            // otherwise it is the reload value last written by firmware.
+            // after an error halt it remains the live count; normal idle reads reload.
             trans_count: ch.read_trans_count(reg_map::<N>().count_mask),
             ctrl: ch.read_ctrl(reg_map::<N>()),
             busy: ch.busy,
@@ -977,13 +1029,21 @@ impl<const N: usize> DmaControllerN<N> {
             CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
-                ch.write_ctrl(effective, map);
+                ch.write_ctrl(
+                    (effective & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR))
+                        | (value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR)),
+                    map,
+                );
             }
             // --- CTRL + TRIGGER ---
             CH_CTRL_TRIG => {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
-                ch.write_ctrl(effective, map);
+                ch.write_ctrl(
+                    (effective & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR))
+                        | (value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR)),
+                    map,
+                );
                 if value == 0 {
                     if ch.irq_quiet() {
                         self.intr |= 1 << ch_idx;
@@ -1077,7 +1137,8 @@ pub struct DmaChannelSnapshot {
     /// Live `WRITE_ADDR` pointer (advances during transfer if `INCR_WRITE`).
     pub write_addr: u32,
     /// `TRANS_COUNT` value as the firmware would read it: while `busy`
-    /// this is the remaining count, otherwise the last reload value.
+    /// this is the remaining count; an error halt retains it until retrigger.
+    /// Normal idle reads return the last reload value.
     pub trans_count: u32,
     /// `CTRL_TRIG` value (with BUSY bit reflected; W1C/RO bits visible).
     pub ctrl: u32,
@@ -1096,6 +1157,98 @@ pub struct DmaChannelSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn injected_bus_error_halts_without_chain_and_is_w1c() {
+        for n in [12, 16] {
+            if n == 12 {
+                bus_error_contract::<12>();
+            } else {
+                bus_error_contract::<16>();
+            }
+        }
+    }
+
+    fn bus_error_contract<const N: usize>() {
+        use essiun_core::fault::DmaBusErrorKind;
+        let map = reg_map::<N>();
+        for kind in [DmaBusErrorKind::Read, DmaBusErrorKind::Write] {
+            let mut dma = DmaControllerN::<N>::new().with_errata(true, true);
+            let ctrl = CTRL_EN
+                | map.irq_quiet_bit
+                | (1 << map.chain_shift)
+                | (u32::from(TREQ_UNPACED) << map.treq_shift);
+            dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+            dma.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
+            dma.write_reg(CH_READ_ADDR, 0x2000_0100, WriteKind::Normal);
+            dma.write_reg(CH_WRITE_ADDR, 0x2000_0200, WriteKind::Normal);
+            dma.write_reg(CH_STRIDE + CH_AL1_CTRL, CTRL_EN, WriteKind::Normal);
+            dma.write_reg(CH_STRIDE + CH_TRANS_COUNT, 2, WriteKind::Normal);
+            dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0x2000_0100, WriteKind::Normal);
+            dma.commit_transfer(0);
+            dma.write_reg(map.abort_offset, 1, WriteKind::Normal);
+            assert!(dma.inject_bus_error(N as u8, kind).is_err());
+            assert!(dma.channel_snapshot(0).busy);
+            assert!(dma.inject_bus_error(0, kind).is_ok());
+            let error = if kind == DmaBusErrorKind::Read {
+                1 << 30
+            } else {
+                1 << 29
+            };
+            assert_eq!(dma.read_reg(CH_CTRL_TRIG) & (error | map.busy_bit), error);
+            assert_eq!(dma.read_reg(CH_TRANS_COUNT), 3);
+            assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0100);
+            assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2000_0200);
+            assert_eq!(dma.read_reg(INTR) & 1, 1);
+            assert!(dma.peek_transfer(u64::MAX).is_none());
+            dma.settle();
+            assert!(!dma.channel_snapshot(1).busy);
+            assert!(dma.valid_saved_state());
+            assert!(dma.inject_bus_error(0, kind).is_err());
+            dma.write_reg(CH_AL1_CTRL, CTRL_EN, WriteKind::Set);
+            assert_ne!(dma.read_reg(CH_CTRL_TRIG) & error, 0);
+            dma.write_reg(CH_AL1_CTRL, ctrl | error, WriteKind::Normal);
+            assert_eq!(dma.read_reg(CH_CTRL_TRIG) & error, 0);
+            assert_eq!(dma.read_reg(CH_TRANS_COUNT), 3);
+            dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0x2000_0100, WriteKind::Normal);
+            assert!(dma.channel_snapshot(0).busy);
+        }
+    }
+
+    #[test]
+    fn injected_error_preserves_settle_invariants_at_busy_boundaries() {
+        use essiun_core::fault::DmaBusErrorKind;
+        for count in 1..=8 {
+            for steps in 0..count {
+                for abort in [false, true] {
+                    let mut dma = DmaControllerN::<16>::new().with_errata(true, true);
+                    let ctrl = CTRL_EN | (u32::from(TREQ_UNPACED) << RP2350_DMA_MAP.treq_shift);
+                    dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+                    dma.write_reg(CH_TRANS_COUNT, count, WriteKind::Normal);
+                    dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0x2000_0100, WriteKind::Normal);
+                    for _ in 0..steps {
+                        dma.commit_transfer(0);
+                    }
+                    if abort {
+                        dma.write_reg(RP2350_DMA_MAP.abort_offset, 1, WriteKind::Normal);
+                    }
+                    assert!(dma.inject_bus_error(0, DmaBusErrorKind::Write).is_ok());
+                    assert!(dma.valid_saved_state());
+                    let mut restored = dma.clone();
+                    restored.restore_caches();
+                    assert!(restored.valid_saved_state());
+                    assert_eq!(dma.read_reg(CH_CTRL_TRIG), restored.read_reg(CH_CTRL_TRIG));
+                    assert_eq!(dma.read_reg(CH_TRANS_COUNT), count - steps);
+                    for _ in 0..3 {
+                        dma.settle();
+                        restored.settle();
+                    }
+                    assert_eq!(dma.settle_state(), restored.settle_state());
+                    assert!(dma.valid_saved_state());
+                }
+            }
+        }
+    }
 
     fn trigger_contract<const N: usize>() {
         let map = reg_map::<N>();

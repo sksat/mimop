@@ -7339,6 +7339,62 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn dma_bus_fault_visible_through_mmio_and_saved_state() {
+        use essiun_core::fault::DmaBusErrorKind;
+        use essiun_core::state::SaveState;
+        let mut sys = super::Rp2040System::new();
+        sys.dma
+            .write_reg(0x10, 1 | (63 << 15) | (1 << 21), super::WriteKind::Normal);
+        sys.dma.write_reg(8, 5, super::WriteKind::Normal);
+        sys.dma
+            .write_reg(0x3c, 0x2000_0100, super::WriteKind::Normal);
+        assert_ne!(
+            sys.debug_read_peripheral(0x5000_000c).unwrap() & (1 << 24),
+            0
+        );
+        sys.dma.inject_bus_error(0, DmaBusErrorKind::Read).unwrap();
+        assert_eq!(
+            sys.debug_read_peripheral(0x5000_000c).unwrap() & ((1 << 31) | (1 << 30) | (1 << 24)),
+            (1 << 31) | (1 << 30)
+        );
+        assert_eq!(sys.debug_read_peripheral(0x5000_0400), Some(1));
+        assert_eq!(sys.debug_read_peripheral(0x5000_0008), Some(5));
+        let saved = sys.save_state().unwrap();
+        let mut restored = super::Rp2040System::new();
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(
+            restored.debug_read_peripheral(0x5000_000c),
+            sys.debug_read_peripheral(0x5000_000c)
+        );
+    }
+
+    #[test]
+    fn dma_error_saved_state_at_each_busy_point() {
+        use essiun_core::fault::DmaBusErrorKind;
+        use essiun_core::state::SaveState;
+        for committed in 0..7 {
+            let mut sys = super::Rp2040System::new();
+            sys.dma
+                .write_reg(0x10, 1 | (63 << 15), super::WriteKind::Normal);
+            sys.dma.write_reg(8, 8, super::WriteKind::Normal);
+            sys.dma
+                .write_reg(0x3c, 0x2000_0100, super::WriteKind::Normal);
+            for _ in 0..committed {
+                sys.dma.commit_transfer(0);
+            }
+            if committed % 2 == 1 {
+                sys.dma.write_reg(0x444, 1, super::WriteKind::Normal);
+            }
+            sys.dma.inject_bus_error(0, DmaBusErrorKind::Read).unwrap();
+            assert!(sys.dma.valid_saved_state());
+            let saved = sys.save_state().unwrap();
+            let mut restored = super::Rp2040System::new();
+            restored.restore_state(&saved).unwrap();
+            assert!(restored.dma.valid_saved_state());
+            assert_eq!(saved, restored.save_state().unwrap());
+        }
+    }
+    #[test]
     fn fork_retains_software_breakpoint_session() {
         let mut source = super::Rp2040System::new();
         source

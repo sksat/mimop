@@ -519,6 +519,7 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
             }],
             uart_rx_errors: vec![(0, vec![Framing, Parity, Break])],
             watchdog_reset: true,
+            dma_channels: 0,
         }
     }
     fn inject_fault(

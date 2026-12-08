@@ -56,6 +56,9 @@ impl InputSchedule {
                             .any(|region| *addr >= region.base && *addr - region.base < region.len)
                 }
                 Action::Fault(Fault::WatchdogReset) => !fault_caps.watchdog_reset,
+                Action::Fault(Fault::DmaBusError { channel, .. }) => {
+                    *channel >= fault_caps.dma_channels
+                }
                 Action::Fault(Fault::UartRx { port, bytes, error }) => {
                     (*error == essiun_core::fault::UartLineError::Break && !bytes.is_empty())
                         || (*error != essiun_core::fault::UartLineError::Break && bytes.is_empty())
@@ -428,6 +431,7 @@ mod tests {
             }],
             watchdog_reset: false,
             uart_rx_errors: vec![],
+            dma_channels: 0,
         };
         assert!(
             schedule

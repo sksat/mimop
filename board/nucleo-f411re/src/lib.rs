@@ -376,6 +376,7 @@ impl BoardInput for NucleoF411reSystem {
             }],
             uart_rx_errors: vec![(0, vec![Framing, Parity, Break, Noise])],
             watchdog_reset: false,
+            dma_channels: 0,
         }
     }
     fn inject_fault(

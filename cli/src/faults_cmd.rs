@@ -23,6 +23,12 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&caps).unwrap());
     } else {
+        if caps.dma_channels != 0 {
+            println!(
+                "dma-bus-error channels 0..{}: read, write",
+                caps.dma_channels - 1
+            );
+        }
         for region in caps.sram {
             println!(
                 "{}: {:#x}..{:#x}",

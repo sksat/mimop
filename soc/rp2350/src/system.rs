@@ -6140,6 +6140,32 @@ mod spi_i2c_tests;
 #[cfg(test)]
 mod tests {
     #[test]
+    fn dma_bus_fault_visible_through_mmio_and_saved_state() {
+        use essiun_core::fault::DmaBusErrorKind;
+        use essiun_core::state::SaveState;
+        let mut sys = super::Rp2350System::new();
+        sys.dma
+            .write_reg(0x10, 1 | (63 << 17) | (1 << 23), super::WriteKind::Normal);
+        sys.dma.write_reg(8, 5, super::WriteKind::Normal);
+        sys.dma
+            .write_reg(0x3c, 0x2000_0100, super::WriteKind::Normal);
+        assert_ne!(sysbus_read32(&mut sys, 0x5000_000c) & (1 << 26), 0);
+        sys.dma.inject_bus_error(0, DmaBusErrorKind::Write).unwrap();
+        assert_eq!(
+            sysbus_read32(&mut sys, 0x5000_000c) & ((1 << 31) | (1 << 29) | (1 << 26)),
+            (1 << 31) | (1 << 29)
+        );
+        assert_eq!(sysbus_read32(&mut sys, 0x5000_0400), 1);
+        assert_eq!(sysbus_read32(&mut sys, 0x5000_0008), 5);
+        let saved = sys.save_state().unwrap();
+        let mut restored = super::Rp2350System::new();
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(
+            sysbus_read32(&mut restored, 0x5000_000c),
+            sysbus_read32(&mut sys, 0x5000_000c)
+        );
+    }
+    #[test]
     fn dma_classifier_matches_bus_escape() {
         for (read, write, size) in [
             (0x2000_0100, 0x2000_0200, 4),

@@ -13,6 +13,10 @@ pub enum Fault {
         bytes: Vec<u8>,
         error: UartLineError,
     },
+    DmaBusError {
+        channel: u8,
+        kind: DmaBusErrorKind,
+    },
 }
 
 impl Fault {
@@ -21,8 +25,15 @@ impl Fault {
             Self::SramXor { .. } => "sram-xor",
             Self::WatchdogReset => "watchdog-reset",
             Self::UartRx { .. } => "uart-rx-error",
+            Self::DmaBusError { .. } => "dma-bus-error",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DmaBusErrorKind {
+    Read,
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,4 +56,5 @@ pub struct FaultCapabilities {
     pub sram: Vec<MemRegion>,
     pub watchdog_reset: bool,
     pub uart_rx_errors: Vec<(u8, Vec<UartLineError>)>,
+    pub dma_channels: u8,
 }

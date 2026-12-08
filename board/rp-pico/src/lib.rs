@@ -673,6 +673,7 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
                 (1, vec![Framing, Parity, Break]),
             ],
             watchdog_reset: true,
+            dma_channels: 12,
         }
     }
     fn inject_fault(
@@ -689,6 +690,9 @@ impl essiun_core::board_io::BoardInput for PicoSystem {
                     circuit.propagate_output(u64::from(self.system.pin_levels()));
                 }
                 Ok(())
+            }
+            essiun_core::fault::Fault::DmaBusError { channel, kind } => {
+                self.system.dma.inject_bus_error(*channel, *kind)
             }
             _ => Err(essiun_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),

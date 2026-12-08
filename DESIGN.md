@@ -315,6 +315,8 @@ RP2040 は §6.6 の reset 契約で variant と errata を保つ。RP2350 は �
 
 RP2350-E8 はゼロ長 DMA の CHAIN_TO を最後の書き込みチャネルに限り、RP2350-E5 は ABORT 完了時の CHAIN_TO と最終サイクル中の再トリガを再現する。転送中アクセスの遅延は扱わないため ABORT 窓は DMA の 1 サイクルである。再トリガ後の完了チェインは E8 の制限を受けない。E5 が有効でも IDLE channel の abort は最後の writer であっても CHAIN_TO を起こさない (D.4.1 の題名「active channels」を適用範囲と読む)。E5 を無効にした場合、abort 中の channel への trigger は BUSY が続くため捨てる。datasheet は erratum-free の挙動を規定しないため、この挙動はモデルの選択である。RP2350 の `TRANS_COUNT.MODE` (bits 31:28) はモデル化せず、`COUNT[27:0]` だけを実行するため ENDLESS / TRIGGER_SELF も COUNT 後に完了する。RP2040 の CHAN_ABORT は 1 cycle の窓を持つが、RP2040-E13 の早すぎる ABORT clear と spurious IRQ は再現しない。
 
+DMA bus-error fault は RP2040 §2.5 / RP2350 §12.6 の CHx_CTRL_TRIG.READ_ERROR / WRITE_ERROR / AHB_ERROR に対応する。入力境界で BUSY のチャネルだけを即座に halt し、READ_ERROR または WRITE_ERROR を latch、AHB_ERROR をその OR として読み、IRQ_QUIET に関係なく INTR のチャネル bit を立てる。CTRL への 1 書き込みで各 error bit を clear でき、再 trigger は reload count から始める。TRANS_COUNT は error 発生時の残数を W1C 後も再 trigger まで保ち、READ_ADDR / WRITE_ADDR は注入直前の live pointer を保つ。datasheet は error address が read で最大 3 転送、write で最大 5 転送先に見える可能性を記すが、入力境界には実バス失敗の時点が無いため遅延を合成しない。CHAIN_TO は「channel completes」で発火すると記載される一方、bus error は「channel halts」と記載されるため、error halt は完了でも CHAN_ABORT でもなく、E5/E8 が有効でも chain を発火させない。error 発生後の TRANS_COUNT の読み出し値は資料が明示しないため、モデルでは残数を保持する。根拠は同梱 pico-sdk の RP2040 / RP2350 `hardware/regs/dma.h` にある datasheet 由来の register descriptions である。
+
 ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WATCHDOG である。brown-out は未モデル化。データシート §11 は、リセット中にすべての I/O register を初期値に戻し、reset vector から実行を始めると定める。SRAM と r0〜r31 は初期化しない。各 cause の保持状態は次の通り。
 
 | 状態 | power-on | RESET pin | WATCHDOG |

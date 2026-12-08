@@ -1,10 +1,41 @@
 use crate::time::parse_time_fs;
-use essiun_core::fault::{Fault, UartLineError};
+use essiun_core::fault::{DmaBusErrorKind, Fault, UartLineError};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEvent {
     pub at: At,
     pub action: Action,
+}
+#[cfg(test)]
+mod dma_fault_tests {
+    use super::*;
+
+    #[test]
+    fn dma_bus_error_record_replay_round_trip() {
+        for (access, kind) in [
+            ("read", DmaBusErrorKind::Read),
+            ("write", DmaBusErrorKind::Write),
+        ] {
+            let input = format!(
+                "version=1\n[[event]]\ntick=7\nfault='dma-bus-error'\nchannel=3\naccess='{access}'\n"
+            );
+            let parsed = InputScript::from_toml(&input).unwrap();
+            assert_eq!(
+                parsed.events[0].action,
+                Action::Fault(Fault::DmaBusError { channel: 3, kind })
+            );
+            assert_eq!(
+                InputScript::from_toml(&parsed.to_toml().unwrap()).unwrap(),
+                parsed
+            );
+        }
+        assert!(
+            InputScript::from_toml(
+                "version=1\n[[event]]\ntick=7\nfault='dma-bus-error'\nchannel=3\naccess='fetch'\n"
+            )
+            .is_err()
+        );
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum At {
@@ -96,6 +127,10 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     addr: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     xor: Option<u8>,
@@ -137,7 +172,11 @@ impl InputScript {
                 if count != 1 {
                     return Err("exactly one action is required".into());
                 }
-                let fault_fields = r.addr.is_some() || r.xor.is_some() || r.error.is_some();
+                let fault_fields = r.addr.is_some()
+                    || r.xor.is_some()
+                    || r.error.is_some()
+                    || r.channel.is_some()
+                    || r.access.is_some();
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
@@ -152,6 +191,8 @@ impl InputScript {
                     match kind.as_str() {
                         "sram-xor"
                             if r.uart.is_none()
+                                && r.channel.is_none()
+                                && r.access.is_none()
                                 && r.error.is_none()
                                 && r.text.is_none()
                                 && r.bytes.is_none() =>
@@ -172,7 +213,12 @@ impl InputScript {
                         {
                             Action::Fault(Fault::WatchdogReset)
                         }
-                        "uart-rx-error" if r.addr.is_none() && r.xor.is_none() => {
+                        "uart-rx-error"
+                            if r.addr.is_none()
+                                && r.xor.is_none()
+                                && r.channel.is_none()
+                                && r.access.is_none() =>
+                        {
                             let error = match r.error.as_deref() {
                                 Some("framing") => UartLineError::Framing,
                                 Some("parity") => UartLineError::Parity,
@@ -198,6 +244,26 @@ impl InputScript {
                                     }
                                 };
                             Action::Fault(Fault::UartRx { port, bytes, error })
+                        }
+                        "dma-bus-error"
+                            if r.addr.is_none()
+                                && r.xor.is_none()
+                                && r.error.is_none()
+                                && r.uart.is_none()
+                                && r.text.is_none()
+                                && r.bytes.is_none() =>
+                        {
+                            let channel = r.channel.ok_or("dma-bus-error requires channel")?;
+                            let kind = match r.access.as_deref() {
+                                Some("read") => DmaBusErrorKind::Read,
+                                Some("write") => DmaBusErrorKind::Write,
+                                _ => {
+                                    return Err(
+                                        "dma-bus-error requires access read or write".into()
+                                    );
+                                }
+                            };
+                            Action::Fault(Fault::DmaBusError { channel, kind })
                         }
                         _ => return Err(format!("unknown fault {kind}")),
                     }
@@ -315,6 +381,8 @@ impl InputScript {
                     reset: None,
                     fault: None,
                     error: None,
+                    channel: None,
+                    access: None,
                     addr: None,
                     xor: None,
                 };
@@ -371,6 +439,17 @@ impl InputScript {
                             r.xor = Some(*xor);
                         }
                         Fault::WatchdogReset => r.fault = Some(fault.kind_name().into()),
+                        Fault::DmaBusError { channel, kind } => {
+                            r.fault = Some(fault.kind_name().into());
+                            r.channel = Some(*channel);
+                            r.access = Some(
+                                match kind {
+                                    DmaBusErrorKind::Read => "read",
+                                    DmaBusErrorKind::Write => "write",
+                                }
+                                .into(),
+                            );
+                        }
                         Fault::UartRx { port, bytes, error } => {
                             r.fault = Some(fault.kind_name().into());
                             r.uart = Some(*port);

@@ -1,7 +1,32 @@
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::BoardSystem;
 use essiun_core::board_io::{BoardInput, InputError};
-use essiun_core::fault::Fault;
+use essiun_core::fault::{DmaBusErrorKind, Fault};
+
+#[test]
+fn dma_fault_capabilities_and_idle_rejection() {
+    let fault = Fault::DmaBusError {
+        channel: 0,
+        kind: DmaBusErrorKind::Read,
+    };
+    let mut board = essiun_rp_pico::PicoSystem::new();
+    assert_eq!(board.fault_capabilities().dma_channels, 12);
+    assert!(
+        matches!(board.inject_fault(&fault), Err(InputError::InvalidArgument(s)) if s == "channel 0 is idle")
+    );
+    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let mut stm = essiun_nucleo_f411re::NucleoF411reSystem::new();
+    assert_eq!(uno.fault_capabilities().dma_channels, 0);
+    assert_eq!(stm.fault_capabilities().dma_channels, 0);
+    assert!(matches!(
+        uno.inject_fault(&fault),
+        Err(InputError::Unsupported(_))
+    ));
+    assert!(matches!(
+        stm.inject_fault(&fault),
+        Err(InputError::Unsupported(_))
+    ));
+}
 use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use std::process::Command;
@@ -23,6 +48,19 @@ fn pico_fault_capabilities_json() {
     assert_eq!(json["watchdog_reset"], true);
     assert_eq!(json["uart_rx_errors"][0][0], 0);
     assert_eq!(json["uart_rx_errors"][0][1][0], "Framing");
+    assert_eq!(json["dma_channels"], 12);
+}
+
+#[test]
+fn faults_lists_dma_bus_error() {
+    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(["faults", "--board", "pico2"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("dma-bus-error channels 0..15: read, write")
+    );
 }
 
 fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(
