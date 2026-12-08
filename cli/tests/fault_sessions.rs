@@ -6,6 +6,7 @@ use essiun_core::{
     state::SaveState,
     time::Tick,
 };
+use essiun_rp_common::write_kind::WriteKind;
 use essiun_rp_pico::PicoSystem;
 use essiun_wave::{
     input::InputScript,
@@ -42,11 +43,25 @@ fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
     (board.save_state().unwrap(), applied)
 }
 
-fn run_pico(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
+fn run_pico(
+    script: &str,
+    limit: u64,
+    steps: bool,
+    watchdog_domains: bool,
+) -> (Vec<u8>, String, u32) {
     let mut board = PicoSystem::new();
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
+    board.soc_mut().set_boot_params(pc, 0x2004_1000, pc);
     board.soc_mut().core0.cpu.pc = pc;
+    board.soc_mut().core0.cpu.r[0] = 0x1234_5678;
+    if watchdog_domains {
+        board
+            .soc_mut()
+            .periph
+            .psm
+            .write(8, 0x1fffc, WriteKind::Normal);
+    }
     board.soc_mut().periph.uart0.write(0x030, 0x301);
     board
         .soc_mut()
@@ -74,7 +89,11 @@ fn run_pico(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
         .to_script()
         .to_toml()
         .unwrap();
-    (board.save_state().unwrap(), applied)
+    (
+        board.save_state().unwrap(),
+        applied,
+        board.soc().core0.cpu.r[0],
+    )
 }
 
 fn run_pico_dma(script: &str, steps: bool) -> (Vec<u8>, String) {
@@ -133,7 +152,9 @@ fn dma_bus_error_script_matches_step_and_batch() {
 fn watchdog_fault_script_matches_step_and_batch() {
     let script = "version=1\n[[event]]\ntick=2\nfault='watchdog-reset'\n";
     assert_eq!(run(script, 50, true), run(script, 50, false));
-    assert_eq!(run_pico(script, 50, true), run_pico(script, 50, false));
+    let stepped = run_pico(script, 50, true, true);
+    assert_eq!(stepped, run_pico(script, 50, false, true));
+    assert_eq!(stepped.2, 0);
 }
 
 #[test]
@@ -141,8 +162,8 @@ fn uart_error_script_matches_step_and_batch() {
     let script = "version=1\n[[event]]\ntick=0\nfault='uart-rx-error'\nuart=0\nerror='framing'\nbytes=[70]\n";
     assert_eq!(run(script, 20_000, true), run(script, 20_000, false));
     assert_eq!(
-        run_pico(script, 20_000, true),
-        run_pico(script, 20_000, false)
+        run_pico(script, 20_000, true, false),
+        run_pico(script, 20_000, false, false)
     );
 }
 
