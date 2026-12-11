@@ -308,7 +308,7 @@ export function useEmulatorWorker(board: Board) {
               // A failed reload must surface as a load error, not leave
               // the workbench in Loading.
               loadingRef.current = true;
-              send({ type: "load_elf", data: lastGoodLoadRef.current.data });
+              send({ type: "load_elf", data: lastGoodLoadRef.current.data, name: lastGoodLoadRef.current.name });
             } else {
               setLoading(false);
             }

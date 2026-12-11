@@ -107,7 +107,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.scenario.error).toMatch(/state was reset/);
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
-    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: new Uint8Array([1]) });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: new Uint8Array([1]), name: "good.elf" });
   });
 
   it("surfaces a failed recovery reload as a load error", () => {
@@ -139,7 +139,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.scenario).toMatchObject({ status: "error", error: "Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset." });
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
-    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: firmware });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: firmware, name: "good.elf" });
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.loaded).toBe(true);
     expect(result.current.scenario.error).toBe("Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset.");
@@ -157,7 +157,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "scenario_fatal", message: "boom" });
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
-    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: attached });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: attached, name: "shared.elf" });
   });
 
   it("clears a finished scenario's result when firmware is loaded again", () => {
