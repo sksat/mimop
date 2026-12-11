@@ -1,5 +1,9 @@
 #[test]
 fn tiny_native_runs() {
+    let ids = essiun_icount::workloads::ids();
+    for id in ["rp2040/pwm_fade/run_until", "rp2350/pwm_fade/run_until"] {
+        assert!(ids.iter().any(|candidate| candidate == id), "{id}");
+    }
     let out = essiun_testkit::scratch::ScratchDir::new("icount-test");
     if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
         if e.contains("missing toolchain")
@@ -11,7 +15,7 @@ fn tiny_native_runs() {
         }
         panic!("{e}");
     }
-    for id in essiun_icount::workloads::ids() {
+    for id in ids {
         let amount = if id.contains("millis_compute") {
             64_000
         } else {
