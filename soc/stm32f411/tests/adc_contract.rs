@@ -1,7 +1,11 @@
 use essiun_core::{bus::BusAccessor, time::Tick};
 use essiun_stm32f411::bus::Stm32f411Bus;
 use essiun_stm32f411::system::Stm32f411System;
-use essiun_stm32f411::{gpio::reg as gpio, memory_map as m, tim::reg as tim};
+use essiun_stm32f411::{
+    gpio::{PortId, reg as gpio},
+    memory_map as m,
+    tim::reg as tim,
+};
 
 const ADC: u32 = 0x4001_2000;
 const RCC: u32 = 0x4002_3800;
@@ -15,6 +19,64 @@ fn write(bus: &mut Stm32f411Bus, address: u32, value: u32) {
 fn start(bus: &mut Stm32f411Bus, cr2: u32) {
     write(bus, ADC + 8, cr2 & !(1 << 30));
     write(bus, ADC + 8, cr2 | 1 << 30);
+}
+
+fn gpio_adc_bus(output: bool) -> Stm32f411Bus {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x30, 1);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    if output {
+        write(&mut bus, m::GPIOA_BASE + gpio::ODR, 1);
+        write(&mut bus, m::GPIOA_BASE + gpio::MODER, 1);
+    } else {
+        bus.gpio_mut(PortId::A).set_external(0, Some(true));
+    }
+    write(&mut bus, ADC + 0x10, 7);
+    start(&mut bus, 1 | (1 << 30));
+    bus
+}
+
+fn advance_to(bus: &mut Stm32f411Bus, tick: u64, every_tick: bool) {
+    if every_tick {
+        for t in 1..=tick {
+            bus.set_now(Tick(t));
+        }
+    } else {
+        bus.set_now(Tick(tick));
+    }
+}
+
+#[test]
+fn gpio_output_change_after_sample_keeps_latched_adc_value() {
+    for every_tick in [false, true] {
+        let mut bus = gpio_adc_bus(true);
+        advance_to(&mut bus, 970, every_tick);
+        write(&mut bus, m::GPIOA_BASE + gpio::BSRR, 1 << 16);
+        bus.set_now(Tick(984));
+        assert_eq!(read(&mut bus, ADC + 0x4c), 4095);
+    }
+}
+
+#[test]
+fn host_input_change_after_sample_keeps_latched_adc_value() {
+    for every_tick in [false, true] {
+        let mut bus = gpio_adc_bus(false);
+        advance_to(&mut bus, 970, every_tick);
+        bus.gpio_mut(PortId::A).set_external(0, Some(false));
+        bus.set_now(Tick(984));
+        assert_eq!(read(&mut bus, ADC + 0x4c), 4095);
+    }
+}
+
+#[test]
+fn gpio_change_before_sample_uses_new_adc_level() {
+    for every_tick in [false, true] {
+        let mut bus = gpio_adc_bus(true);
+        advance_to(&mut bus, 950, every_tick);
+        write(&mut bus, m::GPIOA_BASE + gpio::BSRR, 1 << 16);
+        bus.set_now(Tick(984));
+        assert_eq!(read(&mut bus, ADC + 0x4c), 0);
+    }
 }
 
 fn pwm_adc_dma_bus() -> Stm32f411Bus {

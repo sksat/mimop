@@ -628,6 +628,19 @@ impl Stm32f411Bus {
         self.irq_sample_mask |= IRQ_ADC;
     }
 
+    fn sync_adc_before_pad_change(&mut self) {
+        if self.adc.next_event().is_none() {
+            return;
+        }
+        self.set_now(self.now);
+        let volts = self.analog_voltages();
+        self.adc.advance(
+            self.now,
+            |ch| volts.get(ch as usize).copied().unwrap_or(0),
+            |_| {},
+        );
+    }
+
     fn invalidate_serial_deadline(&mut self) {
         self.bump_boundary_generation();
         self.serial_deadline_dirty.set(true);
@@ -1119,13 +1132,7 @@ impl Stm32f411Bus {
         if channel >= 16 {
             return;
         }
-        self.set_now(self.now);
-        let volts = self.analog_voltages();
-        self.adc.advance(
-            self.now,
-            |ch| volts.get(ch as usize).copied().unwrap_or(0),
-            |_| {},
-        );
+        self.sync_adc_before_pad_change();
         self.adc.host[channel as usize] = millivolts.map(|mv| mv.min(self.adc.vref_mv));
     }
 
@@ -1134,13 +1141,7 @@ impl Stm32f411Bus {
         if millivolts == 0 {
             return;
         }
-        self.set_now(self.now);
-        let volts = self.analog_voltages();
-        self.adc.advance(
-            self.now,
-            |ch| volts.get(ch as usize).copied().unwrap_or(0),
-            |_| {},
-        );
+        self.sync_adc_before_pad_change();
         self.adc.vref_mv = millivolts;
         for value in self.adc.host.iter_mut().flatten() {
             *value = (*value).min(millivolts);
@@ -1349,6 +1350,7 @@ impl Stm32f411Bus {
     /// Mutably access GPIO pad hooks or registers.
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         // Mutable host GPIO access may change an EXTI input before the next boundary.
+        self.sync_adc_before_pad_change();
         if self.timer_routed_mask != 0 {
             for timer in &mut self.tim {
                 timer.sync(self.now);
@@ -1492,6 +1494,7 @@ impl Stm32f411Bus {
 
     fn refresh_rcc(&mut self) {
         // Clock and reset writes can change GPIO and SYSCFG routing state.
+        self.sync_adc_before_pad_change();
         self.exti_sample_dirty = true;
         self.dma_irq_dirty = true;
         self.irq_sample_mask |= IRQ_DMA;
@@ -1716,6 +1719,18 @@ impl Stm32f411Bus {
                 }
             }
             Target::Gpio(index, offset) => {
+                if matches!(
+                    offset & !3,
+                    crate::gpio::reg::MODER
+                        | crate::gpio::reg::OTYPER
+                        | crate::gpio::reg::PUPDR
+                        | crate::gpio::reg::ODR
+                        | crate::gpio::reg::BSRR
+                        | crate::gpio::reg::AFRL
+                        | crate::gpio::reg::AFRH
+                ) {
+                    self.sync_adc_before_pad_change();
+                }
                 self.exti_sample_dirty = true;
                 let route_register = matches!(
                     offset & !3,
@@ -1736,6 +1751,9 @@ impl Stm32f411Bus {
                 self.sample_capture_port(index);
             }
             Target::Usart(index, offset) => {
+                if offset & !3 == crate::usart::reg::CR1 {
+                    self.sync_adc_before_pad_change();
+                }
                 self.usart[index].write(offset & !3, value, lanes, self.now);
                 self.invalidate_serial_deadline();
                 if offset & !3 == crate::usart::reg::CR1 {
