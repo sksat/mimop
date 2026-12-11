@@ -6,7 +6,7 @@ use essiun_rp2350::state::Rp2350State;
 use essiun_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "xiao-rp2350";
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardState {
@@ -89,7 +89,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = XiaoRp2350System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -119,7 +119,7 @@ mod format_tests {
     }
     #[test]
     fn exercised_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 2);
         let mut board = XiaoRp2350System::new();
         let base = 0x2000_0100;
         board

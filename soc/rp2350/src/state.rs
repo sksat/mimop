@@ -15,7 +15,7 @@ use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::multicore::Core1BootProtocol;
 
-pub const RP2350_STATE_SCHEMA_VERSION: u32 = 3;
+pub const RP2350_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2350State {
