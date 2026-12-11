@@ -73,6 +73,30 @@ fn routing_a_high_pad_primes_capture_before_the_first_falling_edge() {
 }
 
 #[test]
+fn switching_capture_route_primes_the_new_timer_before_the_first_falling_edge() {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    b.write32(&(), m::RCC_BASE + 0x40, 1 | (1 << 3)).unwrap();
+    for base in [m::TIM2_BASE, m::TIM5_BASE] {
+        b.write32(&(), base + tim::ARR, 1000).unwrap();
+        b.write32(&(), base + tim::CCMR1, 1).unwrap();
+        b.write32(&(), base + tim::CCER, 0xb).unwrap();
+        b.write32(&(), base + tim::CR1, 1).unwrap();
+    }
+    b.write32(&(), m::GPIOA_BASE + gpio::AFRL, 1).unwrap();
+    b.write32(&(), m::GPIOA_BASE + gpio::MODER, 2).unwrap();
+    b.set_now(Tick(10));
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    b.set_now(Tick(12));
+    b.write32(&(), m::GPIOA_BASE + gpio::AFRL, 2).unwrap();
+    assert_eq!(b.read32(&(), m::TIM5_BASE + tim::SR).unwrap() & 2, 0);
+    b.set_now(Tick(15));
+    b.gpio_mut(PortId::A).set_external(0, Some(false));
+    assert_eq!(b.read32(&(), m::TIM5_BASE + tim::SR).unwrap() & 2, 2);
+    assert_eq!(b.read32(&(), m::TIM5_BASE + tim::CCR1).unwrap(), 15);
+}
+
+#[test]
 fn polarity_prescaler_overcapture_and_forced_capture() {
     for (ccer, edges) in [(1, 1), (3, 1), (0xb, 2)] {
         let mut b = setup(1 | (1 << 2), ccer, 0);

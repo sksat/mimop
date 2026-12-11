@@ -922,6 +922,7 @@ impl Stm32f411Bus {
     }
 
     fn rebuild_timer_routes(&mut self) {
+        let previous_routes = self.timer_routes;
         self.timer_routes = [[None; 16]; 6];
         self.timer_pin_masks = [0; 6];
         self.timer_channel_masks = [0; 8];
@@ -937,13 +938,13 @@ impl Stm32f411Bus {
                 }
             }
         }
-        self.rebuild_capture_routes();
+        self.rebuild_capture_routes(previous_routes);
         // Routing changes whether an ADC sample needs its own deadline.
         self.adc_deadline_dirty.set(true);
         self.events_dirty.set(true);
     }
 
-    fn rebuild_capture_routes(&mut self) {
+    fn rebuild_capture_routes(&mut self, previous_routes: [[Option<(usize, usize)>; 16]; 6]) {
         let previous_masks = self.capture_pin_masks;
         self.capture_pin_masks = [0; 6];
         for port in PortId::ALL {
@@ -955,13 +956,16 @@ impl Stm32f411Bus {
                     self.capture_pin_masks[index] |= 1 << pin;
                 }
             }
-            let new_pins = self.capture_pin_masks[index] & !previous_masks[index];
-            if new_pins != 0 {
+            let capture_pins = self.capture_pin_masks[index];
+            if capture_pins != 0 {
                 let levels = self.gpio[index].pad_levels();
                 for pin in 0..16 {
-                    if new_pins & (1 << pin) != 0
+                    if capture_pins & (1 << pin) != 0
+                        && (previous_masks[index] & (1 << pin) == 0
+                            || previous_routes[index][pin] != self.timer_routes[index][pin])
                         && let Some((timer, source)) = self.timer_routes[index][pin]
                     {
+                        // A new timer input must start at the pad's current level.
                         self.tim[timer].prime_input(source, levels & (1 << pin) != 0);
                     }
                 }
@@ -1565,7 +1569,7 @@ impl Stm32f411Bus {
                 self.now,
             );
         }
-        self.rebuild_capture_routes();
+        self.rebuild_capture_routes(self.timer_routes);
         let volts = self.analog_voltages();
         self.adc.advance(
             self.now,
@@ -1834,7 +1838,7 @@ impl Stm32f411Bus {
                     offset & !3,
                     crate::tim::reg::CCER | crate::tim::reg::CCMR1 | crate::tim::reg::CCMR2
                 ) {
-                    self.rebuild_capture_routes();
+                    self.rebuild_capture_routes(self.timer_routes);
                 }
                 if self.timer_channel_masks[index] != 0 {
                     self.refresh_timer_outputs(self.now, 1 << index);
