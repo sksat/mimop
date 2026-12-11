@@ -3780,6 +3780,9 @@ impl Rp2350System {
         if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
             scs.set_nmi_pending(true);
         }
+        if !nvic.any_pending() && !scs.any_system_exception_pending() {
+            return;
+        }
         // A disabled pending IRQ affects ICSR but cannot wake or dispatch.
         if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
             return;
@@ -4965,39 +4968,31 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        const FIFO_IRQ: u64 = 1 << SIO_IRQ_FIFO;
-        let rom_flash = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
-        let fifo_stable = |core: usize, nvic: &Nvic, scs: &Scs| {
-            let rx = self.periph.sio.fifo.has_rx(core as u32);
-            let pending = nvic.is_pending(SIO_IRQ_FIFO);
-            let active = nvic.is_active(SIO_IRQ_FIFO);
-            // The FIFO line can remain asserted while its disabled pending
-            // bit is latched. A settle changes neither until MMIO drains RX;
-            // MMIO ends the window. NMI_MASK still needs per-tick sampling.
-            (active || pending == rx) && scs.nmi_mask_bits() & FIFO_IRQ == 0
-        };
-        let core_busy = |core: usize, nvic: &Nvic, scs: &Scs| {
-            let lines = self.irq_lines[core];
-            let rx = self.periph.sio.fifo.has_rx(core as u32);
-            nvic.any_pending_enabled()
-                || if rom_flash {
-                    !fifo_stable(core, nvic, scs)
-                        || lines & !FIFO_IRQ != 0
-                        || (lines & FIFO_IRQ != 0) != rx
-                } else {
-                    nvic.is_pending(SIO_IRQ_FIFO) || rx || lines != 0
-                }
+        const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
+        let nvic_busy = |nvic: &Nvic| {
+            nvic.any_pending()
+                && (nvic.pending_word(0) & (nvic.enabled_word(0) | FIFO_IRQ)
+                    | nvic.pending_word(1) & nvic.enabled_word(1))
+                    != 0
         };
         let core1 = self.core1_running;
-        if self.gpio_dirty
-            || self.rcp.fault.is_some()
-            || core_busy(0, &self.nvic0, &self.scs0)
-            || self.scs0.any_system_exception_pending()
-            || (core1
-                && (core_busy(1, &self.nvic1, &self.scs1)
-                    || self.scs1.any_system_exception_pending()))
-            || self.periph.hstx.is_active()
-        {
+        let busy = if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            self.rom_flash_window_busy(core1)
+        } else {
+            self.gpio_dirty
+                || self.irq_lines[0] != 0
+                || self.rcp.fault.is_some()
+                || nvic_busy(&self.nvic0)
+                || self.scs0.any_system_exception_pending()
+                || self.periph.sio.fifo.has_rx(0)
+                || (core1
+                    && (self.irq_lines[1] != 0
+                        || nvic_busy(&self.nvic1)
+                        || self.scs1.any_system_exception_pending()
+                        || self.periph.sio.fifo.has_rx(1)))
+                || self.periph.hstx.is_active()
+        };
+        if busy {
             return None;
         }
         let now = self.current_tick.0;
@@ -5057,6 +5052,29 @@ impl Rp2350System {
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
         (now.saturating_add(1) < due).then(|| (Tick(due - 1), inline_pio, inline_dma))
+    }
+
+    fn rom_flash_window_busy(&self, core1: bool) -> bool {
+        const FIFO_IRQ: u64 = 1 << SIO_IRQ_FIFO;
+        let core_busy = |core: usize, nvic: &Nvic, scs: &Scs| {
+            let lines = self.irq_lines[core];
+            let rx = self.periph.sio.fifo.has_rx(core as u32);
+            let pending = nvic.is_pending(SIO_IRQ_FIFO);
+            let active = nvic.is_active(SIO_IRQ_FIFO);
+            nvic.any_pending_enabled()
+                || !(active || pending == rx)
+                || scs.nmi_mask_bits() & FIFO_IRQ != 0
+                || lines & !FIFO_IRQ != 0
+                || (lines & FIFO_IRQ != 0) != rx
+        };
+        self.gpio_dirty
+            || self.rcp.fault.is_some()
+            || core_busy(0, &self.nvic0, &self.scs0)
+            || self.scs0.any_system_exception_pending()
+            || (core1
+                && (core_busy(1, &self.nvic1, &self.scs1)
+                    || self.scs1.any_system_exception_pending()))
+            || self.periph.hstx.is_active()
     }
 
     /// PIO IRQ outputs are not yet connected to the RP2350 settle/NVIC path.
@@ -5654,6 +5672,20 @@ struct Rp2350DmaBus<'a, const INLINE: bool = false> {
     dma_escape: bool,
 }
 
+/// Read a parked XIP alias without borrowing the DMA bus view.
+#[cold]
+#[inline(never)]
+fn dma_parked_flash_read<const N: usize>(
+    bus: &mut SimpleBus,
+    periph: &mut Peripherals,
+    address: u32,
+) -> Option<[u8; N]> {
+    periph
+        .qmi
+        .as_mut()
+        .and_then(|qmi| qmi.read_alias::<N>(bus, address))
+}
+
 impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     #[inline]
     fn apb_tick(&self, region: MmioRegion) -> Tick {
@@ -5670,24 +5702,12 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         }
     }
 
-    /// Only reached when the flat bus misses: XIP with the array parked
-    /// behind a QMI transaction-only read format (RomFlash). Out of line so
-    /// the per-transfer DMA read path stays as small as before.
-    #[cold]
-    #[inline(never)]
-    fn parked_flash_read<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
-        self.periph
-            .qmi
-            .as_mut()
-            .and_then(|qmi| qmi.read_alias::<N>(self.bus, address))
-    }
-
     fn read32(&mut self, address: u32) -> Option<u32> {
         if let Ok(v) = self.bus.read32(&(), address) {
             return Some(v);
         }
         if address.is_multiple_of(4)
-            && let Some(bytes) = self.parked_flash_read::<4>(address)
+            && let Some(bytes) = dma_parked_flash_read::<4>(self.bus, self.periph, address)
         {
             return Some(u32::from_le_bytes(bytes));
         }
@@ -5699,7 +5719,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return Some(v);
         }
         if address.is_multiple_of(2)
-            && let Some(bytes) = self.parked_flash_read::<2>(address)
+            && let Some(bytes) = dma_parked_flash_read::<2>(self.bus, self.periph, address)
         {
             return Some(u16::from_le_bytes(bytes));
         }
@@ -5714,7 +5734,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         if let Ok(v) = self.bus.read8(&(), address) {
             return Some(v);
         }
-        if let Some([value]) = self.parked_flash_read::<1>(address) {
+        if let Some([value]) = dma_parked_flash_read::<1>(self.bus, self.periph, address) {
             return Some(value);
         }
         if let Some(word) = self.route_read32(address & !3) {
@@ -6307,7 +6327,7 @@ impl<'a, L> SystemBus<'a, L> {
                 let handled = local.scs.write(offset, value);
                 if offset == 0xd0c && local.scs.sysresetreq && self.periph.sysctrl.rom.enabled {
                     self.periph.sysctrl.rom.schedule_sysresetreq();
-                    self.effects.deferred = Some(Deferred::RomAction);
+                    self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }
                 handled
             }
@@ -6463,15 +6483,18 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
-                if self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr) {
-                    self.effects.deferred = Some(Deferred::RomAction);
+                if self.periph.sysctrl.rom.enabled
+                    && sysctrl::RomMmio::contains(addr)
+                    && self.periph.sysctrl.rom.has_pending_action()
+                {
+                    self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }
                 if addr & !0x3000 == 0x4001_8004
                     && self.periph.sysctrl.rom.enabled
                     && let Some(held) = self.periph.sysctrl.psm.proc1_transition()
                 {
                     self.periph.sysctrl.rom.schedule_proc1_transition(held);
-                    self.effects.deferred = Some(Deferred::RomAction);
+                    self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }
                 handled
             }
@@ -6681,14 +6704,16 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if !address.is_multiple_of(2) {
-            return Err(BusError::Alignment {
-                address,
-                width: AccessWidth::HalfWord,
-            });
-        }
-        if let Some(bytes) = self.read_xip_alias::<2>(address) {
-            return Ok(u16::from_le_bytes(bytes));
+        if self.periph.qmi.is_some() {
+            if !address.is_multiple_of(2) {
+                return Err(BusError::Alignment {
+                    address,
+                    width: AccessWidth::HalfWord,
+                });
+            }
+            if let Some(bytes) = self.read_xip_alias::<2>(address) {
+                return Ok(u16::from_le_bytes(bytes));
+            }
         }
         match self.bus.read16(ctx, address) {
             Ok(v) => return Ok(v),
@@ -6760,14 +6785,16 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if !address.is_multiple_of(4) {
-            return Err(BusError::Alignment {
-                address,
-                width: AccessWidth::Word,
-            });
-        }
-        if let Some(bytes) = self.read_xip_alias::<4>(address) {
-            return Ok(u32::from_le_bytes(bytes));
+        if self.periph.qmi.is_some() {
+            if !address.is_multiple_of(4) {
+                return Err(BusError::Alignment {
+                    address,
+                    width: AccessWidth::Word,
+                });
+            }
+            if let Some(bytes) = self.read_xip_alias::<4>(address) {
+                return Ok(u32::from_le_bytes(bytes));
+            }
         }
         match self.bus.read32(ctx, address) {
             Ok(v) => return Ok(v),
@@ -14087,8 +14114,6 @@ impl Rp2350System {
             pio.regmap = &RP2350_PIO_MAP;
         }
         essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
-        system.nvic0.rebuild_pending_enabled();
-        system.nvic1.rebuild_pending_enabled();
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);

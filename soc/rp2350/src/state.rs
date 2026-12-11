@@ -61,7 +61,7 @@ mod tests {
     use essiun_core::state::{SaveState, StateError};
 
     #[test]
-    fn restored_pending_enabled_irq_rebuilds_fast_path_summary() {
+    fn restored_pending_enabled_irq_is_detected() {
         let mut original = Rp2350System::new();
         original.nvic0.set_pending(25);
         original.nvic0.write_reg(0x100, 1 << 25);

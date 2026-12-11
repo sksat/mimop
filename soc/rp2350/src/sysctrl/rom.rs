@@ -44,6 +44,10 @@ impl RomMmio {
         std::mem::take(&mut self.pending_action)
     }
 
+    pub fn has_pending_action(&self) -> bool {
+        self.pending_action != PendingRomAction::default()
+    }
+
     pub fn enable(&mut self) {
         let bootsel = self.bootsel;
         *self = Self {

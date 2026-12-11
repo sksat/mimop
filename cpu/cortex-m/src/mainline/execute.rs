@@ -808,11 +808,15 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
     state: &CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
-    if value & !1 == 0xFEFF_FFFE && state.coproc.enabled() {
+    if value & 1 == 0 {
+        if value == 0xFEFF_FFFE && state.coproc.enabled() {
+            return Err(CpuError::NonSecureExecution { target: value });
+        }
+        if !is_exc_return_branch(state, value) {
+            return Err(CpuError::InvalidState { target: value });
+        }
+    } else if value == 0xFEFF_FFFF && state.coproc.enabled() {
         return Err(CpuError::NonSecureExecution { target: value & !1 });
-    }
-    if value & 1 == 0 && !is_exc_return_branch(state, value) {
-        return Err(CpuError::InvalidState { target: value });
     }
     Ok(())
 }
@@ -1940,9 +1944,14 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // INVSTATE fault does not retire the BLX (LR unchanged). As in
             // check_interworking_target, fault before PC or T can change.
             let addr = state.read_reg(rm);
-            check_interworking_target(state, addr)?;
             if addr & 1 == 0 {
+                if addr == 0xFEFF_FFFE && state.coproc.enabled() {
+                    return Err(CpuError::NonSecureExecution { target: addr });
+                }
                 return Err(CpuError::InvalidState { target: addr });
+            }
+            if addr == 0xFEFF_FFFF && state.coproc.enabled() {
+                return Err(CpuError::NonSecureExecution { target: addr & !1 });
             }
             // LR = address of next instruction (+2 for this 16-bit insn) | 1
             let value = state.pc().wrapping_add(2) | 1;

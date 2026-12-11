@@ -137,8 +137,6 @@ const fn word_mask(word: usize) -> u32 {
 pub struct Nvic {
     enabled: [u32; 2],
     pending: [u32; 2],
-    #[serde(skip)]
-    pending_enabled: [u32; 2],
     active: [u32; 2],
     /// Per-IRQ raw byte (only the upper nibble is meaningful).
     #[serde(with = "essiun_core::state::array")]
@@ -150,7 +148,6 @@ impl Default for Nvic {
         Self {
             enabled: [0; 2],
             pending: [0; 2],
-            pending_enabled: [0; 2],
             active: [0; 2],
             priority: [0; NUM_IRQS],
         }
@@ -178,7 +175,9 @@ impl Nvic {
 
     /// Mark an IRQ pending. Out-of-range IRQs are silently ignored.
     pub fn set_pending(&mut self, irq: u8) {
-        self.set_pending_transition(irq);
+        if (irq as usize) < NUM_IRQS {
+            self.pending[irq_word(irq)] |= irq_bit(irq);
+        }
     }
 
     /// Return whether this changed the pending bit, including when disabled.
@@ -189,7 +188,6 @@ impl Nvic {
             let bit = irq_bit(irq);
             let changed = self.pending[word] & bit == 0;
             self.pending[word] |= bit;
-            self.pending_enabled[word] |= bit & self.enabled[word];
             changed
         } else {
             false
@@ -198,10 +196,7 @@ impl Nvic {
 
     pub fn clear_pending(&mut self, irq: u8) {
         if (irq as usize) < NUM_IRQS {
-            let word = irq_word(irq);
-            let bit = irq_bit(irq);
-            self.pending[word] &= !bit;
-            self.pending_enabled[word] &= !bit;
+            self.pending[irq_word(irq)] &= !irq_bit(irq);
         }
     }
 
@@ -214,16 +209,7 @@ impl Nvic {
     /// A disabled pending IRQ remains visible to ICSR but cannot wake or dispatch.
     #[inline]
     pub fn any_pending_enabled(&self) -> bool {
-        (self.pending_enabled[0] | self.pending_enabled[1]) != 0
-    }
-
-    fn refresh_pending_enabled(&mut self, word: usize) {
-        self.pending_enabled[word] = self.pending[word] & self.enabled[word];
-    }
-
-    pub(crate) fn rebuild_pending_enabled(&mut self) {
-        self.refresh_pending_enabled(0);
-        self.refresh_pending_enabled(1);
+        (self.pending[0] & self.enabled[0] | self.pending[1] & self.enabled[1]) != 0
     }
 
     pub fn is_pending(&self, irq: u8) -> bool {
@@ -389,51 +375,47 @@ impl Nvic {
 
     /// Write an NVIC register. Returns `true` if the address was handled.
     pub fn write_reg(&mut self, offset: u32, value: u32) -> bool {
-        let changed_word = match offset {
+        match offset {
             0x100 => {
                 self.enabled[0] |= value & word_mask(0);
-                Some(0)
+                true
             }
             0x104 => {
                 self.enabled[1] |= value & word_mask(1);
-                Some(1)
+                true
             }
             0x180 => {
                 self.enabled[0] &= !(value & word_mask(0));
-                Some(0)
+                true
             }
             0x184 => {
                 self.enabled[1] &= !(value & word_mask(1));
-                Some(1)
+                true
             }
             0x200 => {
                 self.pending[0] |= value & word_mask(0);
-                Some(0)
+                true
             }
             0x204 => {
                 self.pending[1] |= value & word_mask(1);
-                Some(1)
+                true
             }
             0x280 => {
                 self.pending[0] &= !(value & word_mask(0));
-                Some(0)
+                true
             }
             0x284 => {
                 self.pending[1] &= !(value & word_mask(1));
-                Some(1)
+                true
             }
             // IABR is read-only; silently accept writes (matches Cortex-M behavior).
-            0x300 | 0x304 => return true,
+            0x300 | 0x304 => true,
             off @ 0x400..=0x430 if (off & 3) == 0 => {
                 self.write_ipr_word(off, value);
-                return true;
+                true
             }
-            _ => return false,
-        };
-        if let Some(word) = changed_word {
-            self.refresh_pending_enabled(word);
+            _ => false,
         }
-        true
     }
 
     fn read_ipr_word(&self, offset: u32) -> u32 {
@@ -514,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_enabled_summary_tracks_register_and_line_updates() {
+    fn pending_enabled_query_tracks_register_and_line_updates() {
         for irq in [0, 25, 31, 32, 51] {
             let word = irq_word(irq);
             let bit = irq_bit(irq);
@@ -549,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn level_repend_restores_pending_enabled_summary() {
+    fn level_repend_restores_pending_enabled_query() {
         let mut n = Nvic::new();
         n.write_reg(0x100, 1 << 25);
         n.set_pending(25);
