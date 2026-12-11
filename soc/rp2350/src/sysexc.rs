@@ -523,7 +523,7 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         | CpuError::UnmodelledInstruction { .. }
         | CpuError::Breakpoint { .. }
         | CpuError::CoprocessorFault { .. }
-        | CpuError::NonSecureExecution => None,
+        | CpuError::NonSecureExecution { .. } => None,
     }
 }
 

@@ -16,7 +16,9 @@ use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError<P: MainlineProfile> {
-    NonSecureExecution,
+    NonSecureExecution {
+        target: u32,
+    },
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
     /// (the SoC fault classifier), anything else an emulator stop. The
@@ -807,7 +809,7 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
     value: u32,
 ) -> Result<(), CpuError<P>> {
     if value & !1 == 0xFEFF_FFFE && state.coproc.enabled() {
-        return Err(CpuError::NonSecureExecution);
+        return Err(CpuError::NonSecureExecution { target: value & !1 });
     }
     if value & 1 == 0 && !is_exc_return_branch(state, value) {
         return Err(CpuError::InvalidState { target: value });
@@ -1965,10 +1967,10 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             }
             let addr = state.read_reg(rm);
             if addr & !1 == 0xFEFF_FFFE {
-                return Err(CpuError::NonSecureExecution);
+                return Err(CpuError::NonSecureExecution { target: addr & !1 });
             }
             if addr & 1 == 0 {
-                return Err(CpuError::NonSecureExecution);
+                return Err(CpuError::NonSecureExecution { target: addr & !1 });
             }
             if matches!(insn, DecodedInsn::Blxns { .. }) {
                 let next = state.pc().wrapping_add(2) | 1;

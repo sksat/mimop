@@ -174,8 +174,26 @@ pub fn build_pico_sdk_rp2040(manifest_dir: &str) -> Option<SdkElfs> {
 
 fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let sdk = pico_sdk_path();
-    let examples = workspace.join("third_party/pico-examples");
+    let sdk = if std::env::var_os("PICO_SDK_PATH").is_some() {
+        pico_sdk_path()
+    } else {
+        [
+            pinned_pico_sdk_path(),
+            Path::new(manifest_dir).join("../../third_party/pico-sdk"),
+            Path::new(manifest_dir).join("../third_party/pico-sdk"),
+        ]
+        .into_iter()
+        .find(|path| path.join("pico_sdk_version.cmake").exists())
+        .unwrap_or_else(pinned_pico_sdk_path)
+    };
+    let examples = [
+        workspace.join("third_party/pico-examples"),
+        Path::new(manifest_dir).join("../../third_party/pico-examples"),
+        Path::new(manifest_dir).join("../third_party/pico-examples"),
+    ]
+    .into_iter()
+    .find(|path| path.join("hello_world/serial/hello_serial.c").exists())
+    .unwrap_or_else(|| workspace.join("third_party/pico-examples"));
     let sdk = require_pico_sdk(&sdk)?;
     if !examples.join("hello_world/serial/hello_serial.c").exists() {
         require_toolchain_or_skip(

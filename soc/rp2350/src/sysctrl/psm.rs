@@ -8,9 +8,19 @@ pub const BASE: u32 = 0x4001_8000;
 pub struct Psm {
     regs: [u32; 3],
     pub forced_off: bool,
+    #[serde(skip)]
+    proc1_held: bool,
 }
 
 impl Psm {
+    pub fn proc1_transition(&mut self) -> Option<bool> {
+        let held = self.regs[1] & (1 << 24) != 0;
+        if held == self.proc1_held {
+            return None;
+        }
+        self.proc1_held = held;
+        Some(held)
+    }
     /// The first selected stage restarts the remainder of the PSM sequence.
     pub fn watchdog_reset_domains(&self) -> u32 {
         let selected = self.regs[2];
@@ -53,5 +63,21 @@ mod tests {
         assert_eq!(psm.watchdog_reset_domains(), 1 << 24);
         psm.write(8, 0x01ff_ffff & !((1 << 2) | (1 << 3)), WriteKind::Normal);
         assert_eq!(psm.watchdog_reset_domains(), 0x01ff_ffff);
+    }
+
+    #[test]
+    fn proc1_force_off_tracks_set_xor_and_clear_aliases() {
+        let mut psm = Psm::default();
+        assert_eq!(psm.proc1_transition(), None);
+        psm.write(4, 1 << 24, WriteKind::Set);
+        assert_eq!(psm.read(4), 1 << 24);
+        assert_eq!(psm.proc1_transition(), Some(true));
+        assert_eq!(psm.proc1_transition(), None);
+        psm.write(4, 1 << 24, WriteKind::Xor);
+        assert_eq!(psm.proc1_transition(), Some(false));
+        psm.write(4, 1 << 24, WriteKind::Set);
+        assert_eq!(psm.proc1_transition(), Some(true));
+        psm.write(4, 1 << 24, WriteKind::Clr);
+        assert_eq!(psm.proc1_transition(), Some(false));
     }
 }

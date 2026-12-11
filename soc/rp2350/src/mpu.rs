@@ -7,7 +7,8 @@
 //! bank of 8 regions each (`MPU_TYPE.DREGION = 8`, `SEPARATE = 0`). The
 //! each core has a single operational bank — the Secure bank. RomFlash
 //! enables Secure SAU/IDAU attribution for TT, while execution remains
-//! Secure. The Non-secure alias (`0xE002_ED90`) is not modelled. Registers at `0xE000_ED90..0xE000_EDC8`:
+//! Secure. The ROM preamble also programs the Non-secure bank for TTA queries.
+//! Registers at `0xE000_ED90..0xE000_EDC8`:
 //! `MPU_TYPE` (RO, DREGION = 8), `MPU_CTRL` (ENABLE / HFNMIENA /
 //! PRIVDEFENA), `MPU_RNR`, `MPU_RBAR` / `MPU_RLAR` and their aliases
 //! `_A1.._A3` (region `(RNR & !3) | n`), `MPU_MAIR0/1`. MAIR is retained;
@@ -873,7 +874,8 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
                     .tt_permissions(address, query_privileged);
             }
         } else {
-            // The Non-secure MPU bank is not modelled; its default map applies.
+            // The inner bus supplies Non-secure MPU region identity; access
+            // permissions use the default map until NS execution is modelled.
             if privileged && ns_default {
                 response |= (1 << 18) | (1 << 19);
             }

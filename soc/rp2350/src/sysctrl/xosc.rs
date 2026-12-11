@@ -50,7 +50,9 @@ impl Xosc {
                     self.badwrite = true;
                     return;
                 }
-                if next & 0xfff > 0xaa3 || next & 0xfff < 0xaa0 {
+                if (next & 0xfff == 0 && !matches!(magic, 0xfab | 0xd1e))
+                    || (next & 0xfff != 0 && (next & 0xfff > 0xaa3 || next & 0xfff < 0xaa0))
+                {
                     self.badwrite = true;
                     return;
                 }
@@ -86,6 +88,13 @@ impl Xosc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn enable_with_unspecified_frequency_range_reaches_stable() {
+        let mut xosc = Xosc::default();
+        xosc.write(0, 0x00fa_b000, WriteKind::Normal, 10);
+        assert_eq!(xosc.read(4, 10) & (1 << 24), 0);
+        assert_ne!(xosc.read(4, 10) & (1 << 31), 0);
+    }
     #[test]
     fn startup_boundary_and_status_write_clear() {
         let mut x = Xosc::default();

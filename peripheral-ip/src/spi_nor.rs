@@ -109,6 +109,9 @@ impl SpiNor {
     pub fn quad_enabled(&self) -> bool {
         self.sr[1] & 2 != 0
     }
+    pub fn powered_down(&self) -> bool {
+        self.power_down
+    }
     pub fn status(&self, number: usize) -> u8 {
         match number {
             1 => (self.sr[0] & !3) | (u8::from(self.wel) << 1),
@@ -256,6 +259,9 @@ impl SpiNor {
     fn read_byte(&mut self, storage: &[u8]) -> u8 {
         let index = self.read_index;
         self.read_index += 1;
+        if matches!(self.command, 0x6b | 0xeb) && !self.quad_enabled() {
+            return 0xff;
+        }
         match self.command {
             0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => storage
                 .get((self.address as usize + index) % self.capacity)
@@ -567,5 +573,25 @@ mod tests {
         assert_eq!(asleep[1], 0);
         let release = transaction(&mut f, &mut data, &[0xab, 0, 0, 0, 0]);
         assert_eq!(release[4], 0x14);
+    }
+
+    #[test]
+    fn quad_array_read_requires_qe() {
+        let mut f = SpiNor::default();
+        let mut data = vec![0xff; f.capacity];
+        data[0] = 0x42;
+        let read_quad = |f: &mut SpiNor, data: &mut [u8]| {
+            f.set_selected(true, data);
+            f.shift(0x6b, 8, 1, LineLevels::default(), data);
+            f.shift(0, 24, 1, LineLevels::default(), data);
+            f.shift(0, 32, 1, LineLevels::default(), data);
+            let value = f.shift(0, 8, 4, LineLevels::default(), data);
+            f.set_selected(false, data);
+            value
+        };
+        assert_ne!(read_quad(&mut f, &mut data), 0x42);
+        transaction(&mut f, &mut data, &[0x06]);
+        transaction(&mut f, &mut data, &[0x31, 2]);
+        assert_eq!(read_quad(&mut f, &mut data), 0x42);
     }
 }

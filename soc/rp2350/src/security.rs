@@ -134,6 +134,12 @@ pub fn idau(address: u32) -> (Attribute, u8, bool) {
     }
 }
 
+/// The instruction-side IDAU decodes this part of the mirrored boot ROM as
+/// the USB/RISC-V boot region (RP2350 datasheet §10.2.2, Table 943).
+pub fn is_nsboot_target(target: u32) -> bool {
+    target <= 0x0fff_ffff && (0x4300..=0x7dff).contains(&(target & 0x7fff))
+}
+
 pub fn tt_security(a: Attribution) -> u32 {
     ((a.iregion as u32) << 24)
         | (u32::from(a.irvalid) << 23)
@@ -145,6 +151,15 @@ pub fn tt_security(a: Attribution) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nsboot_target_mirrors_do_not_include_xip() {
+        assert!(is_nsboot_target(0x4300));
+        assert!(is_nsboot_target(0x17dff));
+        assert!(!is_nsboot_target(0x42ff));
+        assert!(!is_nsboot_target(0x7e00));
+        assert!(!is_nsboot_target(0x1000_4300));
+    }
 
     #[test]
     fn sau_registers_and_overlap() {

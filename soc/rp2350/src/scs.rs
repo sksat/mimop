@@ -47,7 +47,7 @@
 //! is preserved for unimplemented registers.
 //!
 //! See DESIGN.md §6.1 / §10.9 for the MVP scope. RomFlash adds per-core
-//! SAU storage; Non-secure SCS shadow banks remain outside this step.
+//! SAU storage and the Non-secure MPU setup needed by the ROM preamble.
 
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -55,6 +55,8 @@ pub struct Scs {
     /// Secure attribution registers are visible only for RomFlash cores.
     #[serde(default)]
     pub sau: Option<crate::security::Sau>,
+    #[serde(skip)]
+    pub ns_mpu: crate::mpu::Mpu,
     vtor: u32,
     aircr_prigroup: u8,
     ccr: u32,
@@ -324,6 +326,7 @@ impl Default for Scs {
     fn default() -> Self {
         Self {
             sau: None,
+            ns_mpu: crate::mpu::Mpu::new(),
             vtor: 0,
             aircr_prigroup: 0,
             ccr: ccr::RESET,

@@ -690,6 +690,8 @@ pub struct Peripherals {
     /// PWM pad drive is constant until this quiet window's event deadline.
     #[serde(skip)]
     quiet_pwm: (u64, u64),
+    #[serde(skip)]
+    pub qmi: Option<crate::qmi::Qmi>,
 }
 
 impl essiun_core::state::RestoreState for crate::timer::Timer {
@@ -715,6 +717,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pwm_written: _,
             quiet_pwm: _,
             sysctrl,
+            qmi: _,
             sio,
             io_bank0,
             uart0,
@@ -745,6 +748,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pwm_written: _,
             quiet_pwm,
             sysctrl,
+            qmi: _,
             sio,
             io_bank0,
             uart0,
@@ -1167,6 +1171,129 @@ fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
         0x004 => Some((lo.out() & lo.oe()) | (periph.sio.gpio.input() & !lo.oe())),
         0x008 => Some(((hi.out() & hi.oe()) | (periph.sio.gpio_hi.input() & !hi.oe())) & 0xffff),
         _ => None,
+    }
+}
+
+fn qspi_ss_high(periph: &Peripherals) -> bool {
+    if periph.sysctrl.rom.bootsel {
+        return false;
+    }
+    let output = periph.qmi.as_ref().is_none_or(|q| !q.cs0_asserted());
+    let ctrl = periph.sysctrl.io_qspi.read(0x1c);
+    let output = match ctrl >> 12 & 3 {
+        0 => output,
+        1 => !output,
+        2 => false,
+        _ => true,
+    };
+    let enabled = matches!(ctrl >> 14 & 3, 0 | 3);
+    if enabled {
+        output
+    } else {
+        // Pico 2's external flash/BOOTSEL net is pulled high when released.
+        true
+    }
+}
+
+#[cfg(test)]
+mod qspi_ss_tests {
+    use super::*;
+
+    #[test]
+    fn bootsel_samples_qspi_ss_with_output_overrides() {
+        let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::default());
+        assert!(qspi_ss_high(&sys.periph));
+        sys.periph.sysctrl.rom.bootsel = true;
+        assert!(!qspi_ss_high(&sys.periph));
+        sys.periph.sysctrl.rom.bootsel = false;
+        sys.periph
+            .sysctrl
+            .io_qspi
+            .write(0x1c, 2 << 12, WriteKind::Normal);
+        assert!(!qspi_ss_high(&sys.periph));
+        sys.periph
+            .sysctrl
+            .io_qspi
+            .write(0x1c, 3 << 12, WriteKind::Normal);
+        assert!(qspi_ss_high(&sys.periph));
+    }
+
+    #[test]
+    fn xip_load_uses_nor_protocol_after_format_change() {
+        let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::default());
+        sys.bus.xip_mut().load(0x1000_0000, &[0x42, 0, 0, 0]);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0x6808u16.to_le_bytes());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.set_pc(0x2000_0000);
+        core.reg.set_sp_main(0x2008_0000);
+        core.reg.r[1] = 0x1000_0000;
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core.reg.r[0], 0x42);
+        core.reg.set_pc(0x2000_0000);
+        sys.periph.qmi.as_mut().unwrap().write_mapped(
+            &mut sys.bus,
+            0x14,
+            0xa0fe,
+            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+        );
+        assert_eq!(sys.bus.xip().size(), 0);
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        assert_ne!(core.reg.r[0], 0x42);
+        core.reg.set_pc(0x2000_0000);
+        core.reg.r[1] = 0x1d00_0000;
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core.reg.r[0], 0xffff_ffff);
+    }
+
+    #[test]
+    fn direct_flash_program_is_visible_to_next_xip_fetch() {
+        let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::default());
+        sys.bus
+            .xip_mut()
+            .load(0x1000_0000, &0x2001u16.to_le_bytes());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core.reg.set_pc(0x1000_0000);
+        core.reg.set_sp_main(0x2008_0000);
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core.reg.r[0], 1);
+        core.reg.set_pc(0x1000_0000);
+
+        let qmi = sys.periph.qmi.as_mut().unwrap();
+        let lines = essiun_peripheral_ip::spi_nor::LineLevels::default();
+        for command in [&[0x06u8][..], &[0x02u8, 0, 0, 0, 0][..]] {
+            qmi.write_mapped(&mut sys.bus, 0, 5, lines);
+            for &byte in command {
+                qmi.write_mapped(&mut sys.bus, 4, u32::from(byte) | (1 << 20), lines);
+            }
+            qmi.write_mapped(&mut sys.bus, 0, 0, lines);
+        }
+        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(0));
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core.reg.r[0], 0);
     }
 }
 
@@ -1793,6 +1920,7 @@ impl Rp2350System {
                 apb_active: false,
                 pwm_written: false,
                 sysctrl: periph_sysctrl,
+                qmi: None,
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
@@ -2113,6 +2241,7 @@ impl Rp2350System {
         if let bootrom::BootMode::RomFlash(rom) = &mode {
             self.bus.rom_mut().load(0, rom.bytes());
             self.periph.sysctrl.rom.enable();
+            self.periph.qmi = Some(crate::qmi::Qmi::with_capacity(self.bus.xip().size()));
             let size = self.bus.xip().size();
             self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
             self.boot_target = None;
@@ -2161,6 +2290,37 @@ impl Rp2350System {
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
+    }
+
+    fn sync_proc1_psm(&mut self) {
+        if !matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            return;
+        }
+        match self.periph.sysctrl.psm.proc1_transition() {
+            Some(true) => self.core1_running = false,
+            Some(false) => {
+                let bootrom::BootMode::RomFlash(rom) = &self.boot_mode else {
+                    unreachable!()
+                };
+                if let CpuCore::Arm(state) = &mut self.core1 {
+                    let observe = state.observe.take();
+                    *state = CpuState::default();
+                    state.observe = observe;
+                    state.coproc.security_extension = true;
+                    state.reg.set_sp_main(rom.initial_sp_word() & !3);
+                    state.reg.set_pc(rom.reset_pc());
+                }
+                self.nvic1 = Nvic::new();
+                self.mpu1 = Mpu::new();
+                self.scs1 = Scs::new();
+                self.scs1.sau = Some(crate::security::Sau::default());
+                self.event_register[1] = false;
+                self.wfe_sleeping[1] = false;
+                self.wfi_sleeping[1] = false;
+                self.core1_running = true;
+            }
+            None => {}
+        }
     }
 
     pub fn debug_reset(&mut self) {
@@ -2400,18 +2560,6 @@ impl Rp2350System {
         if self.halted {
             return false;
         }
-        if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
-            let nsboot = match rom.version() {
-                2 => 0x3bbe,
-                3 => 0x3c2a,
-                _ => 0x3c42,
-            };
-            if matches!(&self.core0, CpuCore::Arm(core) if core.reg.pc() == nsboot) {
-                self.halted = true;
-                self.halt_reason = Some("USB BOOTSEL boot (nsboot) is not modelled".into());
-                return false;
-            }
-        }
         // Profile: count every `step_one` entry that proceeds past the
         // halt early-out (matches the RP2040 placement). Note that a
         // mid-step `step_core` halt still ticks this counter once — the
@@ -2420,9 +2568,11 @@ impl Rp2350System {
         if !self.step_core::<0>() {
             return false;
         }
+        self.sync_proc1_psm();
         if self.core1_running && !self.step_core::<1>() {
             return false;
         }
+        self.sync_proc1_psm();
 
         self.finish_tick()
     }
@@ -3077,9 +3227,18 @@ impl Rp2350System {
             return self.deliver_rcp_fault(core_id, pc_before, kind);
         }
         let Some(cause) = cause else {
-            if matches!(e, crate::cpu::execute::CpuError::NonSecureExecution) {
+            if let crate::cpu::execute::CpuError::NonSecureExecution { target } = e {
                 self.halted = true;
-                self.halt_reason = Some("Non-secure execution is not modelled (RomFlash)".into());
+                self.halt_reason = Some(
+                    if crate::security::is_nsboot_target(target)
+                        && matches!(self.boot_mode, bootrom::BootMode::RomFlash(_))
+                    {
+                        "USB BOOTSEL boot (nsboot) is not modelled"
+                    } else {
+                        "Non-secure execution is not modelled (RomFlash)"
+                    }
+                    .into(),
+                );
                 return false;
             }
             if matches!(e, crate::cpu::execute::CpuError::Breakpoint { .. })
@@ -5799,6 +5958,12 @@ impl<'a, L> SystemBus<'a, L> {
     fn mmio_routable(&self, word_addr: u32) -> bool {
         match decode_mmio(word_addr) {
             MmioRegion::Other { addr, .. } => {
+                if self.periph.qmi.is_some()
+                    && ((crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr)
+                        || (0x400c_8000..0x400c_9000).contains(&addr))
+                {
+                    return true;
+                }
                 self.periph.io_bank0.contains(addr)
                     || sysctrl::contains(addr)
                     || (self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr))
@@ -5844,7 +6009,7 @@ impl<'a, L> SystemBus<'a, L> {
                         self.periph.sysctrl.pads.input_read_hi = true;
                         let value = sio_pad_input(self.periph, offset)
                             .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset));
-                        if self.periph.sysctrl.rom.enabled && !self.periph.sysctrl.rom.bootsel {
+                        if self.periph.sysctrl.rom.enabled && qspi_ss_high(self.periph) {
                             value | (1 << 27)
                         } else {
                             value & !(1 << 27)
@@ -5876,7 +6041,13 @@ impl<'a, L> SystemBus<'a, L> {
                     .unwrap_or_else(|| local.scs.read(offset)),
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
-            MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
+            MmioRegion::Ppb => {
+                if self.periph.qmi.is_some() && (0xe002_ed90..0xe002_edc9).contains(&address) {
+                    Some(local.scs.ns_mpu.read(address - 0xe002_ed90))
+                } else {
+                    Some(0)
+                }
+            }
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -5922,6 +6093,14 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::HstxCtrl { offset, .. } => Some(self.periph.hstx.read_ctrl(offset)),
             MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
             MmioRegion::Other { addr, .. } => {
+                if let Some(qmi) = &mut self.periph.qmi {
+                    if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
+                        return Some(qmi.read(addr - crate::qmi::BASE));
+                    }
+                    if (0x400c_8000..0x400c_9000).contains(&addr) {
+                        return Some(qmi.read_xip_ctrl_mapped(self.bus, addr - 0x400c_8000));
+                    }
+                }
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
@@ -5965,7 +6144,12 @@ impl<'a, L> SystemBus<'a, L> {
                 local.scs.eppb_write(offset & !3, value);
                 true
             }
-            MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
+            MmioRegion::Ppb => {
+                if self.periph.qmi.is_some() && (0xe002_ed90..0xe002_edc9).contains(&address) {
+                    local.scs.ns_mpu.write(address - 0xe002_ed90, value);
+                }
+                true
+            }
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -6049,6 +6233,38 @@ impl<'a, L> SystemBus<'a, L> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
+                if let Some(qmi) = &mut self.periph.qmi {
+                    if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
+                        let offset = addr - crate::qmi::BASE;
+                        let value = if write_kind == WriteKind::Normal {
+                            value
+                        } else {
+                            write_kind.apply(qmi.read(offset), value)
+                        };
+                        let lines = essiun_peripheral_ip::spi_nor::LineLevels(std::array::from_fn(
+                            |lane| {
+                                let pad = self.periph.sysctrl.pads.read_qspi(12 + lane as u32 * 4);
+                                match pad & 0x0c {
+                                    0x08 => essiun_peripheral_ip::spi_nor::LineLevel::PullUp,
+                                    0x04 => essiun_peripheral_ip::spi_nor::LineLevel::PullDown,
+                                    _ => essiun_peripheral_ip::spi_nor::LineLevel::Floating,
+                                }
+                            },
+                        ));
+                        qmi.write_mapped(self.bus, offset, value, lines);
+                        return true;
+                    }
+                    if (0x400c_8000..0x400c_9000).contains(&addr) {
+                        let offset = addr - 0x400c_8000;
+                        let value = if write_kind == WriteKind::Normal {
+                            value
+                        } else {
+                            write_kind.apply(qmi.read_xip_ctrl_mapped(self.bus, offset), value)
+                        };
+                        qmi.write_xip_ctrl_mapped(self.bus, offset, value);
+                        return true;
+                    }
+                }
                 if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
                         self.periph.io_bank0.write(addr, value);
@@ -6188,11 +6404,57 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 }
 
 impl<'a, L> SystemBus<'a, L> {
+    fn read_xip_alias<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
+        let qmi = self.periph.qmi.as_mut()?;
+        if let Some(bytes) = qmi.read_cache_ram(address) {
+            return Some(bytes);
+        }
+        let (offset, m1, translated) = if (0x1000_0000..0x1100_0000).contains(&address) {
+            ((address - 0x1000_0000) as usize, false, true)
+        } else if (0x1400_0000..0x1500_0000).contains(&address) {
+            ((address - 0x1400_0000) as usize, false, true)
+        } else if (0x1c00_0000..0x1d00_0000).contains(&address) {
+            ((address - 0x1c00_0000) as usize, false, false)
+        } else if (0x1100_0000..0x1200_0000).contains(&address) {
+            ((address - 0x1100_0000) as usize, true, true)
+        } else if (0x1500_0000..0x1600_0000).contains(&address) {
+            ((address - 0x1500_0000) as usize, true, true)
+        } else if (0x1d00_0000..0x1e00_0000).contains(&address) {
+            ((address - 0x1d00_0000) as usize, true, false)
+        } else {
+            return None;
+        };
+        if qmi.xip_blocked() {
+            return None;
+        }
+        if m1 {
+            // Pico 2 has no second QSPI device; undriven read data is high.
+            return Some([0xff; N]);
+        }
+        if offset.checked_add(N)? > qmi.flash_size(self.bus) {
+            return None;
+        }
+        if qmi.read_path() == crate::qmi::ReadPath::Plain {
+            return qmi.plain_bytes(self.bus)[offset..offset + N]
+                .try_into()
+                .ok();
+        }
+        let physical = if translated {
+            qmi.translate_address(offset as u32)?
+        } else {
+            offset as u32
+        };
+        qmi.read_mapped(self.bus, physical, N).try_into().ok()
+    }
+
     #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some([value]) = self.read_xip_alias::<1>(address) {
+            return Ok(value);
+        }
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
         }
@@ -6208,6 +6470,18 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some(qmi) = self.periph.qmi.as_mut() {
+            if address < bootrom::ROM_SIZE as u32 {
+                return Ok(());
+            }
+            if qmi.write_cache_ram(address, [value]) {
+                return Ok(());
+            }
+            if (0x1800_0000..0x1c00_0000).contains(&address) {
+                qmi.cache_maintenance();
+                return Ok(());
+            }
+        }
         if self.bus.write8(ctx, address, value).is_ok() {
             self.monitor
                 .observe_write(Master::Core(self.local.core(ctx).core_id), address, 1);
@@ -6243,6 +6517,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some(bytes) = self.read_xip_alias::<2>(address) {
+            return Ok(u16::from_le_bytes(bytes));
+        }
         match self.bus.read16(ctx, address) {
             Ok(v) => return Ok(v),
             // A strict access to a misaligned address faults; MMIO routing
@@ -6262,6 +6539,18 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some(qmi) = self.periph.qmi.as_mut() {
+            if address < bootrom::ROM_SIZE as u32 {
+                return Ok(());
+            }
+            if qmi.write_cache_ram(address, value.to_le_bytes()) {
+                return Ok(());
+            }
+            if (0x1800_0000..0x1c00_0000).contains(&address) {
+                qmi.cache_maintenance();
+                return Ok(());
+            }
+        }
         match self.bus.write16(ctx, address, value) {
             Ok(()) => {
                 self.monitor
@@ -6301,6 +6590,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some(bytes) = self.read_xip_alias::<4>(address) {
+            return Ok(u32::from_le_bytes(bytes));
+        }
         match self.bus.read32(ctx, address) {
             Ok(v) => return Ok(v),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
@@ -6315,6 +6607,18 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if let Some(qmi) = self.periph.qmi.as_mut() {
+            if address < bootrom::ROM_SIZE as u32 {
+                return Ok(());
+            }
+            if qmi.write_cache_ram(address, value.to_le_bytes()) {
+                return Ok(());
+            }
+            if (0x1800_0000..0x1c00_0000).contains(&address) {
+                qmi.cache_maintenance();
+                return Ok(());
+            }
+        }
         match self.bus.write32(ctx, address, value) {
             Ok(()) => {
                 self.monitor
@@ -6358,16 +6662,21 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         &self,
         ctx: &Ctx,
         address: u32,
-        _alt: bool,
+        alt: bool,
         _unpriv: bool,
         _privileged: bool,
     ) -> Option<u32> {
-        self.local
-            .core(ctx)
-            .scs
-            .sau
-            .as_ref()
-            .map(|sau| crate::security::tt_security(sau.attribute(address)))
+        let scs = &self.local.core(ctx).scs;
+        scs.sau.as_ref().map(|sau| {
+            let mut response = crate::security::tt_security(sau.attribute(address));
+            if alt {
+                response &= !0xff80_0000;
+                if let Some(region) = scs.ns_mpu.tt_region(address) {
+                    response |= (1 << 16) | u32::from(region);
+                }
+            }
+            response
+        })
     }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         Some(self.local.core(ctx).core_id as usize)
@@ -6400,6 +6709,24 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if kind == BusAccessKind::Read
+            && let Some(qmi) = self.periph.qmi.as_ref()
+            && ((0x13ff_c000..0x1400_0000).contains(&address)
+                || (!qmi.xip_blocked()
+                    && ((0x1000_0000..0x1200_0000).contains(&address)
+                        || (0x1400_0000..0x1600_0000).contains(&address)
+                        || (0x1c00_0000..0x1e00_0000).contains(&address))))
+        {
+            return Ok(());
+        }
+        if kind == BusAccessKind::Write
+            && self.periph.qmi.is_some()
+            && (address < bootrom::ROM_SIZE as u32
+                || (0x13ff_c000..0x1400_0000).contains(&address)
+                || (0x1800_0000..0x1c00_0000).contains(&address))
+        {
+            return Ok(());
+        }
         match BusAccessor::<Ctx>::probe(&*self.bus, ctx, address, width, kind) {
             Ok(()) => return Ok(()),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
@@ -12702,6 +13029,88 @@ mod host_input_contract_tests {
     }
 
     #[test]
+    fn rom_psm_proc1_force_off_holds_and_restarts_core1() {
+        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+            return;
+        };
+        let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        let reset_pc = rom.reset_pc();
+        let reset_sp = rom.initial_sp_word() & !3;
+        let mut sys = Rp2350System::new();
+        sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
+        assert!(sys.core1_is_running());
+        {
+            let mut effects = BusEffects::default();
+            let mut bus = test_bus(&mut sys, &mut effects);
+            let vector = bus.read32(&(), 0).unwrap();
+            bus.write32(&(), 0, !vector).unwrap();
+            assert_eq!(bus.read32(&(), 0).unwrap(), vector);
+            bus.write32(&(), 0x4001_a004, 1 << 24).unwrap();
+            assert_eq!(bus.read32(&(), 0x4001_8004).unwrap(), 1 << 24);
+        }
+        sys.sync_proc1_psm();
+        assert!(!sys.core1_is_running());
+        if let CpuCore::Arm(state) = &mut sys.core1 {
+            state.reg.set_pc(0x2000_0100);
+        }
+        {
+            let mut effects = BusEffects::default();
+            test_bus(&mut sys, &mut effects)
+                .write32(&(), 0x4001_b004, 1 << 24)
+                .unwrap();
+        }
+        sys.sync_proc1_psm();
+        assert!(sys.core1_is_running());
+        let CpuCore::Arm(state) = &sys.core1 else {
+            unreachable!()
+        };
+        assert_eq!(state.reg.pc(), reset_pc);
+        assert_eq!(state.reg.sp_main(), reset_sp);
+    }
+
+    #[test]
+    fn rom_xip_uncached_translated_alias_reads_plain_and_slow() {
+        let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        sys.bus
+            .xip_mut()
+            .load(0x1000_0010, &[0x12, 0x34, 0x56, 0x78]);
+        sys.bus
+            .xip_mut()
+            .load(0x1000_1010, &[0x12, 0x34, 0x56, 0x78]);
+        for slow in [false, true] {
+            if slow {
+                let (periph, bus) = (&mut sys.periph, &mut sys.bus);
+                periph.qmi.as_mut().unwrap().write_mapped(
+                    bus,
+                    0x34,
+                    0x0400_0001,
+                    essiun_peripheral_ip::spi_nor::LineLevels(
+                        [essiun_peripheral_ip::spi_nor::LineLevel::Floating; 4],
+                    ),
+                );
+            }
+            let mut effects = BusEffects::default();
+            let mut bus = test_bus(&mut sys, &mut effects);
+            assert_eq!(bus.read32(&(), 0x1400_0010).unwrap(), 0x7856_3412);
+            assert_eq!(bus.read16(&(), 0x1400_0012).unwrap(), 0x7856);
+            assert_eq!(bus.read32(&(), 0x1000_0010).unwrap(), 0x7856_3412);
+            assert_eq!(bus.read32(&(), 0x1c00_0010).unwrap(), 0x7856_3412);
+            for m1 in [0x1100_0010, 0x1500_0010, 0x1d00_0010] {
+                assert_eq!(bus.read32(&(), m1).unwrap(), u32::MAX);
+            }
+            bus.write32(&(), 0x1800_0010, 0x1234_5678).unwrap();
+        }
+        let mut direct = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        assert!(
+            test_bus(&mut direct, &mut effects)
+                .write32(&(), 0x1800_0010, 0x1234_5678)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn bootlock_claims_only_on_cpu_read_and_rom_global_reset_releases() {
         let mut sys = Rp2350System::new();
         let lock = sysctrl::BOOTRAM + 0x80c;
@@ -13001,6 +13410,7 @@ impl Rp2350System {
             pwm_written,
             quiet_pwm,
             sysctrl,
+            qmi,
             sio,
             io_bank0,
             uart0,
@@ -13023,6 +13433,7 @@ impl Rp2350System {
             pwm_written,
             quiet_pwm,
             sysctrl,
+            qmi,
             sio,
             io_bank0,
             uart0,

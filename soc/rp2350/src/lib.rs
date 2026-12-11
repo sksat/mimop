@@ -28,6 +28,7 @@ pub mod lenient_reset_values;
 pub mod mpu;
 pub mod multicore;
 pub mod nvic;
+pub mod qmi;
 pub mod scs;
 pub mod security;
 pub mod silicon_map;

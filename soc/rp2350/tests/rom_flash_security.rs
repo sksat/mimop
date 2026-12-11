@@ -31,7 +31,7 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
     state.reg.r[1] = base + 0x40;
     assert!(matches!(
         execute_one(&mut state, &mut bus, &()),
-        Err(CpuError::NonSecureExecution)
+        Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
     ));
 
     bus.load(base + 10, &0x478cu16.to_le_bytes());
@@ -44,7 +44,7 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
     state.reg.r[1] = base + 0x40;
     assert!(matches!(
         execute_one(&mut state, &mut bus, &()),
-        Err(CpuError::NonSecureExecution)
+        Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
     ));
 }
 use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
@@ -162,8 +162,8 @@ fn real_rom_reaches_flash_boot() {
     let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    for (version, path, target, core1_vector, core1_sleep, first_qmi) in [
-        (4, path, 0x3dda, 0x1d8, 0x19e, 0x400d0050),
+    for (version, path, target, core1_vector, core1_sleep) in [
+        (4, path, 0x3dda, 0x1d8, 0x19e),
         (
             3,
             std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
@@ -172,7 +172,6 @@ fn real_rom_reaches_flash_boot() {
             0x3dbc,
             0x1f4,
             0x1ba,
-            0x400d0050,
         ),
         (
             2,
@@ -182,7 +181,6 @@ fn real_rom_reaches_flash_boot() {
             0x3d6c,
             0x11e,
             0xda,
-            0x400d0034,
         ),
     ] {
         if !path.exists() {
@@ -238,12 +236,10 @@ fn real_rom_reaches_flash_boot() {
                     }
                 }
                 assert!(
-                    sys.halt_reason()
-                        .unwrap_or("")
-                        .contains(&format!("address: {first_qmi}")),
-                    "A{version} first QMI halt: {:?}",
-                    sys.halt_reason()
+                    sys.periph.qmi.as_ref().unwrap().generation() > 0,
+                    "A{version} did not configure QMI"
                 );
+                assert_eq!(sys.halt_reason(), None, "A{version} QMI scan faulted");
             }
             if let Some(prior) = &prior_trace {
                 assert_eq!(&trace, prior, "A{version} replay differs");
@@ -284,7 +280,7 @@ fn real_rom_bootsel_halts_explicitly() {
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         sys.set_bootsel(true);
-        for _ in 0..100_000 {
+        for _ in 0..2_000_000 {
             if !sys.step_one() {
                 break;
             }
@@ -292,7 +288,99 @@ fn real_rom_bootsel_halts_explicitly() {
         assert_eq!(
             sys.halt_reason(),
             Some("USB BOOTSEL boot (nsboot) is not modelled"),
-            "A{version}"
+            "A{version} pc0={:#x}",
+            pc(&sys.core0)
+        );
+    }
+}
+
+#[test]
+fn real_rom_scans_sdk_image_and_enters_secure_arm() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    let Some(images) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    else {
+        return;
+    };
+    let elf = &images.hello_serial;
+    let expected = essiun_rp2350::image_def::boot_target_in_elf(elf, 4 * 1024 * 1024).unwrap();
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let stepping = match rom.version() {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    sys.load_elf(elf).unwrap();
+    for steps in 0..2_000_000 {
+        if pc(&sys.core0) == expected.pc {
+            let CpuCore::Arm(state) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(state.reg.sp_main(), expected.sp);
+            assert_eq!(state.reg.msplim, expected.msplim.unwrap_or(0));
+            assert_eq!(sys.scs0.vtor(), expected.vtor);
+            eprintln!(
+                "{stepping:?}: app entry after {steps} steps, {} ticks",
+                sys.current_tick.0
+            );
+            return;
+        }
+        assert!(
+            sys.step_one(),
+            "step {steps} pc={:#x} qmi={:?}: {:?}",
+            pc(&sys.core0),
+            sys.periph.qmi.as_mut().map(|q| q.read(0)),
+            sys.halt_reason()
+        );
+    }
+    panic!("ROM did not launch image; pc={:#x}", pc(&sys.core0));
+}
+
+#[test]
+fn real_rom_erased_flash_falls_back_to_nsboot() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    for (version, path, stepping) in [
+        (4, path, Rp2350Stepping::A4),
+        (
+            3,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            Rp2350Stepping::A3,
+        ),
+        (
+            2,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            Rp2350Stepping::A2,
+        ),
+    ] {
+        if !path.exists() {
+            continue;
+        }
+        let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(rom.version(), version);
+        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+        sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+        for _ in 0..5_000_000 {
+            if !sys.step_one() {
+                break;
+            }
+        }
+        assert_eq!(
+            sys.halt_reason(),
+            Some("USB BOOTSEL boot (nsboot) is not modelled"),
+            "{stepping:?} pc={:#x}",
+            pc(&sys.core0)
         );
     }
 }
