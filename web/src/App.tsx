@@ -33,6 +33,7 @@ import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
 import { ShareButton } from "./components/ShareButton";
+import { StateControls } from "./components/StateControls";
 import { SharedLinkNotice } from "./components/SharedLinkNotice";
 import type { SharedState } from "./share/link";
 import type { GpioSnapshot, LedRgb } from "./worker/protocol";
@@ -179,6 +180,9 @@ function Workbench({
     scenarioSource,
     scenarioTouched,
     analog: boardInput.analog,
+    running: emu.running,
+    scenarioRunning: scenarioBusy,
+    saveState: emu.saveState,
   });
   const shared = useApplySharedState(incomingShare, emu, sampleLoader, showShared);
   useEffect(() => {
@@ -272,6 +276,7 @@ function Workbench({
               onRetry={sampleLoader.retry}
             />
           </div>
+          <StateControls board={board} loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} saveState={emu.saveState} restoreState={emu.restoreState} />
           <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
         </div>
         <div className="toolbar-run">
@@ -291,6 +296,7 @@ function Workbench({
             onPause={emu.pause}
             onStep={emu.step}
             onReset={emu.reset}
+            resetAvailable={emu.resetAvailable}
             loadInProgress={loadBusy}
             onSetTargetSpeed={emu.setTargetSpeed}
             debugDrawerOpen={debugDrawerOpen}
@@ -463,7 +469,7 @@ function Workbench({
               samples={sampleLoader.samples}
               loadedSampleId={sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}
               loadSample={sampleLoader.loadSelectedSample}
-              loaded={emu.loaded}
+              loaded={emu.loaded && emu.resetAvailable}
               running={emu.running}
               sysClkHz={emu.sysClkHz}
               tick={emu.tick}

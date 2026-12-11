@@ -13,6 +13,16 @@ function setup(status: ShareStatus) {
 }
 
 describe("ShareButton", () => {
+  it("enables the current-state choice only for a paused loaded emulator", () => {
+    const props = setup({ kind: "idle" });
+    const checkbox = screen.getByRole("checkbox", { name: "Include current state" });
+    expect(checkbox).toBeDisabled();
+    const setIncludeState = vi.fn();
+    props.rerender(<ShareButton {...props} stateEnabled includeState setIncludeState={setIncludeState} />);
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(setIncludeState).toHaveBeenCalledWith(false);
+  });
   it("offers a checked scenario option and a scenario-free size fallback", () => {
     const props = setup({ kind: "too-large", sizeBytes: 65537, limit: "raw", field: "scenario" });
     props.rerender(<ShareButton {...props} hasScenario includeScenario />);
@@ -22,6 +32,13 @@ describe("ShareButton", () => {
     expect(screen.getByRole("status")).toHaveTextContent("limit is 64 KiB");
     fireEvent.click(screen.getByRole("button", { name: "Copy link without scenario" }));
     expect(props.shareWithoutScenario).toHaveBeenCalledOnce();
+  });
+  it("offers a state-free link when the state exceeds its limit", () => {
+    const props = setup({ kind: "too-large", sizeBytes: 41_000, limit: "encoded", field: "state" });
+    const shareWithoutState = vi.fn();
+    props.rerender(<ShareButton {...props} shareWithoutState={shareWithoutState} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link without state" }));
+    expect(shareWithoutState).toHaveBeenCalledOnce();
   });
   it("keeps an empty live region mounted before sharing", () => {
     const { rerender } = setup({ kind: "idle" });

@@ -9,6 +9,9 @@ import { EMPTY_INPUT_CAPABILITIES, parseInputCapabilities } from "../recording/t
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
   load_elf(data: Uint8Array): void;
+  save_state(compressed: boolean): Uint8Array;
+  restore_state(data: Uint8Array): void;
+  attach_firmware(data: Uint8Array): boolean;
   input_capabilities_json(): string;
   drive_gpio(pin: number, level: number): void;
   set_button(name: string, pressed: boolean): void;
@@ -168,6 +171,7 @@ export function createHandler(
   let uartEpoch = 0;
   // Last successfully loaded firmware bytes for reset; init clears them.
   let lastGoodElf: Uint8Array | null = null;
+  let lastGoodElfName: string | null = null;
   let firmwareLoaded = false;
   const scenario = createScenarioSession({
     post, loadScenarioModule, now: () => performance.now(),
@@ -625,7 +629,7 @@ export function createHandler(
     }
   }
 
-  function loadElf(data: Uint8Array) {
+  function loadElf(data: Uint8Array, name?: string) {
     scenario.invalidate();
     // WF-G: both load_elf and reset count here, before the emulator check.
     uartEpoch += 1;
@@ -656,6 +660,7 @@ export function createHandler(
       emu.load_elf(data);
       firmwareLoaded = true;
       lastGoodElf = new Uint8Array(data);
+      lastGoodElfName = name ?? lastGoodElfName ?? "firmware.elf";
       post({ type: "recording", epoch: uartEpoch, state: "fresh" });
       post({
         type: "load_done",
@@ -697,6 +702,7 @@ export function createHandler(
           board = cmd.board;
           emu = createEmulator(cmd.board);
           lastGoodElf = null;
+          lastGoodElfName = null;
           firmwareLoaded = false;
           // WF-D: resolve the board's UART port list before anything can
           // drain. Only reached when construction succeeded, so a bogus
@@ -714,7 +720,47 @@ export function createHandler(
       }
 
       case "load_elf": {
-        loadElf(cmd.data);
+        loadElf(cmd.data, cmd.name);
+        break;
+      }
+      case "save_state": {
+        if (!emu || !firmwareLoaded || running) {
+          post({ type: "state_error", requestId: cmd.requestId, message: "Pause a loaded emulator before saving state." });
+          break;
+        }
+        try {
+          post({ type: "state_saved", requestId: cmd.requestId, bytes: emu.save_state(cmd.compressed), tick: emu.current_tick() });
+        } catch (error) {
+          post({ type: "state_error", requestId: cmd.requestId, message: String(error) });
+        }
+        break;
+      }
+      case "restore_state": {
+        if (!emu) {
+          post({ type: "state_error", message: "Emulator not initialized." });
+          break;
+        }
+        stopScheduling();
+        try {
+          emu.restore_state(cmd.data);
+        } catch (error) {
+          post({ type: "state_error", message: String(error) });
+          break;
+        }
+        uartEpoch += 1;
+        clearPendingUartRx();
+        discardAllUartTx();
+        emu.drain_rtt_string();
+        firmwareLoaded = true;
+        const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
+        const attached = !!candidate && emu.attach_firmware(candidate.bytes);
+        lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
+        lastGoodElfName = attached ? candidate.name : null;
+        post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
+        post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
+        post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+        post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
+        if (debugSnapshotSubscribed) emitDebugSnapshotNow();
         break;
       }
       case "board_input": {

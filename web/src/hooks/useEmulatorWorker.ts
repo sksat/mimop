@@ -54,6 +54,10 @@ export function useEmulatorWorker(board: Board) {
   };
   const [wasmReady, setWasmReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [resetAvailable, setResetAvailable] = useState(false);
+  const saveRequestRef = useRef(0);
+  const pendingSavesRef = useRef(new Map<number, { resolve: (value: { bytes: Uint8Array; tick: number }) => void; reject: (error: Error) => void }>());
+  const pendingRestoreRef = useRef<{ resolve: (value: { firmware: string | null; tick: number }) => void; reject: (error: Error) => void } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadErrorKind, setLoadErrorKind] = useState<"read" | "load" | null>(null);
@@ -262,6 +266,7 @@ export function useEmulatorWorker(board: Board) {
 
   useEffect(() => {
     const worker = new EmulatorWorker();
+    const pendingSaves = pendingSavesRef.current;
     workerRef.current = worker;
     // WF-G: a new worker's UART generation starts at 0 (see uartEpochRef).
     uartEpochRef.current = 0;
@@ -307,6 +312,7 @@ export function useEmulatorWorker(board: Board) {
           }
           break;
         case "load_done":
+          setResetAvailable(true);
           setLoadBusy(false);
           if (loadKindRef.current === "load" && lastLoadRef.current) lastGoodLoadRef.current = lastLoadRef.current;
           // A result describes the board it ran on; after a load or reset
@@ -325,6 +331,42 @@ export function useEmulatorWorker(board: Board) {
           setTick(0);
           setWarning(null);
           setError(null);
+          break;
+        case "state_saved": {
+          const request = pendingSavesRef.current.get(event.requestId);
+          pendingSavesRef.current.delete(event.requestId);
+          request?.resolve({ bytes: event.bytes, tick: event.tick });
+          break;
+        }
+        case "state_error": {
+          const failure = new Error(event.message);
+          if (event.requestId !== undefined) {
+            pendingSavesRef.current.get(event.requestId)?.reject(failure);
+            pendingSavesRef.current.delete(event.requestId);
+          } else {
+            pendingRestoreRef.current?.reject(failure);
+            pendingRestoreRef.current = null;
+            setError(event.message);
+          }
+          break;
+        }
+        case "state_restored":
+          uartEpochRef.current = event.epoch;
+          setUartEpoch(event.epoch);
+          resetAllUartOutput();
+          setRttOutput("");
+          setHasDefmt(false);
+          setRttAvailable(event.rtt);
+          setLoaded(true);
+          setResetAvailable(event.firmware !== null);
+          setFileName(event.firmware ?? `saved state (tick ${event.tick})`);
+          setRunning(false);
+          setTick(event.tick);
+          setError(null);
+          setDebugSnapshotRaw(null);
+          dispatchScenario({ type: "load" });
+          pendingRestoreRef.current?.resolve({ firmware: event.firmware, tick: event.tick });
+          pendingRestoreRef.current = null;
           break;
         case "scenario_started":
           if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
@@ -472,6 +514,10 @@ export function useEmulatorWorker(board: Board) {
     };
 
     return () => {
+      for (const request of pendingSaves.values()) request.reject(new Error("Emulator worker stopped."));
+      pendingSaves.clear();
+      pendingRestoreRef.current?.reject(new Error("Emulator worker stopped."));
+      pendingRestoreRef.current = null;
       clearScenarioStopTimer();
       workerRef.current = null;
       worker.terminate();
@@ -521,11 +567,11 @@ export function useEmulatorWorker(board: Board) {
     // A fresh snapshot arrives with the initial `state` event that the
     // worker posts right after `load_done`.
     setGpio(undefined);
-    send({ type: "load_elf", data });
+    send({ type: "load_elf", data, name });
   }, [setWarning, resetAllUartOutput, setLoadBusy]);
 
   const reset = useCallback(() => {
-    if (!loaded || loadInProgressRef.current || scenarioBusy()) return;
+    if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     setLoadBusy(true);
     loadingRef.current = true;
     loadKindRef.current = "reset";
@@ -549,7 +595,20 @@ export function useEmulatorWorker(board: Board) {
     setWarning(null);
     setError(null);
     send({ type: "reset" });
-  }, [loaded, resetAllUartOutput, setWarning, setLoadBusy]);
+  }, [loaded, resetAvailable, resetAllUartOutput, setWarning, setLoadBusy]);
+
+  const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
+    if (!workerRef.current || !loaded || running || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving state.")); return; }
+    const requestId = ++saveRequestRef.current;
+    pendingSavesRef.current.set(requestId, { resolve, reject });
+    send({ type: "save_state", requestId, compressed });
+  }), [loaded, running]);
+
+  const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
+    if (!workerRef.current || running || scenarioBusy() || pendingRestoreRef.current) { reject(new Error("Pause the emulator before loading state.")); return; }
+    pendingRestoreRef.current = { resolve, reject };
+    send({ type: "restore_state", data, firmware });
+  }), [running]);
 
   const retryLoad = useCallback(() => {
     const last = lastLoadRef.current;
@@ -685,11 +744,11 @@ export function useEmulatorWorker(board: Board) {
 
   const runScenario = useCallback(
     (source: string, options: { seed: string; limitTicks?: number }) => {
-      if (!loaded || loadInProgressRef.current || scenarioBusy()) return;
+      if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
       dispatchScenario({ type: "run" });
       send({ type: "scenario_run", source, ...options });
     },
-    [loaded],
+    [loaded, resetAvailable],
   );
 
   const stopScenario = useCallback(() => {
@@ -746,6 +805,9 @@ export function useEmulatorWorker(board: Board) {
     dismissSampleError,
     retryLoad,
     reset,
+    resetAvailable,
+    saveState,
+    restoreState,
     failFileRead,
     failSampleLoad,
     beginSampleLoad,

@@ -3,6 +3,9 @@ import type { WorkerEvent } from "./protocol";
 
 // Mock EmulatorBridge
 interface MockBridge {
+  save_state: ReturnType<typeof vi.fn>;
+  restore_state: ReturnType<typeof vi.fn>;
+  attach_firmware: ReturnType<typeof vi.fn>;
   load_elf: ReturnType<typeof vi.fn>;
   step_one: ReturnType<typeof vi.fn>;
   step_batch: ReturnType<typeof vi.fn>;
@@ -53,6 +56,9 @@ function rxSummary(fields: {
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
   return {
+    save_state: vi.fn(() => new Uint8Array([1, 2])),
+    restore_state: vi.fn(),
+    attach_firmware: vi.fn(() => true),
     load_elf: vi.fn(),
     step_one: vi.fn(() => true),
     step_batch: vi.fn((n: number) => n),
@@ -97,6 +103,60 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
 // The worker exports a createHandler function for testability
 import { createHandler } from "./emulator.worker";
 import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
+
+describe("saved state worker transaction", () => {
+  it("replies to save requests and leaves the emulator running state alone", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ current_tick: vi.fn(() => 42) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "save_state", requestId: 7, compressed: true });
+    expect(bridge.save_state).toHaveBeenCalledWith(true);
+    expect(events).toContainEqual({ type: "state_saved", requestId: 7, bytes: new Uint8Array([1, 2]), tick: 42 });
+  });
+  it("preserves loaded firmware and pending RX on failed restore", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ restore_state: vi.fn(() => { throw Error("bad state"); }) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "push_uart_rx", port: 0, data: new Uint8Array([8]) });
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    expect(events.at(-1)).toMatchObject({ type: "state_error", message: expect.stringContaining("bad state") });
+    expect(events.filter((event) => event.type === "recording")).toHaveLength(1);
+    handle({ type: "step" });
+    expect(bridge.push_uart_rx_bytes).toHaveBeenCalled();
+    handle({ type: "reset" });
+    expect(bridge.load_elf).toHaveBeenCalledTimes(2);
+  });
+  it("invalidates recording, posts drives and disables reset after attach mismatch", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ attach_firmware: vi.fn(() => false), current_tick: vi.fn(() => 123) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a saved state" });
+    expect(events).toContainEqual({ type: "host_drives", epoch: 2, driven: {}, analog: {} });
+    expect(events).toContainEqual({ type: "state_restored", epoch: 2, tick: 123, firmware: null, rtt: null });
+    handle({ type: "reset" });
+    expect(bridge.load_elf).toHaveBeenCalledTimes(1);
+  });
+  it("attaches matching firmware and keeps Reset available after restore", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ is_rp2040: vi.fn(() => true), has_rtt: vi.fn(() => true) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    const firmware = new Uint8Array([4]);
+    handle({ type: "restore_state", data: new Uint8Array([9]), firmware: { name: "blink.elf", bytes: firmware } });
+    expect(bridge.attach_firmware).toHaveBeenCalledWith(firmware);
+    expect(events).toContainEqual({ type: "state_restored", epoch: 1, tick: 0, firmware: "blink.elf", rtt: true });
+    expect(events.at(-1)).toMatchObject({ type: "state", running: false, tick: 0 });
+    handle({ type: "reset" });
+    expect(bridge.load_elf).toHaveBeenCalledWith(firmware);
+  });
+});
 
 describe("recorded board inputs", () => {
   it("applies valid ADC input and rejects invalid, unavailable, and unloaded input", () => {

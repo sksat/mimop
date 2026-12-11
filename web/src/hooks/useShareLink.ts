@@ -19,7 +19,7 @@ export type FirmwareSource =
 export type ShareStatus =
   | { kind: "idle" }
   | { kind: "copied"; url: string; description: string }
-  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded"; field: "firmware" | "scenario" | "fragment" }
+  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded"; field: "firmware" | "scenario" | "fragment" | "state" }
   | { kind: "copy-failed"; url: string }
   | { kind: "error"; message: string };
 
@@ -32,13 +32,18 @@ interface Options {
   scenarioSource: string;
   scenarioTouched: boolean;
   analog?: Map<number, number>;
+  running?: boolean;
+  scenarioRunning?: boolean;
+  saveState?: (compressed: boolean) => Promise<{ bytes: Uint8Array; tick: number }>;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog }: Options) {
+export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
   const setIncludeScenario = (value: boolean) => setScenarioChoice({ board, value });
+  const [includeState, setIncludeState] = useState(false);
+  const stateEnabled = loaded && !running && !scenarioRunning && !!saveState;
   const previous = useRef({ board, source, loaded, fileName });
   useEffect(() => {
     const last = previous.current;
@@ -47,9 +52,10 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
       previous.current = { board, source, loaded, fileName };
     }
   }, [board, source, loaded, fileName]);
-  const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario) => {
+  const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario, withState = includeState) => {
     flushSync(() => setStatus({ kind: "idle" }));
     const state: SharedState = { v: 1, board, speed: targetSpeed };
+    let savedTick: number | undefined;
     if (withScenario && scenarioSource) state.scn = scenarioSource;
     let firmware = "no firmware";
     if (includeFirmware && loaded && source) {
@@ -62,13 +68,20 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         firmware = `firmware ${source.name}`;
       }
     }
-    if ((state.sample || state.elf) && analog?.size) state.adc = [...analog].map(([channel, millivolts]) => ({ channel, millivolts }));
+    if (!withState && (state.sample || state.elf) && analog?.size) state.adc = [...analog].map(([channel, millivolts]) => ({ channel, millivolts }));
     try {
+      if (withState && !stateEnabled) throw new Error("Pause a loaded emulator before sharing its state.");
+      if (withState && stateEnabled && saveState) {
+        const saved = await saveState(false);
+        state.v = 2;
+        state.state = saved.bytes;
+        savedTick = saved.tick;
+      }
       const url = buildShareUrl(location.href, await encodeShareFragment(state));
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${savedTick !== undefined ? `, state at tick ${savedTick.toLocaleString("en-US")}` : ""}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }
@@ -82,16 +95,20 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         });
       }
     }
-  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog]);
+  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState]);
 
   return {
     status,
     share: () => create(true),
     shareWithoutFirmware: () => create(false),
     shareWithoutScenario: () => create(true, false),
+    shareWithoutState: () => create(true, includeScenario, false),
     hasScenario: scenarioSource.length > 0,
     includeScenario,
     setIncludeScenario,
+    includeState,
+    setIncludeState,
+    stateEnabled,
     dismiss: () => setStatus({ kind: "idle" }),
   };
 }

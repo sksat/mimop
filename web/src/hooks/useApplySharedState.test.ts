@@ -27,6 +27,32 @@ function setup(initialReady = true, shared: SharedState = state) {
 }
 
 describe("useApplySharedState", () => {
+  it("fetches sample bytes for a v2 restore without loading the firmware first", async () => {
+    const bytes = new Uint8Array([1]);
+    const restoreState = vi.fn().mockResolvedValue({ firmware: "blink.elf", tick: 2000000 });
+    const loadFile = vi.fn();
+    const loadSampleById = vi.fn();
+    const fetchSampleById = vi.fn().mockResolvedValue({ sample, bytes });
+    const shared: SharedState = { v: 2, board: "pico", state: new Uint8Array([9]), sample: "blink" };
+    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null, sampleError: null,
+      uiState: "no-firmware", setTargetSpeed: vi.fn(), restoreState };
+    const hook = renderHook(() => useApplySharedState(shared, emu, { loadFile, loadSampleById, fetchSampleById }));
+    await waitFor(() => expect(restoreState).toHaveBeenCalledWith(shared.state, { name: "blink.elf", bytes }));
+    expect(loadFile).not.toHaveBeenCalled();
+    expect(loadSampleById).not.toHaveBeenCalled();
+    await waitFor(() => expect(hook.result.current.notice?.message).toContain("saved state at tick 2,000,000"));
+    expect(hook.result.current.notice?.message).toContain('sample "Blink" attached');
+  });
+  it("restores state when sample fetching fails and explains missing attachment", async () => {
+    const restoreState = vi.fn().mockResolvedValue({ firmware: null, tick: 42 });
+    const shared: SharedState = { v: 2, board: "pico", state: new Uint8Array([9]), sample: "blink" };
+    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null, sampleError: null,
+      uiState: "no-firmware", setTargetSpeed: vi.fn(), restoreState };
+    const hook = renderHook(() => useApplySharedState(shared, emu, { loadFile: vi.fn(), loadSampleById: vi.fn(), fetchSampleById: vi.fn().mockRejectedValue(Error("offline")) }));
+    await waitFor(() => expect(restoreState).toHaveBeenCalledWith(shared.state, undefined));
+    await waitFor(() => expect(hook.result.current.notice?.message).toContain("Reset and scenario runs need loading firmware"));
+    expect(hook.result.current.notice?.message).toContain("offline");
+  });
   it("applies supported analog inputs once after the shared firmware loads", async () => {
     const sendBoardInput = vi.fn();
     const emu = { wasmReady: true, loaded: false, fileName: null as string | null, loadError: null, sampleError: null,

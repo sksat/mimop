@@ -257,6 +257,10 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
 
   function gate(cmd: WorkerCommand): boolean {
     if (fatal) return true;
+    if (scenarioRunning && (cmd.type === "save_state" || cmd.type === "restore_state")) {
+      ctx.post({ type: "state_error", requestId: cmd.type === "save_state" ? cmd.requestId : undefined, message: "scenario is running" });
+      return true;
+    }
     if (scenarioRunning && [
       "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "board_input", "scenario_run",
     ].includes(cmd.type)) {

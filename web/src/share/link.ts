@@ -4,16 +4,20 @@ import type { SpeedTarget } from "../worker/protocol";
 import { isAllowedSpeed, SPEED_VALUES } from "../speed";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { deflateRaw, inflateRaw } from "./compression";
+import { peekStateEnvelope } from "./stateEnvelope";
 
 export const MAX_ELF_PARAM_CHARS = 32 * 1024;
 export const MAX_ELF_BYTES = 1024 * 1024;
 export const MAX_SCENARIO_PARAM_CHARS = 16 * 1024;
 export const MAX_SCENARIO_BYTES = 64 * 1024;
 export const MAX_SHARE_FRAGMENT_CHARS = 48 * 1024;
+export const MAX_STATE_PARAM_CHARS = 40 * 1024;
+export const MAX_STATE_BYTES = 8 * 1024 * 1024;
 
 export interface SharedState {
-  v: 1;
+  v: 1 | 2;
   board: Board;
+  state?: Uint8Array;
   sample?: string;
   elf?: { name: string; bytes: Uint8Array };
   speed?: SpeedTarget;
@@ -30,9 +34,9 @@ export class ShareTooLargeError extends ShareLinkError {
   name = "ShareTooLargeError";
   readonly sizeBytes: number;
   readonly limit: "raw" | "encoded";
-  readonly field: "firmware" | "scenario" | "fragment";
-  constructor(sizeBytes: number, limit: "raw" | "encoded", field: "firmware" | "scenario" | "fragment" = "firmware") {
-    super(`${field === "fragment" ? "Share fragment" : field === "scenario" ? "Scenario" : "Firmware"} is too large to embed in a link.`);
+  readonly field: "firmware" | "scenario" | "fragment" | "state";
+  constructor(sizeBytes: number, limit: "raw" | "encoded", field: "firmware" | "scenario" | "fragment" | "state" = "firmware") {
+    super(`${field === "fragment" ? "Share fragment" : field === "scenario" ? "Scenario" : field === "state" ? "State" : "Firmware"} is too large to embed in a link.`);
     this.sizeBytes = sizeBytes;
     this.limit = limit;
     this.field = field;
@@ -40,12 +44,24 @@ export class ShareTooLargeError extends ShareLinkError {
 }
 
 export async function encodeShareFragment(state: SharedState): Promise<string> {
+  if (state.v === 2 && !state.state) throw new ShareLinkError("A v2 link requires a saved state.");
+  if (state.v === 1 && state.state) throw new ShareLinkError("A v1 link cannot contain a saved state.");
   if (state.sample && state.elf) {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
   }
   const speed = state.speed ?? "unlimited";
   if (!isAllowedSpeed(speed)) throw new ShareLinkError("Invalid speed in shared link.");
-  const params = new URLSearchParams({ v: "1", board: state.board });
+  const params = new URLSearchParams({ v: String(state.v), board: state.board });
+  if (state.state) {
+    if (state.state.length > MAX_STATE_BYTES) throw new ShareTooLargeError(state.state.length, "raw", "state");
+    const header = peekStateEnvelope(state.state);
+    if (header.codec !== 1) throw new ShareLinkError("State links require codec 1.");
+    if (header.board !== state.board) throw new ShareLinkError("Saved state board does not match the link board.");
+    if (header.decompressedLen > MAX_STATE_BYTES) throw new ShareTooLargeError(header.decompressedLen, "raw", "state");
+    const encoded = toBase64Url(await deflateRaw(state.state));
+    if (encoded.length > MAX_STATE_PARAM_CHARS) throw new ShareTooLargeError(encoded.length, "encoded", "state");
+    params.set("st", encoded);
+  }
   if (state.sample) params.set("sample", state.sample);
   if (state.elf) {
     // Highly compressible images can fit the parameter limit yet exceed
@@ -67,7 +83,7 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
     if (encoded.length > MAX_SCENARIO_PARAM_CHARS) throw new ShareTooLargeError(encoded.length, "encoded", "scenario");
     params.set("scn", encoded);
   }
-  if (state.adc?.length) {
+  if (!state.state && state.adc?.length) {
     validateAdc(state.adc);
     params.set("adc", [...state.adc].sort((a, b) => a.channel - b.channel).map(({ channel, millivolts }) => `${channel}:${millivolts}`).join(","));
   }
@@ -85,13 +101,13 @@ export function isShareFragment(hash: string): boolean {
 export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc"]);
+  const version = params.get("v");
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : [])]);
   for (const key of known) {
     if (params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
-  const version = params.get("v");
-  if (version !== "1") {
-    if (version && /^\d+$/.test(version) && Number(version) > 1) {
+  if (version !== "1" && version !== "2") {
+    if (version && /^\d+$/.test(version) && Number(version) > 2) {
       throw new ShareLinkError("This link was made by a newer version of essiun.");
     }
     throw new ShareLinkError("Missing or unsupported share link version.");
@@ -113,9 +129,24 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
 
   // Unknown fields are reported rather than rejected so that later fields
   // (such as a scenario) keep v1 links openable on older builds.
-  const state: SharedState = { v: 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key)))] };
+  const state: SharedState = { v: version === "2" ? 2 : 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key) || (version === "2" && key === "adc")))] };
+  if (version === "2") {
+    const encoded = params.get("st");
+    if (!encoded) throw new ShareLinkError("A v2 link requires a saved state.");
+    if (encoded.length > MAX_STATE_PARAM_CHARS) throw new ShareLinkError("Embedded state is too large.");
+    try {
+      const bytes = await inflateRaw(fromBase64Url(encoded), MAX_STATE_BYTES, "state");
+      const header = peekStateEnvelope(bytes);
+      if (header.codec !== 1) throw new ShareLinkError("State links require codec 1.");
+      if (header.board !== board) throw new ShareLinkError("Saved state board does not match the link board.");
+      if (header.decompressedLen > MAX_STATE_BYTES) throw new ShareLinkError("Embedded state is too large.");
+      state.state = bytes;
+    } catch (error) {
+      throw new ShareLinkError(error instanceof Error ? error.message : "Invalid embedded state.");
+    }
+  }
   const adcText = params.get("adc");
-  if (adcText !== null) {
+  if (adcText !== null && version === "1") {
     const entries = adcText.split(",");
     if (entries.length > 32) throw new ShareLinkError("Too many analog inputs in shared link.");
     const adc = entries.map((entry) => {

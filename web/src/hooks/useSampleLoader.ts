@@ -73,6 +73,13 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
     return sample;
   }, [board, loadSelectedSample]);
 
+  const fetchSampleById = useCallback(async (id: string): Promise<{ sample: Sample; bytes: Uint8Array } | false> => {
+    const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
+    return sample ? { sample, bytes: await loadSample(sample) } : false;
+  }, [board]);
+  const rememberAttachedSample = useCallback((sample: Sample) => setSource({ kind: "sample", sample }), []);
+  const rememberAttachedFile = useCallback((name: string, bytes: Uint8Array) => setSource({ kind: "file", name, bytes }), []);
+
   const retry = useCallback(() => {
     if (failedSample.current) {
       void loadSelectedSample(failedSample.current);
@@ -87,6 +94,9 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
     retrySamples,
     loadSelectedSample,
     loadSampleById,
+    fetchSampleById,
+    rememberAttachedSample,
+    rememberAttachedFile,
     loadFile,
     source: loadError ? null : source,
     retry,

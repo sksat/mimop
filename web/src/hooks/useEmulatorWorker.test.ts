@@ -360,6 +360,7 @@ describe("useEmulatorWorker", () => {
     expect(mockWorker.postMessage).toHaveBeenCalledWith({
       type: "load_elf",
       data,
+      name: "firmware",
     });
   });
 
@@ -388,7 +389,7 @@ describe("useEmulatorWorker", () => {
     act(() => vi.advanceTimersByTime(6_000));
     expect(result.current.loadError).toContain("bad.elf");
     act(() => result.current.retryLoad());
-    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: bytes });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: bytes, name: "bad.elf" });
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
     expect(result.current.loadErrorKind).toBeNull();

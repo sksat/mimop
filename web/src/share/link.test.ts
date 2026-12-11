@@ -1,4 +1,47 @@
 import { describe, expect, it } from "vitest";
+import { stateEnvelope } from "./stateEnvelopeFixture";
+
+describe("v2 state links", () => {
+  const randomBytes = (length: number) => {
+    let seed = 1;
+    return Uint8Array.from({ length }, () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 24; });
+  };
+  it("round trips state and keeps v1 byte-for-byte", async () => {
+    const bytes = stateEnvelope();
+    expect(await encodeShareFragment({ v: 1, board: "pico", speed: "unlimited" })).toBe("#v=1&board=pico&speed=unlimited");
+    const link = await encodeShareFragment({ v: 2, board: "pico", state: bytes, speed: 0.5 });
+    expect(link).toContain("#v=2&board=pico&st=");
+    expect(await decodeShareFragment(link)).toMatchObject({ v: 2, board: "pico", state: bytes, speed: 0.5 });
+  });
+  it("requires st in v2, ignores st in v1, and ignores adc with state", async () => {
+    await expect(decodeShareFragment("#v=2&board=pico")).rejects.toThrow(/state/i);
+    expect((await decodeShareFragment("#v=1&board=pico&st=xyz")).ignored).toContain("st");
+    const link = await encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), adc: [{ channel: 0, millivolts: 1000 }] });
+    expect(link).not.toContain("adc=");
+    expect((await decodeShareFragment(`${link}&adc=0%3A1000`)).ignored).toContain("adc");
+  });
+  it("rejects mismatched board, corrupt state, and newer versions", async () => {
+    const encoded = toBase64Url(await deflateRaw(stateEnvelope("rp-pico2")));
+    await expect(decodeShareFragment(`#v=2&board=pico&st=${encoded}`)).rejects.toThrow(/board/i);
+    const corrupt = toBase64Url(await deflateRaw(new Uint8Array([1, 2, 3])));
+    await expect(decodeShareFragment(`#v=2&board=pico&st=${corrupt}`)).rejects.toThrow(/magic|state/i);
+    await expect(decodeShareFragment("#v=3&board=pico")).rejects.toThrow(/newer version/);
+  });
+  it("enforces raw and encoded state limits", async () => {
+    await expect(encodeShareFragment({ v: 2, board: "pico", state: new Uint8Array(8 * 1024 * 1024 + 1) }))
+      .rejects.toMatchObject({ field: "state", limit: "raw" });
+    await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope("rp-pico", 1, randomBytes(32_000)) }))
+      .rejects.toMatchObject({ field: "state", limit: "encoded" });
+  });
+  it("rejects the fragment cap when state and ELF each fit alone", async () => {
+    const state = stateEnvelope("rp-pico", 1, randomBytes(28_000));
+    const elf = new Uint8Array(10_000);
+    elf.set([0x7f, 0x45, 0x4c, 0x46]);
+    elf.set(randomBytes(9_996), 4);
+    await expect(encodeShareFragment({ v: 2, board: "pico", state, elf: { name: "demo.elf", bytes: elf } }))
+      .rejects.toMatchObject({ field: "fragment", limit: "encoded" });
+  });
+});
 import {
   encodeShareFragment,
   decodeShareFragment,
@@ -108,7 +151,7 @@ describe("share fragment", () => {
   });
 
   it("explains newer versions", async () => {
-    await expect(decodeShareFragment("#v=2&board=pico"))
+    await expect(decodeShareFragment("#v=3&board=pico"))
       .rejects.toThrow(/newer version/i);
   });
 

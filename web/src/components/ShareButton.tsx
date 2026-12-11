@@ -5,15 +5,19 @@ interface Props {
   share: () => void | Promise<void>;
   shareWithoutFirmware: () => void | Promise<void>;
   shareWithoutScenario: () => void | Promise<void>;
+  shareWithoutState?: () => void | Promise<void>;
   hasScenario: boolean;
   includeScenario: boolean;
   setIncludeScenario: (value: boolean) => void;
+  includeState?: boolean;
+  setIncludeState?: (value: boolean) => void;
+  stateEnabled?: boolean;
   status: ShareStatus;
   dismiss: () => void;
   buttonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, hasScenario, includeScenario, setIncludeScenario, status, dismiss, buttonRef }: Props) {
+export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, shareWithoutState, hasScenario, includeScenario, setIncludeScenario, includeState = false, setIncludeState, stateEnabled = false, status, dismiss, buttonRef }: Props) {
   const urlInput = useRef<HTMLInputElement>(null);
   const localButtonRef = useRef<HTMLButtonElement>(null);
   const shareButton = buttonRef ?? localButtonRef;
@@ -21,6 +25,7 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
     ? status.field === "scenario"
       ? status.limit === "raw" ? "64 KiB" : "16 KiB"
       : status.field === "fragment" ? "48 KiB"
+        : status.field === "state" ? status.limit === "raw" ? "8 MiB" : "40 KiB"
         : status.limit === "raw" ? "1 MiB" : "32 KiB"
     : "";
 
@@ -30,6 +35,7 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
 
   return (
     <div className="share-control">
+      <label title={stateEnabled ? undefined : "Pause a loaded emulator to include its state"}><input type="checkbox" checked={includeState} disabled={!stateEnabled} onChange={(event) => setIncludeState?.(event.target.checked)} /> Include current state</label>
       {hasScenario && <label><input type="checkbox" checked={includeScenario} onChange={(event) => setIncludeScenario(event.target.checked)} /> Include scenario</label>}
       <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
         Share
@@ -49,9 +55,9 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
             <button
               type="button"
               className="btn"
-              onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : shareWithoutFirmware()); shareButton.current?.focus(); }}
+              onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : status.field === "state" ? shareWithoutState?.() : shareWithoutFirmware()); shareButton.current?.focus(); }}
             >
-              Copy link without {status.field === "scenario" ? "scenario" : "firmware"}
+              Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "state" : "firmware"}
             </button>
           </span>
         )}

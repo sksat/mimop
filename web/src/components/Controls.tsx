@@ -17,6 +17,7 @@ interface ControlsProps {
   onPause: () => void;
   onStep: () => void;
   onReset: () => void;
+  resetAvailable?: boolean;
   loadInProgress?: boolean;
   onSetTargetSpeed: (target: SpeedTarget) => void;
   /**
@@ -70,6 +71,7 @@ export function Controls({
   onPause,
   onStep,
   onReset,
+  resetAvailable = true,
   loadInProgress = false,
   onSetTargetSpeed,
   debugDrawerOpen,
@@ -112,9 +114,10 @@ export function Controls({
         <button
           className="btn"
           onClick={() => {
-            if (loaded && !loadInProgress && !scenarioRunning) onReset();
+            if (loaded && resetAvailable && !loadInProgress && !scenarioRunning) onReset();
           }}
-          aria-disabled={!loaded || loadInProgress || scenarioRunning}
+          aria-disabled={!loaded || !resetAvailable || loadInProgress || scenarioRunning}
+          title={!resetAvailable ? "Load matching firmware to enable Reset" : undefined}
         >
           Reset
         </button>

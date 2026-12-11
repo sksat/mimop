@@ -65,6 +65,17 @@ Press **Share** in the toolbar to copy a link with the selected board, loaded
 bundled sample or small ELF, and speed setting. Opening it loads the firmware
 without running it; press Run when ready. If the ELF is too large, the button
 offers a link without firmware.
+While paused, **Save state** downloads a `.state` file that can be reopened with
+**Load state**. Files use the same envelope as the CLI:
+`essiun run --load-state file.state --board pico`. Load state is available on an
+empty emulator once it is ready. A file for another board names both boards and
+requires switching boards first. Restoring always leaves the emulator paused
+and clears the terminal display. When firmware matching the saved fingerprint
+is unavailable, Run and Step work, while Reset and scenario runs require loading firmware.
+Check **Include current state** to share the paused tick in a v2 link. A bundled
+sample or small ELF is included as firmware provenance when available. If the ELF
+pushes the fragment over the limit, **Copy link without firmware** keeps the
+state in the link.
 When the scenario was edited, opened from a link, or run in this session, **Include scenario** is checked by default. An untouched saved draft is excluded.
 Opening the link fills and opens the editor without running the scenario.
 
@@ -74,23 +85,30 @@ The state is stored in URL fragment parameters, for example:
 #v=1&board=pico&sample=rp2040-blink&speed=0.5
 #v=1&board=pico&elf=<base64url(deflate-raw ELF bytes)>&name=blink.elf&speed=unlimited
 #v=1&board=pico&sample=rp2040-blink&scn=<base64url(deflate-raw UTF-8 TypeScript)>&speed=unlimited
+#v=2&board=pico&sample=rp2040-blink&st=<base64url(deflate-raw codec-1 state envelope)>&speed=unlimited
 ```
 
 | Parameter | Meaning |
 |---|---|
-| `v` | Format version; currently `1` |
+| `v` | Format version: `1` without state, `2` with state |
 | `board` | Board identifier |
 | `sample` | Bundled sample identifier, exclusive with `elf` |
 | `elf` | Base64url encoded raw-deflate ELF bytes, exclusive with `sample` |
 | `name` | Optional displayed ELF filename |
 | `speed` | Speed: `0.1`, `0.5`, `1`, `2`, or `unlimited`; new links always include it |
 | `scn` | Optional base64url encoded raw-deflate UTF-8 scenario source |
+| `st` | Required in v2: base64url encoded raw-deflate codec-1 state envelope |
 
 Embedded ELF data is limited to 32 KiB of encoded text and 1 MiB after
 decompression, and must start with ELF magic bytes. Scenario source is limited to 64 KiB of
 UTF-8 bytes and 16 KiB of encoded text. The entire fragment is limited to
-48 KiB of characters; sharing reports which limit was exceeded. Opening a
-link never runs firmware or a scenario. A v1 link with a duplicated known key is rejected. Unknown parameters are
+48 KiB of characters; sharing reports which limit was exceeded. `st` is limited to 40 KiB of encoded text
+and 8 MiB after decompression. State files and the Rust web bridge also have
+an 8 MiB limit. v1 links remain byte-for-byte compatible; old builds refuse
+v2 links because they cannot restore the saved tick. `adc` is omitted from v2
+links because host inputs are already in the state; an incoming `adc` on v2 is
+ignored and reported.
+Opening a link never runs firmware, state, or a scenario. A v1 link with a duplicated known key is rejected. Unknown parameters are
 ignored and reported to the user. The displayed name is sanitised to
 `[A-Za-z0-9._-]`. Opening a link does not save its board as your default;
 the fragment is removed, so reloading returns to your saved board without

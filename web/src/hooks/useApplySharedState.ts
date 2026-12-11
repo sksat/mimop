@@ -9,6 +9,9 @@ import { adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivo
 
 interface Loader {
   loadSampleById: (id: string) => Promise<Sample | false>;
+  fetchSampleById?: (id: string) => Promise<{ sample: Sample; bytes: Uint8Array } | false>;
+  rememberAttachedSample?: (sample: Sample) => void;
+  rememberAttachedFile?: (name: string, bytes: Uint8Array) => void;
   loadFile: (bytes: Uint8Array, name: string) => void;
 }
 
@@ -23,6 +26,7 @@ interface Emulator {
   sendBoardInput?: (action: BoardInputAction) => void;
   inputCaps?: InputCapabilities | null;
   recording?: { analog: Readonly<Record<number, number>> };
+  restoreState?: (data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => Promise<{ firmware: string | null; tick: number }>;
 }
 
 interface Notice {
@@ -43,8 +47,9 @@ export function useApplySharedState(
   const [sample, setSample] = useState<Sample | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [appliedReady, setAppliedReady] = useState(false);
+  const [restored, setRestored] = useState<{ firmware: string | null; tick: number; sampleTitle?: string; fetchError?: string } | null>(null);
   const { wasmReady, setTargetSpeed } = emu;
-  const { loadSampleById, loadFile } = loader;
+  const { loadSampleById, loadFile, fetchSampleById, rememberAttachedSample, rememberAttachedFile } = loader;
 
   useEffect(() => {
     mounted.current = true;
@@ -58,7 +63,25 @@ export function useApplySharedState(
     try {
       if (state.speed !== undefined) setTargetSpeed(state.speed);
       if (state.scn !== undefined) setScenarioSource(state.scn);
-      if (state.elf) {
+      if (state.state && emu.restoreState) {
+        void (async () => {
+          let firmware = state.elf;
+          let sampleTitle: string | undefined;
+          let fetchedSample: Sample | undefined;
+          let fetchError: string | undefined;
+          if (state.sample && fetchSampleById) {
+            try {
+              const found = await fetchSampleById(state.sample);
+              if (found) { firmware = { name: found.sample.file, bytes: found.bytes }; sampleTitle = found.sample.title; fetchedSample = found.sample; }
+              else fetchError = `The shared sample "${state.sample}" is not available.`;
+            } catch (error) { fetchError = error instanceof Error ? error.message : String(error); }
+          }
+          const result = await emu.restoreState!(state.state!, firmware);
+          if (result.firmware && fetchedSample) rememberAttachedSample?.(fetchedSample);
+          else if (result.firmware && state.elf) rememberAttachedFile?.(state.elf.name, state.elf.bytes);
+          if (mounted.current) setRestored({ ...result, sampleTitle, fetchError });
+        })().catch((error) => { if (mounted.current) setAsyncError(error instanceof Error ? error.message : String(error)); });
+      } else if (state.elf) {
         loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
         const id = state.sample;
@@ -74,7 +97,7 @@ export function useApplySharedState(
       const message = error instanceof Error ? error.message : String(error);
       queueMicrotask(() => { if (mounted.current) setAsyncError(message); });
     }
-  }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource]);
+  }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource, emu.restoreState, fetchSampleById, rememberAttachedSample, rememberAttachedFile]);
 
   const expectedName = state?.elf?.name ?? sample?.file;
   const firmwareReady = !!expectedName && emu.loaded && emu.fileName === expectedName;
@@ -98,6 +121,12 @@ export function useApplySharedState(
     const scenario = state.scn !== undefined ? " Scenario source opened in the editor; press Run scenario to start it." : "";
     if (error) {
       notice = { kind: "error", message: error };
+    } else if (state.state && restored) {
+      const attachment = restored.firmware
+        ? `${restored.sampleTitle ? `sample "${restored.sampleTitle}"` : `firmware ${restored.firmware}`} attached`
+        : "firmware was not attached; Reset and scenario runs need loading firmware";
+      const fetchNotice = restored.fetchError ? ` ${restored.fetchError}` : "";
+      notice = { kind: "info", message: `Opened from a shared link: ${board}, saved state at tick ${restored.tick.toLocaleString("en-US")}, ${attachment}. Press Run to continue.${fetchNotice}${scenario}${ignored}` };
     } else if (state.elf || state.sample) {
       if (expectedName && emu.loaded && emu.fileName === expectedName) {
         const content = state.elf

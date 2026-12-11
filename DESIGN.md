@@ -1963,7 +1963,22 @@ Pico、Pico 2、Nucleo-F411RE の行の大きさは schema 2 (RP2040 の QSPI・
 
 codec 2 は ruzstd 0.9.1 の encoder を使う。pure Rust で WASM にもそのまま入るからである。この版で実装されているのは `Fastest` だけで (`Default` 以降は未実装)、表のとおり参照実装の zstd -1 より 4〜51 倍大きい。それでも生の payload の 1/7〜1/143 になる。codec 2 の中身は標準の zstd frame なので、encoder を良いものに替えても形式は変わらず、既存のファイルもそのまま読める。消去済みの flash とゼロの RAM は zstd が取り除くので、zero-page の省略は形式に加えない。メモリの差分は基準となる状態への参照が必要になるので、URL 共有の設計で扱う。実行経路のコードは変えていない。icount gate の 52 workload (ubuntu:24.04 の container、Ryzen 7 3700X) の Ir / tick は、この変更の前 (46b7118) と後で全て同じだった (例: `step_one` の rp2350 blink_sio 413.44、rp2040 arith_loop 292.88)。
 
-URL 共有は未実装である。URL 長の予算は高圧縮な fixture だけでなく、代表的な非自明 firmware で測る必要がある。保存状態から開始するシナリオと、CLI flag 名 `--save-state-at` (汎用の `--at` との比較) も後続課題である。
+web UI は停止中の状態を `.state` ファイルへ保存し、同じ形式のファイルを読み込む。ファイルは codec 2 の envelope で、CLI の `essiun run --load-state` と互換である。URL 共有は保存状態を含む場合に v2 と `st` を使う。`st` は codec 1 の envelope を browser の deflate-raw で圧縮し、base64url で符号化する。codec 2 の ruzstd Fastest は 2M tick の実測で 30〜64 KB になり、48 KiB の fragment に収まらない。状態を含まないリンクは従来の v1 を維持し、古い web build は v2 を拒否する。
+
+次の値は 2026-12-11 に release CLI で tick 2,000,000 の状態を保存して測った。deflate-raw の値は Python zlib level 6 を生 postcard payload に適用した値である。codec 1 envelope はこれに約 100 byte の header を加える。base64url 文字数は deflate 列のおよそ 4/3 である。
+
+| board / firmware | 生 postcard | codec 2 | deflate-raw (codec 1) | base64url 文字数 |
+|---|---:|---:|---:|---:|
+| Pico / rp2040-blink | 2,385,741 | 45,942 | 2,901 | 3,868 |
+| Pico / rp2040-uart-echo | 2,385,734 | 64,059 | 3,060 | 4,080 |
+| Pico / dualcore_pio_uart | 2,385,755 | 64,334 | 3,336 | 4,448 |
+| Pico 2 / rp2350-blink | 4,763,558 | 32,886 | 5,561 | 7,415 |
+| Pico 2 / freertos | 4,763,691 | 50,525 | 18,067 | 24,090 |
+| Arduino UNO / uno-uart-hello | 36,848 | 5,189 | 233 | 311 |
+| Nucleo-F411RE / nucleo-freertos | 656,796 | 54,995 | 12,682 | 16,910 |
+| Nucleo-F411RE / nucleo-uart-irq | 656,636 | 46,009 | 1,327 | 1,770 |
+
+RP2350 の 4.7 MB の状態には deflate の圧縮率上限約 1032:1 から約 4.6 KB の下限がある。`st` は encoded text を 40 KiB、展開後の envelope を 8 MiB、fragment 全体を 48 KiB に制限する。ファイルも browser と Rust bridge の両方で 8 MiB を検査する。web は envelope header で board とサイズを先に確認し、Rust が CRC、schema、payload を検証する。worker は復元に成功してから UART generation を進め、未配送の UART RX と旧 TX/RTT 出力を捨て、入力記録を無効にする。ELF は状態の SHA-256 fingerprint と一致する場合だけ再関連付けし、Reset、scenario、RTT に使う。一致しなければ実行と Step は可能だが Reset と scenario には firmware の再読み込みが必要である。保存と復元は実行中の instance に対して行うので、scenario のように別の WASM module へ分けて遅延読み込みすることはできない。全 board の状態の serialize / deserialize が入るため、既定の WASM は 2,620,077 B から 4,086,397 B (gzip -9 で 728,266 B から 1,045,279 B) に増えた (2026-12-11、release、wasm-opt なし)。実行経路は変えておらず、RP2350 blink_sio の 20M step の命令数は変更前後とも 431.45 insn/step (perf_event の user-space INSTRUCTIONS) で同じだった。今後の課題は firmware 初期状態との差分、より良い zstd encoder、ファイル読み込み時の board 自動切り替え、保存状態から始める scenario、CLI flag `--save-state-at` の名称である。
 
 ### 13.6 参考にすべきテスト手法
 

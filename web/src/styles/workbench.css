@@ -903,8 +903,8 @@ body {
 .toolbar-setup {
   grid-area: setup;
   display: grid;
-  grid-template-areas: "board firmware state";
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "board firmware saved state";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 20px;
   min-height: 64px;
@@ -918,6 +918,8 @@ body {
   min-width: 0;
 }
 .firmware-label { order: initial; flex: none; }
+.state-controls { grid-area: saved; display: flex; align-items: center; gap: 8px; position: relative; }
+.state-controls .notice { position: absolute; z-index: 10; right: 0; top: 100%; min-width: 280px; max-width: min(420px, 90vw); box-shadow: 0 4px 12px var(--border-medium); }
 .elf-loader-compact { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .elf-loader-compact .elf-file-name { order: initial; margin: 0; max-width: 150px; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .elf-loader-compact .elf-actions { order: initial; flex: none; }
@@ -942,6 +944,8 @@ body {
   position: relative;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
 }
 .share-control label { display: inline-flex; align-items: center; gap: 4px; }
@@ -1003,7 +1007,7 @@ body {
   .workbench-toolbar {
     grid-template-areas:
       "state state" "readout readout" "board board"
-      "firmware firmware" "buttons buttons" "speed debug"
+      "firmware firmware" "saved saved" "buttons buttons" "speed debug"
       "share share" "hint hint";
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px 12px;
@@ -1011,6 +1015,8 @@ body {
   }
   .toolbar-setup, .toolbar-run { display: contents; }
   .share-control { min-width: 0; flex-wrap: wrap; }
+  .state-controls { min-width: 0; flex-wrap: wrap; }
+  .state-controls .notice { position: static; width: 100%; min-width: 0; max-width: none; box-shadow: none; overflow-wrap: anywhere; }
   .share-control .notice { position: static; width: 100%; min-width: 0; max-width: none; box-shadow: none; overflow-wrap: anywhere; }
   .emulator-state { grid-area: state; }
   .tick-display { grid-area: readout; margin: 0 0 4px; white-space: normal; }

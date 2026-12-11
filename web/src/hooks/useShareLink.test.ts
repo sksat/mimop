@@ -32,6 +32,17 @@ beforeEach(() => {
 });
 
 describe("useShareLink", () => {
+  it("requests codec 1 for a v2 link and describes the saved tick", async () => {
+    const bytes = (await import("../share/stateEnvelopeFixture")).stateEnvelope();
+    const saveState = vi.fn().mockResolvedValue({ bytes, tick: 2000000 });
+    const hook = renderHook(() => useShareLink({ board: "pico", source: null, loaded: true, fileName: null,
+      targetSpeed: "unlimited", scenarioSource: "", scenarioTouched: false, saveState }));
+    act(() => hook.result.current.setIncludeState(true));
+    await act(async () => hook.result.current.share());
+    expect(saveState).toHaveBeenCalledExactlyOnceWith(false);
+    expect(await copiedState()).toMatchObject({ v: 2, state: bytes });
+    expect(hook.result.current.status).toMatchObject({ description: expect.stringContaining("state at tick 2,000,000") });
+  });
   it("includes applied analog inputs only with firmware", async () => {
     const source: FirmwareSource = { kind: "sample", sample };
     const analog = new Map([[0, 1650]]);

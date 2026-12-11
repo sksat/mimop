@@ -1,0 +1,54 @@
+import type { Board } from "../wasm";
+
+export class StateEnvelopeError extends Error {
+  name = "StateEnvelopeError";
+}
+
+export interface StateEnvelopeHeader {
+  stateId: string;
+  board: Board | null;
+  codec: number;
+  fingerprint: string | null;
+  storedLen: number;
+  decompressedLen: number;
+}
+
+const boardIds: Record<string, Board> = {
+  "rp-pico": "pico", "rp-pico2": "pico2", "xiao-rp2040": "xiao-rp2040",
+  "xiao-rp2350": "xiao-rp2350", "arduino-uno": "arduino-uno", "nucleo-f411re": "nucleo-f411re",
+};
+
+export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
+  let pos = 0;
+  const take = (count: number): Uint8Array => {
+    if (pos + count > bytes.length) throw new StateEnvelopeError("Truncated state envelope.");
+    const value = bytes.subarray(pos, pos + count);
+    pos += count;
+    return value;
+  };
+  const u8 = () => take(1)[0];
+  const u16 = () => { const value = take(2); return new DataView(value.buffer, value.byteOffset, 2).getUint16(0, true); };
+  const u64 = () => {
+    const value = take(8);
+    const length = new DataView(value.buffer, value.byteOffset, 8).getBigUint64(0, true);
+    return length > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(length);
+  };
+  if (new TextDecoder().decode(take(8)) !== "ESSIUNST") throw new StateEnvelopeError("Bad state envelope magic.");
+  const version = u16();
+  if (version !== 2) throw new StateEnvelopeError(`Unsupported state envelope version ${version}.`);
+  const codec = u8();
+  if (codec !== 1 && codec !== 2) throw new StateEnvelopeError(`Unsupported state codec ${codec}.`);
+  take(4);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let stateId: string;
+  try { stateId = decoder.decode(take(u16())); } catch { throw new StateEnvelopeError("Invalid state id."); }
+  take(u16());
+  take(u16());
+  const flag = u8();
+  if (flag !== 0 && flag !== 1) throw new StateEnvelopeError("Invalid state fingerprint flag.");
+  const fingerprint = flag === 1 ? Array.from(take(32), (byte) => byte.toString(16).padStart(2, "0")).join("") : null;
+  const storedLen = u64();
+  const decompressedLen = u64();
+  if (storedLen > bytes.length - pos - 4 || storedLen < 0) throw new StateEnvelopeError("Truncated state payload.");
+  return { stateId, board: boardIds[stateId] ?? null, codec, fingerprint, storedLen, decompressedLen };
+}

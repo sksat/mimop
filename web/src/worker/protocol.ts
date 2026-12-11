@@ -6,7 +6,9 @@ export type SpeedTarget = number | "unlimited";
 /** Commands sent from the main thread to the emulator worker. */
 export type WorkerCommand =
   | { type: "init"; board: string }
-  | { type: "load_elf"; data: Uint8Array }
+  | { type: "load_elf"; data: Uint8Array; name?: string }
+  | { type: "save_state"; requestId: number; compressed: boolean }
+  | { type: "restore_state"; data: Uint8Array; firmware?: { name: string; bytes: Uint8Array } }
   | { type: "reset" }
   | { type: "board_input"; action: BoardInputAction }
   | { type: "scenario_run"; source: string; seed: string; limitTicks?: number }
@@ -137,6 +139,9 @@ export type WorkerEvent =
    * so the UI never describes RTT for a board that has none.
    */
   | { type: "load_done"; rtt: boolean | null }
+  | { type: "state_saved"; requestId: number; bytes: Uint8Array; tick: number }
+  | { type: "state_error"; requestId?: number; message: string }
+  | { type: "state_restored"; epoch: number; tick: number; firmware: string | null; rtt: boolean | null }
   | { type: "error"; message: string }
   | { type: "warning"; message: string; epoch: number }
   | {
