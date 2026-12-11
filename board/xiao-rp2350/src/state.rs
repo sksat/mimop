@@ -18,7 +18,6 @@ struct BoardState {
 
 impl SaveState for XiaoRp2350System {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
-        self.system.rom_flash_state_unsupported()?;
         let Self {
             firmware_fingerprint,
             system,
@@ -50,7 +49,11 @@ impl SaveState for XiaoRp2350System {
             host_drive_level,
             host_adc,
         } = state;
-        let system = Rp2350System::from_state(soc)?;
+        let rom = match self.system.boot_mode() {
+            essiun_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            essiun_rp2350::bootrom::BootMode::DirectElf => None,
+        };
+        let system = Rp2350System::from_state_with_rom(soc, rom)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
@@ -67,7 +70,13 @@ impl SaveState for XiaoRp2350System {
 impl XiaoRp2350System {
     pub fn fork(&self) -> Result<Self, StateError> {
         let bytes = self.save_state()?;
-        let mut fork = Self::new();
+        let mut fork = Self::with_errata(self.system.errata_config())
+            .map_err(|e| StateError::InvalidState(e.to_string()))?;
+        if let essiun_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
+            fork.system
+                .set_boot_mode(essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
+                .map_err(StateError::InvalidState)?;
+        }
         fork.restore_state(&bytes)?;
         Ok(fork)
     }
@@ -88,7 +97,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "79956fd0775bd01beeab604653077a172adaa1c3fd0dc82d36c570614e77e453",
+            hash, "c0d171568b2b01efdb8ffd0cd1f7469e016a1ec65c8113697a1e649e05ac872d",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -129,7 +138,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "60285e06d6f2659faee4f2ed3de8b9ae679fd8f298984bca78ef465cd5d26cb9",
+            hash, "4bd783f23804a6d4a0463d5bba40c0af00767cb4c7a136ff7dbbc7f67dd87ed3",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

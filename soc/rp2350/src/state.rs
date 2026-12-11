@@ -19,6 +19,8 @@ pub const RP2350_STATE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2350State {
+    pub(crate) boot_rom_sha256: Option<[u8; 32]>,
+    pub(crate) image_loaded: bool,
     pub(crate) variant: ChipVariant,
     pub(crate) errata: ErrataSet,
     pub(crate) e19_watchdog_hang: bool,
@@ -57,6 +59,96 @@ pub struct Rp2350State {
 mod tests {
     use super::*;
     use essiun_core::state::{SaveState, StateError};
+
+    #[test]
+    fn rom_flash_requires_matching_rom_and_continues() {
+        use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
+        let mut bytes = vec![0; ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        bytes[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let rom = BootRom::new(&bytes).unwrap();
+        let mut original = Rp2350System::new();
+        original
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        original.run_until(Tick(20));
+        assert_eq!(original.to_state().unwrap().bus.rom().size(), 0);
+        let saved = original.save_state().unwrap();
+        assert!(saved.len() < 100_000 + original.bus.xip().size());
+        let mut missing = Rp2350System::new();
+        assert!(
+            missing
+                .restore_state(&saved)
+                .unwrap_err()
+                .to_string()
+                .contains("must be supplied")
+        );
+        bytes[0x200] = 1;
+        let mut wrong = Rp2350System::new();
+        wrong
+            .set_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap()))
+            .unwrap();
+        assert!(
+            wrong
+                .restore_state(&saved)
+                .unwrap_err()
+                .to_string()
+                .contains("SHA-256 mismatch")
+        );
+        let mut restored = Rp2350System::new();
+        restored.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(restored.save_state().unwrap(), saved);
+        original.run_until(Tick(40));
+        restored.run_until(Tick(40));
+        assert_eq!(
+            restored.save_state().unwrap(),
+            original.save_state().unwrap()
+        );
+        assert_eq!(
+            original.fork().unwrap().save_state().unwrap(),
+            original.save_state().unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_inconsistent_boot_components() {
+        use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
+        let mut direct = Rp2350System::new().to_state().unwrap();
+        direct.periph.qmi = Some(crate::qmi::Qmi::with_capacity(4 * 1024 * 1024));
+        assert!(matches!(
+            Rp2350System::from_state(direct),
+            Err(StateError::InvalidState(_))
+        ));
+        let mut direct_sau = Rp2350System::new().to_state().unwrap();
+        direct_sau.scs0.sau = Some(crate::security::Sau::default());
+        assert!(matches!(
+            Rp2350System::from_state(direct_sau),
+            Err(StateError::InvalidState(_))
+        ));
+
+        let mut bytes = vec![0; ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        let rom = BootRom::new(bytes).unwrap();
+        let mut sys = Rp2350System::new();
+        sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        let mut missing_qmi = sys.to_state().unwrap();
+        missing_qmi.periph.qmi = None;
+        assert!(matches!(
+            Rp2350System::from_state_with_rom(missing_qmi, Some(&rom)),
+            Err(StateError::InvalidState(_))
+        ));
+        let mut wrong_flash = sys.to_state().unwrap();
+        wrong_flash.periph.qmi.as_mut().unwrap().flash.capacity -= 1;
+        assert!(matches!(
+            Rp2350System::from_state_with_rom(wrong_flash, Some(&rom)),
+            Err(StateError::InvalidState(_))
+        ));
+    }
 
     #[test]
     fn rejects_invalid_geometry() {

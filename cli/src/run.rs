@@ -19,6 +19,10 @@ use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
 use essiun_rp2040::system::Rp2040System;
+use essiun_rp2350::bootrom::{
+    BootMode as Rp2350BootMode, BootRom as Rp2350BootRom, BootRomError as Rp2350BootRomError,
+    ROM_SIZE as RP2350_ROM_SIZE,
+};
 use essiun_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use essiun_wave::replay::{InputSchedule, apply};
 use essiun_wave::session::{Session, SessionOptions};
@@ -63,7 +67,7 @@ fn board_id(board: Board) -> &'static str {
     }
 }
 
-/// RP2040 startup path.
+/// RP2040 and RP2350 startup path.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum BootArg {
     #[default]
@@ -133,7 +137,7 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value_t = BootArg::Direct, conflicts_with = "load_state")]
     pub boot: BootArg,
 
-    /// RP2040 16 KiB mask ROM image; also required to restore a matching RomFlash state (or ESSIUN_RP2040_BOOTROM).
+    /// RP2040 or RP2350 mask ROM image; required to restore a matching RomFlash state.
     #[arg(long)]
     pub bootrom: Option<PathBuf>,
 
@@ -362,6 +366,14 @@ pub(crate) trait CliBoard:
 
     fn set_rp2040_boot_mode(&mut self, _mode: BootMode) -> Result<(), String> {
         Err("--boot rom-flash is not supported for this board".into())
+    }
+
+    fn set_rp2350_boot_mode(&mut self, _mode: Rp2350BootMode) -> Result<(), String> {
+        Err("--boot rom-flash is not supported for this board".into())
+    }
+
+    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+        None
     }
 
     /// Optional: downcast to RP2040 SoC (immutable).
@@ -609,6 +621,12 @@ impl CliBoard for XiaoRp2040System {
 }
 
 impl CliBoard for Pico2System {
+    fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
+        self.soc_mut().set_boot_mode(mode)
+    }
+    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+        Some(self.soc())
+    }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         Pico2System::set_firmware_fingerprint(self, fingerprint);
     }
@@ -629,6 +647,9 @@ impl CliBoard for Pico2System {
         output::print_rp2350_trace_line(self.soc(), regs);
     }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
+            return load_rp2350_rom_flash(self.soc_mut(), data, args);
+        }
         BoardSystemTrait::load_elf(self, data)
             .map_err(|e| format!("failed to load firmware: {}", e))?;
         if args.verbose {
@@ -643,6 +664,12 @@ impl CliBoard for Pico2System {
 }
 
 impl CliBoard for XiaoRp2350System {
+    fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
+        self.soc_mut().set_boot_mode(mode)
+    }
+    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+        Some(self.soc())
+    }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         XiaoRp2350System::set_firmware_fingerprint(self, fingerprint);
     }
@@ -663,6 +690,9 @@ impl CliBoard for XiaoRp2350System {
         output::print_rp2350_trace_line(self.soc(), regs);
     }
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
+            return load_rp2350_rom_flash(self.soc_mut(), data, args);
+        }
         BoardSystemTrait::load_elf(self, data)
             .map_err(|e| format!("failed to load firmware: {}", e))?;
         if args.verbose {
@@ -778,6 +808,89 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
         .or_else(|| std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from))
         .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2040_BOOTROM")?;
     Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
+}
+
+fn load_rp2350_boot_rom(path: &std::path::Path, verbose: bool) -> Result<Rp2350BootRom, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("failed to read boot ROM {}: {e}", path.display()))?;
+    let rom = Rp2350BootRom::new(bytes).map_err(|e| match e {
+        Rp2350BootRomError::WrongSize(size) => format!(
+            "boot ROM {} has wrong size: {size} bytes (expected {RP2350_ROM_SIZE})",
+            path.display()
+        ),
+        Rp2350BootRomError::InvalidHeader => format!(
+            "boot ROM {} has invalid RP2350 reset vectors or signature",
+            path.display()
+        ),
+    })?;
+    if verbose {
+        eprintln!("RP2350 boot ROM SHA-256: {}", rom.sha256_hex());
+        if let Some(known) = rom.identify() {
+            eprintln!("RP2350 boot ROM: {}", known.name);
+        }
+    }
+    if rom.identify().is_none() {
+        eprintln!(
+            "warning: unknown RP2350 boot ROM SHA-256 {}",
+            rom.sha256_hex()
+        );
+    }
+    Ok(rom)
+}
+
+fn load_rp2350_rom_flash(
+    sys: &mut essiun_rp2350::system::Rp2350System,
+    data: &[u8],
+    args: &RunArgs,
+) -> Result<(), String> {
+    let path = args.firmware.as_ref().ok_or("firmware file is required")?;
+    if is_elf(data) || path.extension().is_some_and(|e| e == "elf") {
+        sys.load_elf(data).map_err(|e| e.to_string())?;
+    } else if is_uf2(data) || path.extension().is_some_and(|e| e == "uf2") {
+        if !data.len().is_multiple_of(UF2_BLOCK_SIZE) {
+            return Err(format!(
+                "UF2 file size ({}) is not a multiple of 512",
+                data.len()
+            ));
+        }
+        for (i, block) in data.chunks_exact(UF2_BLOCK_SIZE).enumerate() {
+            let word =
+                |offset: usize| u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap());
+            if word(0) != UF2_MAGIC_START0
+                || word(4) != UF2_MAGIC_START1
+                || word(508) != UF2_MAGIC_END
+            {
+                return Err(format!("UF2 block {i} has invalid magic"));
+            }
+            let size = word(16) as usize;
+            if size > 476 {
+                return Err(format!("UF2 block {i} payload size {size} exceeds maximum"));
+            }
+            let address = word(12);
+            load_rp2350_flash_bytes(sys, address, &block[32..32 + size])?;
+        }
+    } else {
+        let address = args
+            .load_addr
+            .ok_or("raw binary requires --load-addr (e.g. --load-addr 0x10000000)")?;
+        load_rp2350_flash_bytes(sys, address, data)?;
+    }
+    Ok(())
+}
+
+fn load_rp2350_flash_bytes(
+    sys: &mut essiun_rp2350::system::Rp2350System,
+    address: u32,
+    data: &[u8],
+) -> Result<(), String> {
+    let end = address as u64 + data.len() as u64;
+    if address < 0x1000_0000 || end > 0x1000_0000u64 + sys.bus.xip().size() as u64 {
+        return Err(format!(
+            "rom-flash requires a flash-range payload: 0x{address:08X} ({} bytes)",
+            data.len()
+        ));
+    }
+    sys.load_flash_bytes(address, data)
 }
 
 fn load_boot_rom(path: &std::path::Path, verbose: bool) -> Result<BootRom, String> {
@@ -1127,14 +1240,18 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .into(),
         );
     }
-    let boot_mode = if state_bytes.is_some() {
+    let boot_mode = if state_bytes.is_some()
+        || (matches!(board, Board::Pico2 | Board::XiaoRp2350) && args.boot == BootArg::RomFlash)
+    {
         BootMode::DirectElf
     } else {
         resolve_boot_mode(args, board)?
     };
     let restore_variant = if state_bytes.is_some()
-        && matches!(board, Board::Pico | Board::XiaoRp2040)
-    {
+        && matches!(
+            board,
+            Board::Pico | Board::XiaoRp2040 | Board::Pico2 | Board::XiaoRp2350
+        ) {
         let header = essiun_core::state::peek_state_header(state_bytes.as_ref().unwrap())
             .map_err(|e| e.to_string())?;
         let variant: essiun_rp_common::errata::ChipVariant = postcard::from_bytes(&header.variant)
@@ -1151,6 +1268,21 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
+    if state_bytes.is_none() && matches!(board, Board::Pico2 | Board::XiaoRp2350) {
+        if args.boot == BootArg::RomFlash {
+            let path = args
+                .bootrom
+                .clone()
+                .or_else(|| std::env::var_os("ESSIUN_RP2350_BOOTROM").map(PathBuf::from))
+                .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2350_BOOTROM")?;
+            sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(load_rp2350_boot_rom(
+                &path,
+                args.verbose,
+            )?))?;
+        } else if args.bootrom.is_some() {
+            return Err("--bootrom requires --boot rom-flash".into());
+        }
+    }
     if let Some(policy) = args.mmio {
         BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--mmio: {e}"))?;
@@ -1158,11 +1290,14 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let data = if let Some(bytes) = &state_bytes {
         let mut env_rom_error = None;
         if let Some(path) = &args.bootrom {
-            if !matches!(board, Board::Pico | Board::XiaoRp2040) {
-                return Err("--bootrom is supported only for RP2040 states".into());
+            match board {
+                Board::Pico | Board::XiaoRp2040 => sys
+                    .set_rp2040_boot_mode(BootMode::RomFlash(load_boot_rom(path, args.verbose)?))?,
+                Board::Pico2 | Board::XiaoRp2350 => sys.set_rp2350_boot_mode(
+                    Rp2350BootMode::RomFlash(load_rp2350_boot_rom(path, args.verbose)?),
+                )?,
+                _ => return Err("--bootrom is supported only for RP2040 and RP2350 states".into()),
             }
-            let rom = load_boot_rom(path, args.verbose)?;
-            sys.set_rp2040_boot_mode(BootMode::RomFlash(rom))?;
         } else if matches!(board, Board::Pico | Board::XiaoRp2040)
             && let Some(path) = std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from)
         {
@@ -1171,6 +1306,17 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             if let Err(reason) = result {
                 env_rom_error = Some(format!(
                     "ESSIUN_RP2040_BOOTROM {} was not used: {reason}",
+                    path.display()
+                ));
+            }
+        } else if matches!(board, Board::Pico2 | Board::XiaoRp2350)
+            && let Some(path) = std::env::var_os("ESSIUN_RP2350_BOOTROM").map(PathBuf::from)
+        {
+            let result = load_rp2350_boot_rom(&path, args.verbose)
+                .and_then(|rom| sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(rom)));
+            if let Err(reason) = result {
+                env_rom_error = Some(format!(
+                    "ESSIUN_RP2350_BOOTROM {} was not used: {reason}",
                     path.display()
                 ));
             }
@@ -1186,6 +1332,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             && sys
                 .as_rp2040()
                 .is_some_and(|soc| matches!(soc.boot_mode(), BootMode::DirectElf))
+            || args.bootrom.is_some()
+                && sys
+                    .as_rp2350()
+                    .is_some_and(|soc| matches!(soc.boot_mode(), Rp2350BootMode::DirectElf))
         {
             return Err("--bootrom was supplied for a DirectElf state".into());
         }

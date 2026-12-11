@@ -1,4 +1,5 @@
 use essiun_core::board::BoardSystem;
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use essiun_rp_pico2::Pico2System;
@@ -25,6 +26,55 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     assert!(!direct.is_halted(), "{:?}", direct.halt_reason());
     assert_eq!(flash.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
     assert_eq!(direct.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
+}
+
+#[test]
+fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let mut original = Pico2System::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+    original.load_elf(&fw.hello_serial).unwrap();
+    for _ in 0..100_000 {
+        let qmi = original.system.periph.qmi.as_ref().unwrap();
+        if qmi.direct_enabled() && qmi.cs0_asserted() {
+            break;
+        }
+        assert!(original.step_one(), "{:?}", original.halt_reason());
+    }
+    let qmi = original.system.periph.qmi.as_ref().unwrap();
+    assert!(qmi.direct_enabled() && qmi.cs0_asserted());
+    let direct_size = Pico2System::new().save_state().unwrap().len();
+    let rom_size = original.save_state().unwrap().len();
+    assert_eq!(
+        original.fork().unwrap().save_state().unwrap(),
+        original.save_state().unwrap()
+    );
+    eprintln!("Pico 2 state bytes: RomFlash={rom_size}, DirectElf={direct_size}");
+    for milestone in 0..3 {
+        if milestone == 1 {
+            original.run_until(Tick(2_000_000));
+        }
+        if milestone == 2 {
+            original.system.inject_watchdog_reset();
+        }
+        let saved = original.save_state().unwrap();
+        let mut restored = Pico2System::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(restored.save_state().unwrap(), saved);
+        let end = Tick(original.current_tick().0 + 1000);
+        original.run_until(end);
+        restored.run_until(end);
+        assert_eq!(
+            original.save_state().unwrap(),
+            restored.save_state().unwrap()
+        );
+        assert_eq!(original.drain_uart_tx(0), restored.drain_uart_tx(0));
+    }
 }
 
 fn blink_edges(mut board: Pico2System) -> Vec<(u64, bool)> {

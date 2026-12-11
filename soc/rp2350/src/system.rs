@@ -698,7 +698,6 @@ pub struct Peripherals {
     /// PWM pad drive is constant until this quiet window's event deadline.
     #[serde(skip)]
     quiet_pwm: (u64, u64),
-    #[serde(skip)]
     pub qmi: Option<crate::qmi::Qmi>,
 }
 
@@ -725,7 +724,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pwm_written: _,
             quiet_pwm: _,
             sysctrl,
-            qmi: _,
+            qmi,
             sio,
             io_bank0,
             uart0,
@@ -748,6 +747,13 @@ impl essiun_core::state::RestoreState for Peripherals {
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
             pio0, pio1, pio2, hstx
         );
+        if let Some(qmi) = qmi
+            && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
+        {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "QMI flash size mismatch".into(),
+            ));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {
@@ -2350,16 +2356,6 @@ impl Rp2350System {
         self.bus.xip_mut().load(address, data);
         self.image_loaded = true;
         Ok(())
-    }
-
-    pub fn rom_flash_state_unsupported(&self) -> Result<(), essiun_core::state::StateError> {
-        if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-            Err(essiun_core::state::StateError::Unsupported(
-                "RomFlash state is not supported yet".into(),
-            ))
-        } else {
-            Ok(())
-        }
     }
 
     /// Report model leniencies used while running this system.
@@ -13399,7 +13395,6 @@ impl essiun_core::state::SaveState for Rp2350System {
         &self,
         codec: essiun_core::state::StateCodec,
     ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        self.rom_flash_state_unsupported()?;
         essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2350",
@@ -13419,7 +13414,11 @@ impl essiun_core::state::SaveState for Rp2350System {
             "essiun-rp2350",
             crate::state::RP2350_STATE_SCHEMA_VERSION,
         )?;
-        let new = Self::from_state(state)?;
+        let boot_rom = match &self.boot_mode {
+            bootrom::BootMode::RomFlash(rom) => Some(rom),
+            bootrom::BootMode::DirectElf => None,
+        };
+        let new = Self::from_state_with_rom(state, boot_rom)?;
         let variant = postcard::to_allocvec(&new.variant)
             .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
@@ -13434,7 +13433,6 @@ impl essiun_core::state::SaveState for Rp2350System {
 
 impl Rp2350System {
     pub fn to_state(&self) -> Result<crate::state::Rp2350State, essiun_core::state::StateError> {
-        self.rom_flash_state_unsupported()?;
         let Self {
             variant,
             errata,
@@ -13459,8 +13457,8 @@ impl Rp2350System {
             wfi_sleeping,
             irq_lines,
             boot_protocol,
-            boot_mode: _,
-            image_loaded: _,
+            boot_mode,
+            image_loaded,
             boot_target,
             rcp,
             global_monitor,
@@ -13531,13 +13529,24 @@ impl Rp2350System {
             pio2,
             hstx,
         ); // every peripheral is retained in the typed aggregate
+        let mut bus = bus.clone();
+        let boot_rom_sha256 = match boot_mode {
+            bootrom::BootMode::RomFlash(rom) => {
+                *bus.rom_mut() =
+                    essiun_rp_common::memory::FlatMemory::new(RP2350_MEMORY_MAP.rom_base, 0, true);
+                Some(rom.sha256())
+            }
+            bootrom::BootMode::DirectElf => None,
+        };
         Ok(crate::state::Rp2350State {
+            boot_rom_sha256,
+            image_loaded: *image_loaded,
             variant: *variant,
             errata: *errata,
             e19_watchdog_hang: *e19_watchdog_hang,
             core0: core0.clone(),
             core1: core1.clone(),
-            bus: bus.clone(),
+            bus,
             lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
             periph: periph.clone(),
             dma: dma.clone(),
@@ -13570,7 +13579,62 @@ impl Rp2350System {
     pub fn from_state(
         state: crate::state::Rp2350State,
     ) -> Result<Self, essiun_core::state::StateError> {
+        Self::from_state_with_rom(state, None)
+    }
+
+    pub fn from_state_with_rom(
+        mut state: crate::state::Rp2350State,
+        boot_rom: Option<&bootrom::BootRom>,
+    ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
+        let rom_mode = if let Some(expected) = state.boot_rom_sha256 {
+            let expected_hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+            let rom = boot_rom.ok_or_else(|| {
+                StateError::InvalidState(format!(
+                    "RP2350 boot ROM SHA-256 {expected_hex} must be supplied to restore this state"
+                ))
+            })?;
+            if rom.sha256() != expected {
+                return Err(StateError::InvalidState(format!(
+                    "RP2350 boot ROM SHA-256 mismatch: state requires {expected_hex}, supplied {}",
+                    rom.sha256_hex()
+                )));
+            }
+            if state.bus.rom().size() != 0
+                || state.periph.qmi.is_none()
+                || !state.periph.sysctrl.rom.enabled
+                || !matches!(state.core0, CpuCore::Arm(_))
+                || !matches!(state.core1, CpuCore::Arm(_))
+                || state.scs0.sau.is_none()
+                || state.scs1.sau.is_none()
+                || rom.version() != state.variant.bootrom_version()
+            {
+                return Err(StateError::InvalidState(
+                    "RP2350 RomFlash state components".into(),
+                ));
+            }
+            *state.bus.rom_mut() = essiun_rp_common::memory::FlatMemory::new(
+                RP2350_MEMORY_MAP.rom_base,
+                crate::bootrom::ROM_SIZE,
+                true,
+            );
+            state
+                .bus
+                .rom_mut()
+                .load(RP2350_MEMORY_MAP.rom_base, rom.bytes());
+            bootrom::BootMode::RomFlash(rom.clone())
+        } else {
+            if state.periph.qmi.is_some()
+                || state.periph.sysctrl.rom.enabled
+                || state.scs0.sau.is_some()
+                || state.scs1.sau.is_some()
+            {
+                return Err(StateError::InvalidState(
+                    "RP2350 DirectElf state contains RomFlash components".into(),
+                ));
+            }
+            bootrom::BootMode::DirectElf
+        };
         let arch = ArchSel {
             core0: if matches!(state.core0, CpuCore::Arm(_)) {
                 Arch::Arm
@@ -13592,6 +13656,8 @@ impl Rp2350System {
             return Err(StateError::InvalidState("RP2350 errata".into()));
         }
         system.variant = state.variant;
+        system.boot_mode = rom_mode;
+        system.image_loaded = state.image_loaded;
         system.errata = state.errata;
         system.e19_watchdog_hang = state.e19_watchdog_hang;
         system.core0 = state.core0;
@@ -13636,7 +13702,12 @@ impl Rp2350System {
         system.halt_reason = state.halt_reason;
         let map = RP2350_MEMORY_MAP;
         if system.bus.rom().size() != map.rom_size
-            || system.bus.xip().size() != map.xip_size
+            || (system.bus.xip().size() != map.xip_size
+                && system
+                    .periph
+                    .qmi
+                    .as_ref()
+                    .is_none_or(|q| q.flash_size(&system.bus) != map.xip_size))
             || system.bus.sram().size() != map.sram_size
             || system.bus.rom().base() != map.rom_base
             || system.bus.xip().base() != map.xip_base
@@ -13656,9 +13727,15 @@ impl Rp2350System {
         {
             return Err(StateError::InvalidState("RP2350 state geometry".into()));
         }
+        if let Some(qmi) = &system.periph.qmi {
+            qmi.validate_restored(&system.bus)
+                .map_err(StateError::InvalidState)?;
+        }
         essiun_core::state::RestoreState::validate_restored(&system.periph)?;
         essiun_core::state::RestoreState::validate_restored(&system.mpu0)?;
         essiun_core::state::RestoreState::validate_restored(&system.mpu1)?;
+        essiun_core::state::RestoreState::validate_restored(&system.scs0.ns_mpu)?;
+        essiun_core::state::RestoreState::validate_restored(&system.scs1.ns_mpu)?;
         essiun_core::state::RestoreState::validate_restored(&system.dma)?;
         for pio in [
             &mut system.periph.pio0,
@@ -13670,13 +13747,18 @@ impl Rp2350System {
         essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);
+        essiun_core::state::RestoreState::rebuild_caches(&mut system.scs1.ns_mpu);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
         Ok(system)
     }
 
     /// Fork architectural state; host HSTX trace recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
-        self.rom_flash_state_unsupported()?;
-        Self::from_state(self.to_state()?)
+        let rom = match &self.boot_mode {
+            bootrom::BootMode::RomFlash(rom) => Some(rom),
+            bootrom::BootMode::DirectElf => None,
+        };
+        Self::from_state_with_rom(self.to_state()?, rom)
     }
 }

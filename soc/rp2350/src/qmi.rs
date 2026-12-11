@@ -63,6 +63,29 @@ impl Default for Qmi {
 }
 
 impl Qmi {
+    pub(crate) fn validate_restored(&self, bus: &SimpleBus) -> Result<(), String> {
+        if self.rx.len() > 4 || self.tx.len() > 4 {
+            return Err("QMI direct FIFO level exceeds four entries".into());
+        }
+        let storage_valid = match &self.parked_flash {
+            Some(flash) => {
+                flash.base() == 0x1000_0000
+                    && flash.size() == self.flash.capacity
+                    && flash.is_read_only()
+                    && bus.xip().size() == 0
+            }
+            None => bus.xip().size() == self.flash.capacity,
+        };
+        if !storage_valid
+            || self.cache_ram.base() != 0x13ff_c000
+            || self.cache_ram.size() != 0x4000
+            || self.cache_ram.is_read_only()
+        {
+            return Err("QMI flash or cache geometry is invalid".into());
+        }
+        Ok(())
+    }
+
     pub fn reset_controller(&mut self) {
         let flash = std::mem::take(&mut self.flash);
         let parked_flash = self.parked_flash.take();
@@ -414,6 +437,16 @@ impl Qmi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_oversized_restored_direct_fifo() {
+        let mut qmi = Qmi::with_capacity(4 * 1024 * 1024);
+        let bus = crate::system::Rp2350System::new().bus;
+        for _ in 0..5 {
+            qmi.rx.push_back(0);
+        }
+        assert!(qmi.validate_restored(&bus).unwrap_err().contains("FIFO"));
+    }
     #[test]
     fn tx_fifo_accepts_command_before_direct_mode_is_enabled() {
         let mut q = Qmi::default();

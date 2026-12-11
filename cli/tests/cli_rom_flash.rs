@@ -377,7 +377,7 @@ fn boot_flags_and_errors() {
             String::from_utf8_lossy(&from_env.stderr)
                 .contains("wrong size: 4 bytes (expected 16384)")
         );
-        for board in ["pico2", "xiao-rp2350", "arduino-uno", "nucleo-f411re"] {
+        for board in ["arduino-uno", "nucleo-f411re"] {
             let unsupported = invoke(&[subcommand, fw, "--board", board, "--boot", "rom-flash"]);
             assert_eq!(unsupported.status.code(), Some(2));
             assert!(

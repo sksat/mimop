@@ -18,7 +18,6 @@ struct BoardState {
 
 impl SaveState for Pico2System {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
-        self.system.rom_flash_state_unsupported()?;
         let Self {
             firmware_fingerprint,
             system,
@@ -50,7 +49,11 @@ impl SaveState for Pico2System {
             host_drive_level,
             host_adc,
         } = state;
-        let system = Rp2350System::from_state(soc)?;
+        let rom = match self.system.boot_mode() {
+            essiun_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            essiun_rp2350::bootrom::BootMode::DirectElf => None,
+        };
+        let system = Rp2350System::from_state_with_rom(soc, rom)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
@@ -67,7 +70,13 @@ impl SaveState for Pico2System {
 impl Pico2System {
     pub fn fork(&self) -> Result<Self, StateError> {
         let bytes = self.save_state()?;
-        let mut fork = Self::new();
+        let mut fork = Self::with_errata(self.system.errata_config())
+            .map_err(|e| StateError::InvalidState(e.to_string()))?;
+        if let essiun_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
+            fork.system
+                .set_boot_mode(essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
+                .map_err(StateError::InvalidState)?;
+        }
         fork.restore_state(&bytes)?;
         Ok(fork)
     }
@@ -79,6 +88,28 @@ mod format_tests {
     use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
+    fn rom_flash_fork_preserves_selected_stepping() {
+        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use essiun_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
+        use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
+        let variant =
+            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
+        let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+        let mut image = vec![0; ROM_SIZE];
+        image[..4].copy_from_slice(&0xf000_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0xa1u32.to_le_bytes());
+        image[0x10..0x14].copy_from_slice(b"Mu\x02\x02");
+        board
+            .system
+            .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+            .unwrap();
+        assert_eq!(
+            board.fork().unwrap().save_state().unwrap(),
+            board.save_state().unwrap()
+        );
+    }
+
+    #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 3);
         let bytes = Pico2System::new().save_state().unwrap();
@@ -88,7 +119,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "60de9c9914083de061e1d6a741f3ca8e0c614d848f267674085516463f82b4a0",
+            hash, "d8e3d62fc48f30677dff59f03fc11fdcab0d7f46a4acee210b686adf424ae6dd",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

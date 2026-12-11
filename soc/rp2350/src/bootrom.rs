@@ -698,24 +698,15 @@ mod identity_tests {
     }
 
     #[test]
-    fn watchdog_restart_uses_rom_vectors_and_state_is_refused() {
+    fn watchdog_restart_uses_rom_vectors_and_state_round_trips() {
         use crate::system::CpuCore;
         use essiun_core::state::SaveState;
         let mut sys = crate::system::Rp2350System::new();
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
             .unwrap();
-        assert!(
-            sys.save_state()
-                .unwrap_err()
-                .to_string()
-                .contains("RomFlash state is not supported yet")
-        );
-        assert!(
-            sys.fork()
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("RomFlash state is not supported yet")
+        assert_eq!(
+            sys.fork().unwrap().save_state().unwrap(),
+            sys.save_state().unwrap()
         );
         if let CpuCore::Arm(core) = &mut sys.core0 {
             core.reg.set_pc(0x1234);

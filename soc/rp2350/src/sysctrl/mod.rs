@@ -49,7 +49,6 @@ pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SysCtrl {
-    #[serde(skip)]
     pub rom: RomMmio,
     pub clocks: Clocks,
     pub resets: Resets,

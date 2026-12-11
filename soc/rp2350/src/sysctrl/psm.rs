@@ -8,7 +8,6 @@ pub const BASE: u32 = 0x4001_8000;
 pub struct Psm {
     regs: [u32; 3],
     pub forced_off: bool,
-    #[serde(skip)]
     proc1_held: bool,
 }
 

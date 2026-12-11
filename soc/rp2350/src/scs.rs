@@ -55,7 +55,6 @@ pub struct Scs {
     /// Secure attribution registers are visible only for RomFlash cores.
     #[serde(default)]
     pub sau: Option<crate::security::Sau>,
-    #[serde(skip)]
     pub ns_mpu: crate::mpu::Mpu,
     vtor: u32,
     aircr_prigroup: u8,
