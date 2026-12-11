@@ -2,7 +2,7 @@
 use crate::NucleoF411reSystem;
 use essiun_core::{
     board_io::GpioDrive,
-    state::{SaveState, StateError, decode_state, encode_state},
+    state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 use essiun_stm32f411::{state::Stm32f411State, system::Stm32f411System};
 
@@ -19,7 +19,7 @@ struct NucleoF411reState {
 }
 
 impl SaveState for NucleoF411reSystem {
-    fn save_state(&self) -> Result<Vec<u8>, StateError> {
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
             system,
@@ -27,7 +27,7 @@ impl SaveState for NucleoF411reSystem {
             button_pressed,
             next_rx_start,
         } = self;
-        encode_state(
+        encode_state_with(
             essiun_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &[],
@@ -41,6 +41,7 @@ impl SaveState for NucleoF411reSystem {
                 button_pressed: *button_pressed,
                 next_rx_start: *next_rx_start,
             },
+            codec,
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {

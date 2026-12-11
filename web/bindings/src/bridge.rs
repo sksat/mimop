@@ -15,23 +15,67 @@ use essiun_core::board_io::BoardInput;
 use essiun_core::board_io::BoardSignals;
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
+use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 use essiun_xiao_rp2350::XiaoRp2350System;
 
+/// Board fingerprint accessors are inherent methods; the bridge needs them
+/// through `dyn WebBoard`.
+pub(crate) trait WebFirmwareFingerprint {
+    fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
+    fn web_fingerprint(&self) -> Option<[u8; 32]>;
+}
+
+macro_rules! web_fingerprint {
+    ($($board:ty),* $(,)?) => {$ (
+        impl WebFirmwareFingerprint for $board {
+            fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+                self.set_firmware_fingerprint(fingerprint);
+            }
+            fn web_fingerprint(&self) -> Option<[u8; 32]> {
+                self.firmware_fingerprint()
+            }
+        }
+    )* };
+}
+web_fingerprint!(
+    PicoSystem,
+    Pico2System,
+    XiaoRp2040System,
+    XiaoRp2350System,
+    ArduinoUnoSystem,
+    NucleoF411reSystem
+);
+
 /// Interactive input needs `BoardInput` in the default package too; only
 /// scenario signal observation remains feature-gated.
 #[cfg(not(feature = "scenario"))]
-pub(crate) trait WebBoard: BoardSystem + BoardControl + BoardInput {}
+pub(crate) trait WebBoard:
+    BoardSystem + BoardControl + BoardInput + SaveState + WebFirmwareFingerprint
+{
+}
 #[cfg(not(feature = "scenario"))]
-impl<T: BoardSystem + BoardControl + BoardInput> WebBoard for T {}
+impl<T: BoardSystem + BoardControl + BoardInput + SaveState + WebFirmwareFingerprint> WebBoard
+    for T
+{
+}
 /// The scenario runner also needs `BoardSignals`.
 #[cfg(feature = "scenario")]
-pub(crate) trait WebBoard: BoardSystem + BoardControl + BoardInput + BoardSignals {}
+pub(crate) trait WebBoard:
+    BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint
+{
+}
 #[cfg(feature = "scenario")]
-impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals> WebBoard for T {}
+impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint>
+    WebBoard for T
+{
+}
+
+// The largest measured board state (RP2350) is about 4.76 MB raw.
+const MAX_WEB_STATE_BYTES: usize = 8 * 1024 * 1024;
 
 fn push_json_string(json: &mut String, value: &str) {
     json.push('"');
@@ -164,7 +208,45 @@ impl WebSystem {
     /// Arduino UNO).
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
         self.board = Self::create(&self.name)?;
-        self.board.load_firmware(data).map(|_| ())
+        self.board.load_firmware(data).map_err(|e| e.to_string())?;
+        self.board
+            .set_web_fingerprint(Some(firmware_fingerprint(data)));
+        Ok(())
+    }
+
+    pub fn save_state(&self, compressed: bool) -> Result<Vec<u8>, String> {
+        let codec = if compressed {
+            StateCodec::Zstd
+        } else {
+            StateCodec::Postcard
+        };
+        self.board.save_state_with(codec).map_err(|e| e.to_string())
+    }
+
+    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > MAX_WEB_STATE_BYTES {
+            return Err("web state exceeds 8 MiB limit".into());
+        }
+        let header = peek_state_header(bytes).map_err(|e| e.to_string())?;
+        if header.decompressed_len > MAX_WEB_STATE_BYTES as u64 {
+            return Err("web state exceeds 8 MiB decompressed limit".into());
+        }
+        let expected = match self.name.as_str() {
+            "pico" => "rp-pico",
+            "pico2" => "rp-pico2",
+            other => other,
+        };
+        if header.id != expected {
+            return Err(format!(
+                "state board '{}' does not match current board '{}' ({})",
+                header.id, self.name, expected
+            ));
+        }
+        self.board.restore_state(bytes).map_err(|e| e.to_string())
+    }
+
+    pub fn state_fingerprint_matches(&self, data: &[u8]) -> bool {
+        self.board.web_fingerprint() == Some(firmware_fingerprint(data))
     }
 
     /// Report board inputs; BOOTSEL is excluded because it has no SoC-visible
@@ -549,6 +631,139 @@ fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_codecs_round_trip_for_every_board() {
+        for name in [
+            "pico",
+            "pico2",
+            "xiao-rp2040",
+            "xiao-rp2350",
+            "arduino-uno",
+            "nucleo-f411re",
+        ] {
+            let mut source = WebSystem::new(name).unwrap();
+            let firmware = match name {
+                "pico" | "xiao-rp2040" => BLINK_ELF.as_ref(),
+                "nucleo-f411re" => NUCLEO_HELLO_ELF.as_ref(),
+                _ => None,
+            };
+            if let Some(image) = firmware {
+                source.load_elf(image).unwrap();
+            }
+            source.step_batch(10);
+            for compressed in [false, true] {
+                let bytes = source.save_state(compressed).unwrap();
+                let mut target = WebSystem::new(name).unwrap();
+                target.restore_state(&bytes).unwrap();
+                assert_eq!(target.save_state(compressed).unwrap(), bytes, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn state_rejection_preserves_target() {
+        let source = WebSystem::new("pico").unwrap();
+        let bytes = source.save_state(false).unwrap();
+        let mut target = WebSystem::new("arduino-uno").unwrap();
+        let before = target.save_state(false).unwrap();
+        let error = target.restore_state(&bytes).unwrap_err();
+        assert!(error.contains("rp-pico") && error.contains("arduino-uno"));
+        for bad in [&bytes[..bytes.len() - 1], &bytes[..bytes.len() / 2]] {
+            assert!(target.restore_state(bad).is_err());
+        }
+        assert_eq!(target.save_state(false).unwrap(), before);
+    }
+
+    #[test]
+    fn corrupt_and_oversized_states_leave_board_untouched() {
+        let mut target = WebSystem::new("pico").unwrap();
+        let before = target.save_state(true).unwrap();
+        let mut corrupt = before.clone();
+        let pos = corrupt.len() - 5;
+        corrupt[pos] ^= 1;
+        assert!(target.restore_state(&corrupt).is_err());
+        assert!(target.restore_state(&before[..before.len() - 1]).is_err());
+        let mut forged = before.clone();
+        let length_offset =
+            forged.len() - 4 - peek_state_header(&before).unwrap().payload_len as usize - 8;
+        forged[length_offset..length_offset + 8]
+            .copy_from_slice(&((MAX_WEB_STATE_BYTES + 1) as u64).to_le_bytes());
+        let crc = crc32fast::hash(&forged[..forged.len() - 4]);
+        let end = forged.len();
+        forged[end - 4..].copy_from_slice(&crc.to_le_bytes());
+        assert!(
+            target
+                .restore_state(&forged)
+                .unwrap_err()
+                .contains("decompressed")
+        );
+        assert!(
+            target
+                .restore_state(&vec![0; MAX_WEB_STATE_BYTES + 1])
+                .unwrap_err()
+                .contains("8 MiB")
+        );
+        assert_eq!(target.save_state(true).unwrap(), before);
+    }
+
+    #[test]
+    fn loaded_fingerprint_survives_restore() {
+        let Some(elf) =
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+        else {
+            return;
+        };
+        let mut source = WebSystem::new("pico").unwrap();
+        source.load_elf(&elf).unwrap();
+        let bytes = source.save_state(false).unwrap();
+        assert_eq!(
+            peek_state_header(&bytes).unwrap().firmware_fingerprint,
+            Some(firmware_fingerprint(&elf))
+        );
+        let mut target = WebSystem::new("pico").unwrap();
+        target.restore_state(&bytes).unwrap();
+        assert!(target.state_fingerprint_matches(&elf));
+        assert!(!target.state_fingerprint_matches(b"different firmware"));
+    }
+
+    #[test]
+    fn uart_continuation_matches_after_restore() {
+        let pico = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo");
+        let uno = essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello");
+        for (name, image) in [("pico", pico), ("arduino-uno", uno)] {
+            let Some(image) = image else { continue };
+            let mut a = WebSystem::new(name).unwrap();
+            a.load_elf(&image).unwrap();
+            if name == "pico" {
+                a.step_batch(20_000);
+                a.drain_uart_tx(0);
+                // Split while the echoed bytes are still on the paced RX
+                // wire, so in-flight RX state must survive the restore.
+                let pushed = a.push_uart_rx_bytes(0, b"state!");
+                assert_eq!(pushed.accepted, 6, "{name}");
+                a.step_batch(50);
+            } else {
+                // Split part-way through the greeting.
+                a.step_batch(6);
+                a.drain_uart_tx(0);
+            }
+            let saved = a.save_state(true).unwrap();
+            let mut b = WebSystem::new(name).unwrap();
+            b.restore_state(&saved).unwrap();
+            a.step_batch(50_000);
+            b.step_batch(50_000);
+            let tail = a.drain_uart_tx(0);
+            assert!(!tail.is_empty(), "{name}: no output after the split");
+            assert_eq!(tail, b.drain_uart_tx(0), "{name}");
+            assert_eq!(a.current_tick(), b.current_tick(), "{name}");
+            assert_eq!(
+                a.save_state(true).unwrap(),
+                b.save_state(true).unwrap(),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn button_name_json_escaping() {

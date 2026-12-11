@@ -12565,8 +12565,11 @@ mod host_input_contract_tests {
 }
 
 impl essiun_core::state::SaveState for Rp2350System {
-    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state(
+    fn save_state_with(
+        &self,
+        codec: essiun_core::state::StateCodec,
+    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2350",
                 variant: &postcard::to_allocvec(&self.variant)
@@ -12575,6 +12578,7 @@ impl essiun_core::state::SaveState for Rp2350System {
                 firmware_fingerprint: None,
             },
             &self.to_state(),
+            codec,
         )
     }
 

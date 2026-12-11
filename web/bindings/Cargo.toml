@@ -37,6 +37,7 @@ essiun-wave = { path = "../../wave", optional = true }
 serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
+crc32fast.workspace = true
 essiun-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"
 # UI-6: gpio_snapshot_json shape tests parse the emitted JSON to guard

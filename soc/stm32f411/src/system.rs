@@ -971,8 +971,11 @@ impl Stm32f411System {
 }
 
 impl essiun_core::state::SaveState for Stm32f411System {
-    fn save_state(&self) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state(
+    fn save_state_with(
+        &self,
+        codec: essiun_core::state::StateCodec,
+    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-stm32f411",
                 variant: &[],
@@ -980,6 +983,7 @@ impl essiun_core::state::SaveState for Stm32f411System {
                 firmware_fingerprint: None,
             },
             &self.to_state()?,
+            codec,
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {

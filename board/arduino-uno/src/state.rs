@@ -3,7 +3,7 @@ use crate::ArduinoUnoSystem;
 use essiun_atmega328p::{state::Atmega328pStateV1, system::Atmega328pSystem};
 use essiun_core::{
     board_io::GpioDrive,
-    state::{SaveState, StateError, decode_state, encode_state},
+    state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
 const BOARD_ID: &str = "arduino-uno";
@@ -18,7 +18,7 @@ struct ArduinoUnoStateV1 {
 }
 
 impl SaveState for ArduinoUnoSystem {
-    fn save_state(&self) -> Result<Vec<u8>, StateError> {
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
             mmio_policy: _,
@@ -26,7 +26,7 @@ impl SaveState for ArduinoUnoSystem {
             host_drive,
             host_adc,
         } = self;
-        encode_state(
+        encode_state_with(
             essiun_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &[],
@@ -39,6 +39,7 @@ impl SaveState for ArduinoUnoSystem {
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,
             },
+            codec,
         )
     }
 

@@ -1265,6 +1265,7 @@ name = "essiun-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "crc32fast",
  "essiun-arduino-uno",
  "essiun-atmega328p",
  "essiun-circuit",

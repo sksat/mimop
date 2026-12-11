@@ -1,7 +1,7 @@
 //! XIAO RP2040 board state. Circuit devices have mutable runtime state, so attached circuits are rejected.
 
 use essiun_core::board_io::GpioDrive;
-use essiun_core::state::{SaveState, StateError, decode_state, encode_state};
+use essiun_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
 use essiun_rp2040::bootrom::BootMode;
 use essiun_rp2040::state::Rp2040State;
 use essiun_rp2040::system::Rp2040System;
@@ -21,7 +21,7 @@ struct XiaoRp2040State {
 }
 
 impl SaveState for XiaoRp2040System {
-    fn save_state(&self) -> Result<Vec<u8>, StateError> {
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
             system,
@@ -38,7 +38,7 @@ impl SaveState for XiaoRp2040System {
         }
         // Button labels describe circuit devices; without a circuit they have no meaning.
         debug_assert!(button_labels.is_empty());
-        encode_state(
+        encode_state_with(
             essiun_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &essiun_core::state::variant_bytes(&system.variant())?,
@@ -52,6 +52,7 @@ impl SaveState for XiaoRp2040System {
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,
             },
+            codec,
         )
     }
 

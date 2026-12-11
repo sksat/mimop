@@ -9,6 +9,14 @@ const CODEC_POSTCARD: u8 = 1;
 const CODEC_ZSTD: u8 = 2;
 const MAX_PAYLOAD: usize = 256 * 1024 * 1024;
 
+/// Raw postcard supports browser deflate; zstd preserves the CLI file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StateCodec {
+    Postcard = CODEC_POSTCARD,
+    Zstd = CODEC_ZSTD,
+}
+
 /// Parsed envelope metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateHeader {
@@ -133,7 +141,10 @@ pub mod sorted_u32_map {
 /// Save and atomically restore an emulator instance.
 pub trait SaveState {
     /// Save architectural state. Software breakpoints are excluded from the file.
-    fn save_state(&self) -> Result<Vec<u8>, StateError>;
+    fn save_state(&self) -> Result<Vec<u8>, StateError> {
+        self.save_state_with(StateCodec::Zstd)
+    }
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError>;
     /// On error, the target remains unchanged.
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError>;
 }
@@ -156,13 +167,26 @@ pub fn variant_bytes<T: Serialize>(variant: &T) -> Result<Vec<u8>, StateError> {
 
 /// Encode a versioned postcard payload with a CRC32 envelope.
 pub fn encode_state<T: Serialize>(meta: StateMeta<'_>, value: &T) -> Result<Vec<u8>, StateError> {
+    encode_state_with(meta, value, StateCodec::Zstd)
+}
+
+/// Let URL sharing skip zstd work while retaining the same canonical payload.
+pub fn encode_state_with<T: Serialize>(
+    meta: StateMeta<'_>,
+    value: &T,
+    codec: StateCodec,
+) -> Result<Vec<u8>, StateError> {
     let payload = postcard::to_allocvec(value).map_err(|e| StateError::Codec(e.to_string()))?;
-    let stored = ruzstd::encoding::compress_to_vec(
-        payload.as_slice(),
-        ruzstd::encoding::CompressionLevel::Fastest,
-    );
+    let decompressed_len = payload.len();
+    let stored = match codec {
+        StateCodec::Postcard => payload,
+        StateCodec::Zstd => ruzstd::encoding::compress_to_vec(
+            payload.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        ),
+    };
     let version = env!("CARGO_PKG_VERSION");
-    if payload.len() > MAX_PAYLOAD
+    if decompressed_len > MAX_PAYLOAD
         || stored.len() > MAX_PAYLOAD
         || meta.id.len() > u16::MAX as usize
         || meta.variant.len() > u16::MAX as usize
@@ -173,7 +197,7 @@ pub fn encode_state<T: Serialize>(meta: StateMeta<'_>, value: &T) -> Result<Vec<
     let mut out = Vec::with_capacity(64 + meta.id.len() + meta.variant.len() + stored.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
-    out.push(CODEC_ZSTD);
+    out.push(codec as u8);
     out.extend_from_slice(&meta.schema_version.to_le_bytes());
     out.extend_from_slice(&(meta.id.len() as u16).to_le_bytes());
     out.extend_from_slice(meta.id.as_bytes());
@@ -189,7 +213,7 @@ pub fn encode_state<T: Serialize>(meta: StateMeta<'_>, value: &T) -> Result<Vec<
         None => out.push(0),
     }
     out.extend_from_slice(&(stored.len() as u64).to_le_bytes());
-    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(decompressed_len as u64).to_le_bytes());
     out.extend_from_slice(&stored);
     let crc = crc32fast::hash(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -334,6 +358,18 @@ pub fn decode_state<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postcard_codec_round_trips_with_canonical_payload() {
+        let raw = encode_state_with(meta(), &vec![1u8, 2, 3], StateCodec::Postcard).unwrap();
+        let compressed = encode_state(meta(), &vec![1u8, 2, 3]).unwrap();
+        assert_eq!(peek_state_header(&raw).unwrap().codec_id, 1);
+        assert_eq!(decode(&raw).unwrap().1, vec![1, 2, 3]);
+        assert_eq!(
+            state_payload_bytes(&raw).unwrap(),
+            state_payload_bytes(&compressed).unwrap()
+        );
+    }
 
     fn meta() -> StateMeta<'static> {
         StateMeta {

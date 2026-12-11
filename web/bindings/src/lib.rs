@@ -164,6 +164,51 @@ impl EmulatorBridge {
         Ok(())
     }
 
+    /// Browser deflate needs raw postcard bytes; downloaded files retain zstd.
+    pub fn save_state(&self, compressed: bool) -> Result<Vec<u8>, JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .save_state(compressed)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .restore_state(data)
+            .map_err(|e| input_js_error(&e))?;
+        self.rtt_state = None;
+        #[cfg(feature = "scenario")]
+        {
+            self.firmware = None;
+        }
+        Ok(())
+    }
+
+    /// The fingerprint prevents Reset, scenario, or RTT from using a different image.
+    pub fn attach_firmware(&mut self, data: &[u8]) -> bool {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return false;
+        }
+        if !self.system.state_fingerprint_matches(data) {
+            return false;
+        }
+        let scan_range = self.system.rtt_capability().map(|cap| cap.scan_range);
+        self.rtt_state = scan_range.and_then(|range| RttState::from_elf(data, range));
+        #[cfg(feature = "scenario")]
+        {
+            self.firmware = Some(data.to_vec());
+        }
+        true
+    }
+
     pub fn input_capabilities_json(&self) -> String {
         self.system.input_capabilities_json()
     }
@@ -606,6 +651,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn attached_firmware_requires_restored_fingerprint() {
+        let Some(elf) =
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
+        else {
+            return;
+        };
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        bridge.load_elf(&elf).unwrap();
+        let state = bridge.save_state(false).unwrap();
+        bridge.restore_state(&state).unwrap();
+        assert!(!bridge.has_rtt());
+        assert!(!bridge.attach_firmware(b"wrong"));
+        assert!(!bridge.has_rtt());
+        assert!(bridge.attach_firmware(&elf));
+        assert!(bridge.has_rtt());
+    }
+
+    #[test]
     fn input_methods_validate_js_arguments() {
         let mut bridge = EmulatorBridge::new("pico").unwrap();
         assert!(bridge.input_capabilities_json().contains("\"gpioDriveLo\""));
@@ -651,6 +714,7 @@ mod tests {
         };
         let mut bridge = EmulatorBridge::new("pico").unwrap();
         bridge.load_elf(&elf).unwrap();
+        let saved = bridge.save_state(false).unwrap();
         let started: serde_json::Value = serde_json::from_str(
             &bridge
                 .scenario_start(
@@ -662,6 +726,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(started["status"], "running");
+        assert!(bridge.save_state(false).is_err());
+        assert!(bridge.restore_state(&saved).is_err());
+        assert!(!bridge.attach_firmware(&elf));
         let tick = bridge.current_tick();
         assert!(!bridge.step_one());
         assert_eq!(bridge.step_batch(5), 0);
