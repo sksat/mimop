@@ -33,6 +33,7 @@ const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 pub struct NucleoF411reSystem {
     system: Stm32f411System,
     host_drive: GpioDrive,
+    host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
@@ -54,6 +55,7 @@ impl NucleoF411reSystem {
         let mut board = Self {
             system: Stm32f411System::new(None),
             host_drive: GpioDrive::default(),
+            host_adc: [None; 16],
             button_pressed: false,
             next_rx_start: 0,
             firmware_fingerprint: None,
@@ -70,6 +72,11 @@ impl NucleoF411reSystem {
         &mut self.system
     }
     fn apply_inputs(&mut self) {
+        for (channel, volts) in self.host_adc.iter().enumerate() {
+            self.system
+                .bus_mut()
+                .set_analog_input(channel as u8, *volts);
+        }
         for (port_index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = port_index * 16 + pin;
@@ -406,7 +413,7 @@ impl BoardInput for NucleoF411reSystem {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
             buttons: vec!["B1".into()],
-            adc_channels: 0,
+            adc_channels: 0xffff,
             paced_uart_ports: 1,
             reset: true,
         }
@@ -441,6 +448,17 @@ impl BoardInput for NucleoF411reSystem {
         self.apply_inputs();
         Ok(())
     }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if channel >= 16 || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts.clamp(0.0, 3.3) * 1000.0 + 0.5) as u32;
+        self.host_adc[channel as usize] = Some(mv);
+        self.system.bus_mut().set_analog_input(channel, Some(mv));
+        Ok(())
+    }
     fn reset(&mut self) -> Result<(), InputError> {
         // The SoC keeps the queued wire input and virtual time across a
         // reset, so the paced-RX cursor must keep following that queue.
@@ -463,6 +481,9 @@ impl BoardSignals for NucleoF411reSystem {
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
     }
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
+    }
     fn uart_tx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
@@ -473,6 +494,12 @@ impl BoardSignals for NucleoF411reSystem {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
             "LD2" | "LED" => return Some(LED_PIN),
+            "A0" => return Some(0),
+            "A1" => return Some(1),
+            "A2" => return Some(4),
+            "A3" => return Some(16),
+            "A4" => return Some(33),
+            "A5" => return Some(32),
             "B1" | "USER" => return Some(BUTTON_PIN),
             "TX" | "VCP_TX" => return Some(2),
             "RX" | "VCP_RX" => return Some(3),

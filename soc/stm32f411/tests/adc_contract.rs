@@ -1,0 +1,401 @@
+use essiun_core::{bus::BusAccessor, time::Tick};
+use essiun_stm32f411::bus::Stm32f411Bus;
+use essiun_stm32f411::system::Stm32f411System;
+
+const ADC: u32 = 0x4001_2000;
+const RCC: u32 = 0x4002_3800;
+
+fn read(bus: &mut Stm32f411Bus, address: u32) -> u32 {
+    <Stm32f411Bus as BusAccessor<()>>::read32(bus, &(), address).unwrap()
+}
+fn write(bus: &mut Stm32f411Bus, address: u32, value: u32) {
+    <Stm32f411Bus as BusAccessor<()>>::write32(bus, &(), address, value).unwrap();
+}
+fn start(bus: &mut Stm32f411Bus, cr2: u32) {
+    write(bus, ADC + 8, cr2 & !(1 << 30));
+    write(bus, ADC + 8, cr2 | 1 << 30);
+}
+
+#[test]
+fn reset_gate_and_single_conversion_deadline() {
+    let mut bus = Stm32f411Bus::new(None);
+    assert_eq!(read(&mut bus, ADC + 0x24), 0);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    assert_eq!(read(&mut bus, ADC + 0x24), 0xfff);
+    bus.set_analog_input(0, Some(1650));
+    start(&mut bus, 1 | 1 << 30);
+    assert_eq!(bus.next_event(), Some(Tick(30)));
+    bus.set_now(Tick(29));
+    assert_eq!(read(&mut bus, ADC), 1 << 4);
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC) & 2, 2);
+    assert_eq!(read(&mut bus, ADC + 0x4c), 2048);
+    assert_eq!(read(&mut bus, ADC) & 2, 0);
+}
+
+#[test]
+fn resolution_alignment_and_watchdog() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(4, Some(3300));
+    write(&mut bus, ADC + 0x34, 4);
+    write(&mut bus, ADC + 0x24, 0x200);
+    write(&mut bus, ADC + 4, (3 << 24) | (1 << 23) | (1 << 9) | 4);
+    start(&mut bus, 1 | (1 << 11) | (1 << 30));
+    bus.set_now(Tick(18));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0xfc00);
+    assert_ne!(read(&mut bus, ADC) & 1, 0);
+    write(&mut bus, ADC, 0);
+    assert_eq!(read(&mut bus, ADC) & 1, 0);
+}
+
+#[test]
+fn scan_continuous_and_overrun_stops_without_read() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(0));
+    bus.set_analog_input(1, Some(3300));
+    write(&mut bus, ADC + 0x2c, 1 << 20);
+    write(&mut bus, ADC + 0x34, 1 << 5);
+    write(&mut bus, ADC + 4, 1 << 8);
+    start(&mut bus, 1 | 2 | (1 << 10) | (1 << 30));
+    bus.set_now(Tick(90));
+    assert_eq!(read(&mut bus, ADC) & (2 | 32), 2 | 32);
+    assert_eq!(read(&mut bus, ADC + 0x4c), 4095);
+    assert_eq!(bus.next_event(), None);
+}
+
+#[test]
+fn internal_channels_and_host_precedence() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, ADC + 0x34, 17);
+    start(&mut bus, 1 | (1 << 30));
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0);
+    write(&mut bus, ADC + 0x304, 1 << 23);
+    start(&mut bus, 1 | (1 << 30));
+    bus.set_now(Tick(60));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1502);
+    bus.set_analog_input(0, Some(1650));
+    write(&mut bus, ADC + 0x34, 0);
+    start(&mut bus, 1 | (1 << 30));
+    bus.set_now(Tick(90));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 2048);
+}
+
+proptest::proptest! {
+    #[test]
+    fn split_intervals_preserve_adc_result_and_flags(parts in proptest::collection::vec(1u64..80,1..20)) {
+        let setup=|| {let mut bus=Stm32f411Bus::new(None);
+            write(&mut bus,RCC+0x44,1<<8);
+            bus.set_analog_input(0,Some(1234));
+            start(&mut bus,1|2|(1<<10)|(1<<30));
+            bus};
+        let mut whole=setup();let mut split=setup();
+        let end=parts.iter().sum::<u64>();whole.set_now(Tick(end));
+        let mut t=0;for part in parts {t+=part;split.set_now(Tick(t));}
+        proptest::prop_assert_eq!(read(&mut whole,ADC),read(&mut split,ADC));
+        proptest::prop_assert_eq!(read(&mut whole,ADC+0x4c),read(&mut split,ADC+0x4c));
+        proptest::prop_assert_eq!(whole.next_event(),split.next_event());
+    }
+    #[test]
+    fn randomized_adc_completion_trace_matches_tick_service(
+        smp in 0u32..4, res in 0u32..4, pre in 0u32..4,
+        apb in 0u32..4, scan_len in 1u32..4, cont in proptest::bool::ANY,
+        voltages in proptest::collection::vec(0u32..3301, 3),
+        splits in proptest::collection::vec(1u64..40, 1..20),
+    ) {
+        let setup = || {
+            let mut bus = Stm32f411Bus::new(None);
+            write(&mut bus, RCC + 0x44, 1 << 8);
+            write(&mut bus, RCC + 8, (apb + 4) << 13);
+            write(&mut bus, ADC + 0x304, pre << 16);
+            let mut smpr2 = 0;
+            for (ch, mv) in voltages.iter().enumerate() {
+                bus.set_analog_input(ch as u8, Some(*mv));
+                smpr2 |= smp << (3 * ch);
+            }
+            write(&mut bus, ADC + 0x10, smpr2);
+            write(&mut bus, ADC + 0x2c, (scan_len - 1) << 20);
+            write(&mut bus, ADC + 0x34, (2 << 10) | (1 << 5));
+            write(&mut bus, ADC + 4, (res << 24) | if scan_len > 1 { 1 << 8 } else { 0 });
+            start(&mut bus, 1 | (u32::from(cont) << 1) | (1 << 10) | (1 << 30));
+            bus
+        };
+        let mut every = setup();
+        let mut split = setup();
+        let mut trace_every = Vec::new();
+        let mut trace_split = Vec::new();
+        let horizon = 1200;
+        for t in 1..=horizon {
+            every.set_now(Tick(t));
+            if every.adc().peek(0) & 2 != 0 {
+                let sr = every.adc().peek(0);
+                let dr = read(&mut every, ADC + 0x4c);
+                trace_every.push((t, dr, sr));
+            }
+        }
+        let mut t = 0;
+        let mut i = 0;
+        while t < horizon {
+            let due = split.next_event().map(|tick| tick.0).unwrap_or(horizon);
+            let step = splits[i % splits.len()];
+            i += 1;
+            let target = (t + step).min(due).min(horizon);
+            split.set_now(Tick(target));
+            t = target;
+            if split.adc().peek(0) & 2 != 0 {
+                let sr = split.adc().peek(0);
+                let dr = read(&mut split, ADC + 0x4c);
+                trace_split.push((t, dr, sr));
+            }
+        }
+        proptest::prop_assert_eq!(trace_every, trace_split);
+    }
+}
+
+#[test]
+fn dma2_stream0_circular_and_dds() {
+    for dds in [false, true] {
+        let mut bus = Stm32f411Bus::new(None);
+        write(&mut bus, RCC + 0x44, 1 << 8);
+        write(&mut bus, RCC + 0x30, 1 << 22);
+        bus.set_analog_input(0, Some(825));
+        write(&mut bus, 0x4002_6418, 0x4001_204c);
+        write(&mut bus, 0x4002_641c, 0x2000_0000);
+        write(&mut bus, 0x4002_6414, 2);
+        write(&mut bus, 0x4002_6410, 1 | (1 << 8) | (1 << 10) | (1 << 11));
+        start(&mut bus, 1 | 2 | (1 << 8) | ((dds as u32) << 9) | (1 << 30));
+        bus.set_now(Tick(60));
+        assert_eq!(bus.peek(0x2000_0000, 2), Some(1024));
+        assert_eq!(bus.peek(0x2000_0002, 2), Some(1024));
+        bus.set_analog_input(0, Some(1650));
+        bus.set_now(Tick(120));
+        if dds {
+            assert!(bus.next_event().is_some());
+            assert_eq!(bus.peek(0x2000_0000, 2), Some(2048));
+            assert_eq!(bus.peek(0x2000_0002, 2), Some(2048));
+        } else {
+            assert_eq!(read(&mut bus, ADC) & 32, 0);
+            assert_eq!(bus.peek(0x2000_0000, 2), Some(1024));
+            assert_eq!(bus.peek(0x2000_0002, 2), Some(1024));
+        }
+    }
+}
+
+#[test]
+fn rcc_reset_and_unsupported_injected_mode() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, ADC + 0x24, 123);
+    write(&mut bus, RCC + 0x24, 1 << 8);
+    assert_eq!(read(&mut bus, ADC + 0x24), 0);
+    write(&mut bus, RCC + 0x24, 0);
+    assert_eq!(read(&mut bus, ADC + 0x24), 0xfff);
+    write(&mut bus, ADC + 8, 1 << 22);
+    assert!(bus.take_unsupported().unwrap().contains("injected"));
+}
+
+#[test]
+fn apb_adc_prescaler_sampling_and_resolution_timing() {
+    for (apb, pre, smp, res, expected) in [
+        (0, 0, 0, 0, 30),
+        (0b100, 1, 1, 1, 200),
+        (0b101, 2, 2, 2, 864),
+        (0b110, 3, 3, 3, 3968),
+    ] {
+        let mut bus = Stm32f411Bus::new(None);
+        write(&mut bus, RCC + 0x44, 1 << 8);
+        write(&mut bus, RCC + 8, apb << 13);
+        write(&mut bus, ADC + 0x304, pre << 16);
+        write(&mut bus, ADC + 0x10, smp);
+        write(&mut bus, ADC + 4, res << 24);
+        start(&mut bus, 1 | 1 << 30);
+        assert_eq!(
+            bus.next_event(),
+            Some(Tick(expected)),
+            "{apb}/{pre}/{smp}/{res}"
+        );
+        bus.set_now(Tick(expected - 1));
+        assert_eq!(read(&mut bus, ADC) & 2, 0);
+        bus.set_now(Tick(expected));
+        assert_eq!(read(&mut bus, ADC) & 2, 2);
+    }
+}
+
+#[test]
+fn sample_is_latched_before_late_host_change_and_irq_is_level() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(0));
+    write(&mut bus, ADC + 4, 1 << 5);
+    start(&mut bus, 1 | 1 << 30);
+    bus.set_now(Tick(7));
+    bus.set_analog_input(0, Some(3300));
+    bus.set_now(Tick(30));
+    assert!(bus.adc().irq());
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0);
+    assert!(!bus.adc().irq());
+    start(&mut bus, 1 | 1 << 30);
+    bus.set_now(Tick(60));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 4095);
+}
+
+#[test]
+fn dma_overrun_uses_unserved_request_even_without_eocs() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, ADC + 0x2c, 2 << 20);
+    write(&mut bus, ADC + 4, 1 << 8);
+    start(&mut bus, 1 | (1 << 8) | (1 << 30));
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC) & (2 | 32), 0);
+    assert!(bus.adc().dma_request());
+    bus.set_now(Tick(60));
+    assert_ne!(read(&mut bus, ADC) & 32, 0);
+    assert_eq!(bus.next_event(), None);
+}
+
+#[test]
+fn dds_stop_continues_without_overrun_and_dma_toggle_rearms() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, RCC + 0x30, 1 << 22);
+    bus.set_analog_input(0, Some(825));
+    write(&mut bus, 0x4002_6418, ADC + 0x4c);
+    write(&mut bus, 0x4002_641c, 0x2000_0000);
+    write(&mut bus, 0x4002_6414, 1);
+    write(&mut bus, 0x4002_6410, 1 | (1 << 10) | (1 << 11));
+    start(&mut bus, 1 | 2 | (1 << 8) | (1 << 30));
+    bus.set_now(Tick(120));
+    assert_eq!(bus.peek(0x2000_0000, 2), Some(1024));
+    assert_eq!(read(&mut bus, ADC) & 32, 0);
+    assert!(bus.next_event().is_some());
+    assert!(!bus.adc().dma_request());
+    write(&mut bus, ADC + 8, 1 | 2);
+    write(&mut bus, ADC + 8, 1 | 2 | (1 << 8));
+    bus.set_now(Tick(150));
+    assert!(bus.adc().dma_request());
+}
+
+#[test]
+fn simultaneous_adon_and_swstart_requires_second_start() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, ADC + 8, 1 | 1 << 30);
+    assert_eq!(bus.next_event(), None);
+    write(&mut bus, ADC + 8, 1 | 1 << 30);
+    assert_eq!(bus.next_event(), Some(Tick(30)));
+}
+
+#[test]
+fn pull_and_internal_channel_mapping() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, RCC + 0x30, 1);
+    write(&mut bus, 0x4002_000c, 1);
+    start(&mut bus, 1 | 1 << 30);
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 4095);
+    write(&mut bus, 0x4002_000c, 2);
+    start(&mut bus, 1 | 1 << 30);
+    bus.set_now(Tick(60));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0);
+    for (ch, ccr, expected) in [(16, 1 << 23, 0), (18, 1 << 23, 943), (18, 3 << 22, 1024)] {
+        write(&mut bus, ADC + 0x34, ch);
+        write(&mut bus, ADC + 0x304, ccr);
+        start(&mut bus, 1 | 1 << 30);
+        let due = bus.next_event().unwrap();
+        bus.set_now(due);
+        assert_eq!(read(&mut bus, ADC + 0x4c), expected);
+    }
+}
+
+#[test]
+fn unsupported_adc_modes_are_reported() {
+    for (reg, bit) in [
+        (4, 1 << 10),
+        (4, 1 << 12),
+        (4, 1 << 11),
+        (8, 1 << 22),
+        (8, 1 << 28),
+        (8, 1 << 20),
+    ] {
+        let mut bus = Stm32f411Bus::new(None);
+        write(&mut bus, RCC + 0x44, 1 << 8);
+        write(&mut bus, ADC + reg, bit);
+        assert!(
+            bus.take_unsupported().is_some(),
+            "offset={reg:#x} bit={bit:#x}"
+        );
+    }
+}
+
+#[test]
+fn mid_conversion_registers_latch_and_apb_change_syncs() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(1650));
+    bus.set_analog_input(1, Some(3300));
+    start(&mut bus, 1 | 1 << 30);
+    bus.set_now(Tick(5));
+    write(&mut bus, ADC + 0x34, 1);
+    write(&mut bus, ADC + 4, 3 << 24);
+    write(&mut bus, ADC + 0x10, 7);
+    write(&mut bus, RCC + 8, 0b100 << 13);
+    assert_eq!(bus.next_event(), Some(Tick(57)));
+    bus.set_now(Tick(57));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 2048);
+}
+
+#[test]
+fn irq18_handler_dr_read_has_same_entry_time_in_batches() {
+    let mut image = vec![0xff; 0x120];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0xe7feu16.to_le_bytes());
+    image[0x88..0x8c].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+    for (i, op) in [0x4803u16, 0x6801, 0x4803, 0x6801, 0x4803, 0x6001, 0x4770]
+        .iter()
+        .enumerate()
+    {
+        image[0x100 + i * 2..0x102 + i * 2].copy_from_slice(&op.to_le_bytes());
+    }
+    for (i, address) in [ADC + 0x4c, 0xe000_e018, 0x2000_0000u32].iter().enumerate() {
+        image[0x110 + i * 4..0x114 + i * 4].copy_from_slice(&address.to_le_bytes());
+    }
+    let setup = || {
+        let mut sys = Stm32f411System::new(None);
+        sys.bus_mut().load_flash(0, &image);
+        sys.reset().unwrap();
+        sys.cpu_write32(RCC + 0x44, 1 << 8).unwrap();
+        sys.cpu_write32(0xe000_e100, 1 << 18).unwrap();
+        sys.cpu_write32(0xe000_e014, 0x00ff_ffff).unwrap();
+        sys.cpu_write32(0xe000_e018, 0).unwrap();
+        sys.cpu_write32(0xe000_e010, 5).unwrap();
+        sys.cpu_write32(ADC + 4, 1 << 5).unwrap();
+        sys.cpu_write32(ADC + 8, 1).unwrap();
+        sys.cpu_write32(ADC + 8, 1 | 1 << 30).unwrap();
+        sys
+    };
+    let mut stepped = setup();
+    for _ in 0..100 {
+        assert!(stepped.step_one());
+    }
+    let expected = stepped.bus().peek(0x2000_0000, 4);
+    assert!(expected.is_some_and(|v| v != 0));
+    assert_eq!(stepped.bus().adc().peek(0) & 2, 0);
+    for chunk in [1, 3, 11, 100] {
+        let mut batched = setup();
+        while batched.current_tick().0 < 100 {
+            batched.run_until(Tick((batched.current_tick().0 + chunk).min(100)));
+        }
+        assert_eq!(
+            batched.bus().peek(0x2000_0000, 4),
+            expected,
+            "chunk={chunk}"
+        );
+        assert_eq!(batched.bus().adc().peek(0) & 2, 0);
+    }
+}

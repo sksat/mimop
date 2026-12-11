@@ -14,3 +14,8 @@ pub fn dma_request_usart(
         _ => None,
     }
 }
+
+/// ADC1 is on DMA2 streams 0 and 4, channel 0 (RM0383 Table 28).
+pub fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
+    controller == 1 && (stream == 0 || stream == 4) && channel == 0 && direction == 0
+}

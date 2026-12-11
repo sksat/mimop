@@ -293,6 +293,9 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
             essiun_stm32f411::rcc::PeripheralBlock::Syscfg => {
                 assert_eq!(id, PeripheralId::Syscfg);
             }
+            essiun_stm32f411::rcc::PeripheralBlock::Adc1 => {
+                assert_eq!(id, PeripheralId::Adc1);
+            }
             essiun_stm32f411::rcc::PeripheralBlock::Pwr => {
                 assert_eq!(id, PeripheralId::Pwr);
             }
@@ -312,7 +315,7 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
         }
     }
     assert_eq!(
-        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 8 + 2,
+        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 1 + 8 + 2,
         PeripheralId::ALL.len()
     );
 }

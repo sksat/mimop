@@ -1,5 +1,6 @@
 use essiun_core::time::Tick;
 use essiun_stm32f411::{
+    adc::Adc,
     dbgmcu::Dbgmcu,
     dma::Dma,
     exti::Exti,
@@ -65,7 +66,7 @@ fn silicon_slave_ranges_follow_rm0383_table_1() {
     assert!(!silicon_map::unmodelled_slave(0x4002_67ff));
     assert!(!silicon_map::unmodelled_slave(0x4002_6800));
     let base = 0x4001_2000;
-    assert!(silicon_map::unmodelled_slave(base + 0x3ff));
+    assert!(!silicon_map::unmodelled_slave(base + 0x3ff));
     assert!(!silicon_map::unmodelled_slave(base + 0x400));
     for base in [0x4002_3000, 0x4002_3800, 0x4002_3c00] {
         assert!(silicon_map::unmodelled_slave(base + 0x3ff));
@@ -329,8 +330,22 @@ fn offsets_resets_and_writable_field_masks() {
         .filter(|n| n.has_tag_name("peripheral"))
         .collect::<Vec<_>>();
     for name in [
-        "RCC", "FLASH", "GPIOA", "GPIOB", "GPIOC", "GPIOD", "GPIOE", "GPIOH", "USART1", "USART2",
-        "USART6", "DBG", "SYSCFG", "EXTI",
+        "RCC",
+        "FLASH",
+        "GPIOA",
+        "GPIOB",
+        "GPIOC",
+        "GPIOD",
+        "GPIOE",
+        "GPIOH",
+        "USART1",
+        "USART2",
+        "USART6",
+        "DBG",
+        "SYSCFG",
+        "EXTI",
+        "ADC1",
+        "ADC_Common",
     ] {
         let p = peripherals
             .iter()
@@ -361,6 +376,8 @@ fn offsets_resets_and_writable_field_masks() {
             "DBG" => map::DBGMCU_BASE,
             "SYSCFG" => map::SYSCFG_BASE,
             "EXTI" => map::EXTI_BASE,
+            "ADC1" => map::ADC1_BASE,
+            "ADC_Common" => map::ADC_COMMON_BASE,
             _ => unreachable!(),
         };
         assert_eq!(value(p, "baseAddress"), Some(base), "{name} baseAddress");
@@ -374,6 +391,10 @@ fn offsets_resets_and_writable_field_masks() {
             "DBG" => &[0, 4, 8, 12],
             "SYSCFG" => &[0, 4, 8, 12, 16, 20, 32],
             "EXTI" => &[0, 4, 8, 12, 16, 20],
+            "ADC1" => &[
+                0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76,
+            ],
+            "ADC_Common" => &[0, 4],
             n if n.starts_with("GPIO") => &[0, 4, 8, 12, 16, 20, 24, 28, 32, 36],
             _ => &[0, 4, 8, 12, 16, 20, 24],
         };
@@ -406,6 +427,8 @@ fn offsets_resets_and_writable_field_masks() {
                 "DBG" => Dbgmcu::new().read(o),
                 "SYSCFG" => Syscfg::new().read(o),
                 "EXTI" => Exti::new().read(o),
+                "ADC1" => Adc::new().peek(o),
+                "ADC_Common" => Adc::new().peek(o + 0x300),
                 _ => Usart::new().read(o, Tick(0)),
             };
             if rn == "IDR" {
@@ -448,6 +471,8 @@ fn offsets_resets_and_writable_field_masks() {
                 "DBG" => Dbgmcu::writable_mask(o),
                 "SYSCFG" => Syscfg::writable_mask(o),
                 "EXTI" => Exti::writable_mask(o),
+                "ADC1" => Adc::writable_mask(o),
+                "ADC_Common" => Adc::writable_mask(o + 0x300),
                 _ => Usart::writable_mask(o),
             };
             let allowed_extra = FIELD_DEVIATIONS

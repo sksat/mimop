@@ -69,15 +69,15 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         || (0x4001_3800..0x4001_4000).contains(&address)
         || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
         || (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address)
+        || (m::ADC1_BASE..m::ADC1_BASE + 0x400).contains(&address)
         || TimId::ALL
             .iter()
             .any(|tim| (tim.base()..tim.base() + 0x400).contains(&address))
     {
         return None;
     }
-    // ADC_Common and the OTG FS host/device/power blocks nest inside the
-    // ADC1 and OTG_FS_GLOBAL ranges; the innermost (highest) base names the
-    // block in lenient warnings.
+    // OTG FS host/device/power blocks nest inside OTG_FS_GLOBAL; the
+    // innermost base names the block in lenient warnings.
     PERIPHERAL_BASES
         .iter()
         .filter(|&&(base, _)| (base..base + block_size(base)).contains(&address))
@@ -99,7 +99,6 @@ fn block_size(base: u32) -> u32 {
     match base {
         // RM0383 Table 1 assigns the whole 256 KiB AHB2 window to OTG FS.
         0x5000_0000 => 0x40000,
-        // ADC common registers occupy the last quarter of the ADC1 block.
         0x4001_2300 => 0x100,
         _ => 0x400,
     }
@@ -112,8 +111,6 @@ mod tests {
     #[test]
     fn nested_blocks_resolve_to_the_innermost_name() {
         for (address, name) in [
-            (0x4001_2000, "ADC1"),
-            (0x4001_2304, "ADC_Common"),
             (0x5000_0000, "OTG_FS_GLOBAL"),
             (0x5000_0404, "OTG_FS_HOST"),
             (0x5000_0804, "OTG_FS_DEVICE"),

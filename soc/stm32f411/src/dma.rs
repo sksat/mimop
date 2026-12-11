@@ -22,6 +22,7 @@ pub(crate) trait DmaPort {
     ) -> Option<bool>;
     fn transfer(&mut self, source: u32, destination: u32, width: usize) -> Result<(), ()>;
     fn dma_irq_dirty(&mut self);
+    fn transfer_complete(&mut self, controller: usize, stream: usize);
 }
 
 pub(crate) enum DmaStart {
@@ -135,6 +136,7 @@ pub(crate) fn service(port: &mut impl DmaPort) {
                     }
                     if done.complete {
                         port.dma_mut(controller).set_flag(stream, bit::TCIF);
+                        port.transfer_complete(controller, stream);
                     }
                 }
                 port.dma_irq_dirty();

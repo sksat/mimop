@@ -440,3 +440,23 @@ fn paced_rx_keeps_wire_order_across_board_reset() {
     let third = due(board.push_uart_rx_paced(0, b'C'));
     assert!(first < second && second < third, "{first} {second} {third}");
 }
+
+#[test]
+fn adc_host_input_and_aliases_survive_warm_reset() {
+    let mut board = NucleoF411reSystem::new();
+    assert_eq!(board.input_capabilities().adc_channels, 0xffff);
+    assert_eq!(
+        ["A0", "A1", "A2", "A3", "A4", "A5"].map(|s| board.pin_by_name(s)),
+        [Some(0), Some(1), Some(4), Some(16), Some(33), Some(32)]
+    );
+    board.set_adc_voltage(0, 1.65).unwrap();
+    assert_eq!(board.host_adc_millivolts(0), Some(1650));
+    assert!(board.set_adc_voltage(16, 1.0).is_err());
+    board.set_adc_voltage(1, -1.0).unwrap();
+    board.set_adc_voltage(2, 4.0).unwrap();
+    assert_eq!(board.host_adc_millivolts(1), Some(0));
+    assert_eq!(board.host_adc_millivolts(2), Some(3300));
+    board.reset().unwrap();
+    assert_eq!(board.host_adc_millivolts(0), Some(1650));
+    assert_eq!(board.soc().bus().adc().host_millivolts(0), Some(1650));
+}

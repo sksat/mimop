@@ -2,7 +2,7 @@
 use crate::{bus::Stm32f411Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 2;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f411State {

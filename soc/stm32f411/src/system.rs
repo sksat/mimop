@@ -464,6 +464,9 @@ impl Stm32f411System {
                 self.scs.nvic.set_line(irq, exti.irq(mask));
             }
         }
+        if self.bus.adc_irq_sample_needed() {
+            self.scs.nvic.set_line(18, self.bus.adc().irq());
+        }
         if self.bus.serial_irq_sample_needed() {
             self.sample_serial_irq_lines();
         }

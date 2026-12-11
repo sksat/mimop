@@ -7,13 +7,14 @@ use essiun_core::{
 use essiun_stm32f411::{state::Stm32f411State, system::Stm32f411System};
 
 const BOARD_ID: &str = "nucleo-f411re";
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoF411reState {
     soc: Stm32f411State,
     host_drive_mask: u64,
     host_drive_level: u64,
+    host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
 }
@@ -24,6 +25,7 @@ impl SaveState for NucleoF411reSystem {
             firmware_fingerprint,
             system,
             host_drive,
+            host_adc,
             button_pressed,
             next_rx_start,
         } = self;
@@ -38,6 +40,7 @@ impl SaveState for NucleoF411reSystem {
                 soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
+                host_adc: *host_adc,
                 button_pressed: *button_pressed,
                 next_rx_start: *next_rx_start,
             },
@@ -47,10 +50,14 @@ impl SaveState for NucleoF411reSystem {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoF411reState) =
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        if state.host_adc.iter().flatten().any(|mv| *mv > 3300) {
+            return Err(StateError::InvalidState("Nucleo ADC host input".into()));
+        }
         let system = Stm32f411System::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
+            host_adc: state.host_adc,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
@@ -78,7 +85,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         let bytes = NucleoF411reSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -86,7 +93,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "0d0c1d4e87dd3dcecfcccc569c904098c7658b47bac0274b1ad547bfc9774081",
+            hash, "e831e5928eed14dbc36d84d12dc91732b3e261b2bd9284c3ec130f5e851e7202",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

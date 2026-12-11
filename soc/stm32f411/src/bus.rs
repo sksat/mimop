@@ -12,9 +12,10 @@
 //! Byte accesses to DBGMCU (RM0383 §23.16), USART (§19.6), and GPIO IDR
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
+    adc::Adc,
     dbgmcu::Dbgmcu,
     dma::{self, Dma, DmaPort, bit as dma_bit},
-    dma_map::dma_request_usart,
+    dma_map::{dma_request_adc, dma_request_usart},
     exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
@@ -88,6 +89,7 @@ enum Target {
     Pwr(u32),
     Tim(usize, u32),
     Dma(usize, u32),
+    Adc(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -97,11 +99,16 @@ enum PollRegister {
     TimCr1(usize),
     Usart(usize),
     Dma,
+    AdcSr,
     Static,
 }
 
 fn poll_register(target: Target) -> Option<PollRegister> {
     match target {
+        Target::Adc(o) if o & !3 == crate::adc::reg::SR => Some(PollRegister::AdcSr),
+        Target::Adc(o) if o & !3 != crate::adc::reg::DR && o & !3 != crate::adc::reg::CSR => {
+            Some(PollRegister::Static)
+        }
         Target::Tim(i, o) if o & !3 == crate::tim::reg::SR => Some(PollRegister::TimSr(i)),
         Target::Tim(i, o) if o & !3 == crate::tim::reg::CNT => Some(PollRegister::TimCnt(i)),
         Target::Tim(i, o) if o & !3 == crate::tim::reg::CR1 => Some(PollRegister::TimCr1(i)),
@@ -174,6 +181,15 @@ pub struct Stm32f411Bus {
     pwr: Pwr,
     tim: [Tim; 8],
     dma: [Dma; 2],
+    adc: Adc,
+    #[serde(skip)]
+    adc_irq_dirty: bool,
+    #[serde(skip)]
+    adc_irq_active: bool,
+    #[serde(skip)]
+    next_adc_event: std::cell::Cell<Option<Tick>>,
+    #[serde(skip, default = "default_events_dirty")]
+    adc_deadline_dirty: std::cell::Cell<bool>,
     #[serde(skip)]
     dma_servicing: bool,
     #[serde(skip)]
@@ -296,9 +312,14 @@ impl Stm32f411Bus {
                 .all(|(timer, id)| timer.valid_saved_state(id))
             && self.usart.iter().all(Usart::valid_saved_state)
             && self.dma.iter().all(Dma::valid_saved_state)
+            && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
         self.dma_servicing = false;
+        self.adc_irq_dirty = true;
+        self.adc_irq_active = false;
+        self.next_adc_event.set(None);
+        self.adc_deadline_dirty.set(true);
         self.refresh_dma_active();
         self.dma_irq_active = false;
         self.dma_irq_dirty = true;
@@ -342,6 +363,7 @@ impl Stm32f411Bus {
             PollRegister::TimCr1(i) => self.tim[i].next_event(),
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),
+            PollRegister::AdcSr => self.adc.next_event(),
             PollRegister::Static => None,
         };
         if deadline.is_some_and(|t| t <= now) {
@@ -370,6 +392,7 @@ impl Stm32f411Bus {
                 ),
                 Target::FlashIf(o) => self.flash_if.read(o & !3),
                 Target::Dma(i, o) => self.dma[i].read(o & !3),
+                Target::Adc(o) => self.adc.peek(o & !3),
                 _ => unreachable!(),
             }
         };
@@ -430,6 +453,11 @@ impl Stm32f411Bus {
             pwr: Pwr::new(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
             dma: std::array::from_fn(|_| Dma::new()),
+            adc: Adc::new(),
+            adc_irq_dirty: true,
+            adc_irq_active: false,
+            next_adc_event: std::cell::Cell::new(None),
+            adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
             dma_active: false,
             dma_irq_dirty: true,
@@ -466,6 +494,8 @@ impl Stm32f411Bus {
     pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.flash = std::mem::take(&mut self.flash);
+        fresh.adc.host = self.adc.host;
+        fresh.adc.vref_mv = self.adc.vref_mv;
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
         for port in PortId::ALL {
@@ -523,6 +553,13 @@ impl Stm32f411Bus {
             .then(|| read_bytes(bytes, offset, width))
     }
 
+    fn invalidate_adc_deadline(&mut self) {
+        self.bump_boundary_generation();
+        self.adc_deadline_dirty.set(true);
+        self.events_dirty.set(true);
+        self.adc_irq_dirty = true;
+    }
+
     fn invalidate_serial_deadline(&mut self) {
         self.bump_boundary_generation();
         self.serial_deadline_dirty.set(true);
@@ -574,7 +611,15 @@ impl Stm32f411Bus {
                     .min(),
             );
         }
+        if self.adc_deadline_dirty.replace(false) {
+            self.next_adc_event.set(self.adc.next_event());
+        }
         let next = match (self.next_serial_event.get(), self.next_tim_event.get()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, None) => a,
+            (None, b) => b,
+        };
+        let next = match (next, self.next_adc_event.get()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, None) => a,
             (None, b) => b,
@@ -609,6 +654,18 @@ impl Stm32f411Bus {
 
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
+        while let Some(due) = self.adc.next_event().filter(|due| *due <= now) {
+            self.now = due;
+            let volts = self.analog_voltages();
+            self.adc.advance(
+                due,
+                |ch| volts.get(ch as usize).copied().unwrap_or(0),
+                |_| {},
+            );
+            self.invalidate_adc_deadline();
+            self.service_dma();
+        }
+        self.now = now;
         if self.next_tim_event.get().is_some_and(|due| now >= due) {
             for index in 0..self.tim.len() {
                 if self.tim[index].sync(now)
@@ -729,6 +786,91 @@ impl Stm32f411Bus {
                 self.gpio[port.index()].set_af_output(pin, enabled.then_some(true));
             }
         }
+    }
+
+    fn analog_voltages(&self) -> [u32; 19] {
+        let mut values = [0; 19];
+        for (ch, item) in values.iter_mut().enumerate().take(16) {
+            if let Some(mv) = self.adc.host[ch] {
+                *item = mv;
+                continue;
+            }
+            let (port, pin) = if ch < 8 {
+                (PortId::A, ch)
+            } else if ch < 10 {
+                (PortId::B, ch - 8)
+            } else {
+                (PortId::C, ch - 10)
+            };
+            let gpio = &self.gpio[port.index()];
+            *item = match gpio.drive()[pin] {
+                PinDrive::High | PinDrive::PullUp => self.adc.vref_mv,
+                PinDrive::Low => 0,
+                _ => {
+                    if gpio.external_inputs()[pin] == Some(true) {
+                        self.adc.vref_mv
+                    } else {
+                        0
+                    }
+                }
+            };
+        }
+        // RM0383 §11.10–11.11: F411 has VREFINT on IN17; temperature and
+        // VBAT/4 share IN18, with VBATE taking priority. IN16 is unconnected.
+        if self.adc.peek(crate::adc::reg::CCR) & (1 << 23) != 0 {
+            values[17] = 1210;
+            values[18] = 760;
+        }
+        if self.adc.peek(crate::adc::reg::CCR) & (1 << 22) != 0 {
+            values[18] = 825;
+        }
+        values
+    }
+
+    /// Set external analog voltage for ADC1 channel 0–15.
+    pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
+        if channel >= 16 {
+            return;
+        }
+        self.set_now(self.now);
+        let volts = self.analog_voltages();
+        self.adc.advance(
+            self.now,
+            |ch| volts.get(ch as usize).copied().unwrap_or(0),
+            |_| {},
+        );
+        self.adc.host[channel as usize] = millivolts.map(|mv| mv.min(self.adc.vref_mv));
+    }
+
+    /// Configure VDDA/VREF+ for the SoC ADC voltage model.
+    pub fn set_adc_vref_mv(&mut self, millivolts: u32) {
+        if millivolts == 0 {
+            return;
+        }
+        self.set_now(self.now);
+        let volts = self.analog_voltages();
+        self.adc.advance(
+            self.now,
+            |ch| volts.get(ch as usize).copied().unwrap_or(0),
+            |_| {},
+        );
+        self.adc.vref_mv = millivolts;
+        for value in self.adc.host.iter_mut().flatten() {
+            *value = (*value).min(millivolts);
+        }
+    }
+
+    /// Inspect ADC1 without MMIO side effects.
+    pub fn adc(&self) -> &Adc {
+        &self.adc
+    }
+
+    pub(crate) fn adc_irq_sample_needed(&mut self) -> bool {
+        if self.adc_irq_dirty {
+            self.adc_irq_dirty = false;
+            self.adc_irq_active = self.adc.irq();
+        }
+        self.adc_irq_active
     }
 
     /// First pending peripheral event.
@@ -934,6 +1076,9 @@ impl Stm32f411Bus {
                 return Some(Target::Tim(index, address - base));
             }
         }
+        if (m::ADC1_BASE..m::ADC1_BASE + 0x400).contains(&address) {
+            return Some(Target::Adc(address - m::ADC1_BASE));
+        }
         if (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address) {
             return Some(Target::Pwr(address - m::PWR_BASE));
         }
@@ -987,6 +1132,7 @@ impl Stm32f411Bus {
                 TimId::Ten => PeripheralId::Tim10,
                 TimId::Eleven => PeripheralId::Tim11,
             }),
+            Target::Adc(_) => Some(PeripheralId::Adc1),
             Target::Dma(0, _) => Some(PeripheralId::Dma1),
             Target::Dma(1, _) => Some(PeripheralId::Dma2),
             _ => None,
@@ -1011,6 +1157,14 @@ impl Stm32f411Bus {
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                     PeripheralBlock::Pwr => self.pwr = Pwr::new(),
                     PeripheralBlock::Tim(tim) => self.tim[tim.index()].reset(self.now),
+                    PeripheralBlock::Adc1 => {
+                        let host = self.adc.host;
+                        let vref = self.adc.vref_mv;
+                        self.adc = Adc::new();
+                        self.adc.host = host;
+                        self.adc.vref_mv = vref;
+                        self.invalidate_adc_deadline();
+                    }
                     PeripheralBlock::Dma(index) => {
                         self.dma[index] = Dma::new();
                         self.dma_irq_dirty = true;
@@ -1051,6 +1205,18 @@ impl Stm32f411Bus {
                 self.now,
             );
         }
+        let volts = self.analog_voltages();
+        self.adc.advance(
+            self.now,
+            |ch| volts.get(ch as usize).copied().unwrap_or(0),
+            |_| {},
+        );
+        self.adc.set_clock(clocks.apb2_div as u64, self.now);
+        self.adc.set_clock_enabled(
+            self.rcc.clock_enabled(PeripheralId::Adc1) && !self.rcc.in_reset(PeripheralId::Adc1),
+            self.now,
+        );
+        self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
@@ -1133,6 +1299,24 @@ impl Stm32f411Bus {
                 v
             }
             Target::Dma(index, offset) => self.dma[index].read(offset & !3),
+            Target::Adc(offset) => {
+                let before = (
+                    self.adc.irq(),
+                    self.adc.next_event(),
+                    self.adc.dma_request(),
+                );
+                let value = self.adc.read(offset & !3);
+                if before
+                    != (
+                        self.adc.irq(),
+                        self.adc.next_event(),
+                        self.adc.dma_request(),
+                    )
+                {
+                    self.invalidate_adc_deadline();
+                }
+                value
+            }
         };
         Ok((word & lanes) >> ((address & 3) * 8))
     }
@@ -1217,6 +1401,23 @@ impl Stm32f411Bus {
                 }
                 self.service_dma();
             }
+            Target::Adc(offset) => {
+                let volts = self.analog_voltages();
+                self.adc.advance(
+                    self.now,
+                    |ch| volts.get(ch as usize).copied().unwrap_or(0),
+                    |_| {},
+                );
+                if let Some(reason) = self.adc.write(offset & !3, value, lanes, self.now) {
+                    self.unsupported = Some(reason.into());
+                }
+                if offset & !3 == crate::adc::reg::CCR {
+                    self.adc
+                        .set_clock(self.rcc.clocks().apb2_div as u64, self.now);
+                }
+                self.invalidate_adc_deadline();
+                self.service_dma();
+            }
             Target::Dma(index, offset) => {
                 let start = self.dma[index].write(offset & !3, value, lanes);
                 self.dma_irq_dirty = true;
@@ -1285,6 +1486,9 @@ impl DmaPort for Stm32f411Bus {
         channel: u32,
         direction: u32,
     ) -> Option<u32> {
+        if dma_request_adc(controller, stream, channel, direction) {
+            return Some(m::ADC1_BASE + crate::adc::reg::DR);
+        }
         dma_request_usart(controller, stream, channel, direction)
             .map(|u| UsartId::ALL[u].base() + crate::usart::reg::DR)
     }
@@ -1298,6 +1502,9 @@ impl DmaPort for Stm32f411Bus {
     ) -> Option<bool> {
         // A gated or held-in-reset USART drives no request: it ignores the
         // DMA's DR access, so a level request would never drop.
+        if dma_request_adc(controller, stream, channel, direction) {
+            return Some(self.enabled(Target::Adc(0)) && self.adc.dma_request());
+        }
         dma_request_usart(controller, stream, channel, direction).map(|u| {
             if !self.enabled(Target::Usart(u, 0)) {
                 false
@@ -1318,6 +1525,13 @@ impl DmaPort for Stm32f411Bus {
         self.read(source, width)
             .and_then(|value| self.write(destination, width, value))
             .map_err(|_| ())
+    }
+
+    fn transfer_complete(&mut self, controller: usize, stream: usize) {
+        let s = &self.dma[controller].streams[stream];
+        if dma_request_adc(controller, stream, s.channel(), s.direction()) {
+            self.adc.dma_complete();
+        }
     }
 
     fn dma_irq_dirty(&mut self) {
@@ -1424,6 +1638,11 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_deadline_dirty: _,
             reset: _,
             pad_edges: _,
+            adc: _,
+            adc_irq_dirty: _,
+            adc_irq_active: _,
+            next_adc_event: _,
+            adc_deadline_dirty: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(rcc, flash_if, dbg, syscfg, exti, pwr);
@@ -1479,6 +1698,11 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_deadline_dirty: _,
             reset: _,
             pad_edges: _,
+            adc: _,
+            adc_irq_dirty: _,
+            adc_irq_active: _,
+            next_adc_event: _,
+            adc_deadline_dirty: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);

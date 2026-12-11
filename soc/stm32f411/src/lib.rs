@@ -1,4 +1,5 @@
 //! STM32F411 SoC. One executed instruction is one HCLK tick.
+pub mod adc;
 pub mod af;
 pub mod bus;
 pub mod cpu;

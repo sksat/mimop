@@ -61,3 +61,8 @@ pub const USART1_BASE: u32 = 0x4001_1000;
 pub const USART6_BASE: u32 = 0x4001_1400;
 /// DBGMCU base.
 pub const DBGMCU_BASE: u32 = 0xe004_2000;
+
+/// ADC1 regular register bank.
+pub const ADC1_BASE: u32 = 0x4001_2000;
+/// ADC common register bank.
+pub const ADC_COMMON_BASE: u32 = 0x4001_2300;

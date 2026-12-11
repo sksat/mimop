@@ -764,7 +764,11 @@ fn unsupported_modes_halt_at_enable_and_subword_bridge_uses_lanes() {
         (1, 1 << 15, "unsupported: DMA PINCOS"),
         (1, 1 << 13, "unsupported: DMA FIFO packing"),
         (1, 3 << 6, "unsupported: DMA reserved direction"),
-        (1, 0, "unsupported: DMA2 stream 0 channel 0 request"),
+        (
+            1,
+            0,
+            "unsupported: DMA peripheral address is not the request's data register",
+        ),
     ] {
         let base = if controller == 0 {
             m::DMA1_BASE
