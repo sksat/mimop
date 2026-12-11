@@ -85,7 +85,6 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 #[derive(Clone, Copy)]
 enum Target {
     Flash(usize),
-    FactoryCalibration(usize),
     Sram(usize),
     Rcc(u32),
     FlashIf(u32),
@@ -98,6 +97,7 @@ enum Target {
     Tim(usize, u32),
     Dma(usize, u32),
     Adc(u32),
+    FactoryCalibration(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -1408,10 +1408,6 @@ impl Stm32f411Bus {
         if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
             return Some(Target::Sram((address - m::SRAM_BASE) as usize));
         }
-        // Kept after the memory arms so code and data accesses do not pay for it.
-        if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
-            return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
-        }
         for (index, port) in PortId::ALL.iter().enumerate() {
             let base = port.base();
             if address >= base && address < base + 0x400 {
@@ -1455,6 +1451,10 @@ impl Stm32f411Bus {
             if (base..base + 0x400).contains(&address) {
                 return Some(Target::Dma(index, address - base));
             }
+        }
+        // Last, so memory and peripheral decodes do not pay for this rarely read block.
+        if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
+            return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
         }
         None
     }
@@ -1627,6 +1627,7 @@ impl Stm32f411Bus {
         let (byte_count, lanes) = access_lanes(address, width);
         let word = match target {
             Target::Flash(index) => return Ok(read_bytes(&self.flash, index, byte_count)),
+            Target::Sram(index) => return Ok(read_bytes(&self.sram, index, byte_count)),
             Target::FactoryCalibration(index) => {
                 // DS10314 "Temperature sensor calibration values" and "Internal
                 // reference voltage calibration values"; RM0383 §11.10–11.11:
@@ -1634,7 +1635,6 @@ impl Stm32f411Bus {
                 const CAL: [u8; 6] = [0xde, 0x05, 0xbf, 0x03, 0xb7, 0x04];
                 return Ok(read_bytes(&CAL, index, byte_count));
             }
-            Target::Sram(index) => return Ok(read_bytes(&self.sram, index, byte_count)),
             _ if !self.enabled(target) => 0,
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
@@ -1700,12 +1700,12 @@ impl Stm32f411Bus {
                 self.flash_if.set_pgserr();
                 return Ok(());
             }
-            Target::FactoryCalibration(_) => return Ok(()),
             Target::Sram(index) => {
                 self.sram[index..index + byte_count]
                     .copy_from_slice(&value.to_le_bytes()[..byte_count]);
                 return Ok(());
             }
+            Target::FactoryCalibration(_) => return Ok(()),
             _ => {}
         }
         if !self.enabled(target) {

@@ -151,15 +151,6 @@ impl Scs {
     }
     /// Read a SysTick register at the CPU access tick.
     pub(crate) fn read_at(&mut self, address: u32, now: u64) -> Result<u32, BusError> {
-        if address == 0xe000_1004 {
-            return Ok(self.dwt_cycle_base.wrapping_add(
-                if self.dwt_ctrl & 1 != 0 && self.demcr & (1 << 24) != 0 {
-                    now.wrapping_sub(self.dwt_cycle_tick) as u32
-                } else {
-                    0
-                },
-            ));
-        }
         let offset = address.wrapping_sub(BASE);
         if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
             self.systick.advance(now);
@@ -169,10 +160,24 @@ impl Scs {
                 self.systick.read(offset)
             });
         }
+        if address == 0xe000_1004 {
+            return Ok(self.dwt_cycle_base.wrapping_add(
+                if self.dwt_ctrl & 1 != 0 && self.demcr & (1 << 24) != 0 {
+                    now.wrapping_sub(self.dwt_cycle_tick) as u32
+                } else {
+                    0
+                },
+            ));
+        }
         self.read(address)
     }
     /// Write a SysTick register at the CPU access tick.
     pub(crate) fn write_at(&mut self, address: u32, value: u32, now: u64) -> Result<(), BusError> {
+        let offset = address.wrapping_sub(BASE);
+        if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
+            self.systick.write_on_tick(offset, value, now);
+            return Ok(());
+        }
         if matches!(address, 0xe000_1000 | 0xe000_1004 | 0xe000_edfc) {
             let current = self.read_at(0xe000_1004, now)?;
             self.dwt_cycle_base = if address == 0xe000_1004 {
@@ -186,11 +191,6 @@ impl Scs {
                 0xe000_edfc => self.demcr = value & (1 << 24),
                 _ => {}
             }
-            return Ok(());
-        }
-        let offset = address.wrapping_sub(BASE);
-        if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
-            self.systick.write_on_tick(offset, value, now);
             return Ok(());
         }
         self.write(address, value)
@@ -447,9 +447,6 @@ impl Scs {
     pub fn read(&self, address: u32) -> Result<u32, BusError> {
         let offset = address.wrapping_sub(BASE);
         let v = match offset {
-            _ if address == 0xe000_1fb0 => 0,
-            _ if address == 0xe000_1000 => self.dwt_ctrl,
-            _ if address == 0xe000_1004 => self.dwt_cycle_base,
             0xdfc => self.demcr,
             0x010..=0x01c if offset & 3 == 0 => {
                 // RM0383 §10.1.1: TENMS = 12500 at the 12.5 MHz HCLK/8 maximum.
@@ -494,6 +491,10 @@ impl Scs {
             0xf34 => self.fpccr,
             0xf38 => self.fpcar,
             0xf3c => self.fpdscr,
+            // DWT sits outside the SCS window; its arms stay last so SCS accesses skip them.
+            _ if address == 0xe000_1fb0 => 0,
+            _ if address == 0xe000_1000 => self.dwt_ctrl,
+            _ if address == 0xe000_1004 => self.dwt_cycle_base,
             _ => return Err(BusError::Unmapped { address }),
         };
         Ok(v)
@@ -502,9 +503,6 @@ impl Scs {
     pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         let offset = address.wrapping_sub(BASE);
         match offset {
-            _ if address == 0xe000_1fb0 => {}
-            _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
-            _ if address == 0xe000_1004 => self.dwt_cycle_base = value,
             0xdfc => self.demcr = value & (1 << 24),
             0xd04 => {
                 if value & (1 << 28) != 0 {
@@ -565,6 +563,9 @@ impl Scs {
             0xf34 => self.fpccr = value & 0xc000_017b,
             0xf38 => self.fpcar = value & !7,
             0xf3c => self.fpdscr = value & 0x07c0_0000,
+            _ if address == 0xe000_1fb0 => {}
+            _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
+            _ if address == 0xe000_1004 => self.dwt_cycle_base = value,
             _ => {
                 self.read(address)?;
                 return Ok(());
