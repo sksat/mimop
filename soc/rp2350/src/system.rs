@@ -2075,6 +2075,11 @@ impl Rp2350System {
         &self.boot_mode
     }
 
+    /// Set the external BOOTSEL button before stepping the ROM.
+    pub fn set_bootsel(&mut self, pressed: bool) {
+        self.periph.sysctrl.rom.bootsel = pressed;
+    }
+
     pub fn set_boot_mode(&mut self, mode: bootrom::BootMode) -> Result<(), String> {
         if self.image_loaded {
             return Err("boot mode must be selected before loading an image".into());
@@ -2107,6 +2112,7 @@ impl Rp2350System {
         }
         if let bootrom::BootMode::RomFlash(rom) = &mode {
             self.bus.rom_mut().load(0, rom.bytes());
+            self.periph.sysctrl.rom.enable();
             let size = self.bus.xip().size();
             self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
             self.boot_target = None;
@@ -2393,6 +2399,18 @@ impl Rp2350System {
     pub fn step_one(&mut self) -> bool {
         if self.halted {
             return false;
+        }
+        if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+            let nsboot = match rom.version() {
+                2 => 0x3bbe,
+                3 => 0x3c2a,
+                _ => 0x3c42,
+            };
+            if matches!(&self.core0, CpuCore::Arm(core) if core.reg.pc() == nsboot) {
+                self.halted = true;
+                self.halt_reason = Some("USB BOOTSEL boot (nsboot) is not modelled".into());
+                return false;
+            }
         }
         // Profile: count every `step_one` entry that proceeds past the
         // halt early-out (matches the RP2040 placement). Note that a
@@ -5781,7 +5799,9 @@ impl<'a, L> SystemBus<'a, L> {
     fn mmio_routable(&self, word_addr: u32) -> bool {
         match decode_mmio(word_addr) {
             MmioRegion::Other { addr, .. } => {
-                self.periph.io_bank0.contains(addr) || sysctrl::contains(addr)
+                self.periph.io_bank0.contains(addr)
+                    || sysctrl::contains(addr)
+                    || (self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr))
             }
             _ => true,
         }
@@ -5822,8 +5842,13 @@ impl<'a, L> SystemBus<'a, L> {
                     }
                     0x008 => {
                         self.periph.sysctrl.pads.input_read_hi = true;
-                        sio_pad_input(self.periph, offset)
-                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset))
+                        let value = sio_pad_input(self.periph, offset)
+                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset));
+                        if self.periph.sysctrl.rom.enabled && !self.periph.sysctrl.rom.bootsel {
+                            value | (1 << 27)
+                        } else {
+                            value & !(1 << 27)
+                        }
                     }
                     _ => self.periph.sio.read(local.core_id, offset),
                 };

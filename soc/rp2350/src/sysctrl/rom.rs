@@ -1,0 +1,87 @@
+//! ROM-only MMIO routing. DirectElf leaves these addresses unmapped.
+use super::{
+    accessctrl::Accessctrl, glitch::Glitch, otp::Otp, powman::Powman, rosc::Rosc, sha256::Sha256,
+    trng::Trng,
+};
+use essiun_rp_common::write_kind::WriteKind;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RomMmio {
+    pub enabled: bool,
+    pub bootsel: bool,
+    pub accessctrl: Accessctrl,
+    pub powman: Powman,
+    pub trng: Trng,
+    pub sha: Sha256,
+    pub otp: Otp,
+    pub rosc: Rosc,
+    pub glitch: Glitch,
+}
+impl RomMmio {
+    pub fn enable(&mut self) {
+        let bootsel = self.bootsel;
+        *self = Self {
+            enabled: true,
+            bootsel,
+            ..Self::default()
+        };
+    }
+    pub fn contains(addr: u32) -> bool {
+        (0x4013_0000..0x4014_0000).contains(&addr)
+            || matches!(
+                addr & !0xfff,
+                0x4006_0000
+                    | 0x4010_0000
+                    | 0x400f_0000
+                    | 0x400f_8000
+                    | 0x400e_8000
+                    | 0x4015_8000
+                    | 0x4012_0000
+            )
+    }
+    pub fn read(&mut self, addr: u32) -> u32 {
+        if (0x4013_0000..0x4014_0000).contains(&addr) {
+            return self.otp.read_data(addr);
+        }
+        let off = addr & 0xfff;
+        match addr & !0xfff {
+            0x4006_0000 => self.accessctrl.read(off),
+            0x4010_0000 => self.powman.read(off),
+            0x400f_0000 => self.trng.read(off),
+            0x400f_8000 => self.sha.read(off),
+            0x4012_0000 => self.otp.read(off),
+            0x400e_8000 => self.rosc.read(off),
+            0x4015_8000 => self.glitch.read(off),
+            _ => unreachable!(),
+        }
+    }
+    pub fn write(&mut self, addr: u32, value: u32, kind: WriteKind) {
+        if (0x4013_0000..0x4014_0000).contains(&addr) {
+            return;
+        }
+        let off = addr & 0xfff;
+        match addr & !0xfff {
+            0x4006_0000 => self.accessctrl.write(off, value, kind),
+            0x4010_0000 => self.powman.write(off, value, kind),
+            0x400f_0000 => self.trng.write(off, value, kind),
+            0x400f_8000 => {
+                let data = if kind == WriteKind::Normal || off == 4 {
+                    value
+                } else {
+                    kind.apply(self.sha.read(off), value)
+                };
+                self.sha.write(off, data);
+            }
+            0x4012_0000 => self.otp.write(off, value, kind),
+            0x400e_8000 => self.rosc.write(off, value, kind),
+            0x4015_8000 => self.glitch.write(off, value, kind),
+            _ => unreachable!(),
+        }
+    }
+}
+impl essiun_core::state::RestoreState for RomMmio {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}

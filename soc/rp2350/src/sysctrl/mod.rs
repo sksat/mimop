@@ -1,15 +1,23 @@
 //! APB system-control dispatcher for the RP2350 register blocks.
+mod accessctrl;
 mod bootram;
 mod clocks;
+mod glitch;
 mod io_qspi;
+mod otp;
 mod pads;
 mod pll;
+mod powman;
 mod psm;
 mod reg_spec;
 mod resets;
+mod rom;
+mod rosc;
+mod sha256;
 mod syscfg;
 mod sysinfo;
 mod ticks;
+mod trng;
 mod usb;
 mod watchdog;
 mod xosc;
@@ -36,10 +44,13 @@ pub use self::{
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
+pub use rom::RomMmio;
 pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SysCtrl {
+    #[serde(skip)]
+    pub rom: RomMmio,
     pub clocks: Clocks,
     pub resets: Resets,
     pub xosc: Xosc,
@@ -89,6 +100,7 @@ restore_noop!(
 impl essiun_core::state::RestoreState for SysCtrl {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         let Self {
+            rom,
             clocks,
             resets,
             xosc,
@@ -110,13 +122,14 @@ impl essiun_core::state::RestoreState for SysCtrl {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo, syscfg,
-            watchdog, psm, usb, leniency
+            rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
+            syscfg, watchdog, psm, usb, leniency
         );
         Ok(())
     }
     fn rebuild_caches(&mut self) {
         let Self {
+            rom,
             clocks,
             resets,
             xosc,
@@ -138,8 +151,8 @@ impl essiun_core::state::RestoreState for SysCtrl {
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
-            clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo, syscfg,
-            watchdog, psm, usb, leniency
+            rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
+            syscfg, watchdog, psm, usb, leniency
         );
     }
 }
@@ -285,12 +298,19 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     })
 }
 pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if periph.sysctrl.rom.enabled && RomMmio::contains(addr) {
+        return Some(periph.sysctrl.rom.read(addr));
+    }
     if addr & !0xfff == bootram::BASE {
         return Some(periph.sysctrl.bootram.read_mut(addr & 0xfff));
     }
     read(periph, addr, now)
 }
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
+    if periph.sysctrl.rom.enabled && RomMmio::contains(addr) {
+        periph.sysctrl.rom.write(addr, value, kind);
+        return true;
+    }
     if !contains(addr) {
         return false;
     }

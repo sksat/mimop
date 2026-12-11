@@ -56,6 +56,27 @@ impl Rp2350System {
             self.gpio_dirty = true;
         }
         let s = &mut p.sysctrl;
+        if s.rom.enabled {
+            if domains & 1 != 0 {
+                s.rom.powman = Default::default();
+                s.rom.glitch = Default::default();
+            }
+            if domains & (1 << 22) != 0 {
+                s.rom.accessctrl = Default::default();
+            }
+            if domains & (1 << 2) != 0 {
+                s.rom.rosc = Default::default();
+            }
+            if domains & (1 << 1) != 0 {
+                s.rom.otp.reset_control();
+            }
+            if peripherals & (1 << 25) != 0 {
+                s.rom.trng = Default::default();
+            }
+            if peripherals & (1 << 17) != 0 {
+                s.rom.sha = Default::default();
+            }
+        }
         // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
         let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;
         let proc1 = domains & ((1 << 0) | (1 << 24)) != 0;

@@ -156,3 +156,173 @@ fn real_rom_secure_self_checks() {
         }
     }
 }
+
+#[test]
+fn real_rom_reaches_flash_boot() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    for (version, path, target, core1_vector, core1_sleep, first_qmi) in [
+        (4, path, 0x3dda, 0x1d8, 0x19e, 0x400d0050),
+        (
+            3,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            0x3dbc,
+            0x1f4,
+            0x1ba,
+            0x400d0050,
+        ),
+        (
+            2,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            0x3d6c,
+            0x11e,
+            0xda,
+            0x400d0034,
+        ),
+    ] {
+        if !path.exists() {
+            continue;
+        }
+        let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(rom.version(), version);
+        let stepping = match version {
+            2 => Rp2350Stepping::A2,
+            3 => Rp2350Stepping::A3,
+            _ => Rp2350Stepping::A4,
+        };
+        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let mut prior_trace = None;
+        for replay in 0..2 {
+            let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+            sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+            let mut trace = Vec::new();
+            let mut visited_vector = false;
+            for _ in 0..2_000_000 {
+                let pc0 = pc(&sys.core0);
+                let pc1 = pc(&sys.core1);
+                trace.push((pc0, pc1, sys.current_tick.0));
+                visited_vector |= pc1 == core1_vector;
+                if pc0 == target {
+                    break;
+                }
+                assert!(
+                    sys.step_one(),
+                    "A{version} pc={pc0:#x} pc1={pc1:#x} rcp={:?}: {:?}",
+                    sys.rcp,
+                    sys.halt_reason()
+                );
+            }
+            assert_eq!(
+                pc(&sys.core0),
+                target,
+                "A{version} did not reach flash boot"
+            );
+            assert!(visited_vector, "A{version} core1 did not reach FIFO wait");
+            assert_eq!(pc(&sys.core1), core1_sleep);
+            assert!(sys.is_wfe_sleeping(1));
+            assert!(sys.rcp.cores[1].salt_valid);
+            if replay == 0 {
+                eprintln!(
+                    "A{version}: flash_boot after {} steps, {} ticks",
+                    trace.len() - 1,
+                    sys.current_tick.0
+                );
+                for _ in 0..50_000 {
+                    if !sys.step_one() {
+                        break;
+                    }
+                }
+                assert!(
+                    sys.halt_reason()
+                        .unwrap_or("")
+                        .contains(&format!("address: {first_qmi}")),
+                    "A{version} first QMI halt: {:?}",
+                    sys.halt_reason()
+                );
+            }
+            if let Some(prior) = &prior_trace {
+                assert_eq!(&trace, prior, "A{version} replay differs");
+            }
+            prior_trace = Some(trace);
+        }
+    }
+}
+
+#[test]
+fn real_rom_bootsel_halts_explicitly() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    for (version, path, stepping) in [
+        (4, path, Rp2350Stepping::A4),
+        (
+            3,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            Rp2350Stepping::A3,
+        ),
+        (
+            2,
+            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+            Rp2350Stepping::A2,
+        ),
+    ] {
+        if !path.exists() {
+            continue;
+        }
+        let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(rom.version(), version);
+        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+        sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+        sys.set_bootsel(true);
+        for _ in 0..100_000 {
+            if !sys.step_one() {
+                break;
+            }
+        }
+        assert_eq!(
+            sys.halt_reason(),
+            Some("USB BOOTSEL boot (nsboot) is not modelled"),
+            "A{version}"
+        );
+    }
+}
+
+#[test]
+fn direct_elf_keeps_rom_only_mmio_unmapped() {
+    for address in [
+        0x4006_0000,
+        0x4010_0000,
+        0x400f_0104,
+        0x400f_8000,
+        0x4012_0124,
+        0x4013_c000,
+        0x400e_8000,
+        0x4015_8000,
+    ] {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0100, &0x6808u16.to_le_bytes());
+        if let CpuCore::Arm(cpu) = &mut sys.core0 {
+            cpu.reg.set_pc(0x2000_0100);
+            cpu.reg.set_sp_main(0x2008_0000);
+            cpu.reg.r[1] = address;
+        }
+        assert!(!sys.step_one(), "{address:#x} unexpectedly mapped");
+        assert!(
+            sys.halt_reason().unwrap().contains("Unmapped"),
+            "{address:#x}: {:?}",
+            sys.halt_reason()
+        );
+    }
+}
