@@ -24,6 +24,7 @@ All crates in the workspace share one version and are released together.
   unknown) and warns once per register with the first-access tick. The policy, values,
   and warning history survive state save/restore.
 - RP2350 SPI0/1, I2C0/1, ADC and PWM models, with host ADC inputs on Pico 2 and XIAO RP2350.
+- STM32F411 ADC1, timer PWM/output compare and input capture on AF pins, with host analog inputs on Nucleo-F411RE (web analog input panel).
 - RP2040 WATCHDOG timeout and forced resets, scratch-vector boot, RP2040-E1 erratum, and RUN-pin reset input on Pico and XIAO RP2040.
 - RP2350: unmodified pico-sdk 2.3.1 firmware (pico-examples `hello_serial`,
   `blink`, `hello_timer`) runs on Pico 2 and XIAO RP2350. This adds an HLE

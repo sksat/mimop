@@ -52,7 +52,7 @@ new recording.
 Use **Analog inputs** below the board to set ADC channels in integer millivolts.
 Release the slider or commit the number field to send one input; the applied
 voltage appears beside the pin and is included in recording exports and firmware share links.
-Pico 2 exposes ADC0–2 on GP26–28 and ADC3 on VSYS/3; XIAO RP2350 exposes A0–A2. Nucleo-F411RE exposes no ADC input channels.
+Pico 2 exposes ADC0–2 on GP26–28 and ADC3 on VSYS/3; XIAO RP2350 exposes A0–A2. Nucleo-F411RE shows A0–A5 first, with the remaining ADC1_IN0–15 channels under **More channels**; its analog input range is 0–3.3 V.
 Shared-link ADC values are clamped to the board's ADC reference before application.
 
 On a phone the pins on the drawing are too small to tap, so use

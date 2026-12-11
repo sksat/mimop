@@ -161,24 +161,38 @@ silicon yet (hardware-in-the-loop testing is planned).
   PendSV, SysTick interrupts and lazy FP stacking; NVIC supports 56 SVD IRQ
   positions plus FPU position 81 (its interrupt source is not wired).
 - Peripherals: GPIO A–E/H, RCC, FLASH, DBGMCU, USART1/2/6 with IRQs,
-  EXTI/SYSCFG, PWR, TIM1–5/9–11, and DMA1/DMA2 (USART requests and DMA2
-  memory-to-memory; transfers take zero time, so FIFO thresholds and
-  FEIF/DMEIF are not modelled). LD2 is PA5, B1 is PC13 on EXTI15_10, and
+  EXTI/SYSCFG, PWR, TIM1–5/9–11 with PWM/output compare and input capture
+  on AF pins (including TIM1 MOE/OSSI/OSSR off-state control for outputs),
+  ADC1 regular conversions (single,
+  continuous, scan and discontinuous; EOC/OVR/AWD and IRQ18), and DMA1/DMA2
+  (USART and ADC1 DMA2 stream 0/4 requests, and DMA2 memory-to-memory;
+  transfers take zero time, so FIFO thresholds and FEIF/DMEIF are not
+  modelled). LD2 is PA5, B1 is PC13 on EXTI15_10, and
   virtual COM is USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events;
   FreeRTOS ARM_CM4F runs in an E2E test. `run_until` fast-forwards
-  status-register polling loops (TIM, SysTick, USART, RCC, PWR, DMA) that it
-  can prove repeat unchanged.
+  status-register polling loops (TIM, ADC SR, SysTick, USART, RCC, PWR,
+  DMA) that it can prove repeat unchanged.
 - Limitations: SLEEPDEEP (Stop/Standby), CCR.BFHFNMIGN and STKALIGN=0 halt.
-  MPU and debug registers halt as unmodelled. DMA FIFO packing, bursts,
-  peripheral flow control and TIM DMA requests halt as unsupported.
+  MPU and debug registers halt as unmodelled, except DEMCR.TRCENA and the
+  DWT CYCCNT cycle counter used by RTIC monotonics. DMA FIFO packing, bursts,
+  peripheral flow control and TIM DMA requests halt as unsupported. ADC
+  injected group (including automatic/discontinuous injected conversion),
+  external triggers and simultaneous discontinuous and continuous modes
+  halt. TIM down-counting/center-aligned, slave/master
+  modes, complementary outputs, break enable, commutation preload, output
+  compare clear, TI1S XOR, TRC capture, input remap/filter, reserved input
+  polarity and indirect input without a neighbouring TI halt as unsupported.
 - HAL E2E: stm32f4xx-hal 0.23.0 `delay-syst-blinky` and `blinky-timer-irq`
   run directly from upstream; `blinky`, `delay-timer-blinky`, and `serial`
-  use Nucleo PA5/USART2 and HSI ports. Tests compare clock rates, LED edge
-  times, USART2 frames, and deterministic replay.
+  use Nucleo PA5/USART2 and HSI ports. Upstream `pwm` runs on PA8;
+  upstream RTIC 2 `rtic2-timer-input-capture` runs unchanged, and RTIC 1
+  `rtic-adc-dma` uses an HSI PLL port. Tests compare clock rates, LED edge
+  times, USART2 frames, PWM edges, capture values, ADC DMA samples and
+  deterministic replay.
 - Embassy E2E: embassy-stm32 0.6.0 `blinky`, `button_exti`, `usart`,
-  `usart_buffered`, and `usart_dma` run with TIM4 as the 32,768 Hz time
-  driver. The board advertises its 128 KiB SRAM for RTT, so `--rtt`
-  decodes their defmt logs.
+  `usart_buffered`, `usart_dma`, `adc`, `pwm` and `input_capture` run with
+  TIM4 as the 32,768 Hz time driver. The board advertises its 128 KiB SRAM
+  for RTT, so `--rtt` decodes their defmt logs.
 
 ## Install
 
