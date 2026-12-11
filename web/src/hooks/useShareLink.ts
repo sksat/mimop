@@ -42,8 +42,11 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
   const setIncludeScenario = (value: boolean) => setScenarioChoice({ board, value });
-  const [includeState, setIncludeState] = useState(false);
+  const [stateChoice, setIncludeState] = useState(false);
   const stateEnabled = loaded && !running && !scenarioRunning && !!saveState;
+  // A choice made while sharing state was possible must not stick once the
+  // checkbox is disabled, or every share would fail with no way to uncheck it.
+  const includeState = stateChoice && stateEnabled;
   const previous = useRef({ board, source, loaded, fileName });
   useEffect(() => {
     const last = previous.current;

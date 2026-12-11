@@ -115,6 +115,19 @@ describe("saved state worker transaction", () => {
     expect(bridge.save_state).toHaveBeenCalledWith(true);
     expect(events).toContainEqual({ type: "state_saved", requestId: 7, bytes: new Uint8Array([1, 2]), tick: 42 });
   });
+  it("refuses a restore while running and keeps running", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ run_slice: vi.fn(() => 1) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "run" });
+    const before = events.length;
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    expect(bridge.restore_state).not.toHaveBeenCalled();
+    expect(events.slice(before)).toEqual([{ type: "state_error", message: expect.stringContaining("Pause") }]);
+    handle({ type: "pause" });
+  });
   it("preserves loaded firmware and pending RX on failed restore", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ restore_state: vi.fn(() => { throw Error("bad state"); }) });

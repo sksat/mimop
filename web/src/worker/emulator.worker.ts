@@ -740,7 +740,12 @@ export function createHandler(
           post({ type: "state_error", message: "Emulator not initialized." });
           break;
         }
-        stopScheduling();
+        // A failed restore must leave a running session running, so refuse
+        // instead of stopping first (the UI's paused check can be stale).
+        if (running) {
+          post({ type: "state_error", message: "Pause the emulator before loading state." });
+          break;
+        }
         try {
           emu.restore_state(cmd.data);
         } catch (error) {

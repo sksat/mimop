@@ -43,6 +43,17 @@ describe("useShareLink", () => {
     expect(await copiedState()).toMatchObject({ v: 2, state: bytes });
     expect(hook.result.current.status).toMatchObject({ description: expect.stringContaining("state at tick 2,000,000") });
   });
+  it("drops the state choice while sharing state is unavailable", async () => {
+    const saveState = vi.fn();
+    const hook = renderHook(({ loaded }) => useShareLink({ board: "pico", source: null, loaded, fileName: null,
+      targetSpeed: "unlimited", scenarioSource: "", scenarioTouched: false, saveState }), { initialProps: { loaded: true } });
+    act(() => hook.result.current.setIncludeState(true));
+    hook.rerender({ loaded: false });
+    expect(hook.result.current.includeState).toBe(false);
+    await act(async () => hook.result.current.share());
+    expect(saveState).not.toHaveBeenCalled();
+    expect(await copiedState()).toMatchObject({ v: 1 });
+  });
   it("includes applied analog inputs only with firmware", async () => {
     const source: FirmwareSource = { kind: "sample", sample };
     const analog = new Map([[0, 1650]]);
