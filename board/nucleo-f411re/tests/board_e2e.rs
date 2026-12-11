@@ -3,6 +3,80 @@ use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_stm32f411::gpio::PortId;
+use proptest::prelude::*;
+
+#[test]
+fn tim2_capture_interrupt_prints_exact_edge_intervals() {
+    let Some(elf) = firmware("capture_demo") else {
+        return;
+    };
+    let run = |step: bool| {
+        let mut board = NucleoF411reSystem::new();
+        board.load_elf(&elf).unwrap();
+        for (tick, high) in [(5_000, true), (20_000, false), (40_000, true)] {
+            while board.current_tick().0 < tick {
+                if step {
+                    assert!(board.step_one(), "{:?}", board.halt_reason());
+                } else {
+                    board.run_until(Tick(tick));
+                }
+            }
+            board.drive_gpio(0, Some(high)).unwrap();
+        }
+        while board.current_tick().0 < 58_000 {
+            if step {
+                assert!(board.step_one(), "{:?}", board.halt_reason());
+            } else {
+                board.run_until(Tick(58_000));
+            }
+        }
+        let snapshot = board.snapshot();
+        let frames = board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2);
+        (snapshot, frames)
+    };
+    let fast = run(false);
+    assert_eq!(fast, run(true));
+    let output: Vec<u8> = fast.1.iter().map(|f| f.data as u8).collect();
+    assert_eq!(output, b"3A98\n4E20\n");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn capture_firmware_matches_random_host_edges_and_run_splits(
+        gaps in proptest::collection::vec(12_000u16..20_000, 2..5),
+        chunk in 3_000u64..8_000,
+    ) {
+        let Some(elf) = firmware("capture_demo") else { return Ok(()); };
+        let replay = |step: bool| {
+            let mut board = NucleoF411reSystem::new();
+            board.load_elf(&elf).unwrap();
+            let mut tick = 5_000u64;
+            for (index, gap) in std::iter::once(0).chain(gaps.iter().copied()).enumerate() {
+                tick += u64::from(gap);
+                while board.current_tick().0 < tick {
+                    if step { assert!(board.step_one(), "{:?}", board.halt_reason()); }
+                    else { board.run_until(Tick((board.current_tick().0 + chunk).min(tick))); }
+                }
+                board.drive_gpio(0, Some(index % 2 == 0)).unwrap();
+            }
+            let end = tick + 9_000;
+            while board.current_tick().0 < end {
+                if step { assert!(board.step_one(), "{:?}", board.halt_reason()); }
+                else { board.run_until(Tick((board.current_tick().0 + chunk).min(end))); }
+            }
+            let snapshot = board.snapshot();
+            let frames = board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2);
+            (snapshot, frames)
+        };
+        let batched = replay(false);
+        let stepped = replay(true);
+        prop_assert_eq!(&batched, &stepped);
+        let printed: Vec<u8> = batched.1.iter().map(|frame| frame.data as u8).collect();
+        let expected = gaps.iter().map(|gap| format!("{gap:04X}\n")).collect::<String>();
+        prop_assert_eq!(printed, expected.into_bytes());
+    }
+}
 
 const HELLO: &[u8] = b"Hello, Nucleo!\r\n";
 

@@ -1,0 +1,283 @@
+use essiun_core::state::SaveState;
+use essiun_core::{bus::BusAccessor, time::Tick};
+use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32f411::{
+    bus::Stm32f411Bus,
+    gpio::{PortId, reg as gpio},
+    memory_map as m,
+    tim::{Tim, TimId, reg as tim},
+};
+use proptest::prelude::*;
+
+fn write(b: &mut Stm32f411Bus, offset: u32, value: u32) {
+    b.write32(&(), m::TIM2_BASE + offset, value).unwrap();
+}
+fn read(b: &mut Stm32f411Bus, offset: u32) -> u32 {
+    b.read32(&(), m::TIM2_BASE + offset).unwrap()
+}
+fn setup(mode: u32, ccer: u32, psc: u32) -> Stm32f411Bus {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    b.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+    b.write32(&(), m::GPIOA_BASE + gpio::AFRL, 1).unwrap();
+    b.write32(&(), m::GPIOA_BASE + gpio::MODER, 2).unwrap();
+    write(&mut b, tim::ARR, 1000);
+    write(&mut b, tim::PSC, psc);
+    write(&mut b, tim::EGR, 1);
+    write(&mut b, tim::SR, 0);
+    write(&mut b, tim::CCMR1, mode);
+    write(&mut b, tim::CCER, ccer);
+    write(&mut b, tim::CR1, 1);
+    assert_eq!(b.take_unsupported(), None);
+    b
+}
+
+#[test]
+fn host_edges_capture_at_change_tick_and_ccr_read_clears_flag() {
+    let mut b = setup(1, 1, 3);
+    b.set_now(Tick(13));
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    assert_eq!(read(&mut b, tim::SR) & 2, 2);
+    assert_eq!(read(&mut b, tim::CCR1), 3);
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+    b.set_now(Tick(21));
+    b.gpio_mut(PortId::A).set_external(0, Some(false));
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+}
+
+#[test]
+fn polarity_prescaler_overcapture_and_forced_capture() {
+    for (ccer, edges) in [(1, 1), (3, 1), (0xb, 2)] {
+        let mut b = setup(1 | (1 << 2), ccer, 0);
+        for t in 1..=8 {
+            b.set_now(Tick(t));
+            b.gpio_mut(PortId::A).set_external(0, Some(t % 2 == 1));
+        }
+        assert_eq!(
+            read(&mut b, tim::CCR1),
+            if edges == 2 {
+                8
+            } else if ccer == 1 {
+                7
+            } else {
+                8
+            }
+        );
+        write(&mut b, tim::EGR, 2);
+        assert_ne!(read(&mut b, tim::SR) & (1 << 9), 0);
+    }
+}
+
+#[test]
+fn every_input_prescaler_division_selects_its_nth_edge() {
+    for shift in 0..4 {
+        let mut b = setup(1 | (shift << 2), 1, 0);
+        let selected = 1 << shift;
+        for t in 1..=(selected * 2 - 1) {
+            b.set_now(Tick(t as u64));
+            b.gpio_mut(PortId::A).set_external(0, Some(t % 2 == 1));
+            assert_eq!(read(&mut b, tim::SR) & 2 != 0, t == selected * 2 - 1);
+        }
+        assert_eq!(read(&mut b, tim::CCR1), (selected * 2 - 1) as u32);
+    }
+}
+
+#[test]
+fn unsupported_input_features_have_specific_reasons() {
+    let mut t = Tim::new(TimId::Two);
+    t.write(tim::CCMR1, 1 | (1 << 4), !0, Tick(0));
+    assert!(
+        t.write(tim::CCER, 1, !0, Tick(0))
+            .unwrap()
+            .contains("filter")
+    );
+    let mut t = Tim::new(TimId::Two);
+    t.write(tim::CCMR1, 3, !0, Tick(0));
+    assert!(t.write(tim::CCER, 1, !0, Tick(0)).unwrap().contains("TRC"));
+    let mut t = Tim::new(TimId::Two);
+    assert!(
+        t.write(tim::CR2, 1 << 7, !0, Tick(0))
+            .unwrap()
+            .contains("TI1S")
+    );
+    let mut t = Tim::new(TimId::Two);
+    assert_eq!(t.write(tim::OR, 1 << 10, !0, Tick(0)), None);
+    t.write(tim::CCMR1, 1, !0, Tick(0));
+    assert_eq!(t.write(tim::CCER, 1, !0, Tick(0)), None);
+    let mut t = Tim::new(TimId::Five);
+    assert_eq!(t.write(tim::OR, 1 << 6, !0, Tick(0)), None);
+    t.write(tim::CCMR2, 1 << 8, !0, Tick(0));
+    assert!(
+        t.write(tim::CCER, 1 << 12, !0, Tick(0))
+            .unwrap()
+            .contains("remap")
+    );
+    let mut t = Tim::new(TimId::Eleven);
+    t.write(tim::CCMR1, 1, !0, Tick(0));
+    t.write(tim::CCER, 1, !0, Tick(0));
+    assert!(t.write(tim::OR, 1, !0, Tick(0)).unwrap().contains("remap"));
+    let mut t = Tim::new(TimId::Two);
+    assert!(
+        t.write(tim::SMCR, 4, !0, Tick(0))
+            .unwrap()
+            .contains("slave")
+    );
+    let mut t = Tim::new(TimId::Two);
+    t.write(tim::CCMR1, 1, !0, Tick(0));
+    assert!(
+        t.write(tim::CCER, 9, !0, Tick(0))
+            .unwrap()
+            .contains("polarity")
+    );
+    let mut t = Tim::new(TimId::Eleven);
+    t.write(tim::CCMR1, 2, !0, Tick(0));
+    assert!(
+        t.write(tim::CCER, 1, !0, Tick(0))
+            .unwrap()
+            .contains("neighbour")
+    );
+}
+
+#[test]
+fn indirect_ti2_mapping_prescale_reset_and_irq() {
+    let mut b = setup(2 | (2 << 2), 1, 0);
+    b.write32(&(), m::GPIOA_BASE + gpio::AFRL, 1 | (1 << 4))
+        .unwrap();
+    b.write32(&(), m::GPIOA_BASE + gpio::MODER, 2 | (2 << 2))
+        .unwrap();
+    write(&mut b, tim::DIER, 2);
+    for t in 1..=6 {
+        b.set_now(Tick(t));
+        b.gpio_mut(PortId::A).set_external(1, Some(t % 2 == 1));
+    }
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+    b.set_now(Tick(7));
+    b.gpio_mut(PortId::A).set_external(1, Some(true));
+    assert_eq!(read(&mut b, tim::CCR1), 7);
+    assert!(!b.tim_irq(28));
+    write(&mut b, tim::CCER, 0);
+    write(&mut b, tim::CCER, 1);
+    for t in 8..=13 {
+        b.set_now(Tick(t));
+        b.gpio_mut(PortId::A).set_external(1, Some(t % 2 == 1));
+    }
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+    b.set_now(Tick(14));
+    b.gpio_mut(PortId::A).set_external(1, Some(false));
+    b.set_now(Tick(15));
+    b.gpio_mut(PortId::A).set_external(1, Some(true));
+    assert!(b.tim_irq(28));
+}
+
+#[test]
+fn input_channels_ignore_software_ccr_writes_and_routing_off() {
+    let mut b = setup(1, 1, 0);
+    write(&mut b, tim::CCR1, 99);
+    assert_eq!(read(&mut b, tim::CCR1), 0);
+    b.write32(&(), m::GPIOA_BASE + gpio::MODER, 0).unwrap();
+    b.set_now(Tick(10));
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+}
+
+#[test]
+fn capture_uses_timer_clock_divider_and_rcc_gate_reset() {
+    let mut b = setup(1, 1, 3);
+    b.write32(&(), m::RCC_BASE + 0x08, 5 << 10).unwrap();
+    b.set_now(Tick(17));
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    assert_eq!(read(&mut b, tim::CCR1), 2);
+    b.write32(&(), m::RCC_BASE + 0x40, 0).unwrap();
+    b.set_now(Tick(20));
+    b.gpio_mut(PortId::A).set_external(0, Some(false));
+    b.set_now(Tick(21));
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    assert_eq!(read(&mut b, tim::SR) & 2, 0);
+    b.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+    b.write32(&(), m::RCC_BASE + 0x20, 1).unwrap();
+    assert_eq!(read(&mut b, tim::CCER), 0);
+    b.write32(&(), m::RCC_BASE + 0x20, 0).unwrap();
+}
+
+#[test]
+fn gpio_pull_write_captures_at_the_write_tick() {
+    let mut b = setup(1, 1, 0);
+    b.set_now(Tick(19));
+    b.write32(&(), m::GPIOA_BASE + gpio::PUPDR, 1).unwrap();
+    assert_eq!(read(&mut b, tim::CCR1), 19);
+}
+
+#[test]
+fn capture_count_matches_psc_and_apb_timer_dividers() {
+    for psc in [0, 1, 3, 7] {
+        for (apb_bits, timer_div) in [(0, 1u64), (5, 2), (6, 4)] {
+            let mut b = setup(1, 1, psc);
+            b.write32(&(), m::RCC_BASE + 0x08, apb_bits << 10).unwrap();
+            let tick = 53u64;
+            b.set_now(Tick(tick));
+            b.gpio_mut(PortId::A).set_external(0, Some(true));
+            assert_eq!(
+                read(&mut b, tim::CCR1),
+                (tick / timer_div / u64::from(psc + 1)) as u32
+            );
+        }
+    }
+}
+
+#[test]
+fn save_state_keeps_latched_ti_level_and_prescaler_phase() {
+    let mut system = Stm32f411System::new(None);
+    let bus = system.bus_mut();
+    bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+    bus.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+    bus.write32(&(), m::GPIOA_BASE + gpio::AFRL, 1).unwrap();
+    bus.write32(&(), m::GPIOA_BASE + gpio::MODER, 2).unwrap();
+    bus.write32(&(), m::TIM2_BASE + tim::ARR, 1000).unwrap();
+    bus.write32(&(), m::TIM2_BASE + tim::CCMR1, 1 | (2 << 2))
+        .unwrap();
+    bus.write32(&(), m::TIM2_BASE + tim::CCER, 1).unwrap();
+    bus.write32(&(), m::TIM2_BASE + tim::CR1, 1).unwrap();
+    for tick in 1..=5 {
+        bus.set_now(Tick(tick));
+        bus.gpio_mut(PortId::A).set_external(0, Some(tick % 2 == 1));
+    }
+    let state = system.save_state().unwrap();
+    let mut restored = Stm32f411System::new(None);
+    restored.restore_state(&state).unwrap();
+    for system in [&mut system, &mut restored] {
+        let bus = system.bus_mut();
+        bus.gpio_mut(PortId::A).set_external(0, Some(true));
+        assert_eq!(read(bus, tim::SR) & 2, 0);
+        bus.set_now(Tick(6));
+        bus.gpio_mut(PortId::A).set_external(0, Some(false));
+        bus.set_now(Tick(7));
+        bus.gpio_mut(PortId::A).set_external(0, Some(true));
+        assert_eq!(read(bus, tim::CCR1), 7);
+    }
+}
+
+proptest! {
+    #[test]
+    fn capture_history_is_independent_of_time_splits(
+        gaps in proptest::collection::vec(1u8..30, 1..40),
+        psc in 0u32..8,
+        polarity in prop_oneof![Just(1u32), Just(3), Just(0xb)],
+    ) {
+        let mut direct = setup(1, polarity, psc);
+        let mut split = setup(1, polarity, psc);
+        let mut tick = 0u64;
+        let mut previous = 0u64;
+        for (index, gap) in gaps.into_iter().enumerate() {
+            tick += u64::from(gap);
+            direct.set_now(Tick(tick));
+            for t in previous + 1..=tick { split.set_now(Tick(t)); }
+            previous = tick;
+            let level = index % 2 == 0;
+            direct.gpio_mut(PortId::A).set_external(0, Some(level));
+            split.gpio_mut(PortId::A).set_external(0, Some(level));
+            let a = (read(&mut direct, tim::SR), read(&mut direct, tim::CCR1));
+            let b = (read(&mut split, tim::SR), read(&mut split, tim::CCR1));
+            prop_assert_eq!(a, b);
+        }
+    }
+}

@@ -1,0 +1,105 @@
+//! Input capture state and edge selection (RM0383 §§12–14).
+use super::{Tim, TimId, reg};
+use essiun_core::time::Tick;
+
+impl Tim {
+    pub(crate) fn input_source(&self, channel: usize) -> Option<usize> {
+        if channel >= self.id.channels() || self.get(reg::CCER) & (1 << (channel * 4)) == 0 {
+            return None;
+        }
+        let mode =
+            self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8) & 3;
+        match mode {
+            1 => Some(channel),
+            2 => Some(channel ^ 1),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn prime_input(&mut self, source: usize, level: bool) {
+        self.ti_levels[source] = level;
+    }
+
+    pub(crate) fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
+        let old = self.ti_levels[source];
+        self.ti_levels[source] = level;
+        if old == level || !self.enabled {
+            return false;
+        }
+        self.sync(now);
+        let mut changed = false;
+        for ch in 0..self.id.channels() {
+            if self.input_source(ch) != Some(source) {
+                continue;
+            }
+            let polarity = self.get(reg::CCER) >> (ch * 4) & 0xa;
+            let selected = match polarity {
+                0 => level,
+                2 => !level,
+                0xa => true,
+                _ => false,
+            };
+            if selected {
+                self.ic_prescaler[ch] += 1;
+                let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                let divisor = 1 << (ccmr >> ((ch % 2) * 8 + 2) & 3);
+                if self.ic_prescaler[ch] >= divisor {
+                    self.ic_prescaler[ch] = 0;
+                    self.force_capture(ch);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub(super) fn force_capture(&mut self, ch: usize) {
+        let flag = 1 << (ch + 1);
+        let mut sr = self.get(reg::SR);
+        if sr & flag != 0 {
+            sr |= 1 << (ch + 9);
+        }
+        self.set(reg::CCR1 + ch as u32 * 4, self.get(reg::CNT));
+        self.set(reg::SR, sr | flag);
+    }
+
+    pub(super) fn capture_unsupported(&self) -> Option<&'static str> {
+        if self.get(reg::CR2) & (1 << 7) != 0 {
+            return Some("unsupported: TIM TI1S XOR input");
+        }
+        // TIM2 ITR1_RMP only feeds the slave-mode trigger, which is rejected on its own.
+        // TIM5 TI4_RMP and TIM11 TI1_RMP replace a GPIO TI by an internal clock
+        // (RM0383 §13.4.21, §14.5.13); only a capture reading that TI depends on it.
+        let remapped_source = match self.id {
+            TimId::Five if self.get(reg::OR) & 0xc0 != 0 => Some(3),
+            TimId::Eleven if self.get(reg::OR) & 3 != 0 => Some(0),
+            _ => None,
+        };
+        if let Some(source) = remapped_source
+            && (0..self.id.channels()).any(|ch| self.input_source(ch) == Some(source))
+        {
+            return Some("unsupported: TIM input remap");
+        }
+        for ch in 0..self.id.channels() {
+            if self.get(reg::CCER) & (1 << (ch * 4)) == 0 {
+                continue;
+            }
+            let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
+            if ccmr & 3 == 3 {
+                return Some("unsupported: TIM TRC input capture");
+            }
+            if ccmr & 3 == 2 && (ch ^ 1) >= self.id.channels() {
+                return Some("unsupported: TIM indirect input without neighbour TI");
+            }
+            if ccmr & 3 != 0 {
+                if ccmr & 0xf0 != 0 {
+                    return Some("unsupported: TIM input filter");
+                }
+                if self.get(reg::CCER) >> (ch * 4) & 0xa == 8 {
+                    return Some("unsupported: TIM reserved input polarity");
+                }
+            }
+        }
+        None
+    }
+}

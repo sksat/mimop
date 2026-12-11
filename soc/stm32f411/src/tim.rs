@@ -1,6 +1,7 @@
 //! General-purpose timer IP shared by STM32F411 TIM1–5 and TIM9–11 (RM0383 §12–14).
 use crate::{memory_map as map, merge};
 use essiun_core::time::Tick;
+mod capture;
 mod output;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.
@@ -189,6 +190,8 @@ pub struct Tim {
     enabled: bool,
     repetition: u32,
     ocref: [bool; 4],
+    ti_levels: [bool; 4],
+    ic_prescaler: [u8; 4],
 }
 impl Tim {
     pub(crate) fn valid_saved_state(&self, expected: TimId) -> bool {
@@ -198,6 +201,7 @@ impl Tim {
             && self.psc_phase <= self.active_psc as u64
             && self.active_arr <= self.id.width()
             && self.active_ccr.iter().all(|&c| c <= self.id.width())
+            && self.ic_prescaler.iter().all(|&count| count < 8)
     }
     /// Create a reset timer.
     pub fn new(id: TimId) -> Self {
@@ -215,6 +219,8 @@ impl Tim {
             enabled: false,
             repetition: 0,
             ocref: [false; 4],
+            ti_levels: [false; 4],
+            ic_prescaler: [0; 4],
         }
     }
     /// Reset timer registers at the given tick.
@@ -340,7 +346,21 @@ impl Tim {
         } else {
             0
         };
-        (value, changed)
+        let cleared = if (reg::CCR1..=reg::CCR4).contains(&offset) && offset.is_multiple_of(4) {
+            let ch = ((offset - reg::CCR1) / 4) as usize;
+            let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if ch < self.id.channels() && ccmr >> ((ch % 2) * 8) & 3 != 0 {
+                let flag = 1 << (ch + 1);
+                let pending = self.get(reg::SR) & flag != 0;
+                self.set(reg::SR, self.get(reg::SR) & !flag);
+                pending
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        (value, changed || cleared)
     }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
@@ -370,7 +390,10 @@ impl Tim {
         self.active_psc = self.get(reg::PSC);
         self.active_arr = self.get(reg::ARR);
         for i in 0..self.id.channels() {
-            self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
+            let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if ccmr >> ((i % 2) * 8) & 3 == 0 {
+                self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
+            }
         }
         self.repetition = self.get(reg::RCR);
         if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 {
@@ -424,8 +447,11 @@ impl Tim {
         self.get(reg::CR1) & 2 == 0
             && (self.active_psc != self.get(reg::PSC)
                 || self.active_arr != self.get(reg::ARR)
-                || (0..self.id.channels())
-                    .any(|i| self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)))
+                || (0..self.id.channels()).any(|i| {
+                    let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                    ccmr >> ((i % 2) * 8) & 3 == 0
+                        && self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)
+                }))
     }
     fn advance_steps(&mut self, mut steps: u64) {
         // A null shadow ARR blocks the counter (RM0383 TIMx_ARR), also after an
@@ -594,7 +620,12 @@ impl Tim {
                 }
                 for i in 0..self.id.channels() {
                     if value & lanes & (1 << (i + 1)) != 0 {
-                        self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                        let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                        if ccmr >> ((i % 2) * 8) & 3 != 0 {
+                            self.force_capture(i);
+                        } else {
+                            self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                        }
                     }
                 }
                 self.set(
@@ -609,9 +640,12 @@ impl Tim {
                 }
             }
             reg::CCR1 | reg::CCR2 | reg::CCR3 | reg::CCR4 => {
-                self.set(offset, n);
                 let i = ((offset - reg::CCR1) / 4) as usize;
                 let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                if ccmr >> ((i % 2) * 8) & 3 != 0 {
+                    return None;
+                }
+                self.set(offset, n);
                 if ccmr & (1 << ((i % 2) * 8 + 3)) == 0 {
                     self.active_ccr[i] = n;
                 }
@@ -622,7 +656,10 @@ impl Tim {
                     if (i < 2) == (offset == reg::CCMR1) && self.channel_mode(i) == 0 {
                         self.ocref[i] = reference;
                     }
-                    if (i < 2) == (offset == reg::CCMR1) && n & (1 << ((i % 2) * 8 + 3)) == 0 {
+                    if (i < 2) == (offset == reg::CCMR1)
+                        && n & (1 << ((i % 2) * 8 + 3)) == 0
+                        && n >> ((i % 2) * 8) & 3 == 0
+                    {
                         self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
                     }
                 }
@@ -637,6 +674,14 @@ impl Tim {
                 }
                 if old & (1 << 7) != 0 && n & (1 << 7) == 0 {
                     self.active_arr = self.get(reg::ARR);
+                }
+            }
+            reg::CCER => {
+                self.set(offset, n);
+                for i in 0..self.id.channels() {
+                    if (old ^ n) & (1 << (i * 4)) != 0 {
+                        self.ic_prescaler[i] = 0;
+                    }
                 }
             }
             _ => self.set(offset, n),
@@ -666,16 +711,14 @@ impl Tim {
             if self.get(reg::CCER) & (1 << (i * 4 + 2)) != 0 {
                 return Some("unsupported: TIM complementary output");
             }
-            if self.get(reg::CCER) & (1 << (i * 4)) != 0 {
-                if ccmr >> ((i % 2) * 8) & 3 != 0 {
-                    return Some("unsupported: TIM input capture");
-                }
-                if ccmr & (1 << ((i % 2) * 8 + 7)) != 0 {
-                    return Some("unsupported: TIM output compare clear");
-                }
+            if self.get(reg::CCER) & (1 << (i * 4)) != 0
+                && ccmr & (1 << ((i % 2) * 8 + 7)) != 0
+                && ccmr >> ((i % 2) * 8) & 3 == 0
+            {
+                return Some("unsupported: TIM output compare clear");
             }
         }
-        None
+        self.capture_unsupported()
     }
     /// Whether any enabled timer interrupt is pending.
     pub fn irq(&self) -> bool {
@@ -779,7 +822,13 @@ impl Tim {
     /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).
     /// This is local to polling; an unmasked status flag must not wake the bus.
     pub fn flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
-        let possible = (1 << (self.id.channels() + 1)) - 1;
+        let mut possible = 1;
+        for i in 0..self.id.channels() {
+            let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if ccmr >> ((i % 2) * 8) & 3 == 0 {
+                possible |= 1 << (i + 1);
+            }
+        }
         if self.get(reg::SR) & possible == possible {
             return Ok(None);
         }
