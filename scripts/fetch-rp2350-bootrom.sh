@@ -25,7 +25,7 @@ case "$stepping" in
 esac
 cat >&2 <<'MSG'
 RP2350 boot ROM attribution: Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
-The pico-bootrom-rp2350 repository and its armulet and sweet-b submodules are BSD-3-Clause licensed. See THIRD_PARTY_NOTICES.md for the full notice. The ROM image is not redistributed with essiun.
+The pico-bootrom-rp2350 repository and its pico-sdk, armulet and sweet-b submodules are BSD-3-Clause licensed (sweet-b: Copyright (c) 2020 Western Digital Corporation or its affiliates). See THIRD_PARTY_NOTICES.md for the full notice. The ROM image is not redistributed with essiun.
 MSG
 out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/essiun/rp2350-bootrom-$stepping.bin"}
 work=$(mktemp -d)

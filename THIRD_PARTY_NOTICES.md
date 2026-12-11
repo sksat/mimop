@@ -74,10 +74,13 @@ They are not committed or redistributed with essiun. SHA-256 values are:
 - A3: `da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c`
 - A4: `c5f9c48c6539f043c423344a53ceaea3774dd1e4c337af49da741a5d259c84bc`
 
-The Raspberry Pi forks of the `armulet` and `sweet-b` submodules are
-BSD-3-Clause and are compiled into the ROM image. The RP2350 tree does not
-contain the `mufplib` files excluded by the repository licence. The complete
-`LICENSE.TXT` notice is:
+The ROM image is built from that repository together with its `pico-sdk`,
+`armulet` and `sweet-b` submodules (all BSD-3-Clause). `pico-sdk` and
+`armulet` carry Raspberry Pi (Trading) Ltd. copyright under the same terms as
+the notice below; the Raspberry Pi fork of `sweet-b` is
+"Copyright (c) 2020 Western Digital Corporation or its affiliates" under
+BSD-3-Clause. The RP2350 tree does not contain the `mufplib` files excluded by
+the repository licence. The repository's `LICENSE.TXT` notice is:
 
 ```text
 NOTE: this license applies to the contents of this repository, EXCLUDING the contents of the files bootrom/mufplib.S
@@ -119,8 +122,6 @@ B0/B1/B2 release images (`<tag>.elf` assets of the repository's `b0`, `b1` and
 pinned SHA-256 values. Both scripts require the user to acknowledge the mufplib
 licence below first; neither image is committed or redistributed by essiun.
 The repository's `LICENSE.TXT`, verbatim, is:
-
-
 
 ```text
 NOTE: this license applies to the contents of this repository, EXCLUDING the contents of the files bootrom/mufplib.S
