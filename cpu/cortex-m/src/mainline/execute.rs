@@ -1950,36 +1950,9 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             state.set_pc(addr & !1);
             Ok(false)
         }
-        DecodedInsn::Bxns { rm } | DecodedInsn::Blxns { rm } => {
-            if !state.coproc.enabled() {
-                let addr = state.read_reg(rm);
-                if matches!(insn, DecodedInsn::Bxns { .. }) {
-                    bx_write_pc(state, addr)?;
-                } else {
-                    if addr & 1 == 0 {
-                        return Err(CpuError::InvalidState { target: addr });
-                    }
-                    let next = state.pc().wrapping_add(2) | 1;
-                    state.set_lr(next);
-                    state.set_pc(addr & !1);
-                }
-                return Ok(false);
-            }
-            let addr = state.read_reg(rm);
-            if addr & !1 == 0xFEFF_FFFE {
-                return Err(CpuError::NonSecureExecution { target: addr & !1 });
-            }
-            if addr & 1 == 0 {
-                return Err(CpuError::NonSecureExecution { target: addr & !1 });
-            }
-            if matches!(insn, DecodedInsn::Blxns { .. }) {
-                let next = state.pc().wrapping_add(2) | 1;
-                state.set_lr(next);
-            }
-            state.set_pc(addr & !1);
-            Ok(false)
+        DecodedInsn::Bxns { .. } | DecodedInsn::Blxns { .. } | DecodedInsn::Sg => {
+            execute_security(state, insn)
         }
-        DecodedInsn::Sg => Ok(true),
 
         // --- Thumb-32 data processing: plain binary immediate ---
         DecodedInsn::MovwImm16 { rd, imm16 } => {
@@ -3183,6 +3156,50 @@ fn execute_data_proc<P: MainlineProfile>(
             }
         }
     }
+}
+
+/// Security Extension branches are rare (the RP2350 boot ROM and NS
+/// calls); keeping them out of `execute_hot_body` keeps that match, which
+/// the fused quiet loops inline, the size it was before these instructions
+/// were decoded (dual-core `b .` loops measured +4.5 host instructions per
+/// emulated instruction with the arms inline).
+#[cold]
+#[inline(never)]
+fn execute_security<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    let rm = match *insn {
+        DecodedInsn::Bxns { rm } | DecodedInsn::Blxns { rm } => rm,
+        _ => return Ok(true),
+    };
+    if !state.coproc.enabled() {
+        let addr = state.read_reg(rm);
+        if matches!(insn, DecodedInsn::Bxns { .. }) {
+            bx_write_pc(state, addr)?;
+        } else {
+            if addr & 1 == 0 {
+                return Err(CpuError::InvalidState { target: addr });
+            }
+            let next = state.pc().wrapping_add(2) | 1;
+            state.set_lr(next);
+            state.set_pc(addr & !1);
+        }
+        return Ok(false);
+    }
+    let addr = state.read_reg(rm);
+    if addr & !1 == 0xFEFF_FFFE {
+        return Err(CpuError::NonSecureExecution { target: addr & !1 });
+    }
+    if addr & 1 == 0 {
+        return Err(CpuError::NonSecureExecution { target: addr & !1 });
+    }
+    if matches!(insn, DecodedInsn::Blxns { .. }) {
+        let next = state.pc().wrapping_add(2) | 1;
+        state.set_lr(next);
+    }
+    state.set_pc(addr & !1);
+    Ok(false)
 }
 
 #[cfg(test)]

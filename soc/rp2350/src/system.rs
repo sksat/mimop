@@ -2286,7 +2286,7 @@ impl Rp2350System {
         ] {
             if let CpuCore::Arm(state) = core {
                 *state = CpuState::default();
-                state.coproc.security_extension = true;
+                state.coproc.enable_security();
                 state.reg.set_sp_main(rom.initial_sp_word() & !3);
                 state.reg.set_pc(rom.reset_pc());
             }
@@ -2321,7 +2321,7 @@ impl Rp2350System {
                 let observe = state.observe.take();
                 *state = CpuState::default();
                 state.observe = observe;
-                state.coproc.security_extension = true;
+                state.coproc.enable_security();
                 state.reg.set_sp_main(rom.initial_sp_word() & !3);
                 state.reg.set_pc(rom.reset_pc());
             }
@@ -3036,9 +3036,9 @@ impl Rp2350System {
         // (`bx_write_pc`); in Thread mode it is an ordinary branch.
         if state.mode() == crate::cpu::ExecMode::Handler
             && (crate::cpu::exception::is_exc_return(state.pc())
-                || (state.coproc.security_extension && state.pc() & 0xFFFF_FFE0 == 0xFFFF_FFA0))
+                || (state.coproc.security.is_some() && state.pc() & 0xFFFF_FFE0 == 0xFFFF_FFA0))
         {
-            if state.coproc.security_extension && state.pc() & (1 << 6) == 0 {
+            if state.coproc.security.is_some() && state.pc() & (1 << 6) == 0 {
                 self.halted = true;
                 self.halt_reason = Some("Non-secure execution is not modelled (RomFlash)".into());
                 return false;
@@ -5275,6 +5275,9 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    XipAux {
+        offset: u32,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other {
         addr: u32,
@@ -5439,6 +5442,11 @@ fn decode_mmio(address: u32) -> MmioRegion {
                 write_kind: pio_kind,
             };
         }
+    }
+    if (0x5050_0000..0x5050_1000).contains(&address) {
+        return MmioRegion::XipAux {
+            offset: address - 0x5050_0000,
+        };
     }
     if (HSTX_FIFO_BASE..HSTX_FIFO_BASE + 0x4000).contains(&address) {
         let (kind, block_addr) = WriteKind::from_apb_address(address);
@@ -5722,10 +5730,8 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     ///   invisible → `None`.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         self.mark_escape(address, false);
-        if address == 0x5050_0008 {
-            return self.periph.qmi.as_mut().map(|qmi| qmi.read(8));
-        }
         match decode_mmio(address) {
+            MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -5781,18 +5787,20 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     ///   non-destructive peek, so reading the base value is side-effect-free).
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
-        if address == 0x5050_0004
-            && let Some(qmi) = &mut self.periph.qmi
-        {
-            qmi.write_mapped(
-                self.bus,
-                4,
-                value,
-                essiun_peripheral_ip::spi_nor::LineLevels::default(),
-            );
-            return true;
-        }
         match decode_mmio(address) {
+            MmioRegion::XipAux { offset: 4 } => {
+                if let Some(qmi) = &mut self.periph.qmi {
+                    qmi.write_mapped(
+                        self.bus,
+                        4,
+                        value,
+                        essiun_peripheral_ip::spi_nor::LineLevels::default(),
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -6051,8 +6059,7 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::Other { addr, .. } => {
                 if self.periph.qmi.is_some()
                     && ((crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr)
-                        || (0x400c_8000..0x400c_9000).contains(&addr)
-                        || matches!(addr, 0x5050_0004 | 0x5050_0008))
+                        || (0x400c_8000..0x400c_9000).contains(&addr))
                 {
                     return true;
                 }
@@ -6060,6 +6067,7 @@ impl<'a, L> SystemBus<'a, L> {
                     || sysctrl::contains(addr)
                     || (self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr))
             }
+            MmioRegion::XipAux { offset } => self.periph.qmi.is_some() && matches!(offset, 4 | 8),
             _ => true,
         }
     }
@@ -6184,11 +6192,10 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::HstxCtrl { offset, .. } => Some(self.periph.hstx.read_ctrl(offset)),
             MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
+            MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
+            MmioRegion::XipAux { .. } => None,
             MmioRegion::Other { addr, .. } => {
                 if let Some(qmi) = &mut self.periph.qmi {
-                    if addr == 0x5050_0008 {
-                        return Some(qmi.read(8));
-                    }
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         return Some(qmi.read(addr - crate::qmi::BASE));
                     }
@@ -6334,17 +6341,22 @@ impl<'a, L> SystemBus<'a, L> {
                 self.periph.hstx.write_fifo(offset, value, write_kind);
                 true
             }
+            MmioRegion::XipAux { offset: 4 } => {
+                if let Some(qmi) = &mut self.periph.qmi {
+                    qmi.write_mapped(
+                        self.bus,
+                        4,
+                        value,
+                        essiun_peripheral_ip::spi_nor::LineLevels::default(),
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
+            MmioRegion::XipAux { .. } => false,
             MmioRegion::Other { addr, write_kind } => {
                 if let Some(qmi) = &mut self.periph.qmi {
-                    if addr == 0x5050_0004 {
-                        qmi.write_mapped(
-                            self.bus,
-                            4,
-                            value,
-                            essiun_peripheral_ip::spi_nor::LineLevels::default(),
-                        );
-                        return true;
-                    }
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         let offset = addr - crate::qmi::BASE;
                         let value = if write_kind == WriteKind::Normal {
@@ -9004,6 +9016,12 @@ mod tests {
         ));
         // Just past the 16KB DMA atomic-alias region.
         assert!(!matches!(decode_mmio(0x5000_4000), MmioRegion::Dma { .. }));
+    }
+
+    #[test]
+    fn decode_mmio_xip_aux_fifo() {
+        assert_eq!(decode_mmio(0x5050_0004), MmioRegion::XipAux { offset: 4 });
+        assert_eq!(decode_mmio(0x5050_0008), MmioRegion::XipAux { offset: 8 });
     }
 
     /// #2: the DMA atomic-alias sub-windows (XOR/SET/CLR at

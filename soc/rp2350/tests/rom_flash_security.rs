@@ -13,7 +13,7 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
         bus.load(base + offset, &hw.to_le_bytes());
     }
     let mut state = CpuState::default();
-    state.coproc.security_extension = true;
+    state.coproc.enable_security();
     state.reg.set_pc(base);
     state.reg.set_sp_main(base + 0x80);
     state.reg.r[0] = 0x2000_0120;
@@ -65,7 +65,7 @@ fn non_secure_exc_return_and_fnc_return_halt_explicitly() {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
-        state.coproc.security_extension = true;
+        state.coproc.enable_security();
         state.reg.set_pc(0x2000_0100);
         state.reg.set_sp_main(0x2008_0000);
         state.reg.r[0] = target;
@@ -431,7 +431,7 @@ fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
             };
             assert_eq!(state.reg.pc(), rom.reset_pc());
             assert_eq!(state.reg.sp_main(), rom.initial_sp_word() & !3);
-            assert!(state.coproc.security_extension);
+            assert!(state.coproc.security.is_some());
         }
         assert!(sys.scs0.sau.is_some());
         assert!(sys.scs1.sau.is_some());
@@ -504,7 +504,7 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
                 unreachable!()
             };
             assert_eq!(state.reg.pc(), rom.reset_pc());
-            assert!(state.coproc.security_extension);
+            assert!(state.coproc.security.is_some());
         }
         for scs in [&sys.scs0, &sys.scs1] {
             assert_eq!(scs.sau.as_ref().unwrap().read(0xdd0), 0);
@@ -760,6 +760,8 @@ fn direct_elf_keeps_rom_only_mmio_unmapped() {
         0x4013_c000,
         0x400e_8000,
         0x4015_8000,
+        0x5050_0004,
+        0x5050_0008,
     ] {
         let mut sys = Rp2350System::new();
         sys.bus

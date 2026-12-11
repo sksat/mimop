@@ -196,7 +196,7 @@ impl Rp2350System {
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                core.coproc.security_extension = true;
+                core.coproc.enable_security();
             }
             self.nvic0 = Nvic::new();
             self.mpu0 = Mpu::new();
@@ -267,7 +267,7 @@ impl Rp2350System {
         if proc1 && let CpuCore::Arm(core) = &mut self.core1 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-                core.coproc.security_extension = true;
+                core.coproc.enable_security();
             }
             self.nvic1 = Nvic::new();
             self.mpu1 = Mpu::new();
