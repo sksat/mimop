@@ -1,6 +1,7 @@
 use essiun_core::{bus::BusAccessor, time::Tick};
 use essiun_stm32f411::bus::Stm32f411Bus;
 use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32f411::{gpio::reg as gpio, memory_map as m, tim::reg as tim};
 
 const ADC: u32 = 0x4001_2000;
 const RCC: u32 = 0x4002_3800;
@@ -14,6 +15,67 @@ fn write(bus: &mut Stm32f411Bus, address: u32, value: u32) {
 fn start(bus: &mut Stm32f411Bus, cr2: u32) {
     write(bus, ADC + 8, cr2 & !(1 << 30));
     write(bus, ADC + 8, cr2 | 1 << 30);
+}
+
+fn pwm_adc_dma_bus() -> Stm32f411Bus {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x30, 1 | (1 << 22));
+    write(&mut bus, RCC + 0x40, 1);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, m::GPIOA_BASE + gpio::AFRL, 1);
+    write(&mut bus, m::GPIOA_BASE + gpio::MODER, 2);
+    write(&mut bus, m::TIM2_BASE + tim::ARR, 8);
+    write(&mut bus, m::TIM2_BASE + tim::CCR1, 4);
+    write(&mut bus, m::TIM2_BASE + tim::CCMR1, 6 << 4);
+    write(&mut bus, m::TIM2_BASE + tim::CCER, 1);
+    write(&mut bus, m::TIM2_BASE + tim::CR1, 1);
+    write(&mut bus, 0x4002_6418, ADC + 0x4c);
+    write(&mut bus, 0x4002_641c, 0x2000_0000);
+    write(&mut bus, 0x4002_6414, 8);
+    write(&mut bus, 0x4002_6410, 1 | (1 << 8) | (1 << 10) | (1 << 11));
+    start(&mut bus, 1 | 2 | (1 << 8) | (1 << 9) | (1 << 30));
+    bus
+}
+
+fn pwm_adc_trace(bus: &Stm32f411Bus) -> Vec<(u64, u32)> {
+    (0..8)
+        .map(|i| {
+            (
+                30 * (i + 1),
+                bus.peek(0x2000_0000 + 2 * i as u32, 2).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn pwm_adc_dma_trace_is_independent_of_one_long_jump() {
+    let mut every = pwm_adc_dma_bus();
+    let mut whole = pwm_adc_dma_bus();
+    for t in 1..=240 {
+        every.set_now(Tick(t));
+    }
+    whole.set_now(Tick(240));
+    let expected = pwm_adc_trace(&every);
+    assert!(expected.iter().any(|(_, value)| *value == 0));
+    assert!(expected.iter().any(|(_, value)| *value == 4095));
+    assert_eq!(pwm_adc_trace(&whole), expected);
+}
+
+proptest::proptest! {
+    #[test]
+    fn pwm_adc_dma_trace_survives_random_splits(parts in proptest::collection::vec(1u64..80, 1..20)) {
+        let mut every = pwm_adc_dma_bus();
+        let mut split = pwm_adc_dma_bus();
+        for t in 1..=240 { every.set_now(Tick(t)); }
+        let mut t = 0;
+        for part in parts {
+            t = (t + part).min(240);
+            split.set_now(Tick(t));
+        }
+        split.set_now(Tick(240));
+        proptest::prop_assert_eq!(pwm_adc_trace(&split), pwm_adc_trace(&every));
+    }
 }
 
 #[test]

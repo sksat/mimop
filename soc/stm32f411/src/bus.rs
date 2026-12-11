@@ -697,7 +697,17 @@ impl Stm32f411Bus {
             );
         }
         if self.adc_deadline_dirty.replace(false) {
-            self.next_adc_event.set(self.adc.next_event());
+            let sample = self.adc.pending_sample().and_then(|(ch, tick)| {
+                let (port, pin) = match ch {
+                    0..=7 => (PortId::A, ch as usize),
+                    8..=9 => (PortId::B, (ch - 8) as usize),
+                    10..=15 => (PortId::C, (ch - 10) as usize),
+                    _ => return None,
+                };
+                self.timer_routes[port.index()][pin].map(|_| tick)
+            });
+            self.next_adc_event
+                .set(sample.or_else(|| self.adc.next_event()));
         }
         let next = match (self.next_serial_event.get(), self.next_tim_event.get()) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -739,9 +749,43 @@ impl Stm32f411Bus {
 
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
-        if self.next_adc_event.get().is_some_and(|due| due <= now) {
-            while let Some(due) = self.adc.next_event().filter(|due| *due <= now) {
-                self.now = due;
+        let mut serial_serviced = false;
+        let mut timer_serviced = false;
+        while let Some(due) = self.next_event().filter(|due| *due <= now) {
+            self.now = due;
+            // At one tick, timer outputs and EXTI settle first, USART/DMA
+            // follows, then ADC samples or completes. The ADC latches the pad
+            // at the end of SMP, so a simultaneous timer edge is visible.
+            let mut due_mask = 0u8;
+            for index in 0..self.tim.len() {
+                if self.tim_events[index].get() == Some(due) {
+                    self.tim[index].sync(due);
+                    due_mask |= 1 << index;
+                    self.invalidate_tim_deadline(index);
+                }
+            }
+            if due_mask != 0 {
+                timer_serviced = true;
+            }
+            if due_mask & self.timer_routed_mask != 0 {
+                let full_sample_pending = self.exti_sample_dirty;
+                let changed_ports = self.refresh_timer_outputs(due, due_mask);
+                if full_sample_pending {
+                    self.sample_exti();
+                } else {
+                    self.sample_exti_ports(changed_ports);
+                }
+            }
+            if self.next_serial_event.get() == Some(due) {
+                serial_serviced = true;
+                for usart in &mut self.usart {
+                    usart.sync(due);
+                }
+                self.route_completed_tx();
+                self.invalidate_serial_deadline();
+                self.service_dma();
+            }
+            if self.next_adc_event.get() == Some(due) {
                 let volts = self.analog_voltages();
                 self.adc.advance(
                     due,
@@ -753,54 +797,14 @@ impl Stm32f411Bus {
             }
         }
         self.now = now;
-        if self.next_tim_event.get().is_some_and(|due| now >= due) {
-            if self.timer_routed_mask == 0 {
-                // Preserve the interrupt-only timer path: no output edge walk.
-                for index in 0..self.tim.len() {
-                    if self.tim[index].sync(now)
-                        || self.tim_events[index].get().is_some_and(|due| now >= due)
-                    {
-                        self.invalidate_tim_deadline(index);
-                    }
+        if timer_serviced && self.timer_routed_mask == 0 {
+            for index in 0..self.tim.len() {
+                if self.tim[index].sync(now) {
+                    self.invalidate_tim_deadline(index);
                 }
-            } else {
-                while let Some(due) = self.next_tim_event.get().filter(|due| *due <= now) {
-                    self.now = due;
-                    let mut due_mask = 0u8;
-                    for index in 0..self.tim.len() {
-                        if self.tim_events[index].get() == Some(due) {
-                            self.tim[index].sync(due);
-                            due_mask |= 1 << index;
-                            self.invalidate_tim_deadline(index);
-                        }
-                    }
-                    if due_mask & self.timer_routed_mask != 0 {
-                        let full_sample_pending = self.exti_sample_dirty;
-                        let changed_ports = self.refresh_timer_outputs(due, due_mask);
-                        if full_sample_pending {
-                            self.sample_exti();
-                        } else {
-                            self.sample_exti_ports(changed_ports);
-                        }
-                    }
-                    self.next_event();
-                }
-                self.now = now;
             }
         }
-        if self.next_serial_event.get().is_some_and(|due| now >= due) {
-            while let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
-                if t > now {
-                    break;
-                }
-                self.now = t;
-                for usart in &mut self.usart {
-                    usart.sync(t);
-                }
-                self.route_completed_tx();
-                self.service_dma();
-            }
-            self.now = now;
+        if serial_serviced {
             for usart in &mut self.usart {
                 usart.sync(now);
             }
@@ -920,6 +924,9 @@ impl Stm32f411Bus {
             }
         }
         self.rebuild_capture_routes();
+        // Routing changes whether an ADC sample needs its own deadline.
+        self.adc_deadline_dirty.set(true);
+        self.events_dirty.set(true);
     }
 
     fn rebuild_capture_routes(&mut self) {

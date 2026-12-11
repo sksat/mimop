@@ -172,6 +172,19 @@ impl Adc {
             .checked_sub(self.phase)?;
         Some(Tick(self.last_tick.0.checked_add(ticks)?))
     }
+    pub(crate) fn pending_sample(&self) -> Option<(u8, Tick)> {
+        if !self.clock_enabled || !self.running || self.sampled.is_some() {
+            return None;
+        }
+        let ticks = self
+            .sample_remaining
+            .checked_mul(self.clock_div)?
+            .checked_sub(self.phase)?;
+        Some((
+            self.active_channel,
+            Tick(self.last_tick.0.checked_add(ticks)?),
+        ))
+    }
     fn selected_channel(&self) -> u8 {
         let p = self.position as u32;
         let (o, shift) = if p < 6 {
