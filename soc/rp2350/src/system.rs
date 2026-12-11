@@ -407,6 +407,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
     // carries no DMA code. `next_pio` is then the earliest of the PIO
     // deadlines and the next DMA slot (`batch_dma_next`).
     let inline_dma = inline_pio && INLINE_DMA;
+    #[cfg(debug_assertions)]
+    debug_assert_quiet_pwm(inner.periph, tick.0);
     if inline_pio {
         if inline_dma && *batch_dma_next == u64::MAX {
             // Skipped slot: nothing has asserted a DREQ since the last
@@ -448,6 +450,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
                 *next_pio = pio_next_due(inner.periph);
                 quiet_gpio.as_mut().unwrap().settle(
                     inner.periph,
+                    #[cfg(debug_assertions)]
+                    tick.0,
                     resolved_gpio,
                     resolved_gpio_hi,
                     profile,
@@ -1061,7 +1065,17 @@ fn quiet_pwm_masks(periph: &Peripherals) -> (u64, u64) {
         return (0, 0);
     }
     let (out, oe) = periph.pwm.gpio_outputs_rp2350();
+    let mask = mask & ((1u64 << 48) - 1);
     (out & oe & mask, oe & mask)
+}
+
+#[cfg(debug_assertions)]
+fn debug_assert_quiet_pwm(periph: &Peripherals, now: u64) {
+    if periph.pwm.is_lazy() {
+        let mask = periph.io_bank0.func_mask(FUNCSEL_PWM) & ((1u64 << 48) - 1);
+        let (out, oe) = periph.pwm.lazy_outputs_at(now);
+        debug_assert_eq!(periph.quiet_pwm, (out & oe & mask, oe & mask));
+    }
 }
 
 #[inline(always)]
@@ -1163,7 +1177,9 @@ impl QuietGpioResolve {
     /// Runs once per fused-loop entry; kept out of line so the loop bodies do
     /// not grow with the inputs it folds (PWM pads included).
     #[inline(never)]
-    fn new(periph: &Peripherals) -> Self {
+    fn new(periph: &Peripherals, #[cfg(debug_assertions)] now: u64) -> Self {
+        #[cfg(debug_assertions)]
+        debug_assert_quiet_pwm(periph, now);
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
         let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
@@ -1189,10 +1205,13 @@ impl QuietGpioResolve {
     fn settle(
         &mut self,
         periph: &Peripherals,
+        #[cfg(debug_assertions)] now: u64,
         gpio: &mut GpioState,
         gpio_hi: &mut GpioState,
         profile: &mut ProfileCounters,
     ) {
+        #[cfg(debug_assertions)]
+        debug_assert_quiet_pwm(periph, now);
         // Count the same post-PIO resolve as step_one, even when its output
         // writes can be skipped. The first call also picks up host pokes.
         profile.inc_gpio_resolves();
@@ -3779,6 +3798,8 @@ impl Rp2350System {
             } else if self.gpio_dirty {
                 // A FIFO-local full-word TXF write can occur in a dual-core
                 // CPU-only window too. Keep its ordinary tick-end resolve.
+                #[cfg(debug_assertions)]
+                debug_assert_quiet_pwm(&self.periph, self.current_tick.0);
                 resolve_gpio_quiet(
                     &self.periph,
                     &mut self.resolved_gpio,
@@ -4013,7 +4034,13 @@ impl Rp2350System {
                 batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
-            let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
+            let mut quiet_gpio = INLINE_PIO.then(|| {
+                QuietGpioResolve::new(
+                    cpu_bus.inner().periph,
+                    #[cfg(debug_assertions)]
+                    tick.0,
+                )
+            });
             let mut window = crate::cpu::fetch_window::CachedFetchWindow::EMPTY;
             // Once a VFP instruction retires, CP10 permits this core, LSPACT
             // is clear, and FPCA is set or ASPEN is clear. SCS writes,
@@ -4235,7 +4262,13 @@ impl Rp2350System {
                 batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
-            let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
+            let mut quiet_gpio = inline_pio.then(|| {
+                QuietGpioResolve::new(
+                    cpu_bus.inner().periph,
+                    #[cfg(debug_assertions)]
+                    tick.0,
+                )
+            });
             let mut windows = [crate::cpu::fetch_window::CachedFetchWindow::EMPTY; 2];
             // Each core has an independent fact, discarded at loop exit.
             let mut fused = [
@@ -4470,9 +4503,11 @@ impl Rp2350System {
     /// is implemented.
     ///
     /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
-    /// asserted, a PWM slice is enabled, an RCP fault NMI is latched, a system exception or an
+    /// asserted, an enabled PWM B-pin DIVMODE slice is present, an RCP fault
+    /// NMI is latched, a system exception or an
     /// enabled (or SIO FIFO) NVIC IRQ is pending, a core's SIO RX FIFO is
     /// non-empty, HSTX is active, or a timer/DMA interrupt is asserted.
+    /// Enabled PWM deadlines clamp `due` before pad transitions or wrap IRQs.
     /// UART MIS raised before the first settle is handled by the
     /// `run_until` entry pre-step; a new host-side MIS source must keep
     /// that invariant or refuse the window itself.

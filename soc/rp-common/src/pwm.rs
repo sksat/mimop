@@ -55,6 +55,9 @@ pub struct Pwm {
     // Cache: derived from CSR.EN and DIVMODE.
     #[serde(skip)]
     stepping_mask: u16,
+    /// Enabled slices that sample a B pin.
+    #[serde(skip)]
+    b_pin_mask: u16,
     /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
     intr: u16,
     /// Interrupt enable, one bit per slice.
@@ -291,7 +294,8 @@ impl Slice {
     /// Drive the fractional divider for one source-clock tick (free-running
     /// mode). Returns whether an edge wrapped the counter. For DIV below 1.0,
     /// which the SDK never programs, the emulator emits one edge per tick and
-    /// holds the accumulator fixed to avoid unbounded overflow.
+    /// holds the accumulator fixed to avoid unbounded overflow. This is an
+    /// emulator choice; the datasheet does not define hardware behavior here.
     fn tick_divided(&mut self) -> bool {
         let div = self.div_fixed();
         if div < 16 {
@@ -447,6 +451,7 @@ impl Pwm {
             slices: std::array::from_fn(|_| Slice::new()),
             enabled_mask: 0,
             stepping_mask: 0,
+            b_pin_mask: 0,
             intr: 0,
             inte: [0; 2],
             intf: [0; 2],
@@ -509,6 +514,7 @@ impl Pwm {
     fn refresh_masks(&mut self) {
         let mut enabled = 0u16;
         let mut stepping = 0u16;
+        let mut b_pin = 0u16;
         for (i, s) in self.slices[..self.layout.num_slices()].iter().enumerate() {
             if s.enabled() {
                 let bit = 1 << i;
@@ -516,10 +522,14 @@ impl Pwm {
                 if matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh) {
                     stepping |= bit;
                 }
+                if s.div_mode() != DivMode::FreeRunning {
+                    b_pin |= bit;
+                }
             }
         }
         self.enabled_mask = enabled;
         self.stepping_mask = stepping;
+        self.b_pin_mask = b_pin;
     }
 
     /// Masked interrupt status: (INTR | INTF) & INTE.
@@ -659,7 +669,8 @@ impl Pwm {
     /// Advance consecutive source-clock ticks with no intervening register or
     /// B-pin observations. Returns the OR of the corresponding `step` results.
     /// For DIV below 1.0, the emulator uses one edge per tick and keeps the
-    /// fractional accumulator fixed; the SDK does not program this range.
+    /// fractional accumulator fixed. This is an emulator choice, unverified
+    /// on hardware; the datasheet does not define it and the SDK avoids it.
     pub fn advance(&mut self, ticks: u64) -> bool {
         if ticks == 0 {
             return false;
@@ -682,13 +693,16 @@ impl Pwm {
         wrapped_enabled
     }
 
-    /// Quiet ticks in a batch start at `now`; the full tail owns the breaking tick.
+    /// Record the first quiet source tick. `now - anchor` is the count of
+    /// completed quiet ticks; the breaking tick belongs to the full tail.
     pub fn begin_lazy(&mut self, now: u64) {
         debug_assert!(self.lazy_anchor.is_none());
         self.lazy_anchor = Some(now);
     }
 
-    /// Materialize all completed quiet ticks before the CPU or DMA access at `now`.
+    /// Materialize `now - anchor` completed quiet ticks before CPU or DMA access.
+    /// RP2040 passes its pre-increment tick; RP2350 passes its incremented
+    /// tick minus one when the full tail will step the instruction tick.
     #[inline]
     pub fn sync_lazy(&mut self, now: u64) {
         if self.lazy_anchor.is_some() {
@@ -696,6 +710,9 @@ impl Pwm {
         }
     }
 
+    /// Materialize completed quiet ticks through `now`, then clear the anchor.
+    /// The caller steps the breaking tick separately; RP2350 full tails pass
+    /// `current_tick - 1` after incrementing, while RP2040 passes `current_tick`.
     #[inline]
     pub fn end_lazy(&mut self, now: u64) {
         if self.lazy_anchor.is_some() {
@@ -715,16 +732,23 @@ impl Pwm {
         }
     }
 
+    /// Whether a quiet window has an anchor awaiting materialization.
     pub fn is_lazy(&self) -> bool {
         self.lazy_anchor.is_some()
     }
 
+    /// Whether any enabled slice needs per-tick B-pin samples, which forbids
+    /// a lazy quiet window.
     pub fn has_enabled_b_pin_divmode(&self) -> bool {
-        if self.enabled_mask == 0 {
-            return false;
-        }
-        (0..self.layout.num_slices())
-            .any(|i| self.slice_enabled(i) && self.slice_divmode_raw(i) != 0)
+        self.b_pin_mask != 0
+    }
+
+    /// Debug-only pad state after `now - anchor` completed quiet ticks.
+    #[cfg(debug_assertions)]
+    pub fn lazy_outputs_at(&self, now: u64) -> (u64, u64) {
+        let mut pwm = self.clone();
+        pwm.sync_lazy(now);
+        pwm.gpio_outputs_rp2350()
     }
 
     /// First future source tick that can raise an enabled wrap IRQ or change
@@ -1189,6 +1213,118 @@ mod tests {
         }
         assert_eq!(down.counter(0), 3);
         assert_eq!(down.next_event(1), Some(2));
+    }
+
+    #[test]
+    fn phase_correct_bottom_strobes_and_subunit_divider_sequences() {
+        let mut p = Pwm::new();
+        p.write(TOP, 2);
+        p.write(INTE, 1);
+        p.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        for expected in [1, 2, 1] {
+            assert!(!p.step());
+            assert_eq!(p.read(CTR), expected);
+        }
+        p.write(CSR, CSR_EN | CSR_PH_CORRECT | CSR_PH_RET);
+        assert_eq!(p.read(CTR), 0);
+        assert!(p.step());
+        assert_eq!((p.read(CTR), p.read(INTR)), (0, 1));
+
+        let mut q = Pwm::new();
+        q.write(TOP, 1);
+        q.write(INTE, 1);
+        q.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        q.write(CTR, 1);
+        assert!(q.step());
+        assert_eq!((q.read(CTR), q.read(INTR)), (0, 1));
+
+        let mut r = Pwm::new();
+        r.write(TOP, 2);
+        r.write(DIV, 1);
+        r.write(INTE, 1);
+        r.write(CSR, CSR_EN);
+        // DIV below 1.0 is an emulator choice; hardware behavior is unverified.
+        for (ctr, intr, wrap) in [(1, 0, false), (2, 0, false), (0, 1, true), (1, 1, false)] {
+            assert_eq!(r.step(), wrap);
+            assert_eq!((r.read(CTR), r.read(INTR)), (ctr, intr));
+            assert_eq!(r.slices[0].frac_accum, 0);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..ProptestConfig::default() })]
+        #[test]
+        fn interleaved_advance_and_writes(
+            layout_bit in any::<bool>(), seed in any::<u64>(),
+            ops in prop::collection::vec((0u8..13, any::<u32>(), 0u8..12, 0u8..16), 1..30)
+        ) {
+            let layout = if layout_bit { PwmLayout::RP2350 } else { PwmLayout::RP2040 };
+            let mut fast = Pwm::with_layout(layout);
+            let mut slow = fast.clone();
+            let base = layout.global_base();
+            for (kind, value, slice_seed, run) in ops {
+                let slice = slice_seed as usize % fast.num_slices();
+                let offset = slice_off(slice as u32, 0);
+                let reg = match kind {
+                    0 => base, 1 => offset, 2 => offset, 3 => offset,
+                    4 => offset + DIV, 5 => offset + CTR, 6 => offset + TOP,
+                    7 => offset + CC, 8 => base + 8, 9 => base + 12,
+                    10 => base + 0x14, 11 => base + 0x18, _ => base + 4,
+                };
+                let write_value = match kind {
+                    1 => value & !CSR_EN, 2 => value | CSR_EN | CSR_PH_ADV,
+                    3 => value | CSR_EN | CSR_PH_RET, _ => value,
+                };
+                fast.write(reg, write_value);
+                slow.write(reg, write_value);
+                let ticks = (run as u64 + seed % 3) % 18;
+                let got = fast.advance(ticks);
+                let mut expected = false;
+                for _ in 0..ticks { expected |= slow.step(); }
+                prop_assert_eq!(got, expected);
+                prop_assert_eq!(format!("{fast:?}"), format!("{slow:?}"));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
+        #[test]
+        fn next_event_sound_for_written_noncanonical_states(
+            layout_bit in any::<bool>(), slice_seed in 0u8..12, top in 0u16..20,
+            ctr in 0u16..40, cc in any::<u32>(), div in 0u32..80,
+            old_div in 16u32..128, warm in 0usize..16, csr in 0u32..16,
+            strobe in 0u8..3, pins in any::<u64>(), irq in any::<u16>()
+        ) {
+            let layout = if layout_bit { PwmLayout::RP2350 } else { PwmLayout::RP2040 };
+            let mut p = Pwm::with_layout(layout);
+            let slice = slice_seed as usize % p.num_slices();
+            let off = slice_off(slice as u32, 0);
+            p.write(off + TOP, top as u32);
+            p.write(off + CC, cc);
+            p.write(off + DIV, old_div);
+            p.write(off, csr | CSR_EN);
+            for _ in 0..warm { p.step(); }
+            p.write(off + CTR, ctr as u32);
+            p.write(off, csr | CSR_EN | match strobe { 1 => CSR_PH_ADV, 2 => CSR_PH_RET, _ => 0 });
+            p.write(off + DIV, div);
+            p.write(layout.global_base() + 8, irq as u32);
+            if layout_bit { p.write(layout.global_base() + 0x14, irq.rotate_left(3) as u32); }
+            let pins = pins & if layout_bit { (1u64 << 48) - 1 } else { (1u64 << 30) - 1 };
+            let prediction = p.next_event(pins);
+            let actual = oracle_event(&p, pins, 256);
+            if let (Some(pred), Some(first)) = (prediction, actual) {
+                prop_assert!(pred <= first, "pred {pred} actual {first}");
+            }
+            if let Some(pred) = prediction {
+                let before = observed(&p, pins);
+                let mut q = p.clone();
+                prop_assert!(!q.advance(pred.saturating_sub(1)));
+                prop_assert_eq!(observed(&q, pins), before);
+            } else {
+                prop_assert_eq!(actual, None);
+            }
+        }
     }
 
     #[test]
@@ -1672,9 +1808,20 @@ mod tests {
             assert_eq!(pwm.read(EN), enabled_mask as u32);
             assert_eq!(pwm.enabled_mask, enabled_mask);
             assert_eq!(pwm.stepping_mask, stepping_mask);
+            let b_pin_mask = pwm.slices.iter().enumerate().fold(0u16, |mask, (i, s)| {
+                mask | if s.enabled() && s.div_mode() != DivMode::FreeRunning {
+                    1 << i
+                } else {
+                    0
+                }
+            });
+            assert_eq!(pwm.b_pin_mask, b_pin_mask);
+            assert_eq!(pwm.has_enabled_b_pin_divmode(), b_pin_mask != 0);
         }
 
         let mut pwm = Pwm::new();
+        check(&pwm);
+        pwm.restore_caches();
         check(&pwm);
         for slice in 0..NUM_SLICES as u32 {
             for mode in 0..4 {
@@ -1707,6 +1854,10 @@ mod tests {
         pwm.write(slice_off(3, CSR), CSR_EN);
         check(&pwm);
         pwm.write(slice_off(3, CSR), 0);
+        check(&pwm);
+        pwm.write(slice_off(2, CSR), CSR_EN | (1 << CSR_DIVMODE_SHIFT));
+        pwm.b_pin_mask = 0;
+        pwm.restore_caches();
         check(&pwm);
     }
 

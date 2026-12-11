@@ -4208,7 +4208,8 @@ impl Rp2040System {
     /// tail is inert while:
     /// - neither core 0 nor (when running) core 1 is debug-halted or
     ///   stalled mid-exception-entry;
-    /// - PWM has no enabled slice; DMA runs inline after both CPUs;
+    /// - enabled PWM B-pin DIVMODE slices refuse a window; free-running PWM
+    ///   clamps the deadline to its next pad transition or wrap IRQ; DMA runs inline after both CPUs;
     /// - no GPIO re-resolve is pending (`gpio_dirty`);
     /// - `t` precedes the cached watchdog/SysTick deadline, so sleepers
     ///   can skip directly to the tick that may wake them;

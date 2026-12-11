@@ -445,3 +445,44 @@ fn uart_mid_frame_and_dma_in_flight() {
     assert!(channel.busy && channel.remaining > 0 && channel.remaining < 100);
     continue_from(dma, 10, 150);
 }
+
+#[test]
+fn running_pwm_round_trip_across_batch_windows() {
+    use essiun_core::time::Tick;
+    for bank in 0..2 {
+        let make = || {
+            let mut sys = loop_firmware();
+            sys.periph.io_bank0.write(0x4002_8004 + 32 * 8, 4);
+            let pwm = sys.periph.pwm_mut();
+            let off = 8 * 0x14;
+            pwm.write(off + 4, 0x23);
+            pwm.write(off + 0x0c, 3);
+            pwm.write(off + 0x10, 7);
+            pwm.write(off, 1);
+            pwm.write(if bank == 0 { 0xf8 } else { 0x104 }, 1 << 8);
+            sys
+        };
+        let mut batched = make();
+        let mut reference = make();
+        let split = 83;
+        batched.run_until(Tick(split));
+        assert!(batched.batched_ticks() > 0);
+        while reference.current_tick.0 < split {
+            reference.step_one();
+        }
+        batched = Rp2350System::from_state(batched.to_state()).unwrap();
+        reference = Rp2350System::from_state(reference.to_state()).unwrap();
+        for target in [84, 91, 143, 299, 600] {
+            batched.run_until(Tick(target));
+            while reference.current_tick.0 < target {
+                reference.step_one();
+            }
+            assert_eq!(
+                batched.save_state().unwrap(),
+                reference.save_state().unwrap(),
+                "bank {bank} tick {target}"
+            );
+            assert_eq!(batched.resolved_gpio_hi, reference.resolved_gpio_hi);
+        }
+    }
+}

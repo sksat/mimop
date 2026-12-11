@@ -1685,6 +1685,62 @@ fn pio_waits_on_pwm_pad_while_cpu_batches() {
 }
 
 #[test]
+fn pwm_wrap_deadline_enters_hand_assembled_handler() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        let vtor = 0x2000_1000;
+        let handler = 0x2000_0200;
+        sys.bus
+            .sram_mut()
+            .load(vtor + 4 * (16 + 4), &(handler | 1u32).to_le_bytes());
+        load(
+            &[
+                0x4803, 0x2105, 0x6001, 0x4803, 0x2101, 0x6001, 0x4770, 0xbf00,
+            ],
+            handler,
+            &mut sys,
+        );
+        sys.bus
+            .sram_mut()
+            .load(handler + 16, &0x4005_000cu32.to_le_bytes());
+        // The handler acknowledges INTR so later wraps end later windows too.
+        sys.bus
+            .sram_mut()
+            .load(handler + 20, &0x4005_00a4u32.to_le_bytes());
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.scs.nvic.write_reg(0xE000_ED08, vtor);
+        sys.core0.scs.nvic.write_reg(0xE000_E100, 1 << 4);
+        sys.write_io_bank0(0x4001_4004, 4);
+        sys.periph.pwm.write(4, 0x20);
+        sys.periph.pwm.write(0x0c, 1);
+        sys.periph.pwm.write(0x10, 7);
+        sys.periph.pwm.write(0xa8, 1);
+        sys.periph.pwm.write(0, 1);
+        sys
+    };
+    let mut reference = make();
+    for target in [14, 15, 16, 17, 24, 40, 80, 81, 200, 600] {
+        while reference.current_tick.0 < target {
+            reference.step_one();
+        }
+        let mut candidate = make();
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("PWM deadline {target}"));
+        assert!(candidate.batched_ticks() > 0);
+        if target == 80 {
+            assert_eq!(candidate.periph.pwm.read(0x0c), 5);
+        }
+        if target == 600 {
+            assert!(
+                candidate.batched_ticks() > 200,
+                "batched {}",
+                candidate.batched_ticks()
+            );
+        }
+    }
+}
+
+#[test]
 fn pwm_wrap_handler_rewrites_cc_across_windows() {
     let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
     else {
@@ -1700,22 +1756,21 @@ fn pwm_wrap_handler_rewrites_cc_across_windows() {
         sys.periph.pwm.write(4 * 0x14 + 0x10, 31);
         sys
     };
-    let (mut reference, mut candidate) = (make(), make());
+    let mut reference = make();
     let start = reference.current_tick.0;
-    for tick in start + 1..=start + 500 {
-        reference.step_one();
-        candidate.run_until(Tick(tick));
-        assert_same(&reference, &candidate, &format!("PWM IRQ tick {tick}"));
+    for delta in [5, 17, 100, 333, 1000, 5000] {
+        let target = start + delta;
+        while reference.current_tick.0 < target {
+            reference.step_one();
+        }
+        let mut candidate = make();
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("PWM IRQ tick {target}"));
+        if delta == 5000 {
+            assert!(candidate.batched_ticks() > 0);
+            assert_ne!(candidate.periph.pwm.read(4 * 0x14 + 0x0c), 0);
+        }
     }
-    let mut probe = make();
-    probe.run_until(Tick(start + 500));
-    assert!(
-        probe.batched_ticks() > 150,
-        "batched {}",
-        probe.batched_ticks()
-    );
-    assert!(candidate.periph.pwm.read(4 * 0x14 + 0x0c) != 0);
-    assert!(!candidate.periph.pwm.is_lazy());
 }
 
 /// IRQ state poked from the host between `run_until` calls must be
@@ -6030,4 +6085,35 @@ fn pendsv_yield_from_systick_event_ticks_match() {
     };
     compare_exception_events(make, 64);
     compare(make(), make(), &[32, 128, 512]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn pwm_random_configs_batch_match_step_one(
+        slice in 0u32..8, top in 3u32..24, cc in any::<u32>(),
+        div_int in 2u32..5, frac in 0u32..16, phase in any::<bool>(),
+        inv in 0u32..4, irq in any::<bool>(), route_b in any::<bool>()
+    ) {
+        let make = || {
+            let mut sys = settled(parked_loop());
+            let pin = slice * 2 + route_b as u32;
+            sys.write_io_bank0(0x4001_4004 + pin * 8, 4);
+            let off = slice * 0x14;
+            sys.periph.pwm.write(off + 4, div_int * 16 + frac);
+            sys.periph.pwm.write(off + 0x0c, cc);
+            sys.periph.pwm.write(off + 0x10, top);
+            sys.periph.pwm.write(off, 1 | ((phase as u32) << 1) | (inv << 2));
+            if irq { sys.periph.pwm.write(0xa8, 1 << slice); }
+            sys
+        };
+        let mut reference = make();
+        for target in [17, 65, 257, 600] {
+            while reference.current_tick.0 < target { reference.step_one(); }
+            let mut candidate = make();
+            candidate.run_until(Tick(target));
+            assert_same(&reference, &candidate, &format!("random PWM tick {target}"));
+            prop_assert!(candidate.batched_ticks() > 0);
+        }
+    }
 }

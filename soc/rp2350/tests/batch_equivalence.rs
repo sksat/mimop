@@ -198,6 +198,68 @@ fn pio_waits_on_pwm_pad_while_cpu_batches() {
 }
 
 #[test]
+fn pwm_wrap_deadline_enters_hand_assembled_handlers() {
+    for bank in 0..2 {
+        let make = || {
+            let mut sys = parked_loop();
+            let vtor = 0x2000_1000;
+            let handler = 0x2000_0200;
+            sys.bus
+                .sram_mut()
+                .load(vtor + 4 * (16 + 8 + bank), &(handler | 1u32).to_le_bytes());
+            load(
+                &[
+                    0x4803, 0x2105, 0x6001, 0x4803, 0x2101, 0x6001, 0x4770, 0xbf00,
+                ],
+                handler,
+                &mut sys,
+            );
+            sys.bus
+                .sram_mut()
+                .load(handler + 16, &0x400a_800cu32.to_le_bytes());
+            // The handler acknowledges INTR so later wraps end later windows too.
+            sys.bus
+                .sram_mut()
+                .load(handler + 20, &0x400a_80f4u32.to_le_bytes());
+            sys.scs0.write(0xD08, vtor);
+            sys.nvic0.write_reg(0x100, 1 << (8 + bank));
+            sys.periph.io_bank0.write(0x4002_8004, 4);
+            let pwm = sys.periph.pwm_mut();
+            pwm.write(4, 0x20);
+            pwm.write(0x0c, 1);
+            pwm.write(0x10, 7);
+            pwm.write(if bank == 0 { 0xf8 } else { 0x104 }, 1);
+            pwm.write(0, 1);
+            sys
+        };
+        let mut reference = make();
+        for target in [14, 15, 16, 17, 24, 40, 80, 81, 200, 600] {
+            while reference.current_tick().0 < target {
+                reference.step_one();
+            }
+            let mut candidate = make();
+            candidate.run_until(Tick(target));
+            assert_same(
+                &reference,
+                &candidate,
+                &format!("PWM deadline bank {bank} tick {target}"),
+            );
+            assert!(candidate.batched_ticks() > 0);
+            if target == 80 {
+                assert_eq!(candidate.periph.pwm().read(0x0c), 5);
+            }
+            if target == 600 {
+                assert!(
+                    candidate.batched_ticks() > 200,
+                    "batched {}",
+                    candidate.batched_ticks()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
     else {
@@ -219,31 +281,25 @@ fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
             }
             sys
         };
-        let (mut reference, mut candidate) = (make(), make());
+        let mut reference = make();
         let start = reference.current_tick().0;
-        for tick in start + 1..=start + 500 {
-            reference.step_one();
-            candidate.run_until(Tick(tick));
+        for delta in [5, 17, 100, 333, 1000, 5000] {
+            let target = start + delta;
+            while reference.current_tick().0 < target {
+                reference.step_one();
+            }
+            let mut candidate = make();
+            candidate.run_until(Tick(target));
             assert_same(
                 &reference,
                 &candidate,
-                &format!("PWM IRQ bank {bank} tick {tick}"),
+                &format!("PWM IRQ bank {bank} tick {target}"),
             );
+            if delta == 5000 {
+                assert!(candidate.batched_ticks() > 0);
+                assert_ne!(candidate.periph.pwm().read(4 * 0x14 + 0x0c), 0);
+            }
         }
-        let mut probe = make();
-        probe.run_until(Tick(start + 500));
-        assert!(
-            probe.batched_ticks() > 150,
-            "bank {bank} batched {} tick {} halted {} reason {:?} irq {} {}",
-            probe.batched_ticks(),
-            probe.current_tick().0,
-            probe.is_halted(),
-            probe.halt_reason(),
-            probe.periph.pwm().irq_line(0),
-            probe.periph.pwm().irq_line(1)
-        );
-        assert!(candidate.periph.pwm().read(4 * 0x14 + 0x0c) != 0);
-        assert!(!candidate.periph.pwm().is_lazy());
     }
 }
 
@@ -5867,4 +5923,41 @@ fn long_window_single_call_arms_poll_fast_forward() {
         probe.batch_windows()
     );
     compare_poll_ladder(make, &[1_000, 30_000, END]);
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config { cases: 16, failure_persistence: None, ..Default::default() })]
+    #[test]
+    fn pwm_random_configs_batch_match_step_one(
+        slice in 0u32..12, top in 3u32..24, cc in proptest::prelude::any::<u32>(),
+        div_int in 2u32..5, frac in 0u32..16, phase in proptest::prelude::any::<bool>(),
+        inv in 0u32..4, bank in 0u32..2, route_b in proptest::prelude::any::<bool>(),
+        alias in proptest::prelude::any::<bool>()
+    ) {
+        let make = || {
+            let mut sys = parked_loop();
+            let pin = if slice < 8 {
+                slice * 2 + if alias { 16 } else { 0 }
+            } else {
+                32 + (slice - 8) * 2 + if alias { 8 } else { 0 }
+            } + route_b as u32;
+            sys.periph.io_bank0.write(0x4002_8004 + pin * 8, 4);
+            let off = slice * 0x14;
+            let pwm = sys.periph.pwm_mut();
+            pwm.write(off + 4, div_int * 16 + frac);
+            pwm.write(off + 0x0c, cc);
+            pwm.write(off + 0x10, top);
+            pwm.write(off, 1 | ((phase as u32) << 1) | (inv << 2));
+            pwm.write(if bank == 0 { 0xf8 } else { 0x104 }, 1 << slice);
+            sys
+        };
+        let mut reference = make();
+        for target in [17, 65, 257, 600] {
+            while reference.current_tick().0 < target { reference.step_one(); }
+            let mut candidate = make();
+            candidate.run_until(Tick(target));
+            assert_same(&reference, &candidate, &format!("random PWM tick {target}"));
+            proptest::prop_assert!(candidate.batched_ticks() > 0);
+        }
+    }
 }

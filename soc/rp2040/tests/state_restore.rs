@@ -396,3 +396,43 @@ fn firmware_continuations() {
         }
     }
 }
+
+#[test]
+fn running_pwm_round_trip_across_batch_windows() {
+    for irq in [false, true] {
+        let make = || {
+            let mut sys = loop_firmware();
+            sys.write_io_bank0(0x4001_4004, 4);
+            sys.periph.pwm.write(4, 0x23);
+            sys.periph.pwm.write(0x0c, 3);
+            sys.periph.pwm.write(0x10, 7);
+            sys.periph.pwm.write(0, 1);
+            if irq {
+                sys.periph.pwm.write(0xa8, 1);
+            }
+            sys
+        };
+        let mut batched = make();
+        let mut reference = make();
+        let split = 83;
+        batched.run_until(Tick(split));
+        assert!(batched.batched_ticks() > 0);
+        while reference.current_tick.0 < split {
+            reference.step_one();
+        }
+        batched = Rp2040System::from_state(batched.to_state(), None).unwrap();
+        reference = Rp2040System::from_state(reference.to_state(), None).unwrap();
+        for target in [84, 91, 143, 299, 600] {
+            batched.run_until(Tick(target));
+            while reference.current_tick.0 < target {
+                reference.step_one();
+            }
+            assert_eq!(
+                batched.save_state().unwrap(),
+                reference.save_state().unwrap(),
+                "IRQ {irq} tick {target}"
+            );
+            assert_eq!(batched.resolved_gpio, reference.resolved_gpio);
+        }
+    }
+}
