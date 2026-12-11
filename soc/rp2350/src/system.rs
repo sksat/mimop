@@ -13025,6 +13025,10 @@ mod tests {
 mod xip_slow_tests;
 
 #[cfg(test)]
+#[path = "system/rom_mmio_tests.rs"]
+mod rom_mmio_tests;
+
+#[cfg(test)]
 mod host_input_contract_tests {
     use super::*;
     pub(super) fn test_bus<'a>(

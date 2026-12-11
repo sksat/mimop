@@ -52,17 +52,28 @@ impl RomMmio {
         };
     }
     pub fn contains(addr: u32) -> bool {
-        (0x4013_0000..0x4014_0000).contains(&addr)
-            || matches!(
-                addr & !0xfff,
-                0x4006_0000
-                    | 0x4010_0000
-                    | 0x400f_0000
-                    | 0x400f_8000
-                    | 0x400e_8000
-                    | 0x4015_8000
-                    | 0x4012_0000
-            )
+        if (0x4013_0000..0x4014_0000).contains(&addr) {
+            return true;
+        }
+        let off = addr & 0xfff;
+        if off & 3 != 0 {
+            return false;
+        }
+        // Only SDK-defined register words are routed. Reserved words use the
+        // normal unmapped-bus fault in strict mode or the lenient MMIO policy.
+        match addr & !0xfff {
+            0x4006_0000 => off <= 0xe8,
+            0x4010_0000 => off <= 0xec,
+            0x400f_0000 => {
+                (0x100..=0x138).contains(&off)
+                    || matches!(off, 0x140 | 0x1b4..=0x1c0 | 0x1e0..=0x1e8)
+            }
+            0x400f_8000 => off <= 0x24,
+            0x4012_0000 => off <= 0x12c || (0x134..=0x170).contains(&off),
+            0x400e_8000 => off <= 0x24,
+            0x4015_8000 => off <= 0x14,
+            _ => false,
+        }
     }
     pub fn read(&mut self, addr: u32) -> u32 {
         if (0x4013_0000..0x4014_0000).contains(&addr) {
