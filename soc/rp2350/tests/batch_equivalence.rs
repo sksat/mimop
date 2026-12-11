@@ -15,7 +15,19 @@ fn rom_flash_sdk(multicore: bool) -> Option<Rp2350System> {
     let path = essiun_testkit::bootrom::supplied_rp2350_rom()?;
     let fw = sdk_firmware()?;
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut sys = Rp2350System::new();
+    let stepping = match rom.version() {
+        2 => essiun_rp_common::errata::Rp2350Stepping::A2,
+        3 => essiun_rp_common::errata::Rp2350Stepping::A3,
+        4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = essiun_rp2350::errata::ChipVariant::new(
+        essiun_rp_common::errata::Stepping::Rp2350(stepping),
+        essiun_rp_common::errata::Package::Qfn60,
+    )
+    .unwrap();
+    let mut sys =
+        Rp2350System::with_errata(essiun_rp2350::errata::ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     if multicore {
         let mc = essiun_testkit::firmware::build_pico_sdk_mc_launch(

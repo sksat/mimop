@@ -88,6 +88,19 @@ fn pc(core: &CpuCore) -> u32 {
     }
 }
 
+fn system_with_rom(rom: BootRom) -> Rp2350System {
+    let stepping = match rom.version() {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    sys
+}
+
 fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::RangeInclusive<u32>) {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     assert_eq!(rom.version(), version);
@@ -124,18 +137,13 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
         core1_waiting,
         "A{version} core1 did not wait in RCP salt loop"
     );
-    for _ in 0..50_000 {
-        if !sys.step_one() {
-            eprintln!(
-                "A{version} first later halt at core0={:#x} core1={:#x}: {:?}",
-                pc(&sys.core0),
-                pc(&sys.core1),
-                sys.halt_reason()
-            );
-            return;
-        }
-    }
-    eprintln!("A{version} first later halt: none within 50,000 steps");
+    sys.run_until(essiun_core::time::Tick(4_000_000));
+    assert_eq!(
+        sys.halt_reason(),
+        Some("USB BOOTSEL boot (nsboot) is not modelled"),
+        "A{version} pc0={:#x}",
+        pc(&sys.core0)
+    );
 }
 
 #[test]
@@ -143,12 +151,23 @@ fn real_rom_secure_self_checks() {
     let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    run(4, path, 0x38a4, 0x1c4..=0x1d6);
-    // A2/A3 are opt-in sibling paths, so CI needs only the A4 fixture.
+    let selected_version = BootRom::new(std::fs::read(&path).unwrap())
+        .unwrap()
+        .version();
+    match selected_version {
+        2 => run(2, path, 0x3760, 0x100..=0x11a),
+        3 => run(3, path, 0x3864, 0x1e0..=0x1f2),
+        4 => run(4, path, 0x38a4, 0x1c4..=0x1d6),
+        _ => panic!("unsupported ROM version"),
+    }
+    // Optional sibling images extend the selected ROM's version coverage.
     for (version, name, target, wait) in [
         (2, "ESSIUN_RP2350_BOOTROM_A2", 0x3760, 0x100..=0x11a),
         (3, "ESSIUN_RP2350_BOOTROM_A3", 0x3864, 0x1e0..=0x1f2),
     ] {
+        if version == selected_version {
+            continue;
+        }
         if let Some(path) = std::env::var_os(name) {
             run(version, path.into(), target, wait);
         } else {
@@ -162,8 +181,23 @@ fn real_rom_reaches_flash_boot() {
     let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
+    let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
+        .unwrap()
+        .version();
+    let (supplied_target, supplied_vector, supplied_sleep) = match supplied_version {
+        2 => (0x3d6c, 0x11e, 0xda),
+        3 => (0x3dbc, 0x1f4, 0x1ba),
+        4 => (0x3dda, 0x1d8, 0x19e),
+        _ => panic!("unsupported ROM version"),
+    };
     for (version, path, target, core1_vector, core1_sleep) in [
-        (4, path, 0x3dda, 0x1d8, 0x19e),
+        (
+            supplied_version,
+            path,
+            supplied_target,
+            supplied_vector,
+            supplied_sleep,
+        ),
         (
             3,
             std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
@@ -254,8 +288,17 @@ fn real_rom_bootsel_halts_explicitly() {
     let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
+    let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
+        .unwrap()
+        .version();
+    let supplied_stepping = match supplied_version {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
     for (version, path, stepping) in [
-        (4, path, Rp2350Stepping::A4),
+        (supplied_version, path, supplied_stepping),
         (
             3,
             std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
@@ -448,8 +491,7 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     for software_trigger in [false, true] {
-        let mut sys = Rp2350System::new();
-        sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        let mut sys = system_with_rom(rom.clone());
         let normal = essiun_rp_common::write_kind::WriteKind::Normal;
         sys.periph.sysctrl.psm.write(8, 1, normal);
         sys.periph
@@ -532,8 +574,7 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut sys = Rp2350System::new();
-    sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+    let mut sys = system_with_rom(rom.clone());
     sys.load_elf(&fw.hello_serial).unwrap();
     let target =
         essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
@@ -590,8 +631,7 @@ fn rom_flash_leniencies_follow_actual_trng_use() {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut sys = Rp2350System::new();
-    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    let mut sys = system_with_rom(rom);
     assert!(
         !sys.leniencies()
             .contains(&essiun_rp2350::leniency::Leniency::RomLookupIgnoresSecurity)
@@ -617,8 +657,7 @@ fn real_rom_watchdog_reboots_flash_image() {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut sys = Rp2350System::new();
-    sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+    let mut sys = system_with_rom(rom.clone());
     sys.load_elf(&fw.hello_serial).unwrap();
     for _ in 0..100_000 {
         if pc(&sys.core0) >= 0x1000_0000 {
@@ -710,8 +749,17 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
     let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
+    let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
+        .unwrap()
+        .version();
+    let supplied_stepping = match supplied_version {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
     for (version, path, stepping) in [
-        (4, path, Rp2350Stepping::A4),
+        (supplied_version, path, supplied_stepping),
         (
             3,
             std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")

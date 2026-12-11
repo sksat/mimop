@@ -193,7 +193,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.1",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM is HLE (UF2 writer not executed)"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs, USB writer not emulated",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E11",
@@ -237,7 +239,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.2",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM is HLE (image parser not executed)"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM parser runs",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E14",
@@ -249,7 +253,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.3",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM is HLE (connect_internal_flash not executed)"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM function runs",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E15",
@@ -261,7 +267,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.4",
         fixed_by: "RP2350 A3 bootrom, Documentation, Software",
-        model: ModelStatus::NotModelled("boot ROM is HLE; OTP not emulated"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs with blank OTP",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E16",
@@ -304,7 +312,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.5",
         fixed_by: "RP2350 A4 bootrom, Documentation",
-        model: ModelStatus::NotModelled("boot ROM is HLE; OTP ECC not emulated"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM runs, OTP ECC faults not emulated",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E19",
@@ -319,7 +329,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         source: "RP2350 datasheet D.2.6",
         fixed_by: "RP2350 A3 bootrom, Documentation",
         model: ModelStatus::Partial(
-            "watchdog reboot of core 0 is modelled; POWMAN boot and core0-only debugger reset are not modelled",
+            "DirectElf: watchdog core 0 reboot hang modelled; RomFlash: real ROM runs, E19 hang not reproduced",
         ),
     },
     ErratumInfo {
@@ -358,7 +368,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.9",
         fixed_by: "RP2350 A3 bootrom, Documentation",
-        model: ModelStatus::NotModelled("boot ROM is HLE (block-loop parser not executed)"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM parser runs",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E23",
@@ -400,7 +412,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.2.12",
         fixed_by: "RP2350 A4 bootrom, Documentation",
-        model: ModelStatus::NotModelled("boot ROM is HLE (LOAD_MAP validation not executed)"),
+        model: ModelStatus::NotModelled(
+            "DirectElf: boot ROM is HLE; RomFlash: real ROM validation runs",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E26",

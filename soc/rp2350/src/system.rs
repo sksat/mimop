@@ -2174,6 +2174,9 @@ impl Rp2350System {
         if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
             let result = crate::flash_elf::load_flash_elf(&mut self.bus, elf_data)?;
             self.image_loaded = true;
+            if let Some(store) = &mut self.lenient_mmio {
+                store.clear_all();
+            }
             return Ok(result);
         }
         let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
@@ -2354,6 +2357,61 @@ impl Rp2350System {
         }
         self.bus.xip_mut().load(address, data);
         self.image_loaded = true;
+        Ok(())
+    }
+
+    /// Test support for an unsigned Secure Arm image at flash start, at the
+    /// point where the real mask ROM transfers control to its vector table.
+    #[doc(hidden)]
+    pub fn start_rom_flash_app_for_test(&mut self) -> Result<(), String> {
+        if !matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            return Err("RomFlash mode required".into());
+        }
+        let target = image_def::boot_target(self.bus.xip().as_slice())
+            .ok_or("flash has no bootable Secure Arm IMAGE_DEF")?;
+        if target.vtor != 0x1000_0000 {
+            return Err("test handoff requires a vector table at flash start".into());
+        }
+        let qmi = self.periph.qmi.as_mut().ok_or("RomFlash QMI missing")?;
+        let storage = self.bus.xip_mut().as_mut_slice();
+        // A2/A3/A4 handoff leaves both M0/M1 on BBh dual I/O with a
+        // command prefix; the NOR is outside continuous-read mode.
+        for (offset, value) in [
+            (0, 0x00c1_0800),
+            (0x0c, 0x6000_7203),
+            (0x10, 0x9154),
+            (0x14, 0xbb),
+            (0x18, 0x1000),
+            (0x1c, 0xa002),
+            (0x20, 0x6000_7203),
+            (0x24, 0x9154),
+            (0x28, 0xbb),
+            (0x2c, 0x1000),
+            (0x30, 0xa002),
+        ] {
+            qmi.write(offset, value, storage);
+        }
+        let CpuCore::Arm(core) = &mut self.core0 else {
+            return Err("Secure Arm image requires an Arm core".into());
+        };
+        core.reg.set_pc(target.pc);
+        core.reg.set_sp_main(target.sp);
+        self.scs0.write(0xd08, target.vtor);
+        self.boot_target = Some(target);
+        self.periph
+            .sysctrl
+            .rom
+            .powman
+            .write(0x38, 0x5afe_0000, WriteKind::Normal);
+        self.periph
+            .sysctrl
+            .rom
+            .powman
+            .write(0xa8, 0x5afe_0001, WriteKind::Normal);
+        // Synthetic ROM has no SIO FIFO launch loop; keep core 1 parked for
+        // single-core firmware rather than executing its reset spin forever.
+        self.core1_running = false;
+        self.wfe_sleeping[1] = true;
         Ok(())
     }
 
@@ -3159,6 +3217,11 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn handle_rom_mmio_effect(&mut self, core_id: u32, effect: sysctrl::PendingRomAction) {
+        if let Some(reason) = effect.halt_reason {
+            self.halted = true;
+            self.halt_reason = Some(reason.into());
+            return;
+        }
         if effect.proc1_hold {
             self.apply_proc1_psm_transition(true);
         } else if effect.proc1_release {
@@ -6400,6 +6463,9 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
+                if self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr) {
+                    self.effects.deferred = Some(Deferred::RomAction);
+                }
                 if addr & !0x3000 == 0x4001_8004
                     && self.periph.sysctrl.rom.enabled
                     && let Some(held) = self.periph.sysctrl.psm.proc1_transition()
@@ -13191,7 +13257,18 @@ mod host_input_contract_tests {
         let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let reset_pc = rom.reset_pc();
         let reset_sp = rom.initial_sp_word() & !3;
-        let mut sys = Rp2350System::new();
+        let stepping = match rom.version() {
+            2 => essiun_rp_common::errata::Rp2350Stepping::A2,
+            3 => essiun_rp_common::errata::Rp2350Stepping::A3,
+            4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+            _ => panic!("unsupported ROM version"),
+        };
+        let variant = crate::errata::ChipVariant::new(
+            essiun_rp_common::errata::Stepping::Rp2350(stepping),
+            essiun_rp_common::errata::Package::Qfn60,
+        )
+        .unwrap();
+        let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
         assert!(sys.core1_is_running());
         let watchdog_deadline = sys.periph.sysctrl.watchdog.watchdog_deadline();
@@ -13231,13 +13308,52 @@ mod host_input_contract_tests {
     }
 
     #[test]
+    fn rom_flash_load_elf_clears_lenient_registers() {
+        let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+        else {
+            return;
+        };
+        let mut bytes = bootrom::ROM_IMAGE.to_vec();
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
+        bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
+        let mut sys = Rp2350System::new();
+        sys.set_boot_mode(bootrom::BootMode::RomFlash(
+            bootrom::BootRom::new(bytes).unwrap(),
+        ))
+        .unwrap();
+        sys.set_mmio_policy(MmioPolicy::Lenient);
+        let store = sys.lenient_mmio.as_mut().unwrap();
+        store.write(
+            0x400f_0000,
+            0x1234_5678,
+            u32::MAX,
+            essiun_core::lenient_mmio::MmioWriteKind::Normal,
+        );
+        assert_eq!(store.read(0x400f_0000), 0x1234_5678);
+        sys.load_elf(&fw.hello_serial).unwrap();
+        assert_eq!(sys.lenient_mmio.as_ref().unwrap().read(0x400f_0000), 0);
+    }
+
+    #[test]
     fn rom_psm_proc1_write_releases_core1_during_run_until() {
         let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
             return;
         };
         let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let reset_pc = rom.reset_pc();
-        let mut sys = Rp2350System::new();
+        let stepping = match rom.version() {
+            2 => essiun_rp_common::errata::Rp2350Stepping::A2,
+            3 => essiun_rp_common::errata::Rp2350Stepping::A3,
+            4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+            _ => panic!("unsupported ROM version"),
+        };
+        let variant = crate::errata::ChipVariant::new(
+            essiun_rp_common::errata::Stepping::Rp2350(stepping),
+            essiun_rp_common::errata::Package::Qfn60,
+        )
+        .unwrap();
+        let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
         const CODE: u32 = 0x2000_0000;
         sys.bus.sram_mut().load(CODE, &[0x08, 0x60, 0xfe, 0xe7]);

@@ -10,6 +10,7 @@ pub struct PendingRomAction {
     pub proc1_hold: bool,
     pub proc1_release: bool,
     pub sysresetreq: bool,
+    pub halt_reason: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -93,6 +94,7 @@ impl RomMmio {
     }
     pub fn write(&mut self, addr: u32, value: u32, kind: WriteKind) {
         if (0x4013_0000..0x4014_0000).contains(&addr) {
+            self.pending_action.halt_reason = Some("OTP programming is not modelled");
             return;
         }
         let off = addr & 0xfff;
@@ -108,9 +110,18 @@ impl RomMmio {
                 };
                 self.sha.write(off, data);
             }
-            0x4012_0000 => self.otp.write(off, value, kind),
+            0x4012_0000 => {
+                if self.otp.write(off, value, kind) {
+                    self.pending_action.halt_reason = Some("OTP programming is not modelled");
+                }
+            }
             0x400e_8000 => self.rosc.write(off, value, kind),
-            0x4015_8000 => self.glitch.write(off, value, kind),
+            0x4015_8000 => {
+                self.glitch.write(off, value, kind);
+                if off == 0x14 && value & 0xf != 0 && self.glitch.read(0) & 0xffff != 0x5bad {
+                    self.pending_action.halt_reason = Some("glitch detector reset is not modelled");
+                }
+            }
             _ => unreachable!(),
         }
     }
@@ -121,5 +132,32 @@ impl essiun_core::state::RestoreState for RomMmio {
     }
     fn rebuild_caches(&mut self) {
         self.pending_action = PendingRomAction::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn otp_programming_and_armed_glitch_request_halt() {
+        let mut mmio = RomMmio::default();
+        mmio.write(0x4012_0100, 0x6000_0000, WriteKind::Normal);
+        assert_eq!(
+            mmio.take_pending_action().halt_reason,
+            Some("OTP programming is not modelled")
+        );
+        mmio.write(0x4013_0000, 1, WriteKind::Normal);
+        assert_eq!(
+            mmio.take_pending_action().halt_reason,
+            Some("OTP programming is not modelled")
+        );
+        mmio.write(0x4015_8000, 0, WriteKind::Normal);
+        mmio.write(0x4015_8014, 0b1000, WriteKind::Normal);
+        assert_eq!(mmio.glitch.read(0x10), 0b1000);
+        assert_eq!(
+            mmio.take_pending_action().halt_reason,
+            Some("glitch detector reset is not modelled")
+        );
     }
 }

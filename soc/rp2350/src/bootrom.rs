@@ -731,16 +731,29 @@ mod identity_tests {
     }
 
     #[test]
-    fn real_a4_rom_is_identified_when_supplied() {
+    fn supplied_pinned_rom_is_identified() {
         let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
             return;
         };
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-        assert!(rom.identify().unwrap().name.contains("A4"));
-        let mut sys = crate::system::Rp2350System::new();
+        let version = rom.version();
+        assert_eq!(rom.identify().unwrap().version, version);
+        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        let stepping = match version {
+            2 => Rp2350Stepping::A2,
+            3 => Rp2350Stepping::A3,
+            4 => Rp2350Stepping::A4,
+            _ => panic!("unexpected ROM version"),
+        };
+        let variant =
+            crate::errata::ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let mut sys =
+            crate::system::Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant))
+                .unwrap();
+        let reset_pc = rom.reset_pc();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         if let crate::system::CpuCore::Arm(core) = &sys.core0 {
-            assert_eq!(core.reg.pc(), 0xa0);
+            assert_eq!(core.reg.pc(), reset_pc);
         } else {
             panic!("expected Arm core");
         }

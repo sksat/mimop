@@ -20,7 +20,7 @@ impl Glitch {
         if off == 0x10 {
             self.regs[i] &= !value;
         } else if off == 0x14 {
-            self.regs[0x10 / 4] |= value & 1;
+            self.regs[0x10 / 4] |= value & 0xf;
         } else {
             self.regs[i] = kind.apply(self.regs[i], value);
         }
@@ -45,5 +45,12 @@ mod tests {
         assert_eq!(g.read(0x10) & 1, 1);
         g.write(0x10, 1, WriteKind::Normal);
         assert_eq!(g.read(0x10) & 1, 0);
+    }
+
+    #[test]
+    fn forced_triggers_set_each_detector_status_bit() {
+        let mut g = Glitch::default();
+        g.write(0x14, 0b1010, WriteKind::Normal);
+        assert_eq!(g.read(0x10), 0b1010);
     }
 }

@@ -32,13 +32,22 @@ impl Otp {
         }
     }
     pub fn read_data(&self, address: u32) -> u32 {
-        let row = ((address & 0x3fff) / 4) as u16;
-        *self.rows.get(&row).unwrap_or(&0)
+        let raw = address & 0x4000 != 0;
+        let row = ((address & 0x3fff) / if raw { 4 } else { 2 }) as u16;
+        let value = *self.rows.get(&row).unwrap_or(&0);
+        if raw {
+            value & 0x00ff_ffff
+        } else {
+            value & 0xffff
+        }
     }
     pub fn read(&self, off: u32) -> u32 {
         self.regs[(off / 4) as usize]
     }
-    pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) {
+    pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) -> bool {
+        if off == 0x100 && value & 0x6000_0000 == 0x6000_0000 {
+            return true;
+        }
         let i = (off / 4) as usize;
         match off {
             0x100 => {
@@ -51,9 +60,10 @@ impl Otp {
                 }
             }
             0x124 => self.regs[i] &= !(value & 0x111),
-            0..=0xfc => self.regs[i] |= value & 0x3f,
+            0..=0xfc => self.regs[i] |= value & 0xf,
             _ => self.regs[i] = kind.apply(self.regs[i], value),
         }
+        false
     }
 }
 impl essiun_core::state::RestoreState for Otp {
@@ -75,9 +85,40 @@ mod tests {
         o.write(0x124, 0x10, WriteKind::Normal);
         assert_eq!(o.read(0x124) & 0x10, 0);
         o.preload_row(72, 0x1234_5678);
-        assert_eq!(o.read_data(0x4013_c120), 0x1234_5678);
+        assert_eq!(o.read_data(0x4013_c120), 0x345678);
         o.reset_control();
-        assert_eq!(o.read_data(0x4013_c120), 0x1234_5678);
+        assert_eq!(o.read_data(0x4013_c120), 0x345678);
         assert_eq!(o.read(0x124), 0);
+    }
+
+    #[test]
+    fn data_apertures_use_their_own_row_width() {
+        let mut o = Otp::default();
+        o.preload_row(1, 0x12ab_cdef);
+        o.preload_row(2, 0x3456_789a);
+        for base in [0x4013_0000, 0x4013_8000] {
+            assert_eq!(o.read_data(base + 2), 0xcdef);
+            assert_eq!(o.read_data(base + 4), 0x789a);
+        }
+        for base in [0x4013_4000, 0x4013_c000] {
+            assert_eq!(o.read_data(base + 4), 0x00ab_cdef);
+            assert_eq!(o.read_data(base + 8), 0x0056_789a);
+        }
+    }
+
+    #[test]
+    fn software_lock_fields_are_four_bits() {
+        let mut o = Otp::default();
+        o.write(0, u32::MAX, WriteKind::Normal);
+        assert_eq!(o.read(0), 0xf);
+    }
+
+    #[test]
+    fn programming_instruction_is_not_accepted() {
+        let mut o = Otp::default();
+        assert!(o.write(0x100, 0x6000_0000, WriteKind::Normal));
+        assert_eq!(o.read(0x124) & 0x10, 0);
+        assert!(!o.write(0x100, 0x4000_0000, WriteKind::Normal));
+        assert_eq!(o.read(0x124) & 0x10, 0x10);
     }
 }

@@ -1,8 +1,68 @@
 use essiun_core::board::BoardSystem;
 use essiun_core::time::Tick;
+use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use essiun_rp2350::bootrom::{BootMode, BootRom};
+use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
 use essiun_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
 use essiun_xiao_rp2350::XiaoRp2350System;
+
+fn board_with_rom(rom: BootRom) -> XiaoRp2350System {
+    let stepping = match rom.version() {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let mut board = XiaoRp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+    board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    board
+}
+
+fn synthetic_board(elf: &[u8]) -> XiaoRp2350System {
+    let mut bytes = essiun_rp2350::bootrom::ROM_IMAGE.to_vec();
+    bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
+    bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
+    let mut board =
+        XiaoRp2350System::with_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap())).unwrap();
+    board.load_elf(elf).unwrap();
+    board.system.start_rom_flash_app_for_test().unwrap();
+    board
+}
+
+#[test]
+fn synthetic_rom_hello_serial_runs_from_flash() {
+    let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let mut board = synthetic_board(&fw.hello_serial);
+    board.run_until(Tick(2_000_000));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    assert_eq!(board.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
+}
+
+#[test]
+fn synthetic_rom_blink_has_led_edges() {
+    let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let mut board = synthetic_board(&fw.blink);
+    let initial = board.led_user_on();
+    let first_edge = (1..=41)
+        .find(|million| {
+            board.run_until(Tick(million * 1_000_000));
+            assert!(!board.is_halted(), "{:?}", board.halt_reason());
+            board.led_user_on() != initial
+        })
+        .expect("first LED edge");
+    let second_edge = (first_edge + 1..=first_edge + 40).find(|million| {
+        board.run_until(Tick(million * 1_000_000));
+        assert!(!board.is_halted(), "{:?}", board.halt_reason());
+        board.led_user_on() == initial
+    });
+    assert!(second_edge.is_some(), "second LED edge");
+}
 
 #[test]
 fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
@@ -13,7 +73,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut flash = XiaoRp2350System::with_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    let mut flash = board_with_rom(rom);
     flash.load_elf(&fw.hello_serial).unwrap();
     let mut direct = XiaoRp2350System::new();
     direct.load_elf(&fw.hello_serial).unwrap();
@@ -65,7 +125,7 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut flash = XiaoRp2350System::with_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    let mut flash = board_with_rom(rom);
     flash.load_elf(&fw.blink).unwrap();
     let mut direct = XiaoRp2350System::new();
     direct.load_elf(&fw.blink).unwrap();
