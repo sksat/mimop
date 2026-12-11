@@ -55,10 +55,15 @@ impl Rp2350System {
             p.pwm = Pwm::with_layout(PwmLayout::RP2350);
             self.gpio_dirty = true;
         }
+        if domains & (1 << 20) != 0
+            && let Some(qmi) = &mut p.qmi
+        {
+            qmi.reset_controller();
+        }
         let s = &mut p.sysctrl;
         if s.rom.enabled {
             if domains & 1 != 0 {
-                s.rom.powman = Default::default();
+                s.rom.powman.reset_keep_scratch_boot();
                 s.rom.glitch = Default::default();
             }
             if domains & (1 << 22) != 0 {
@@ -190,9 +195,15 @@ impl Rp2350System {
         }
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
+            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+                core.coproc.security_extension = true;
+            }
             self.nvic0 = Nvic::new();
             self.mpu0 = Mpu::new();
             self.scs0 = Scs::new();
+            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+                self.scs0.sau = Some(crate::security::Sau::default());
+            }
             self.event_register[0] = false;
             self.wfe_sleeping[0] = false;
             self.wfi_sleeping[0] = false;
@@ -255,9 +266,15 @@ impl Rp2350System {
         }
         if proc1 && let CpuCore::Arm(core) = &mut self.core1 {
             *core = CpuState::default();
+            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+                core.coproc.security_extension = true;
+            }
             self.nvic1 = Nvic::new();
             self.mpu1 = Mpu::new();
             self.scs1 = Scs::new();
+            if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+                self.scs1.sau = Some(crate::security::Sau::default());
+            }
             self.core1_running = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
             if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
                 core.reg.set_pc(rom.reset_pc());
@@ -284,8 +301,7 @@ impl Rp2350System {
             }
             self.decode_cache = DecodeCache::new();
         }
-        // OTP, ROSC, PSM_READY, BUSFABRIC, ROM, SRAM0-9, XIP and
-        // ACCESSCTRL have no resettable model state; memory is retained.
+        // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
         self.batch_break = false;
         self.poll_ff_armed = false;
@@ -307,6 +323,21 @@ mod tests {
     use super::*;
     use crate::errata::{ChipVariant, ErrataConfig, Override};
     use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
+    #[test]
+    fn xip_domain_resets_qmi_controller_but_keeps_external_flash() {
+        let mut sys = Rp2350System::new();
+        let mut qmi = crate::qmi::Qmi::with_capacity(sys.bus.xip().size());
+        qmi.write(0x14, 0x6b, sys.bus.xip_mut().as_mut_slice());
+        qmi.flash.jedec_id[0] = 0x99;
+        sys.periph.qmi = Some(qmi);
+        sys.bus.xip_mut().load(0x1000_0100, &[0x42]);
+        sys.apply_reset_domains(1 << 20, 0);
+        let qmi = sys.periph.qmi.as_mut().unwrap();
+        assert_eq!(qmi.read(0x14), crate::qmi::Qmi::default().read(0x14));
+        assert_eq!(qmi.flash.jedec_id[0], 0x99);
+        assert_eq!(sys.bus.xip().read8(0x1000_0100), Some(0x42));
+    }
 
     #[test]
     fn injected_watchdog_timer_keeps_e19_boot_hang() {

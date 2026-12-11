@@ -17,6 +17,10 @@ pub enum Leniency {
     PsmNotModelled,
     AdcFixedClock,
     PwmDreqUnmodelled,
+    AccessctrlEnforcement,
+    SauAccessEnforcement,
+    XipCacheUnmodelled,
+    DeterministicTrng,
 }
 
 impl Leniency {
@@ -46,6 +50,12 @@ impl Leniency {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
             Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
+            Self::AccessctrlEnforcement => {
+                "ACCESSCTRL permissions are stored but not enforced on bus accesses"
+            }
+            Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
+            Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
+            Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
         }
     }
 }
@@ -76,6 +86,10 @@ impl LeniencyBits {
             Leniency::PsmNotModelled,
             Leniency::AdcFixedClock,
             Leniency::PwmDreqUnmodelled,
+            Leniency::AccessctrlEnforcement,
+            Leniency::SauAccessEnforcement,
+            Leniency::XipCacheUnmodelled,
+            Leniency::DeterministicTrng,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

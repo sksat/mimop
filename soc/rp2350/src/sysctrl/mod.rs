@@ -299,6 +299,9 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
 }
 pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     if periph.sysctrl.rom.enabled && RomMmio::contains(addr) {
+        if (0x400f_0114..=0x400f_0128).contains(&addr) && addr & 3 == 0 {
+            periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
+        }
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == bootram::BASE {

@@ -24,6 +24,12 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub fn reset_keep_scratch_boot(&mut self) {
+        // Datasheet §7.3.3: watchdog chip resets retain POWMAN scratch and boot words.
+        let retained = self.regs[0xb0 / 4..=0xdc / 4].to_vec();
+        *self = Self::default();
+        self.regs[0xb0 / 4..=0xdc / 4].copy_from_slice(&retained);
+    }
     pub fn read(&self, off: u32) -> u32 {
         self.regs[(off / 4) as usize]
     }

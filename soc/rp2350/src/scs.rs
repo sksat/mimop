@@ -110,8 +110,7 @@ pub struct Scs {
     /// EPPB NMI_MASK0 / NMI_MASK1 (0xE008_0000 / 0xE008_0004): IRQs routed
     /// to this core's NMI input. Core-local like the rest of the SCS.
     nmi_mask: [u32; 2],
-    /// Latched SYSRESETREQ — caller (system layer) may observe this to halt
-    /// the emulator if it wants to model a reset (out of MVP scope).
+    /// Latched SYSRESETREQ for the system layer's core-local reset path.
     pub sysresetreq: bool,
 }
 

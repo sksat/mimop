@@ -7,6 +7,9 @@
 //! (`essiun_rp2350::multicore`). The firmware first pushes a stale word to
 //! exercise the ROM's restart reply (0) and the SDK's drain-before-0.
 
+use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use essiun_rp2350::bootrom::{BootMode, BootRom};
+use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const MARK: u32 = 0x2001_0000;
@@ -74,4 +77,80 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
         unreachable!()
     };
     assert_eq!(s1.reg.pc(), spin, "core1 parked in its idle loop");
+}
+
+#[test]
+fn pico_sdk_multicore_launch_uses_real_rom_core1_handshake() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    let Some(mc_elf) = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+        env!("CARGO_MANIFEST_DIR"),
+        essiun_testkit::firmware::PicoSdkPlatform::Rp2350,
+    ) else {
+        return;
+    };
+    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let stepping = match rom.version() {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    let mc = essiun_rp_common::elf::load_elf(&mut sys.bus, &mc_elf).unwrap();
+    let sdk_target =
+        essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
+    sys.load_elf(&fw.hello_serial).unwrap();
+    // The existing SDK multicore fixture is linked into SRAM and has no
+    // IMAGE_DEF. A stock SDK block supplies the ROM metadata while its entry
+    // points at the fixture, preserving the exact linked multicore.c oracle.
+    let mut patched = false;
+    for offset in (0..4096).step_by(4) {
+        let addr = 0x1000_0000 + offset;
+        if sys.bus.xip().read32(addr) == Some(sdk_target.pc | 1) {
+            sys.load_flash_bytes(addr, &(mc.entry_point | 1).to_le_bytes())
+                .unwrap();
+            patched = true;
+            break;
+        }
+    }
+    assert!(patched, "SDK IMAGE_DEF entry point was not found");
+    let mut steps = 0;
+    let mut saw_rom_core1_wait = false;
+    while mem(&mut sys, RESULT) != 0x600D {
+        if let CpuCore::Arm(core0) = &sys.core0
+            && core0.reg.pc() == mc.entry_point
+        {
+            let CpuCore::Arm(core1) = &sys.core1 else {
+                unreachable!()
+            };
+            saw_rom_core1_wait = core1.reg.pc() < 0x8000 && sys.is_wfe_sleeping(1);
+        }
+        assert!(
+            sys.step_one(),
+            "step {steps} pc={:?}: {:?}",
+            sys.core0,
+            sys.halt_reason()
+        );
+        steps += 1;
+        assert!(
+            steps < 200_000,
+            "real ROM multicore launch stalled at step {steps}"
+        );
+    }
+    assert!(
+        saw_rom_core1_wait,
+        "core1 did not wait in the real ROM before the SDK launch"
+    );
+    assert_eq!(mem(&mut sys, MARK), 0xC0C0);
+    assert_eq!(mem(&mut sys, MARK + 4), 0xC1C1);
+    assert_eq!(mem(&mut sys, MARK + 8), 0xC0C1);
+    assert_eq!(mem(&mut sys, MARK + 12), 0x2);
 }

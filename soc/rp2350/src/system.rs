@@ -232,6 +232,14 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         DREQ_UART1_RX => periph.uart1.rx_available(),
         DREQ_HSTX => periph.hstx.dreq(),
         DREQ_ADC => periph.apb_active && periph.adc.dreq_asserted(),
+        50 => periph
+            .qmi
+            .as_ref()
+            .is_some_and(crate::qmi::Qmi::direct_tx_ready),
+        51 => periph
+            .qmi
+            .as_ref()
+            .is_some_and(crate::qmi::Qmi::direct_rx_available),
         _ => false,
     }
 }
@@ -3152,6 +3160,11 @@ impl Rp2350System {
             self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
         }
 
+        if effects.sysresetreq && matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            self.apply_reset_domains(1 << (23 + core_id), 0);
+            self.periph.sysctrl.watchdog.clear_reason();
+        }
+
         true
     }
 
@@ -5651,6 +5664,9 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     ///   invisible → `None`.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         self.mark_escape(address, false);
+        if address == 0x5050_0008 {
+            return self.periph.qmi.as_mut().map(|qmi| qmi.read(8));
+        }
         match decode_mmio(address) {
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
@@ -5707,6 +5723,17 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     ///   non-destructive peek, so reading the base value is side-effect-free).
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
+        if address == 0x5050_0004
+            && let Some(qmi) = &mut self.periph.qmi
+        {
+            qmi.write_mapped(
+                self.bus,
+                4,
+                value,
+                essiun_peripheral_ip::spi_nor::LineLevels::default(),
+            );
+            return true;
+        }
         match decode_mmio(address) {
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
@@ -5919,6 +5946,8 @@ struct BusEffects {
     fifo_drained: bool,
     /// Any access to a peripheral or control register ends a CPU-only run.
     mmio_accessed: bool,
+    /// A keyed AIRCR write requested a core-local reset.
+    sysresetreq: bool,
     /// A pollable PIO status register was read; arms the fast-forward on the
     /// next quiet window.
     poll_hint: bool,
@@ -5960,7 +5989,8 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::Other { addr, .. } => {
                 if self.periph.qmi.is_some()
                     && ((crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr)
-                        || (0x400c_8000..0x400c_9000).contains(&addr))
+                        || (0x400c_8000..0x400c_9000).contains(&addr)
+                        || matches!(addr, 0x5050_0004 | 0x5050_0008))
                 {
                     return true;
                 }
@@ -6094,6 +6124,9 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
             MmioRegion::Other { addr, .. } => {
                 if let Some(qmi) = &mut self.periph.qmi {
+                    if addr == 0x5050_0008 {
+                        return Some(qmi.read(8));
+                    }
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         return Some(qmi.read(addr - crate::qmi::BASE));
                     }
@@ -6138,7 +6171,11 @@ impl<'a, L> SystemBus<'a, L> {
                 if local.nvic.write_reg(offset, value) {
                     return true;
                 }
-                local.scs.write(offset, value)
+                let handled = local.scs.write(offset, value);
+                if offset == 0xd0c && local.scs.sysresetreq {
+                    self.effects.sysresetreq = true;
+                }
+                handled
             }
             MmioRegion::Eppb { offset } => {
                 local.scs.eppb_write(offset & !3, value);
@@ -6234,6 +6271,15 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::Other { addr, write_kind } => {
                 if let Some(qmi) = &mut self.periph.qmi {
+                    if addr == 0x5050_0004 {
+                        qmi.write_mapped(
+                            self.bus,
+                            4,
+                            value,
+                            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+                        );
+                        return true;
+                    }
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         let offset = addr - crate::qmi::BASE;
                         let value = if write_kind == WriteKind::Normal {
@@ -6430,6 +6476,12 @@ impl<'a, L> SystemBus<'a, L> {
         if m1 {
             // Pico 2 has no second QSPI device; undriven read data is high.
             return Some([0xff; N]);
+        }
+        if (0x1000_0000..0x1100_0000).contains(&address) {
+            self.periph
+                .sysctrl
+                .leniency
+                .record(Leniency::XipCacheUnmodelled);
         }
         if offset.checked_add(N)? > qmi.flash_size(self.bus) {
             return None;
@@ -6894,6 +6946,34 @@ mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn qmi_aux_dma_tx_reaches_external_flash() {
+        use super::*;
+        let mut sys = Rp2350System::new();
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        sys.periph.qmi.as_mut().unwrap().write_mapped(
+            &mut sys.bus,
+            0,
+            5,
+            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+        );
+        assert!(dreq_asserted(&sys.periph, 50));
+        let mut dma_bus = Rp2350DmaBus::<false> {
+            bus: &mut sys.bus,
+            periph: &mut sys.periph,
+            tick: Tick(0),
+            dma_escape: false,
+        };
+        assert!(dma_bus.write32(0x5050_0004, 0x0010_0006));
+        sys.periph.qmi.as_mut().unwrap().write_mapped(
+            &mut sys.bus,
+            0,
+            1,
+            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+        );
+        assert!(sys.periph.qmi.as_ref().unwrap().flash.write_enabled());
+    }
+
     #[test]
     fn dma_bus_fault_visible_through_mmio_and_saved_state() {
         use essiun_core::fault::DmaBusErrorKind;

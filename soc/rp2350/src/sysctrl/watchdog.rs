@@ -104,6 +104,10 @@ impl Watchdog {
         self.scratch[index] = value;
     }
 
+    pub fn clear_reason(&mut self) {
+        self.reason = 0;
+    }
+
     pub fn fire(&mut self, now: u64) -> WatchdogCause {
         let cause = if self.triggered {
             WatchdogCause::Force

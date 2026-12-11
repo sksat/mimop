@@ -308,6 +308,8 @@ pub const ERRATA: &[ErratumInfo] = &[
     },
     ErratumInfo {
         id: "RP2350-E19",
+        // Real A2 ROM re-entry needs FRCE_OFF power gating and core release ordering;
+        // otherwise core 1 faults before the ROM hang can be observed.
         summary: "RP2350 reboot hangs if certain bits are set in FRCE_OFF when rebooting.",
         affects: Affects {
             steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],

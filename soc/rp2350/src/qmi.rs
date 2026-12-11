@@ -24,6 +24,7 @@ pub struct Qmi {
     direct_csr: u32,
     registers: [u32; 21],
     rx: VecDeque<u16>,
+    tx: VecDeque<u32>,
     generation: u64,
     xip_ctrl: u32,
     stream_addr: u32,
@@ -50,6 +51,7 @@ impl Default for Qmi {
             direct_csr: 0x0180_0000,
             registers,
             rx: VecDeque::new(),
+            tx: VecDeque::new(),
             generation: 0,
             xip_ctrl: 0x83,
             stream_addr: 0,
@@ -61,6 +63,16 @@ impl Default for Qmi {
 }
 
 impl Qmi {
+    pub fn reset_controller(&mut self) {
+        let flash = std::mem::take(&mut self.flash);
+        let parked_flash = self.parked_flash.take();
+        let generation = self.generation.wrapping_add(1);
+        *self = Self::with_capacity(flash.capacity);
+        self.flash = flash;
+        self.parked_flash = parked_flash;
+        self.generation = generation;
+    }
+
     pub fn read_cache_ram<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
         let offset = address.checked_sub(0x13ff_c000)? as usize;
         self.cache_ram
@@ -220,6 +232,14 @@ impl Qmi {
         self.direct_csr & 1 != 0
     }
 
+    pub fn direct_rx_available(&self) -> bool {
+        !self.rx.is_empty()
+    }
+
+    pub fn direct_tx_ready(&self) -> bool {
+        self.tx.len() < 4
+    }
+
     pub fn cs0_asserted(&self) -> bool {
         self.direct_csr & 4 != 0
     }
@@ -255,7 +275,13 @@ impl Qmi {
     pub fn read(&mut self, offset: u32) -> u32 {
         match offset {
             0 => {
-                let mut csr = self.direct_csr | (1 << 11);
+                let mut csr = self.direct_csr;
+                if self.tx.is_empty() {
+                    csr |= 1 << 11;
+                }
+                if self.tx.len() >= 4 {
+                    csr |= 1 << 10;
+                }
                 if self.rx.is_empty() {
                     csr |= 1 << 16;
                 }
@@ -287,42 +313,49 @@ impl Qmi {
                 self.flash.set_selected(value & 4 != 0, storage);
                 if value & 1 == 0 {
                     self.rx.clear();
+                } else {
+                    while let Some(tx) = self.tx.pop_front() {
+                        self.shift_direct(tx, undriven, storage);
+                    }
                 }
                 self.generation = self.generation.wrapping_add(1);
             }
-            4 if self.direct_enabled() => {
-                let lanes = match value >> 16 & 3 {
-                    0 => 1,
-                    1 => 2,
-                    2 => 4,
-                    _ => 1,
-                };
-                let bits = if value & (1 << 18) != 0 { 16 } else { 8 };
-                let lines = if lanes == 1 || value & (1 << 19) != 0 {
-                    LineLevels::default()
-                } else {
-                    undriven
-                };
-                let received = if bits == 16 {
-                    let first = self.flash.shift(value & 0xff, 8, lanes, lines, storage);
-                    let second = self
-                        .flash
-                        .shift((value >> 8) & 0xff, 8, lanes, lines, storage);
-                    first | (second << 8)
-                } else {
-                    self.flash.shift(value & 0xff, 8, lanes, lines, storage)
-                };
-                if value & (1 << 20) == 0 && self.rx.len() < 4 {
-                    self.rx.push_back(received as u16);
-                }
-                self.generation = self.generation.wrapping_add(1);
-            }
+            4 if self.direct_enabled() => self.shift_direct(value, undriven, storage),
+            4 if self.tx.len() < 4 => self.tx.push_back(value),
             0x0c..=0x50 if offset.is_multiple_of(4) => {
                 self.registers[(offset / 4) as usize] = value;
                 self.generation = self.generation.wrapping_add(1);
             }
             _ => {}
         }
+    }
+
+    fn shift_direct(&mut self, value: u32, undriven: LineLevels, storage: &mut [u8]) {
+        let lanes = match value >> 16 & 3 {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            _ => 1,
+        };
+        let bits = if value & (1 << 18) != 0 { 16 } else { 8 };
+        let lines = if lanes == 1 || value & (1 << 19) != 0 {
+            LineLevels::default()
+        } else {
+            undriven
+        };
+        let received = if bits == 16 {
+            let first = self.flash.shift(value & 0xff, 8, lanes, lines, storage);
+            let second = self
+                .flash
+                .shift((value >> 8) & 0xff, 8, lanes, lines, storage);
+            first | (second << 8)
+        } else {
+            self.flash.shift(value & 0xff, 8, lanes, lines, storage)
+        };
+        if value & (1 << 20) == 0 && self.rx.len() < 4 {
+            self.rx.push_back(received as u16);
+        }
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn xip_read(&mut self, address: u32, count: usize, storage: &mut [u8]) -> Vec<u8> {
@@ -381,6 +414,16 @@ impl Qmi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tx_fifo_accepts_command_before_direct_mode_is_enabled() {
+        let mut q = Qmi::default();
+        let mut data = vec![0xff; q.flash.capacity];
+        q.write(4, 0x0010_0006, &mut data);
+        assert_eq!(q.read(0) & (1 << 11), 0);
+        q.write(0, 5, &mut data);
+        assert!(q.flash.write_enabled());
+        assert_ne!(q.read(0) & (1 << 11), 0);
+    }
 
     #[test]
     fn reset_registers_match_qmi_spec() {
