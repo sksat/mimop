@@ -16,14 +16,15 @@ declare module "essiun-scenario" {
       "gpio40" | "gpio41" | "gpio42" | "gpio43" | "gpio44" | "gpio45" | "gpio46" | "gpio47" |
       "gpio48" | "gpio49" | "gpio50" | "gpio51" | "gpio52" | "gpio53" | "gpio54" | "gpio55" |
       "gpio56" | "gpio57" | "gpio58" | "gpio59" | "gpio60" | "gpio61" | "gpio62" | "gpio63" |
-      "PA0" | "PA1" | "PA2" | "PA3" | "PA4" | "PA5" | "PA6" | "PA7" |
-      "PA8" | "PA9" | "PA10" | "PA11" | "PA12" | "PA13" | "PA14" | "PA15" |
-      "PB0" | "PB1" | "PB2" | "PB3" | "PB4" | "PB5" | "PB6" | "PB7" |
-      "PB8" | "PB9" | "PB10" | "PB11" | "PB12" | "PB13" | "PB14" | "PB15" |
-      "PC0" | "PC1" | "PC2" | "PC3" | "PC4" | "PC5" | "PC6" | "PC7" |
-      "PC8" | "PC9" | "PC10" | "PC11" | "PC12" | "PC13" | "PC14" | "PC15" |
-      "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" | "PD7" |
-      "PD8" | "PD9" | "PD10" | "PD11" | "PD12" | "PD13" | "PD14" | "PD15";
+      "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "PA0" | "PA1" |
+      "PA2" | "PA3" | "PA4" | "PA5" | "PA6" | "PA7" | "PA8" | "PA9" |
+      "PA10" | "PA11" | "PA12" | "PA13" | "PA14" | "PA15" | "PB0" | "PB1" |
+      "PB2" | "PB3" | "PB4" | "PB5" | "PB6" | "PB7" | "PB8" | "PB9" |
+      "PB10" | "PB11" | "PB12" | "PB13" | "PB14" | "PB15" | "PC0" | "PC1" |
+      "PC2" | "PC3" | "PC4" | "PC5" | "PC6" | "PC7" | "PC8" | "PC9" |
+      "PC10" | "PC11" | "PC12" | "PC13" | "PC14" | "PC15" | "PD0" | "PD1" |
+      "PD2" | "PD3" | "PD4" | "PD5" | "PD6" | "PD7" | "PD8" | "PD9" |
+      "PD10" | "PD11" | "PD12" | "PD13" | "PD14" | "PD15";
     "pico": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
       "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
       "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
@@ -63,7 +64,7 @@ declare module "essiun-scenario" {
   }
   export interface AdcMap {
     "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
-    "nucleo-f411re": never;
+    "nucleo-f411re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "pico": 0 | 1 | 2 | 3;
     "pico2": 0 | 1 | 2 | 3;
     "xiao-rp2040": 0 | 1 | 2 | 3;
