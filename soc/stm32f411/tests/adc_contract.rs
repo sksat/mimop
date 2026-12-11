@@ -10,6 +10,26 @@ use essiun_stm32f411::{
 const ADC: u32 = 0x4001_2000;
 const RCC: u32 = 0x4002_3800;
 
+#[test]
+fn factory_adc_calibration_is_read_only_and_byte_addressable() {
+    let mut bus = Stm32f411Bus::new(None);
+    for (address, sample) in [(0x1fff_7a2a, 1502), (0x1fff_7a2c, 959), (0x1fff_7a2e, 1207)] {
+        assert_eq!(
+            <Stm32f411Bus as BusAccessor<()>>::read16(&mut bus, &(), address).unwrap(),
+            sample
+        );
+        <Stm32f411Bus as BusAccessor<()>>::write16(&mut bus, &(), address, 0).unwrap();
+        assert_eq!(
+            <Stm32f411Bus as BusAccessor<()>>::read16(&mut bus, &(), address).unwrap(),
+            sample
+        );
+    }
+    assert_eq!(
+        <Stm32f411Bus as BusAccessor<()>>::read8(&mut bus, &(), 0x1fff_7a2b).unwrap(),
+        5
+    );
+}
+
 fn read(bus: &mut Stm32f411Bus, address: u32) -> u32 {
     <Stm32f411Bus as BusAccessor<()>>::read32(bus, &(), address).unwrap()
 }

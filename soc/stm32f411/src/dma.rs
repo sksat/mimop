@@ -36,8 +36,11 @@ pub(crate) fn validate_start(
     controller: usize,
     stream: usize,
 ) -> DmaStart {
-    if port.dma(controller).stream_flags(stream) != 0 {
-        // RM0383 §9.3.17 requires clearing flags before a restart.
+    if port.dma(controller).stream_flags(stream) & !bit::HTIF != 0 {
+        // stm32f4xx-hal Transfer::next_transfer clears only TCIF before
+        // re-enabling and runs on silicon. HTIF sets at halfway even with
+        // HTIE=0, so stale HTIF cannot block EN. RM0383 §9.3.17 still says
+        // to clear flags before restarting.
         return DmaStart::StaleFlags;
     }
     let s = &mut port.dma_mut(controller).streams[stream];

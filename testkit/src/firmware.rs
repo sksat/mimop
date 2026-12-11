@@ -1424,6 +1424,78 @@ pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     })
 }
 
+/// Unmodified upstream RTIC 2 timer capture example.
+pub fn build_f411_hal_rtic2(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_f411_rtic(
+        manifest_dir,
+        "firmware-hal-rtic2",
+        "rtic2-timer-input-capture",
+        true,
+    )
+}
+
+/// Nucleo clock port of the upstream RTIC 1 ADC DMA example.
+pub fn build_f411_hal_rtic1(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_f411_rtic(manifest_dir, "firmware-hal-rtic1", "rtic-adc-dma", false)
+}
+
+fn build_f411_rtic(
+    manifest_dir: &str,
+    crate_name: &str,
+    bin: &str,
+    upstream: bool,
+) -> Option<Vec<u8>> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for RTIC firmware");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests").join(crate_name),
+        manifest
+            .join("../../board/nucleo-f411re/tests")
+            .join(crate_name),
+        manifest
+            .join("../board/nucleo-f411re/tests")
+            .join(crate_name),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("Cargo.toml").exists())
+        .unwrap_or(&candidates[0]);
+    let upstream_file = if upstream {
+        "rtic2-timer-input-capture.rs"
+    } else {
+        "rtic-adc-dma.rs"
+    };
+    if !dir
+        .join("../../../../third_party/stm32f4xx-hal/examples")
+        .join(upstream_file)
+        .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32f4xx-hal submodule");
+        return None;
+    }
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--bin",
+                bin,
+                "--target-dir",
+            ])
+            .arg(dir.join("target"))
+            .current_dir(dir)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_NET_OFFLINE"),
+    );
+    Some(read_elf(
+        &dir.join("target/thumbv7em-none-eabihf/release").join(bin),
+    ))
+}
+
 /// ELFs ported from embassy-stm32 v0.6.0 examples/stm32f4.
 pub struct F411EmbassyElfs {
     pub blinky: Vec<u8>,
@@ -1431,6 +1503,9 @@ pub struct F411EmbassyElfs {
     pub usart: Vec<u8>,
     pub usart_buffered: Vec<u8>,
     pub usart_dma: Vec<u8>,
+    pub pwm: Vec<u8>,
+    pub adc: Vec<u8>,
+    pub input_capture: Vec<u8>,
 }
 
 /// Build the standalone F411 Embassy workspace (DEFMT_LOG comes from its .cargo/config.toml).
@@ -1464,6 +1539,9 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
         usart: read_elf(&elves.join("usart")),
         usart_buffered: read_elf(&elves.join("usart_buffered")),
         usart_dma: read_elf(&elves.join("usart_dma")),
+        pwm: read_elf(&elves.join("pwm")),
+        adc: read_elf(&elves.join("adc")),
+        input_capture: read_elf(&elves.join("input_capture")),
     })
 }
 

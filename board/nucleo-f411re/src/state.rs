@@ -1,4 +1,4 @@
-//! Version 1 Nucleo-F411RE board state.
+//! Version 2 Nucleo-F411RE board state.
 use crate::NucleoF411reSystem;
 use essiun_core::{
     board_io::GpioDrive,
@@ -93,7 +93,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "510e3c3022ca13f924f5a7e3af2ea739bc0940fb109abe225abeea98fa6ce3cc",
+            hash, "1ad0ba6a4ab96eaf70a9a514eb5d4528b5ca20f41820d04385fd700707e319e4",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

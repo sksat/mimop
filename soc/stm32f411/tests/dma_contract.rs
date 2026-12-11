@@ -374,6 +374,24 @@ fn enabled_stream_latches_configuration_and_stale_flags_block_restart() {
 }
 
 #[test]
+fn half_transfer_flag_without_interrupt_does_not_block_rearm() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, m::RCC_BASE + reg::AHB1ENR, 1 << 22);
+    let st = m::DMA2_BASE + 0x10;
+    write(&mut bus, st + 4, 2);
+    write(&mut bus, st + 8, m::ADC1_BASE + 0x4c);
+    write(&mut bus, st + 12, m::SRAM_BASE + 16);
+    bus.dma_mut(1).set_flag(0, 1 << 4);
+    write(&mut bus, st, 1 << 10 | 1);
+    assert_eq!(read(&mut bus, st) & 1, 1);
+    write(&mut bus, st, 0);
+    write(&mut bus, m::DMA2_BASE + 8, 1 << 4);
+    bus.dma_mut(1).set_flag(0, 1 << 5);
+    write(&mut bus, st, 1 << 10 | 1);
+    assert_eq!(read(&mut bus, st) & 1, 0);
+}
+
+#[test]
 fn dma2_m2m_overlap_is_item_order_and_bus_error_sets_teif() {
     // RM0383 §9.3.6/§9.3.16: transfers see prior writes, and a bad bus access stops the stream.
     let mut bus = Stm32f411Bus::new(None);
