@@ -598,7 +598,7 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
         "t32-int: MUL/MLA/MLS + long multiply, decode-only, spec pending (R-4)",
         257_936,
     ),
-    ("t32-int: SG as NOP.W, decode-only, spec pending (R-4)", 1),
+    ("t32-int: SG, decode-only, spec pending (R-4)", 1),
     (
         "t32-int: SSAT/USAT, decode-only, spec pending (R-4)",
         790_272,
@@ -729,7 +729,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         }
         // Only SG (E97F E97F) reaches here as structural; the F3AF hints
         // classify as NarrowedImmediate via B<cond>.W's loose mask.
-        DecodedInsn::HintW { .. } => Some("t32-int: SG as NOP.W, decode-only, spec pending (R-4)"),
+        DecodedInsn::Sg => Some("t32-int: SG, decode-only, spec pending (R-4)"),
         DecodedInsn::Ssat { .. } | DecodedInsn::Usat { .. } => {
             Some("t32-int: SSAT/USAT, decode-only, spec pending (R-4)")
         }
@@ -1028,8 +1028,10 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         (InsnKind::Stm, 8, empty_list),
         (InsnKind::Push, 1, empty_list),
         (InsnKind::Pop, 1, empty_list),
-        (InsnKind::Bx, 115, reg_rm),
-        (InsnKind::Blx, 115, reg_rm),
+        (InsnKind::Bx, 99, reg_rm),
+        (InsnKind::Blx, 99, reg_rm),
+        (InsnKind::Bxns, 16, reg_rm),
+        (InsnKind::Blxns, 16, reg_rm),
         (InsnKind::Svc, 256, unimpl),
         (InsnKind::Bkpt, 256, unimpl),
         (InsnKind::It, 240, unimpl),

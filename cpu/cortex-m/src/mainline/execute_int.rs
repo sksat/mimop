@@ -370,7 +370,15 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             unpriv,
         } => {
             let address = state.read_reg(rn);
-            let resp = tt_response(state, address, alt, unpriv);
+            let resp = bus
+                .tt_attribution(
+                    ctx,
+                    address,
+                    alt,
+                    unpriv,
+                    super::coproc_access::is_privileged(state),
+                )
+                .unwrap_or_else(|| tt_response(state, address, alt, unpriv));
             state.write_reg(rd, resp);
             Ok(true)
         }

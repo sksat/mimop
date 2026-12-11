@@ -389,6 +389,15 @@ pub enum DecodedInsn {
     Blx {
         rm: u8,
     },
+    /// Armv8-M Secure branch with possible Non-secure transition.
+    Bxns {
+        rm: u8,
+    },
+    Blxns {
+        rm: u8,
+    },
+    /// Secure Gateway instruction.
+    Sg,
 
     // --- Thumb-32: Branch with link ---
     /// BL label  (32-bit, 25-bit signed offset, pre-scaled to bytes)
@@ -1263,6 +1272,9 @@ pub enum InsnKind {
     BranchUncond,
     Bx,
     Blx,
+    Bxns,
+    Blxns,
+    Sg,
     Bl,
     BranchCondWide,
     BranchUncondWide,
@@ -1438,6 +1450,9 @@ impl DecodedInsn {
             DecodedInsn::BranchUncond { .. } => InsnKind::BranchUncond,
             DecodedInsn::Bx { .. } => InsnKind::Bx,
             DecodedInsn::Blx { .. } => InsnKind::Blx,
+            DecodedInsn::Bxns { .. } => InsnKind::Bxns,
+            DecodedInsn::Blxns { .. } => InsnKind::Blxns,
+            DecodedInsn::Sg => InsnKind::Sg,
             DecodedInsn::Bl { .. } => InsnKind::Bl,
             DecodedInsn::BranchCondWide { .. } => InsnKind::BranchCondWide,
             DecodedInsn::BranchUncondWide { .. } => InsnKind::BranchUncondWide,
@@ -1804,6 +1819,7 @@ impl DecodedInsn {
             | DecodedInsn::VcvtF32ToIntRm { .. }
             | DecodedInsn::VrintF32 { .. }
             | DecodedInsn::VcvtHalf { .. }
+            | DecodedInsn::Sg
             | DecodedInsn::VselF32 { .. }
             | DecodedInsn::VmaxnmF32 { .. }
             | DecodedInsn::VminnmF32 { .. } => 4,
@@ -1835,6 +1851,9 @@ pub fn decode(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
 /// Decode a 32-bit Thumb-2 instruction. Returns `Undefined` for unknown encodings;
 /// the full Thumb-2 encoding space is filled in over Steps 6+.
 fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
+    if hw1 == 0xe97f && hw2 == 0xe97f {
+        return DecodedInsn::Sg;
+    }
     let op1 = (hw1 >> 11) & 0x03;
 
     // BL label (T1): 11110 S imm10 | 11 J1 1 J2 imm11
@@ -3308,6 +3327,13 @@ fn decode_special_data_branch(hw: u16) -> DecodedInsn {
         0b01 => DecodedInsn::CmpRegHigh { rn: rdn, rm },
         0b10 => DecodedInsn::MovRegHigh { rd: rdn, rm },
         0b11 => {
+            if hw & 7 == 0b100 {
+                return if hw & 0x80 != 0 {
+                    DecodedInsn::Blxns { rm }
+                } else {
+                    DecodedInsn::Bxns { rm }
+                };
+            }
             // Bit 7 distinguishes BLX (1) from BX (0).
             if hw & 0x80 != 0 {
                 DecodedInsn::Blx { rm }
@@ -4360,6 +4386,35 @@ mod tests {
         // MRS R0, PRIMASK: F3EF 8010 (rd=0, sysm=0x10=16)
         let insn = decode(0xF3EF, Some(0x8010)).unwrap();
         assert_eq!(insn, DecodedInsn::Mrs { rd: 0, sysm: 16 });
+    }
+
+    #[test]
+    fn decode_security_extension_instructions() {
+        assert_eq!(decode(0x470c, None).unwrap(), DecodedInsn::Bxns { rm: 1 });
+        assert_eq!(decode(0x478c, None).unwrap(), DecodedInsn::Blxns { rm: 1 });
+        for low in [0, 1, 2, 3, 5, 6, 7] {
+            assert_eq!(
+                decode(0x4708 | low, None).unwrap(),
+                DecodedInsn::Bx { rm: 1 }
+            );
+            assert_eq!(
+                decode(0x4788 | low, None).unwrap(),
+                DecodedInsn::Blx { rm: 1 }
+            );
+        }
+        assert_eq!(decode(0xe97f, Some(0xe97f)).unwrap(), DecodedInsn::Sg);
+        assert_eq!(
+            decode(0xf3ef, Some(0x8088)).unwrap(),
+            DecodedInsn::Mrs { rd: 0, sysm: 0x88 }
+        );
+        assert_eq!(
+            decode(0xf380, Some(0x8888)).unwrap(),
+            DecodedInsn::Msr {
+                rn: 0,
+                sysm: 0x88,
+                mask: 2
+            }
+        );
     }
 
     #[test]

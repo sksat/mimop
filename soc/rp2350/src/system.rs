@@ -2133,12 +2133,14 @@ impl Rp2350System {
         ] {
             if let CpuCore::Arm(state) = core {
                 *state = CpuState::default();
+                state.coproc.security_extension = true;
                 state.reg.set_sp_main(rom.initial_sp_word() & !3);
                 state.reg.set_pc(rom.reset_pc());
             }
             *nvic = Nvic::new();
             *mpu = Mpu::new();
             *scs = Scs::new();
+            scs.sau = Some(crate::security::Sau::default());
         }
         self.core1_running = true;
         self.event_register = [false; 2];
@@ -2864,8 +2866,14 @@ impl Rp2350System {
         // Only Handler mode branches verbatim to an EXC_RETURN value
         // (`bx_write_pc`); in Thread mode it is an ordinary branch.
         if state.mode() == crate::cpu::ExecMode::Handler
-            && crate::cpu::exception::is_exc_return(state.pc())
+            && (crate::cpu::exception::is_exc_return(state.pc())
+                || (state.coproc.security_extension && state.pc() & 0xFFFF_FFE0 == 0xFFFF_FFA0))
         {
+            if state.coproc.security_extension && state.pc() & (1 << 6) == 0 {
+                self.halted = true;
+                self.halt_reason = Some("Non-secure execution is not modelled (RomFlash)".into());
+                return false;
+            }
             self.batch_break = true;
             let exc_return = state.pc();
             let (nvic, scs, mpu) = if core_id == 0 {
@@ -3051,6 +3059,11 @@ impl Rp2350System {
             return self.deliver_rcp_fault(core_id, pc_before, kind);
         }
         let Some(cause) = cause else {
+            if matches!(e, crate::cpu::execute::CpuError::NonSecureExecution) {
+                self.halted = true;
+                self.halt_reason = Some("Non-secure execution is not modelled (RomFlash)".into());
+                return false;
+            }
             if matches!(e, crate::cpu::execute::CpuError::Breakpoint { .. })
                 && let Some((code, name)) = crate::bootrom::unimplemented_function_at(pc_before)
             {
@@ -6316,6 +6329,21 @@ impl<'a, L> SystemBus<'a, L> {
 }
 
 impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> {
+    fn tt_attribution(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        _alt: bool,
+        _unpriv: bool,
+        _privileged: bool,
+    ) -> Option<u32> {
+        self.local
+            .core(ctx)
+            .scs
+            .sau
+            .as_ref()
+            .map(|sau| crate::security::tt_security(sau.attribute(address)))
+    }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         Some(self.local.core(ctx).core_id as usize)
     }

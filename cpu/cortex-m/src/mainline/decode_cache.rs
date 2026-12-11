@@ -292,6 +292,9 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::BranchUncondWide { .. }
         | DecodedInsn::Bx { .. }
         | DecodedInsn::Blx { .. }
+        | DecodedInsn::Bxns { .. }
+        | DecodedInsn::Blxns { .. }
+        | DecodedInsn::Sg
         | DecodedInsn::Adr { .. }
         | DecodedInsn::PreloadHint
         | DecodedInsn::Ldm { .. }
@@ -514,6 +517,9 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
         | DecodedInsn::BranchUncond { .. }
         | DecodedInsn::Bx { .. }
         | DecodedInsn::Blx { .. }
+        | DecodedInsn::Bxns { .. }
+        | DecodedInsn::Blxns { .. }
+        | DecodedInsn::Sg
         | DecodedInsn::Bl { .. }
         | DecodedInsn::BranchCondWide { .. }
         | DecodedInsn::BranchUncondWide { .. }

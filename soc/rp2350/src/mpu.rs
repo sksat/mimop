@@ -5,10 +5,9 @@
 //!
 //! The RP2350 M33 implements TrustZone with a Secure and a Non-secure MPU
 //! bank of 8 regions each (`MPU_TYPE.DREGION = 8`, `SEPARATE = 0`). The
-//! emulator models no security states, SAU or IDAU, so each core has a
-//! single bank — the one firmware without TrustZone programs (the Secure
-//! bank, as the core runs Secure out of reset). The Non-secure alias
-//! (`0xE002_ED90`) is not modelled. Registers at `0xE000_ED90..0xE000_EDC8`:
+//! each core has a single operational bank — the Secure bank. RomFlash
+//! enables Secure SAU/IDAU attribution for TT, while execution remains
+//! Secure. The Non-secure alias (`0xE002_ED90`) is not modelled. Registers at `0xE000_ED90..0xE000_EDC8`:
 //! `MPU_TYPE` (RO, DREGION = 8), `MPU_CTRL` (ENABLE / HFNMIENA /
 //! PRIVDEFENA), `MPU_RNR`, `MPU_RBAR` / `MPU_RLAR` and their aliases
 //! `_A1.._A3` (region `(RNR & !3) | n`), `MPU_MAIR0/1`. MAIR is retained;
@@ -170,6 +169,31 @@ fn default_map_permits(address: u32, access: Access) -> bool {
 }
 
 impl Mpu {
+    /// TT reports a region only for one enabled MPU match.
+    pub fn tt_region(&self, address: u32) -> Option<u8> {
+        if !self.enabled() || is_ppb(address) {
+            return None;
+        }
+        let mut found = None;
+        for (i, (&rbar, &rlar)) in self.rbar.iter().zip(&self.rlar).enumerate() {
+            if rlar & 1 != 0 && address >= rbar & ADDR_MASK && address <= (rlar & ADDR_MASK) | 31 {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(i as u8);
+            }
+        }
+        found
+    }
+
+    pub fn tt_permissions(&self, address: u32, privileged: bool) -> u32 {
+        if is_ppb(address) && !privileged {
+            return 0;
+        }
+        (u32::from(self.permits(address, Access::Read, privileged, false)) << 18)
+            | (u32::from(self.permits(address, Access::Write, privileged, false)) << 19)
+    }
+
     /// Validate selector geometry before it can index an MPU region.
     pub fn valid_saved_state(&self) -> bool {
         self.rnr < REGIONS as u32 && self.ctrl & !ctrl::MASK == 0
@@ -820,6 +844,42 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
 impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx>
     for MpuCheckedBus<'m, B, P>
 {
+    fn tt_attribution(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        alt: bool,
+        unpriv: bool,
+        privileged: bool,
+    ) -> Option<u32> {
+        let mut response = self
+            .inner
+            .tt_attribution(ctx, address, alt, unpriv, privileged)?;
+        let query_privileged = privileged && !unpriv;
+        let ns_default = !((0xE000_0000..0xE010_0000).contains(&address)) || query_privileged;
+        if response & (1 << 22) == 0 && privileged && ns_default {
+            // The Non-secure MPU bank is disabled in this Secure-only model.
+            response |= (1 << 20) | (1 << 21);
+        }
+        if !alt {
+            if let Some(region) = self.policy.policy(ctx).mpu.tt_region(address) {
+                response |= (1 << 16) | u32::from(region);
+            }
+            if privileged {
+                response |= self
+                    .policy
+                    .policy(ctx)
+                    .mpu
+                    .tt_permissions(address, query_privileged);
+            }
+        } else {
+            // The Non-secure MPU bank is not modelled; its default map applies.
+            if privileged && ns_default {
+                response |= (1 << 18) | (1 << 19);
+            }
+        }
+        Some(response)
+    }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         self.inner.core_id(ctx)
     }

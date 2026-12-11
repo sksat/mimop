@@ -36,7 +36,7 @@
 //! executor its ARMv8-M `ExecuteFPCheck` inputs: FPCCR.ASPEN decides
 //! whether the first FP instruction of a new context sets CONTROL.FPCA,
 //! and FPDSCR supplies that context's initial FPSCR. Only the Secure view
-//! of a core without the Security Extension is modelled. FPCCR.LSPEN
+//! of a core running Secure is modelled. FPCCR.LSPEN
 //! selects lazy FP context preservation: an exception entry that reserves
 //! an extended frame records the deferred save here (FPCAR, LSPACT and the
 //! USER / THREAD / *RDY / SPLIMVIOL capture bits, [`Scs::activate_lazy_fp`])
@@ -46,13 +46,15 @@
 //! accepts writes silently — the upstream silent-stub policy R-2 used
 //! is preserved for unimplemented registers.
 //!
-//! See DESIGN.md §6.1 / §10.9 for the MVP scope; TrustZone secure /
-//! non-secure shadow banks (incl. the second SysTick) are explicit
-//! non-goals here and live behind `KNOWN LIMITATIONS`.
+//! See DESIGN.md §6.1 / §10.9 for the MVP scope. RomFlash adds per-core
+//! SAU storage; Non-secure SCS shadow banks remain outside this step.
 
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scs {
+    /// Secure attribution registers are visible only for RomFlash cores.
+    #[serde(default)]
+    pub sau: Option<crate::security::Sau>,
     vtor: u32,
     aircr_prigroup: u8,
     ccr: u32,
@@ -321,6 +323,7 @@ const AIRCR_PRIGROUP_MASK: u32 = 0x7 << 8;
 impl Default for Scs {
     fn default() -> Self {
         Self {
+            sau: None,
             vtor: 0,
             aircr_prigroup: 0,
             ccr: ccr::RESET,
@@ -655,6 +658,11 @@ impl Scs {
 
     /// Read SCS register at `offset` (relative to 0xE000E000).
     pub fn read(&self, offset: u32) -> u32 {
+        if let Some(sau) = &self.sau
+            && (0xDD0..=0xDE8).contains(&offset)
+        {
+            return sau.read(offset);
+        }
         match offset {
             OFFSET_ICSR => {
                 let mut v = (self.vectactive() as u32) & icsr::VECTACTIVE_MASK;
@@ -702,6 +710,12 @@ impl Scs {
     /// Always returns `true` — anything in the SCS window is silently
     /// accepted by the MVP, even if it's not modelled.
     pub fn write(&mut self, offset: u32, value: u32) -> bool {
+        if let Some(sau) = &mut self.sau
+            && (0xDD0..=0xDE8).contains(&offset)
+        {
+            sau.write(offset, value);
+            return true;
+        }
         match offset {
             OFFSET_ICSR => {
                 // PENDNMI / PENDSV / PENDST set/clr bits — set has priority

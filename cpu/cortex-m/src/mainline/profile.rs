@@ -11,10 +11,22 @@ use std::fmt::Debug;
 /// The shared fused entry lives in `mainline::fused`; generic code is
 /// monomorphized in the SoC crate, while non-generic dependency code reaches
 /// its fused loops through thin-LTO import (DESIGN.md §10.13).
+pub trait SecurityState {
+    fn enabled(&self) -> bool {
+        false
+    }
+    fn read_ns_sysreg(&self, _sysm: u8) -> u32 {
+        0
+    }
+    fn write_ns_sysreg(&mut self, _sysm: u8, _value: u32) {}
+}
+
+impl SecurityState for () {}
+
 pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {
     const ARCH: MainlineArch;
     const FPU: FpExtension;
-    type CoprocState: Clone + Debug + PartialEq + Eq + Default;
+    type CoprocState: Clone + Debug + PartialEq + Eq + Default + SecurityState;
     type CoprocFaultKind: Copy + Debug + PartialEq + Eq;
     type Ports<'a>: Default;
     fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(

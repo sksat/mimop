@@ -10,11 +10,13 @@ use super::exc_return;
 use super::fetch_policy::{DirectFetch, FetchPolicy};
 use super::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 use super::profile::MainlineProfile;
+use super::profile::SecurityState;
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError<P: MainlineProfile> {
+    NonSecureExecution,
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
     /// (the SoC fault classifier), anything else an emulator stop. The
@@ -511,6 +513,9 @@ pub(crate) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bo
 /// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
 /// value; the SoC's implemented priority width determines RES0 bits.
 fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
+    if state.coproc.enabled() && sysm >= 0x80 {
+        return state.coproc.read_ns_sysreg(sysm);
+    }
     // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
     // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
     // EPSR: T (bit 24), ITSTATE (bits 26..25, 15..10). Never contains NZCV.
@@ -570,6 +575,10 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// current value is zero). The SoC's implemented priority width determines
 /// the RES0 bits of BASEPRI.
 fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
+    if state.coproc.enabled() && sysm >= 0x80 {
+        state.coproc.write_ns_sysreg(sysm, value);
+        return;
+    }
     match sysm {
         0..=3 => {
             // APSR forms (IPSR/EPSR bits are not writable). mask<1>
@@ -797,7 +806,10 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
     state: &CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
-    if !is_exc_return_branch(state, value) && value & 1 == 0 {
+    if value & !1 == 0xFEFF_FFFE && state.coproc.enabled() {
+        return Err(CpuError::NonSecureExecution);
+    }
+    if value & 1 == 0 && !is_exc_return_branch(state, value) {
         return Err(CpuError::InvalidState { target: value });
     }
     Ok(())
@@ -1926,6 +1938,7 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // INVSTATE fault does not retire the BLX (LR unchanged). As in
             // check_interworking_target, fault before PC or T can change.
             let addr = state.read_reg(rm);
+            check_interworking_target(state, addr)?;
             if addr & 1 == 0 {
                 return Err(CpuError::InvalidState { target: addr });
             }
@@ -1935,6 +1948,36 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             state.set_pc(addr & !1);
             Ok(false)
         }
+        DecodedInsn::Bxns { rm } | DecodedInsn::Blxns { rm } => {
+            if !state.coproc.enabled() {
+                let addr = state.read_reg(rm);
+                if matches!(insn, DecodedInsn::Bxns { .. }) {
+                    bx_write_pc(state, addr)?;
+                } else {
+                    if addr & 1 == 0 {
+                        return Err(CpuError::InvalidState { target: addr });
+                    }
+                    let next = state.pc().wrapping_add(2) | 1;
+                    state.set_lr(next);
+                    state.set_pc(addr & !1);
+                }
+                return Ok(false);
+            }
+            let addr = state.read_reg(rm);
+            if addr & !1 == 0xFEFF_FFFE {
+                return Err(CpuError::NonSecureExecution);
+            }
+            if addr & 1 == 0 {
+                return Err(CpuError::NonSecureExecution);
+            }
+            if matches!(insn, DecodedInsn::Blxns { .. }) {
+                let next = state.pc().wrapping_add(2) | 1;
+                state.set_lr(next);
+            }
+            state.set_pc(addr & !1);
+            Ok(false)
+        }
+        DecodedInsn::Sg => Ok(true),
 
         // --- Thumb-32 data processing: plain binary immediate ---
         DecodedInsn::MovwImm16 { rd, imm16 } => {
@@ -3687,8 +3730,11 @@ mod tests {
         Pop => [0xbc87_0000, 0xbd12_0000, 0xbd9d_0000, 0xbc84_0000],
         BranchCond => [0xd69d_0000, 0xd728_0000, 0xd7b3_0000, 0xd83e_0000],
         BranchUncond => [0xe063_0000, 0xe0ee_0000, 0xe179_0000, 0xe204_0000],
-        Bx => [0x472a_0000, 0x4727_0000, 0x4724_0000, 0x4721_0000],
-        Blx => [0x47b8_0000, 0x47b5_0000, 0x47b2_0000, 0x47af_0000],
+        Bx => [0x4728_0000, 0x4720_0000, 0x4718_0000, 0x4710_0000],
+        Blx => [0x47b8_0000, 0x47b0_0000, 0x47a8_0000, 0x47a0_0000],
+        Bxns => [0x470c_0000],
+        Blxns => [0x478c_0000],
+        Sg => [0xe97f_e97f],
         Bl => [0xf6c5_df43, 0xf166_d3c5, 0xf70b_f1f0, 0xf059_d3ae],
         BranchCondWide => [0xf5b4_8a05, 0xf06b_86b0, 0xf35a_ac89, 0xf739_a454],
         BranchUncondWide => [0xf6b6_bfa5, 0xf388_9cb2, 0xf6d7_b6b7, 0xf733_93a9],
@@ -4906,6 +4952,25 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert!(state.faultmask);
         assert_eq!(state.pc(), BUS_BASE + 2);
+    }
+
+    #[test]
+    fn bxns_and_blxns_use_legacy_branch_semantics_without_security() {
+        for (opcode, link) in [(0x470c, false), (0x478c, true)] {
+            let (mut state, mut bus) = setup(opcode);
+            state.r[1] = BUS_BASE + 0x41;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(state.pc(), BUS_BASE + 0x40);
+            if link {
+                assert_eq!(state.lr(), BUS_BASE + 3);
+            }
+            let (mut state, mut bus) = setup(opcode);
+            state.r[1] = BUS_BASE + 0x40;
+            assert!(matches!(
+                execute_one(&mut state, &mut bus, &()),
+                Err(CpuError::InvalidState { .. })
+            ));
+        }
     }
 
     #[test]

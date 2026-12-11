@@ -60,6 +60,17 @@ pub enum CpuAccessMode {
 /// Core bus access abstraction, generic over access context.
 /// `Ctx` is SoC-specific (e.g., RP2040 provides MasterId).
 pub trait BusAccessor<Ctx> {
+    /// Optional Secure TT attribution supplied by an SoC. Called only by TT.
+    fn tt_attribution(
+        &self,
+        _ctx: &Ctx,
+        _address: u32,
+        _alt: bool,
+        _unpriv: bool,
+        _privileged: bool,
+    ) -> Option<u32> {
+        None
+    }
     /// Executing core for side-band coprocessor state, when the bus has one.
     fn core_id(&self, _ctx: &Ctx) -> Option<usize> {
         None
