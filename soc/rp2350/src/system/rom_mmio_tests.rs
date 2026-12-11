@@ -18,6 +18,26 @@ fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> Syste
 }
 
 #[test]
+fn otp_data_apertures_read_rows_at_bus_width() {
+    use essiun_core::bus::BusAccessor;
+
+    let mut sys = Rp2350System::new();
+    sys.periph.sysctrl.rom.enable();
+    sys.periph.sysctrl.rom.otp.preload_row(0, 0x12ab_cdef);
+    sys.periph.sysctrl.rom.otp.preload_row(1, 0x3456_789a);
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+
+    for base in [0x4013_0000, 0x4013_8000] {
+        assert_eq!(bus.read16(&(), base), Ok(0xcdef));
+        assert_eq!(bus.read16(&(), base + 2), Ok(0x789a));
+        assert_eq!(bus.read8(&(), base + 3), Ok(0x78));
+        assert_eq!(bus.read32(&(), base), Ok(0x789a_cdef));
+    }
+    assert_eq!(bus.read16(&(), 0x4013_4004), Ok(0x789a));
+}
+
+#[test]
 fn rom_flash_mmio_pages_respect_register_boundaries() {
     use essiun_core::bus::BusAccessor;
 

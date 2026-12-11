@@ -31,14 +31,19 @@ impl Otp {
             self.rows.insert(row, value);
         }
     }
+    /// Word-granular so narrower bus reads can extract their lanes: the ECC
+    /// apertures hold two 16-bit rows per word, the RAW ones one 24-bit row
+    /// (datasheet §13).
     pub fn read_data(&self, address: u32) -> u32 {
+        debug_assert_eq!(address & 3, 0);
         let raw = address & 0x4000 != 0;
         let row = ((address & 0x3fff) / if raw { 4 } else { 2 }) as u16;
         let value = *self.rows.get(&row).unwrap_or(&0);
         if raw {
             value & 0x00ff_ffff
         } else {
-            value & 0xffff
+            let next = *self.rows.get(&(row + 1)).unwrap_or(&0);
+            (value & 0xffff) | ((next & 0xffff) << 16)
         }
     }
     pub fn read(&self, off: u32) -> u32 {
@@ -94,13 +99,16 @@ mod tests {
     #[test]
     fn data_apertures_use_their_own_row_width() {
         let mut o = Otp::default();
+        o.preload_row(0, 0x1234_5678);
         o.preload_row(1, 0x12ab_cdef);
         o.preload_row(2, 0x3456_789a);
+        o.preload_row(3, 0x9876_5432);
         for base in [0x4013_0000, 0x4013_8000] {
-            assert_eq!(o.read_data(base + 2), 0xcdef);
-            assert_eq!(o.read_data(base + 4), 0x789a);
+            assert_eq!(o.read_data(base), 0xcdef_5678);
+            assert_eq!(o.read_data(base + 4), 0x5432_789a);
         }
         for base in [0x4013_4000, 0x4013_c000] {
+            assert_eq!(o.read_data(base), 0x0034_5678);
             assert_eq!(o.read_data(base + 4), 0x00ab_cdef);
             assert_eq!(o.read_data(base + 8), 0x0056_789a);
         }
