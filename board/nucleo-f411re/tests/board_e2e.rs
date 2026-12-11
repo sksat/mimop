@@ -7,6 +7,51 @@ use essiun_stm32f411::gpio::PortId;
 const HELLO: &[u8] = b"Hello, Nucleo!\r\n";
 
 #[test]
+fn tim2_pwm_led_irq_ramps_duty_with_identical_execution_modes() {
+    let Some(elf) = firmware("pwm_led") else {
+        return;
+    };
+    let run = |step: bool| {
+        let mut board = NucleoF411reSystem::new();
+        board.load_elf(&elf).unwrap();
+        board.soc_mut().bus_mut().set_pad_edge_recording(true);
+        while board.current_tick().0 < 2_000 {
+            if step {
+                assert!(board.step_one(), "{:?}", board.halt_reason());
+            } else {
+                board.run_until(Tick(2_000));
+            }
+            assert!(!board.is_halted(), "{:?}", board.halt_reason());
+        }
+        let snapshot = board.snapshot();
+        let edges: Vec<_> = board
+            .soc_mut()
+            .bus_mut()
+            .take_pad_edges()
+            .into_iter()
+            .filter(|e| e.port == PortId::A && e.pin == 5)
+            .collect();
+        (snapshot, edges)
+    };
+    let fast = run(false);
+    assert_eq!(fast, run(true));
+    let high_widths: Vec<_> = fast
+        .1
+        .windows(2)
+        .filter(|w| w[0].level && !w[1].level)
+        .map(|w| w[1].tick.0 - w[0].tick.0)
+        .collect();
+    assert!(
+        high_widths.windows(2).any(|w| w[1] > w[0]),
+        "widths={high_widths:?}"
+    );
+    assert!(
+        high_widths.iter().skip(1).all(|&w| w % 4 == 0),
+        "widths={high_widths:?}"
+    );
+}
+
+#[test]
 fn freertos_style_lazy_fp_pendsv_switches_psp_contexts() {
     let Some(elf) = firmware("fp_context_switch") else {
         return;

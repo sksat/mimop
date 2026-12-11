@@ -1,6 +1,7 @@
 //! General-purpose timer IP shared by STM32F411 TIM1–5 and TIM9–11 (RM0383 §12–14).
 use crate::{memory_map as map, merge};
 use essiun_core::time::Tick;
+mod output;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -187,6 +188,7 @@ pub struct Tim {
     divider: u64,
     enabled: bool,
     repetition: u32,
+    ocref: [bool; 4],
 }
 impl Tim {
     pub(crate) fn valid_saved_state(&self, expected: TimId) -> bool {
@@ -194,6 +196,8 @@ impl Tim {
             && self.divider != 0
             && self.hclk_phase < self.divider
             && self.psc_phase <= self.active_psc as u64
+            && self.active_arr <= self.id.width()
+            && self.active_ccr.iter().all(|&c| c <= self.id.width())
     }
     /// Create a reset timer.
     pub fn new(id: TimId) -> Self {
@@ -210,6 +214,7 @@ impl Tim {
             divider: 1,
             enabled: false,
             repetition: 0,
+            ocref: [false; 4],
         }
     }
     /// Reset timer registers at the given tick.
@@ -368,6 +373,9 @@ impl Tim {
             self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
         }
         self.repetition = self.get(reg::RCR);
+        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 {
+            self.set(reg::BDTR, self.get(reg::BDTR) | (1 << 15));
+        }
         if !software || self.get(reg::CR1) & 4 == 0 {
             self.set(reg::SR, self.get(reg::SR) | 1);
         }
@@ -441,6 +449,13 @@ impl Tim {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
                     if self.active_ccr[i] as u64 <= arr && mode >> ((i % 2) * 8) & 3 == 0 {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                        if self.channel_mode(i) == 3 && cycles & 1 != 0 {
+                            self.ocref[i] = !self.ocref[i];
+                        } else if self.channel_mode(i) == 1 {
+                            self.ocref[i] = true;
+                        } else if self.channel_mode(i) == 2 {
+                            self.ocref[i] = false;
+                        }
                     }
                 }
                 continue;
@@ -465,6 +480,7 @@ impl Tim {
                     && c <= cnt + take
                 {
                     self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                    self.compare_reference(i);
                 }
             }
             steps -= take;
@@ -477,6 +493,7 @@ impl Tim {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
                     if self.active_ccr[i] == 0 && mode >> ((i % 2) * 8) & 3 == 0 {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
+                        self.compare_reference(i);
                     }
                 }
             } else {
@@ -566,6 +583,7 @@ impl Tim {
         }
         let old = self.get(offset);
         let n = merge(old, value, lanes, self.mask(offset));
+        let old_reference: [bool; 4] = std::array::from_fn(|i| self.reference(i));
         match offset {
             reg::SR => self.set(offset, old & (value | !lanes)),
             reg::EGR => {
@@ -600,7 +618,10 @@ impl Tim {
             }
             reg::CCMR1 | reg::CCMR2 => {
                 self.set(offset, n);
-                for i in 0..self.id.channels() {
+                for (i, &reference) in old_reference.iter().enumerate().take(self.id.channels()) {
+                    if (i < 2) == (offset == reg::CCMR1) && self.channel_mode(i) == 0 {
+                        self.ocref[i] = reference;
+                    }
                     if (i < 2) == (offset == reg::CCMR1) && n & (1 << ((i % 2) * 8 + 3)) == 0 {
                         self.active_ccr[i] = self.get(reg::CCR1 + i as u32 * 4);
                     }
@@ -632,16 +653,26 @@ impl Tim {
         if self.get(reg::DIER) & 0x7f00 != 0 {
             return Some("unsupported: TIM DMA request");
         }
-        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 15) != 0 {
-            return Some("unsupported: TIM1 output enable");
+        if self.id.capabilities().advanced {
+            if self.get(reg::BDTR) & (1 << 12) != 0 {
+                return Some("unsupported: TIM1 break enable");
+            }
+            if self.get(reg::CR2) & 0x5 != 0 {
+                return Some("unsupported: TIM1 commutation preload");
+            }
         }
         for i in 0..self.id.channels() {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if self.get(reg::CCER) & (1 << (i * 4 + 2)) != 0 {
+                return Some("unsupported: TIM complementary output");
+            }
             if self.get(reg::CCER) & (1 << (i * 4)) != 0 {
                 if ccmr >> ((i % 2) * 8) & 3 != 0 {
                     return Some("unsupported: TIM input capture");
                 }
-                return Some("unsupported: TIM output compare / PWM pin output");
+                if ccmr & (1 << ((i % 2) * 8 + 7)) != 0 {
+                    return Some("unsupported: TIM output compare clear");
+                }
             }
         }
         None
@@ -727,6 +758,22 @@ impl Tim {
         Some(Tick(
             self.anchor.0 + clocks * self.divider - self.hclk_phase,
         ))
+    }
+
+    /// TIM1 AOE can enable a routed output at the next update.
+    pub fn auto_enable_deadline(&self) -> Option<Tick> {
+        if self.id.capabilities().advanced
+            && self.enabled
+            && self.get(reg::CR1) & 1 != 0
+            && self.active_arr != 0
+            && self.get(reg::BDTR) & (1 << 14) != 0
+            && self.get(reg::BDTR) & (1 << 15) == 0
+            && self.get(reg::CCER) & 0x1111 != 0
+        {
+            self.deadline_for_steps(self.steps_to_update()).ok()
+        } else {
+            None
+        }
     }
 
     /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).

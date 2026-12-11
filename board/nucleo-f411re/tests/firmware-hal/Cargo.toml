@@ -14,6 +14,10 @@ path = "../../../../third_party/stm32f4xx-hal/examples/delay-syst-blinky.rs"
 name = "blinky-timer-irq"
 path = "../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs"
 
+[[bin]]
+name = "pwm"
+path = "../../../../third_party/stm32f4xx-hal/examples/pwm.rs"
+
 [dependencies]
 stm32f4xx-hal = { version = "=0.23.0", features = ["stm32f411"] }
 cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }

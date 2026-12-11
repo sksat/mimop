@@ -1,0 +1,109 @@
+//! Output reference, output stage, and transition deadline (RM0383 §§12–14).
+use super::{Tim, reg};
+use essiun_core::time::Tick;
+
+impl Tim {
+    pub(super) fn channel_mode(&self, channel: usize) -> u32 {
+        self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8 + 4) & 7
+    }
+    fn output_mode(&self, channel: usize) -> bool {
+        self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8) & 3 == 0
+    }
+    pub(super) fn reference(&self, channel: usize) -> bool {
+        match self.channel_mode(channel) {
+            4 => false,
+            5 => true,
+            6 => self.get(reg::CNT) < self.active_ccr[channel],
+            7 => self.get(reg::CNT) >= self.active_ccr[channel],
+            _ => self.ocref[channel],
+        }
+    }
+    /// Driven channel level, after polarity and TIM1 output control.
+    pub fn output(&self, channel: usize) -> Option<bool> {
+        if channel >= self.id.channels() || !self.output_mode(channel) {
+            return None;
+        }
+        let ccer = self.get(reg::CCER);
+        let enabled = ccer & (1 << (channel * 4)) != 0;
+        let polarity = ccer & (1 << (channel * 4 + 1)) != 0;
+        if !self.id.capabilities().advanced {
+            return enabled.then_some(self.reference(channel) ^ polarity);
+        }
+        let bdtr = self.get(reg::BDTR);
+        if bdtr & (1 << 15) == 0 {
+            return (bdtr & (1 << 10) != 0)
+                .then_some(self.get(reg::CR2) & (1 << (8 + channel * 2)) != 0);
+        }
+        if enabled {
+            Some(self.reference(channel) ^ polarity)
+        } else {
+            (bdtr & (1 << 11) != 0).then_some(polarity)
+        }
+    }
+    pub(super) fn compare_reference(&mut self, channel: usize) {
+        match self.channel_mode(channel) {
+            1 => self.ocref[channel] = true,
+            2 => self.ocref[channel] = false,
+            3 => self.ocref[channel] = !self.ocref[channel],
+            _ => {}
+        }
+    }
+    /// Next transition of a routed channel. No work is done for unrouted timers.
+    pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+            return None;
+        }
+        let before: [Option<bool>; 4] = std::array::from_fn(|i| self.output(i));
+        if !(0..self.id.channels()).any(|i| routed[i] && before[i].is_some()) {
+            return None;
+        }
+        if !self.preload_pending()
+            && self.get(reg::CNT) <= self.active_arr
+            && !(0..self.id.channels()).any(|i| {
+                if !routed[i] || before[i].is_none() {
+                    return false;
+                }
+                match self.channel_mode(i) {
+                    1 => !self.ocref[i] && self.active_ccr[i] <= self.active_arr,
+                    2 => self.ocref[i] && self.active_ccr[i] <= self.active_arr,
+                    3 => self.active_ccr[i] <= self.active_arr,
+                    6 | 7 => self.active_ccr[i] > 0 && self.active_ccr[i] <= self.active_arr,
+                    _ => false,
+                }
+            })
+        {
+            return None;
+        }
+        let mut future = self.clone();
+        // One preload transfer and at most 256 repetition periods can change
+        // future behavior. Each period has at most four compare segments plus
+        // an update, so 2048 candidate events cover the transient and a full
+        // stable period. After that, no later edge can appear without a write.
+        for _ in 0..2048 {
+            let cnt = future.get(reg::CNT) as u64;
+            let arr = future.active_arr as u64;
+            let mut steps = if cnt > arr {
+                future.id.width() as u64 - cnt + 1
+            } else {
+                arr - cnt + 1
+            };
+            for (i, &route) in routed.iter().enumerate().take(future.id.channels()) {
+                if route
+                    && future.output(i).is_some()
+                    && let Some(d) = future.steps_to_compare(i)
+                {
+                    steps = steps.min(d);
+                }
+            }
+            let due = future.deadline_for_steps(steps).ok()?;
+            future.sync(due);
+            if (0..future.id.channels()).any(|i| routed[i] && future.output(i) != before[i]) {
+                return Some(due);
+            }
+            if future.get(reg::CR1) & 1 == 0 {
+                return None;
+            }
+        }
+        None
+    }
+}

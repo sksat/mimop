@@ -150,6 +150,50 @@ fn firmware() -> Option<&'static F411HalElfs> {
         .as_ref()
 }
 
+#[test]
+fn hal_pwm_example_drives_pa8_at_100_us_half_duty() {
+    let Some(fw) = firmware() else { return };
+    let run_pwm = |step: bool| {
+        let mut board = NucleoF411reSystem::new();
+        board.load_elf(&fw.pwm).unwrap();
+        board.soc_mut().bus_mut().set_pad_edge_recording(true);
+        let end = 40_000;
+        while board.current_tick().0 < end {
+            if step {
+                assert!(board.step_one(), "{:?}", board.halt_reason());
+            } else {
+                board.run_until(Tick(end));
+            }
+            assert!(!board.is_halted(), "{:?}", board.halt_reason());
+        }
+        let hclk = board.sys_clk_hz();
+        let snap = board.snapshot();
+        let edges = board.soc_mut().bus_mut().take_pad_edges();
+        let pa9 = board.soc().bus().gpio(PortId::A).drive()[9];
+        (hclk, snap, edges, pa9)
+    };
+    let fast = run_pwm(false);
+    let slow = run_pwm(true);
+    assert_eq!(fast, slow);
+    let period = fast.0 / 10_000;
+    let pa8: Vec<_> = fast
+        .2
+        .iter()
+        .filter(|e| e.port == PortId::A && e.pin == 8)
+        .collect();
+    assert!(
+        pa8.len() >= 20,
+        "edges={:?} tim={:?} gpio={:?}",
+        pa8,
+        fast.1.tim[0],
+        fast.1.gpio[0]
+    );
+    for pair in pa8.windows(2).skip(2) {
+        assert_eq!(pair[1].tick.0 - pair[0].tick.0, period / 2);
+    }
+    assert!(matches!(fast.3, essiun_stm32f411::gpio::PinDrive::Undriven));
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
     snapshot: essiun_stm32f411::snapshot::Stm32f411Snapshot,

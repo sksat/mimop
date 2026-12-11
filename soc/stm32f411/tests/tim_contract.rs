@@ -76,12 +76,10 @@ fn loading_zero_arr_mid_batch_freezes_prescaler_phase() {
 }
 
 #[test]
-fn enabled_output_compare_pin_halts() {
+fn enabled_output_compare_pin_is_supported() {
     let mut t = Tim::new(TimId::Three);
-    assert_eq!(
-        t.write(reg::CCER, 1, !0, Tick(0)),
-        Some("unsupported: TIM output compare / PWM pin output")
-    );
+    assert_eq!(t.write(reg::CCER, 1, !0, Tick(0)), None);
+    assert_eq!(t.output(0), Some(false));
 }
 
 #[test]

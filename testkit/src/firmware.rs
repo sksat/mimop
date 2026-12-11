@@ -1376,6 +1376,7 @@ pub struct F411HalElfs {
     pub delay_timer_blinky: Vec<u8>,
     pub blinky_timer_irq: Vec<u8>,
     pub serial: Vec<u8>,
+    pub pwm: Vec<u8>,
 }
 
 /// Build the standalone HAL workspace. Only an absent target may skip locally.
@@ -1419,6 +1420,7 @@ pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
         delay_timer_blinky: read_elf(&elf_dir.join("delay-timer-blinky")),
         blinky_timer_irq: read_elf(&elf_dir.join("blinky-timer-irq")),
         serial: read_elf(&elf_dir.join("serial")),
+        pwm: read_elf(&elf_dir.join("pwm")),
     })
 }
 

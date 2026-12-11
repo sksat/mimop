@@ -100,6 +100,7 @@ enum PollRegister {
     Usart(usize),
     Dma,
     AdcSr,
+    GpioIdr(usize),
     Static,
 }
 
@@ -127,9 +128,8 @@ fn poll_register(target: Target) -> Option<PollRegister> {
         {
             Some(PollRegister::Usart(i))
         }
-        Target::Gpio(_, o) if matches!(o & !3, crate::gpio::reg::IDR | crate::gpio::reg::ODR) => {
-            Some(PollRegister::Static)
-        }
+        Target::Gpio(i, o) if o & !3 == crate::gpio::reg::IDR => Some(PollRegister::GpioIdr(i)),
+        Target::Gpio(_, o) if o & !3 == crate::gpio::reg::ODR => Some(PollRegister::Static),
         Target::Rcc(o)
             if matches!(
                 o & !3,
@@ -173,6 +173,14 @@ pub struct Stm32f411Bus {
     rcc: Rcc,
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
+    #[serde(skip)]
+    timer_routes: [[Option<(usize, usize)>; 16]; 6],
+    #[serde(skip)]
+    timer_pin_masks: [u16; 6],
+    #[serde(skip)]
+    timer_channel_masks: [u8; 8],
+    #[serde(skip)]
+    timer_routed_mask: u8,
     usart: [Usart; 3],
     pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
     dbg: Dbgmcu,
@@ -237,6 +245,42 @@ pub struct Stm32f411Bus {
 /// Mutable RCC view that propagates clock and reset changes when released.
 pub struct RccGuard<'a> {
     bus: &'a mut Stm32f411Bus,
+}
+
+/// Mutable GPIO view that applies AF routing changes when released.
+pub struct GpioMut<'a> {
+    bus: &'a mut Stm32f411Bus,
+    index: usize,
+    routing_before: [u32; 3],
+}
+impl Deref for GpioMut<'_> {
+    type Target = GpioPort;
+    fn deref(&self) -> &GpioPort {
+        &self.bus.gpio[self.index]
+    }
+}
+impl DerefMut for GpioMut<'_> {
+    fn deref_mut(&mut self) -> &mut GpioPort {
+        &mut self.bus.gpio[self.index]
+    }
+}
+impl Drop for GpioMut<'_> {
+    fn drop(&mut self) {
+        let port = &self.bus.gpio[self.index];
+        let routing_after = [
+            port.config(crate::gpio::reg::MODER),
+            port.config(crate::gpio::reg::AFRL),
+            port.config(crate::gpio::reg::AFRH),
+        ];
+        if routing_after != self.routing_before {
+            for timer in &mut self.bus.tim {
+                timer.sync(self.bus.now);
+            }
+            self.bus.rebuild_timer_routes();
+            self.bus.refresh_af_outputs();
+            self.bus.invalidate_all_tim_deadlines();
+        }
+    }
 }
 
 /// Mutable DMA register view that invalidates IRQ sampling when released.
@@ -315,6 +359,7 @@ impl Stm32f411Bus {
             && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.rebuild_timer_routes();
         self.dma_servicing = false;
         self.adc_irq_dirty = true;
         self.adc_irq_active = false;
@@ -364,6 +409,7 @@ impl Stm32f411Bus {
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),
             PollRegister::AdcSr => self.adc.next_event(),
+            PollRegister::GpioIdr(i) => self.timer_output_deadline_for_port(i),
             PollRegister::Static => None,
         };
         if deadline.is_some_and(|t| t <= now) {
@@ -445,6 +491,10 @@ impl Stm32f411Bus {
                 GpioPort::new(PortId::E),
                 GpioPort::new(PortId::H),
             ],
+            timer_routes: [[None; 16]; 6],
+            timer_pin_masks: [0; 6],
+            timer_channel_masks: [0; 8],
+            timer_routed_mask: 0,
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dbg: Dbgmcu::new(),
@@ -481,6 +531,7 @@ impl Stm32f411Bus {
             reset: HashSet::new(),
             pad_edges: None,
         };
+        bus.rebuild_timer_routes();
         bus.refresh_rcc();
         bus
     }
@@ -601,7 +652,21 @@ impl Stm32f411Bus {
         if dirty != 0 {
             for index in 0..self.tim.len() {
                 if dirty & (1 << index) != 0 {
-                    self.tim_events[index].set(self.tim[index].next_event());
+                    let irq = self.tim[index].next_event();
+                    let mask = self.timer_channel_masks[index];
+                    let output = if mask == 0 {
+                        None
+                    } else {
+                        let routed = std::array::from_fn(|ch| mask & (1 << ch) != 0);
+                        self.tim[index]
+                            .output_deadline(&routed)
+                            .or_else(|| self.tim[index].auto_enable_deadline())
+                    };
+                    self.tim_events[index].set(match (irq, output) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, None) => a,
+                        (None, b) => b,
+                    });
                 }
             }
             self.next_tim_event.set(
@@ -667,12 +732,33 @@ impl Stm32f411Bus {
         }
         self.now = now;
         if self.next_tim_event.get().is_some_and(|due| now >= due) {
-            for index in 0..self.tim.len() {
-                if self.tim[index].sync(now)
-                    || self.tim_events[index].get().is_some_and(|due| now >= due)
-                {
-                    self.invalidate_tim_deadline(index);
+            if self.timer_routed_mask == 0 {
+                // Preserve the interrupt-only timer path: no output edge walk.
+                for index in 0..self.tim.len() {
+                    if self.tim[index].sync(now)
+                        || self.tim_events[index].get().is_some_and(|due| now >= due)
+                    {
+                        self.invalidate_tim_deadline(index);
+                    }
                 }
+            } else {
+                while let Some(due) = self.next_tim_event.get().filter(|due| *due <= now) {
+                    self.now = due;
+                    let mut due_mask = 0u8;
+                    for index in 0..self.tim.len() {
+                        if self.tim_events[index].get() == Some(due) {
+                            self.tim[index].sync(due);
+                            due_mask |= 1 << index;
+                            self.invalidate_tim_deadline(index);
+                        }
+                    }
+                    if due_mask & self.timer_routed_mask != 0 {
+                        self.refresh_timer_outputs(due, due_mask);
+                        self.sample_exti();
+                    }
+                    self.next_event();
+                }
+                self.now = now;
             }
         }
         if self.next_serial_event.get().is_some_and(|due| now >= due) {
@@ -776,6 +862,117 @@ impl Stm32f411Bus {
         ((gpio.config(offset) >> ((pin % 8) * 4)) & 15 == af).then_some(id)
     }
 
+    fn routed_timer(&self, port: PortId, pin: usize) -> Option<(TimId, usize)> {
+        let gpio = &self.gpio[port.index()];
+        if (gpio.config(crate::gpio::reg::MODER) >> (pin * 2)) & 3 != 2 {
+            return None;
+        }
+        let offset = if pin < 8 {
+            crate::gpio::reg::AFRL
+        } else {
+            crate::gpio::reg::AFRH
+        };
+        let af = gpio.config(offset) >> ((pin % 8) * 4) & 15;
+        crate::af::timer_route(port, pin, af)
+    }
+
+    fn rebuild_timer_routes(&mut self) {
+        self.timer_routes = [[None; 16]; 6];
+        self.timer_pin_masks = [0; 6];
+        self.timer_channel_masks = [0; 8];
+        self.timer_routed_mask = 0;
+        for port in PortId::ALL {
+            let i = port.index();
+            for pin in 0..16 {
+                if let Some((id, channel)) = self.routed_timer(port, pin) {
+                    self.timer_routes[i][pin] = Some((id.index(), channel));
+                    self.timer_pin_masks[i] |= 1 << pin;
+                    self.timer_channel_masks[id.index()] |= 1 << channel;
+                    self.timer_routed_mask |= 1 << id.index();
+                }
+            }
+        }
+    }
+
+    fn timer_output_deadline_for_port(&self, index: usize) -> Option<Tick> {
+        let mut masks = [0u8; 8];
+        for route in self.timer_routes[index].iter().flatten() {
+            masks[route.0] |= 1 << route.1;
+        }
+        masks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &mask)| {
+                if mask == 0 {
+                    return None;
+                }
+                let routed = std::array::from_fn(|ch| mask & (1 << ch) != 0);
+                self.tim[i]
+                    .output_deadline(&routed)
+                    .or_else(|| self.tim[i].auto_enable_deadline())
+            })
+            .min()
+    }
+
+    fn pad_snapshot(&self, index: usize) -> Option<(u16, [PinDrive; 16])> {
+        self.pad_edges
+            .as_ref()
+            .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
+    }
+
+    fn record_pad_edges(
+        &mut self,
+        index: usize,
+        before: Option<(u16, [PinDrive; 16])>,
+        tick: Tick,
+    ) {
+        let Some((old_levels, old_drive)) = before else {
+            return;
+        };
+        let new_levels = self.gpio[index].pad_levels();
+        let new_drive = self.gpio[index].drive();
+        if let Some(edges) = &mut self.pad_edges {
+            for pin in 0..16 {
+                if (old_levels ^ new_levels) & (1 << pin) != 0
+                    && (matches!(old_drive[pin], PinDrive::Low | PinDrive::High)
+                        || matches!(new_drive[pin], PinDrive::Low | PinDrive::High))
+                {
+                    edges.push(PadEdge {
+                        tick,
+                        port: PortId::ALL[index],
+                        pin: pin as u8,
+                        level: new_levels & (1 << pin) != 0,
+                    });
+                }
+            }
+        }
+    }
+
+    fn refresh_timer_outputs(&mut self, tick: Tick, timers: u8) {
+        for port in PortId::ALL {
+            let i = port.index();
+            if self.timer_pin_masks[i] == 0 {
+                continue;
+            }
+            let before = self.pad_snapshot(i);
+            for pin in 0..16 {
+                if let Some((timer, ch)) = self.timer_routes[i][pin]
+                    && timers & (1 << timer) != 0
+                {
+                    let serial_tx = self
+                        .routed(port, pin, crate::af::Signal::Tx)
+                        .is_some_and(|id| self.usart[id.index()].tx_enabled());
+                    self.gpio[i].set_af_output(
+                        pin,
+                        self.tim[timer].output(ch).or(serial_tx.then_some(true)),
+                    );
+                }
+            }
+            self.record_pad_edges(i, before, tick);
+        }
+        self.exti_sample_dirty = true;
+    }
+
     fn refresh_af_outputs(&mut self) {
         self.exti_sample_dirty = true;
         for port in PortId::ALL {
@@ -783,7 +980,10 @@ impl Stm32f411Bus {
                 let enabled = self
                     .routed(port, pin, crate::af::Signal::Tx)
                     .is_some_and(|id| self.usart[id.index()].tx_enabled());
-                self.gpio[port.index()].set_af_output(pin, enabled.then_some(true));
+                let timer = self
+                    .routed_timer(port, pin)
+                    .and_then(|(id, ch)| self.tim[id.index()].output(ch));
+                self.gpio[port.index()].set_af_output(pin, timer.or(enabled.then_some(true)));
             }
         }
     }
@@ -1015,11 +1215,26 @@ impl Stm32f411Bus {
     }
 
     /// Mutably access GPIO pad hooks or registers.
-    pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
+    pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         // Mutable host GPIO access may change an EXTI input before the next boundary.
+        if self.timer_routed_mask != 0 {
+            for timer in &mut self.tim {
+                timer.sync(self.now);
+            }
+        }
         self.bump_boundary_generation();
         self.exti_sample_dirty = true;
-        &mut self.gpio[id.index()]
+        let port = &self.gpio[id.index()];
+        let routing_before = [
+            port.config(crate::gpio::reg::MODER),
+            port.config(crate::gpio::reg::AFRL),
+            port.config(crate::gpio::reg::AFRH),
+        ];
+        GpioMut {
+            bus: self,
+            index: id.index(),
+            routing_before,
+        }
     }
 
     /// Inspect a USART.
@@ -1152,7 +1367,10 @@ impl Stm32f411Bus {
             let on = self.rcc.in_reset(id);
             if on && !self.reset.contains(&id) {
                 match id.block() {
-                    PeripheralBlock::Gpio(port) => self.gpio[port.index()].reset_registers(port),
+                    PeripheralBlock::Gpio(port) => {
+                        self.gpio[port.index()].reset_registers(port);
+                        self.rebuild_timer_routes();
+                    }
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                     PeripheralBlock::Pwr => self.pwr = Pwr::new(),
@@ -1361,37 +1579,22 @@ impl Stm32f411Bus {
             }
             Target::Gpio(index, offset) => {
                 self.exti_sample_dirty = true;
-                let old_output = self
-                    .pad_edges
-                    .as_ref()
-                    .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()));
-                self.gpio[index].write(offset & !3, value, lanes);
-                if matches!(
+                let route_register = matches!(
                     offset & !3,
                     crate::gpio::reg::MODER | crate::gpio::reg::AFRL | crate::gpio::reg::AFRH
-                ) {
-                    self.refresh_af_outputs();
-                }
-                if let Some((old_levels, old_drive)) = old_output {
-                    let new_levels = self.gpio[index].pad_levels();
-                    let new_drive = self.gpio[index].drive();
-                    let changed = old_levels ^ new_levels;
-                    if let Some(edges) = &mut self.pad_edges {
-                        for pin in 0..16 {
-                            if changed & (1 << pin) != 0
-                                && (matches!(old_drive[pin], PinDrive::Low | PinDrive::High)
-                                    || matches!(new_drive[pin], PinDrive::Low | PinDrive::High))
-                            {
-                                edges.push(PadEdge {
-                                    tick: self.now,
-                                    port: PortId::ALL[index],
-                                    pin: pin as u8,
-                                    level: new_levels & (1 << pin) != 0,
-                                });
-                            }
-                        }
+                );
+                let old_route_value = route_register.then(|| self.gpio[index].config(offset & !3));
+                let old_output = self.pad_snapshot(index);
+                self.gpio[index].write(offset & !3, value, lanes);
+                if old_route_value.is_some_and(|old| old != self.gpio[index].config(offset & !3)) {
+                    for timer in &mut self.tim {
+                        timer.sync(self.now);
                     }
+                    self.rebuild_timer_routes();
+                    self.refresh_af_outputs();
+                    self.invalidate_all_tim_deadlines();
                 }
+                self.record_pad_edges(index, old_output, self.now);
             }
             Target::Usart(index, offset) => {
                 self.usart[index].write(offset & !3, value, lanes, self.now);
@@ -1452,6 +1655,9 @@ impl Stm32f411Bus {
             Target::Tim(index, offset) => {
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason.into());
+                }
+                if self.timer_channel_masks[index] != 0 {
+                    self.refresh_timer_outputs(self.now, 1 << index);
                 }
                 self.invalidate_tim_deadline(index);
             }
@@ -1643,6 +1849,10 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             adc_irq_active: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
+            timer_routes: _,
+            timer_pin_masks: _,
+            timer_channel_masks: _,
+            timer_routed_mask: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(rcc, flash_if, dbg, syscfg, exti, pwr);
@@ -1703,6 +1913,10 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             adc_irq_active: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
+            timer_routes: _,
+            timer_pin_masks: _,
+            timer_channel_masks: _,
+            timer_routed_mask: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);
