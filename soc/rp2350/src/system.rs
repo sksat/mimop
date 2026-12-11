@@ -5607,16 +5607,24 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         }
     }
 
+    /// Only reached when the flat bus misses: XIP with the array parked
+    /// behind a QMI transaction-only read format (RomFlash). Out of line so
+    /// the per-transfer DMA read path stays as small as before.
+    #[cold]
+    #[inline(never)]
+    fn parked_flash_read<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
+        self.periph
+            .qmi
+            .as_mut()
+            .and_then(|qmi| qmi.read_alias::<N>(self.bus, address))
+    }
+
     fn read32(&mut self, address: u32) -> Option<u32> {
         if let Ok(v) = self.bus.read32(&(), address) {
             return Some(v);
         }
         if address.is_multiple_of(4)
-            && let Some(bytes) = self
-                .periph
-                .qmi
-                .as_mut()
-                .and_then(|qmi| qmi.read_alias::<4>(self.bus, address))
+            && let Some(bytes) = self.parked_flash_read::<4>(address)
         {
             return Some(u32::from_le_bytes(bytes));
         }
@@ -5628,11 +5636,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return Some(v);
         }
         if address.is_multiple_of(2)
-            && let Some(bytes) = self
-                .periph
-                .qmi
-                .as_mut()
-                .and_then(|qmi| qmi.read_alias::<2>(self.bus, address))
+            && let Some(bytes) = self.parked_flash_read::<2>(address)
         {
             return Some(u16::from_le_bytes(bytes));
         }
@@ -5647,12 +5651,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         if let Ok(v) = self.bus.read8(&(), address) {
             return Some(v);
         }
-        if let Some([value]) = self
-            .periph
-            .qmi
-            .as_mut()
-            .and_then(|qmi| qmi.read_alias::<1>(self.bus, address))
-        {
+        if let Some([value]) = self.parked_flash_read::<1>(address) {
             return Some(value);
         }
         if let Some(word) = self.route_read32(address & !3) {
