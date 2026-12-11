@@ -62,24 +62,37 @@ impl Exti {
                 7 => ports[5] & (1 << line) != 0,
                 _ => false,
             };
-            let bit = 1u16 << line;
-            let reg_bit = u32::from(bit);
             if self.selected[line] != code {
                 // RM0383 does not specify a mux-change edge; rebase the latch to avoid one.
                 self.selected[line] = code;
+                self.sample_line(line, level, false);
             } else {
-                let was = self.previous & bit != 0;
-                if level != was
-                    && ((level && self.regs[2] & reg_bit != 0)
-                        || (!level && self.regs[3] & reg_bit != 0))
-                {
-                    // PR latches a selected edge even when IMR masks its interrupt (§10.3.6).
-                    self.regs[5] |= reg_bit;
-                    self.event |= self.regs[1] & reg_bit != 0;
-                }
+                self.sample_line(line, level, true);
             }
-            self.previous = (self.previous & !bit) | if level { bit } else { 0 };
         }
+    }
+    /// Sample only lines selected from a GPIO port whose pads may have changed.
+    pub fn sample_port(&mut self, port: usize, levels: u16) {
+        let code = if port == 5 { 7 } else { port as u8 };
+        for line in 0..16 {
+            if self.selected[line] == code {
+                self.sample_line(line, levels & (1 << line) != 0, true);
+            }
+        }
+    }
+    fn sample_line(&mut self, line: usize, level: bool, detect_edge: bool) {
+        let bit = 1u16 << line;
+        let reg_bit = u32::from(bit);
+        let was = self.previous & bit != 0;
+        if detect_edge
+            && level != was
+            && ((level && self.regs[2] & reg_bit != 0) || (!level && self.regs[3] & reg_bit != 0))
+        {
+            // PR latches a selected edge even when IMR masks its interrupt (§10.3.6).
+            self.regs[5] |= reg_bit;
+            self.event |= self.regs[1] & reg_bit != 0;
+        }
+        self.previous = (self.previous & !bit) | if level { bit } else { 0 };
     }
     /// Rebase the edge latch on reset, so a held pad is not a new edge (RM0383 §10.2.3).
     pub fn reset_sample(&mut self, ports: &[u16; 6]) {

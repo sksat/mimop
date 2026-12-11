@@ -775,8 +775,13 @@ impl Stm32f411Bus {
                         }
                     }
                     if due_mask & self.timer_routed_mask != 0 {
-                        self.refresh_timer_outputs(due, due_mask);
-                        self.sample_exti();
+                        let full_sample_pending = self.exti_sample_dirty;
+                        let changed_ports = self.refresh_timer_outputs(due, due_mask);
+                        if full_sample_pending {
+                            self.sample_exti();
+                        } else {
+                            self.sample_exti_ports(changed_ports);
+                        }
                     }
                     self.next_event();
                 }
@@ -1003,12 +1008,19 @@ impl Stm32f411Bus {
         }
     }
 
-    fn refresh_timer_outputs(&mut self, tick: Tick, timers: u8) {
+    fn refresh_timer_outputs(&mut self, tick: Tick, timers: u8) -> u8 {
+        let mut changed_ports = 0u8;
         for port in PortId::ALL {
             let i = port.index();
-            if self.timer_pin_masks[i] == 0 {
+            if self.timer_pin_masks[i] == 0
+                || !self.timer_routes[i]
+                    .iter()
+                    .flatten()
+                    .any(|(timer, _)| timers & (1 << timer) != 0)
+            {
                 continue;
             }
+            changed_ports |= 1 << i;
             let before = self.pad_snapshot(i);
             for pin in 0..16 {
                 if let Some((timer, ch)) = self.timer_routes[i][pin]
@@ -1025,7 +1037,8 @@ impl Stm32f411Bus {
             }
             self.record_pad_edges(i, before, tick);
         }
-        self.exti_sample_dirty = true;
+        self.exti_sample_dirty |= changed_ports != 0;
+        changed_ports
     }
 
     fn refresh_af_outputs(&mut self) {
@@ -1280,6 +1293,20 @@ impl Stm32f411Bus {
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
         self.exti.sample(&ports, &codes);
+        self.finish_exti_sample(old_pending)
+    }
+    fn sample_exti_ports(&mut self, ports: u8) -> bool {
+        self.bump_boundary_generation();
+        self.exti_sample_dirty = false;
+        let old_pending = self.exti.read(0x14);
+        for index in 0..self.gpio.len() {
+            if ports & (1 << index) != 0 {
+                self.exti.sample_port(index, self.gpio[index].pad_levels());
+            }
+        }
+        self.finish_exti_sample(old_pending)
+    }
+    fn finish_exti_sample(&mut self, old_pending: u32) -> bool {
         self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
         if self.exti_irq_dirty {
             self.irq_sample_mask |= IRQ_EXTI;
@@ -2061,6 +2088,36 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
         }
     }
 }
+#[cfg(test)]
+mod exti_edge_tests {
+    use super::*;
+    use crate::{gpio::reg as gpio, tim::reg as tim};
+
+    #[test]
+    fn arming_after_unobserved_pwm_edges_uses_the_current_latch() {
+        let mut bus = Stm32f411Bus::new(None);
+        bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
+        bus.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
+        bus.write32(&(), m::GPIOA_BASE + gpio::AFRL, 1 << 20)
+            .unwrap();
+        bus.write32(&(), m::GPIOA_BASE + gpio::MODER, 2 << 10)
+            .unwrap();
+        bus.write32(&(), m::TIM2_BASE + tim::ARR, 9).unwrap();
+        bus.write32(&(), m::TIM2_BASE + tim::CCR1, 4).unwrap();
+        bus.write32(&(), m::TIM2_BASE + tim::CCMR1, 6 << 4).unwrap();
+        bus.write32(&(), m::TIM2_BASE + tim::CCER, 1).unwrap();
+        bus.write32(&(), m::TIM2_BASE + tim::CR1, 1).unwrap();
+        bus.set_now(Tick(22)); // PA5 is high after several complete PWM periods.
+        bus.write32(&(), m::EXTI_BASE + 0x08, 1 << 5).unwrap();
+        bus.sample_exti(); // The next instruction boundary sees no new edge.
+        assert_eq!(bus.exti.read(0x14) & (1 << 5), 0);
+        bus.set_now(Tick(29)); // The falling edge at 24 is not armed.
+        assert_eq!(bus.exti.read(0x14) & (1 << 5), 0);
+        bus.set_now(Tick(30));
+        assert_eq!(bus.exti.read(0x14) & (1 << 5), 1 << 5);
+    }
+}
+
 #[cfg(test)]
 mod poll_tests {
     use super::*;

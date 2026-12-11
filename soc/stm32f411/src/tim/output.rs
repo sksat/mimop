@@ -77,6 +77,33 @@ impl Tim {
         if !(0..self.id.channels()).any(|i| routed[i] && before[i].is_some()) {
             return None;
         }
+        // With stable PWM shadows, each driven channel changes at either its
+        // compare match or the next counter wrap. No timer copy is needed.
+        if !self.preload_pending() && self.get(reg::CNT) <= self.active_arr {
+            let cnt = self.get(reg::CNT) as u64;
+            let arr = self.active_arr as u64;
+            let mut steps = None;
+            let mut all_simple = true;
+            for i in 0..self.id.channels() {
+                if !routed[i] || before[i].is_none() {
+                    continue;
+                }
+                let c = self.active_ccr[i] as u64;
+                if !matches!(self.channel_mode(i), 6 | 7)
+                    || c == 0
+                    || c > arr
+                    || (self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 15) == 0)
+                {
+                    all_simple = false;
+                    break;
+                }
+                let next = if c > cnt { c - cnt } else { arr - cnt + 1 };
+                steps = Some(steps.map_or(next, |old: u64| old.min(next)));
+            }
+            if all_simple && let Some(steps) = steps {
+                return self.deadline_for_steps(steps).ok();
+            }
+        }
         if !self.preload_pending()
             && self.get(reg::CNT) <= self.active_arr
             && !(0..self.id.channels()).any(|i| {
