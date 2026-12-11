@@ -232,6 +232,73 @@ impl Qmi {
         out
     }
 
+    pub(crate) fn read_alias<const N: usize>(
+        &mut self,
+        bus: &mut SimpleBus,
+        address: u32,
+    ) -> Option<[u8; N]> {
+        if let Some(bytes) = self.read_cache_ram(address) {
+            return Some(bytes);
+        }
+        let (offset, m1, translated) = if (0x1000_0000..0x1100_0000).contains(&address) {
+            ((address - 0x1000_0000) as usize, false, true)
+        } else if (0x1400_0000..0x1500_0000).contains(&address) {
+            ((address - 0x1400_0000) as usize, false, true)
+        } else if (0x1c00_0000..0x1d00_0000).contains(&address) {
+            ((address - 0x1c00_0000) as usize, false, false)
+        } else if (0x1100_0000..0x1200_0000).contains(&address) {
+            ((address - 0x1100_0000) as usize, true, true)
+        } else if (0x1500_0000..0x1600_0000).contains(&address) {
+            ((address - 0x1500_0000) as usize, true, true)
+        } else if (0x1d00_0000..0x1e00_0000).contains(&address) {
+            ((address - 0x1d00_0000) as usize, true, false)
+        } else {
+            return None;
+        };
+        if self.xip_blocked() {
+            return None;
+        }
+        if m1 {
+            // Pico 2 has no second QSPI device; undriven read data is high.
+            return Some([0xff; N]);
+        }
+        if offset.checked_add(N)? > self.flash_size(bus) {
+            return None;
+        }
+        if self.read_path() == ReadPath::Plain {
+            return self.plain_bytes(bus)[offset..offset + N].try_into().ok();
+        }
+        let physical = if translated {
+            self.translate_address(offset as u32)?
+        } else {
+            offset as u32
+        };
+        Some(self.read_mapped::<N>(bus, physical))
+    }
+
+    /// Debugger view of an XIP alias: the stored flash byte, without driving
+    /// an SPI NOR transaction, so host reads never change protocol state.
+    pub(crate) fn host_read8(&self, bus: &SimpleBus, address: u32) -> Option<u8> {
+        if let Some([byte]) = self.read_cache_ram::<1>(address) {
+            return Some(byte);
+        }
+        let (offset, m1, translated) = match address >> 24 {
+            0x10 | 0x14 => (address & 0x00ff_ffff, false, true),
+            0x1c => (address & 0x00ff_ffff, false, false),
+            0x11 | 0x15 | 0x1d => (address & 0x00ff_ffff, true, false),
+            _ => return None,
+        };
+        if m1 {
+            return Some(0xff);
+        }
+        let physical = if translated {
+            self.translate_address(offset)?
+        } else {
+            offset
+        };
+        self.plain_bytes(bus).get(physical as usize).copied()
+    }
+
     pub fn read_xip_ctrl_mapped(&mut self, bus: &mut SimpleBus, offset: u32) -> u32 {
         let value = if let Some(mut flash) = self.parked_flash.take() {
             let value = self.read_xip_ctrl(offset, flash.as_mut_slice());

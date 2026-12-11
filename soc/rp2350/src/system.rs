@@ -5025,6 +5025,10 @@ impl Rp2350System {
         let base = u32::try_from(addr).ok()?;
         let n = width.byte_count() as usize;
         let mut buf = [0u8; 8];
+        if self.bus.xip().size() == 0 && (0x1000_0000..0x1e00_0000).contains(&base) {
+            return (RttMemory::read_memory(self, base, &mut buf[..n]) == n)
+                .then(|| u64::from_le_bytes(buf));
+        }
         for (i, slot) in buf.iter_mut().enumerate().take(n) {
             *slot = self.read_mem_u8(base.checked_add(i as u32)?)?;
         }
@@ -5123,16 +5127,26 @@ impl RttMemory for Rp2350System {
     // SIO must go through the side-effect-free `Sio::debug_read` (a
     // `Sio::read` of SPINLOCKn would claim the lock).
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let parked = self
+            .periph
+            .qmi
+            .as_ref()
+            .filter(|_| self.bus.xip().size() == 0);
         let mut count = 0;
         for (i, byte) in buf.iter_mut().enumerate() {
             let a = addr.wrapping_add(i as u32);
-            if let Some(v) = self
-                .bus
-                .rom()
-                .read8(a)
-                .or_else(|| self.bus.xip().read8(a))
-                .or_else(|| self.bus.sram().read8(a))
+            let value = if let Some(qmi) = parked
+                && (0x1000_0000..0x1e00_0000).contains(&a)
             {
+                qmi.host_read8(&self.bus, a)
+            } else {
+                self.bus
+                    .rom()
+                    .read8(a)
+                    .or_else(|| self.bus.xip().read8(a))
+                    .or_else(|| self.bus.sram().read8(a))
+            };
+            if let Some(v) = value {
                 *byte = v;
                 count += 1;
             } else {
@@ -5589,12 +5603,30 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
         if let Ok(v) = self.bus.read32(&(), address) {
             return Some(v);
         }
+        if address.is_multiple_of(4)
+            && let Some(bytes) = self
+                .periph
+                .qmi
+                .as_mut()
+                .and_then(|qmi| qmi.read_alias::<4>(self.bus, address))
+        {
+            return Some(u32::from_le_bytes(bytes));
+        }
         self.route_read32(address)
     }
 
     fn read16(&mut self, address: u32) -> Option<u16> {
         if let Ok(v) = self.bus.read16(&(), address) {
             return Some(v);
+        }
+        if address.is_multiple_of(2)
+            && let Some(bytes) = self
+                .periph
+                .qmi
+                .as_mut()
+                .and_then(|qmi| qmi.read_alias::<2>(self.bus, address))
+        {
+            return Some(u16::from_le_bytes(bytes));
         }
         if let Some(word) = self.route_read32(address & !3) {
             let hw_idx = (address >> 1) & 1;
@@ -5606,6 +5638,14 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn read8(&mut self, address: u32) -> Option<u8> {
         if let Ok(v) = self.bus.read8(&(), address) {
             return Some(v);
+        }
+        if let Some([value]) = self
+            .periph
+            .qmi
+            .as_mut()
+            .and_then(|qmi| qmi.read_alias::<1>(self.bus, address))
+        {
+            return Some(value);
         }
         if let Some(word) = self.route_read32(address & !3) {
             let byte_idx = address & 3;
@@ -6485,51 +6525,13 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 impl<'a, L> SystemBus<'a, L> {
     fn read_xip_alias<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
         let qmi = self.periph.qmi.as_mut()?;
-        if let Some(bytes) = qmi.read_cache_ram(address) {
-            return Some(bytes);
-        }
-        let (offset, m1, translated) = if (0x1000_0000..0x1100_0000).contains(&address) {
-            ((address - 0x1000_0000) as usize, false, true)
-        } else if (0x1400_0000..0x1500_0000).contains(&address) {
-            ((address - 0x1400_0000) as usize, false, true)
-        } else if (0x1c00_0000..0x1d00_0000).contains(&address) {
-            ((address - 0x1c00_0000) as usize, false, false)
-        } else if (0x1100_0000..0x1200_0000).contains(&address) {
-            ((address - 0x1100_0000) as usize, true, true)
-        } else if (0x1500_0000..0x1600_0000).contains(&address) {
-            ((address - 0x1500_0000) as usize, true, true)
-        } else if (0x1d00_0000..0x1e00_0000).contains(&address) {
-            ((address - 0x1d00_0000) as usize, true, false)
-        } else {
-            return None;
-        };
-        if qmi.xip_blocked() {
-            return None;
-        }
-        if m1 {
-            // Pico 2 has no second QSPI device; undriven read data is high.
-            return Some([0xff; N]);
-        }
-        if (0x1000_0000..0x1100_0000).contains(&address) {
+        if (0x1000_0000..0x1100_0000).contains(&address) && !qmi.xip_blocked() {
             self.periph
                 .sysctrl
                 .leniency
                 .record(Leniency::XipCacheUnmodelled);
         }
-        if offset.checked_add(N)? > qmi.flash_size(self.bus) {
-            return None;
-        }
-        if qmi.read_path() == crate::qmi::ReadPath::Plain {
-            return qmi.plain_bytes(self.bus)[offset..offset + N]
-                .try_into()
-                .ok();
-        }
-        let physical = if translated {
-            qmi.translate_address(offset as u32)?
-        } else {
-            offset as u32
-        };
-        Some(qmi.read_mapped::<N>(self.bus, physical))
+        qmi.read_alias(self.bus, address)
     }
 
     #[inline(never)]
@@ -6602,6 +6604,12 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if !address.is_multiple_of(2) {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::HalfWord,
+            });
+        }
         if let Some(bytes) = self.read_xip_alias::<2>(address) {
             return Ok(u16::from_le_bytes(bytes));
         }
@@ -6675,6 +6683,12 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if !address.is_multiple_of(4) {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::Word,
+            });
+        }
         if let Some(bytes) = self.read_xip_alias::<4>(address) {
             return Ok(u32::from_le_bytes(bytes));
         }
@@ -12989,9 +13003,16 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "system/xip_slow_tests.rs"]
+mod xip_slow_tests;
+
+#[cfg(test)]
 mod host_input_contract_tests {
     use super::*;
-    fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> SystemBus<'a> {
+    pub(super) fn test_bus<'a>(
+        sys: &'a mut Rp2350System,
+        effects: &'a mut BusEffects,
+    ) -> SystemBus<'a> {
         SystemBus {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
