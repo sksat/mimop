@@ -61,6 +61,18 @@ mod tests {
     use essiun_core::state::{SaveState, StateError};
 
     #[test]
+    fn restored_pending_enabled_irq_rebuilds_fast_path_summary() {
+        let mut original = Rp2350System::new();
+        original.nvic0.set_pending(25);
+        original.nvic0.write_reg(0x100, 1 << 25);
+        let saved = original.save_state().unwrap();
+        let mut restored = Rp2350System::new();
+        restored.restore_state(&saved).unwrap();
+        assert!(restored.nvic0.any_pending_enabled());
+        assert_eq!(restored.save_state().unwrap(), saved);
+    }
+
+    #[test]
     fn rom_flash_requires_matching_rom_and_continues() {
         use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
         let mut bytes = vec![0; ROM_SIZE];

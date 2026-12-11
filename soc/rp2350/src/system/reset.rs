@@ -58,7 +58,7 @@ impl Rp2350System {
         if domains & (1 << 20) != 0
             && let Some(qmi) = &mut p.qmi
         {
-            qmi.reset_controller();
+            qmi.reset_controller(&mut self.bus);
         }
         let s = &mut p.sysctrl;
         if s.rom.enabled {

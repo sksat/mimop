@@ -1,9 +1,7 @@
 //! RP2350 QMI and its external SPI NOR connection (datasheet §12.14).
 //!
-//! Plain access is valid only for 03h serial or 0Bh fast read with identity
-//! ATRANS and no continuous-read state. Dual/quad, EBh continuous read, DTR,
-//! and nonidentity translated windows execute each access through the SPI NOR
-//! model. This is correct but slow for firmware that switches QMI to quad mode.
+//! The flat XIP array is exposed only when the configured transaction is
+//! equivalent to a read of that array for every address and protocol state.
 
 use essiun_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
 use essiun_rp_common::bus::SimpleBus;
@@ -12,10 +10,61 @@ use std::collections::VecDeque;
 
 pub const BASE: u32 = 0x400d_0000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReadPath {
     Plain,
     Slow,
+}
+
+#[derive(Clone, Copy)]
+struct ReadFormat {
+    address_width: u32,
+    suffix_width: u32,
+    dummy_width: u32,
+    data_width: u32,
+    dummy_bits: u32,
+    suffix: bool,
+    needs_qe: bool,
+}
+
+impl ReadFormat {
+    fn for_command(command: u8) -> Option<Self> {
+        let shape = match command {
+            0x03 => (0, 0, 0, 0, 0, false, false),
+            0x0b => (0, 0, 0, 0, 8, false, false),
+            0x3b => (0, 0, 0, 1, 16, false, false),
+            0x6b => (0, 0, 0, 2, 32, false, true),
+            0xbb => (1, 1, 1, 1, 0, true, false),
+            0xeb => (2, 2, 2, 2, 16, true, true),
+            _ => return None,
+        };
+        Some(Self {
+            address_width: shape.0,
+            suffix_width: shape.1,
+            dummy_width: shape.2,
+            data_width: shape.3,
+            dummy_bits: shape.4,
+            suffix: shape.5,
+            needs_qe: shape.6,
+        })
+    }
+
+    fn qmi_format(self, prefix: bool) -> Option<u32> {
+        // QMI encodes dummy length in four-bit units; the SPI NOR model's
+        // 6Bh 32-bit dummy phase has no representable QMI setting.
+        if self.dummy_bits > 28 {
+            return None;
+        }
+        Some(
+            self.address_width << 2
+                | self.suffix_width << 4
+                | self.dummy_width << 6
+                | self.data_width << 8
+                | u32::from(prefix) << 12
+                | u32::from(self.suffix) << 15
+                | (self.dummy_bits / 4) << 16,
+        )
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -30,6 +79,7 @@ pub struct Qmi {
     stream_addr: u32,
     stream_ctr: u32,
     parked_flash: Option<FlatMemory>,
+    read_path: ReadPath,
     cache_ram: FlatMemory,
 }
 
@@ -57,6 +107,7 @@ impl Default for Qmi {
             stream_addr: 0,
             stream_ctr: 0,
             parked_flash: None,
+            read_path: ReadPath::Plain,
             cache_ram: FlatMemory::new(0x13ff_c000, 0x4000, false),
         }
     }
@@ -77,6 +128,7 @@ impl Qmi {
             None => bus.xip().size() == self.flash.capacity,
         };
         if !storage_valid
+            || self.read_path != self.classify_read_path()
             || self.cache_ram.base() != 0x13ff_c000
             || self.cache_ram.size() != 0x4000
             || self.cache_ram.is_read_only()
@@ -86,7 +138,7 @@ impl Qmi {
         Ok(())
     }
 
-    pub fn reset_controller(&mut self) {
+    pub fn reset_controller(&mut self, bus: &mut SimpleBus) {
         let flash = std::mem::take(&mut self.flash);
         let parked_flash = self.parked_flash.take();
         let generation = self.generation.wrapping_add(1);
@@ -94,6 +146,8 @@ impl Qmi {
         self.flash = flash;
         self.parked_flash = parked_flash;
         self.generation = generation;
+        self.refresh_read_path();
+        self.sync_xip(bus);
     }
 
     pub fn read_cache_ram<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
@@ -122,6 +176,7 @@ impl Qmi {
         let mut qmi = Self::default();
         qmi.flash.capacity = bytes;
         qmi.flash.jedec_id[2] = bytes.trailing_zeros() as u8;
+        qmi.refresh_read_path();
         qmi
     }
 
@@ -165,13 +220,13 @@ impl Qmi {
         self.sync_xip(bus);
     }
 
-    pub fn read_mapped(&mut self, bus: &mut SimpleBus, address: u32, count: usize) -> Vec<u8> {
+    pub fn read_mapped<const N: usize>(&mut self, bus: &mut SimpleBus, address: u32) -> [u8; N] {
         let out = if let Some(mut flash) = self.parked_flash.take() {
-            let out = self.xip_read(address, count, flash.as_mut_slice());
+            let out = self.xip_read(address, flash.as_mut_slice());
             self.parked_flash = Some(flash);
             out
         } else {
-            self.xip_read(address, count, bus.xip_mut().as_mut_slice())
+            self.xip_read(address, bus.xip_mut().as_mut_slice())
         };
         self.sync_xip(bus);
         out
@@ -220,10 +275,10 @@ impl Qmi {
             0x14 => self.stream_addr,
             0x18 => self.stream_ctr,
             0x1c if self.stream_ctr != 0 => {
-                let bytes = self.xip_read(self.stream_addr, 4, storage);
+                let bytes = self.xip_read::<4>(self.stream_addr, storage);
                 self.stream_addr = self.stream_addr.wrapping_add(4);
                 self.stream_ctr -= 1;
-                u32::from_le_bytes(bytes.try_into().unwrap())
+                u32::from_le_bytes(bytes)
             }
             _ => 0,
         }
@@ -234,6 +289,7 @@ impl Qmi {
             0 => {
                 self.xip_ctrl = value & 0xffb;
                 self.generation = self.generation.wrapping_add(1);
+                self.refresh_read_path();
             }
             0x14 => self.stream_addr = value & !3,
             0x18 => self.stream_ctr = value & 0x003f_ffff,
@@ -272,22 +328,44 @@ impl Qmi {
     }
 
     pub fn read_path(&self) -> ReadPath {
+        self.read_path
+    }
+
+    fn refresh_read_path(&mut self) {
+        self.read_path = self.classify_read_path();
+    }
+
+    fn classify_read_path(&self) -> ReadPath {
         let fmt = self.registers[0x10 / 4];
-        let command = self.registers[0x14 / 4] as u8;
+        let command = self.registers[0x14 / 4];
         if self.xip_blocked()
-            || self.flash.continuous_read()
             || self.flash.powered_down()
             || self.xip_ctrl & 8 != 0
+            || self.flash.capacity > 0x0100_0000
+            || !(0x34..=0x50).step_by(4).enumerate().all(|(i, offset)| {
+                self.registers[offset / 4] == (0x0400_0000 | (((i as u32) & 3) << 10))
+            })
         {
             return ReadPath::Slow;
         }
-        let ordinary = fmt & 0x1000 != 0
-            && fmt & !0x0007_0000 == 0x1000
-            && (0x34..=0x50).step_by(4).enumerate().all(|(i, offset)| {
-                self.registers[offset / 4] == (0x0400_0000 | (((i as u32) & 3) << 10))
-            });
-        if ordinary
-            && ((command == 3 && fmt >> 16 & 7 == 0) || (command == 0x0b && fmt >> 16 & 7 == 2))
+        let mode = (command >> 8) as u8;
+        let continuous = self.flash.continuous_read();
+        let effective_command = if continuous {
+            match self.flash.continuous_lanes() {
+                2 => 0xbb,
+                4 => 0xeb,
+                _ => return ReadPath::Slow,
+            }
+        } else {
+            command as u8
+        };
+        let Some(shape) = ReadFormat::for_command(effective_command) else {
+            return ReadPath::Slow;
+        };
+        let stable_mode = !shape.suffix || ((mode >> 4) & 3 == 2) == continuous;
+        if stable_mode
+            && (!shape.needs_qe || self.flash.quad_enabled())
+            && shape.qmi_format(!continuous) == Some(fmt)
         {
             ReadPath::Plain
         } else {
@@ -351,6 +429,7 @@ impl Qmi {
             }
             _ => {}
         }
+        self.refresh_read_path();
     }
 
     fn shift_direct(&mut self, value: u32, undriven: LineLevels, storage: &mut [u8]) {
@@ -381,9 +460,9 @@ impl Qmi {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    pub fn xip_read(&mut self, address: u32, count: usize, storage: &mut [u8]) -> Vec<u8> {
+    pub fn xip_read<const N: usize>(&mut self, address: u32, storage: &mut [u8]) -> [u8; N] {
         if self.xip_blocked() || self.xip_ctrl & 8 != 0 {
-            return vec![0xff; count];
+            return [0xff; N];
         }
         let fmt = self.registers[0x10 / 4];
         if fmt & 0x1000_0000 != 0
@@ -391,7 +470,7 @@ impl Qmi {
                 .into_iter()
                 .any(|shift| fmt >> shift & 3 == 3)
         {
-            return vec![0xff; count];
+            return [0xff; N];
         }
         let cmd = self.registers[0x14 / 4];
         let width = |field| match field {
@@ -422,14 +501,14 @@ impl Qmi {
             self.flash
                 .shift(0, dummy_bits, width((fmt >> 6) & 3), lines, storage);
         }
-        let mut out = Vec::with_capacity(count);
-        for _ in 0..count {
-            out.push(
-                self.flash
-                    .shift(0, 8, width((fmt >> 8) & 3), lines, storage) as u8,
-            );
+        let mut out = [0; N];
+        for byte in &mut out {
+            *byte = self
+                .flash
+                .shift(0, 8, width((fmt >> 8) & 3), lines, storage) as u8;
         }
         self.flash.set_selected(false, storage);
+        self.refresh_read_path();
         out
     }
 }
@@ -499,15 +578,93 @@ mod tests {
         for (fmt, command, expected) in [
             (0x1000, 0x03, ReadPath::Plain),
             (0x0002_1000, 0x0b, ReadPath::Plain),
-            (0x9154, 0xbb, ReadPath::Slow),
-            (0x0004_92a8, 0xeb, ReadPath::Slow),
+            (0x9154, 0x54bb, ReadPath::Plain),
+            (0x0004_92a8, 0xa8eb, ReadPath::Slow),
         ] {
             q.write(0x10, fmt, &mut data);
-            q.write(0x14, 0xa000 | command, &mut data);
+            q.write(0x14, command, &mut data);
             assert_eq!(q.read_path(), expected, "command {command:#x}");
         }
         q.write(0x10, 0x1000, &mut data);
         q.write(0x14, 0xa0eb, &mut data);
+        assert_eq!(q.read_path(), ReadPath::Slow);
+    }
+
+    #[test]
+    fn read_path_agrees_with_spi_nor_for_rom_and_sdk_formats() {
+        let cases = [
+            (0x1000, 0x03, false, true),
+            (0x0002_1000, 0x0b, false, true),
+            (0x0004_1100, 0x3b, false, true),
+            (0x9154, 0xbb, false, true),
+            (0x9154, 0x54bb, false, true),
+            (0x0004_92a8, 0xeb, true, true),
+            (0x0004_92a8, 0xa8eb, true, false),
+            (0x0004_92a8, 0xa0eb, true, false),
+            (0x0004_82a8, 0xeb, true, false),
+            (0x0003_1000, 0x0b, false, false),
+            (0x0001_9154, 0xbb, false, false),
+            (0x1000_9154, 0xbb, false, false),
+            (0x0008_1000, 0x03, false, false),
+            (0x0004_92a8, 0xeb, false, false),
+        ];
+        for (fmt, command, qe, plain) in cases {
+            let mut q = Qmi::default();
+            let mut data = vec![0xff; q.flash.capacity];
+            for (i, byte) in data.iter_mut().enumerate() {
+                *byte = (i as u8).wrapping_mul(73).wrapping_add(19);
+            }
+            if qe {
+                q.write(0, 5, &mut data);
+                q.write(4, 0x06 | (1 << 20), &mut data);
+                q.write(0, 1, &mut data);
+                q.write(0, 5, &mut data);
+                q.write(4, 0x31 | (1 << 20), &mut data);
+                q.write(4, 2 | (1 << 20), &mut data);
+                q.write(0, 0, &mut data);
+            }
+            q.write(0x10, fmt, &mut data);
+            q.write(0x14, command, &mut data);
+            assert_eq!(
+                q.read_path() == ReadPath::Plain,
+                plain,
+                "{fmt:#x} {command:#x} qe={qe}"
+            );
+            let before = q.flash.continuous_read();
+            let actual = q.xip_read::<4>(0x123, &mut data);
+            let equivalent = actual == data[0x123..0x127] && q.flash.continuous_read() == before;
+            if fmt & !0x0007_d3ff == 0 {
+                assert_eq!(equivalent, plain, "{fmt:#x} {command:#x} qe={qe}");
+            }
+            if plain {
+                for address in [0, 1, 0x123, 0xfffd] {
+                    let before = q.flash.continuous_read();
+                    assert_eq!(
+                        q.xip_read::<4>(address, &mut data),
+                        data[address as usize..address as usize + 4]
+                    );
+                    assert_eq!(q.flash.continuous_read(), before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_read_becomes_plain_only_with_stable_mode_bits() {
+        let mut q = Qmi::default();
+        let mut data = vec![0xff; q.flash.capacity];
+        data[0x123] = 0x42;
+        q.write(0x10, 0x9154, &mut data);
+        q.write(0x14, 0xa0bb, &mut data);
+        assert_eq!(q.read_path(), ReadPath::Slow);
+        assert_eq!(q.xip_read::<1>(0x123, &mut data), [0x42]);
+        assert!(q.flash.continuous_read());
+        assert_eq!(q.read_path(), ReadPath::Slow);
+        q.write(0x10, 0x8154, &mut data);
+        assert_eq!(q.read_path(), ReadPath::Plain);
+        assert_eq!(q.xip_read::<1>(0x123, &mut data), [0x42]);
+        assert!(q.flash.continuous_read());
+        q.write(0x14, 0x00bb, &mut data);
         assert_eq!(q.read_path(), ReadPath::Slow);
     }
 
@@ -544,7 +701,7 @@ mod tests {
             q.write(0x14, 0xa000 | command, &mut data);
             assert_eq!(q.read_path(), ReadPath::Plain);
             for address in [0, 1, 0xff, 0x123] {
-                let actual = q.xip_read(address, 4, &mut data);
+                let actual = q.xip_read::<4>(address, &mut data);
                 assert_eq!(actual, data[address as usize..address as usize + 4]);
             }
         }
@@ -563,7 +720,7 @@ mod tests {
         assert_eq!(q.read_xip_ctrl(0x18, &mut data), 0);
         q.write_xip_ctrl(0, 0x8b, &mut data);
         assert_eq!(q.read_path(), ReadPath::Slow);
-        assert_eq!(q.xip_read(0, 4, &mut data), vec![0xff; 4]);
+        assert_eq!(q.xip_read::<4>(0, &mut data), [0xff; 4]);
     }
 
     #[test]
@@ -596,10 +753,22 @@ mod tests {
         q.write_mapped(&mut bus, 0x14, 0xa0ff, LineLevels::default());
         assert_eq!(q.read_path(), ReadPath::Slow);
         assert_eq!(bus.xip().size(), 0);
-        assert_ne!(q.read_mapped(&mut bus, 0, 1), vec![0x42]);
+        assert_ne!(q.read_mapped::<1>(&mut bus, 0), [0x42]);
         q.write_mapped(&mut bus, 0x14, 0xa003, LineLevels::default());
         assert_eq!(q.read_path(), ReadPath::Plain);
         assert_eq!(bus.xip().read8(0x1000_0000), Some(0x42));
+    }
+
+    #[test]
+    fn controller_reset_restores_plain_xip_storage() {
+        let mut q = Qmi::with_capacity(4 * 1024 * 1024);
+        let mut bus = essiun_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+        q.write_mapped(&mut bus, 0x14, 0xff, LineLevels::default());
+        assert_eq!(q.read_path(), ReadPath::Slow);
+        assert_eq!(bus.xip().size(), 0);
+        q.reset_controller(&mut bus);
+        assert_eq!(q.read_path(), ReadPath::Plain);
+        assert_eq!(bus.xip().size(), q.flash.capacity);
     }
 
     #[test]
@@ -630,7 +799,7 @@ mod tests {
             q.write(0x10, fmt, &mut data);
             q.write(0x14, 0xa000 | command, &mut data);
             assert_eq!(q.read_path(), ReadPath::Slow);
-            assert_eq!(q.xip_read(0x123, 1, &mut data), vec![0x42]);
+            assert_eq!(q.xip_read::<1>(0x123, &mut data), [0x42]);
         }
     }
 
@@ -641,6 +810,6 @@ mod tests {
         data[0] = 0x42;
         q.write(0x10, 0x1000_1000, &mut data);
         assert_eq!(q.read_path(), ReadPath::Slow);
-        assert_ne!(q.xip_read(0, 1, &mut data), vec![0x42]);
+        assert_ne!(q.xip_read::<1>(0, &mut data), [0x42]);
     }
 }

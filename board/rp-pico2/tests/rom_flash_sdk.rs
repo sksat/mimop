@@ -5,6 +5,7 @@ use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2350::bootrom::{BootMode, BootRom};
 use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
+use essiun_rp2350::qmi::ReadPath;
 use essiun_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
 
 #[test]
@@ -26,6 +27,41 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     assert!(!direct.is_halted(), "{:?}", direct.halt_reason());
     assert_eq!(flash.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
     assert_eq!(direct.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
+}
+
+#[test]
+fn rom_launch_uses_plain_xip_for_hello_serial() {
+    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        return;
+    };
+    let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let version = rom.version();
+    let stepping = match version {
+        2 => Rp2350Stepping::A2,
+        3 => Rp2350Stepping::A3,
+        4 => Rp2350Stepping::A4,
+        _ => panic!("unsupported ROM version"),
+    };
+    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    board.load_elf(&fw.hello_serial).unwrap();
+    board.run_until(Tick(2_000_000));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    assert_eq!(board.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
+    let qmi = board.system.periph.qmi.as_mut().unwrap();
+    let fmt = qmi.read(0x10);
+    let command = qmi.read(0x14);
+    eprintln!("A{version} app XIP format {fmt:#x}, command {command:#x}");
+    assert_eq!(
+        qmi.read_path(),
+        ReadPath::Plain,
+        "A{version} format {fmt:#x} command {command:#x}"
+    );
+    assert_eq!(board.system.bus.xip().size(), qmi.flash.capacity);
 }
 
 #[test]

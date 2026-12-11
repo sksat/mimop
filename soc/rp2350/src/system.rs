@@ -2255,6 +2255,10 @@ impl Rp2350System {
         if let bootrom::BootMode::RomFlash(rom) = &mode {
             self.bus.rom_mut().load(0, rom.bytes());
             self.periph.sysctrl.rom.enable();
+            self.periph
+                .sysctrl
+                .leniency
+                .record(Leniency::XipCacheUnmodelled);
             self.periph.qmi = Some(crate::qmi::Qmi::with_capacity(self.bus.xip().size()));
             let size = self.bus.xip().size();
             self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
@@ -3713,9 +3717,8 @@ impl Rp2350System {
         if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
             scs.set_nmi_pending(true);
         }
-        // Fast path: nothing pending anywhere (the common case on every
-        // tick) means no wake and no dispatch.
-        if !nvic.any_pending() && !scs.any_system_exception_pending() {
+        // A disabled pending IRQ affects ICSR but cannot wake or dispatch.
+        if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
             return;
         }
         // WFE wake (mask-independent): any pending+enabled IRQ above the
@@ -4901,7 +4904,7 @@ impl Rp2350System {
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
         let nvic_busy = |nvic: &Nvic| {
-            nvic.any_pending()
+            (nvic.any_pending_enabled() || nvic.is_pending(SIO_IRQ_FIFO))
                 && (nvic.pending_word(0) & (nvic.enabled_word(0) | FIFO_IRQ)
                     | nvic.pending_word(1) & nvic.enabled_word(1))
                     != 0
@@ -6514,7 +6517,7 @@ impl<'a, L> SystemBus<'a, L> {
         } else {
             offset as u32
         };
-        qmi.read_mapped(self.bus, physical, N).try_into().ok()
+        Some(qmi.read_mapped::<N>(self.bus, physical))
     }
 
     #[inline(never)]
@@ -13914,6 +13917,8 @@ impl Rp2350System {
             pio.regmap = &RP2350_PIO_MAP;
         }
         essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
+        system.nvic0.rebuild_pending_enabled();
+        system.nvic1.rebuild_pending_enabled();
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);

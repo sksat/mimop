@@ -231,26 +231,25 @@ impl SysCtrl {
 }
 
 pub fn contains(addr: u32) -> bool {
-    [
-        pads::BANK0_BASE,
-        pads::QSPI_BASE,
-        io_qspi::BASE,
-        bootram::BASE,
-        sysinfo::BASE,
-        syscfg::BASE,
-        watchdog::BASE,
-        psm::BASE,
-        usb::REGS_BASE,
-        usb::DPRAM_BASE,
-        clocks::BASE,
-        resets::BASE,
-        xosc::BASE,
-        pll::SYS_BASE,
-        pll::USB_BASE,
-        ticks::BASE,
-    ]
-    .iter()
-    .any(|base| (*base..*base + 0x1000).contains(&addr))
+    matches!(
+        addr & !0xfff,
+        pads::BANK0_BASE
+            | pads::QSPI_BASE
+            | io_qspi::BASE
+            | bootram::BASE
+            | sysinfo::BASE
+            | syscfg::BASE
+            | watchdog::BASE
+            | psm::BASE
+            | usb::REGS_BASE
+            | usb::DPRAM_BASE
+            | clocks::BASE
+            | resets::BASE
+            | xosc::BASE
+            | pll::SYS_BASE
+            | pll::USB_BASE
+            | ticks::BASE
+    )
 }
 pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     let s = &periph.sysctrl;
@@ -512,6 +511,32 @@ mod tests {
         assert_eq!(read(&sys.periph, clocks::BASE + 0x44, 0), Some(1));
         assert!(!contains(0x400a_0000));
     }
+    #[test]
+    fn contains_matches_all_control_pages() {
+        for base in [
+            pads::BANK0_BASE,
+            pads::QSPI_BASE,
+            io_qspi::BASE,
+            bootram::BASE,
+            sysinfo::BASE,
+            syscfg::BASE,
+            watchdog::BASE,
+            psm::BASE,
+            usb::REGS_BASE,
+            usb::DPRAM_BASE,
+            clocks::BASE,
+            resets::BASE,
+            xosc::BASE,
+            pll::SYS_BASE,
+            pll::USB_BASE,
+            ticks::BASE,
+        ] {
+            assert!(contains(base));
+            assert!(contains(base + 0xfff));
+        }
+        assert!(!contains(0x400a_0000));
+    }
+
     #[test]
     fn aliases_respect_ro_and_xosc_startup() {
         let mut sys = Rp2350System::new();

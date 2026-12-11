@@ -2205,6 +2205,19 @@ mod tests {
     }
 
     #[test]
+    fn disabled_pending_irq_does_not_wake_wfe_or_wfi() {
+        let (state, _, mut nvic, mut scs) = setup();
+        scs.write(0xD10, 1 << 4);
+        assert_eq!(scs.read(0xD10), 0, "SCR.SEVONPEND is RAZ/WI in this model");
+        nvic.set_pending(25);
+        assert!(!has_wake_event(&scs, &nvic));
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
+        nvic.write_reg(0x100, 1 << 25);
+        assert!(has_wake_event(&scs, &nvic));
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
+    }
+
+    #[test]
     fn hardfault_active_blocks_every_irq_but_wfe_wake_ignores_masks_only() {
         let (mut state, _, mut nvic, mut scs) = setup();
         nvic.write_reg(0x100, 1);
