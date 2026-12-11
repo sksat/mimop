@@ -126,13 +126,15 @@ silicon yet (hardware-in-the-loop testing is planned).
   stack-overflow delivery as UsageFault) as an end-to-end test subject,
   without pico-sdk. SMP, the Raspberry Pi fork's `RP2350_ARM_NTZ` port and
   the pico-sdk FreeRTOS integration are not tested yet.
-- Boot ROM: high-level emulation only. The function table and lookup
+- DirectElf boot ROM: high-level emulation. The function table and lookup
   helpers are present, and `bootrom_state_reset` is implemented. Calling any
   other ROM function (flash erase/program, reboot, `get_sys_info`, ...)
-  halts with the function's name. There is no USB stdio and no loading of
-  UF2 RP2350 images.
+  halts with the function's name. RomFlash runs the user-supplied real
+  A2/A3/A4 ROM through QMI and SPI NOR flash, including ROM flash functions
+  and core 1 launch. USB boot remains unsupported.
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
-  configurations; TrustZone / Secure state, MPU, OTP;
+  configurations; Non-secure execution, OTP programming and SAU /
+  ACCESSCTRL access enforcement (RomFlash runs Secure Arm images);
   HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
   and `--rtt` (RP2040 / Nucleo-F411RE only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
@@ -221,7 +223,18 @@ essiun run firmware.elf --board pico --boot rom-flash \
     --bootrom ~/.cache/essiun/rp2040-bootrom-b2.bin
 ```
 
-The ROM must match `--stepping` (default B2).
+For Pico 2 or XIAO RP2350, fetch an official A2/A3/A4 ROM (the script checks
+its SHA-256; essiun does not distribute the image):
+
+```bash
+scripts/fetch-rp2350-bootrom.sh --stepping a4
+essiun run firmware.elf --board pico2 --boot rom-flash \
+    --bootrom ~/.cache/essiun/rp2350-bootrom-a4.bin
+```
+
+Use `--board xiao-rp2350` for the XIAO. You can set
+`ESSIUN_RP2350_BOOTROM` instead of passing `--bootrom`. The ROM must match
+`--stepping` (default A4 for RP2350, B2 for RP2040).
 
 ### From source
 

@@ -84,6 +84,9 @@ cargo run -p essiun -- run firmware.elf --board pico
 # Run the RP2040 B2 ROM and flash boot path
 cargo run -p essiun -- run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
 
+# Run the RP2350 A4 ROM and flash boot path on Pico 2 or XIAO RP2350
+cargo run -p essiun -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
+
 # Reproduce a silicon variant and override one erratum
 cargo run -p essiun -- run firmware.elf --board pico2 --stepping A2 --package qfn80 --erratum RP2350-E2=off
 
