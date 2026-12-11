@@ -3,6 +3,62 @@ use std::process::Command;
 use essiun_testkit::scratch::ScratchDir;
 
 #[test]
+fn picotool_style_uf2_accepts_arm_secure_and_skips_absolute_workaround() {
+    let dir = ScratchDir::new("rp2350-cli-picotool-uf2");
+    let rom = dir.join("rom.bin");
+    let uf2 = dir.join("app.uf2");
+    let mut bytes = essiun_rp2350::bootrom::ROM_IMAGE.to_vec();
+    bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
+    bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
+    std::fs::write(&rom, bytes).unwrap();
+    let block = |address: u32, family: u32| {
+        let mut data = [0u8; 512];
+        data[..4].copy_from_slice(&0x0a32_4655u32.to_le_bytes());
+        data[4..8].copy_from_slice(&0x9e5d_5157u32.to_le_bytes());
+        data[8..12].copy_from_slice(&0x2000u32.to_le_bytes());
+        data[12..16].copy_from_slice(&address.to_le_bytes());
+        data[16..20].copy_from_slice(&4u32.to_le_bytes());
+        data[28..32].copy_from_slice(&family.to_le_bytes());
+        data[508..512].copy_from_slice(&0x0ab1_6f30u32.to_le_bytes());
+        data
+    };
+    let mut data = Vec::new();
+    data.extend_from_slice(&block(0x1000_0000, 0xe48b_ff59));
+    data.extend_from_slice(&block(0x1000_0100, 0xe48b_ff59));
+    data.extend_from_slice(&block(0x10ff_ff00, 0xe48b_ff57));
+    std::fs::write(&uf2, &data).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .args([
+                "run",
+                uf2.to_str().unwrap(),
+                "--board",
+                "pico2",
+                "--boot",
+                "rom-flash",
+                "--bootrom",
+                rom.to_str().unwrap(),
+                "--steps",
+                "1",
+            ])
+            .output()
+            .unwrap()
+    };
+    let accepted = run();
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    data[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
+    std::fs::write(&uf2, data).unwrap();
+    let rejected = run();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("0xE48BFF56"));
+}
+
+#[test]
 fn validates_rp2350_rom_flash_arguments() {
     let dir = ScratchDir::new("rp2350-cli-arguments");
     let image = dir.join("image.bin");

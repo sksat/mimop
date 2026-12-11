@@ -823,18 +823,12 @@ fn load_rp2350_boot_rom(path: &std::path::Path, verbose: bool) -> Result<Rp2350B
             path.display()
         ),
     })?;
-    if verbose {
-        eprintln!("RP2350 boot ROM SHA-256: {}", rom.sha256_hex());
-        if let Some(known) = rom.identify() {
-            eprintln!("RP2350 boot ROM: {}", known.name);
-        }
-    }
-    if rom.identify().is_none() {
-        eprintln!(
-            "warning: unknown RP2350 boot ROM SHA-256 {}",
-            rom.sha256_hex()
-        );
-    }
+    report_boot_rom(
+        "RP2350",
+        rom.sha256_hex(),
+        rom.identify().map(|known| known.name),
+        verbose,
+    );
     Ok(rom)
 }
 
@@ -866,7 +860,25 @@ fn load_rp2350_rom_flash(
             if size > 476 {
                 return Err(format!("UF2 block {i} payload size {size} exceeds maximum"));
             }
+            let flags = word(8);
+            if flags & 1 != 0 {
+                continue;
+            }
+            let family = (flags & 0x2000 != 0).then(|| word(28));
+            if let Some(family) = family
+                && !matches!(family, 0xe48b_ff57..=0xe48b_ff5b)
+            {
+                return Err(format!(
+                    "UF2 block {i} has unsupported family 0x{family:08X}"
+                ));
+            }
             let address = word(12);
+            let end = address as u64 + size as u64;
+            if family == Some(0xe48b_ff57)
+                && (address < 0x1000_0000 || end > 0x1000_0000u64 + sys.bus.xip().size() as u64)
+            {
+                continue;
+            }
             load_rp2350_flash_bytes(sys, address, &block[32..32 + size])?;
         }
     } else {
@@ -906,19 +918,25 @@ fn load_boot_rom(path: &std::path::Path, verbose: bool) -> Result<BootRom, Strin
             path.display()
         ),
     })?;
+    report_boot_rom(
+        "RP2040",
+        rom.sha256_hex(),
+        rom.identify().map(|known| known.name),
+        verbose,
+    );
+    Ok(rom)
+}
+
+fn report_boot_rom(soc: &str, sha256: &str, identified: Option<&str>, verbose: bool) {
     if verbose {
-        eprintln!("RP2040 boot ROM SHA-256: {}", rom.sha256_hex());
-        if let Some(known) = rom.identify() {
-            eprintln!("RP2040 boot ROM: {}", known.name);
+        eprintln!("{soc} boot ROM SHA-256: {sha256}");
+        if let Some(name) = identified {
+            eprintln!("{soc} boot ROM: {name}");
         }
     }
-    if rom.identify().is_none() {
-        eprintln!(
-            "warning: unknown RP2040 boot ROM SHA-256 {}",
-            rom.sha256_hex()
-        );
+    if identified.is_none() {
+        eprintln!("warning: unknown {soc} boot ROM SHA-256 {sha256}");
     }
-    Ok(rom)
 }
 
 fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, String> {
@@ -2201,6 +2219,49 @@ mod reset_tests {
         block[32..32 + payload.len()].copy_from_slice(payload);
         block[508..512].copy_from_slice(&UF2_MAGIC_END.to_le_bytes());
         block
+    }
+
+    fn rp2350_rom_flash_sys() -> essiun_rp2350::system::Rp2350System {
+        let mut bytes = vec![0; RP2350_ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_0000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        bytes[0x100..0x102].copy_from_slice(&0xe7feu16.to_le_bytes());
+        let mut sys = essiun_rp2350::system::Rp2350System::new();
+        sys.set_boot_mode(Rp2350BootMode::RomFlash(Rp2350BootRom::new(bytes).unwrap()))
+            .unwrap();
+        sys
+    }
+
+    #[test]
+    fn rp2350_uf2_skips_absolute_workaround_and_rejects_rp2040_family() {
+        let args = TestArgs::parse_from(["test", "firmware.uf2"]).run;
+        let mut data = Vec::new();
+        for (i, family) in [0xe48b_ff59u32, 0xe48b_ff59, 0xe48b_ff57]
+            .into_iter()
+            .enumerate()
+        {
+            let address = if i == 2 {
+                0x10ff_ff00
+            } else {
+                0x1000_0000 + i as u32 * 4
+            };
+            let mut block = uf2_block(address, &[1, 2, 3, 4]);
+            block[8..12].copy_from_slice(&0x2000u32.to_le_bytes());
+            block[28..32].copy_from_slice(&family.to_le_bytes());
+            data.extend_from_slice(&block);
+        }
+        let mut non_main = uf2_block(0x2000_0000, &[9, 9, 9, 9]);
+        non_main[8..12].copy_from_slice(&0x2001u32.to_le_bytes());
+        non_main[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
+        data.extend_from_slice(&non_main);
+        let mut sys = rp2350_rom_flash_sys();
+        load_rp2350_rom_flash(&mut sys, &data, &args).unwrap();
+        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(1));
+        assert_eq!(sys.bus.xip().read8(0x1000_0004), Some(1));
+        data[28..32].copy_from_slice(&0xe48b_ff56u32.to_le_bytes());
+        let err = load_rp2350_rom_flash(&mut rp2350_rom_flash_sys(), &data, &args).unwrap_err();
+        assert!(err.contains("0xE48BFF56"), "{err}");
     }
 
     fn rom_flash_sys() -> Rp2040System {
