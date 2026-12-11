@@ -240,6 +240,10 @@ impl Slice {
                 return true;
             }
             if self.counting_down {
+                if self.ctr == 0 {
+                    self.counting_down = false;
+                    return true;
+                }
                 self.ctr -= 1;
                 if self.ctr == 0 {
                     // Reached bottom: turn around for the next edge. The wrap
@@ -258,7 +262,12 @@ impl Slice {
                 // safely converges back into the [0, TOP] range.
                 self.counting_down = true;
                 self.ctr -= 1;
-                false
+                if self.ctr == 0 {
+                    self.counting_down = false;
+                    true
+                } else {
+                    false
+                }
             } else {
                 self.ctr += 1;
                 if self.ctr >= self.top {
@@ -277,18 +286,138 @@ impl Slice {
     }
 
     /// Drive the fractional divider for one source-clock tick (free-running
-    /// mode). Returns the number of counter edges produced (0 or 1 for a
-    /// divider >= 1.0). Raises wrap on each edge.
+    /// mode). Returns whether an edge wrapped the counter. For DIV below 1.0,
+    /// which the SDK never programs, the emulator emits one edge per tick and
+    /// holds the accumulator fixed to avoid unbounded overflow.
     fn tick_divided(&mut self) -> bool {
+        let div = self.div_fixed();
+        if div < 16 {
+            return self.advance_counter();
+        }
         // Accumulate one source clock (16 sixteenths). When the accumulator
         // reaches the divider value, emit one counter edge and subtract.
         self.frac_accum += 16;
-        let div = self.div_fixed();
         if self.frac_accum >= div {
             self.frac_accum -= div;
             self.advance_counter()
         } else {
             false
+        }
+    }
+
+    /// Count divided edges without iterating over source ticks. DIV writes may
+    /// leave the accumulator above the new divider until its backlog drains.
+    fn divided_edges(&mut self, ticks: u64) -> u64 {
+        let d = self.div_fixed() as u64;
+        if d < 16 || ticks == 0 {
+            return ticks;
+        }
+        let a = self.frac_accum as u64;
+        if d == 16 {
+            return ticks;
+        }
+        let backlog = if a >= d { (a - d) / (d - 16) + 1 } else { 0 };
+        let used = ticks.min(backlog);
+        let remainder = a - used * (d - 16);
+        if used == ticks {
+            self.frac_accum = remainder as u32;
+            return used;
+        }
+        let total = remainder as u128 + 16u128 * (ticks - used) as u128;
+        self.frac_accum = (total % d as u128) as u32;
+        used + (total / d as u128) as u64
+    }
+
+    /// Advance by counter edges; returns whether any wrap occurred.
+    fn advance_edges(&mut self, edges: u64) -> bool {
+        if edges == 0 {
+            return false;
+        }
+        let top = self.top as u64;
+        let ctr = self.ctr as u64;
+        if !self.ph_correct() {
+            let first = if ctr >= top { 1 } else { top - ctr + 1 };
+            if edges < first {
+                self.ctr = (ctr + edges) as u16;
+                return false;
+            }
+            self.ctr = ((edges - first) % (top + 1)) as u16;
+            return true;
+        }
+        if top == 0 {
+            return true;
+        }
+        let first = if self.counting_down && ctr == 0 {
+            1
+        } else if self.counting_down || ctr >= top {
+            ctr
+        } else {
+            2 * top - ctr
+        };
+        if edges < first {
+            if self.counting_down || ctr >= top {
+                self.ctr = (ctr - edges) as u16;
+                self.counting_down = true;
+            } else if edges < top - ctr {
+                self.ctr = (ctr + edges) as u16;
+            } else {
+                self.ctr = (2 * top - ctr - edges) as u16;
+                self.counting_down = true;
+            }
+            return false;
+        }
+        let pos = (edges - first) % (2 * top);
+        if pos == 0 {
+            self.ctr = 0;
+            self.counting_down = false;
+        } else if pos < top {
+            self.ctr = pos as u16;
+            self.counting_down = false;
+        } else {
+            self.ctr = (2 * top - pos) as u16;
+            self.counting_down = true;
+        }
+        true
+    }
+
+    /// Counter edges until the next wrap.
+    fn edges_to_wrap(&self) -> u64 {
+        let top = self.top as u64;
+        let ctr = self.ctr as u64;
+        if !self.ph_correct() {
+            if ctr >= top { 1 } else { top - ctr + 1 }
+        } else if top == 0 || self.counting_down && ctr == 0 {
+            1
+        } else if self.counting_down || ctr >= top {
+            ctr
+        } else {
+            2 * top - ctr
+        }
+    }
+
+    /// Earliest resolved output transition in counter edges, for one channel.
+    fn edges_to_flip(&self, cc: u16) -> Option<u64> {
+        let top = self.top as u64;
+        let ctr = self.ctr as u64;
+        let cc = cc as u64;
+        if cc == 0 || cc > top || top == 0 {
+            return None;
+        }
+        if !self.ph_correct() {
+            let threshold = if ctr < cc { Some(cc - ctr) } else { None };
+            let wrap = self.edges_to_wrap();
+            return Some(threshold.map_or(wrap, |n| n.min(wrap)));
+        }
+        if self.counting_down {
+            if ctr >= cc {
+                Some(ctr - cc + 1)
+            } else {
+                Some(ctr + cc)
+            }
+        } else if ctr < cc {
+            Some(cc - ctr)
+        } else {
+            Some(2 * top - ctr - cc + 1)
         }
     }
 }
@@ -521,6 +650,105 @@ impl Pwm {
             }
         }
         wrapped_enabled
+    }
+
+    /// Advance consecutive source-clock ticks with no intervening register or
+    /// B-pin observations. Returns the OR of the corresponding `step` results.
+    /// For DIV below 1.0, the emulator uses one edge per tick and keeps the
+    /// fractional accumulator fixed; the SDK does not program this range.
+    pub fn advance(&mut self, ticks: u64) -> bool {
+        if ticks == 0 {
+            return false;
+        }
+        let mut wrapped_enabled = false;
+        let mut pending = self.stepping_mask;
+        while pending != 0 {
+            let i = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            let s = &mut self.slices[i];
+            if s.div_mode() == DivMode::BHigh && !s.b_pin_high {
+                continue;
+            }
+            let edges = s.divided_edges(ticks);
+            if s.advance_edges(edges) {
+                self.intr |= 1 << i;
+                wrapped_enabled |= (self.inte[0] | self.inte[1]) & (1 << i) != 0;
+            }
+        }
+        wrapped_enabled
+    }
+
+    /// First future source tick that can raise an enabled wrap IRQ or change
+    /// the level of a PWM-routed output. The tick is one-based.
+    pub fn next_event(&self, pwm_pins: u64) -> Option<u64> {
+        let mut earliest = None;
+        let irq = self.inte[0] | self.inte[1];
+        for i in 0..self.layout.num_slices() {
+            let s = &self.slices[i];
+            if !s.enabled() {
+                continue;
+            }
+            if s.div_mode() != DivMode::FreeRunning {
+                return Some(1);
+            }
+            let mut channels = 0u8;
+            let pin_limit = if self.layout == PwmLayout::RP2040 {
+                30
+            } else {
+                48
+            };
+            for pin in 0..pin_limit {
+                if pwm_pins & (1u64 << pin) == 0 {
+                    continue;
+                }
+                let mapped = if pin < 32 {
+                    ((pin >> 1) & 7) as usize
+                } else {
+                    8 + ((pin >> 1) & 3) as usize
+                };
+                if mapped == i {
+                    channels |= 1 << (pin & 1);
+                }
+            }
+            if channels == 0 && irq & (1 << i) == 0 {
+                continue;
+            }
+            // Written CTR or DIV values can temporarily lie outside a normal
+            // period; a one-tick bound is safe until they converge.
+            let d = s.div_fixed() as u64;
+            if s.ctr > s.top
+                || (s.ph_correct() && s.counting_down && s.ctr == 0)
+                || (d > 16 && s.frac_accum as u64 >= d)
+            {
+                return Some(1);
+            }
+            let mut edges = if irq & (1 << i) != 0 {
+                Some(s.edges_to_wrap())
+            } else {
+                None
+            };
+            if channels & 1 != 0
+                && let Some(n) = s.edges_to_flip(s.cc_a())
+            {
+                edges = Some(edges.map_or(n, |e| e.min(n)));
+            }
+            if channels & 2 != 0
+                && let Some(n) = s.edges_to_flip(s.cc_b())
+            {
+                edges = Some(edges.map_or(n, |e| e.min(n)));
+            }
+            if let Some(e) = edges {
+                let n = if d < 16 || d == 16 && s.frac_accum >= 16 {
+                    e
+                } else {
+                    ((e as u128 * d as u128).saturating_sub(s.frac_accum as u128)).div_ceil(16)
+                        as u64
+                }
+                .max(1);
+                earliest = Some(earliest.map_or(n, |old: u64| old.min(n)));
+            }
+        }
+        earliest
     }
 
     /// Observe the current B-pin input level for the given slice. Must be
@@ -759,6 +987,261 @@ impl essiun_core::state::RestoreState for Pwm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    fn observed(p: &Pwm, pins: u64) -> u64 {
+        let limit = if p.layout == PwmLayout::RP2040 {
+            30
+        } else {
+            48
+        };
+        let mut levels = 0u64;
+        for pin in 0..limit {
+            if pins & (1u64 << pin) == 0 {
+                continue;
+            }
+            let slice = if pin < 32 {
+                ((pin >> 1) & 7) as usize
+            } else {
+                (8 + ((pin >> 1) & 3)) as usize
+            };
+            if pin & 1 == 0 {
+                if p.output_a(slice) {
+                    levels |= 1u64 << pin;
+                }
+            } else if p.slice_divmode_raw(slice) == 0 && p.output_b(slice) {
+                levels |= 1u64 << pin;
+            }
+        }
+        levels
+    }
+
+    fn oracle_event(p: &Pwm, pins: u64, horizon: u64) -> Option<u64> {
+        let mut q = p.clone();
+        let before = observed(&q, pins);
+        for n in 1..=horizon {
+            let wrapped_irq = q.step();
+            if observed(&q, pins) != before || wrapped_irq {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn advance_large_periods_and_backlog() {
+        for (top, div, ticks, phase) in [
+            (0, 0x10, 200_000, false),
+            (1, 0x18, 200_001, true),
+            (0xffff, 0xfff, 200_003, false),
+            (7, 0x01, 200_007, true),
+        ] {
+            let mut p = Pwm::new();
+            p.write(TOP, top);
+            p.write(DIV, 0xfff);
+            p.write(CSR, CSR_EN | if phase { CSR_PH_CORRECT } else { 0 });
+            for _ in 0..300 {
+                p.step();
+            }
+            p.write(DIV, div);
+            p.write(INTE, 1);
+            let mut slow = p.clone();
+            let fast_result = p.advance(ticks);
+            let mut slow_result = false;
+            for _ in 0..ticks {
+                slow_result |= slow.step();
+            }
+            assert_eq!(format!("{p:?}"), format!("{slow:?}"));
+            assert_eq!(fast_result, slow_result);
+        }
+    }
+
+    #[test]
+    fn advance_billion_ticks_closed_form() {
+        let ticks = 1_000_000_000u64;
+        let mut p = Pwm::new();
+        p.write(TOP, 9);
+        p.write(DIV, 0x18);
+        p.write(INTE, 1);
+        p.write(CSR, CSR_EN);
+        assert!(p.advance(ticks));
+        let edges = 16 * ticks / 24;
+        assert_eq!(p.counter(0), (edges % 10) as u16);
+        assert_eq!(p.slices[0].frac_accum, (16 * ticks % 24) as u32);
+        assert_eq!(p.read(INTR) & 1, 1);
+
+        p.write(DIV, 1);
+        let accum = p.slices[0].frac_accum;
+        p.advance(ticks);
+        assert_eq!(p.counter(0), ((edges + ticks) % 10) as u16);
+        assert_eq!(p.slices[0].frac_accum, accum);
+    }
+
+    #[test]
+    fn next_event_boundary_cases() {
+        for (layout, slice, pin, top, cc, ctr, csr, expected) in [
+            (PwmLayout::RP2040, 0, 0, 9, 0, 0, CSR_EN, None),
+            (PwmLayout::RP2040, 0, 0, 9, 10, 0, CSR_EN, None),
+            (PwmLayout::RP2040, 0, 0, 9, 9, 0, CSR_EN, Some(9)),
+            (PwmLayout::RP2040, 0, 0, 0, 1, 0, CSR_EN, None),
+            (
+                PwmLayout::RP2040,
+                0,
+                0,
+                4,
+                2,
+                0,
+                CSR_EN | CSR_PH_CORRECT,
+                Some(2),
+            ),
+            (
+                PwmLayout::RP2040,
+                0,
+                16,
+                9,
+                3,
+                0,
+                CSR_EN | CSR_A_INV,
+                Some(3),
+            ),
+            (PwmLayout::RP2350, 8, 32, 9, 3, 0, CSR_EN, Some(3)),
+            (PwmLayout::RP2350, 11, 46, 9, 3, 0, CSR_EN, Some(3)),
+        ] {
+            let mut p = Pwm::with_layout(layout);
+            p.write(slice_off(slice, TOP), top);
+            p.write(slice_off(slice, CC), cc);
+            p.write(slice_off(slice, CTR), ctr);
+            p.write(slice_off(slice, CSR), csr);
+            assert_eq!(
+                p.next_event(1u64 << pin),
+                expected,
+                "{layout:?} {slice} {pin}"
+            );
+        }
+        let mut p = Pwm::with_layout(PwmLayout::RP2350);
+        p.write(slice_off(11, TOP), 4);
+        p.write(0x104, 1 << 11);
+        p.write(slice_off(11, CSR), CSR_EN);
+        assert_eq!(p.next_event(0), Some(5));
+        p.write(
+            slice_off(11, CSR),
+            CSR_EN | CSR_B_INV | (1 << CSR_DIVMODE_SHIFT),
+        );
+        assert_eq!(p.gpio_outputs_rp2350().1 & (1u64 << 47), 0);
+        assert_eq!(p.next_event(1u64 << 47), Some(1));
+        let mut alias = Pwm::new();
+        alias.write(slice_off(6, TOP), 9);
+        alias.write(slice_off(6, CC), 3 << 16);
+        alias.write(slice_off(6, CSR), CSR_EN | CSR_B_INV);
+        assert_eq!(alias.next_event(1u64 << 29), Some(3));
+        let mut down = Pwm::new();
+        down.write(TOP, 4);
+        down.write(CC, 2);
+        down.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        for _ in 0..5 {
+            down.step();
+        }
+        assert_eq!(down.counter(0), 3);
+        assert_eq!(down.next_event(1), Some(2));
+    }
+
+    #[test]
+    fn phase_correct_written_top_one_matches_bulk() {
+        let mut p = Pwm::new();
+        p.write(TOP, 1);
+        p.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        p.write(CTR, 1);
+        p.write(INTE, 1);
+        let mut slow = p.clone();
+        assert!(p.advance(11));
+        let mut wrapped = false;
+        for _ in 0..11 {
+            wrapped |= slow.step();
+        }
+        assert!(wrapped);
+        assert_eq!(format!("{p:?}"), format!("{slow:?}"));
+    }
+
+    #[test]
+    fn phase_correct_retarded_bottom_matches_bulk() {
+        let mut p = Pwm::new();
+        p.write(TOP, 2);
+        p.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        for _ in 0..3 {
+            p.step();
+        }
+        p.write(CSR, CSR_EN | CSR_PH_CORRECT | CSR_PH_RET);
+        assert_eq!(p.counter(0), 0);
+        let mut slow = p.clone();
+        p.advance(11);
+        for _ in 0..11 {
+            slow.step();
+        }
+        assert_eq!(format!("{p:?}"), format!("{slow:?}"));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+        #[test]
+        fn advance_matches_steps(
+            layout_bit in any::<bool>(), slice_seed in 0u8..12, csr in 0u32..256,
+            div in 0u32..4096, rewrite in 0u32..4096, ctr in any::<u16>(),
+            top in prop_oneof![Just(0u16), Just(1), Just(0xffff), 2u16..32],
+            cc in any::<u32>(), warm in 0usize..90, ticks in 0usize..3000,
+            gate in any::<bool>(), irq in any::<u16>(), force in any::<u16>(),
+            en_mask in any::<u16>(),
+        ) {
+            let layout = if layout_bit { PwmLayout::RP2350 } else { PwmLayout::RP2040 };
+            let mut p = Pwm::with_layout(layout);
+            let slice = (slice_seed as usize % p.num_slices()) as u32;
+            p.write(slice_off(slice, TOP), top as u32);
+            p.write(slice_off(slice, CTR), ctr as u32);
+            p.write(slice_off(slice, CC), cc);
+            p.write(slice_off(slice, DIV), div);
+            p.write(slice_off(slice, CSR), csr | CSR_EN);
+            p.observe_b_pin(slice as usize, gate);
+            let base = layout.global_base();
+            p.write(base, (en_mask | (1 << slice)) as u32);
+            p.write(base + 8, irq as u32);
+            p.write(base + 12, force as u32);
+            if layout_bit {
+                p.write(base + 0x14, (irq.rotate_left(3)) as u32);
+                p.write(base + 0x18, (force.rotate_left(5)) as u32);
+            }
+            for _ in 0..warm { p.step(); }
+            p.write(slice_off(slice, DIV), rewrite);
+            let mut slow = p.clone();
+            let got = p.advance(ticks as u64);
+            let mut expected = false;
+            for _ in 0..ticks { expected |= slow.step(); }
+            prop_assert_eq!(got, expected);
+            prop_assert_eq!(format!("{p:?}"), format!("{slow:?}"));
+        }
+
+        #[test]
+        fn next_event_matches_step_oracle(
+            layout_bit in any::<bool>(), slice_seed in 0u8..12, phase in any::<bool>(),
+            top in 1u16..16, cc_a in 0u16..20, cc_b in 0u16..20,
+            ctr_seed in 0u16..16, div in 16u32..96, accum_ticks in 0usize..15,
+            pins in any::<u64>(), irq in any::<bool>(), inv in any::<bool>(),
+        ) {
+            let layout = if layout_bit { PwmLayout::RP2350 } else { PwmLayout::RP2040 };
+            let mut p = Pwm::with_layout(layout);
+            let slice = (slice_seed as usize % p.num_slices()) as u32;
+            p.write(slice_off(slice, TOP), top as u32);
+            p.write(slice_off(slice, CC), cc_a as u32 | ((cc_b as u32) << 16));
+            p.write(slice_off(slice, DIV), div);
+            p.write(slice_off(slice, CSR), CSR_EN | if phase { CSR_PH_CORRECT } else { 0 } | if inv { CSR_A_INV | CSR_B_INV } else { 0 });
+            let initial_ctr = if phase { ctr_seed % top } else { ctr_seed % (top + 1) };
+            p.write(slice_off(slice, CTR), initial_ctr as u32);
+            for _ in 0..accum_ticks { p.step(); }
+            if irq { p.write(layout.global_base() + 8, 1 << slice); }
+            let pins = pins & if layout_bit { (1u64 << 48) - 1 } else { (1u64 << 30) - 1 };
+            let predicted = p.next_event(pins);
+            let actual = oracle_event(&p, pins, 1024);
+            prop_assert_eq!(predicted, actual);
+        }
+    }
 
     #[test]
     fn rp2350_slice_and_global_register_map() {
