@@ -57,6 +57,9 @@ export function useEmulatorWorker(board: Board) {
   const [resetAvailable, setResetAvailable] = useState(false);
   const saveRequestRef = useRef(0);
   const pendingSavesRef = useRef(new Map<number, { resolve: (value: { bytes: Uint8Array; tick: number }) => void; reject: (error: Error) => void }>());
+  // Recovery after a fatal scenario reloads lastGoodLoadRef, so it must
+  // follow the firmware a restore attached (or forget firmware it did not).
+  const pendingRestoreFirmwareRef = useRef<{ data: Uint8Array; name: string } | null>(null);
   const pendingRestoreRef = useRef<{ resolve: (value: { firmware: string | null; tick: number }) => void; reject: (error: Error) => void } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -346,11 +349,14 @@ export function useEmulatorWorker(board: Board) {
           } else {
             pendingRestoreRef.current?.reject(failure);
             pendingRestoreRef.current = null;
+            pendingRestoreFirmwareRef.current = null;
             setError(event.message);
           }
           break;
         }
         case "state_restored":
+          lastGoodLoadRef.current = event.firmware !== null ? pendingRestoreFirmwareRef.current : null;
+          pendingRestoreFirmwareRef.current = null;
           uartEpochRef.current = event.epoch;
           setUartEpoch(event.epoch);
           resetAllUartOutput();
@@ -607,6 +613,7 @@ export function useEmulatorWorker(board: Board) {
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
     if (!workerRef.current || running || scenarioBusy() || pendingRestoreRef.current) { reject(new Error("Pause the emulator before loading state.")); return; }
     pendingRestoreRef.current = { resolve, reject };
+    pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });
   }), [running]);
 

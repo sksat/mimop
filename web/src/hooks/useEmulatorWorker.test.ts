@@ -145,6 +145,21 @@ describe("useEmulatorWorker", () => {
     expect(result.current.scenario.error).toBe("Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset.");
   });
 
+  it("recovers a fatal scenario with the firmware a restore attached", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "old.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    const attached = new Uint8Array([7]);
+    act(() => { void result.current.restoreState(new Uint8Array([9]), { name: "shared.elf", bytes: attached }); });
+    simulateEvent({ type: "state_restored", epoch: 2, tick: 50, firmware: "shared.elf", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 3 });
+    simulateEvent({ type: "scenario_fatal", message: "boom" });
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: attached });
+  });
+
   it("clears a finished scenario's result when firmware is loaded again", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "a.elf"));
