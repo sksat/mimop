@@ -115,6 +115,26 @@ describe("saved state worker transaction", () => {
     expect(bridge.save_state).toHaveBeenCalledWith(true);
     expect(events).toContainEqual({ type: "state_saved", requestId: 7, bytes: new Uint8Array([1, 2]), tick: 42 });
   });
+  it("flushes old output under the old epoch and keeps the restored TX buffer", () => {
+    const events: WorkerEvent[] = [];
+    let buffered = "old";
+    const bridge = createMockBridge({
+      drain_uart_tx_string: vi.fn((port: number) => { if (port !== 0) return ""; const out = buffered; buffered = ""; return out; }),
+      restore_state: vi.fn(() => { buffered = "restored"; }),
+    });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    buffered = "old";
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    const uart = events.filter((event) => event.type === "uart");
+    expect(uart).toEqual([
+      { type: "uart", port: 0, data: "old", epoch: 1 },
+      { type: "uart", port: 0, data: "restored", epoch: 2 },
+    ]);
+    expect(events.findIndex((event) => event.type === "state_restored"))
+      .toBeLessThan(events.findIndex((event) => event.type === "uart" && event.data === "restored"));
+  });
   it("refuses a restore while running and keeps running", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ run_slice: vi.fn(() => 1) });

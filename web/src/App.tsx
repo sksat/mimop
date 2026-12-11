@@ -276,7 +276,7 @@ function Workbench({
               onRetry={sampleLoader.retry}
             />
           </div>
-          <StateControls board={board} loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} saveState={emu.saveState} restoreState={emu.restoreState} />
+          <StateControls board={board} loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} saveState={emu.saveState} restoreState={emu.restoreState} />
           <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
         </div>
         <div className="toolbar-run">

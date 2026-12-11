@@ -746,6 +746,12 @@ export function createHandler(
           post({ type: "state_error", message: "Pause the emulator before loading state." });
           break;
         }
+        // Flush the old session's output under its own epoch first: it stays
+        // visible if the restore fails, and the board's TX buffers are part
+        // of the saved state, so what is buffered after a restore belongs to
+        // the restored session and must not be discarded.
+        drainUart();
+        drainRtt();
         try {
           emu.restore_state(cmd.data);
         } catch (error) {
@@ -754,8 +760,6 @@ export function createHandler(
         }
         uartEpoch += 1;
         clearPendingUartRx();
-        discardAllUartTx();
-        emu.drain_rtt_string();
         firmwareLoaded = true;
         const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
         const attached = !!candidate && emu.attach_firmware(candidate.bytes);
@@ -764,8 +768,7 @@ export function createHandler(
         post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
         post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
         post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
-        post({ type: "state", ...readState(), running: false, speed: undefined, targetSpeed });
-        if (debugSnapshotSubscribed) emitDebugSnapshotNow();
+        postPausedState();
         break;
       }
       case "board_input": {

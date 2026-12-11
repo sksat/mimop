@@ -8,14 +8,15 @@ interface Props {
   wasmReady?: boolean;
   running: boolean;
   scenarioRunning: boolean;
+  loadInProgress?: boolean;
   saveState: (compressed: boolean) => Promise<{ bytes: Uint8Array; tick: number }>;
   restoreState: (data: Uint8Array) => Promise<unknown>;
 }
 
-export function StateControls({ board, loaded, wasmReady = true, running, scenarioRunning, saveState, restoreState }: Props) {
+export function StateControls({ board, loaded, wasmReady = true, running, scenarioRunning, loadInProgress = false, saveState, restoreState }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const state = useSavedState(board, saveState, restoreState);
-  const commonReason = !wasmReady ? "Wait for the emulator to load" : running ? "Pause the emulator first" : scenarioRunning ? "Stop the scenario first" : undefined;
+  const commonReason = !wasmReady ? "Wait for the emulator to load" : loadInProgress ? "Wait for the firmware to load" : running ? "Pause the emulator first" : scenarioRunning ? "Stop the scenario first" : undefined;
   const saveReason = commonReason ?? (!loaded ? "Load firmware or a state first" : undefined);
   return <div className="state-controls" role="group" aria-label="Saved state controls">
     <button type="button" className="btn" disabled={!!saveReason} title={saveReason} onClick={() => void state.save()}>Save state</button>

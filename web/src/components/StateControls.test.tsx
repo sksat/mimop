@@ -8,6 +8,11 @@ describe("StateControls", () => {
     expect(screen.getByRole("button", { name: "Save state" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save state" }).getAttribute("title")).toMatch(/Load firmware/i);
   });
+  it("blocks loading a state while firmware is still loading", () => {
+    render(<StateControls board="pico" loaded running={false} scenarioRunning={false} loadInProgress saveState={vi.fn()} restoreState={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Load state" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load state" }).getAttribute("title")).toMatch(/firmware to load/i);
+  });
   it("offers a state file picker when paused", () => {
     render(<StateControls board="pico" loaded running={false} scenarioRunning={false} saveState={vi.fn()} restoreState={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Load state" }));
