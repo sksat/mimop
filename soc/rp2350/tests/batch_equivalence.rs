@@ -4,10 +4,173 @@
 use essiun_core::time::Tick;
 use essiun_rp_common::pio::block::PioBlock;
 use essiun_rp_common::write_kind::WriteKind;
+use essiun_rp2350::bootrom::{BootMode, BootRom};
 use essiun_rp2350::snapshot::SnapshotRecorder;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
+
+fn rom_flash_sdk(multicore: bool) -> Option<Rp2350System> {
+    let path = essiun_testkit::bootrom::supplied_rp2350_rom()?;
+    let fw = sdk_firmware()?;
+    let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+    let mut sys = Rp2350System::new();
+    sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+    if multicore {
+        let mc = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+            env!("CARGO_MANIFEST_DIR"),
+            essiun_testkit::firmware::PicoSdkPlatform::Rp2350,
+        )?;
+        let entry = essiun_rp_common::elf::load_elf(&mut sys.bus, &mc)
+            .unwrap()
+            .entry_point;
+        let target =
+            essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024)
+                .unwrap();
+        sys.load_elf(&fw.hello_serial).unwrap();
+        let mut patched = false;
+        for offset in (0..4096).step_by(4) {
+            let addr = 0x1000_0000 + offset;
+            if sys.bus.xip().read32(addr) == Some(target.pc | 1) {
+                sys.load_flash_bytes(addr, &(entry | 1).to_le_bytes())
+                    .unwrap();
+                patched = true;
+                break;
+            }
+        }
+        assert!(patched);
+    } else {
+        sys.load_elf(&fw.hello_serial).unwrap();
+    }
+    Some(sys)
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "real ROM equivalence runs in release")]
+fn rom_flash_sdk_windows_match_step_one() {
+    for multicore in [false, true] {
+        let Some(mut reference) = rom_flash_sdk(multicore) else {
+            return;
+        };
+        let Some(mut candidate) = rom_flash_sdk(multicore) else {
+            return;
+        };
+        let mut uart = Vec::new();
+        let mut checkpoints = Vec::new();
+        let mut wake_ticks = Vec::new();
+        let end = if multicore { 250_000 } else { 5_000_000 };
+        for tick in 1..=end {
+            let core1_asleep = reference.is_wfe_sleeping(1);
+            assert!(
+                reference.step_one(),
+                "reference halted at {tick}: {:?}",
+                reference.halt_reason()
+            );
+            if core1_asleep && !reference.is_wfe_sleeping(1) {
+                wake_ticks.push(tick);
+            }
+            for byte in reference.periph.uart0.drain_tx() {
+                uart.push((tick, byte));
+            }
+            if [100_000, 250_000, 1_000_000, 5_000_000].contains(&tick)
+                || uart.last().is_some_and(|(t, _)| *t == tick)
+                || wake_ticks.last() == Some(&tick)
+            {
+                checkpoints.push(tick);
+            }
+        }
+        if multicore {
+            assert!(
+                !wake_ticks.is_empty(),
+                "SDK FIFO launch must wake ROM core 1"
+            );
+        } else {
+            assert!(!uart.is_empty(), "hello_serial must write UART bytes");
+        }
+        let Some(mut reference) = rom_flash_sdk(multicore) else {
+            return;
+        };
+        let mut actual_uart = Vec::new();
+        for tick in checkpoints {
+            while reference.current_tick().0 < tick {
+                assert!(reference.step_one());
+            }
+            reference.periph.uart0.drain_tx();
+            candidate.run_until(Tick(tick));
+            for byte in candidate.periph.uart0.drain_tx() {
+                actual_uart.push((tick, byte));
+            }
+            assert_same(
+                &reference,
+                &candidate,
+                &format!("RomFlash multicore={multicore} tick={tick}"),
+            );
+        }
+        assert_eq!(uart, actual_uart, "UART bytes and ticks");
+        let hash = |sys: &Rp2350System| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            state(sys).hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&reference), hash(&candidate), "final state hash");
+        eprintln!(
+            "RomFlash multicore={multicore}: batched={} windows={} fused={} dual={} asleep={} quiet={} exits={} uart={} hash={:#x}",
+            candidate.batched_ticks(),
+            candidate.batch_windows(),
+            candidate.fused_ticks(),
+            candidate.fused_dual_ticks(),
+            candidate.asleep_skipped_ticks(),
+            candidate.quiet_loop_entries(),
+            candidate.batch_exits(),
+            uart.len(),
+            hash(&candidate)
+        );
+        assert!(
+            candidate.batched_ticks() > end / 2,
+            "RomFlash must batch most ticks"
+        );
+    }
+    let Some(fw) = sdk_firmware() else { return };
+    let mut direct = Rp2350System::new();
+    direct.load_elf(&fw.hello_serial).unwrap();
+    direct.run_until(Tick(5_000_000));
+    eprintln!(
+        "DirectElf: batched={} windows={} fused={} dual={} asleep={} quiet={} exits={}",
+        direct.batched_ticks(),
+        direct.batch_windows(),
+        direct.fused_ticks(),
+        direct.fused_dual_ticks(),
+        direct.asleep_skipped_ticks(),
+        direct.quiet_loop_entries(),
+        direct.batch_exits()
+    );
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "real ROM equivalence runs in release")]
+fn rom_flash_host_fifo_drain_settles_line_before_batch() {
+    let Some(mut reference) = rom_flash_sdk(false) else {
+        return;
+    };
+    let Some(mut candidate) = rom_flash_sdk(false) else {
+        return;
+    };
+    reference.run_until(Tick(100_000));
+    candidate.run_until(Tick(100_000));
+    assert!(reference.periph.sio.fifo.has_rx(0));
+    assert_eq!(
+        reference.periph.sio.fifo.pop_back_rx(0),
+        candidate.periph.sio.fifo.pop_back_rx(0)
+    );
+    for target in [100_001, 100_002, 100_100] {
+        while reference.current_tick().0 < target {
+            assert!(reference.step_one());
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, "host-drained ROM FIFO");
+    }
+}
 
 static SDK_FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
 

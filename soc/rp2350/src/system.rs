@@ -4855,8 +4855,8 @@ impl Rp2350System {
     ///   relies on SCR.SEVONPEND being unmodelled (SCR is RAZ/WI here), so
     ///   a disabled pending IRQ never becomes a WFE wake event; modelling
     ///   SEVONPEND requires refusing the window on any new pending bit.
-    ///   The one exception is SIO_IRQ_FIFO: its settle *clears* a stale
-    ///   pending bit once VLD drops, so it refuses even when disabled;
+    ///   SIO_IRQ_FIFO is level-sensitive: a mismatch between VLD and its
+    ///   pending bit needs one settle, even when the IRQ is disabled.
     /// - the tick is before the core's next SysTick fire;
     ///
     /// and globally: HSTX idle with no DMA / TIMER interrupt
@@ -4891,9 +4891,9 @@ impl Rp2350System {
     ///
     /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
     /// asserted, an enabled PWM B-pin DIVMODE slice is present, an RCP fault
-    /// NMI is latched, a system exception or an
-    /// enabled (or SIO FIFO) NVIC IRQ is pending, a core's SIO RX FIFO is
-    /// non-empty, HSTX is active, or a timer/DMA interrupt is asserted.
+    /// NMI is latched, a system exception or an enabled NVIC IRQ is pending,
+    /// a core's SIO FIFO level is unsettled, HSTX is active, or a timer/DMA
+    /// interrupt is asserted.
     /// Enabled PWM deadlines clamp `due` before pad transitions or wrap IRQs.
     /// UART MIS raised before the first settle is handled by the
     /// `run_until` entry pre-step; a new host-side MIS source must keep
@@ -4902,25 +4902,37 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
-        let nvic_busy = |nvic: &Nvic| {
-            (nvic.any_pending_enabled() || nvic.is_pending(SIO_IRQ_FIFO))
-                && (nvic.pending_word(0) & (nvic.enabled_word(0) | FIFO_IRQ)
-                    | nvic.pending_word(1) & nvic.enabled_word(1))
-                    != 0
+        const FIFO_IRQ: u64 = 1 << SIO_IRQ_FIFO;
+        let rom_flash = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
+        let fifo_stable = |core: usize, nvic: &Nvic, scs: &Scs| {
+            let rx = self.periph.sio.fifo.has_rx(core as u32);
+            let pending = nvic.is_pending(SIO_IRQ_FIFO);
+            let active = nvic.is_active(SIO_IRQ_FIFO);
+            // The FIFO line can remain asserted while its disabled pending
+            // bit is latched. A settle changes neither until MMIO drains RX;
+            // MMIO ends the window. NMI_MASK still needs per-tick sampling.
+            (active || pending == rx) && scs.nmi_mask_bits() & FIFO_IRQ == 0
+        };
+        let core_busy = |core: usize, nvic: &Nvic, scs: &Scs| {
+            let lines = self.irq_lines[core];
+            let rx = self.periph.sio.fifo.has_rx(core as u32);
+            nvic.any_pending_enabled()
+                || if rom_flash {
+                    !fifo_stable(core, nvic, scs)
+                        || lines & !FIFO_IRQ != 0
+                        || (lines & FIFO_IRQ != 0) != rx
+                } else {
+                    nvic.is_pending(SIO_IRQ_FIFO) || rx || lines != 0
+                }
         };
         let core1 = self.core1_running;
         if self.gpio_dirty
-            || self.irq_lines[0] != 0
             || self.rcp.fault.is_some()
-            || nvic_busy(&self.nvic0)
+            || core_busy(0, &self.nvic0, &self.scs0)
             || self.scs0.any_system_exception_pending()
-            || self.periph.sio.fifo.has_rx(0)
             || (core1
-                && (self.irq_lines[1] != 0
-                    || nvic_busy(&self.nvic1)
-                    || self.scs1.any_system_exception_pending()
-                    || self.periph.sio.fifo.has_rx(1)))
+                && (core_busy(1, &self.nvic1, &self.scs1)
+                    || self.scs1.any_system_exception_pending()))
             || self.periph.hstx.is_active()
         {
             return None;
