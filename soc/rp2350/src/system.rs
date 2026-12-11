@@ -391,7 +391,7 @@ fn step_quiet_dma_slot<L>(
 
 /// Settle the quiet peripherals after advancing a complete tick.
 #[inline(always)]
-fn quiet_tick_tail<const INLINE_DMA: bool, L>(
+fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
     inner: &mut SystemBus<'_, L>,
     tick: Tick,
     inline_pio: bool,
@@ -408,7 +408,9 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
     // deadlines and the next DMA slot (`batch_dma_next`).
     let inline_dma = inline_pio && INLINE_DMA;
     #[cfg(debug_assertions)]
-    debug_assert_quiet_pwm(inner.periph, tick.0);
+    if PWM {
+        debug_assert_quiet_pwm(inner.periph, tick.0);
+    }
     if inline_pio {
         if inline_dma && *batch_dma_next == u64::MAX {
             // Skipped slot: nothing has asserted a DREQ since the last
@@ -429,7 +431,12 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
             }
             if !inline_dma || pio_next_due(inner.periph) == tick.0 {
                 if inner.effects.gpio_dirty {
-                    resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                    resolve_gpio_quiet::<PWM>(
+                        inner.periph,
+                        resolved_gpio,
+                        resolved_gpio_hi,
+                        profile,
+                    );
                     inner.effects.gpio_dirty = false;
                 }
                 let pins = gpio_pin_level_lo_of(resolved_gpio);
@@ -448,7 +455,7 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
                     *batch_dma_next = tick.0 + 1;
                 }
                 *next_pio = pio_next_due(inner.periph);
-                quiet_gpio.as_mut().unwrap().settle(
+                quiet_gpio.as_mut().unwrap().settle::<PWM>(
                     inner.periph,
                     #[cfg(debug_assertions)]
                     tick.0,
@@ -457,21 +464,21 @@ fn quiet_tick_tail<const INLINE_DMA: bool, L>(
                     profile,
                 );
             } else if inner.effects.gpio_dirty {
-                resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                resolve_gpio_quiet::<PWM>(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
                 inner.effects.gpio_dirty = false;
             }
             if inline_dma {
                 *next_pio = pio_next_due(inner.periph).min(*batch_dma_next);
             }
         } else if inner.effects.gpio_dirty {
-            resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+            resolve_gpio_quiet::<PWM>(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
             inner.effects.gpio_dirty = false;
         }
     } else if inner.effects.gpio_dirty {
         // A full-word TXF push stays local but the existing bus
         // policy marks every PIO write dirty. Preserve step_one's
         // resolve (including host pub-field pokes) on that tick.
-        resolve_gpio_quiet(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+        resolve_gpio_quiet::<PWM>(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
         inner.effects.gpio_dirty = false;
     }
     false
@@ -1024,23 +1031,27 @@ fn resolve_gpio_with(
     resolve_gpio_inner::<true>(periph, resolved_gpio, resolved_gpio_hi, profile);
 }
 
-/// Resolve with the PWM pad masks captured at window entry. CPU and DMA
-/// PWM/IO_BANK0 writes escape before the next quiet resolve.
+/// CPU and DMA PWM/IO_BANK0 writes escape before the next quiet resolve.
+/// `PWM` is the window's compile-time PWM pad drive: a runtime branch here
+/// moved the codegen of every fused loop (rp2350/dualcore_idle +3.9% Ir/tick).
 #[inline(always)]
-fn resolve_gpio_quiet(
+fn resolve_gpio_quiet<const PWM: bool>(
     periph: &Peripherals,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
 ) {
+    if !PWM {
+        debug_assert_eq!(periph.quiet_pwm, (0, 0));
+    }
     resolve_gpio_inner::<false>(periph, resolved_gpio, resolved_gpio_hi, profile);
-    if periph.quiet_pwm.1 != 0 {
+    if PWM {
         apply_quiet_pwm(periph.quiet_pwm, resolved_gpio, resolved_gpio_hi);
     }
 }
 
-/// Out of line so the fused loops that inline `resolve_gpio_quiet` keep the
-/// PWM-free resolve they had before PWM could run inside a window.
+/// Only PWM instantiations of the fused loops call this, and only on a dirty
+/// resolve; out of line so it does not grow their loop bodies.
 #[cold]
 #[inline(never)]
 fn apply_quiet_pwm(
@@ -1174,17 +1185,16 @@ struct QuietGpioResolve {
 }
 
 impl QuietGpioResolve {
-    /// Runs once per fused-loop entry; kept out of line so the loop bodies do
-    /// not grow with the inputs it folds (PWM pads included).
-    #[inline(never)]
-    fn new(periph: &Peripherals, #[cfg(debug_assertions)] now: u64) -> Self {
+    fn new<const PWM: bool>(periph: &Peripherals, #[cfg(debug_assertions)] now: u64) -> Self {
         #[cfg(debug_assertions)]
-        debug_assert_quiet_pwm(periph, now);
+        if PWM {
+            debug_assert_quiet_pwm(periph, now);
+        }
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
         let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
         let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-        let (pwm_out, pwm_oe) = periph.quiet_pwm;
+        let (pwm_out, pwm_oe) = if PWM { periph.quiet_pwm } else { (0, 0) };
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask)
                 | (((periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO) & hstx_mask)
@@ -1202,7 +1212,7 @@ impl QuietGpioResolve {
     }
 
     #[inline(always)]
-    fn settle(
+    fn settle<const PWM: bool>(
         &mut self,
         periph: &Peripherals,
         #[cfg(debug_assertions)] now: u64,
@@ -1211,7 +1221,9 @@ impl QuietGpioResolve {
         profile: &mut ProfileCounters,
     ) {
         #[cfg(debug_assertions)]
-        debug_assert_quiet_pwm(periph, now);
+        if PWM {
+            debug_assert_quiet_pwm(periph, now);
+        }
         // Count the same post-PIO resolve as step_one, even when its output
         // writes can be skipped. The first call also picks up host pokes.
         profile.inc_gpio_resolves();
@@ -3612,12 +3624,19 @@ impl Rp2350System {
                     } else {
                         self.periph.quiet_pwm = (0, 0);
                     }
-                    let alive = if inline_dma {
-                        self.run_cpu_only_ticks::<true, true>(end)
+                    let pwm = self.periph.quiet_pwm.1 != 0;
+                    let alive = if inline_dma && pwm {
+                        self.run_cpu_only_ticks::<true, true, true>(end)
+                    } else if inline_dma {
+                        self.run_cpu_only_ticks::<true, true, false>(end)
+                    } else if inline_pio && pwm {
+                        self.run_cpu_only_ticks::<true, false, true>(end)
                     } else if inline_pio {
-                        self.run_cpu_only_ticks::<true, false>(end)
+                        self.run_cpu_only_ticks::<true, false, false>(end)
+                    } else if pwm {
+                        self.run_cpu_only_ticks::<false, false, true>(end)
                     } else {
-                        self.run_cpu_only_ticks::<false, false>(end)
+                        self.run_cpu_only_ticks::<false, false, false>(end)
                     };
                     self.periph.pwm.end_lazy(self.current_tick.0);
                     self.periph.quiet_pwm = (0, 0);
@@ -3663,6 +3682,10 @@ impl Rp2350System {
     const SHORT_BATCH_STREAK: u32 = 2;
 
     /// Execute ticks `current_tick..end` with CPUs, DMA and optional PIO.
+    /// `PWM` (some PWM pad is driven in this window) is a const so PWM-free
+    /// windows run instantiations with no PWM code; sharing one body moved
+    /// the fused loops' codegen in both directions (dualcore_idle +3.9%,
+    /// pio_blink -7.4% Ir/tick), with no per-tick work behind either.
     /// DMA runs after both cores at the incremented tick. A routed MMIO
     /// access or enabled completion IRQ finishes the rest of that tick's
     /// settle and ends the window. Due PIO steps and GPIO resolution run
@@ -3679,7 +3702,7 @@ impl Rp2350System {
     /// `step_one`. Sleeping cores loop per tick when PIO or DMA runs. Returns
     /// `false` if a CPU error halted the system.
     #[inline(always)]
-    fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+    fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool, const PWM: bool>(
         &mut self,
         end: Tick,
     ) -> bool {
@@ -3735,10 +3758,10 @@ impl Rp2350System {
                 return true;
             }
             if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
-                let alive = if INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
-                    self.run_core0_quiet::<true, false, true>(end)
+                let alive = if !PWM && INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
+                    self.run_core0_quiet::<true, false, true, false>(end)
                 } else {
-                    self.run_core0_quiet::<INLINE_PIO, INLINE_DMA, false>(end)
+                    self.run_core0_quiet::<INLINE_PIO, INLINE_DMA, false, PWM>(end)
                 };
                 if !alive {
                     return false;
@@ -3756,9 +3779,9 @@ impl Rp2350System {
                 && (self.is_asleep(1) || self.arm_thumb_state(1))
             {
                 if !(if INLINE_DMA {
-                    self.run_dual_quiet::<true>(end, INLINE_PIO)
+                    self.run_dual_quiet::<true, PWM>(end, INLINE_PIO)
                 } else {
-                    self.run_dual_quiet::<false>(end, INLINE_PIO)
+                    self.run_dual_quiet::<false, PWM>(end, INLINE_PIO)
                 }) {
                     return false;
                 }
@@ -3799,8 +3822,10 @@ impl Rp2350System {
                 // A FIFO-local full-word TXF write can occur in a dual-core
                 // CPU-only window too. Keep its ordinary tick-end resolve.
                 #[cfg(debug_assertions)]
-                debug_assert_quiet_pwm(&self.periph, self.current_tick.0);
-                resolve_gpio_quiet(
+                if PWM {
+                    debug_assert_quiet_pwm(&self.periph, self.current_tick.0);
+                }
+                resolve_gpio_quiet::<PWM>(
                     &self.periph,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
@@ -3915,7 +3940,7 @@ fn poll_fast_forward(
         while *next_pio <= t {
             // Not inside `debug_assert!`: the tail must run in release too.
             let next_pio_before = *next_pio;
-            let escaped = quiet_tick_tail::<false, _>(
+            let escaped = quiet_tick_tail::<false, false, _>(
                 cpu_bus.inner_mut(),
                 Tick(*next_pio),
                 true,
@@ -3968,7 +3993,12 @@ impl Rp2350System {
     /// re-entered after an unarmed window saw a pollable PIO read; the
     /// arming exit leaves that same window at a tick boundary.
     #[inline(never)]
-    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool, const POLL_FF: bool>(
+    fn run_core0_quiet<
+        const INLINE_PIO: bool,
+        const INLINE_DMA: bool,
+        const POLL_FF: bool,
+        const PWM: bool,
+    >(
         &mut self,
         end: Tick,
     ) -> bool {
@@ -4035,7 +4065,7 @@ impl Rp2350System {
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = INLINE_PIO.then(|| {
-                QuietGpioResolve::new(
+                QuietGpioResolve::new::<PWM>(
                     cpu_bus.inner().periph,
                     #[cfg(debug_assertions)]
                     tick.0,
@@ -4077,7 +4107,7 @@ impl Rp2350System {
                     break;
                 }
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail::<INLINE_DMA, _>(
+                if quiet_tick_tail::<INLINE_DMA, PWM, _>(
                     cpu_bus.inner_mut(),
                     tick,
                     INLINE_PIO,
@@ -4106,7 +4136,12 @@ impl Rp2350System {
                 // window, FusedState, QuietGpioResolve, next_pio) is
                 // recomputed on re-entry. Both guards are compile-time
                 // false where they do not apply.
-                if !POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
+                if !PWM
+                    && !POLL_FF
+                    && INLINE_PIO
+                    && !INLINE_DMA
+                    && cpu_bus.inner().effects.poll_hint
+                {
                     break;
                 }
                 if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
@@ -4141,7 +4176,7 @@ impl Rp2350System {
         // `run_cpu_only_ticks` re-reads the flag on its next iteration, so
         // this continues the same window with the POLL_FF instantiation.
         // Both instantiations produce the same CPU and peripheral state.
-        if !POLL_FF && INLINE_PIO && !INLINE_DMA && effects.poll_hint {
+        if !PWM && !POLL_FF && INLINE_PIO && !INLINE_DMA && effects.poll_hint {
             self.poll_ff_armed = true;
         }
         self.fused_ticks += fused_ticks;
@@ -4167,7 +4202,11 @@ impl Rp2350System {
     /// of bus effects within each tick. Sleeping cores are skipped; exit
     /// instructions finish outside the bus borrow, preserving same-tick order.
     #[inline(never)]
-    fn run_dual_quiet<const INLINE_DMA: bool>(&mut self, end: Tick, inline_pio: bool) -> bool {
+    fn run_dual_quiet<const INLINE_DMA: bool, const PWM: bool>(
+        &mut self,
+        end: Tick,
+        inline_pio: bool,
+    ) -> bool {
         self.quiet_loop_entries += 1;
         let awake0 = !self.is_asleep(0);
         let awake1 = !self.is_asleep(1);
@@ -4263,7 +4302,7 @@ impl Rp2350System {
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = inline_pio.then(|| {
-                QuietGpioResolve::new(
+                QuietGpioResolve::new::<PWM>(
                     cpu_bus.inner().periph,
                     #[cfg(debug_assertions)]
                     tick.0,
@@ -4324,7 +4363,7 @@ impl Rp2350System {
                     break;
                 }
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail::<INLINE_DMA, _>(
+                if quiet_tick_tail::<INLINE_DMA, PWM, _>(
                     cpu_bus.inner_mut(),
                     tick,
                     inline_pio,
@@ -6644,7 +6683,7 @@ mod tests {
         sys.resolved_gpio_hi.set_oe(0);
         // run_until takes a slow final tick at every requested boundary;
         // inspect the quiet loop directly before that tick masks stale hi GPIO.
-        assert!(sys.run_core0_quiet::<true, false, false>(Tick(100)));
+        assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(100)));
         assert!(sys.fused_ticks() > 50);
         assert_eq!(sys.resolved_gpio_hi.out() & 1, 1);
         assert_eq!(sys.resolved_gpio_hi.oe() & 1, 1);
