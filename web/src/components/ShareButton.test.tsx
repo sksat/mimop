@@ -16,7 +16,9 @@ describe("ShareButton", () => {
   it("enables the current-state choice only for a paused loaded emulator", () => {
     const props = setup({ kind: "idle" });
     const checkbox = screen.getByRole("checkbox", { name: "Include current state" });
-    expect(checkbox).toBeDisabled();
+    expect(checkbox).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
     const setIncludeState = vi.fn();
     props.rerender(<ShareButton {...props} stateEnabled includeState setIncludeState={setIncludeState} />);
     expect(checkbox).toBeChecked();
@@ -39,6 +41,17 @@ describe("ShareButton", () => {
     props.rerender(<ShareButton {...props} shareWithoutState={shareWithoutState} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy link without state" }));
     expect(shareWithoutState).toHaveBeenCalledOnce();
+  });
+  it.each([
+    { field: "state" as const, drop: undefined },
+    { field: "fragment" as const, drop: "state" as const },
+  ])("offers a state file when $field cannot be shared", ({ field, drop }) => {
+    const props = setup({ kind: "too-large", sizeBytes: 50_000, limit: "encoded", field, drop, include: { firmware: false, scenario: false, state: true } });
+    const downloadState = vi.fn();
+    props.rerender(<ShareButton {...props} downloadState={downloadState} shareWithoutDropped={drop ? vi.fn() : undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save state file instead" }));
+    expect(downloadState).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Copy link without state" })).toBeInTheDocument();
   });
   it("follows the hook's choice of what to drop from an overflowing fragment", () => {
     const include = { firmware: true, scenario: true, state: true };

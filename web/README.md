@@ -76,6 +76,11 @@ Check **Include current state** to share the paused tick in a v2 link. A bundled
 sample or small ELF is included as firmware provenance when available. If the ELF
 pushes the fragment over the limit, **Copy link without firmware** keeps the
 state in the link.
+If the state itself does not fit, **Save state file instead** downloads the
+same `.state` file as **Save state**; **Copy link without state** remains available.
+After **Load state** or opening a v2 link, recording and scenario export are
+disabled because recordings start from reset. **Reset** reloads the attached
+firmware and makes recording and scenario export available again.
 When the scenario was edited, opened from a link, or run in this session, **Include scenario** is checked by default. An untouched saved draft is excluded.
 Opening the link fills and opens the editor without running the scenario.
 

@@ -189,6 +189,44 @@ describe("saved state worker transaction", () => {
     handle({ type: "reset" });
     expect(bridge.load_elf).toHaveBeenCalledWith(firmware);
   });
+  it("returns a restore error when old output cannot be drained", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ drain_uart_tx_string: vi.fn(() => { throw Error("UART failed"); }) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    expect(() => handle({ type: "restore_state", data: new Uint8Array([9]) })).not.toThrow();
+    expect(events.at(-1)).toMatchObject({ type: "state_error", message: expect.stringContaining("UART failed") });
+  });
+  it("invalidates recording on restore and starts a new recording after Reset", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge();
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a saved state" });
+    handle({ type: "reset" });
+    handle({ type: "board_input", action: { kind: "gpio", pin: 1, level: "high" } });
+    expect(events).toContainEqual({ type: "recording", epoch: 3, state: "fresh" });
+    expect(events).toContainEqual({ type: "input_applied", epoch: 3, entry: { tick: 0, action: { kind: "gpio", pin: 1, level: "high" } } });
+  });
+  it("cancels a scenario module still loading when state is restored", async () => {
+    const events: WorkerEvent[] = [];
+    let resolveModule!: (module: ScenarioModule) => void;
+    const modulePromise = new Promise<ScenarioModule>((resolve) => { resolveModule = resolve; });
+    const ordinary = createMockBridge();
+    const scenario = { ...createMockBridge(), scenario_start: vi.fn() };
+    const handle = createHandler((event) => events.push(event), () => ordinary as unknown as ScenarioBridgeLike, () => modulePromise);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "scenario_run", source: "source", seed: "0" });
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    resolveModule({ create: () => scenario as unknown as ScenarioBridgeLike, compile: () => '{"ok":true}', types: () => "" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scenario.scenario_start).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "scenario_started")).toBe(false);
+  });
 });
 
 describe("recorded board inputs", () => {

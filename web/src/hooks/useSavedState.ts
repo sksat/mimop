@@ -29,7 +29,7 @@ export function useSavedState(board: Board, saveState: (compressed: boolean) => 
       link.href = url;
       link.download = stateFileName(board, tick);
       link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }, [board, saveState]);
   const load = useCallback(async (file: File) => {

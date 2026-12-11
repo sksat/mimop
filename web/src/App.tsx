@@ -33,6 +33,7 @@ import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
 import { ShareButton } from "./components/ShareButton";
+import { useSavedState } from "./hooks/useSavedState";
 import { StateControls } from "./components/StateControls";
 import { SharedLinkNotice } from "./components/SharedLinkNotice";
 import type { SharedState } from "./share/link";
@@ -171,6 +172,7 @@ function Workbench({
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
+  const savedState = useSavedState(board, emu.saveState, emu.restoreState);
   const shareLink = useShareLink({
     board,
     source: sampleLoader.source,
@@ -276,7 +278,7 @@ function Workbench({
               onRetry={sampleLoader.retry}
             />
           </div>
-          <StateControls board={board} loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} saveState={emu.saveState} restoreState={emu.restoreState} />
+          <StateControls loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
           <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
         </div>
         <div className="toolbar-run">
@@ -302,7 +304,7 @@ function Workbench({
             debugDrawerOpen={debugDrawerOpen}
             onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
           />
-          <ShareButton {...shareLink} buttonRef={shareRef} />
+          <ShareButton {...shareLink} downloadState={savedState.save} buttonRef={shareRef} />
         </div>
         {(!emu.loaded || emu.halted || emu.running || loadBusy) && (
           <p

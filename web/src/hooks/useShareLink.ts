@@ -97,8 +97,8 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
       }
     } catch (error) {
       if (error instanceof ShareTooLargeError) {
-        // A fragment overflow is the sum of the parts, so drop the largest
-        // part still present; retries accumulate so none is re-added.
+        // Keep the requested state when possible: drop firmware provenance
+        // first, then state, then scenario. Retries never re-add dropped parts.
         const include = { firmware: includeFirmware, scenario: withScenario, state: withState };
         const drop: ShareablePart | null = error.field !== "fragment" ? error.field
           : state.elf ? "firmware" : state.state ? "state" : state.scn ? "scenario" : null;

@@ -736,6 +736,7 @@ export function createHandler(
         break;
       }
       case "restore_state": {
+        scenario.invalidate();
         if (!emu) {
           post({ type: "state_error", message: "Emulator not initialized." });
           break;
@@ -750,25 +751,24 @@ export function createHandler(
         // visible if the restore fails, and the board's TX buffers are part
         // of the saved state, so what is buffered after a restore belongs to
         // the restored session and must not be discarded.
-        drainUart();
-        drainRtt();
         try {
+          drainUart();
+          drainRtt();
           emu.restore_state(cmd.data);
+          uartEpoch += 1;
+          clearPendingUartRx();
+          firmwareLoaded = true;
+          const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
+          const attached = !!candidate && emu.attach_firmware(candidate.bytes);
+          lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
+          lastGoodElfName = attached ? candidate.name : null;
+          post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
+          post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
+          post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+          postPausedState();
         } catch (error) {
           post({ type: "state_error", message: String(error) });
-          break;
         }
-        uartEpoch += 1;
-        clearPendingUartRx();
-        firmwareLoaded = true;
-        const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
-        const attached = !!candidate && emu.attach_firmware(candidate.bytes);
-        lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
-        lastGoodElfName = attached ? candidate.name : null;
-        post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
-        post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
-        post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
-        postPausedState();
         break;
       }
       case "board_input": {

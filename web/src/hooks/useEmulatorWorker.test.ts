@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "../worker/protocol";
 import type { Board } from "../wasm";
 import { MAX_UART_PORTS } from "../boards";
+import { exportBlockReason } from "../recording/log";
+import { useSampleLoader } from "./useSampleLoader";
 const emptyInputs = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: false };
 
 // Mock the Worker constructor
@@ -419,6 +421,66 @@ describe("useEmulatorWorker", () => {
     act(() => result.current.failFileRead("unreadable.elf", "disk error"));
     expect(result.current.loadErrorKind).toBe("read");
     expect(result.current.loadError).toBe("Could not read unreadable.elf: disk error.");
+  });
+
+  it.each(["load", "read"])("clears a %s failure after a successful restore", async (failure) => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    if (failure === "load") {
+      act(() => result.current.loadElf(new Uint8Array([1]), "bad.elf"));
+      simulateEvent({ type: "error", message: "invalid ELF" });
+    } else {
+      act(() => result.current.failFileRead("bad.elf", "disk error"));
+    }
+    expect(result.current.uiState).toBe("load-failed");
+    let restore!: Promise<unknown>;
+    act(() => { restore = result.current.restoreState(new Uint8Array([9])); });
+    simulateEvent({ type: "state_restored", epoch: failure === "load" ? 2 : 1, tick: 42, firmware: null, rtt: null });
+    await restore;
+    expect(result.current.uiState).toBe("paused");
+    expect(result.current.loadError).toBeNull();
+    expect(result.current.loadErrorKind).toBeNull();
+    expect(result.current.sampleError).toBeNull();
+  });
+  it("restores the sample loader source after a failed ELF load", async () => {
+    const { result } = renderHook(() => {
+      const emu = useEmulatorWorker("pico");
+      return { emu, loader: useSampleLoader("pico", emu) };
+    });
+    act(() => result.current.loader.loadFile(new Uint8Array([1]), "bad.elf"));
+    simulateEvent({ type: "error", message: "invalid ELF" });
+    expect(result.current.loader.source).toBeNull();
+    let restore!: Promise<unknown>;
+    act(() => { restore = result.current.emu.restoreState(new Uint8Array([9])); });
+    simulateEvent({ type: "state_restored", epoch: 2, tick: 42, firmware: null, rtt: null });
+    await restore;
+    expect(result.current.loader.source).toEqual({ kind: "file", name: "bad.elf", bytes: new Uint8Array([1]) });
+  });
+
+  it("rejects state requests during a file read and gives a pending restore its own error", async () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.beginFileRead());
+    await expect(result.current.saveState(true)).rejects.toThrow(/Pause a loaded emulator/);
+    await expect(result.current.restoreState(new Uint8Array([1]))).rejects.toThrow(/Pause the emulator/);
+    act(() => result.current.failFileRead("next.elf", "read failed"));
+    act(() => result.current.dismissError());
+    let first!: Promise<unknown>;
+    act(() => { first = result.current.restoreState(new Uint8Array([1])); });
+    await expect(result.current.restoreState(new Uint8Array([2]))).rejects.toThrow("A state restore is already in progress.");
+    simulateEvent({ type: "state_error", message: "bad state" });
+    await expect(first).rejects.toThrow("bad state");
+    expect(result.current.error).toBeNull();
+    simulateEvent({ type: "state_error", message: "unclaimed" });
+    expect(result.current.error).toBe("unclaimed");
+  });
+
+  it("allows recording export after a fresh load following restore", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "recording", epoch: 1, state: "invalid", reason: "restored from a saved state" });
+    expect(exportBlockReason(result.current.recording)).toMatch(/restored/);
+    simulateEvent({ type: "recording", epoch: 2, state: "fresh" });
+    expect(exportBlockReason(result.current.recording)).toBeUndefined();
   });
 
   it("keeps loaded firmware usable when another file cannot be read", () => {

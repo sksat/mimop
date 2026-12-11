@@ -7,6 +7,7 @@ interface Props {
   shareWithoutScenario: () => void | Promise<void>;
   shareWithoutState?: () => void | Promise<void>;
   shareWithoutDropped?: () => void | Promise<void>;
+  downloadState?: () => void | Promise<void>;
   hasScenario: boolean;
   includeScenario: boolean;
   setIncludeScenario: (value: boolean) => void;
@@ -18,7 +19,7 @@ interface Props {
   buttonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, shareWithoutState, shareWithoutDropped, hasScenario, includeScenario, setIncludeScenario, includeState = false, setIncludeState, stateEnabled = false, status, dismiss, buttonRef }: Props) {
+export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, shareWithoutState, shareWithoutDropped, downloadState, hasScenario, includeScenario, setIncludeScenario, includeState = false, setIncludeState, stateEnabled = false, status, dismiss, buttonRef }: Props) {
   const urlInput = useRef<HTMLInputElement>(null);
   const localButtonRef = useRef<HTMLButtonElement>(null);
   const shareButton = buttonRef ?? localButtonRef;
@@ -36,7 +37,17 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
 
   return (
     <div className="share-control">
-      <label title={stateEnabled ? undefined : "Pause a loaded emulator to include its state"}><input type="checkbox" checked={includeState} disabled={!stateEnabled} onChange={(event) => setIncludeState?.(event.target.checked)} /> Include current state</label>
+      <label>
+        <input
+          type="checkbox"
+          checked={includeState}
+          aria-disabled={!stateEnabled}
+          aria-describedby={!stateEnabled ? "include-state-hint" : undefined}
+          onChange={(event) => { if (stateEnabled) setIncludeState?.(event.target.checked); }}
+        />
+        Include current state
+      </label>
+      {!stateEnabled && <span id="include-state-hint" className="visually-hidden">Pause a loaded emulator to include its state</span>}
       {hasScenario && <label><input type="checkbox" checked={includeScenario} onChange={(event) => setIncludeScenario(event.target.checked)} /> Include scenario</label>}
       <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
         Share
@@ -68,6 +79,11 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
                 onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : status.field === "state" ? shareWithoutState?.() : shareWithoutFirmware()); shareButton.current?.focus(); }}
               >
                 Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "state" : "firmware"}
+              </button>
+            )}
+            {(status.field === "state" || status.drop === "state") && downloadState && (
+              <button type="button" className="btn" onClick={() => void downloadState()}>
+                Save state file instead
               </button>
             )}
           </span>

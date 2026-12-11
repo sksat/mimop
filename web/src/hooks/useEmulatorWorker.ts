@@ -347,10 +347,11 @@ export function useEmulatorWorker(board: Board) {
             pendingSavesRef.current.get(event.requestId)?.reject(failure);
             pendingSavesRef.current.delete(event.requestId);
           } else {
+            const awaited = pendingRestoreRef.current !== null;
             pendingRestoreRef.current?.reject(failure);
             pendingRestoreRef.current = null;
             pendingRestoreFirmwareRef.current = null;
-            setError(event.message);
+            if (!awaited) setError(event.message);
           }
           break;
         }
@@ -364,6 +365,12 @@ export function useEmulatorWorker(board: Board) {
           setHasDefmt(false);
           setRttAvailable(event.rtt);
           setLoaded(true);
+          loadingRef.current = false;
+          setLoading(false);
+          setLoadBusy(false);
+          setLoadError(null);
+          setLoadErrorKind(null);
+          setSampleError(null);
           setResetAvailable(event.firmware !== null);
           setFileName(event.firmware ?? `saved state (tick ${event.tick})`);
           setRunning(false);
@@ -604,14 +611,15 @@ export function useEmulatorWorker(board: Board) {
   }, [loaded, resetAvailable, resetAllUartOutput, setWarning, setLoadBusy]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
-    if (!workerRef.current || !loaded || running || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving state.")); return; }
+    if (!workerRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving state.")); return; }
     const requestId = ++saveRequestRef.current;
     pendingSavesRef.current.set(requestId, { resolve, reject });
     send({ type: "save_state", requestId, compressed });
   }), [loaded, running]);
 
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
-    if (!workerRef.current || running || scenarioBusy() || pendingRestoreRef.current) { reject(new Error("Pause the emulator before loading state.")); return; }
+    if (pendingRestoreRef.current) { reject(new Error("A state restore is already in progress.")); return; }
+    if (!workerRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading state.")); return; }
     pendingRestoreRef.current = { resolve, reject };
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });

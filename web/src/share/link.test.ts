@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { stateEnvelope } from "./stateEnvelopeFixture";
+import {
+  encodeShareFragment,
+  decodeShareFragment,
+  isShareFragment,
+  buildShareUrl,
+  MAX_ELF_PARAM_CHARS,
+  MAX_ELF_BYTES,
+  MAX_SCENARIO_BYTES,
+  MAX_SCENARIO_PARAM_CHARS,
+  MAX_SHARE_FRAGMENT_CHARS,
+  ShareLinkError,
+  ShareTooLargeError,
+} from "./link";
+import { deflateRaw } from "./compression";
+import { toBase64Url } from "./base64url";
 
 describe("v2 state links", () => {
   const randomBytes = (length: number) => {
@@ -42,21 +57,6 @@ describe("v2 state links", () => {
       .rejects.toMatchObject({ field: "fragment", limit: "encoded" });
   });
 });
-import {
-  encodeShareFragment,
-  decodeShareFragment,
-  isShareFragment,
-  buildShareUrl,
-  MAX_ELF_PARAM_CHARS,
-  MAX_ELF_BYTES,
-  MAX_SCENARIO_BYTES,
-  MAX_SCENARIO_PARAM_CHARS,
-  MAX_SHARE_FRAGMENT_CHARS,
-  ShareLinkError,
-  ShareTooLargeError,
-} from "./link";
-import { deflateRaw } from "./compression";
-import { toBase64Url } from "./base64url";
 
 const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
 
