@@ -35,9 +35,21 @@ it("maps only supported applied ADC channels to drawing pins", () => {
   expect(analogByPin("pico", undefined, analog).size).toBe(0);
 });
 
-it("has no Nucleo ADC inputs and uses the 3.3 V board scale", () => {
-  expect(adcChannels({ ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0 })).toEqual([]);
-  expect(adcChannelGpio("nucleo-f411re", 0)).toBeUndefined();
+it("maps every Nucleo ADC1 channel to its MCU pin and header-first label", () => {
+  const pins = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 32, 33, 34, 35, 36, 37];
+  const labels = [
+    "A0 (PA0)", "A1 (PA1)", "ADC1_IN2 (PA2)", "ADC1_IN3 (PA3)",
+    "A2 (PA4)", "ADC1_IN5 (PA5)", "ADC1_IN6 (PA6)", "ADC1_IN7 (PA7)",
+    "A3 (PB0)", "ADC1_IN9 (PB1)", "A5 (PC0)", "A4 (PC1)",
+    "ADC1_IN12 (PC2)", "ADC1_IN13 (PC3)", "ADC1_IN14 (PC4)", "ADC1_IN15 (PC5)",
+  ];
+  expect(adcChannels({ ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffff })).toEqual(pins.map((_, channel) => channel));
+  pins.forEach((pin, channel) => {
+    expect(adcChannelGpio("nucleo-f411re", channel)).toBe(pin);
+    expect(adcChannelLabel("nucleo-f411re", channel)).toBe(labels[channel]);
+  });
+  expect(adcChannelGpio("nucleo-f411re", 16)).toBeUndefined();
   expect(adcFullScaleMillivolts("nucleo-f411re")).toBe(3300);
-  expect(analogByPin("nucleo-f411re", EMPTY_INPUT_CAPABILITIES, new Map([[0, 1000]])).size).toBe(0);
+  expect([...analogByPin("nucleo-f411re", { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffff }, new Map([[0, 1000], [4, 1200], [8, 1800], [10, 2500], [11, 3300], [15, 500]]))])
+    .toEqual([[0, 1000], [4, 1200], [16, 1800], [32, 2500], [33, 3300], [37, 500]]);
 });

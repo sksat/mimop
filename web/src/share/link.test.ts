@@ -67,6 +67,10 @@ describe("share fragment", () => {
     expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 0, millivolts: 1650 }, { channel: 2, millivolts: 3300 }]);
     expect((await decodeShareFragment("#v=1&board=pico")).adc).toBeUndefined();
   });
+  it("round trips Nucleo Arduino and morpho ADC1 channels", async () => {
+    const hash = await encodeShareFragment({ v: 1, board: "nucleo-f411re", adc: [{ channel: 15, millivolts: 500 }, { channel: 11, millivolts: 3300 }] });
+    expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 11, millivolts: 3300 }, { channel: 15, millivolts: 500 }]);
+  });
 
   it.each(["", "0", "0:", ":1", "0:1,", "0:1,0:2", "32:1", "-1:1", "1.5:1", "0:-1", "0:1.5", "0:4294968", "0:1:2", Array.from({ length: 33 }, (_, n) => `${n}:1`).join(",")])("rejects invalid analog data %s", async (adc) => {
     await expect(decodeShareFragment(`#v=1&board=pico&adc=${encodeURIComponent(adc)}`)).rejects.toBeInstanceOf(ShareLinkError);

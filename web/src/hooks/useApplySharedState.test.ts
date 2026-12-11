@@ -84,6 +84,24 @@ describe("useApplySharedState", () => {
     hook.rerender();
     expect(sendBoardInput).toHaveBeenCalledTimes(1);
   });
+  it("applies Nucleo ADC1 share values at the 3.3 V reference", async () => {
+    const sendBoardInput = vi.fn();
+    const emu = { wasmReady: true, loaded: true, fileName: "nucleo.elf", loadError: null, sampleError: null,
+      recording: { analog: {} as Record<number, number> },
+      uiState: "ready", setTargetSpeed: vi.fn(), sendBoardInput,
+      inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0xffff, uartPorts: 1, reset: true } };
+    const loader = { loadFile: vi.fn(), loadSampleById: vi.fn() };
+    const hook = renderHook(() => useApplySharedState({ v: 1, board: "nucleo-f411re", elf: { name: "nucleo.elf", bytes: new Uint8Array() },
+      adc: [{ channel: 11, millivolts: 4000 }, { channel: 15, millivolts: 500 }] }, emu, loader));
+    await waitFor(() => expect(sendBoardInput.mock.calls).toEqual([
+      [{ kind: "adc", channel: 11, millivolts: 3300 }],
+      [{ kind: "adc", channel: 15, millivolts: 500 }],
+    ]));
+    emu.recording.analog = { 11: 3300, 15: 500 };
+    hook.rerender();
+    await waitFor(() => expect(hook.result.current.notice?.message).toContain("A4 (PC1) 3.300 V (clamped to board ADC reference)"));
+    expect(hook.result.current.notice?.message).toContain("ADC1_IN15 (PC5) 0.500 V");
+  });
   it("applies scenario source without starting either runner", async () => {
     const setScenarioSource = vi.fn();
     const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null,

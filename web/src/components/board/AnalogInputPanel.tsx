@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
 import type { BoardInputProps } from "./pinInput";
 import { CollapsibleInputList } from "./CollapsibleInputList";
-import { adcChannels, adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts, nextAnalogCommit } from "./adcInput";
+import { adcChannels, adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts, nextAnalogCommit, NUCLEO_ARDUINO_ADC_CHANNELS } from "./adcInput";
 
 function AnalogRow({ board, channel, input, disabledReasonId }: { board: Board; channel: number; input: BoardInputProps; disabledReasonId?: string }) {
   const applied = input.analog?.get(channel);
@@ -53,7 +53,20 @@ export function AnalogInputPanel({ board, input }: { board: Board; input?: Board
   const channels = adcChannels(input.caps);
   if (channels.length === 0) return null;
   const count = channels.filter((channel) => input.analog?.has(channel)).length;
+  const headerChannels = board === "nucleo-f411re" ? NUCLEO_ARDUINO_ADC_CHANNELS.filter((channel) => channels.includes(channel)) : channels;
+  const moreChannels = board === "nucleo-f411re" ? channels.filter((channel) => !NUCLEO_ARDUINO_ADC_CHANNELS.includes(channel)) : [];
   return <CollapsibleInputList className="analog-input-list" summary={`Analog inputs${count ? ` (${count} set)` : ""}`} enabled={input.enabled} disabledReason={input.disabledReason}>
-    {(disabledReasonId) => channels.map((channel) => <AnalogRow key={`${board}-${channel}`} board={board} channel={channel} input={input} disabledReasonId={disabledReasonId} />)}
+    {(disabledReasonId) => <>
+      {headerChannels.map((channel) => <AnalogRow key={`${board}-${channel}`} board={board} channel={channel} input={input} disabledReasonId={disabledReasonId} />)}
+      {moreChannels.length > 0 && <MoreAnalogChannels board={board} channels={moreChannels} input={input} disabledReasonId={disabledReasonId} />}
+    </>}
   </CollapsibleInputList>;
+}
+
+function MoreAnalogChannels({ board, channels, input, disabledReasonId }: { board: Board; channels: number[]; input: BoardInputProps; disabledReasonId?: string }) {
+  const [open, setOpen] = useState(false);
+  return <details className="analog-more-channels" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>More channels ({channels.length})</summary>
+    {open && channels.map((channel) => <AnalogRow key={`${board}-${channel}`} board={board} channel={channel} input={input} disabledReasonId={disabledReasonId} />)}
+  </details>;
 }

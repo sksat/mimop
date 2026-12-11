@@ -3,6 +3,10 @@ import type { InputCapabilities } from "../../recording/types";
 import { pinLabel } from "./pinLabel";
 import { A_PINS } from "./pinTables";
 
+const NUCLEO_ADC_PINS = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 32, 33, 34, 35, 36, 37];
+// PA2/PA3 are on the ST-LINK VCP with stock solder bridges, so they stay in the extra channels.
+export const NUCLEO_ARDUINO_ADC_CHANNELS = [0, 1, 4, 8, 11, 10];
+
 export function adcChannels(caps: InputCapabilities): number[] {
   return Array.from({ length: 32 }, (_, channel) => channel)
     .filter((channel) => ((caps.adcChannels >>> channel) & 1) !== 0);
@@ -11,6 +15,7 @@ export function adcChannels(caps: InputCapabilities): number[] {
 export function adcChannelGpio(board: Board, channel: number): number | undefined {
   if (!Number.isInteger(channel) || channel < 0) return undefined;
   if (board === "arduino-uno") return A_PINS[channel];
+  if (board === "nucleo-f411re") return NUCLEO_ADC_PINS[channel];
   if (board === "pico" || board === "pico2" || board === "xiao-rp2040" || board === "xiao-rp2350") return channel < 4 ? 26 + channel : undefined;
   return undefined;
 }
@@ -29,6 +34,12 @@ export function analogByPin(board: Board, caps: InputCapabilities | undefined, a
 export function adcChannelLabel(board: Board, channel: number): string {
   const gpio = adcChannelGpio(board, channel);
   if (board === "arduino-uno") return gpio === undefined ? `ADC${channel}` : pinLabel(board, gpio) ?? `ADC${channel}`;
+  if (board === "nucleo-f411re") {
+    if (gpio === undefined) return `ADC1_IN${channel}`;
+    const arduino = NUCLEO_ARDUINO_ADC_CHANNELS.indexOf(channel);
+    const physical = `P${"ABC"[gpio >>> 4]}${gpio & 15}`;
+    return arduino >= 0 ? `A${arduino} (${physical})` : `ADC1_IN${channel} (${physical})`;
+  }
   if ((board === "pico" || board === "pico2") && channel === 3) return "ADC3 (VSYS/3)";
   const label = gpio === undefined ? undefined : pinLabel(board, gpio);
   if ((board === "xiao-rp2040" || board === "xiao-rp2350") && label) {

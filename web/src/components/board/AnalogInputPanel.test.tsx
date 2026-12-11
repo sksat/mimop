@@ -82,3 +82,28 @@ it("does not send zero when an untouched field loses focus", () => {
   fireEvent.blur(screen.getByRole("spinbutton", { name: "ADC0 (GP26) mV" }));
   expect(onAnalog).not.toHaveBeenCalled();
 });
+
+it("shows Nucleo Arduino inputs first and discloses the ten remaining channels", () => {
+  const onAnalog = vi.fn();
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog,
+    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffff } };
+  const view = render(<AnalogInputPanel board="nucleo-f411re" input={input} />);
+  open(view.container);
+  expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual([
+    "A0 (PA0) voltage", "A1 (PA1) voltage", "A2 (PA4) voltage",
+    "A3 (PB0) voltage", "A4 (PC1) voltage", "A5 (PC0) voltage",
+  ]);
+  const more = screen.getByText("More channels (10)").closest("details")!;
+  more.open = true;
+  fireEvent(more, new Event("toggle"));
+  expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual([
+    "A0 (PA0) voltage", "A1 (PA1) voltage", "A2 (PA4) voltage",
+    "A3 (PB0) voltage", "A4 (PC1) voltage", "A5 (PC0) voltage",
+    "ADC1_IN2 (PA2) voltage", "ADC1_IN3 (PA3) voltage", "ADC1_IN5 (PA5) voltage",
+    "ADC1_IN6 (PA6) voltage", "ADC1_IN7 (PA7) voltage", "ADC1_IN9 (PB1) voltage",
+    "ADC1_IN12 (PC2) voltage", "ADC1_IN13 (PC3) voltage", "ADC1_IN14 (PC4) voltage", "ADC1_IN15 (PC5) voltage",
+  ]);
+  fireEvent.change(screen.getByRole("spinbutton", { name: "A4 (PC1) mV" }), { target: { value: "4200" } });
+  fireEvent.blur(screen.getByRole("spinbutton", { name: "A4 (PC1) mV" }));
+  expect(onAnalog).toHaveBeenCalledExactlyOnceWith(11, 3300);
+});

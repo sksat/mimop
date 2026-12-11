@@ -18,6 +18,13 @@ it("renders Nucleo art, header order, badge, LED glow and high-bank GPIO", () =>
   expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('drop-shadow');
   expect(container.querySelector('[data-pin-label="D9"]')?.getAttribute('data-gpio-active')).toBe('true');
 });
+it("shows applied ADC badges on the six Arduino header pins", () => {
+  const analogByPin = new Map([[0, 1000], [1, 1100], [4, 1200], [16, 1300], [33, 1400], [32, 1500]]);
+  const { container } = render(<NucleoF411reBoard ledOn={false} input={{ ...input(), analogByPin }} />);
+  for (const [label, millivolts] of [["A0", 1000], ["A1", 1100], ["A2", 1200], ["A3", 1300], ["A4", 1400], ["A5", 1500]] as const) {
+    expect(container.querySelector(`[data-pin-label="${label}"] .board-adc-badge`)?.textContent).toBe(`${(millivolts / 1000).toFixed(3)}V`);
+  }
+});
 it("maps right labels to CN5 and CN9 physical pins", () => {
   expect(NUCLEO_F411RE_PINS.rightPins.map(({ label, pin }) => [label, pin])).toEqual([
     ["D15", 10], ["D14", 9], ["AVDD", 8], ["GND", 7],

@@ -18,6 +18,11 @@ describe("recording export", () => {
     expect(toml.match(/adc = 2/g)).toHaveLength(6);
     expect(toScenarioTs(adc, { board: "pico", sysClkHz: 125000000, endTick: 0 })).toContain("s.adc(2).setMillivolts(1650);");
   });
+  it("exports Nucleo ADC1 inputs for CLI and scenario replay", () => {
+    const adc: RecordedInput[] = [{ tick: 0, action: { kind: "adc", channel: 11, millivolts: 1650 } }];
+    expect(toInputScriptToml(adc, { board: "nucleo-f411re" })).toContain("adc = 11\nvolts = 1.65");
+    expect(toScenarioTs(adc, { board: "nucleo-f411re", sysClkHz: 16000000, endTick: 0 })).toContain("s.adc(11).setMillivolts(1650);");
+  });
   it("includes the exact recording end tick in TOML guidance", () => {
     expect(toInputScriptToml([], { board: "pico", endTick: 250000, sysClkHz: 125000000 })).toContain("--input <file> --timeout 250000\n# Recording ended at tick 250000 (2ms)");
   });
