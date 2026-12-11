@@ -19,9 +19,16 @@ export type FirmwareSource =
 export type ShareStatus =
   | { kind: "idle" }
   | { kind: "copied"; url: string; description: string }
-  | { kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded"; field: "firmware" | "scenario" | "fragment" | "state" }
+  | {
+      kind: "too-large"; sizeBytes: number; limit: "raw" | "encoded"; field: "firmware" | "scenario" | "fragment" | "state";
+      /** The part a retry leaves out; null when nothing left can shrink the link. */
+      drop?: ShareablePart | null;
+      include?: Record<ShareablePart, boolean>;
+    }
   | { kind: "copy-failed"; url: string }
   | { kind: "error"; message: string };
+
+export type ShareablePart = "firmware" | "scenario" | "state";
 
 interface Options {
   board: Board;
@@ -90,7 +97,12 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
       }
     } catch (error) {
       if (error instanceof ShareTooLargeError) {
-        setStatus({ kind: "too-large", sizeBytes: error.sizeBytes, limit: error.limit, field: error.field });
+        // A fragment overflow is the sum of the parts, so drop the largest
+        // part still present; retries accumulate so none is re-added.
+        const include = { firmware: includeFirmware, scenario: withScenario, state: withState };
+        const drop: ShareablePart | null = error.field !== "fragment" ? error.field
+          : state.elf ? "firmware" : state.state ? "state" : state.scn ? "scenario" : null;
+        setStatus({ kind: "too-large", sizeBytes: error.sizeBytes, limit: error.limit, field: error.field, drop, include });
       } else {
         setStatus({
           kind: "error",
@@ -106,6 +118,11 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
     shareWithoutFirmware: () => create(false),
     shareWithoutScenario: () => create(true, false),
     shareWithoutState: () => create(true, includeScenario, false),
+    shareWithoutDropped: () => {
+      if (status.kind !== "too-large" || !status.drop || !status.include) return;
+      const keep = { ...status.include, [status.drop]: false };
+      return create(keep.firmware, keep.scenario, keep.state);
+    },
     hasScenario: scenarioSource.length > 0,
     includeScenario,
     setIncludeScenario,

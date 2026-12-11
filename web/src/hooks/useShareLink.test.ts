@@ -54,6 +54,21 @@ describe("useShareLink", () => {
     expect(saveState).not.toHaveBeenCalled();
     expect(await copiedState()).toMatchObject({ v: 1 });
   });
+  it("drops the state when state and scenario together overflow the fragment", async () => {
+    let seed = 0x12345678;
+    const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+    const payload = Uint8Array.from({ length: 29_000 }, () => (next() >>> 16) & 255);
+    const scenarioSource = Array.from({ length: 16_000 }, () => String.fromCharCode(97 + ((next() >>> 16) % 26))).join("");
+    const bytes = (await import("../share/stateEnvelopeFixture")).stateEnvelope("rp-pico", 1, payload);
+    const saveState = vi.fn().mockResolvedValue({ bytes, tick: 5 });
+    const hook = renderHook(() => useShareLink({ board: "pico", source: null, loaded: true, fileName: null,
+      targetSpeed: "unlimited", scenarioSource, scenarioTouched: true, saveState }));
+    act(() => hook.result.current.setIncludeState(true));
+    await act(async () => hook.result.current.share());
+    expect(hook.result.current.status).toMatchObject({ kind: "too-large", field: "fragment", drop: "state" });
+    await act(async () => hook.result.current.shareWithoutDropped());
+    expect(await copiedState()).toMatchObject({ v: 1, scn: scenarioSource });
+  });
   it("includes applied analog inputs only with firmware", async () => {
     const source: FirmwareSource = { kind: "sample", sample };
     const analog = new Map([[0, 1650]]);

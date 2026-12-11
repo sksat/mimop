@@ -6,6 +6,7 @@ interface Props {
   shareWithoutFirmware: () => void | Promise<void>;
   shareWithoutScenario: () => void | Promise<void>;
   shareWithoutState?: () => void | Promise<void>;
+  shareWithoutDropped?: () => void | Promise<void>;
   hasScenario: boolean;
   includeScenario: boolean;
   setIncludeScenario: (value: boolean) => void;
@@ -17,7 +18,7 @@ interface Props {
   buttonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, shareWithoutState, hasScenario, includeScenario, setIncludeScenario, includeState = false, setIncludeState, stateEnabled = false, status, dismiss, buttonRef }: Props) {
+export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario, shareWithoutState, shareWithoutDropped, hasScenario, includeScenario, setIncludeScenario, includeState = false, setIncludeState, stateEnabled = false, status, dismiss, buttonRef }: Props) {
   const urlInput = useRef<HTMLInputElement>(null);
   const localButtonRef = useRef<HTMLButtonElement>(null);
   const shareButton = buttonRef ?? localButtonRef;
@@ -52,13 +53,23 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
         {status.kind === "too-large" && (
           <span>
             {`This ${status.field} does not fit in a link: ${status.limit === "raw" ? "raw" : "encoded"} it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is ${sizeLimit}. `}
-            <button
-              type="button"
-              className="btn"
-              onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : status.field === "state" ? shareWithoutState?.() : shareWithoutFirmware()); shareButton.current?.focus(); }}
-            >
-              Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "state" : "firmware"}
-            </button>
+            {status.drop !== undefined && shareWithoutDropped ? status.drop && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => { void shareWithoutDropped(); shareButton.current?.focus(); }}
+              >
+                Copy link without {status.drop}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : status.field === "state" ? shareWithoutState?.() : shareWithoutFirmware()); shareButton.current?.focus(); }}
+              >
+                Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "state" : "firmware"}
+              </button>
+            )}
           </span>
         )}
         {status.kind === "copy-failed" && (

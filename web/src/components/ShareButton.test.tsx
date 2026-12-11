@@ -40,6 +40,18 @@ describe("ShareButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy link without state" }));
     expect(shareWithoutState).toHaveBeenCalledOnce();
   });
+  it("follows the hook's choice of what to drop from an overflowing fragment", () => {
+    const include = { firmware: true, scenario: true, state: true };
+    const props = setup({ kind: "too-large", sizeBytes: 50_000, limit: "encoded", field: "fragment", drop: "state", include });
+    const shareWithoutDropped = vi.fn();
+    props.rerender(<ShareButton {...props} shareWithoutDropped={shareWithoutDropped} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link without state" }));
+    expect(shareWithoutDropped).toHaveBeenCalledOnce();
+    expect(props.shareWithoutFirmware).not.toHaveBeenCalled();
+    props.rerender(<ShareButton {...props} shareWithoutDropped={shareWithoutDropped}
+      status={{ kind: "too-large", sizeBytes: 50_000, limit: "encoded", field: "fragment", drop: null, include }} />);
+    expect(screen.queryByRole("button", { name: /Copy link without/ })).toBeNull();
+  });
   it("keeps an empty live region mounted before sharing", () => {
     const { rerender } = setup({ kind: "idle" });
     const region = screen.getByRole("status");
