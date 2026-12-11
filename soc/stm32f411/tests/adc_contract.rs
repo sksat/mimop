@@ -399,3 +399,41 @@ fn irq18_handler_dr_read_has_same_entry_time_in_batches() {
         assert_eq!(batched.bus().adc().peek(0) & 2, 0);
     }
 }
+
+#[test]
+fn adc_irq_line_deasserts_after_dr_read_and_handler_runs_once() {
+    let mut image = vec![0xff; 0x120];
+    image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
+    image[8..10].copy_from_slice(&0xe7feu16.to_le_bytes());
+    image[0x88..0x8c].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+    for (i, op) in [0x4804u16, 0x6801, 0x4a04, 0x6813, 0x3301, 0x6013, 0x4770]
+        .iter()
+        .enumerate()
+    {
+        image[0x100 + i * 2..0x102 + i * 2].copy_from_slice(&op.to_le_bytes());
+    }
+    image[0x114..0x118].copy_from_slice(&(ADC + 0x4c).to_le_bytes());
+    image[0x118..0x11c].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+    let setup = || {
+        let mut sys = Stm32f411System::new(None);
+        sys.bus_mut().load_flash(0, &image);
+        sys.reset().unwrap();
+        sys.cpu_write32(RCC + 0x44, 1 << 8).unwrap();
+        sys.cpu_write32(0xe000_e100, 1 << 18).unwrap();
+        sys.cpu_write32(ADC + 4, 1 << 5).unwrap();
+        sys.cpu_write32(ADC + 8, 1).unwrap();
+        sys.cpu_write32(ADC + 8, 1 | 1 << 30).unwrap();
+        sys
+    };
+    let mut stepped = setup();
+    for _ in 0..100 {
+        assert!(stepped.step_one());
+    }
+    assert_eq!(stepped.bus().peek(0x2000_0000, 4), Some(1));
+    assert!(!stepped.scs().nvic.line_level(18));
+    let mut batched = setup();
+    batched.run_until(Tick(100));
+    assert_eq!(batched.bus().peek(0x2000_0000, 4), Some(1));
+    assert!(!batched.scs().nvic.line_level(18));
+}

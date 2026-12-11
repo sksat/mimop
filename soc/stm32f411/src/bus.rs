@@ -923,6 +923,7 @@ impl Stm32f411Bus {
     }
 
     fn rebuild_capture_routes(&mut self) {
+        let previous_masks = self.capture_pin_masks;
         self.capture_pin_masks = [0; 6];
         for port in PortId::ALL {
             let index = port.index();
@@ -931,6 +932,17 @@ impl Stm32f411Bus {
                     && (0..4).any(|ch| self.tim[timer].input_source(ch) == Some(source))
                 {
                     self.capture_pin_masks[index] |= 1 << pin;
+                }
+            }
+            let new_pins = self.capture_pin_masks[index] & !previous_masks[index];
+            if new_pins != 0 {
+                let levels = self.gpio[index].pad_levels();
+                for pin in 0..16 {
+                    if new_pins & (1 << pin) != 0
+                        && let Some((timer, source)) = self.timer_routes[index][pin]
+                    {
+                        self.tim[timer].prime_input(source, levels & (1 << pin) != 0);
+                    }
                 }
             }
         }
@@ -1137,6 +1149,7 @@ impl Stm32f411Bus {
         if self.adc_irq_dirty {
             self.adc_irq_dirty = false;
             self.adc_irq_active = self.adc.irq();
+            return true;
         }
         self.adc_irq_active
     }
@@ -1776,9 +1789,6 @@ impl Stm32f411Bus {
                 }
             }
             Target::Tim(index, offset) => {
-                let old_sources: [bool; 4] = std::array::from_fn(|source| {
-                    (0..4).any(|ch| self.tim[index].input_source(ch) == Some(source))
-                });
                 if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason.into());
                 }
@@ -1787,23 +1797,6 @@ impl Stm32f411Bus {
                     crate::tim::reg::CCER | crate::tim::reg::CCMR1 | crate::tim::reg::CCMR2
                 ) {
                     self.rebuild_capture_routes();
-                    if (0..4).any(|source| {
-                        !old_sources[source]
-                            && (0..4).any(|ch| self.tim[index].input_source(ch) == Some(source))
-                    }) {
-                        for port in PortId::ALL {
-                            let i = port.index();
-                            let levels = self.gpio[i].pad_levels();
-                            for pin in 0..16 {
-                                if let Some((timer, source)) = self.timer_routes[i][pin]
-                                    && timer == index
-                                    && !old_sources[source]
-                                {
-                                    self.tim[index].prime_input(source, levels & (1 << pin) != 0);
-                                }
-                            }
-                        }
-                    }
                 }
                 if self.timer_channel_masks[index] != 0 {
                     self.refresh_timer_outputs(self.now, 1 << index);
