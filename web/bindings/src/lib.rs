@@ -213,49 +213,12 @@ impl EmulatorBridge {
         self.system.input_capabilities_json()
     }
 
-    #[cfg(feature = "scenario")]
     pub fn host_gpio_drives_json(&self) -> String {
-        let drives = self.system.scenario_board_ref().external_gpio_drive();
-        let mut result = String::from("{");
-        for pin in 0..64 {
-            let bit = 1u64 << pin;
-            if drives.drive & bit == 0 {
-                continue;
-            }
-            if result.len() > 1 {
-                result.push(',');
-            }
-            result.push_str(&format!(
-                "\"{pin}\":\"{}\"",
-                if drives.level & bit != 0 {
-                    "high"
-                } else {
-                    "low"
-                }
-            ));
-        }
-        result.push('}');
-        result
+        self.system.host_gpio_drives_json()
     }
 
-    #[cfg(feature = "scenario")]
     pub fn host_adc_inputs_json(&self) -> String {
-        let board = self.system.scenario_board_ref();
-        let mask = board.input_capabilities().adc_channels;
-        let mut result = String::from("{");
-        for channel in 0..32 {
-            if mask & (1u32 << channel) == 0 {
-                continue;
-            }
-            if let Some(mv) = board.host_adc_millivolts(channel) {
-                if result.len() > 1 {
-                    result.push(',');
-                }
-                result.push_str(&format!("\"{channel}\":{mv}"));
-            }
-        }
-        result.push('}');
-        result
+        self.system.host_adc_inputs_json()
     }
 
     pub fn set_adc_millivolts(&mut self, channel: u32, mv: u32) -> Result<(), JsValue> {

@@ -11,7 +11,6 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates, UartRxAccept};
 use essiun_core::board_io::BoardInput;
-#[cfg(feature = "scenario")]
 use essiun_core::board_io::BoardSignals;
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
@@ -50,25 +49,12 @@ web_fingerprint!(
     NucleoF411reSystem
 );
 
-/// Interactive input needs `BoardInput` in the default package too; only
-/// scenario signal observation remains feature-gated.
-#[cfg(not(feature = "scenario"))]
-pub(crate) trait WebBoard:
-    BoardSystem + BoardControl + BoardInput + SaveState + WebFirmwareFingerprint
-{
-}
-#[cfg(not(feature = "scenario"))]
-impl<T: BoardSystem + BoardControl + BoardInput + SaveState + WebFirmwareFingerprint> WebBoard
-    for T
-{
-}
-/// The scenario runner also needs `BoardSignals`.
-#[cfg(feature = "scenario")]
+/// `BoardSignals` is needed by the scenario runner and, in every build, to
+/// report the host GPIO drives and ADC inputs a restored state carries.
 pub(crate) trait WebBoard:
     BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint
 {
 }
-#[cfg(feature = "scenario")]
 impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint>
     WebBoard for T
 {
@@ -314,6 +300,48 @@ impl WebSystem {
     #[cfg(feature = "scenario")]
     pub(crate) fn scenario_board_ref(&self) -> &dyn WebBoard {
         self.board.as_ref()
+    }
+
+    pub fn host_gpio_drives_json(&self) -> String {
+        let drives = self.board.external_gpio_drive();
+        let mut result = String::from("{");
+        for pin in 0..64 {
+            let bit = 1u64 << pin;
+            if drives.drive & bit == 0 {
+                continue;
+            }
+            if result.len() > 1 {
+                result.push(',');
+            }
+            result.push_str(&format!(
+                "\"{pin}\":\"{}\"",
+                if drives.level & bit != 0 {
+                    "high"
+                } else {
+                    "low"
+                }
+            ));
+        }
+        result.push('}');
+        result
+    }
+
+    pub fn host_adc_inputs_json(&self) -> String {
+        let mask = self.board.input_capabilities().adc_channels;
+        let mut result = String::from("{");
+        for channel in 0..32 {
+            if mask & (1u32 << channel) == 0 {
+                continue;
+            }
+            if let Some(mv) = self.board.host_adc_millivolts(channel) {
+                if result.len() > 1 {
+                    result.push(',');
+                }
+                result.push_str(&format!("\"{channel}\":{mv}"));
+            }
+        }
+        result.push('}');
+        result
     }
 
     pub fn step_one(&mut self) -> bool {
@@ -705,6 +733,23 @@ mod tests {
                 .contains("8 MiB")
         );
         assert_eq!(target.save_state(true).unwrap(), before);
+    }
+
+    #[test]
+    fn host_inputs_survive_restore() {
+        let Some(elf) = BLINK_ELF.as_ref() else {
+            return;
+        };
+        let mut source = WebSystem::new("pico").unwrap();
+        source.load_elf(elf).unwrap();
+        source.drive_gpio(2, Some(true)).unwrap();
+        source.set_adc_millivolts(0, 1650).unwrap();
+        let mut target = WebSystem::new("pico").unwrap();
+        target
+            .restore_state(&source.save_state(false).unwrap())
+            .unwrap();
+        assert_eq!(target.host_gpio_drives_json(), r#"{"2":"high"}"#);
+        assert_eq!(target.host_adc_inputs_json(), r#"{"0":1650}"#);
     }
 
     #[test]
