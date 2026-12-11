@@ -18,6 +18,7 @@ pub mod bootrom;
 pub mod cpu;
 pub mod errata;
 pub mod exclusive;
+mod flash_elf;
 pub mod hstx;
 pub mod image_def;
 pub mod isa_spec;

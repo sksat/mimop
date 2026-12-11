@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_geometry() {
-        let mut state = Rp2350System::new().to_state();
+        let mut state = Rp2350System::new().to_state().unwrap();
         state.periph.io_bank0 = essiun_rp_common::io_bank::IoBank0::new(0x4002_8000, 47);
         assert!(matches!(
             Rp2350System::from_state(state),
@@ -86,7 +86,7 @@ mod tests {
                 schema_version: 1,
                 firmware_fingerprint: None,
             },
-            &source.to_state(),
+            &source.to_state().unwrap(),
         )
         .unwrap();
         let mut target = Rp2350System::new();
@@ -107,7 +107,7 @@ mod lenient_state_tests {
     fn corrupt_lenient_records_leave_target_unchanged() {
         let mut source = crate::system::Rp2350System::new();
         source.set_mmio_policy(MmioPolicy::Lenient);
-        let mut state = source.to_state();
+        let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
             block_name: "TBMAN".into(),
             block_base: 0x4016_0000,
@@ -154,7 +154,7 @@ mod lenient_state_tests {
     fn alias_value_key_is_rejected_without_changing_target() {
         let mut source = crate::system::Rp2350System::new();
         source.set_mmio_policy(MmioPolicy::Lenient);
-        let mut state = source.to_state();
+        let mut state = source.to_state().unwrap();
         state.lenient_mmio = Some(LenientMmioState {
             values: [(0x4016_2000, 0x1234_5678)].into(),
             warnings: vec![],

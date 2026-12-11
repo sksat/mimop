@@ -18,7 +18,8 @@ impl Rp2350System {
     #[inline(never)]
     fn reset_watchdog_domains(&mut self) {
         let domains = self.periph.sysctrl.psm.watchdog_reset_domains();
-        let e19_hang = self.e19_watchdog_hang
+        let e19_hang = matches!(self.boot_mode, bootrom::BootMode::DirectElf)
+            && self.e19_watchdog_hang
             && domains & ((1 << 0) | (1 << 23)) != 0
             && self.periph.sysctrl.psm.read(4) & !(1 << 24) != 0;
         let peripherals = self.periph.sysctrl.resets.read(4);
@@ -177,51 +178,57 @@ impl Rp2350System {
             self.halted = false;
             self.halt_reason = None;
             self.lockup = None;
-            let watchdog = &mut p.sysctrl.watchdog;
-            let magic = watchdog.scratch(4) == 0xb007_c0d3;
-            if magic {
-                watchdog.set_scratch(4, 0);
-            }
-            let valid = magic && watchdog.scratch(5) == watchdog.scratch(7) ^ 0x4ff8_3f2d;
-            if valid && watchdog.scratch(7) != 0xb007_c0d3 {
-                if watchdog.scratch(7) & 1 == 0 {
-                    // The ROM hangs this Arm core on a RISC-V-style PC.
-                    self.halted = true;
-                    self.halt_reason = Some("watchdog boot vector lacks Thumb bit".into());
-                } else {
-                    // The ROM resumes flash boot if this vector returns;
-                    // this HLE entry does not model that return path.
-                    core.reg.set_sp_main(watchdog.scratch(6));
-                    core.reg.set_pc(watchdog.scratch(7) & !1);
-                }
+            if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                core.reg.set_pc(rom.reset_pc());
+                core.reg.set_sp_main(rom.initial_sp_word() & !3);
             } else {
-                if valid {
-                    match watchdog.scratch(6) {
-                        4 => {} // FLASH_UPDATE continues through flash boot.
-                        2 => {
-                            self.halted = true;
-                            self.halt_reason = Some("watchdog BOOTSEL boot is not modelled".into());
-                        }
-                        3 => {
-                            self.halted = true;
-                            self.halt_reason =
-                                Some("watchdog RAM_IMAGE boot is not modelled".into());
-                        }
-                        _ => {
-                            self.halted = true;
-                            self.halt_reason = Some("unknown watchdog boot type".into());
+                let watchdog = &mut p.sysctrl.watchdog;
+                let magic = watchdog.scratch(4) == 0xb007_c0d3;
+                if magic {
+                    watchdog.set_scratch(4, 0);
+                }
+                let valid = magic && watchdog.scratch(5) == watchdog.scratch(7) ^ 0x4ff8_3f2d;
+                if valid && watchdog.scratch(7) != 0xb007_c0d3 {
+                    if watchdog.scratch(7) & 1 == 0 {
+                        // The ROM hangs this Arm core on a RISC-V-style PC.
+                        self.halted = true;
+                        self.halt_reason = Some("watchdog boot vector lacks Thumb bit".into());
+                    } else {
+                        // The ROM resumes flash boot if this vector returns;
+                        // this HLE entry does not model that return path.
+                        core.reg.set_sp_main(watchdog.scratch(6));
+                        core.reg.set_pc(watchdog.scratch(7) & !1);
+                    }
+                } else {
+                    if valid {
+                        match watchdog.scratch(6) {
+                            4 => {} // FLASH_UPDATE continues through flash boot.
+                            2 => {
+                                self.halted = true;
+                                self.halt_reason =
+                                    Some("watchdog BOOTSEL boot is not modelled".into());
+                            }
+                            3 => {
+                                self.halted = true;
+                                self.halt_reason =
+                                    Some("watchdog RAM_IMAGE boot is not modelled".into());
+                            }
+                            _ => {
+                                self.halted = true;
+                                self.halt_reason = Some("unknown watchdog boot type".into());
+                            }
                         }
                     }
-                }
-                if let Some(target) = self.boot_target {
-                    core.reg.set_pc(target.pc);
-                    core.reg.set_sp_main(target.sp);
-                    core.reg.msplim = target.msplim.unwrap_or(0);
-                    self.scs0.write(0xD08, target.vtor);
-                } else if !self.halted {
-                    self.halted = true;
-                    self.halt_reason =
-                        Some("watchdog flash boot without a loaded IMAGE_DEF target".into());
+                    if let Some(target) = self.boot_target {
+                        core.reg.set_pc(target.pc);
+                        core.reg.set_sp_main(target.sp);
+                        core.reg.msplim = target.msplim.unwrap_or(0);
+                        self.scs0.write(0xD08, target.vtor);
+                    } else if !self.halted {
+                        self.halted = true;
+                        self.halt_reason =
+                            Some("watchdog flash boot without a loaded IMAGE_DEF target".into());
+                    }
                 }
             }
         }
@@ -230,8 +237,13 @@ impl Rp2350System {
             self.nvic1 = Nvic::new();
             self.mpu1 = Mpu::new();
             self.scs1 = Scs::new();
-            self.core1_running = false;
-            self.boot_protocol = Core1BootProtocol::new();
+            self.core1_running = matches!(self.boot_mode, bootrom::BootMode::RomFlash(_));
+            if let bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                core.reg.set_pc(rom.reset_pc());
+                core.reg.set_sp_main(rom.initial_sp_word() & !3);
+            } else {
+                self.boot_protocol = Core1BootProtocol::new();
+            }
             self.event_register[1] = false;
             self.wfe_sleeping[1] = false;
             self.wfi_sleeping[1] = false;

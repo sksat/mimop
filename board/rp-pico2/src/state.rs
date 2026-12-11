@@ -18,6 +18,7 @@ struct BoardState {
 
 impl SaveState for Pico2System {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
+        self.system.rom_flash_state_unsupported()?;
         let Self {
             firmware_fingerprint,
             system,
@@ -32,7 +33,7 @@ impl SaveState for Pico2System {
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &BoardState {
-                soc: system.to_state(),
+                soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,

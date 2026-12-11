@@ -6,7 +6,7 @@
 //!
 //! Deviations from silicon, deliberate:
 //!
-//! - Words 0x0..0xF stay zero. We never execute the boot ROM: firmware is
+//! - In the default DirectElf path, words 0x0..0xF stay zero. Firmware is
 //!   entered with PC/SP/VTOR already set up, and existing fault tests rely
 //!   on an unvectored fault locking up when VTOR = 0.
 //! - `bootrom_state_reset` executes Thumb stores to release BOOTRAM locks
@@ -55,6 +55,101 @@ const ARM_FUNCTIONS: &[([u8; 2], &str)] = &[
     (*b"XM", "flash_select_xip_read_mode"),
     (*b"VB", "validate_ns_buffer"),
 ];
+
+/// Official release assets from pico-bootrom-rp2350.
+#[derive(Debug, PartialEq, Eq)]
+pub struct KnownBootRom {
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub version: u8,
+}
+
+pub const KNOWN_RP2350_ROMS: &[KnownBootRom] = &[
+    KnownBootRom {
+        name: "RP2350-A2 (pico-bootrom-rp2350 release A2)",
+        sha256: "196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191",
+        version: 2,
+    },
+    KnownBootRom {
+        name: "RP2350-A3 (pico-bootrom-rp2350 release A3)",
+        sha256: "da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c",
+        version: 3,
+    },
+    KnownBootRom {
+        name: "RP2350-A4 (pico-bootrom-rp2350 release A4)",
+        sha256: "c5f9c48c6539f043c423344a53ceaea3774dd1e4c337af49da741a5d259c84bc",
+        version: 4,
+    },
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BootRomError {
+    WrongSize(usize),
+    InvalidHeader,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BootRom {
+    bytes: Box<[u8]>,
+    sha256: [u8; 32],
+    sha256_hex: String,
+}
+
+impl BootRom {
+    pub fn new(bytes: impl AsRef<[u8]>) -> Result<Self, BootRomError> {
+        use sha2::{Digest, Sha256};
+        let bytes = bytes.as_ref();
+        if bytes.len() != ROM_SIZE {
+            return Err(BootRomError::WrongSize(bytes.len()));
+        }
+        let reset = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        if reset & 1 == 0
+            || reset & !1 >= ROM_SIZE as u32
+            || &bytes[0x10..0x12] != b"Mu"
+            || bytes[0x12] != 2
+            || bytes[0x13] == 0
+        {
+            return Err(BootRomError::InvalidHeader);
+        }
+        let sha256: [u8; 32] = Sha256::digest(bytes).into();
+        let sha256_hex = sha256.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Self {
+            bytes: bytes.into(),
+            sha256,
+            sha256_hex,
+        })
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    pub fn sha256(&self) -> [u8; 32] {
+        self.sha256
+    }
+    pub fn sha256_hex(&self) -> &str {
+        &self.sha256_hex
+    }
+    pub fn identify(&self) -> Option<&'static KnownBootRom> {
+        KNOWN_RP2350_ROMS
+            .iter()
+            .find(|r| r.sha256 == self.sha256_hex)
+    }
+    pub fn version(&self) -> u8 {
+        self.bytes[0x13]
+    }
+    pub fn initial_sp_word(&self) -> u32 {
+        u32::from_le_bytes(self.bytes[0..4].try_into().unwrap())
+    }
+    pub fn reset_pc(&self) -> u32 {
+        u32::from_le_bytes(self.bytes[4..8].try_into().unwrap()) & !1
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BootMode {
+    #[default]
+    DirectElf,
+    RomFlash(BootRom),
+}
 
 /// Identify a ROM BKPT stub by its fetch address.
 pub fn unimplemented_function_at(pc: u32) -> Option<([u8; 2], &'static str)> {
@@ -432,5 +527,231 @@ mod tests {
         let bytes = std::fs::read(bin).expect("assembled binary");
         let end = STUB_OFFSET + ARM_FUNCTIONS.len() * 2;
         assert_eq!(&ROM_IMAGE[..end], &bytes[..end]);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn image() -> Vec<u8> {
+        let mut bytes = vec![0; ROM_SIZE];
+        bytes[..4].copy_from_slice(&0xf000_0000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0xa1u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        bytes
+    }
+
+    #[test]
+    fn validates_header_without_restricting_initial_sp() {
+        assert_eq!(BootRom::new([]), Err(BootRomError::WrongSize(0)));
+        let rom = BootRom::new(image()).unwrap();
+        assert_eq!(rom.initial_sp_word(), 0xf000_0000);
+        assert_eq!(rom.reset_pc(), 0xa0);
+        assert_eq!(rom.version(), 4);
+        assert_eq!(rom.identify(), None);
+        assert_eq!(rom.sha256_hex().len(), 64);
+        assert_eq!(
+            rom.sha256_hex(),
+            rom.sha256()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        for offset in [4, 0x10, 0x12, 0x13] {
+            let mut bad = image();
+            bad[offset] = 0;
+            assert_eq!(BootRom::new(bad), Err(BootRomError::InvalidHeader));
+        }
+    }
+
+    #[test]
+    fn known_releases_have_distinct_hashes() {
+        let mut seen = std::collections::HashSet::new();
+        assert_eq!(KNOWN_RP2350_ROMS.len(), 3);
+        for (index, known) in KNOWN_RP2350_ROMS.iter().enumerate() {
+            assert_eq!(known.version, index as u8 + 2);
+            assert_eq!(known.sha256.len(), 64);
+            assert!(
+                known
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert!(seen.insert(known.sha256));
+        }
+    }
+
+    #[test]
+    fn mode_selection_checks_stepping_and_cannot_switch_back() {
+        let mut sys = crate::system::Rp2350System::new();
+        let mut bad = image();
+        bad[0x13] = 2;
+        let err = sys
+            .set_boot_mode(BootMode::RomFlash(BootRom::new(bad).unwrap()))
+            .unwrap_err();
+        assert!(err.contains("A2") && err.contains("A4") && err.contains("--stepping"));
+        sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+            .unwrap();
+        assert!(
+            sys.set_boot_mode(BootMode::DirectElf)
+                .unwrap_err()
+                .contains("recreate")
+        );
+    }
+
+    fn tiny_elf(base: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x2004_2000u32.to_le_bytes());
+        data.extend_from_slice(&(base + 9).to_le_bytes());
+        data.extend_from_slice(&0xbf00u16.to_le_bytes());
+        let mut elf = Vec::new();
+        elf.extend_from_slice(b"\x7fELF\x01\x01\x01\x00");
+        elf.extend_from_slice(&[0; 8]);
+        elf.extend_from_slice(&2u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&52u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&52u16.to_le_bytes());
+        elf.extend_from_slice(&32u16.to_le_bytes());
+        elf.extend_from_slice(&1u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&84u32.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&base.to_le_bytes());
+        elf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&5u32.to_le_bytes());
+        elf.extend_from_slice(&4u32.to_le_bytes());
+        elf.extend_from_slice(&data);
+        elf
+    }
+
+    #[test]
+    fn rom_flash_resets_both_cores_and_loads_flash_without_changing_pc() {
+        use crate::system::CpuCore;
+        let mut sys = crate::system::Rp2350System::new();
+        sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+            .unwrap();
+        assert!(sys.core1_is_running());
+        assert!(sys.bus.xip().as_slice().iter().all(|&b| b == 0xff));
+        assert_eq!(sys.bus.rom().read8(0x10), Some(b'M'));
+        for core in [&sys.core0, &sys.core1] {
+            let CpuCore::Arm(core) = core else {
+                panic!("expected Arm")
+            };
+            assert_eq!(core.reg.pc(), 0xa0);
+            assert_eq!(core.reg.sp_main(), 0xf000_0000);
+            assert_eq!(core.reg.msplim, 0);
+        }
+        assert_eq!(sys.scs0.vtor(), 0);
+        assert_eq!(sys.scs1.vtor(), 0);
+        sys.load_flash_bytes(0x1000_0100, &[1, 2, 3]).unwrap();
+        assert_eq!(sys.bus.xip().read8(0x1000_0101), Some(2));
+        assert!(sys.load_flash_bytes(0x0fff_ffff, &[1]).is_err());
+        assert!(sys.set_boot_mode(BootMode::DirectElf).is_err());
+        sys.load_elf(&tiny_elf(0x1000_0000)).unwrap();
+        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(0));
+        let CpuCore::Arm(core) = &sys.core0 else {
+            panic!("expected Arm")
+        };
+        assert_eq!(core.reg.pc(), 0xa0);
+        assert!(sys.load_elf(&tiny_elf(0x2000_0000)).is_err());
+        sys.debug_reset();
+        for core in [&sys.core0, &sys.core1] {
+            let CpuCore::Arm(core) = core else {
+                panic!("expected Arm")
+            };
+            assert_eq!(core.reg.pc(), 0xa0);
+        }
+    }
+
+    #[test]
+    fn direct_elf_and_riscv_selection() {
+        use crate::system::{Arch, ArchSel, CpuCore};
+        let mut direct = crate::system::Rp2350System::new();
+        direct.load_elf(&tiny_elf(0x2000_0000)).unwrap();
+        let CpuCore::Arm(core) = &direct.core0 else {
+            panic!("expected Arm")
+        };
+        assert_eq!(core.reg.pc(), 0x2000_0008);
+        assert!(
+            direct
+                .set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+                .is_err()
+        );
+        let mut rv = crate::system::Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        assert!(
+            rv.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+                .unwrap_err()
+                .contains("Arm cores only")
+        );
+    }
+
+    #[test]
+    fn watchdog_restart_uses_rom_vectors_and_state_is_refused() {
+        use crate::system::CpuCore;
+        use essiun_core::state::SaveState;
+        let mut sys = crate::system::Rp2350System::new();
+        sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+            .unwrap();
+        assert!(
+            sys.save_state()
+                .unwrap_err()
+                .to_string()
+                .contains("RomFlash state is not supported yet")
+        );
+        assert!(
+            sys.fork()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("RomFlash state is not supported yet")
+        );
+        if let CpuCore::Arm(core) = &mut sys.core0 {
+            core.reg.set_pc(0x1234);
+        }
+        if let CpuCore::Arm(core) = &mut sys.core1 {
+            core.reg.set_pc(0x5678);
+        }
+        sys.periph.sysctrl.psm.write(
+            8,
+            (1 << 23) | (1 << 24),
+            essiun_rp_common::write_kind::WriteKind::Normal,
+        );
+        sys.inject_watchdog_reset();
+        for core in [&sys.core0, &sys.core1] {
+            let CpuCore::Arm(core) = core else {
+                panic!("expected Arm")
+            };
+            assert_eq!(core.reg.pc(), 0xa0);
+        }
+        assert!(sys.core1_is_running());
+        assert!(!sys.is_halted());
+    }
+
+    #[test]
+    fn real_a4_rom_is_identified_when_supplied() {
+        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+            return;
+        };
+        let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        assert!(rom.identify().unwrap().name.contains("A4"));
+        let mut sys = crate::system::Rp2350System::new();
+        sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
+        if let crate::system::CpuCore::Arm(core) = &sys.core0 {
+            assert_eq!(core.reg.pc(), 0xa0);
+        } else {
+            panic!("expected Arm core");
+        }
     }
 }

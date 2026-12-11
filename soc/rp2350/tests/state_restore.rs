@@ -148,7 +148,7 @@ fn failed_restore_is_atomic() {
             schema_version: 1,
             firmware_fingerprint: None,
         },
-        &source.to_state(),
+        &source.to_state().unwrap(),
     )
     .unwrap();
     let wrong_schema = encode_state(
@@ -158,7 +158,7 @@ fn failed_restore_is_atomic() {
             schema_version: 3,
             firmware_fingerprint: None,
         },
-        &source.to_state(),
+        &source.to_state().unwrap(),
     )
     .unwrap();
     let mut corrupt = good.clone();
@@ -470,8 +470,8 @@ fn running_pwm_round_trip_across_batch_windows() {
         while reference.current_tick.0 < split {
             reference.step_one();
         }
-        batched = Rp2350System::from_state(batched.to_state()).unwrap();
-        reference = Rp2350System::from_state(reference.to_state()).unwrap();
+        batched = Rp2350System::from_state(batched.to_state().unwrap()).unwrap();
+        reference = Rp2350System::from_state(reference.to_state().unwrap()).unwrap();
         for target in [84, 91, 143, 299, 600] {
             batched.run_until(Tick(target));
             while reference.current_tick.0 < target {

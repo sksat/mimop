@@ -54,6 +54,12 @@ impl Pico2System {
         board.system = system;
         Ok(board)
     }
+    pub fn with_boot_mode(mode: essiun_rp2350::bootrom::BootMode) -> Result<Self, String> {
+        let mut board = Self::new();
+        board.system.set_boot_mode(mode)?;
+        Ok(board)
+    }
+
     pub fn new() -> Self {
         Self {
             system: Rp2350System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
@@ -108,9 +114,11 @@ impl BoardSystem for Pico2System {
         // These are host configuration, not SoC state: keep them.
         let fault_policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
+        let boot_mode = self.system.boot_mode().clone();
         self.system =
             Rp2350System::with_arch_and_errata(self.system.arch_sel(), self.system.errata_config())
                 .expect("preserved RP2350 errata");
+        self.system.set_boot_mode(boot_mode)?;
         self.system.set_fault_policy(fault_policy);
         self.system.set_mmio_policy(mmio_policy);
         self.system

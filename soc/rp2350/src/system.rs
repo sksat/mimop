@@ -915,6 +915,8 @@ pub struct Rp2350System {
     irq_lines: [u64; 2],
     /// Multicore boot protocol state machine (drives Core 1 launch).
     boot_protocol: Core1BootProtocol,
+    boot_mode: bootrom::BootMode,
+    image_loaded: bool,
     pub(crate) boot_target: Option<image_def::BootTarget>,
     /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
     /// Step 2). Owned here rather than in each `CpuState` because core 0's
@@ -1830,6 +1832,8 @@ impl Rp2350System {
             wfi_sleeping: [false; 2],
             irq_lines: [0; 2],
             boot_protocol: Core1BootProtocol::new(),
+            boot_mode: bootrom::BootMode::DirectElf,
+            image_loaded: false,
             boot_target: None,
             rcp: Rcp::default(),
             global_monitor: GlobalMonitor::new(),
@@ -2025,7 +2029,13 @@ impl Rp2350System {
     /// its metadata — notably not from ELF `e_entry`, which pico-sdk uses
     /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+        if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            let result = crate::flash_elf::load_flash_elf(&mut self.bus, elf_data)?;
+            self.image_loaded = true;
+            return Ok(result);
+        }
         let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
         }
@@ -2059,6 +2069,121 @@ impl Rp2350System {
             CpuCore::RiscV => {}
         }
         Ok(result)
+    }
+
+    pub fn boot_mode(&self) -> &bootrom::BootMode {
+        &self.boot_mode
+    }
+
+    pub fn set_boot_mode(&mut self, mode: bootrom::BootMode) -> Result<(), String> {
+        if self.image_loaded {
+            return Err("boot mode must be selected before loading an image".into());
+        }
+        if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_))
+            && matches!(mode, bootrom::BootMode::DirectElf)
+        {
+            return Err("a system with a mapped boot ROM must be recreated for DirectElf".into());
+        }
+        if let bootrom::BootMode::RomFlash(rom) = &mode {
+            if self.arch_sel() != ArchSel::default() {
+                return Err("RomFlash supports Arm cores only".into());
+            }
+            let selected = self.variant.bootrom_version();
+            if rom.version() != selected {
+                let name = |v| match v {
+                    2 => "A2",
+                    3 => "A3",
+                    4 => "A4",
+                    _ => "unknown",
+                };
+                return Err(format!(
+                    "boot ROM version {} ({}) differs from selected RP2350 stepping {} (ROM version {}); use --stepping",
+                    rom.version(),
+                    name(rom.version()),
+                    name(selected),
+                    selected
+                ));
+            }
+        }
+        if let bootrom::BootMode::RomFlash(rom) = &mode {
+            self.bus.rom_mut().load(0, rom.bytes());
+            let size = self.bus.xip().size();
+            self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
+            self.boot_target = None;
+            self.reset_rom_cores(rom);
+        }
+        self.boot_mode = mode;
+        Ok(())
+    }
+
+    fn reset_rom_cores(&mut self, rom: &bootrom::BootRom) {
+        for (core, nvic, mpu, scs) in [
+            (
+                &mut self.core0,
+                &mut self.nvic0,
+                &mut self.mpu0,
+                &mut self.scs0,
+            ),
+            (
+                &mut self.core1,
+                &mut self.nvic1,
+                &mut self.mpu1,
+                &mut self.scs1,
+            ),
+        ] {
+            if let CpuCore::Arm(state) = core {
+                *state = CpuState::default();
+                state.reg.set_sp_main(rom.initial_sp_word() & !3);
+                state.reg.set_pc(rom.reset_pc());
+            }
+            *nvic = Nvic::new();
+            *mpu = Mpu::new();
+            *scs = Scs::new();
+        }
+        self.core1_running = true;
+        self.event_register = [false; 2];
+        self.wfe_sleeping = [false; 2];
+        self.wfi_sleeping = [false; 2];
+        self.halted = false;
+        self.halt_reason = None;
+        self.lockup = None;
+        self.decode_cache = DecodeCache::new();
+        self.global_monitor = GlobalMonitor::new();
+        self.rcp = Rcp::default();
+        self.poll_ff_armed = false;
+        self.poll_ff_backoff = PollFfBackoff::default();
+        self.poll_lap_cache = None;
+    }
+
+    pub fn debug_reset(&mut self) {
+        if let bootrom::BootMode::RomFlash(rom) = self.boot_mode.clone() {
+            self.reset_rom_cores(&rom);
+        }
+    }
+
+    pub fn load_flash_bytes(&mut self, address: u32, data: &[u8]) -> Result<(), String> {
+        let offset = address
+            .checked_sub(0x1000_0000)
+            .ok_or("flash load outside RP2350 XIP array")? as usize;
+        if offset
+            .checked_add(data.len())
+            .is_none_or(|end| end > self.bus.xip().size())
+        {
+            return Err("flash load outside RP2350 XIP array".into());
+        }
+        self.bus.xip_mut().load(address, data);
+        self.image_loaded = true;
+        Ok(())
+    }
+
+    pub fn rom_flash_state_unsupported(&self) -> Result<(), essiun_core::state::StateError> {
+        if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+            Err(essiun_core::state::StateError::Unsupported(
+                "RomFlash state is not supported yet".into(),
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     /// Report model leniencies used while running this system.
@@ -12732,6 +12857,7 @@ impl essiun_core::state::SaveState for Rp2350System {
         &self,
         codec: essiun_core::state::StateCodec,
     ) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        self.rom_flash_state_unsupported()?;
         essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-rp2350",
@@ -12740,7 +12866,7 @@ impl essiun_core::state::SaveState for Rp2350System {
                 schema_version: crate::state::RP2350_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
-            &self.to_state(),
+            &self.to_state()?,
             codec,
         )
     }
@@ -12765,7 +12891,8 @@ impl essiun_core::state::SaveState for Rp2350System {
 }
 
 impl Rp2350System {
-    pub fn to_state(&self) -> crate::state::Rp2350State {
+    pub fn to_state(&self) -> Result<crate::state::Rp2350State, essiun_core::state::StateError> {
+        self.rom_flash_state_unsupported()?;
         let Self {
             variant,
             errata,
@@ -12790,6 +12917,8 @@ impl Rp2350System {
             wfi_sleeping,
             irq_lines,
             boot_protocol,
+            boot_mode: _,
+            image_loaded: _,
             boot_target,
             rcp,
             global_monitor,
@@ -12858,7 +12987,7 @@ impl Rp2350System {
             pio2,
             hstx,
         ); // every peripheral is retained in the typed aggregate
-        crate::state::Rp2350State {
+        Ok(crate::state::Rp2350State {
             variant: *variant,
             errata: *errata,
             e19_watchdog_hang: *e19_watchdog_hang,
@@ -12891,7 +13020,7 @@ impl Rp2350System {
             current_tick: *current_tick,
             halted: *halted,
             halt_reason: halt_reason.clone(),
-        }
+        })
     }
 
     pub fn from_state(
@@ -13003,6 +13132,7 @@ impl Rp2350System {
 
     /// Fork architectural state; host HSTX trace recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
-        Self::from_state(self.to_state())
+        self.rom_flash_state_unsupported()?;
+        Self::from_state(self.to_state()?)
     }
 }

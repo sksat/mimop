@@ -63,6 +63,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Raspberry Pi RP2350 A2/A3/A4 boot ROM (BSD-3-Clause)
+
+The official `bootrom-combined.bin` assets from the
+[`pico-bootrom-rp2350`](https://github.com/raspberrypi/pico-bootrom-rp2350)
+A2, A3 and A4 release tags are fetched by `scripts/fetch-rp2350-bootrom.sh`.
+They are not committed or redistributed with essiun. SHA-256 values are:
+
+- A2: `196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191`
+- A3: `da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c`
+- A4: `c5f9c48c6539f043c423344a53ceaea3774dd1e4c337af49da741a5d259c84bc`
+
+The Raspberry Pi forks of the `armulet` and `sweet-b` submodules are
+BSD-3-Clause and are compiled into the ROM image. The RP2350 tree does not
+contain the `mufplib` files excluded by the repository licence. The complete
+`LICENSE.TXT` notice is:
+
+```text
+NOTE: this license applies to the contents of this repository, EXCLUDING the contents of the files bootrom/mufplib.S
+and bootrom/mufplib-double.S, which are licensed separately:
+
+Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Raspberry Pi RP2040 B2 boot ROM source (BSD-3-Clause; mufplib exception)
 
 `third_party/pico-bootrom-rp2040/` is a git submodule of
@@ -76,6 +119,8 @@ B0/B1/B2 release images (`<tag>.elf` assets of the repository's `b0`, `b1` and
 pinned SHA-256 values. Both scripts require the user to acknowledge the mufplib
 licence below first; neither image is committed or redistributed by essiun.
 The repository's `LICENSE.TXT`, verbatim, is:
+
+
 
 ```text
 NOTE: this license applies to the contents of this repository, EXCLUDING the contents of the files bootrom/mufplib.S
