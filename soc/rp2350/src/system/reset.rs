@@ -35,6 +35,8 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
+        self.periph.pwm.end_lazy(self.current_tick.0);
+        self.periph.quiet_pwm = (0, 0);
         let peripherals = if domains & (1 << 4) != 0 {
             sysctrl::RESETS_MASK
         } else {

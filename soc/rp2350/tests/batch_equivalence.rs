@@ -46,6 +46,207 @@ fn parked_loop() -> Rp2350System {
     park(Rp2350System::new())
 }
 
+#[test]
+fn pwm_routed_edges_batch_and_match_each_tick() {
+    for phase_correct in [false, true] {
+        for inverted_a in [false, true] {
+            let make = || {
+                let mut sys = parked_loop();
+                sys.periph.io_bank0.write(0x4002_8004, 4);
+                sys.periph.io_bank0.write(0x4002_800c, 4);
+                let pwm = sys.periph.pwm_mut();
+                pwm.write(0x04, 2 << 4);
+                pwm.write(0x0c, 3 | (5 << 16));
+                pwm.write(0x10, 7);
+                pwm.write(
+                    0,
+                    1 | ((phase_correct as u32) << 1) | ((inverted_a as u32) << 2),
+                );
+                sys
+            };
+            compare_every_tick_n(make, 100);
+            let mut probe = make();
+            probe.run_until(Tick(2000));
+            assert!(
+                probe.batched_ticks() > 500,
+                "PWM edges should leave quiet ticks batched"
+            );
+            assert!(!probe.periph.pwm().is_lazy());
+            let (mut reference, mut candidate) = (make(), make());
+            for _ in 0..2000 {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(2000));
+            assert_same(&reference, &candidate, "PWM routed edges");
+        }
+    }
+}
+
+#[test]
+fn pwm_unrouted_long_window_batches() {
+    let make = || {
+        let mut sys = parked_loop();
+        let pwm = sys.periph.pwm_mut();
+        pwm.write(0x04, 4 << 4);
+        pwm.write(0x10, 0xffff);
+        pwm.write(0, 1);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(100_000));
+    assert!(probe.batched_ticks() >= 99_000);
+    assert!(!probe.periph.pwm().is_lazy());
+    let (mut reference, mut candidate) = (make(), make());
+    for _ in 0..100_000 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(100_000));
+    assert_same(&reference, &candidate, "PWM unrouted");
+}
+
+#[test]
+fn pwm_cpu_register_access_flushes_quiet_ticks() {
+    for (offset, instruction, value) in [
+        (0x08, 0x6801, 0),    // CTR read
+        (0xf4, 0x6801, 0),    // INTR read
+        (0x0c, 0x6001, 9),    // CC write
+        (0x200c, 0x6001, 8),  // CC SET alias
+        (0x10, 0x8001, 11),   // TOP halfword write
+        (0x04, 0x7001, 0x20), // DIV byte write
+        (0x08, 0x6001, 5),    // CTR write
+        (0x00, 0x6001, 0x81), // PH_ADV
+        (0x00, 0x6001, 0x41), // PH_RET
+        (0xf0, 0x6001, 0),    // global EN
+    ] {
+        let make = || {
+            let mut sys = parked_loop();
+            let pwm = sys.periph.pwm_mut();
+            pwm.write(0x04, 4 << 4);
+            pwm.write(0x10, 0xffff);
+            pwm.write(0, 1);
+            let mut code = vec![0xbf00; 40];
+            code.extend([0x2100 | value as u16, instruction, 0xe7fe]);
+            load(&code, 0x2000_0000, &mut sys);
+            cpu(&mut sys, 0).reg.r[0] = 0x400a_8000 + offset;
+            sys
+        };
+        compare_every_tick_n(make, 64);
+        let mut probe = make();
+        probe.run_until(Tick(100));
+        assert!(probe.batched_ticks() > 30, "offset {offset:#x}");
+        assert!(!probe.periph.pwm().is_lazy());
+    }
+}
+
+#[test]
+fn pwm_b_pin_divmode_refuses_batch() {
+    let make = || {
+        let mut sys = parked_loop();
+        let pwm = sys.periph.pwm_mut();
+        pwm.write(0x10, 7);
+        pwm.write(0, 1 | (1 << 4));
+        sys
+    };
+    compare_every_tick_n(make, 64);
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert_eq!(probe.batched_ticks(), 0);
+}
+
+#[test]
+fn pwm_dma_cc_write_escapes_and_matches() {
+    let make = || {
+        let mut sys = dma_case(0x2000_0100, 0x400a_800c, 1, 2, 0x3f);
+        let pwm = sys.periph.pwm_mut();
+        pwm.write(0x04, 4 << 4);
+        pwm.write(0x10, 0xffff);
+        pwm.write(0, 1);
+        sys
+    };
+    compare_every_tick_n(make, 10);
+    let mut probe = make();
+    probe.run_until(Tick(20));
+    assert!(probe.batch_exits() > 0);
+    assert!(!probe.periph.pwm().is_lazy());
+}
+
+#[test]
+fn pio_waits_on_pwm_pad_while_cpu_batches() {
+    let make = || {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 4);
+        let pwm = sys.periph.pwm_mut();
+        pwm.write(0x04, 2 << 4);
+        pwm.write(0x0c, 3);
+        pwm.write(0x10, 7);
+        pwm.write(0, 1);
+        arm_pio(&mut sys.periph.pio0, &[0x20a0, 0x2020], 1, 0, Tick(0));
+        sys.step_one();
+        sys
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    let start = reference.current_tick().0;
+    for tick in start + 1..=start + 100 {
+        reference.step_one();
+        candidate.run_until(Tick(tick));
+        assert_same(&reference, &candidate, &format!("PWM PIO tick {tick}"));
+    }
+    let mut probe = make();
+    probe.run_until(Tick(1000));
+    assert!(probe.batched_ticks() > 500);
+    assert!(!probe.periph.pwm().is_lazy());
+}
+
+#[test]
+fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
+    else {
+        return;
+    };
+    for bank in 0..2 {
+        let make = || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            for _ in 0..1000 {
+                sys.step_one();
+            }
+            assert!(sys.periph.pwm().slice_enabled(4));
+            sys.periph.pwm_mut().write(4 * 0x14 + 0x10, 31);
+            if bank == 1 {
+                sys.periph.pwm_mut().write(0xf8, 0);
+                sys.periph.pwm_mut().write(0x104, 1 << 4);
+                sys.nvic0.write_reg(0x100, 1 << 9);
+            }
+            sys
+        };
+        let (mut reference, mut candidate) = (make(), make());
+        let start = reference.current_tick().0;
+        for tick in start + 1..=start + 500 {
+            reference.step_one();
+            candidate.run_until(Tick(tick));
+            assert_same(
+                &reference,
+                &candidate,
+                &format!("PWM IRQ bank {bank} tick {tick}"),
+            );
+        }
+        let mut probe = make();
+        probe.run_until(Tick(start + 500));
+        assert!(
+            probe.batched_ticks() > 150,
+            "bank {bank} batched {} tick {} halted {} reason {:?} irq {} {}",
+            probe.batched_ticks(),
+            probe.current_tick().0,
+            probe.is_halted(),
+            probe.halt_reason(),
+            probe.periph.pwm().irq_line(0),
+            probe.periph.pwm().irq_line(1)
+        );
+        assert!(candidate.periph.pwm().read(4 * 0x14 + 0x0c) != 0);
+        assert!(!candidate.periph.pwm().is_lazy());
+    }
+}
+
 /// The A4 default with both DMA errata forced off, so the erratum-free branches
 /// of the settle path are compared against `step_one` too.
 fn parked_loop_dma_errata_off() -> Rp2350System {

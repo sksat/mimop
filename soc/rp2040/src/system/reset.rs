@@ -60,6 +60,7 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn apply_reset_domains(&mut self, domains: u32, peripherals: u32, watchdog: bool) {
+        self.periph.pwm.end_lazy(self.current_tick.0);
         let now = self.current_tick;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();

@@ -96,7 +96,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     // Arithmetic decode and execution.
     ("rp2040", "arith_loop", "run_until", "c", Path::Fused(90.0)),
     // PWM LED fade: wrap IRQ every 262144 ticks, CPU loop otherwise.
-    ("rp2040", "pwm_fade", "run_until", "c", Path::Any),
+    ("rp2040", "pwm_fade", "run_until", "c", Path::Fused(90.0)),
     // Instruction cache misses and decode.
     (
         "rp2040",
@@ -258,7 +258,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::Fused(90.0),
     ),
     // PWM LED fade: wrap IRQ every 262144 ticks, CPU loop otherwise.
-    ("rp2350", "pwm_fade", "run_until", "m33_c", Path::Any),
+    (
+        "rp2350",
+        "pwm_fade",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     (
         "rp2350",
         "fp_loop",

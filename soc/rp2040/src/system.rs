@@ -3241,6 +3241,8 @@ impl Rp2040System {
         // counter inside observe_b_pin (step is a no-op for those modes). A
         // counter edge may change a PWM-driven output pin, so mark GPIO dirty.
         if self.periph.pwm.has_any_enabled() {
+            // This tail steps current_tick before incrementing it.
+            self.periph.pwm.end_lazy(current_tick.0);
             self.observe_pwm_b_pins();
         }
         if self.periph.pwm.needs_stepping() {
@@ -3356,7 +3358,12 @@ impl Rp2040System {
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
+                    if self.periph.pwm.has_any_enabled() {
+                        self.periph.pwm.begin_lazy(start);
+                    }
                     let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
+                    self.periph.pwm.end_lazy(self.current_tick.0);
+                    debug_assert!(!self.periph.pwm.is_lazy());
                     if dma_escape
                         && self.current_tick.0 - start <= Self::SHORT_BATCH_TICKS
                         && self.current_tick < end
@@ -4251,12 +4258,22 @@ impl Rp2040System {
                     || nvic_busy(&self.core1.scs.nvic)
                     || self.core1.scs.scb.pending() != 0))
             || self.effects.gpio_dirty
-            || self.periph.pwm.has_any_enabled()
+            || self.periph.pwm.has_enabled_b_pin_divmode()
         {
             return None;
         }
         let now = self.current_tick.0;
         let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
+        if self.periph.pwm.has_any_enabled()
+            && let Some(steps) = self
+                .periph
+                .pwm
+                .next_event(self.periph.io_bank0.func_mask(4))
+        {
+            // end is exclusive: the event's step belongs to tick now+steps-1.
+            end = end.min(now.saturating_add(steps.saturating_sub(1)));
+        }
+
         end = end.min(self.next_system_deadline);
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
@@ -5804,7 +5821,10 @@ impl Rp2040System {
             }
             // debug_read peeks the FIFO instead of popping it.
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.debug_read(offset)),
-            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.debug_read(offset)),
+            MmioRegion::Pwm { offset, .. } => {
+                debug_assert!(!self.periph.pwm.is_lazy());
+                Some(self.periph.pwm.debug_read(offset))
+            }
             MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.debug_read(offset)),
             // read() is non-destructive for every offset incl. DR (peeks).
             MmioRegion::Uart { index, offset, .. } => {
@@ -6370,7 +6390,10 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
-            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
+            MmioRegion::Pwm { offset, .. } => {
+                self.periph.pwm.sync_lazy(self.current_tick.0);
+                Some(self.periph.pwm.read(offset))
+            }
             MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.current_tick.0);
@@ -6464,6 +6487,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {
+                self.periph.pwm.sync_lazy(self.current_tick.0);
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -6883,7 +6907,10 @@ impl<'a> SystemBus<'a> {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
-            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
+            MmioRegion::Pwm { offset, .. } => {
+                self.periph.pwm.sync_lazy(self.current_tick.0);
+                Some(self.periph.pwm.read(offset))
+            }
             MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.current_tick.0);
@@ -7013,6 +7040,7 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {
+                self.periph.pwm.sync_lazy(self.current_tick.0);
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -9480,6 +9508,17 @@ mod tests {
     }
 
     // --- PWM integration tests ---
+
+    #[test]
+    fn pwm_batch_anchor_is_flushed_on_return() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xe7fe]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.periph.pwm.write(0, 1);
+        sys.run_until(Tick(1000));
+        assert!(!sys.periph.pwm.is_lazy());
+        assert!(sys.batched_ticks() > 900);
+    }
 
     /// PWM base 0x40050000 decodes to the PWM region (not unmapped / stub).
     #[test]

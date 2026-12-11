@@ -136,8 +136,8 @@ Valgrind installation, crate build, firmware build, and path guards remain
 blocking. The previous `perf_event` counts in DESIGN.md are a different metric.
 
 Path guards also require the expected emulator fast path: single-core RP
-`run_until` workloads use fused quiet ticks, except RP2040 and RP2350
-`pwm_fade`, which allow any path while enabled PWM slices prevent batching.
+`run_until` workloads use fused quiet ticks, including RP2040 and RP2350
+`pwm_fade` between PWM output and wrap IRQ deadlines.
 RP2040 and RP2350 `pio_uart_tx` and `pio_ws2812` must fast-forward their PIO
 polling loops, RP2040
 `timer_busy_wait` and `timer_busy_wait64` must fast-forward their TIMER

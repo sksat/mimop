@@ -41,7 +41,7 @@ impl Peripherals {
 
     /// Access policy for APB blocks shared by the CPU and DMA buses.
     /// Additional blocks can be added as arms without changing either bus.
-    pub(super) fn apb_read(&mut self, region: MmioRegion) -> Option<u32> {
+    pub(super) fn apb_read(&mut self, region: MmioRegion, tick: Tick) -> Option<u32> {
         match region {
             MmioRegion::Spi { index, offset, .. } => {
                 let spi = self.spi_mut(index);
@@ -62,7 +62,10 @@ impl Peripherals {
                 })
             }
             MmioRegion::Adc { offset, .. } => Some(self.adc.read(offset)),
-            MmioRegion::Pwm { offset, .. } => Some(self.pwm.read(offset)),
+            MmioRegion::Pwm { offset, .. } => {
+                self.pwm.sync_lazy(tick.0);
+                Some(self.pwm.read(offset))
+            }
             _ => None,
         }
     }
@@ -114,6 +117,7 @@ impl Peripherals {
                 true
             }
             MmioRegion::Pwm { offset, write_kind } => {
+                self.pwm.sync_lazy(tick.0);
                 self.mark_apb_active();
                 self.pwm_written = true;
                 let effective = if write_kind == WriteKind::Normal {
@@ -196,6 +200,7 @@ impl Peripherals {
                     }
                 }
                 MmioRegion::Pwm { offset, .. } => {
+                    self.pwm.sync_lazy(tick.0);
                     if offset == 0xf4 {
                         0
                     } else {

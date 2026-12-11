@@ -15,6 +15,15 @@ fn parked() -> Rp2350System {
     sys
 }
 
+#[test]
+fn pwm_batch_anchor_is_flushed_on_return() {
+    let mut sys = parked();
+    sys.periph.pwm_mut().write(0, 1);
+    sys.run_until(Tick(1000));
+    assert!(!sys.periph.pwm().is_lazy());
+    assert!(sys.batched_ticks() > 900);
+}
+
 fn cpu_narrow_write(sys: &mut Rp2350System, address: u32, value: u32, width: u32) {
     let mut effects = BusEffects::default();
     let mut bus = SystemBus {

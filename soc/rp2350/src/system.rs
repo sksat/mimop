@@ -674,6 +674,9 @@ pub struct Peripherals {
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
     /// (clk_hstx == clk_sys) — see `crate::hstx`.
     pub hstx: Hstx,
+    /// PWM pad drive is constant until this quiet window's event deadline.
+    #[serde(skip)]
+    quiet_pwm: (u64, u64),
 }
 
 impl essiun_core::state::RestoreState for crate::timer::Timer {
@@ -697,6 +700,7 @@ impl essiun_core::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             pwm_written: _,
+            quiet_pwm: _,
             sysctrl,
             sio,
             io_bank0,
@@ -726,6 +730,7 @@ impl essiun_core::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             pwm_written: _,
+            quiet_pwm,
             sysctrl,
             sio,
             io_bank0,
@@ -745,6 +750,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             hstx,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        *quiet_pwm = (0, 0);
         rebuild!(
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
             pio0, pio1, pio2, hstx
@@ -774,6 +780,7 @@ impl Peripherals {
         &self.adc
     }
     pub fn pwm(&self) -> &Pwm {
+        debug_assert!(!self.pwm.is_lazy());
         &self.pwm
     }
 
@@ -798,6 +805,7 @@ impl Peripherals {
         &mut self.adc
     }
     pub fn pwm_mut(&mut self) -> &mut Pwm {
+        debug_assert!(!self.pwm.is_lazy());
         self.mark_apb_active();
         self.pwm_written = true;
         &mut self.pwm
@@ -1012,10 +1020,8 @@ fn resolve_gpio_with(
     resolve_gpio_inner::<true>(periph, resolved_gpio, resolved_gpio_hi, profile);
 }
 
-/// [`resolve_gpio_with`] for quiet windows. `cpu_only_window` refuses while
-/// any PWM slice is enabled and in-window PWM writes escape first, so PWM
-/// drives no pad here; leaving it out keeps the PWM term out of the fused
-/// loops (it cost ~11 insn/tick in rp2350/dualcore_idle).
+/// Resolve with the PWM pad masks captured at window entry. CPU and DMA
+/// PWM/IO_BANK0 writes escape before the next quiet resolve.
 #[inline(always)]
 fn resolve_gpio_quiet(
     periph: &Peripherals,
@@ -1023,8 +1029,39 @@ fn resolve_gpio_quiet(
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
 ) {
-    debug_assert!(!periph.pwm.has_any_enabled());
     resolve_gpio_inner::<false>(periph, resolved_gpio, resolved_gpio_hi, profile);
+    if periph.quiet_pwm.1 != 0 {
+        apply_quiet_pwm(periph.quiet_pwm, resolved_gpio, resolved_gpio_hi);
+    }
+}
+
+/// Out of line so the fused loops that inline `resolve_gpio_quiet` keep the
+/// PWM-free resolve they had before PWM could run inside a window.
+#[cold]
+#[inline(never)]
+fn apply_quiet_pwm(
+    (out, oe): (u64, u64),
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+) {
+    resolved_gpio.set_out(resolved_gpio.out() | out as u32);
+    resolved_gpio.set_oe(resolved_gpio.oe() | oe as u32);
+    resolved_gpio_hi.set_out(resolved_gpio_hi.out() | (out >> 32) as u32);
+    resolved_gpio_hi.set_oe(resolved_gpio_hi.oe() | (oe >> 32) as u32);
+}
+
+#[cold]
+#[inline(never)]
+fn quiet_pwm_masks(periph: &Peripherals) -> (u64, u64) {
+    if !periph.pwm.has_any_enabled() {
+        return (0, 0);
+    }
+    let mask = periph.io_bank0.func_mask(FUNCSEL_PWM);
+    if mask == 0 {
+        return (0, 0);
+    }
+    let (out, oe) = periph.pwm.gpio_outputs_rp2350();
+    (out & oe & mask, oe & mask)
 }
 
 #[inline(always)]
@@ -1123,22 +1160,27 @@ struct QuietGpioResolve {
 }
 
 impl QuietGpioResolve {
+    /// Runs once per fused-loop entry; kept out of line so the loop bodies do
+    /// not grow with the inputs it folds (PWM pads included).
+    #[inline(never)]
     fn new(periph: &Peripherals) -> Self {
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
         let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
         let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
+        let (pwm_out, pwm_oe) = periph.quiet_pwm;
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask)
-                | (((periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO) & hstx_mask),
-            base_oe: (periph.sio.gpio.oe() & sio_mask) | hstx_mask,
+                | (((periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO) & hstx_mask)
+                | pwm_out as u32,
+            base_oe: (periph.sio.gpio.oe() & sio_mask) | hstx_mask | pwm_oe as u32,
             pio_masks: [
                 periph.io_bank0.func_mask(FUNCSEL_PIO0) as u32,
                 periph.io_bank0.func_mask(FUNCSEL_PIO1) as u32,
                 periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32,
             ],
-            hi_out: periph.sio.gpio_hi.out() & hi_sio_mask,
-            hi_oe: periph.sio.gpio_hi.oe() & hi_sio_mask,
+            hi_out: (periph.sio.gpio_hi.out() & hi_sio_mask) | (pwm_out >> 32) as u32,
+            hi_oe: (periph.sio.gpio_hi.oe() & hi_sio_mask) | (pwm_oe >> 32) as u32,
             primed: false,
         }
     }
@@ -1731,6 +1773,7 @@ impl Rp2350System {
                 pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
                 pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
                 hstx: Hstx::new(),
+                quiet_pwm: (0, 0),
             },
             dma: DmaControllerN::new().with_errata(
                 errata.has(crate::errata::RP2350_E5),
@@ -2367,6 +2410,8 @@ impl Rp2350System {
         }
         // Resolve after PWM advances so counter edges reach the pad this tick.
         if self.periph.pwm.has_any_enabled() {
+            // This tail steps the instruction tick after current_tick increments.
+            self.periph.pwm.end_lazy(self.current_tick.0 - 1);
             self.observe_pwm_b_pins();
         }
         if self.periph.pwm.needs_stepping() {
@@ -3542,6 +3587,12 @@ impl Rp2350System {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     self.batch_windows += 1;
                     let start = self.current_tick.0;
+                    if self.periph.pwm.has_any_enabled() {
+                        self.periph.quiet_pwm = quiet_pwm_masks(&self.periph);
+                        self.periph.pwm.begin_lazy(start);
+                    } else {
+                        self.periph.quiet_pwm = (0, 0);
+                    }
                     let alive = if inline_dma {
                         self.run_cpu_only_ticks::<true, true>(end)
                     } else if inline_pio {
@@ -3549,6 +3600,9 @@ impl Rp2350System {
                     } else {
                         self.run_cpu_only_ticks::<false, false>(end)
                     };
+                    self.periph.pwm.end_lazy(self.current_tick.0);
+                    self.periph.quiet_pwm = (0, 0);
+                    debug_assert!(!self.periph.pwm.is_lazy());
                     let ran = self.current_tick.0 - start;
                     self.batched_ticks += ran;
                     if !alive {
@@ -4452,8 +4506,16 @@ impl Rp2350System {
         let now = self.current_tick.0;
         let mut due = limit.0;
         if self.periph.apb_active {
-            if self.periph.pwm.has_any_enabled() || self.periph.apb_irq_asserted() {
+            if self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted() {
                 return None;
+            }
+            if self.periph.pwm.has_any_enabled()
+                && let Some(steps) = self
+                    .periph
+                    .pwm
+                    .next_event(self.periph.io_bank0.func_mask(FUNCSEL_PWM))
+            {
+                due = due.min(now.saturating_add(steps));
             }
             if let Some(adc_due) = self.periph.adc.next_due() {
                 due = due.min(adc_due.0);
@@ -5074,6 +5136,15 @@ struct Rp2350DmaBus<'a, const INLINE: bool = false> {
 }
 
 impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
+    #[inline]
+    fn apb_tick(&self, region: MmioRegion) -> Tick {
+        if matches!(region, MmioRegion::Pwm { .. }) {
+            Tick(self.tick.0.saturating_sub(1))
+        } else {
+            self.tick
+        }
+    }
+
     fn mark_escape(&mut self, address: u32, is_write: bool) {
         if !INLINE || cfg!(debug_assertions) {
             self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
@@ -5126,9 +5197,10 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return true;
         }
         let word_addr = address & !3;
+        let region = decode_mmio(word_addr);
         if self
             .periph
-            .apb_write_narrow(decode_mmio(word_addr), address, value as u32, 2, self.tick)
+            .apb_write_narrow(region, address, value as u32, 2, self.apb_tick(region))
         {
             return true;
         }
@@ -5149,9 +5221,10 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             return true;
         }
         let word_addr = address & !3;
+        let region = decode_mmio(word_addr);
         if self
             .periph
-            .apb_write_narrow(decode_mmio(word_addr), address, value as u32, 1, self.tick)
+            .apb_write_narrow(region, address, value as u32, 1, self.apb_tick(region))
         {
             return true;
         }
@@ -5179,7 +5252,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
-            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region),
+            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region, self.apb_tick(region)),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -5235,7 +5308,9 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
-            | MmioRegion::Pwm { .. }) => self.periph.apb_write(region, value, self.tick),
+            | MmioRegion::Pwm { .. }) => {
+                self.periph.apb_write(region, value, self.apb_tick(region))
+            }
             MmioRegion::Uart {
                 index,
                 offset,
@@ -5554,7 +5629,7 @@ impl<'a, L> SystemBus<'a, L> {
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
-            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region),
+            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region, self.tick),
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.tick.0);
                 let uart = if index == 0 {
@@ -12654,6 +12729,7 @@ impl Rp2350System {
         let Peripherals {
             apb_active,
             pwm_written,
+            quiet_pwm,
             sysctrl,
             sio,
             io_bank0,
@@ -12675,6 +12751,7 @@ impl Rp2350System {
         let _ = (
             apb_active,
             pwm_written,
+            quiet_pwm,
             sysctrl,
             sio,
             io_bank0,

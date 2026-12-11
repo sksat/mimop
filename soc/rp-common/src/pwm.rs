@@ -61,6 +61,9 @@ pub struct Pwm {
     inte: [u16; 2],
     /// Interrupt force, one bit per slice.
     intf: [u16; 2],
+    /// First source tick not yet reflected in the registers during a batch.
+    #[serde(skip)]
+    lazy_anchor: Option<u64>,
 }
 
 /// Number of PWM slices on RP2040.
@@ -447,6 +450,7 @@ impl Pwm {
             intr: 0,
             inte: [0; 2],
             intf: [0; 2],
+            lazy_anchor: None,
         }
     }
 
@@ -678,9 +682,57 @@ impl Pwm {
         wrapped_enabled
     }
 
+    /// Quiet ticks in a batch start at `now`; the full tail owns the breaking tick.
+    pub fn begin_lazy(&mut self, now: u64) {
+        debug_assert!(self.lazy_anchor.is_none());
+        self.lazy_anchor = Some(now);
+    }
+
+    /// Materialize all completed quiet ticks before the CPU or DMA access at `now`.
+    #[inline]
+    pub fn sync_lazy(&mut self, now: u64) {
+        if self.lazy_anchor.is_some() {
+            self.catch_up(now);
+        }
+    }
+
+    #[inline]
+    pub fn end_lazy(&mut self, now: u64) {
+        if self.lazy_anchor.is_some() {
+            self.catch_up(now);
+            self.lazy_anchor = None;
+        }
+    }
+
+    /// Keep bulk advancement out of bus paths and full tick tails.
+    #[cold]
+    #[inline(never)]
+    fn catch_up(&mut self, now: u64) {
+        if let Some(anchor) = self.lazy_anchor {
+            debug_assert!(now >= anchor);
+            self.advance(now - anchor);
+            self.lazy_anchor = Some(now);
+        }
+    }
+
+    pub fn is_lazy(&self) -> bool {
+        self.lazy_anchor.is_some()
+    }
+
+    pub fn has_enabled_b_pin_divmode(&self) -> bool {
+        if self.enabled_mask == 0 {
+            return false;
+        }
+        (0..self.layout.num_slices())
+            .any(|i| self.slice_enabled(i) && self.slice_divmode_raw(i) != 0)
+    }
+
     /// First future source tick that can raise an enabled wrap IRQ or change
     /// the level of a PWM-routed output. The tick is one-based.
     pub fn next_event(&self, pwm_pins: u64) -> Option<u64> {
+        if self.enabled_mask == 0 {
+            return None;
+        }
         let mut earliest = None;
         let irq = self.inte[0] | self.inte[1];
         for i in 0..self.layout.num_slices() {
@@ -691,25 +743,19 @@ impl Pwm {
             if s.div_mode() != DivMode::FreeRunning {
                 return Some(1);
             }
-            let mut channels = 0u8;
-            let pin_limit = if self.layout == PwmLayout::RP2040 {
-                30
-            } else {
-                48
-            };
-            for pin in 0..pin_limit {
-                if pwm_pins & (1u64 << pin) == 0 {
-                    continue;
-                }
-                let mapped = if pin < 32 {
-                    ((pin >> 1) & 7) as usize
+            // Each pair of bits is A/B; both banks alias the same slice.
+            let channels = if i < 8 {
+                let p = 2 * i;
+                let pins = if self.layout == PwmLayout::RP2040 {
+                    pwm_pins & ((1u64 << 30) - 1)
                 } else {
-                    8 + ((pin >> 1) & 3) as usize
+                    pwm_pins
                 };
-                if mapped == i {
-                    channels |= 1 << (pin & 1);
-                }
-            }
+                ((pins >> p) | (pins >> (p + 16))) as u8 & 3
+            } else {
+                let p = 32 + 2 * (i - 8);
+                ((pwm_pins >> p) | (pwm_pins >> (p + 8))) as u8 & 3
+            };
             if channels == 0 && irq & (1 << i) == 0 {
                 continue;
             }
