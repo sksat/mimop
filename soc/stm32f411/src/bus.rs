@@ -31,6 +31,13 @@ use essiun_core::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
+pub(crate) const IRQ_EXTI: u8 = 1 << 0;
+pub(crate) const IRQ_ADC: u8 = 1 << 1;
+pub(crate) const IRQ_SERIAL: u8 = 1 << 2;
+pub(crate) const IRQ_TIM: u8 = 1 << 3;
+pub(crate) const IRQ_DMA: u8 = 1 << 4;
+const IRQ_ALL: u8 = IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
+
 fn default_tim_dirty() -> std::cell::Cell<u8> {
     std::cell::Cell::new(u8::MAX)
 }
@@ -232,6 +239,8 @@ pub struct Stm32f411Bus {
     exti_sample_dirty: bool,
     #[serde(skip)]
     exti_irq_dirty: bool,
+    #[serde(skip)]
+    irq_sample_mask: u8,
     unsupported: Option<String>,
     now: Tick,
     #[serde(skip)]
@@ -306,6 +315,7 @@ impl Drop for DmaGuard<'_> {
     fn drop(&mut self) {
         self.bus.bump_boundary_generation();
         self.bus.dma_irq_dirty = true;
+        self.bus.irq_sample_mask |= IRQ_DMA;
         self.bus.refresh_dma_active();
     }
 }
@@ -377,6 +387,7 @@ impl Stm32f411Bus {
         self.serial_irq_dirty = true;
         self.exti_sample_dirty = true;
         self.exti_irq_dirty = true;
+        self.irq_sample_mask = IRQ_ALL;
         self.next_tim_event.set(None);
         for entry in &self.tim_events {
             entry.set(None);
@@ -528,6 +539,7 @@ impl Stm32f411Bus {
             serial_irq_active: false,
             exti_sample_dirty: true,
             exti_irq_dirty: true,
+            irq_sample_mask: IRQ_ALL,
             unsupported: None,
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
@@ -613,6 +625,7 @@ impl Stm32f411Bus {
         self.adc_deadline_dirty.set(true);
         self.events_dirty.set(true);
         self.adc_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_ADC;
     }
 
     fn invalidate_serial_deadline(&mut self) {
@@ -620,6 +633,7 @@ impl Stm32f411Bus {
         self.serial_deadline_dirty.set(true);
         self.events_dirty.set(true);
         self.serial_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_SERIAL;
     }
 
     fn invalidate_tim_deadline(&mut self, index: usize) {
@@ -628,6 +642,7 @@ impl Stm32f411Bus {
             .set(self.tim_deadline_dirty.get() | (1 << index));
         self.events_dirty.set(true);
         self.tim_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_TIM;
     }
 
     fn invalidate_all_tim_deadlines(&mut self) {
@@ -635,6 +650,7 @@ impl Stm32f411Bus {
         self.tim_deadline_dirty.set(u8::MAX);
         self.events_dirty.set(true);
         self.tim_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_TIM;
     }
 
     /// Changes made by a peripheral read that require instruction-boundary work.
@@ -723,16 +739,18 @@ impl Stm32f411Bus {
 
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
-        while let Some(due) = self.adc.next_event().filter(|due| *due <= now) {
-            self.now = due;
-            let volts = self.analog_voltages();
-            self.adc.advance(
-                due,
-                |ch| volts.get(ch as usize).copied().unwrap_or(0),
-                |_| {},
-            );
-            self.invalidate_adc_deadline();
-            self.service_dma();
+        if self.next_adc_event.get().is_some_and(|due| due <= now) {
+            while let Some(due) = self.adc.next_event().filter(|due| *due <= now) {
+                self.now = due;
+                let volts = self.analog_voltages();
+                self.adc.advance(
+                    due,
+                    |ch| volts.get(ch as usize).copied().unwrap_or(0),
+                    |_| {},
+                );
+                self.invalidate_adc_deadline();
+                self.service_dma();
+            }
         }
         self.now = now;
         if self.next_tim_event.get().is_some_and(|due| now >= due) {
@@ -1110,6 +1128,32 @@ impl Stm32f411Bus {
         self.adc_irq_active
     }
 
+    /// Sources requiring NVIC sampling, including lines that remain asserted.
+    pub(crate) fn irq_sample_mask(&self) -> u8 {
+        self.irq_sample_mask
+    }
+
+    /// Re-arm asserted lines after the cold sampling path refreshes dirty state.
+    pub(crate) fn finish_irq_sample(&mut self) {
+        let mut mask = 0;
+        if self.exti_irq_dirty || self.exti.irq(0x7f_ffff) {
+            mask |= IRQ_EXTI;
+        }
+        if self.adc_irq_dirty || self.adc_irq_active {
+            mask |= IRQ_ADC;
+        }
+        if self.serial_irq_dirty || self.serial_irq_active {
+            mask |= IRQ_SERIAL;
+        }
+        if self.tim_irq_dirty || self.tim_irq_active {
+            mask |= IRQ_TIM;
+        }
+        if self.dma_irq_dirty || self.dma_irq_active {
+            mask |= IRQ_DMA;
+        }
+        self.irq_sample_mask = mask;
+    }
+
     /// First pending peripheral event.
     #[inline]
     pub fn next_event(&self) -> Option<Tick> {
@@ -1237,6 +1281,9 @@ impl Stm32f411Bus {
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
         self.exti.sample(&ports, &codes);
         self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
+        if self.exti_irq_dirty {
+            self.irq_sample_mask |= IRQ_EXTI;
+        }
         self.exti.take_event()
     }
     pub(crate) fn take_exti_irq_dirty(&mut self) -> bool {
@@ -1245,6 +1292,7 @@ impl Stm32f411Bus {
     pub(crate) fn invalidate_exti_irq(&mut self) {
         self.bump_boundary_generation();
         self.exti_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_EXTI;
     }
     fn reset_exti_sample(&mut self) {
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
@@ -1399,6 +1447,7 @@ impl Stm32f411Bus {
         // Clock and reset writes can change GPIO and SYSCFG routing state.
         self.exti_sample_dirty = true;
         self.dma_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
@@ -1423,6 +1472,7 @@ impl Stm32f411Bus {
                     PeripheralBlock::Dma(index) => {
                         self.dma[index] = Dma::new();
                         self.dma_irq_dirty = true;
+                        self.irq_sample_mask |= IRQ_DMA;
                         self.refresh_dma_active();
                     }
                 }
@@ -1551,6 +1601,9 @@ impl Stm32f411Bus {
                     self.tim_irq_dirty = irq_dirty
                         || old_lines
                             != (self.tim[index].update_irq(), self.tim[index].compare_irq());
+                    if !self.tim_irq_dirty && !self.tim_irq_active {
+                        self.irq_sample_mask &= !IRQ_TIM;
+                    }
                 }
                 v
             }
@@ -1663,6 +1716,7 @@ impl Stm32f411Bus {
             Target::Dma(index, offset) => {
                 let start = self.dma[index].write(offset & !3, value, lanes);
                 self.dma_irq_dirty = true;
+                self.irq_sample_mask |= IRQ_DMA;
                 if let Some(stream) = start {
                     self.validate_dma_start(index, stream);
                 }
@@ -1683,6 +1737,9 @@ impl Stm32f411Bus {
                 self.exti_sample_dirty = true;
                 self.exti_irq_dirty |=
                     self.exti.read(0) != old_mask || self.exti.read(0x14) != old_pending;
+                if self.exti_irq_dirty {
+                    self.irq_sample_mask |= IRQ_EXTI;
+                }
             }
             Target::Pwr(offset) => {
                 let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
@@ -1807,6 +1864,7 @@ impl DmaPort for Stm32f411Bus {
 
     fn dma_irq_dirty(&mut self) {
         self.dma_irq_dirty = true;
+        self.irq_sample_mask |= IRQ_DMA;
     }
 }
 
@@ -1903,6 +1961,7 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_irq_active: _,
             exti_sample_dirty: _,
             exti_irq_dirty: _,
+            irq_sample_mask: _,
             unsupported: _,
             now: _,
             next_serial_event: _,
@@ -1968,6 +2027,7 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
             serial_irq_active: _,
             exti_sample_dirty: _,
             exti_irq_dirty: _,
+            irq_sample_mask: _,
             unsupported: _,
             now: _,
             next_serial_event: _,
@@ -2097,5 +2157,31 @@ mod poll_tests {
             crate::system::Stm32f411System::from_state(state),
             Err(StateError::InvalidState(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod irq_cache_tests {
+    use super::*;
+
+    #[test]
+    fn irq_mask_rearms_asserted_sources_and_restores_dirty_sources() {
+        let mut bus = Stm32f411Bus::new(None);
+        assert_eq!(bus.irq_sample_mask(), IRQ_ALL);
+        bus.adc_irq_dirty = false;
+        bus.dma_irq_dirty = false;
+        bus.tim_irq_dirty = false;
+        bus.serial_irq_dirty = false;
+        bus.exti_irq_dirty = false;
+        bus.tim_irq_active = true;
+        bus.finish_irq_sample();
+        assert_eq!(bus.irq_sample_mask(), IRQ_TIM);
+        bus.tim_irq_active = false;
+        bus.finish_irq_sample();
+        assert_eq!(bus.irq_sample_mask(), 0);
+        bus.invalidate_adc_deadline();
+        assert_eq!(bus.irq_sample_mask(), IRQ_ADC);
+        bus.restore_caches();
+        assert_eq!(bus.irq_sample_mask(), IRQ_ALL);
     }
 }

@@ -3,6 +3,26 @@ use super::{Tim, reg};
 use essiun_core::time::Tick;
 
 impl Tim {
+    pub(super) fn rebuild_ocref_mask(&mut self) {
+        self.compare_mask = (0..self.id.channels()).fold(0, |mask, channel| {
+            let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if ccmr >> ((channel % 2) * 8) & 3 == 0 {
+                mask | 1 << channel
+            } else {
+                mask
+            }
+        });
+        self.stateful_ocref_mask = (0..self.id.channels()).fold(0, |mask, channel| {
+            let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            let bits = ccmr >> ((channel % 2) * 8);
+            if bits & 3 == 0 && matches!((bits >> 4) & 7, 1..=3) {
+                mask | 1 << channel
+            } else {
+                mask
+            }
+        });
+    }
+
     pub(super) fn channel_mode(&self, channel: usize) -> u32 {
         self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8 + 4) & 7
     }

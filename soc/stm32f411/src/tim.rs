@@ -190,6 +190,11 @@ pub struct Tim {
     enabled: bool,
     repetition: u32,
     ocref: [bool; 4],
+    #[serde(skip)]
+    stateful_ocref_mask: u8,
+    /// Channels in output mode (CCxS=00); only these own a compare shadow.
+    #[serde(skip)]
+    compare_mask: u8,
     ti_levels: [bool; 4],
     ic_prescaler: [u8; 4],
 }
@@ -219,6 +224,8 @@ impl Tim {
             enabled: false,
             repetition: 0,
             ocref: [false; 4],
+            stateful_ocref_mask: 0,
+            compare_mask: (1 << id.channels()) - 1,
             ti_levels: [false; 4],
             ic_prescaler: [0; 4],
         }
@@ -448,8 +455,7 @@ impl Tim {
             && (self.active_psc != self.get(reg::PSC)
                 || self.active_arr != self.get(reg::ARR)
                 || (0..self.id.channels()).any(|i| {
-                    let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-                    ccmr >> ((i % 2) * 8) & 3 == 0
+                    self.compare_mask & (1 << i) != 0
                         && self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)
                 }))
     }
@@ -475,12 +481,13 @@ impl Tim {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
                     if self.active_ccr[i] as u64 <= arr && mode >> ((i % 2) * 8) & 3 == 0 {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
-                        if self.channel_mode(i) == 3 && cycles & 1 != 0 {
-                            self.ocref[i] = !self.ocref[i];
-                        } else if self.channel_mode(i) == 1 {
-                            self.ocref[i] = true;
-                        } else if self.channel_mode(i) == 2 {
-                            self.ocref[i] = false;
+                        if self.stateful_ocref_mask & (1 << i) != 0 {
+                            match self.channel_mode(i) {
+                                3 if cycles & 1 != 0 => self.ocref[i] = !self.ocref[i],
+                                1 => self.ocref[i] = true,
+                                2 => self.ocref[i] = false,
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -506,7 +513,9 @@ impl Tim {
                     && c <= cnt + take
                 {
                     self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
-                    self.compare_reference(i);
+                    if self.stateful_ocref_mask & (1 << i) != 0 {
+                        self.compare_reference(i);
+                    }
                 }
             }
             steps -= take;
@@ -519,7 +528,9 @@ impl Tim {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
                     if self.active_ccr[i] == 0 && mode >> ((i % 2) * 8) & 3 == 0 {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
-                        self.compare_reference(i);
+                        if self.stateful_ocref_mask & (1 << i) != 0 {
+                            self.compare_reference(i);
+                        }
                     }
                 }
             } else {
@@ -652,6 +663,7 @@ impl Tim {
             }
             reg::CCMR1 | reg::CCMR2 => {
                 self.set(offset, n);
+                self.rebuild_ocref_mask();
                 for (i, &reference) in old_reference.iter().enumerate().take(self.id.channels()) {
                     if (i < 2) == (offset == reg::CCMR1) && self.channel_mode(i) == 0 {
                         self.ocref[i] = reference;
@@ -894,7 +906,9 @@ impl essiun_core::state::RestoreState for Tim {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         Ok(())
     }
-    fn rebuild_caches(&mut self) {}
+    fn rebuild_caches(&mut self) {
+        self.rebuild_ocref_mask();
+    }
 }
 #[cfg(test)]
 mod deadline_tests {
@@ -912,5 +926,31 @@ mod deadline_tests {
         assert_eq!(tim.flag_deadline(), Err(DeadlineOverflow));
         tim.enabled = false;
         assert_eq!(tim.counter_deadline(), Ok(None));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn stateful_reference_mask_tracks_ccmr_and_restore() {
+        let mut tim = Tim::new(TimId::Two);
+        assert_eq!(tim.stateful_ocref_mask, 0);
+        tim.write(reg::CCMR1, 0x0000_3010, u32::MAX, Tick(0));
+        assert_eq!(tim.stateful_ocref_mask, 0b11);
+        // CC2 becomes an input, so its OC2M bits no longer own OC2REF.
+        tim.write(reg::CCMR1, 0x0000_3110, u32::MAX, Tick(0));
+        assert_eq!(tim.stateful_ocref_mask, 0b01);
+        assert_eq!(tim.compare_mask, 0b1101);
+        tim.stateful_ocref_mask = 0;
+        tim.compare_mask = 0;
+        essiun_core::state::RestoreState::rebuild_caches(&mut tim);
+        assert_eq!(tim.stateful_ocref_mask, 0b01);
+        assert_eq!(tim.compare_mask, 0b1101);
+        tim.reset(Tick(1));
+        assert_eq!(tim.stateful_ocref_mask, 0);
+        assert_eq!(tim.compare_mask, 0b1111);
+        assert_eq!(Tim::new(TimId::Nine).compare_mask, 0b11);
     }
 }

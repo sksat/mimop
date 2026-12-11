@@ -443,38 +443,49 @@ impl Stm32f411System {
         if self.bus.exti_sample_pending() {
             self.sample_exti_inputs();
         }
-        // An asserted line is re-applied every time, like the USART lines, so
-        // an ICPR clear while EXTI PR & IMR still hold the level re-pends it.
-        if self.bus.take_exti_irq_dirty() || self.bus.exti().irq(0x7f_ffff) {
-            let exti = self.bus.exti();
-            for (irq, mask) in [
-                (1, 1 << 16),
-                (2, 1 << 21),
-                (3, 1 << 22),
-                (6, 1 << 0),
-                (7, 1 << 1),
-                (8, 1 << 2),
-                (9, 1 << 3),
-                (10, 1 << 4),
-                (23, 0x3e0),
-                (40, 0xfc00),
-                (41, 1 << 17),
-                (42, 1 << 18),
-            ] {
-                self.scs.nvic.set_line(irq, exti.irq(mask));
+        let mut sources = self.bus.irq_sample_mask();
+        if sources != 0 {
+            while sources != 0 {
+                let source = sources & sources.wrapping_neg();
+                sources &= !source;
+                match source {
+                    crate::bus::IRQ_EXTI => {
+                        // An asserted EXTI line re-pends after an ICPR clear.
+                        self.bus.take_exti_irq_dirty();
+                        let exti = self.bus.exti();
+                        for (irq, mask) in [
+                            (1, 1 << 16),
+                            (2, 1 << 21),
+                            (3, 1 << 22),
+                            (6, 1 << 0),
+                            (7, 1 << 1),
+                            (8, 1 << 2),
+                            (9, 1 << 3),
+                            (10, 1 << 4),
+                            (23, 0x3e0),
+                            (40, 0xfc00),
+                            (41, 1 << 17),
+                            (42, 1 << 18),
+                        ] {
+                            self.scs.nvic.set_line(irq, exti.irq(mask));
+                        }
+                    }
+                    crate::bus::IRQ_ADC if self.bus.adc_irq_sample_needed() => {
+                        self.scs.nvic.set_line(18, self.bus.adc().irq());
+                    }
+                    crate::bus::IRQ_SERIAL if self.bus.serial_irq_sample_needed() => {
+                        self.sample_serial_irq_lines();
+                    }
+                    crate::bus::IRQ_TIM if self.bus.tim_irq_sample_needed() => {
+                        self.sample_tim_irq_lines();
+                    }
+                    crate::bus::IRQ_DMA if self.bus.dma_irq_sample_needed() => {
+                        self.sample_dma_irq_lines();
+                    }
+                    _ => {}
+                }
             }
-        }
-        if self.bus.adc_irq_sample_needed() {
-            self.scs.nvic.set_line(18, self.bus.adc().irq());
-        }
-        if self.bus.serial_irq_sample_needed() {
-            self.sample_serial_irq_lines();
-        }
-        if self.bus.tim_irq_sample_needed() {
-            self.sample_tim_irq_lines();
-        }
-        if self.bus.dma_irq_sample_needed() {
-            self.sample_dma_irq_lines();
+            self.bus.finish_irq_sample();
         }
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
