@@ -174,6 +174,172 @@ fn resolution_alignment_and_watchdog() {
 }
 
 #[test]
+fn reduced_resolution_watchdog_compares_converted_code() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(1653));
+    write(&mut bus, ADC + 0x24, 0x801);
+    write(&mut bus, ADC + 4, (1 << 24) | (1 << 23));
+    start(&mut bus, 1 | (1 << 30));
+    bus.set_now(Tick(26));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 0x200);
+    assert_eq!(read(&mut bus, ADC) & 1, 0);
+}
+
+#[test]
+fn discontinuous_groups_advance_three_three_two_then_wrap() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    for ch in 0..8 {
+        bus.set_analog_input(ch, Some((ch as u32 + 1) * 330));
+    }
+    write(&mut bus, ADC + 0x2c, 7 << 20);
+    write(
+        &mut bus,
+        ADC + 0x34,
+        (0..6).fold(0, |v, ch| v | ch << (ch * 5)),
+    );
+    write(&mut bus, ADC + 0x30, 6 | (7 << 5));
+    write(&mut bus, ADC + 4, (1 << 8) | (1 << 11) | (2 << 13));
+    for (start_tick, expected, count) in [(0, 3, 3), (90, 6, 3), (180, 8, 2), (240, 3, 3)] {
+        start(&mut bus, 1);
+        for tick in (start_tick + 30..=start_tick + count * 30).step_by(30) {
+            bus.set_now(Tick(tick));
+            assert_eq!(
+                read(&mut bus, ADC) & 2 != 0,
+                tick == start_tick + count * 30
+            );
+        }
+        assert_eq!(
+            read(&mut bus, ADC + 0x4c),
+            ((expected as u64 * 330 * 4095 + 1650) / 3300) as u32
+        );
+        assert_eq!(bus.next_event(), None);
+    }
+}
+
+#[test]
+fn discontinuous_eocs_sets_eoc_on_each_conversion_and_resets_position() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(825));
+    bus.set_analog_input(1, Some(1650));
+    write(&mut bus, ADC + 0x2c, 1 << 20);
+    write(&mut bus, ADC + 0x34, 1 << 5);
+    write(&mut bus, ADC + 4, (1 << 8) | (1 << 11) | (1 << 13));
+    start(&mut bus, 1 | (1 << 10));
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC) & 2, 2);
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+    bus.set_now(Tick(60));
+    assert_eq!(read(&mut bus, ADC) & 2, 2);
+    assert_eq!(read(&mut bus, ADC + 0x4c), 2048);
+    write(&mut bus, ADC + 0x34, 0);
+    start(&mut bus, 1 | (1 << 10));
+    bus.set_now(Tick(90));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+    write(&mut bus, ADC + 8, 0);
+    start(&mut bus, 1 | (1 << 10));
+    bus.set_now(Tick(120));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+}
+
+#[test]
+fn discontinuous_rank_resets_on_sqr_write_and_adon_off() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    bus.set_analog_input(0, Some(825));
+    bus.set_analog_input(1, Some(1650));
+    write(&mut bus, ADC + 0x2c, 1 << 20);
+    write(&mut bus, ADC + 0x34, 1 << 5);
+    write(&mut bus, ADC + 4, (1 << 8) | (1 << 11));
+    start(&mut bus, 1);
+    bus.set_now(Tick(30));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+    write(&mut bus, ADC + 0x34, 1 << 5);
+    start(&mut bus, 1);
+    bus.set_now(Tick(60));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+    write(&mut bus, ADC + 8, 0);
+    start(&mut bus, 1);
+    bus.set_now(Tick(90));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 1024);
+    start(&mut bus, 1);
+    bus.set_now(Tick(120));
+    assert_eq!(read(&mut bus, ADC + 0x4c), 2048);
+}
+
+#[test]
+fn discontinuous_and_continuous_combination_is_reported() {
+    let mut bus = Stm32f411Bus::new(None);
+    write(&mut bus, RCC + 0x44, 1 << 8);
+    write(&mut bus, ADC + 4, 1 << 11);
+    write(&mut bus, ADC + 8, 1 | 2);
+    assert!(bus.take_unsupported().unwrap().contains("discontinuous"));
+}
+
+#[test]
+fn discontinuous_eocs_dma_and_save_restore_mid_subgroup() {
+    use essiun_core::state::SaveState;
+    let setup = || {
+        let mut system = Stm32f411System::new(None);
+        system.cpu_write32(RCC + 0x44, 1 << 8).unwrap();
+        system.cpu_write32(RCC + 0x30, 1 << 22).unwrap();
+        for ch in 0..4 {
+            system
+                .bus_mut()
+                .set_analog_input(ch, Some((u32::from(ch) + 1) * 660));
+        }
+        system.cpu_write32(ADC + 0x2c, 3 << 20).unwrap();
+        system
+            .cpu_write32(ADC + 0x34, (1 << 5) | (2 << 10) | (3 << 15))
+            .unwrap();
+        system
+            .cpu_write32(ADC + 4, (1 << 8) | (1 << 11) | (1 << 13))
+            .unwrap();
+        system.cpu_write32(0x4002_6418, ADC + 0x4c).unwrap();
+        system.cpu_write32(0x4002_641c, 0x2000_0000).unwrap();
+        system.cpu_write32(0x4002_6414, 4).unwrap();
+        system
+            .cpu_write32(0x4002_6410, 1 | (1 << 8) | (1 << 10) | (1 << 11))
+            .unwrap();
+        system
+            .cpu_write32(ADC + 8, 1 | (1 << 8) | (1 << 10))
+            .unwrap();
+        system
+            .cpu_write32(ADC + 8, 1 | (1 << 8) | (1 << 10) | (1 << 30))
+            .unwrap();
+        system
+    };
+    let mut whole = setup();
+    let mut split = setup();
+    split.bus_mut().set_now(Tick(45));
+    assert_eq!(split.bus().adc().peek(0) & 2, 0);
+    let bytes = split.save_state().unwrap();
+    let mut restored = Stm32f411System::new(None);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    for system in [&mut whole, &mut restored] {
+        system.bus_mut().set_now(Tick(60));
+        assert_eq!(system.bus().adc().peek(0) & 2, 0);
+        system
+            .cpu_write32(ADC + 8, 1 | (1 << 8) | (1 << 10))
+            .unwrap();
+        system
+            .cpu_write32(ADC + 8, 1 | (1 << 8) | (1 << 10) | (1 << 30))
+            .unwrap();
+        system.bus_mut().set_now(Tick(120));
+    }
+    assert_eq!(restored.save_state().unwrap(), whole.save_state().unwrap());
+    for (ch, expected) in [819, 1638, 2457, 3276].into_iter().enumerate() {
+        assert_eq!(
+            restored.bus().peek(0x2000_0000 + ch as u32 * 2, 2),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn scan_continuous_and_overrun_stops_without_read() {
     let mut bus = Stm32f411Bus::new(None);
     write(&mut bus, RCC + 0x44, 1 << 8);
@@ -441,7 +607,6 @@ fn unsupported_adc_modes_are_reported() {
     for (reg, bit) in [
         (4, 1 << 10),
         (4, 1 << 12),
-        (4, 1 << 11),
         (8, 1 << 22),
         (8, 1 << 28),
         (8, 1 << 20),

@@ -195,6 +195,8 @@ pub struct Tim {
     /// Channels in output mode (CCxS=00); only these own a compare shadow.
     #[serde(skip)]
     compare_mask: u8,
+    #[serde(skip)]
+    input_mask: u8,
     ti_levels: [bool; 4],
     ic_prescaler: [u8; 4],
 }
@@ -226,6 +228,7 @@ impl Tim {
             ocref: [false; 4],
             stateful_ocref_mask: 0,
             compare_mask: (1 << id.channels()) - 1,
+            input_mask: 0,
             ti_levels: [false; 4],
             ic_prescaler: [0; 4],
         }
@@ -353,10 +356,12 @@ impl Tim {
         } else {
             0
         };
-        let cleared = if (reg::CCR1..=reg::CCR4).contains(&offset) && offset.is_multiple_of(4) {
+        let cleared = if self.input_mask != 0
+            && (reg::CCR1..=reg::CCR4).contains(&offset)
+            && offset.is_multiple_of(4)
+        {
             let ch = ((offset - reg::CCR1) / 4) as usize;
-            let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            if ch < self.id.channels() && ccmr >> ((ch % 2) * 8) & 3 != 0 {
+            if self.input_mask & (1 << ch) != 0 {
                 let flag = 1 << (ch + 1);
                 let pending = self.get(reg::SR) & flag != 0;
                 self.set(reg::SR, self.get(reg::SR) & !flag);
@@ -429,8 +434,7 @@ impl Tim {
             }
     }
     fn steps_to_compare(&self, channel: usize) -> Option<u64> {
-        let mode = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
-        if mode >> ((channel % 2) * 8) & 3 != 0 {
+        if self.input_mask & (1 << channel) != 0 {
             return None;
         }
         let cnt = self.get(reg::CNT) as u64;
@@ -455,8 +459,8 @@ impl Tim {
             && (self.active_psc != self.get(reg::PSC)
                 || self.active_arr != self.get(reg::ARR)
                 || (0..self.id.channels()).any(|i| {
-                    self.compare_mask & (1 << i) != 0
-                        && self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)
+                    self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)
+                        && self.input_mask & (1 << i) == 0
                 }))
     }
     fn advance_steps(&mut self, mut steps: u64) {
@@ -834,13 +838,7 @@ impl Tim {
     /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).
     /// This is local to polling; an unmasked status flag must not wake the bus.
     pub fn flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
-        let mut possible = 1;
-        for i in 0..self.id.channels() {
-            let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            if ccmr >> ((i % 2) * 8) & 3 == 0 {
-                possible |= 1 << (i + 1);
-            }
-        }
+        let possible = 1 | (u32::from(self.compare_mask) << 1);
         if self.get(reg::SR) & possible == possible {
             return Ok(None);
         }
@@ -943,14 +941,18 @@ mod cache_tests {
         tim.write(reg::CCMR1, 0x0000_3110, u32::MAX, Tick(0));
         assert_eq!(tim.stateful_ocref_mask, 0b01);
         assert_eq!(tim.compare_mask, 0b1101);
+        assert_eq!(tim.input_mask, 0b0010);
         tim.stateful_ocref_mask = 0;
         tim.compare_mask = 0;
+        tim.input_mask = 0;
         essiun_core::state::RestoreState::rebuild_caches(&mut tim);
         assert_eq!(tim.stateful_ocref_mask, 0b01);
         assert_eq!(tim.compare_mask, 0b1101);
+        assert_eq!(tim.input_mask, 0b0010);
         tim.reset(Tick(1));
         assert_eq!(tim.stateful_ocref_mask, 0);
         assert_eq!(tim.compare_mask, 0b1111);
+        assert_eq!(tim.input_mask, 0);
         assert_eq!(Tim::new(TimId::Nine).compare_mask, 0b11);
     }
 }

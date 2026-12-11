@@ -115,13 +115,21 @@ fn tim2_pwm_led_irq_ramps_duty_with_identical_execution_modes() {
         .filter(|w| w[0].level && !w[1].level)
         .map(|w| w[1].tick.0 - w[0].tick.0)
         .collect();
+    assert_eq!(high_widths[0], 10);
+    for (index, &width) in high_widths.iter().enumerate().skip(1) {
+        assert_eq!(width, 8 * ((index - 1) % 6 + 1) as u64, "pulse {index}");
+    }
+    let rising: Vec<_> = fast
+        .1
+        .iter()
+        .filter(|edge| edge.level)
+        .map(|edge| edge.tick.0)
+        .collect();
     assert!(
-        high_widths.windows(2).any(|w| w[1] > w[0]),
-        "widths={high_widths:?}"
-    );
-    assert!(
-        high_widths.iter().skip(1).all(|&w| w % 4 == 0),
-        "widths={high_widths:?}"
+        rising
+            .windows(2)
+            .skip(1)
+            .all(|pair| pair[1] - pair[0] == (15 + 1) * (3 + 1))
     );
 }
 

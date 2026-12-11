@@ -7,7 +7,7 @@ use essiun_core::{
 use essiun_stm32f411::{state::Stm32f411State, system::Stm32f411System};
 
 const BOARD_ID: &str = "nucleo-f411re";
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoF411reState {
@@ -85,7 +85,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = NucleoF411reSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -93,8 +93,8 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "b8ac45e6c71efd70fd1ac95609e6f5a94be65414e9a59f44122feb00d17200b2",
-            "the saved-state payload changed; update this hash while retaining schema version 3."
+            hash, "510e3c3022ca13f924f5a7e3af2ea739bc0940fb109abe225abeea98fa6ce3cc",
+            "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
     #[test]

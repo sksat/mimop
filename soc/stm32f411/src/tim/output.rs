@@ -12,6 +12,7 @@ impl Tim {
                 mask
             }
         });
+        self.input_mask = ((1 << self.id.channels()) - 1) & !self.compare_mask;
         self.stateful_ocref_mask = (0..self.id.channels()).fold(0, |mask, channel| {
             let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
             let bits = ccmr >> ((channel % 2) * 8);
@@ -48,6 +49,9 @@ impl Tim {
         let polarity = ccer & (1 << (channel * 4 + 1)) != 0;
         if !self.id.capabilities().advanced {
             return enabled.then_some(self.reference(channel) ^ polarity);
+        }
+        if !enabled {
+            return None;
         }
         let bdtr = self.get(reg::BDTR);
         if bdtr & (1 << 15) == 0 {

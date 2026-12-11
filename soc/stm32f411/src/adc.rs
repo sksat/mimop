@@ -73,6 +73,7 @@ pub struct Adc {
     active_channel: u8,
     active_bits: u8,
     position: u8,
+    subgroup_remaining: u8,
     running: bool,
     dma_pending: bool,
     dma_stopped: bool,
@@ -96,6 +97,7 @@ impl Adc {
             active_channel: 0,
             active_bits: 12,
             position: 0,
+            subgroup_remaining: 0,
             running: false,
             dma_pending: false,
             dma_stopped: false,
@@ -106,6 +108,7 @@ impl Adc {
             && self.clock_div > 0
             && self.phase < self.clock_div
             && self.position < 16
+            && self.subgroup_remaining <= 8
             && self.active_channel < 32
             && matches!(self.active_bits, 6 | 8 | 10 | 12)
             && self
@@ -262,8 +265,10 @@ impl Adc {
         if i == 2 && (new & (1 << 22 | 3 << 20 | 3 << 28) != 0) {
             return Some("unsupported: ADC injected or external trigger");
         }
-        if i == 1 && new & (1 << 11) != 0 {
-            return Some("unsupported: ADC regular discontinuous mode");
+        if (i == 1 && new & (1 << 11) != 0 && self.regs[2] & bit::CONT != 0)
+            || (i == 2 && new & bit::CONT != 0 && self.regs[1] & (1 << 11) != 0)
+        {
+            return Some("unsupported: ADC continuous and discontinuous modes together");
         }
         if i == 2 {
             let old = self.regs[2];
@@ -272,12 +277,22 @@ impl Adc {
                 self.dma_stopped = false;
             }
             if new & bit::ADON == 0 {
+                // Power-down abandons the partial regular sequence.
                 self.running = false;
+                self.position = 0;
+                self.subgroup_remaining = 0;
                 self.remaining = 0;
                 self.sampled = None;
                 self.dma_pending = false;
             } else if new & bit::SWSTART != 0 && old & bit::ADON != 0 {
-                self.position = 0;
+                if self.regs[1] & (1 << 11) == 0 {
+                    self.position = 0;
+                }
+                self.subgroup_remaining = if self.regs[1] & (1 << 11) != 0 {
+                    ((self.regs[1] >> 13) & 7) as u8 + 1
+                } else {
+                    0
+                };
                 self.dma_pending = false;
                 self.regs[0] &= !bit::OVR;
                 self.phase = 0;
@@ -288,6 +303,10 @@ impl Adc {
             }
         } else {
             self.regs[i] = new;
+            if matches!(offset, reg::SQR1 | reg::SQR2 | reg::SQR3) {
+                // A rewritten sequence starts from its first rank.
+                self.position = 0;
+            }
         }
         None
     }
@@ -346,9 +365,11 @@ impl Adc {
         } else {
             result
         };
+        // RM0383 §11.3.7 compares watchdog thresholds on the 12-bit scale.
         if cr1 & (1 << 23) != 0
             && (cr1 & (1 << 9) == 0 || (cr1 & 31) == self.active_channel as u32)
-            && (raw < self.regs[reg::LTR as usize / 4] || raw > self.regs[reg::HTR as usize / 4])
+            && ((result << (12 - bits)) < self.regs[reg::LTR as usize / 4]
+                || (result << (12 - bits)) > self.regs[reg::HTR as usize / 4])
         {
             self.regs[0] |= bit::AWD;
         }
@@ -359,7 +380,13 @@ impl Adc {
         } else {
             cr2 & bit::EOCS != 0 && self.regs[0] & bit::EOC != 0
         };
-        if cr2 & bit::EOCS != 0 || end {
+        if self.subgroup_remaining != 0 {
+            self.subgroup_remaining -= 1;
+        }
+        // RM0383 §11.3.10: with EOCS=0, the last conversion of each
+        // discontinuous subgroup signals its end, including a short tail.
+        let subgroup_end = cr1 & (1 << 11) != 0 && self.subgroup_remaining == 0;
+        if cr2 & bit::EOCS != 0 || end || subgroup_end {
             self.regs[0] |= bit::EOC;
         }
         if ovr {
@@ -377,6 +404,10 @@ impl Adc {
             }
         } else {
             self.position += 1;
+        }
+        if subgroup_end {
+            self.running = false;
+            return;
         }
         self.begin();
     }

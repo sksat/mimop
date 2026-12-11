@@ -34,7 +34,7 @@ pub fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(crate::tim::Tim
         (A, 0 | 5 | 15, 1) => Some((TimId::Two, 0)),
         (A, 1, 1) | (B, 3, 1) => Some((TimId::Two, 1)),
         (A, 2, 1) | (B, 10, 1) => Some((TimId::Two, 2)),
-        (A, 3, 1) | (B, 11, 1) => Some((TimId::Two, 3)),
+        (A, 3, 1) => Some((TimId::Two, 3)),
         (A, 6, 2) | (B, 4, 2) | (C, 6, 2) => Some((TimId::Three, 0)),
         (A, 7, 2) | (B, 5, 2) | (C, 7, 2) => Some((TimId::Three, 1)),
         (B, 0, 2) | (C, 8, 2) => Some((TimId::Three, 2)),

@@ -24,6 +24,14 @@ fn pwm_bus() -> Stm32f411Bus {
 }
 
 #[test]
+fn pb11_has_no_timer_af_pad() {
+    assert_eq!(
+        essiun_stm32f411::af::timer_route(essiun_stm32f411::gpio::PortId::B, 11, 1),
+        None
+    );
+}
+
+#[test]
 fn pwm_edges_survive_a_late_set_now_and_splits() {
     let mut a = pwm_bus();
     let mut b = pwm_bus();
@@ -98,7 +106,13 @@ fn tim1_output_control_rows_and_unsupported_features() {
     t.write(tim::CCER, 0, !0, Tick(0));
     assert_eq!(t.output(0), None);
     t.write(tim::BDTR, (1 << 15) | (1 << 11), !0, Tick(0));
-    assert_eq!(t.output(0), Some(false));
+    assert_eq!(t.output(0), None);
+    t.write(tim::BDTR, 1 << 10, !0, Tick(0));
+    assert_eq!(t.output(0), None);
+    t.write(tim::CCER, 1, !0, Tick(0));
+    assert_eq!(t.output(0), Some(true));
+    t.write(tim::BDTR, 0, !0, Tick(0));
+    assert_eq!(t.output(0), None);
     assert_eq!(
         t.write(tim::CCER, 1 << 2, !0, Tick(0)),
         Some("unsupported: TIM complementary output")

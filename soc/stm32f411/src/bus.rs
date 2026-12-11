@@ -2041,7 +2041,6 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
-        self.restore_caches();
         let Self {
             flash: _,
             sram: _,
@@ -2104,6 +2103,7 @@ impl essiun_core::state::RestoreState for Stm32f411Bus {
         for component in dma {
             essiun_core::state::RestoreState::rebuild_caches(component);
         }
+        self.restore_caches();
     }
 }
 #[cfg(test)]

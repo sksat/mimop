@@ -4,7 +4,8 @@ use essiun_core::time::Tick;
 
 impl Tim {
     pub(crate) fn input_source(&self, channel: usize) -> Option<usize> {
-        if channel >= self.id.channels() || self.get(reg::CCER) & (1 << (channel * 4)) == 0 {
+        if self.input_mask & (1 << channel) == 0 || self.get(reg::CCER) & (1 << (channel * 4)) == 0
+        {
             return None;
         }
         let mode =
@@ -21,6 +22,9 @@ impl Tim {
     }
 
     pub(crate) fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
+        if self.input_mask == 0 {
+            return false;
+        }
         let old = self.ti_levels[source];
         self.ti_levels[source] = level;
         if old == level || !self.enabled {

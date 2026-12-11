@@ -871,11 +871,17 @@ mod tests {
             ("arduino-uno", 6),
             ("pico2", 4),
             ("xiao-rp2350", 3),
-            ("nucleo-f411re", 0),
+            ("nucleo-f411re", 16),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
             for channel in 0..channels {
                 for mv in [0, 1, 1650, 3300, 5000] {
+                    #[cfg(feature = "scenario")]
+                    let expected = if name == "nucleo-f411re" {
+                        mv.min(3300)
+                    } else {
+                        mv
+                    };
                     assert!(
                         sys.set_adc_millivolts(channel, mv).is_ok(),
                         "{name} ADC{channel}"
@@ -883,7 +889,7 @@ mod tests {
                     #[cfg(feature = "scenario")]
                     assert_eq!(
                         sys.scenario_board_ref().host_adc_millivolts(channel),
-                        Some(mv)
+                        Some(expected)
                     );
                 }
             }
