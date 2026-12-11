@@ -44,7 +44,7 @@ pub use self::{
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
-pub use rom::RomMmio;
+pub use rom::{PendingRomAction, RomMmio};
 pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

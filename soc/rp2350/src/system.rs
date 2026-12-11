@@ -134,7 +134,7 @@ where
         }
     }
     debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
-    debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
+    debug_assert!(cpu_bus.inner_mut().effects.deferred.is_none());
     debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
     debug_assert!(!cpu_bus.regs_written_for(ctx));
     debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
@@ -2306,34 +2306,29 @@ impl Rp2350System {
         self.poll_lap_cache = None;
     }
 
-    fn sync_proc1_psm(&mut self) {
-        if !matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-            return;
-        }
-        match self.periph.sysctrl.psm.proc1_transition() {
-            Some(true) => self.core1_running = false,
-            Some(false) => {
-                let bootrom::BootMode::RomFlash(rom) = &self.boot_mode else {
-                    unreachable!()
-                };
-                if let CpuCore::Arm(state) = &mut self.core1 {
-                    let observe = state.observe.take();
-                    *state = CpuState::default();
-                    state.observe = observe;
-                    state.coproc.security_extension = true;
-                    state.reg.set_sp_main(rom.initial_sp_word() & !3);
-                    state.reg.set_pc(rom.reset_pc());
-                }
-                self.nvic1 = Nvic::new();
-                self.mpu1 = Mpu::new();
-                self.scs1 = Scs::new();
-                self.scs1.sau = Some(crate::security::Sau::default());
-                self.event_register[1] = false;
-                self.wfe_sleeping[1] = false;
-                self.wfi_sleeping[1] = false;
-                self.core1_running = true;
+    fn apply_proc1_psm_transition(&mut self, held: bool) {
+        if held {
+            self.core1_running = false;
+        } else {
+            let bootrom::BootMode::RomFlash(rom) = &self.boot_mode else {
+                unreachable!()
+            };
+            if let CpuCore::Arm(state) = &mut self.core1 {
+                let observe = state.observe.take();
+                *state = CpuState::default();
+                state.observe = observe;
+                state.coproc.security_extension = true;
+                state.reg.set_sp_main(rom.initial_sp_word() & !3);
+                state.reg.set_pc(rom.reset_pc());
             }
-            None => {}
+            self.nvic1 = Nvic::new();
+            self.mpu1 = Mpu::new();
+            self.scs1 = Scs::new();
+            self.scs1.sau = Some(crate::security::Sau::default());
+            self.event_register[1] = false;
+            self.wfe_sleeping[1] = false;
+            self.wfi_sleeping[1] = false;
+            self.core1_running = true;
         }
     }
 
@@ -2572,11 +2567,9 @@ impl Rp2350System {
         if !self.step_core::<0>() {
             return false;
         }
-        self.sync_proc1_psm();
         if self.core1_running && !self.step_core::<1>() {
             return false;
         }
-        self.sync_proc1_psm();
 
         self.finish_tick()
     }
@@ -2979,7 +2972,7 @@ impl Rp2350System {
         };
         self.gpio_dirty = effects.gpio_dirty;
         self.batch_break = effects.mmio_accessed || result.is_err();
-        let (fifo_event, fifo_drained) = (effects.fifo_event, effects.fifo_drained);
+        let (deferred, fifo_drained) = (effects.deferred, effects.fifo_drained);
 
         match result {
             Ok(()) => {
@@ -2994,7 +2987,7 @@ impl Rp2350System {
                     e,
                     pc_before,
                     it_before,
-                    fifo_event,
+                    deferred,
                     fifo_drained,
                 );
             }
@@ -3152,16 +3145,25 @@ impl Rp2350System {
             }
         }
 
-        if fifo_event.is_some() || fifo_drained {
-            self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
-        }
-
-        if effects.sysresetreq && matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
-            self.apply_reset_domains(1 << (23 + core_id), 0);
-            self.periph.sysctrl.watchdog.clear_reason();
+        if deferred.is_some() || fifo_drained {
+            self.handle_deferred_side_effects(core_id, deferred, fifo_drained);
         }
 
         true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn handle_rom_mmio_effect(&mut self, core_id: u32, effect: sysctrl::PendingRomAction) {
+        if effect.proc1_hold {
+            self.apply_proc1_psm_transition(true);
+        } else if effect.proc1_release {
+            self.apply_proc1_psm_transition(false);
+        }
+        if effect.sysresetreq {
+            self.apply_reset_domains(1 << (23 + core_id), 0);
+            self.periph.sysctrl.watchdog.clear_reason();
+        }
     }
 
     /// The `Err` arm of [`Self::step_core`]: classify the CPU error and
@@ -3175,11 +3177,11 @@ impl Rp2350System {
         e: crate::cpu::execute::CpuError,
         pc_before: u32,
         it_before: u8,
-        fifo_event: Option<u32>,
+        deferred: Option<Deferred>,
         fifo_drained: bool,
     ) -> bool {
         let mut e = e;
-        let mut fifo_event = fifo_event;
+        let mut deferred = deferred;
         let mut fifo_drained = fifo_drained;
         if matches!(
             e,
@@ -3188,18 +3190,18 @@ impl Rp2350System {
         {
             let mut effects = BusEffects {
                 gpio_dirty: self.gpio_dirty,
-                fifo_event,
+                deferred,
                 fifo_drained,
                 ..BusEffects::default()
             };
             let result = self.retry_unmapped_core_step(core_id, pc_before, &mut effects);
-            fifo_event = effects.fifo_event.or(fifo_event);
+            deferred = effects.deferred.or(deferred);
             fifo_drained |= effects.fifo_drained;
             self.gpio_dirty = effects.gpio_dirty;
             self.batch_break = true;
             match result {
                 Ok(()) => {
-                    effects.fifo_event = fifo_event;
+                    effects.deferred = deferred;
                     effects.fifo_drained = fifo_drained;
                     effects.mmio_accessed = true;
                     return self.finish_core_step(core_id, Ok(()), effects, pc_before, it_before);
@@ -3229,7 +3231,7 @@ impl Rp2350System {
         // already have had side effects (e.g. an LDM / POP that popped the
         // SIO RX FIFO before its INVSTATE check): signal the inter-core FIFO
         // events either way.
-        self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+        self.handle_deferred_side_effects(core_id, deferred, fifo_drained);
         if self.fault_policy == FaultPolicy::Deliver
             && let crate::cpu::execute::CpuError::CoprocessorFault { kind } = e
         {
@@ -3281,18 +3283,23 @@ impl Rp2350System {
         self.deliver_sync_fault(core_id, cause)
     }
 
-    /// Inter-core FIFO side effects of one instruction's bus accesses.
-    fn handle_fifo_side_effects(
+    /// Deferred side effects of one instruction's bus accesses.
+    fn handle_deferred_side_effects(
         &mut self,
         core_id: u32,
-        fifo_event: Option<u32>,
+        deferred: Option<Deferred>,
         fifo_drained: bool,
     ) {
         // Inter-core FIFO write side-effect: target core gets an event
         // (wakes from WFE) and the SIO_IRQ_FIFO routing is sampled at
         // settle time below.
-        if let Some(target) = fifo_event {
-            self.handle_fifo_event(core_id, target);
+        if let Some(deferred) = deferred {
+            if let Deferred::RomAction = deferred {
+                let effect = self.periph.sysctrl.rom.take_pending_action();
+                self.handle_rom_mmio_effect(core_id, effect);
+            } else if let Deferred::FifoPush { target } = deferred {
+                self.handle_fifo_event(core_id, target);
+            }
         }
         // Inter-core FIFO drain side-effect: when this core popped a value
         // from its RX FIFO, the *sender* core's TX-RDY rose and it must
@@ -5931,10 +5938,8 @@ struct BusEffects {
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
     /// back to, `Rp2350System::gpio_dirty`).
     gpio_dirty: bool,
-    /// Optional inter-core FIFO push event: `Some(target_core)` when this
-    /// step pushed to SIO_WR successfully. Consumed by step_core to fan
-    /// out the side effect (boot protocol drive or receiver wake-up).
-    fifo_event: Option<u32>,
+    /// Applied after the instruction, before the next core runs on this tick.
+    deferred: Option<Deferred>,
     /// True when this step drained a value from `core_id`'s own RX FIFO
     /// via FIFO_RD. The *other* core (the FIFO sender) sees its `RDY` rise
     /// and must be woken from any WFE waiting on a `multicore_fifo_push_blocking`-
@@ -5942,12 +5947,18 @@ struct BusEffects {
     fifo_drained: bool,
     /// Any access to a peripheral or control register ends a CPU-only run.
     mmio_accessed: bool,
-    /// A keyed AIRCR write requested a core-local reset.
-    sysresetreq: bool,
     /// A pollable PIO status register was read; arms the fast-forward on the
     /// next quiet window.
     poll_hint: bool,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deferred {
+    FifoPush { target: u32 },
+    RomAction,
+}
+const _: () =
+    assert!(std::mem::size_of::<Option<Deferred>>() == std::mem::size_of::<Option<u32>>());
 
 impl<'a, L> SystemBus<'a, L> {
     #[inline(always)]
@@ -6151,7 +6162,9 @@ impl<'a, L> SystemBus<'a, L> {
                 match self.periph.sio.write(local.core_id, offset, value) {
                     SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     SioWriteEffect::FifoEvent { target_core } => {
-                        self.effects.fifo_event = Some(target_core);
+                        self.effects.deferred = Some(Deferred::FifoPush {
+                            target: target_core,
+                        });
                     }
                     SioWriteEffect::None => {}
                 }
@@ -6168,8 +6181,9 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = local.scs.write(offset, value);
-                if offset == 0xd0c && local.scs.sysresetreq {
-                    self.effects.sysresetreq = true;
+                if offset == 0xd0c && local.scs.sysresetreq && self.periph.sysctrl.rom.enabled {
+                    self.periph.sysctrl.rom.schedule_sysresetreq();
+                    self.effects.deferred = Some(Deferred::RomAction);
                 }
                 handled
             }
@@ -6319,7 +6333,15 @@ impl<'a, L> SystemBus<'a, L> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
-                sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
+                let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
+                if addr & !0x3000 == 0x4001_8004
+                    && self.periph.sysctrl.rom.enabled
+                    && let Some(held) = self.periph.sysctrl.psm.proc1_transition()
+                {
+                    self.periph.sysctrl.rom.schedule_proc1_transition(held);
+                    self.effects.deferred = Some(Deferred::RomAction);
+                }
+                handled
             }
         }
     }
@@ -13115,6 +13137,7 @@ mod host_input_contract_tests {
         let mut sys = Rp2350System::new();
         sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
         assert!(sys.core1_is_running());
+        let watchdog_deadline = sys.periph.sysctrl.watchdog.watchdog_deadline();
         {
             let mut effects = BusEffects::default();
             let mut bus = test_bus(&mut sys, &mut effects);
@@ -13124,7 +13147,12 @@ mod host_input_contract_tests {
             bus.write32(&(), 0x4001_a004, 1 << 24).unwrap();
             assert_eq!(bus.read32(&(), 0x4001_8004).unwrap(), 1 << 24);
         }
-        sys.sync_proc1_psm();
+        assert_eq!(
+            sys.periph.sysctrl.watchdog.watchdog_deadline(),
+            watchdog_deadline
+        );
+        let hold_effect = sys.periph.sysctrl.rom.take_pending_action();
+        sys.handle_rom_mmio_effect(0, hold_effect);
         assert!(!sys.core1_is_running());
         if let CpuCore::Arm(state) = &mut sys.core1 {
             state.reg.set_pc(0x2000_0100);
@@ -13135,13 +13163,154 @@ mod host_input_contract_tests {
                 .write32(&(), 0x4001_b004, 1 << 24)
                 .unwrap();
         }
-        sys.sync_proc1_psm();
+        let release_effect = sys.periph.sysctrl.rom.take_pending_action();
+        sys.handle_rom_mmio_effect(0, release_effect);
         assert!(sys.core1_is_running());
         let CpuCore::Arm(state) = &sys.core1 else {
             unreachable!()
         };
         assert_eq!(state.reg.pc(), reset_pc);
         assert_eq!(state.reg.sp_main(), reset_sp);
+    }
+
+    #[test]
+    fn rom_psm_proc1_write_releases_core1_during_run_until() {
+        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+            return;
+        };
+        let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
+        let reset_pc = rom.reset_pc();
+        let mut sys = Rp2350System::new();
+        sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
+        const CODE: u32 = 0x2000_0000;
+        sys.bus.sram_mut().load(CODE, &[0x08, 0x60, 0xfe, 0xe7]);
+        sys.bus.sram_mut().load(CODE + 0x100, &[0xfe, 0xe7]);
+        let CpuCore::Arm(core0) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core0.reg.set_pc(CODE);
+        core0.reg.r[0] = 1 << 24;
+        core0.reg.r[1] = 0x4001_a004;
+        let CpuCore::Arm(core1) = &mut sys.core1 else {
+            unreachable!()
+        };
+        core1.reg.set_pc(CODE + 0x100);
+        sys.run_until(Tick(2));
+        assert!(sys.batched_ticks > 0);
+        assert!(!sys.core1_is_running());
+        let CpuCore::Arm(core0) = &mut sys.core0 else {
+            unreachable!()
+        };
+        core0.reg.r[1] = 0x4001_b004;
+        core0.reg.set_pc(CODE);
+        let batched_before_release = sys.batched_ticks;
+        sys.run_until(Tick(10));
+        assert!(sys.batched_ticks > batched_before_release);
+        assert!(sys.core1_is_running());
+        let CpuCore::Arm(core1) = &sys.core1 else {
+            unreachable!()
+        };
+        assert_ne!(core1.reg.pc(), CODE + 0x100);
+        assert!(core1.reg.pc() >= reset_pc);
+    }
+
+    #[test]
+    fn rom_mmio_actions_match_batch_at_writing_tick() {
+        use essiun_core::state::SaveState;
+        let mut bytes = vec![0; bootrom::ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        bytes[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let rom = bootrom::BootRom::new(bytes).unwrap();
+        let mut stepped = Rp2350System::new();
+        stepped
+            .set_boot_mode(bootrom::BootMode::RomFlash(rom))
+            .unwrap();
+        const CODE: u32 = 0x2000_0000;
+        stepped.bus.sram_mut().load(CODE, &[0x08, 0x60, 0xfe, 0xe7]);
+        let CpuCore::Arm(core0) = &mut stepped.core0 else {
+            unreachable!()
+        };
+        core0.reg.set_pc(CODE);
+        core0.reg.r[0] = 1 << 24;
+        core0.reg.r[1] = 0x4001_a004;
+        let mut batched = stepped.fork().unwrap();
+        assert!(stepped.step_one());
+        batched.run_until(Tick(1));
+        assert_eq!(stepped.current_tick, Tick(1));
+        assert!(!stepped.core1_is_running());
+        assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
+
+        for sys in [&mut stepped, &mut batched] {
+            let CpuCore::Arm(core0) = &mut sys.core0 else {
+                unreachable!()
+            };
+            core0.reg.set_pc(CODE);
+            core0.reg.r[1] = 0x4001_b004;
+        }
+        assert!(stepped.step_one());
+        batched.run_until(Tick(2));
+        assert_eq!(stepped.current_tick, Tick(2));
+        assert!(stepped.core1_is_running());
+        assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
+
+        for sys in [&mut stepped, &mut batched] {
+            let CpuCore::Arm(core0) = &mut sys.core0 else {
+                unreachable!()
+            };
+            core0.reg.set_pc(CODE);
+            core0.reg.r[0] = 0x05fa_0004;
+            core0.reg.r[1] = 0xe000_ed0c;
+        }
+        assert!(stepped.step_one());
+        batched.run_until(Tick(3));
+        assert_eq!(stepped.current_tick, Tick(3));
+        let CpuCore::Arm(core0) = &stepped.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core0.reg.pc(), 0x100);
+        assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
+    }
+
+    #[test]
+    fn rom_sysresetreq_after_cpu_only_batch_matches_step_one() {
+        use essiun_core::state::SaveState;
+
+        let mut bytes = vec![0; bootrom::ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+        bytes[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let mut stepped = Rp2350System::new();
+        stepped
+            .set_boot_mode(bootrom::BootMode::RomFlash(
+                bootrom::BootRom::new(bytes).unwrap(),
+            ))
+            .unwrap();
+        const CODE: u32 = 0x2000_0000;
+        stepped
+            .bus
+            .sram_mut()
+            .load(CODE, &[0x00, 0xbf, 0x00, 0xbf, 0x08, 0x60, 0xfe, 0xe7]);
+        let CpuCore::Arm(core0) = &mut stepped.core0 else {
+            unreachable!()
+        };
+        core0.reg.set_pc(CODE);
+        core0.reg.r[0] = 0x05fa_0004;
+        core0.reg.r[1] = 0xe000_ed0c;
+        let mut batched = stepped.fork().unwrap();
+        for _ in 0..3 {
+            assert!(stepped.step_one());
+        }
+        batched.run_until(Tick(3));
+        assert!(batched.batched_ticks > 0);
+        assert_eq!(stepped.current_tick, Tick(3));
+        let CpuCore::Arm(core0) = &stepped.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core0.reg.pc(), 0x100);
+        assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
     }
 
     #[test]

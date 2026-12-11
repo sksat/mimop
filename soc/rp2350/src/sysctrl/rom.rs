@@ -5,10 +5,19 @@ use super::{
 };
 use essiun_rp_common::write_kind::WriteKind;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PendingRomAction {
+    pub proc1_hold: bool,
+    pub proc1_release: bool,
+    pub sysresetreq: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RomMmio {
     pub enabled: bool,
     pub bootsel: bool,
+    #[serde(skip)]
+    pending_action: PendingRomAction,
     pub accessctrl: Accessctrl,
     pub powman: Powman,
     pub trng: Trng,
@@ -18,6 +27,22 @@ pub struct RomMmio {
     pub glitch: Glitch,
 }
 impl RomMmio {
+    pub fn schedule_proc1_transition(&mut self, held: bool) {
+        if held {
+            self.pending_action.proc1_hold = true;
+        } else {
+            self.pending_action.proc1_release = true;
+        }
+    }
+
+    pub fn schedule_sysresetreq(&mut self) {
+        self.pending_action.sysresetreq = true;
+    }
+
+    pub fn take_pending_action(&mut self) -> PendingRomAction {
+        std::mem::take(&mut self.pending_action)
+    }
+
     pub fn enable(&mut self) {
         let bootsel = self.bootsel;
         *self = Self {
@@ -83,5 +108,7 @@ impl essiun_core::state::RestoreState for RomMmio {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         Ok(())
     }
-    fn rebuild_caches(&mut self) {}
+    fn rebuild_caches(&mut self) {
+        self.pending_action = PendingRomAction::default();
+    }
 }
