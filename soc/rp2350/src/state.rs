@@ -55,10 +55,54 @@ pub struct Rp2350State {
     pub(crate) halt_reason: Option<String>,
 }
 
+impl Rp2350State {
+    pub fn boot_rom_sha256(&self) -> Option<[u8; 32]> {
+        self.boot_rom_sha256
+    }
+}
+
+impl crate::system::Rp2350System {
+    pub fn state_boot_rom_sha256(
+        bytes: &[u8],
+    ) -> Result<Option<[u8; 32]>, essiun_core::state::StateError> {
+        let (_, state) = essiun_core::state::decode_state::<crate::state::Rp2350State>(
+            bytes,
+            "essiun-rp2350",
+            RP2350_STATE_SCHEMA_VERSION,
+        )?;
+        Ok(state.boot_rom_sha256)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use essiun_core::state::{SaveState, StateError};
+
+    #[test]
+    fn state_boot_requirement_peek() {
+        use crate::bootrom::BootMode;
+        let mut system = crate::system::Rp2350System::new();
+        let direct = system.save_state().unwrap();
+        assert_eq!(
+            crate::system::Rp2350System::state_boot_rom_sha256(&direct).unwrap(),
+            None
+        );
+        let rom = {
+            let mut bytes = vec![0; crate::bootrom::ROM_SIZE];
+            bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+            bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+            crate::bootrom::BootRom::new(bytes).unwrap()
+        };
+        system
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        let flash = system.save_state().unwrap();
+        assert_eq!(
+            crate::system::Rp2350System::state_boot_rom_sha256(&flash).unwrap(),
+            Some(rom.sha256())
+        );
+    }
 
     #[test]
     fn restored_pending_enabled_irq_is_detected() {

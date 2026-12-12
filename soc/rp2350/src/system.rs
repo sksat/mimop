@@ -2250,6 +2250,23 @@ impl Rp2350System {
         }
     }
 
+    pub fn lenient_mmio_warning_count(&self) -> usize {
+        self.lenient_mmio
+            .as_deref()
+            .map_or(0, |mmio| mmio.warnings().len())
+    }
+
+    pub fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.lenient_mmio.as_deref().map_or_else(Vec::new, |mmio| {
+            mmio.warnings()
+                .get(start..)
+                .unwrap_or_default()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        })
+    }
+
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.lenient_mmio
             .as_deref()

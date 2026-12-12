@@ -273,6 +273,16 @@ pub trait BoardSystem {
         Vec::new()
     }
 
+    /// Number of first-access records available for incremental polling.
+    fn lenient_mmio_warning_count(&self) -> usize {
+        0
+    }
+
+    /// First-access records from `start` onward.
+    fn lenient_mmio_warnings_from(&self, _start: usize) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Structured report of a core lockup (a fault that could not be
     /// taken), when the board halted because of one. Default `None`.
     fn lockup_report(&self) -> Option<LockupReport> {

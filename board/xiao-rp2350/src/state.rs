@@ -16,6 +16,13 @@ struct BoardState {
     host_adc: [Option<u32>; 3],
 }
 
+impl XiaoRp2350System {
+    pub fn state_boot_rom_sha256(bytes: &[u8]) -> Result<Option<[u8; 32]>, StateError> {
+        let (_, state): (_, BoardState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        Ok(state.soc.boot_rom_sha256())
+    }
+}
+
 impl SaveState for XiaoRp2350System {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {

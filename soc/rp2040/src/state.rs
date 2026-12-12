@@ -49,11 +49,50 @@ pub struct Rp2040State {
     pub(crate) variant: ChipVariant,
 }
 
+impl Rp2040State {
+    pub fn boot_rom_sha256(&self) -> Option<[u8; 32]> {
+        self.boot_rom_sha256
+    }
+}
+
+impl crate::system::Rp2040System {
+    pub fn state_boot_rom_sha256(
+        bytes: &[u8],
+    ) -> Result<Option<[u8; 32]>, essiun_core::state::StateError> {
+        let (_, state) = essiun_core::state::decode_state::<crate::state::Rp2040State>(
+            bytes,
+            "essiun-rp2040",
+            RP2040_STATE_SCHEMA_VERSION,
+        )?;
+        Ok(state.boot_rom_sha256)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use essiun_core::board::MmioPolicy;
     use essiun_core::state::SaveState;
     use essiun_core::state::StateError;
+
+    #[test]
+    fn state_boot_requirement_peek() {
+        use crate::bootrom::BootMode;
+        let mut system = crate::system::Rp2040System::new();
+        let direct = system.save_state().unwrap();
+        assert_eq!(
+            crate::system::Rp2040System::state_boot_rom_sha256(&direct).unwrap(),
+            None
+        );
+        let rom = synthetic_rom(0);
+        system
+            .set_boot_mode(BootMode::RomFlash(rom.clone()))
+            .unwrap();
+        let flash = system.save_state().unwrap();
+        assert_eq!(
+            crate::system::Rp2040System::state_boot_rom_sha256(&flash).unwrap(),
+            Some(rom.sha256())
+        );
+    }
 
     #[test]
     fn rejects_wrong_io_bank_geometry() {

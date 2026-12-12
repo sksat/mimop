@@ -535,6 +535,14 @@ impl essiun_core::board::BoardSystem for PicoSystem {
         Some(self.system.mmio_policy())
     }
 
+    fn lenient_mmio_warning_count(&self) -> usize {
+        self.system.lenient_mmio_warning_count()
+    }
+
+    fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.system.lenient_mmio_warnings_from(start)
+    }
+
     fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.system.lenient_mmio_warnings()
     }
@@ -1145,5 +1153,30 @@ mod variant_reset_tests {
         assert_eq!(board.system.bus.rom().read8(0x13), Some(1));
         assert!(!board.system.errata().has(essiun_rp2040::errata::RP2040_E1));
         assert_eq!(board.system.errata_config().variant, variant);
+    }
+}
+
+#[cfg(test)]
+mod incremental_mmio_warning_tests {
+    use super::*;
+    use essiun_core::board::{BoardSystem, MmioPolicy};
+
+    #[test]
+    fn board_warning_count_and_slice_match_full_list() {
+        let mut board = PicoSystem::new();
+        board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        board
+            .system
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0x6008u16.to_le_bytes());
+        board.system.core0.cpu.pc = 0x2000_0000;
+        board.system.core0.cpu.r[1] = 0x4006_c000;
+        board.step_one();
+        let all = board.lenient_mmio_warnings();
+        assert_eq!(all.len(), 1);
+        assert_eq!(board.lenient_mmio_warning_count(), all.len());
+        assert_eq!(board.lenient_mmio_warnings_from(0), all);
+        assert!(board.lenient_mmio_warnings_from(2).is_empty());
     }
 }

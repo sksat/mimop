@@ -178,6 +178,14 @@ impl BoardSystem for Pico2System {
         Some(self.system.mmio_policy())
     }
 
+    fn lenient_mmio_warning_count(&self) -> usize {
+        self.system.lenient_mmio_warning_count()
+    }
+
+    fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.system.lenient_mmio_warnings_from(start)
+    }
+
     fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.system.lenient_mmio_warnings()
     }
@@ -1161,5 +1169,33 @@ mod semihosting_tests {
             SemihostStop::Call(0)
         );
         assert_eq!(board.current_tick(), Tick(1));
+    }
+}
+
+#[cfg(test)]
+mod incremental_mmio_warning_tests {
+    use super::*;
+    use essiun_core::board::{BoardSystem, MmioPolicy};
+    use essiun_rp2350::system::CpuCore;
+
+    #[test]
+    fn board_warning_count_and_slice_match_full_list() {
+        let mut board = Pico2System::new();
+        board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        board
+            .system
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0x6008u16.to_le_bytes());
+        if let CpuCore::Arm(cpu) = &mut board.system.core0 {
+            cpu.set_pc(0x2000_0000);
+            cpu.reg.r[1] = 0x4016_0000;
+        }
+        board.step_one();
+        let all = board.lenient_mmio_warnings();
+        assert_eq!(all.len(), 1);
+        assert_eq!(board.lenient_mmio_warning_count(), all.len());
+        assert_eq!(board.lenient_mmio_warnings_from(0), all);
+        assert!(board.lenient_mmio_warnings_from(2).is_empty());
     }
 }

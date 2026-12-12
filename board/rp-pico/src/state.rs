@@ -21,6 +21,13 @@ struct PicoState {
     host_adc: [Option<u32>; 4],
 }
 
+impl PicoSystem {
+    pub fn state_boot_rom_sha256(bytes: &[u8]) -> Result<Option<[u8; 32]>, StateError> {
+        let (_, state): (_, PicoState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        Ok(state.soc.boot_rom_sha256())
+    }
+}
+
 impl SaveState for PicoSystem {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {

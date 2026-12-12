@@ -20,6 +20,13 @@ struct XiaoRp2040State {
     host_adc: [Option<u32>; 4],
 }
 
+impl XiaoRp2040System {
+    pub fn state_boot_rom_sha256(bytes: &[u8]) -> Result<Option<[u8; 32]>, StateError> {
+        let (_, state): (_, XiaoRp2040State) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        Ok(state.soc.boot_rom_sha256())
+    }
+}
+
 impl SaveState for XiaoRp2040System {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
