@@ -1,8 +1,12 @@
 //! ST peripheral IP register models and engines shared by STM32 SoC crates.
 //! USART v1 serves F1/F4; USART v2 serves G0 USART and LPUART instances.
+//! Stream DMA (`dma`) and channel DMA (`dma_channel`) have separate engines;
+//! `dmamux` models request selection independently of both.
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
 pub mod dma;
+pub mod dma_channel;
+pub mod dmamux;
 pub mod gpio;
 pub mod serial;
 pub mod tim;
