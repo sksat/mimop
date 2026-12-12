@@ -221,13 +221,13 @@ impl Stm32f103System {
             self.bus.set_now(self.tick);
             return false;
         }
-        self.service_boundary();
+        let deadline = self.service_boundary();
         if self.halt.is_some() {
             return false;
         }
         if self.sleep.kind.is_some() {
             self.tick = Tick(self.tick.0 + 1);
-            self.service_boundary();
+            let _ = self.service_boundary();
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
@@ -262,10 +262,11 @@ impl Stm32f103System {
         if systick_due {
             self.scs.consume_systick(self.tick.0);
         }
-        let event_due = self.bus.next_event().is_some_and(|due| due <= self.tick);
-        self.bus.set_now(self.tick);
-        if touched || event_due || systick_due {
+        let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
+        if touched || event_due {
             self.sample_irq_lines();
+        }
+        if touched || event_due || systick_due {
             self.sleep.observe_pending(&self.scs);
         }
         self.halt.is_none()
@@ -297,7 +298,7 @@ impl Stm32f103System {
         let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
             if !std::mem::take(&mut resumed) {
-                self.service_boundary();
+                let _ = self.service_boundary();
                 if self.halt.is_some() {
                     break;
                 }
@@ -307,7 +308,7 @@ impl Stm32f103System {
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
                 self.path_counters.record_sleep(self.tick.0 - before);
-                self.service_boundary();
+                let _ = self.service_boundary();
                 continue;
             }
             let before = self.executed;
@@ -409,28 +410,30 @@ impl Stm32f103System {
         self.path_counters.batched_ticks += skipped;
     }
 
-    fn service_boundary(&mut self) {
-        let deadline = self.bus.next_event();
+    fn service_boundary(&mut self) -> Option<Tick> {
+        let mut deadline = self.bus.next_event();
         if !self.boundary_dirty
             && self.sleep.kind.is_none()
             && self.scs.systick_deadline() > self.tick.0
             && deadline.is_none_or(|due| due > self.tick)
             && !self.scs.any_pending()
         {
-            return;
+            return deadline;
         }
         self.boundary_dirty = false;
-        self.bus.set_now(self.tick);
+        if self.bus.set_now_with_deadline(self.tick, deadline) {
+            deadline = self.bus.next_event();
+        }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
         }
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         if !self.sleep.wake(&self.cpu, &self.scs) {
-            return;
+            return self.bus.next_event_if_dirty(deadline);
         }
         if !self.scs.any_pending() {
-            return;
+            return self.bus.next_event_if_dirty(deadline);
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
@@ -440,6 +443,7 @@ impl Stm32f103System {
                 self.sleep.observe_pending(&self.scs);
             }
         }
+        self.bus.next_event_if_dirty(deadline)
     }
 
     fn sample_irq_lines(&mut self) {

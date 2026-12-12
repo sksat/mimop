@@ -17,7 +17,13 @@ use essiun_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
+use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
+
+fn default_events_dirty() -> Cell<bool> {
+    Cell::new(true)
+}
+
 type PadState = Option<(u16, [PinDrive; 16])>;
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {
@@ -72,6 +78,10 @@ pub struct Stm32f103Bus {
     exti: Exti,
     unsupported: Option<String>,
     now: Tick,
+    #[serde(skip)]
+    next_event: Cell<Option<Tick>>,
+    #[serde(skip, default = "default_events_dirty")]
+    events_dirty: Cell<bool>,
     #[serde(skip)]
     pad_edges: Option<Vec<PadEdge>>,
 }
@@ -149,6 +159,8 @@ impl Stm32f103Bus {
             afio: Afio::new(),
             exti: Exti::new(),
             now: Tick(0),
+            next_event: Cell::new(None),
+            events_dirty: default_events_dirty(),
             pad_edges: None,
             unsupported: None,
         };
@@ -174,6 +186,8 @@ impl Stm32f103Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.set_now(now);
+        // A guest reset can replace the bus mid-step with a pre-reset deadline in flight.
+        fresh.events_dirty.set(true);
         fresh.sample_exti();
         fresh
     }
@@ -272,21 +286,48 @@ impl Stm32f103Bus {
 
     /// Earliest serial deadline, including queued wire input.
     pub fn next_event(&self) -> Option<Tick> {
-        self.usart.iter().filter_map(Usart::next_event).min()
+        if self.events_dirty.get() {
+            return self.refresh_event_cache();
+        }
+        self.next_event.get()
     }
+
+    pub(crate) fn next_event_if_dirty(&self, previous: Option<Tick>) -> Option<Tick> {
+        if self.events_dirty.get() {
+            return self.next_event();
+        }
+        previous
+    }
+
+    fn refresh_event_cache(&self) -> Option<Tick> {
+        let next = self.usart.iter().filter_map(Usart::next_event).min();
+        self.next_event.set(next);
+        self.events_dirty.set(false);
+        next
+    }
+
     pub fn now(&self) -> Tick {
         self.now
     }
     /// Advance HCLK time, servicing only deadlines reached by this tick.
     pub fn set_now(&mut self, now: Tick) {
+        let deadline = self.next_event();
+        self.set_now_with_deadline(now, deadline);
+    }
+
+    pub(crate) fn set_now_with_deadline(&mut self, now: Tick, deadline: Option<Tick>) -> bool {
         if now < self.now {
-            return;
+            return false;
         }
         self.now = now;
-        if self.next_event().is_some_and(|t| t <= now) {
+        let deadline = self.next_event_if_dirty(deadline);
+        let due = deadline.is_some_and(|event| now >= event);
+        if due {
             self.service_due_events(now);
         }
+        due
     }
+
     /// Align all serial engines and sample the GPIO inputs at this boundary.
     pub fn sync(&mut self, now: Tick) {
         if now >= self.now {
@@ -295,6 +336,7 @@ impl Stm32f103Bus {
         }
     }
     fn service_due_events(&mut self, now: Tick) {
+        self.events_dirty.set(true);
         for u in &mut self.usart {
             u.sync(now);
         }
@@ -329,7 +371,7 @@ impl Stm32f103Bus {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
             return false;
         };
-        self.usart[id.index()].inject_rx(data, now);
+        self.usart_mut(id).inject_rx(data, now);
         true
     }
 
@@ -338,7 +380,7 @@ impl Stm32f103Bus {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
             return false;
         };
-        self.usart[id.index()].push_rx(data, at)
+        self.usart_mut(id).push_rx(data, at)
     }
 
     pub fn push_rx_error_on_pin(
@@ -352,7 +394,7 @@ impl Stm32f103Bus {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
             return false;
         };
-        self.usart[id.index()].push_rx_error(data, error, at)
+        self.usart_mut(id).push_rx_error(data, error, at)
     }
 
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
@@ -500,6 +542,7 @@ impl Stm32f103Bus {
 
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        self.events_dirty.set(true);
         &mut self.usart[id.index()]
     }
 
@@ -581,6 +624,7 @@ impl Stm32f103Bus {
         }
     }
     fn refresh_rcc(&mut self) {
+        self.events_dirty.set(true);
         let before = self.snapshot();
         let clocks = self.rcc.clocks();
         for p in PortId::ALL {
@@ -638,7 +682,10 @@ impl Stm32f103Bus {
             Target::Rcc(o) => self.rcc.read(o & !3),
             Target::FlashIf(o) => self.flash_if.read(o & !3),
             Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
-            Target::Usart(i, o) => self.usart[i].read(o & !3, self.now),
+            Target::Usart(i, o) => {
+                self.events_dirty.set(true);
+                self.usart[i].read(o & !3, self.now)
+            }
             Target::Dbg(o) => self.dbg.read(o & !3),
             Target::Afio(o) => self.afio.read(o & !3),
             Target::Exti(o) => self.exti.read(o & !3),
@@ -686,6 +733,7 @@ impl Stm32f103Bus {
             Target::Usart(i, o) => {
                 let before = self.snapshot();
                 let reg = o & !3;
+                self.events_dirty.set(true);
                 self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
                 self.route_completed_tx();
                 self.refresh_pads(before);
@@ -781,6 +829,8 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.next_event.set(None);
+        self.events_dirty.set(true);
         for port in PortId::ALL {
             self.refresh_port(port);
         }
