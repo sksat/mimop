@@ -253,11 +253,85 @@ fn dma_access_stays_local(periph: &Peripherals, address: u32, is_write: bool) ->
                 _ => &periph.pio2,
             };
             let word = offset & !3;
-            ((PIO_TXF0..=PIO_TXF3).contains(&word) || (PIO_RXF0..=PIO_RXF3).contains(&word))
-                && pio.cpu_access_stays_local(word, is_write)
+            (if is_write {
+                (PIO_TXF0..=PIO_TXF3).contains(&word)
+            } else {
+                (PIO_RXF0..=PIO_RXF3).contains(&word)
+            }) && pio.cpu_access_stays_local(word, is_write)
         }
         _ => false,
     }
+}
+
+// The inline caller has already proved that each endpoint is memory or a
+// directionally valid PIO FIFO access.
+#[inline]
+fn dma_local_read<const WIDTH: u32>(
+    bus: &mut SimpleBus,
+    periph: &mut Peripherals,
+    address: u32,
+) -> Option<u32> {
+    let memory = match WIDTH {
+        1 => bus.read8(&(), address).map(u32::from),
+        2 => bus.read16(&(), address).map(u32::from),
+        _ => bus.read32(&(), address),
+    };
+    if let Ok(value) = memory {
+        return Some(value);
+    }
+    debug_assert!(dma_access_stays_local(periph, address, false));
+    let MmioRegion::Pio { index, offset, .. } = decode_mmio(address & !3) else {
+        return None;
+    };
+    if !(PIO_RXF0..=PIO_RXF3).contains(&offset)
+        || !offset.is_multiple_of(4)
+        || WIDTH == 4 && !address.is_multiple_of(4)
+    {
+        return None;
+    }
+    let pio = match index {
+        0 => &mut periph.pio0,
+        1 => &mut periph.pio1,
+        _ => &mut periph.pio2,
+    };
+    let word = pio.read_reg_mut(offset);
+    Some(match WIDTH {
+        1 => (word >> ((address & 3) * 8)) & 0xff,
+        2 => (word >> (((address >> 1) & 1) * 16)) & 0xffff,
+        _ => word,
+    })
+}
+
+#[inline]
+fn dma_local_write<const WIDTH: u32>(
+    bus: &mut SimpleBus,
+    periph: &mut Peripherals,
+    address: u32,
+    value: u32,
+    tick: Tick,
+) -> bool {
+    let memory = match WIDTH {
+        1 => bus.write8(&(), address, value as u8),
+        2 => bus.write16(&(), address, value as u16),
+        _ => bus.write32(&(), address, value),
+    };
+    if memory.is_ok() {
+        return true;
+    }
+    debug_assert!(dma_access_stays_local(periph, address, true));
+    let MmioRegion::Pio { index, offset, .. } = decode_mmio(address) else {
+        return false;
+    };
+    if !(PIO_TXF0..PIO_TXF3 + 4).contains(&offset) || WIDTH == 4 && !offset.is_multiple_of(4) {
+        return false;
+    }
+    let pio = match index {
+        0 => &mut periph.pio0,
+        1 => &mut periph.pio1,
+        _ => &mut periph.pio2,
+    };
+    pio.write_reg(offset & !3, value, WriteKind::Normal, tick);
+    true
 }
 
 fn dma_transfer_stays_local(
@@ -302,10 +376,10 @@ fn dma_transfer_stays_local(
 /// Two-phase like RP2040's `step_dma_with`: `peek_transfer_with` picks the
 /// lowest-numbered busy, enabled channel whose DREQ is asserted (TREQ
 /// unpaced is always ready) without mutating it, the unit moves over
-/// [`Rp2350DmaBus`] (memory first, then the restricted UART / PIO FIFO /
-/// HSTX FIFO route), and `commit_transfer` advances the channel and
-/// latches INTR on completion. A paced channel whose DREQ is deasserted
-/// stays busy and is re-checked on a later slot.
+/// local memory / PIO FIFO routes (inline slots) or [`Rp2350DmaBus`], and
+/// `commit_transfer` advances the channel and latches INTR on completion. A
+/// paced channel whose DREQ is deasserted stays busy and is re-checked on a
+/// later slot.
 ///
 /// RP2040's bank-contention pre-check is absent: `SimpleBus` has no
 /// per-bank ownership, so a peeked transfer always commits. DMA is not a
@@ -313,7 +387,8 @@ fn dma_transfer_stays_local(
 /// exclusive sequences (datasheet §2.1.6).
 ///
 /// `escape` reports a routed MMIO access the quiet tail does not model
-/// (anything but a PIO FIFO access that `cpu_access_stays_local` accepts)
+/// (anything but a directionally valid PIO FIFO access that
+/// `cpu_access_stays_local` accepts)
 /// or a completion that leaves a DMA IRQ line asserted.
 fn step_dma_with<const INLINE: bool>(
     bus: &mut SimpleBus,
@@ -339,30 +414,48 @@ fn step_dma_with<const INLINE: bool>(
             ..DmaStepOutcome::default()
         };
     }
-    let mut dma_bus = Rp2350DmaBus::<INLINE> {
-        bus,
-        periph,
-        tick,
-        dma_escape: false,
-    };
-    let written = match transfer.data_size {
-        1 => {
-            let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
-            dma_bus.write8(transfer.write_addr, data)
-        }
-        2 => {
-            let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
-            dma_bus.write16(transfer.write_addr, data)
-        }
-        _ => {
-            let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
-            dma_bus.write32(transfer.write_addr, data)
-        }
+    let (written, dma_escape) = if INLINE {
+        let written = match transfer.data_size {
+            1 => {
+                let data = dma_local_read::<1>(bus, periph, transfer.read_addr).unwrap_or(0);
+                dma_local_write::<1>(bus, periph, transfer.write_addr, data, tick)
+            }
+            2 => {
+                let data = dma_local_read::<2>(bus, periph, transfer.read_addr).unwrap_or(0);
+                dma_local_write::<2>(bus, periph, transfer.write_addr, data, tick)
+            }
+            _ => {
+                let data = dma_local_read::<4>(bus, periph, transfer.read_addr).unwrap_or(0);
+                dma_local_write::<4>(bus, periph, transfer.write_addr, data, tick)
+            }
+        };
+        (written, false)
+    } else {
+        let mut dma_bus = Rp2350DmaBus {
+            bus,
+            periph,
+            tick,
+            dma_escape: false,
+        };
+        let written = match transfer.data_size {
+            1 => {
+                let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
+                dma_bus.write8(transfer.write_addr, data)
+            }
+            2 => {
+                let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
+                dma_bus.write16(transfer.write_addr, data)
+            }
+            _ => {
+                let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
+                dma_bus.write32(transfer.write_addr, data)
+            }
+        };
+        (written, dma_bus.dma_escape)
     };
     if written {
         monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
     }
-    let dma_escape = dma_bus.dma_escape;
     debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
     dma.settle();
@@ -5657,7 +5750,7 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// Each access tries `SimpleBus` memory first and falls back to the restricted
 /// peripheral route, so memory-to-memory transfers still resolve entirely on
 /// the memory fabric.
-struct Rp2350DmaBus<'a, const INLINE: bool = false> {
+struct Rp2350DmaBus<'a> {
     bus: &'a mut SimpleBus,
     /// UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
     /// `TXFx` (offsets 0x010..0x01C) and pop `RXFx` (0x020..0x02C);
@@ -5686,7 +5779,7 @@ fn dma_parked_flash_read<const N: usize>(
         .and_then(|qmi| qmi.read_alias::<N>(bus, address))
 }
 
-impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
+impl Rp2350DmaBus<'_> {
     #[inline]
     fn apb_tick(&self, region: MmioRegion) -> Tick {
         if matches!(region, MmioRegion::Pwm { .. }) {
@@ -5697,9 +5790,7 @@ impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     }
 
     fn mark_escape(&mut self, address: u32, is_write: bool) {
-        if !INLINE || cfg!(debug_assertions) {
-            self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
-        }
+        self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
     }
 
     fn read32(&mut self, address: u32) -> Option<u32> {
@@ -7109,7 +7200,7 @@ mod tests {
             essiun_peripheral_ip::spi_nor::LineLevels::default(),
         );
         assert!(dreq_asserted(&sys.periph, 50));
-        let mut dma_bus = Rp2350DmaBus::<false> {
+        let mut dma_bus = Rp2350DmaBus {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             tick: Tick(0),
@@ -7159,6 +7250,7 @@ mod tests {
             (0x5020_0021, 0x2000_0200, 1),
             (0x2000_0100, 0x5020_0010, 1),
             (0x2000_0100, 0x5020_001d, 1),
+            (0x5020_0010, 0x2000_0200, 4),
             (0x2000_0100, 0x5020_0020, 4),
             (0x2000_0100, 0x5020_000c, 4),
             (0x2000_0100, 0x4007_0000, 1),
@@ -7183,6 +7275,17 @@ mod tests {
                 local, !outcome.escape,
                 "{read:#x} -> {write:#x}, size={size}"
             );
+        }
+    }
+
+    #[test]
+    fn dma_wrong_direction_pio_fifo_accesses_escape() {
+        let sys = Rp2350System::new();
+        for base in [PIO0_BASE, PIO1_BASE, PIO2_BASE] {
+            assert!(!dma_access_stays_local(&sys.periph, base + PIO_TXF0, false));
+            assert!(!dma_access_stays_local(&sys.periph, base + PIO_RXF0, true));
+            assert!(dma_access_stays_local(&sys.periph, base + PIO_RXF0, false));
+            assert!(dma_access_stays_local(&sys.periph, base + PIO_TXF0, true));
         }
     }
 
@@ -9050,7 +9153,7 @@ mod tests {
         // Seed UART0 IMSC = 0x01.
         sys.periph.uart0.write(0x038, 0x01);
         {
-            let mut dbus = Rp2350DmaBus::<false> {
+            let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick: sys.current_tick,
@@ -11123,7 +11226,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
-            let mut dbus = Rp2350DmaBus::<false> {
+            let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
@@ -11163,7 +11266,7 @@ mod tests {
         sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
         let tick = sys.current_tick;
         {
-            let mut dbus = Rp2350DmaBus::<false> {
+            let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
@@ -11673,7 +11776,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
-            let mut dbus = Rp2350DmaBus::<false> {
+            let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,

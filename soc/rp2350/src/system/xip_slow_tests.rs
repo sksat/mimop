@@ -121,7 +121,7 @@ fn parked_xip_dma_word_copy_reads_flash() {
         assert!(sys.step_one(), "{:?}", sys.halt_reason());
     }
     assert_eq!(sys.bus.read32(&(), 0x2000_4000), Ok(0xefcd_ab89));
-    let mut dbus = Rp2350DmaBus::<false> {
+    let mut dbus = Rp2350DmaBus {
         bus: &mut sys.bus,
         periph: &mut sys.periph,
         tick: sys.current_tick,

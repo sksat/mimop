@@ -1277,10 +1277,17 @@ fn dma_case(src: u32, dst: u32, count: u32, size: u32, treq: u32) -> Rp2350Syste
 #[test]
 fn dma_fifo_and_escape_equivalence() {
     for (source, dest, size, escapes) in [
+        (0x2000_0100, 0x2000_0200, 2, false), // SRAM
         (0x2000_0100, 0x5020_0010, 2, false), // PIO0 TXF
         (0x2000_0100, 0x5020_0010, 0, false), // native byte TXF
+        (0x2000_0100, 0x5020_0010, 1, false), // native halfword TXF
         (0x2000_0100, 0x5020_001d, 0, false), // byte inside TXF3
         (0x5020_0020, 0x2000_0200, 0, false), // RXF byte pop
+        (0x5020_0020, 0x2000_0200, 1, false), // RXF halfword pop
+        (0x5020_0020, 0x2000_0200, 2, false), // RXF word pop
+        (0x5020_0021, 0x2000_0200, 2, false), // misaligned RXF word read fails
+        (0x5020_0010, 0x2000_0200, 2, true),  // TXF read is invisible
+        (0x2000_0100, 0x5020_0020, 2, true),  // RXF write is dropped
         (0x2000_0100, 0x4007_0000, 2, true),  // UART0 DR
         (0x2000_0100, 0x4007_0000, 0, true),  // native byte UART0 DR
         (0x2000_0100, 0x5060_0004, 2, true),  // HSTX FIFO
@@ -1289,7 +1296,7 @@ fn dma_fifo_and_escape_equivalence() {
     ] {
         let make = || {
             let mut sys = dma_case(source, dest, 4, size, 0x3f);
-            if source == 0x5020_0020 {
+            if source & !3 == 0x5020_0020 {
                 sys.periph.pio0.fifo[0].rx_push(0x1234_5678);
             }
             sys
