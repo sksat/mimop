@@ -17,9 +17,10 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-nucleo-f411re = { path = "../nucleo-f411re", version = "0.1.0" }
 essiun-stm32f446 = { path = "../../soc/stm32f446", version = "0.1.0" }
 
 [dev-dependencies]
+essiun-core = { path = "../../core", version = "0.1.0" }
+roxmltree = "0.21.2"
 essiun-testkit = { path = "../../testkit" }

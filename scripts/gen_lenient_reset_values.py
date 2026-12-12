@@ -384,7 +384,7 @@ def main():
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--pico-sdk", type=Path, required=True)
     parser.add_argument("--cmsis-svd-stm32", type=Path, required=True)
-    parser.add_argument("--target", choices=["stm32g071", "stm32f411", "stm32f446"])
+    parser.add_argument("--target", choices=["stm32f103", "stm32g071", "stm32f411", "stm32f446"])
     parser.add_argument("--stdout", action="store_true")
     args = parser.parse_args()
     repo = args.repo_root.resolve()

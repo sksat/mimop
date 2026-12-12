@@ -1154,6 +1154,7 @@ dependencies = [
  "essiun-nucleo-f411re",
  "essiun-stm32f446",
  "essiun-testkit",
+ "roxmltree",
 ]
 
 [[package]]
