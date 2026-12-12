@@ -395,7 +395,7 @@ impl WebSystem {
 
     pub fn boot_info_json(&self) -> String {
         match self.board.web_boot_rom() {
-            Some(rom) => format!("{{\"mode\":\"rom-flash\",{}}}", &rom.to_json()[1..]),
+            Some(rom) => format!("{{\"mode\":\"rom-flash\",{}", &rom.to_json()[1..]),
             None => "{\"mode\":\"direct\"}".to_owned(),
         }
     }
@@ -980,7 +980,12 @@ mod tests {
         web.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         web.load_elf(&elf).unwrap();
-        assert!(web.boot_info_json().contains("rom-flash"));
+        let live: serde_json::Value = serde_json::from_str(&web.boot_info_json()).unwrap();
+        assert_eq!(live["mode"], "rom-flash");
+        assert_eq!(live["stepping"], "B2");
+        let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+        assert_eq!(config["mmio"], "lenient");
+        assert_eq!(config["bootRom"]["sha256"], live["sha256"]);
         assert_eq!(web.mmio_policy_live(), Some(MmioPolicy::Lenient));
         web.load_elf(&elf).unwrap();
         assert!(web.boot_info_json().contains("rom-flash"));
@@ -1048,8 +1053,11 @@ mod tests {
         let saved = source.save_state(false).unwrap();
         let requirements = source.state_requirements_json(&saved).unwrap();
         let sha = source.config.boot_rom.as_ref().unwrap().sha256_hex();
-        assert!(requirements.contains(sha));
-        assert!(requirements.contains("\"variant\":\"B2\""));
+        let parsed: serde_json::Value = serde_json::from_str(&requirements).unwrap();
+        assert_eq!(parsed["bootRomSha256"], sha);
+        assert_eq!(parsed["bootRomKnown"], serde_json::Value::Null);
+        assert_eq!(parsed["variant"], "B2");
+        assert_eq!(parsed["board"], "rp-pico");
         assert!(info.contains(sha));
         let mut target = WebSystem::new("pico").unwrap();
         let before = target.save_state(false).unwrap();
