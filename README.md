@@ -216,8 +216,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   USART2 for the VCP. `BoardInput::set_adc_voltage` drives external ADC
   channels 0–11 and 15–18; undriven channels read 0 mV. WFI/WFE sleep
   fast-forwards to events.
-- Limitations: no state save/restore, lenient MMIO, poll fast-forward or
-  fault injection yet. SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
+- Versioned state save/restore, `--mmio lenient` for unimplemented SVD blocks,
+  and fault injection for CPU registers, flash, SRAM and VCP RX line errors
+  are available through the board and CLI APIs.
+- Limitations: no poll fast-forward yet. SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
   enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
   generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the

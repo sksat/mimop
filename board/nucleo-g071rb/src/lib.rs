@@ -6,8 +6,8 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use essiun_core::state::{SaveState, StateCodec, StateError};
 use essiun_core::time::Tick;
+mod state;
 use essiun_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use essiun_stm32g071::system::Stm32g071System;
 use essiun_stm32g071::usart::{UsartId, bit as usart_bit, reg as usart_reg};
@@ -195,8 +195,10 @@ impl Default for NucleoG071rbSystem {
 impl BoardSystem for NucleoG071rbSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
+        let mmio_policy = self.system.mmio_policy();
         self.system = Stm32g071System::new(None);
         self.system.set_fault_policy(policy);
+        self.system.set_mmio_policy(mmio_policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
@@ -301,6 +303,16 @@ impl BoardSystem for NucleoG071rbSystem {
         self.system.set_fault_policy(policy);
         Ok(())
     }
+    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
+    }
 }
 impl BoardControl for NucleoG071rbSystem {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
@@ -310,6 +322,24 @@ impl BoardControl for NucleoG071rbSystem {
         }
     }
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, None)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: essiun_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+}
+impl NucleoG071rbSystem {
+    fn push_uart_rx_paced_with_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: Option<essiun_core::fault::UartLineError>,
+    ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;
         }
@@ -329,10 +359,22 @@ impl BoardControl for NucleoG071rbSystem {
             return UartRxAccept::BaudUnconfigured;
         };
         let start = self.system.current_tick().0.max(self.next_rx_start);
-        if self
-            .system
-            .push_rx_on_pin(PortId::A, VCP_RX_PIN as usize, u16::from(byte), Tick(start))
-        {
+        let accepted = match error {
+            Some(error) => self.system.push_rx_error_on_pin(
+                PortId::A,
+                VCP_RX_PIN as usize,
+                u16::from(byte),
+                error,
+                Tick(start),
+            ),
+            None => self.system.push_rx_on_pin(
+                PortId::A,
+                VCP_RX_PIN as usize,
+                u16::from(byte),
+                Tick(start),
+            ),
+        };
+        if accepted {
             self.next_rx_start = start.saturating_add(duration);
             UartRxAccept::Accepted {
                 due_tick: Some(self.next_rx_start),
@@ -345,6 +387,34 @@ impl BoardControl for NucleoG071rbSystem {
     }
 }
 impl BoardInput for NucleoG071rbSystem {
+    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
+        FaultCapabilities {
+            registers: vec![(0, essiun_core::fault::arm_register_names())],
+            flash: vec![MemRegion {
+                name: "FLASH".into(),
+                base: 0x0800_0000,
+                len: 128 * 1024,
+            }],
+            sram: vec![MemRegion {
+                name: "SRAM".into(),
+                base: 0x2000_0000,
+                len: 36 * 1024,
+            }],
+            uart_rx_errors: vec![(0, vec![Framing, Parity, Noise, Break])],
+            watchdog_reset: false,
+            dma_channels: 0,
+        }
+    }
+    fn inject_fault(&mut self, fault: &essiun_core::fault::Fault) -> Result<(), InputError> {
+        use essiun_core::fault::Fault;
+        match fault {
+            Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
+            Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),
+            Fault::SramXor { addr, xor } => self.system.inject_sram_xor(*addr, *xor),
+            _ => Err(InputError::Unsupported(fault.kind_name().into())),
+        }
+    }
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
@@ -463,17 +533,5 @@ impl BoardSignals for NucleoG071rbSystem {
         } else {
             format!("gpio{pin}")
         }
-    }
-}
-impl SaveState for NucleoG071rbSystem {
-    fn save_state_with(&self, _: StateCodec) -> Result<Vec<u8>, StateError> {
-        Err(StateError::Unsupported(
-            "save/restore is not supported on STM32G071 yet".into(),
-        ))
-    }
-    fn restore_state(&mut self, _: &[u8]) -> Result<(), StateError> {
-        Err(StateError::Unsupported(
-            "save/restore is not supported on STM32G071 yet".into(),
-        ))
     }
 }

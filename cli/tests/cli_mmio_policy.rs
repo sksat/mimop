@@ -48,6 +48,46 @@ fn nucleo_loop_elf() -> Vec<u8> {
     )
 }
 
+fn g071_loop_elf() -> Vec<u8> {
+    arm_elf_image(
+        NUCLEO_LOAD_ADDR,
+        0x2000_9000,
+        &[0x4901, 0x6808, 0xe7fe, 0x0000],
+        &[I2C1],
+    )
+}
+
+#[test]
+fn nucleo_g071rb_lenient_mmio_warning() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-g071");
+    let path = dir.join("loop.elf");
+    std::fs::write(&path, g071_loop_elf()).unwrap();
+    let elf = path.to_str().unwrap();
+    let strict = run(&["run", elf, "--board", "nucleo-g071rb", "--steps", "2"]);
+    assert!(!strict.status.success(), "{}", stderr(&strict));
+    assert!(
+        stderr(&strict).contains("unimplemented STM32G071 peripheral I2C1"),
+        "{}",
+        stderr(&strict)
+    );
+    let lenient = run(&[
+        "run",
+        elf,
+        "--board",
+        "nucleo-g071rb",
+        "--steps",
+        "2",
+        "--mmio",
+        "lenient",
+    ]);
+    assert!(lenient.status.success(), "{}", stderr(&lenient));
+    assert!(
+        stderr(&lenient).contains("lenient MMIO:"),
+        "{}",
+        stderr(&lenient)
+    );
+}
+
 fn arm_elf_image(
     load_addr: u32,
     initial_sp: u32,

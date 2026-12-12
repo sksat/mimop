@@ -46,7 +46,7 @@ fn pin_names_follow_bonded_pads() {
 }
 
 #[test]
-fn um2324_fixed_wires_and_unsupported_state() {
+fn um2324_fixed_wires_and_state_round_trip() {
     let mut board = NucleoG071rbSystem::new();
     assert_eq!(board.board_name(), "nucleo-g071rb");
     assert_eq!(board.sys_clk_hz(), 16_000_000);
@@ -76,13 +76,13 @@ fn um2324_fixed_wires_and_unsupported_state() {
         board.soc().bus().peek(0x5000_0810, 4).unwrap() & (1 << 13),
         0
     );
+    let saved = board.save_state().unwrap();
+    let mut restored = NucleoG071rbSystem::new();
+    restored.restore_state(&saved).unwrap();
+    assert_eq!(restored.snapshot(), board.snapshot());
     assert!(matches!(
-        board.save_state(),
-        Err(StateError::Unsupported(_))
-    ));
-    assert!(matches!(
-        board.restore_state(&[]),
-        Err(StateError::Unsupported(_))
+        restored.restore_state(&[]),
+        Err(StateError::Truncated) | Err(StateError::BadMagic)
     ));
     assert!(matches!(
         board.push_uart_rx_paced(1, b'x'),

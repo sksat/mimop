@@ -495,6 +495,75 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
     );
 }
 
+#[test]
+fn nucleo_g071rb_save_resume_matches_uninterrupted() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-g071");
+    let Some(elf) = essiun_testkit::firmware::build_m0plus_asm(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-g071rb"),
+        "hello",
+    ) else {
+        return;
+    };
+    let fw = dir.path().join("hello.elf");
+    let middle = dir.path().join("middle.state");
+    let final_state = dir.path().join("final.state");
+    let reference_state = dir.path().join("reference.state");
+    std::fs::write(&fw, elf).unwrap();
+    let first = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "nucleo-g071rb",
+        "--save-state",
+        middle.to_str().unwrap(),
+        "--timeout",
+        "100",
+    ]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let resumed = run(&[
+        "run",
+        "--load-state",
+        middle.to_str().unwrap(),
+        "--save-state",
+        final_state.to_str().unwrap(),
+        "--timeout",
+        "1000",
+    ]);
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let reference = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--board",
+        "nucleo-g071rb",
+        "--save-state",
+        reference_state.to_str().unwrap(),
+        "--timeout",
+        "1000",
+    ]);
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let mut output = first.stdout;
+    output.extend(resumed.stdout);
+    assert_eq!(output, reference.stdout);
+    let resumed_bytes = std::fs::read(final_state).unwrap();
+    let reference_bytes = std::fs::read(reference_state).unwrap();
+    assert_eq!(
+        essiun_core::state::state_payload_bytes(&resumed_bytes).unwrap(),
+        essiun_core::state::state_payload_bytes(&reference_bytes).unwrap()
+    );
+}
+
 fn pico2_elf(path: &Path) {
     let mut elf = vec![0u8; 0x100];
     elf[0..4].copy_from_slice(b"\x7fELF");
