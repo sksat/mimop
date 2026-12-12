@@ -53,7 +53,7 @@ pub enum PinMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum LockPhase {
     Idle,
-    ExpectZero,
+    ExpectZero(u16),
     ExpectOne,
     ExpectRead,
     Locked,
@@ -195,13 +195,18 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
             return;
         }
         let bits = value as u16;
-        self.phase = match (self.phase, value & LCKR_LCKK != 0, bits == self.lock) {
-            (Idle, true, _) => ExpectZero,
-            (ExpectZero, false, true) => ExpectOne,
-            (ExpectOne, true, true) => ExpectRead,
+        // RM0008 §9.2.7: the first key samples the sequence mask, but
+        // only a write with LCKK clear changes the visible LCKy bits.
+        let key = value & LCKR_LCKK != 0;
+        self.phase = match (self.phase, key) {
+            (Idle, true) => ExpectZero(bits),
+            (ExpectZero(pins), false) if pins == bits => ExpectOne,
+            (ExpectOne, true) if self.lock == bits => ExpectRead,
             _ => Idle,
         };
-        self.lock = bits;
+        if !key {
+            self.lock = bits;
+        }
     }
 
     /// SoC routing view for pin 0–15, independent of package bonding.

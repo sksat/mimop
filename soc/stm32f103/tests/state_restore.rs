@@ -27,3 +27,19 @@ fn continue_mid_sleep() {
     }
     assert!(s.cpu().r[0] > 0);
 }
+
+#[test]
+fn pending_gpio_lock_survives_restore() {
+    use essiun_stm32f103::memory_map::{GPIOA_BASE, RCC_BASE};
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x18, 1 << 2).unwrap();
+    let lock = GPIOA_BASE + 0x18;
+    s.cpu_write32(lock, 2).unwrap();
+    s.cpu_write32(lock, 0x10001).unwrap();
+    let mut restored = Stm32f103System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    restored.cpu_write32(lock, 1).unwrap();
+    restored.cpu_write32(lock, 0x10001).unwrap();
+    assert_eq!(restored.cpu_read32(lock), Ok(1));
+    assert_eq!(restored.cpu_read32(lock), Ok(0x10001));
+}

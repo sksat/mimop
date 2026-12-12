@@ -117,3 +117,16 @@ fn ready_flags_latch_and_clear_by_lane() {
     r.write(CIR, 8 << 16, 0xff << 16);
     assert_eq!(r.read(CIR), 0x1f10);
 }
+
+#[test]
+fn lse_ready_tracks_enable_only_with_crystal() {
+    for (mut r, ready) in [
+        (Rcc::new(None), BDCR_LSERDY),
+        (Rcc::new(None).with_lse(false), 0),
+    ] {
+        r.write(BDCR, BDCR_LSEON, !0);
+        assert_eq!(r.read(BDCR), BDCR_LSEON | ready);
+        r.write(BDCR, 0, !0);
+        assert_eq!(r.read(BDCR), 0);
+    }
+}

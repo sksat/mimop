@@ -41,6 +41,8 @@ fn exceptions(block: &str, name: &str, reset: u32, mask: u32) -> (u32, u32) {
         ("RCC", "APB1ENR" | "APB1RSTR") => (reset, mask & 0x1ae64807),
         ("RCC", "AHBENR") => (reset, mask & 0x55),
         ("RCC", "CSR") => (reset, mask & 0x01000001),
+        // The family SVD includes XL-density remaps absent on C8 (RM0008 §9.4.7).
+        ("AFIO", "MAPR2") => (reset, 0),
         ("DBG", "IDCODE") => (0x20036410, mask),
         _ => (reset, mask),
     }
@@ -54,8 +56,13 @@ fn register_contracts() {
     );
     let xml = match std::fs::read_to_string(path) {
         Ok(xml) => xml,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-        Err(e) => panic!("{e}"),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") =>
+        {
+            return;
+        }
+        Err(e) => panic!("Cannot read {path}: {e}"),
     };
     let doc = roxmltree::Document::parse(&xml).unwrap();
     let peripheral = |name: &str| {

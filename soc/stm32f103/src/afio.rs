@@ -28,7 +28,6 @@ impl Afio {
             EVCR => 0xff,
             MAPR => 0x071f_ffff,
             EXTICR1 | EXTICR2 | EXTICR3 | EXTICR4 => 0xffff,
-            MAPR2 => 0x7e0,
             _ => 0,
         }
     }

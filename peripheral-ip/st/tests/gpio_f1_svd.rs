@@ -34,7 +34,10 @@ fn gpioa_registers_match_stm32f103_svd() {
     );
     let xml = match std::fs::read_to_string(path) {
         Ok(xml) => xml,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") =>
+        {
             eprintln!("Skipping GPIOA conformance check because {path} is missing");
             return;
         }

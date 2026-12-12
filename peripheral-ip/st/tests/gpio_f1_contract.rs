@@ -170,7 +170,7 @@ fn incorrect_or_partial_lock_steps_abort() {
                 let mut g = Gpio::new(Port::Full);
                 for (i, &v) in sequence.iter().enumerate().take(step) {
                     g.write(LCKR, v, !0);
-                    assert_eq!(g.config(LCKR), 1, "step {i}");
+                    assert_eq!(g.config(LCKR), u32::from(i > 0), "step {i}");
                 }
                 match replacement {
                     None => {
@@ -312,4 +312,17 @@ fn forced_drive_bypasses_mode_but_preserves_external_resolution() {
     assert_eq!(g.drive()[0], PullUp);
     g.set_forced_drive(0, None);
     assert_eq!(g.drive()[0], Undriven);
+}
+
+#[test]
+fn key_writes_compare_without_changing_visible_pins() {
+    let mut g = Gpio::new(Port::Full);
+    g.write(LCKR, 4, !0);
+    g.write(LCKR, KEY | 1, !0);
+    assert_eq!(g.config(LCKR), 4);
+    g.write(LCKR, 1, !0);
+    assert_eq!(g.config(LCKR), 1);
+    g.write(LCKR, KEY | 2, !0);
+    assert_eq!(g.read(LCKR), 1);
+    assert_eq!(g.read(LCKR), 1);
 }

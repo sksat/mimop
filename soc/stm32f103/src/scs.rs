@@ -458,6 +458,8 @@ impl Scs {
             0xd34 => self.mmfar,
             0xd38 => self.mmfar,
             0xd3c => 0,
+            // No MPU on medium-density F103 (DDI 0403E B3.5.5, DREGION=0).
+            0xd90..=0xdb8 if offset & 3 == 0 => 0,
             // Treat unimplemented SCB floating-point registers as RAZ/WI.
             0xd88 | 0xf34 | 0xf38 | 0xf3c | 0xf40 | 0xf44 | 0xf48 => 0,
             // DWT sits outside the SCS window; its arms stay last so SCS accesses skip them.
@@ -502,8 +504,12 @@ impl Scs {
                 }
             }
             0xd10 => self.scr = value & 0x16,
-            // BFHFNMIGN is stored only. Precise data faults still use the normal escalation path.
-            0xd14 => self.ccr = value & 0x31b,
+            0xd14 => {
+                if value & (1 << 8) != 0 {
+                    self.unsupported = Some("unsupported: CCR.BFHFNMIGN=1");
+                }
+                self.ccr = value & 0x31b;
+            }
             0xd18..=0xd20 if offset & 3 == 0 => {
                 self.shpr[((offset - 0xd18) / 4) as usize] = value
                     & match offset {

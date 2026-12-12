@@ -1,8 +1,12 @@
 //! Blue Pill (STM32F103C8T6) board profile.
 //!
+//! Only BOOT0 = 0 (main flash) is modelled. System-memory and SRAM boot
+//! are unavailable. LSE readiness follows LSEON immediately. RTC and BKP
+//! are unmodelled.
+//!
 //! | Wiring or convention | Source |
 //! | --- | --- |
-//! | HSE 8 MHz on PD0/PD1, LSE 32.768 kHz on PC14/PC15 (LSE unmodelled) | Blue Pill STM32 minimum system schematic, crystal circuits |
+//! | HSE 8 MHz on PD0/PD1, LSE 32.768 kHz on PC14/PC15 | Blue Pill STM32 minimum system schematic, crystal circuits |
 //! | User LED and series resistor from 3V3 to PC13, lit when sinking current | Blue Pill schematic, PC13 LED circuit |
 //! | NRST pushbutton resets the board, no user button or on-board VCP | Blue Pill schematic, reset and USB circuits |
 //! | BOOT0 and BOOT1 jumpers low for main flash boot | Blue Pill schematic, boot headers and RM0008 §3.4 |

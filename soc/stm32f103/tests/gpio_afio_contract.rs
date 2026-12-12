@@ -117,3 +117,21 @@ fn partial_swj_write_preserves_other_effective_bits() {
     assert_eq!(afio.swj_cfg(), 2);
     assert_eq!(afio.read(MAPR), 0);
 }
+
+#[test]
+fn medium_density_mapr2_is_raz_wi() {
+    let mut b = bus();
+    b.write32(&(), AFIO_BASE + 0x1c, !0).unwrap();
+    assert_eq!(b.read32(&(), AFIO_BASE + 0x1c), Ok(0));
+}
+
+#[test]
+fn partial_access_aborts_gpio_lock() {
+    let mut b = bus();
+    let lock = GPIOA_BASE + 0x18;
+    b.write32(&(), lock, 0x10001).unwrap();
+    b.write16(&(), lock, 1).unwrap();
+    b.write32(&(), lock, 0x10001).unwrap();
+    assert_eq!(b.read8(&(), lock), Ok(0));
+    assert_eq!(b.read32(&(), lock), Ok(0));
+}
