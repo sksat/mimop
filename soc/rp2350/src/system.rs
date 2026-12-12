@@ -3118,6 +3118,59 @@ impl Rp2350System {
         it_before: u8,
     ) -> bool {
         let state = if core_id == 0 {
+            &self.core0
+        } else {
+            &self.core1
+        };
+        let CpuCore::Arm(state) = state else {
+            unreachable!("checked above")
+        };
+        // Keep the per-instruction retire path independent of rare features.
+        // EXC_RETURN and the FNC_RETURN range both lie at or above
+        // 0xF000_0000 (XN), so a lower PC cannot start an exception return.
+        if result.is_ok()
+            && !state.sev_requested
+            && !state.wfe_requested
+            && !state.wfi_requested
+            && effects.deferred.is_none()
+            && !effects.fifo_drained
+            && state.pc() < 0xF000_0000
+        {
+            self.gpio_dirty = effects.gpio_dirty;
+            self.batch_break = effects.mmio_accessed;
+            self.profile.inc_cpu_steps();
+            return true;
+        }
+        self.finish_core_step_slow(core_id, result, effects, pc_before, it_before)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn finish_core_step_slow(
+        &mut self,
+        core_id: u32,
+        result: Result<(), crate::cpu::execute::CpuError>,
+        effects: BusEffects,
+        pc_before: u32,
+        it_before: u8,
+    ) -> bool {
+        self.finish_core_step_full(core_id, result, effects, pc_before, it_before)
+    }
+
+    /// The complete post-instruction sequence. The fused loops' quiet exits
+    /// inline it as they did before the `step_one` split: routing them
+    /// through the cold copy reshaped the fused loops (execute_data_proc
+    /// stopped being inlined, dma_memcpy_loop +12 Ir/tick), see §10.13.
+    #[inline(always)]
+    fn finish_core_step_full(
+        &mut self,
+        core_id: u32,
+        result: Result<(), crate::cpu::execute::CpuError>,
+        effects: BusEffects,
+        pc_before: u32,
+        it_before: u8,
+    ) -> bool {
+        let state = if core_id == 0 {
             &mut self.core0
         } else {
             &mut self.core1
@@ -4925,7 +4978,7 @@ impl Rp2350System {
         let (result, pc_before, it_before) = exit;
         self.batch_exits += 1;
         // The checked bus is gone; transfer its instruction effects to the tail.
-        if !self.finish_core_step(core as u32, result, effects, pc_before, it_before) {
+        if !self.finish_core_step_full(core as u32, result, effects, pc_before, it_before) {
             return false;
         }
         let mut brk = self.batch_break;
