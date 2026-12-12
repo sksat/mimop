@@ -1,7 +1,7 @@
 //! STM32G071 memory and strict MMIO routing (RM0444 memory map).
 use crate::{
     exti::Exti,
-    gpio::{GpioPort, PortId},
+    gpio::{GpioPort, GpioPortInstance, PortId},
     memory_map as m,
     rcc::{self, Rcc},
     tim::{Tim, TimId},
@@ -16,6 +16,20 @@ use essiun_st_ip::{
     dma_channel::{self, ChannelDma, ChannelDmaPort, DmaPortError, DmaStart},
     dmamux::Dmamux,
 };
+
+// Keep conformance assertions anchored to the same decisions as pad dispatch.
+const USART_TX_ROUTES: &[(usize, PortId, usize, u32)] = &[
+    (0, PortId::A, 9, 1),
+    (0, PortId::B, 6, 0),
+    (1, PortId::A, 2, 1),
+    (2, PortId::A, 2, 6),
+];
+const USART_RX_ROUTES: &[(usize, PortId, usize, u32)] = &[
+    (0, PortId::A, 10, 1),
+    (0, PortId::B, 7, 0),
+    (1, PortId::A, 3, 1),
+    (2, PortId::A, 3, 6),
+];
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -276,23 +290,19 @@ impl Stm32g071Bus {
         self.exti.take_event()
     }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<usize> {
-        let (index, af) = match (port, pin) {
-            (PortId::A, 10) => (0, 1),
-            (PortId::B, 7) => (0, 0),
-            (PortId::A, 3) => {
-                let afr = self.gpio[0].config(0x20);
-                match (afr >> 12) & 15 {
-                    1 => (1, 1),
-                    6 => (2, 6),
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
+        if pin >= 16 {
+            return None;
+        }
         let gpio = &self.gpio[port.index()];
+        if (gpio.config(0) >> (pin * 2)) & 3 != 2 {
+            return None;
+        }
         let afr = gpio.config(if pin < 8 { 0x20 } else { 0x24 });
-        ((gpio.config(0) >> (pin * 2)) & 3 == 2 && (afr >> ((pin % 8) * 4)) & 15 == af)
-            .then_some(index)
+        let selected_af = (afr >> ((pin % 8) * 4)) & 15;
+        USART_RX_ROUTES
+            .iter()
+            .find(|(_, p, n, af)| *p == port && *n == pin && *af == selected_af)
+            .map(|(index, _, _, _)| *index)
     }
     pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
         let Some(i) = self.routed_rx(port, pin) else {
@@ -356,21 +366,48 @@ impl Stm32g071Bus {
     }
     fn route_tx(&mut self) {
         for i in 0..3 {
-            let route = match i {
-                0 => &[(0, 9, 1), (1, 6, 0)][..],
-                1 => &[(0, 2, 1)][..],
-                _ => &[(0, 2, 6)][..],
-            };
             for f in self.usart[i].take_tx() {
-                for &(port, pin, af) in route {
-                    let moder = self.gpio[port].config(0);
-                    let afr = self.gpio[port].config(if pin < 8 { 0x20 } else { 0x24 });
+                for &(_, port, pin, af) in USART_TX_ROUTES
+                    .iter()
+                    .filter(|(index, _, _, _)| *index == i)
+                {
+                    let p = port.index();
+                    let moder = self.gpio[p].config(0);
+                    let afr = self.gpio[p].config(if pin < 8 { 0x20 } else { 0x24 });
                     if (moder >> (pin * 2)) & 3 == 2 && (afr >> ((pin % 8) * 4)) & 15 == af {
-                        self.pin_tx[port][pin as usize].push(f)
+                        self.pin_tx[p][pin].push(f)
                     }
                 }
             }
         }
+    }
+    /// Keeps pin-data conformance checks tied to the routes used by pad dispatch.
+    pub fn default_af_routes() -> Vec<(String, String)> {
+        let mut routes = Vec::new();
+        for (table, direction) in [(USART_TX_ROUTES, "TX"), (USART_RX_ROUTES, "RX")] {
+            for &(index, port, pin, _) in table {
+                routes.push((
+                    format!("P{}{pin}", port.letter()),
+                    format!("{}_{}", UsartId::ALL[index].name(), direction),
+                ));
+            }
+        }
+        for port in PortId::ALL {
+            for pin in 0..16 {
+                if port.capabilities().pads & (1 << pin) == 0 {
+                    continue;
+                }
+                for af in 0..16 {
+                    if let Some((timer, channel)) = Self::timer_route(port, pin, af) {
+                        routes.push((
+                            format!("P{}{pin}", port.letter()),
+                            format!("{}_CH{}", TimId::ALL[timer].name(), channel + 1),
+                        ));
+                    }
+                }
+            }
+        }
+        routes
     }
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(usize, usize)> {
         // RM0444 timer channels on the STM32G071RB LQFP64 alternate-function table

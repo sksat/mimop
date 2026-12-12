@@ -10,6 +10,13 @@ pub enum UsartId {
 }
 impl UsartId {
     pub const ALL: [Self; 3] = [Self::Usart1, Self::Usart2, Self::Lpuart1];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Usart1 => "USART1",
+            Self::Usart2 => "USART2",
+            Self::Lpuart1 => "LPUART1",
+        }
+    }
     pub const fn index(self) -> usize {
         match self {
             Self::Usart1 => 0,

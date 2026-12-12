@@ -23,5 +23,6 @@ essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 essiun-stm32g071 = { path = "../../soc/stm32g071", version = "0.1.0" }
 
 [dev-dependencies]
+roxmltree = "0.21.2"
 essiun-testkit = { path = "../../testkit" }
 proptest = { workspace = true }

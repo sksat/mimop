@@ -26,3 +26,7 @@
 	path = third_party/pico-bootrom-rp2040
 	url = https://github.com/raspberrypi/pico-bootrom-rp2040.git
 	shallow = true
+[submodule "third_party/stm32-open-pin-data"]
+	path = third_party/stm32-open-pin-data
+	url = https://github.com/STMicroelectronics/STM32_open_pin_data.git
+	shallow = true

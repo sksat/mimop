@@ -58,6 +58,20 @@ jobs:
           git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32g0/STM32G071.svd /LICENSE.md /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C "$p" checkout -q FETCH_HEAD
+      # Pin-data tests need one package and one board configuration, not the archive.
+      - name: Fetch stm32-open-pin-data (sparse)
+        run: |
+          p=third_party/stm32-open-pin-data
+          sha=$(git rev-parse "HEAD:$p")
+          url=$(git config -f .gitmodules "submodule.$p.url")
+          git -C "$p" init -q
+          git -C "$p" remote add origin "$url"
+          git -C "$p" sparse-checkout set --no-cone \
+            '/mcu/STM32G071R(6-8-B)Tx.xml' \
+            '/boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc' \
+            /LICENSE /README.md
+          git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C "$p" checkout -q FETCH_HEAD
       # riscv-arch-test checks out to ~700 MB, nearly all of it F/D/Zfh/RV64
       # suites Hazard3 does not run; fetch only the pinned commit's
       # directories that cpu/hazard3/tests/arch_test.rs selects from.
@@ -150,6 +164,8 @@ jobs:
       - run: cargo test --workspace
         env:
           ESSIUN_REQUIRE_FIRMWARE: "1"
+          ESSIUN_REQUIRE_SVD: "1"
+          ESSIUN_REQUIRE_PIN_DATA: "1"
           # Default clang 18 cannot assemble ACT4; signatures need stable ELF layout.
           ESSIUN_ACT_CLANG: clang-20
       - name: Build RP2040 test firmware ELFs

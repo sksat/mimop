@@ -293,6 +293,17 @@ Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 register offsets, reset values and writable masks against them. The
 submodule is not part of any crate or build artifact.
 
+## STM32_open_pin_data (BSD-3-Clause)
+
+`third_party/stm32-open-pin-data/` is a git submodule of
+<https://github.com/STMicroelectronics/STM32_open_pin_data> pinned to tag
+`STM32CubeMX-DB.6.0.190` (commit `45c04599e2e0a788c5ed9b6218dc5a28a36041f7`). essiun does not copy or modify
+its files. The STM32G071 pin conformance tests read only
+`mcu/STM32G071R(6-8-B)Tx.xml` and
+`boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`.
+The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
+not part of any published crate or build artifact.
+
 ## stm32f4xx-hal (0BSD)
 
 `third_party/stm32f4xx-hal/` is a git submodule pinned to tag `v0.23.0`

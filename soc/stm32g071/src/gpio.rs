@@ -12,6 +12,15 @@ pub enum PortId {
 }
 impl PortId {
     pub const ALL: [Self; 5] = [Self::A, Self::B, Self::C, Self::D, Self::F];
+    pub const fn letter(self) -> char {
+        match self {
+            Self::A => 'A',
+            Self::B => 'B',
+            Self::C => 'C',
+            Self::D => 'D',
+            Self::F => 'F',
+        }
+    }
     pub const fn index(self) -> usize {
         match self {
             Self::A => 0,

@@ -210,7 +210,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   shared timer engine (PWM/output compare and input capture on AF pins,
   TIMPCLK ×2 rule), DMA1 channels 1–7 with DMAMUX request selection for the
   USARTs, and DBGMCU IDCODE. LD4 is PA5, B1 is PC13 and virtual COM is
-  USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events.
+  USART2 on PA2/PA3. The LQFP64 pad and Nucleo wiring facts are checked against
+  STM32_open_pin_data tag `STM32CubeMX-DB.6.0.190`; its board `.ioc` confirms
+  USART2 for the VCP. WFI/WFE sleep fast-forwards to events.
 - Limitations: no state save/restore, lenient MMIO, poll fast-forward or
   fault injection yet. ADC, SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU

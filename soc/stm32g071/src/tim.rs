@@ -27,6 +27,19 @@ impl TimId {
         Self::Sixteen,
         Self::Seventeen,
     ];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::One => "TIM1",
+            Self::Two => "TIM2",
+            Self::Three => "TIM3",
+            Self::Six => "TIM6",
+            Self::Seven => "TIM7",
+            Self::Fourteen => "TIM14",
+            Self::Fifteen => "TIM15",
+            Self::Sixteen => "TIM16",
+            Self::Seventeen => "TIM17",
+        }
+    }
     pub const fn index(self) -> usize {
         match self {
             Self::One => 0,

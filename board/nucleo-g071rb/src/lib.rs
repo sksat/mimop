@@ -13,7 +13,57 @@ use essiun_stm32g071::system::Stm32g071System;
 use essiun_stm32g071::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
-const BUTTON: u8 = 45;
+pub const MCU_USER_NAME: &str = "STM32G071RBTx";
+pub const MCU_PACKAGE: &str = "LQFP64";
+pub const VCP_TX_SIGNAL: &str = "USART2_TX";
+pub const VCP_RX_SIGNAL: &str = "USART2_RX";
+pub const VCP_TX_LABEL: &str = "USART2_TX [STLK_TX]";
+pub const VCP_RX_LABEL: &str = "USART2_RX [STLK_RX]";
+pub const LED_SIGNAL: &str = "GPIO_Output";
+pub const LED_LABEL: &str = "LED_GREEN";
+pub const BUTTON_SIGNAL: &str = "SYS_WKUP2";
+pub const LED_PIN: u8 = 5;
+pub const BUTTON_PIN: u8 = 45;
+pub const VCP_TX_PIN: u8 = 2;
+pub const VCP_RX_PIN: u8 = 3;
+
+pub struct FixedPin {
+    pub gpio: &'static str,
+    pub function: &'static str,
+    pub position: u8,
+}
+pub const FIXED_PINS: &[FixedPin] = &[
+    FixedPin {
+        gpio: "PA5",
+        function: "LD4",
+        position: 22,
+    },
+    FixedPin {
+        gpio: "PC13",
+        function: "B1",
+        position: 3,
+    },
+    FixedPin {
+        gpio: "PA2",
+        function: "VCP TX",
+        position: 19,
+    },
+    FixedPin {
+        gpio: "PA3",
+        function: "VCP RX",
+        position: 20,
+    },
+    FixedPin {
+        gpio: "PF2",
+        function: "NRST",
+        position: 12,
+    },
+    FixedPin {
+        gpio: "PA14",
+        function: "BOOT0",
+        position: 46,
+    },
+];
 
 /// HSE is absent: ST-LINK MCO depends on MB1360 solder bridges.
 pub struct NucleoG071rbSystem {
@@ -61,11 +111,11 @@ impl NucleoG071rbSystem {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON) && self.button_pressed {
+                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
                     Some(false)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON) {
+                } else if linear == usize::from(BUTTON_PIN) {
                     Some(true)
                 } else {
                     None
@@ -76,7 +126,8 @@ impl NucleoG071rbSystem {
     }
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.bus().gpio[0];
-        (gpio.config(gpio_reg::MODER) >> 10) & 3 == 1 && gpio.pad_levels() & (1 << 5) != 0
+        (gpio.config(gpio_reg::MODER) >> (u32::from(LED_PIN) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << LED_PIN) != 0
     }
     fn uart_config(&self) -> Option<UartLineConfig> {
         let u = &self.system.bus().usart[UsartId::Usart2.index()];
@@ -173,7 +224,7 @@ impl BoardSystem for NucleoG071rbSystem {
         }
         self.system
             .bus_mut()
-            .take_tx_on_pin(PortId::A, 2)
+            .take_tx_on_pin(PortId::A, VCP_TX_PIN as usize)
             .into_iter()
             .filter_map(|f| u8::try_from(f.data).ok())
             .collect()
@@ -241,7 +292,8 @@ impl BoardSystem for NucleoG071rbSystem {
 impl BoardControl for NucleoG071rbSystem {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
-            self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
+            self.system
+                .inject_rx_on_pin(PortId::A, VCP_RX_PIN as usize, u16::from(byte));
         }
     }
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
@@ -261,7 +313,7 @@ impl BoardControl for NucleoG071rbSystem {
         let start = self.system.current_tick().0.max(self.next_rx_start);
         if self
             .system
-            .push_rx_on_pin(PortId::A, 3, u16::from(byte), Tick(start))
+            .push_rx_on_pin(PortId::A, VCP_RX_PIN as usize, u16::from(byte), Tick(start))
         {
             self.next_rx_start = start.saturating_add(duration);
             UartRxAccept::Accepted {
@@ -345,10 +397,10 @@ impl BoardSignals for NucleoG071rbSystem {
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LD4" | "LED" => return Some(5),
-            "B1" | "USER" => return Some(BUTTON),
-            "TX" | "VCP_TX" => return Some(2),
-            "RX" | "VCP_RX" => return Some(3),
+            "LD4" | "LED" => return Some(LED_PIN),
+            "B1" | "USER" => return Some(BUTTON_PIN),
+            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
             _ => {}
         }
         let lower = name.trim().to_ascii_lowercase();
