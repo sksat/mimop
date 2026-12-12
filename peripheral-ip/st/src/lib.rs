@@ -8,6 +8,7 @@ pub mod dma;
 pub mod dma_channel;
 pub mod dmamux;
 pub mod gpio;
+pub mod gpio_f1;
 pub mod serial;
 pub mod tim;
 pub mod usart;
