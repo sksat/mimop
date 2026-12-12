@@ -3277,9 +3277,6 @@ mod tests {
                         0xfeff_ffff,
                     ] {
                         let mut state = super::CpuState::<InterworkingProfile> {
-                            reg: super::Registers {
-                                ..Default::default()
-                            },
                             coproc: InterworkingSecurity(security),
                             ..Default::default()
                         };
