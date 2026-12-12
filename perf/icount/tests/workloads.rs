@@ -29,6 +29,7 @@ fn tiny_native_runs() {
                 | "stm32f411/freertos/run_until"
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
+                | "stm32g071/hello_sleep/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
@@ -108,5 +109,17 @@ fn f411_workload_contract() {
             result.path
         );
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+    }
+}
+
+#[test]
+fn g071_workload_contract() {
+    let ids = essiun_icount::workloads::ids();
+    for id in [
+        "stm32g071/busy_loop/run_until",
+        "stm32g071/busy_loop/step_one",
+        "stm32g071/hello_sleep/run_until",
+    ] {
+        assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
 }

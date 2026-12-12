@@ -6,6 +6,7 @@ use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
 use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32g071::system::Stm32g071System;
 use essiun_testkit::elf_fingerprint as fingerprint;
 use essiun_testkit::firmware;
 use serde::{Deserialize, Serialize};
@@ -386,6 +387,28 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m4_asm",
         Path::StepOne,
     ),
+    (
+        "stm32g071",
+        "busy_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32g071",
+        "busy_loop",
+        "step_one",
+        "m0plus_asm",
+        Path::StepOne,
+    ),
+    // Full 2M-tick native run after 200k warmup: 99.925% fast-forwarded.
+    (
+        "stm32g071",
+        "hello_sleep",
+        "run_until",
+        "m0plus_asm",
+        Path::SleepFastForward(95.0),
+    ),
     // SysTick/PendSV interrupt the idle task's WFI sleep. Full 2M-tick native
     // run after 200k warmup: 97.16% fast-forwarded.
     (
@@ -504,6 +527,10 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
             "m33_freertos" => firmware::build_rp2350_freertos(manifest),
             "m4_asm" => firmware::build_m4_asm(manifest, name),
+            "m0plus_asm" => firmware::build_m0plus_asm(
+                manifest,
+                if name == "hello_sleep" { "hello" } else { name },
+            ),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
             "f411_hal" => firmware::build_f411_hal(manifest).map(|elves| elves.delay_timer_blinky),
             "f411_hal_syst" => {
@@ -559,6 +586,7 @@ enum System {
     Rp2040(Box<Rp2040System>),
     Rp2350(Box<Rp2350System>),
     Stm32f411(Box<Stm32f411System>),
+    Stm32g071(Box<Stm32g071System>),
     Avr(Box<Atmega328pSystem>),
 }
 /// Emulator state passed through the measured call boundary.
@@ -589,6 +617,10 @@ impl WorkloadState {
             (System::Rp2350(s), Path::PollFastForward(_)) => {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
+            (System::Stm32g071(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32g071(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Stm32f411(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
@@ -613,6 +645,7 @@ impl WorkloadState {
             System::Rp2040(s) => s.current_tick.0,
             System::Rp2350(s) => s.current_tick().0,
             System::Stm32f411(s) => s.current_tick().0,
+            System::Stm32g071(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
         }
     }
@@ -621,6 +654,7 @@ impl WorkloadState {
             System::Rp2040(s) => s.is_halted(),
             System::Rp2350(s) => s.is_halted(),
             System::Stm32f411(s) => s.halt_reason().is_some(),
+            System::Stm32g071(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
         }
     }
@@ -634,6 +668,7 @@ impl WorkloadState {
                 System::Rp2040(_) => 125_000,
                 System::Rp2350(_) => 150_000,
                 System::Stm32f411(_) => 16_000,
+                System::Stm32g071(_) => 16_000,
                 System::Avr(_) => 16_000,
             };
             let next = self.tick().saturating_add(slice).min(end);
@@ -641,6 +676,7 @@ impl WorkloadState {
                 System::Rp2040(s) => s.run_until(Tick(next)),
                 System::Rp2350(s) => s.run_until(Tick(next)),
                 System::Stm32f411(s) => s.run_until(Tick(next)),
+                System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Avr(s) => s.run_until(Tick(next)),
             }
             if self.uart_tx_drain {
@@ -653,6 +689,7 @@ impl WorkloadState {
                     }
                     System::Avr(_) => unreachable!(),
                     System::Stm32f411(_) => unreachable!(),
+                    System::Stm32g071(_) => unreachable!(),
                 }
             }
         }
@@ -671,6 +708,14 @@ impl WorkloadState {
                 }
             }
             System::Rp2350(s) => {
+                for _ in 0..count {
+                    if s.is_halted() {
+                        break;
+                    }
+                    s.step_one();
+                }
+            }
+            System::Stm32g071(s) => {
                 for _ in 0..count {
                     if s.is_halted() {
                         break;
@@ -731,6 +776,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Rp2350System::new();
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Rp2350(Box::new(s))
+        }
+        "stm32g071" => {
+            let mut s = Stm32g071System::new(None);
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            System::Stm32g071(Box::new(s))
         }
         "stm32f411" => {
             let mut s = Stm32f411System::new(None);
