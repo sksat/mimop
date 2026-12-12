@@ -3,8 +3,7 @@
 //! Caches PC → (DecodedInsn, width) mappings to skip repeated fetch+decode
 //! for the same instruction address. Direct-mapped, indexed by `(pc >> 1)`.
 //!
-//! Invalidation: call `invalidate_all()` when code memory is modified
-//! (e.g., SRAM writes, DMA transfers to code regions).
+//! Invalidation: callers invalidate modified code ranges or the whole cache.
 
 use super::decode::DecodedInsn;
 use super::exc_return::is_exc_return;
@@ -207,6 +206,24 @@ impl DecodeCache {
         }
     }
 
+    /// Invalidate instructions overlapping the half-open byte range.
+    pub fn invalidate_range(&mut self, start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        let first = start.saturating_sub(2) & !1;
+        if end - first > (CACHE_SIZE as u32 * 2) {
+            self.invalidate_all();
+            return;
+        }
+        for pc in (first..end).step_by(2) {
+            let entry = &mut self.entries[Self::index(pc)];
+            if entry.tag == pc {
+                entry.tag = u32::MAX;
+            }
+        }
+    }
+
     #[inline]
     fn index(pc: u32) -> usize {
         ((pc >> 1) as usize) & (CACHE_SIZE - 1)
@@ -319,5 +336,28 @@ mod tests {
         let (cached, width) = cache.lookup(0x2000_0010).unwrap();
         assert_eq!(cached, &insn);
         assert_eq!(width, 4);
+    }
+
+    #[test]
+    fn range_invalidates_only_overlapping_instruction_tags() {
+        let mut cache = DecodeCache::new();
+        cache.insert(0x2000_0000, DecodedInsn::Bl { offset: 4 }, 4);
+        cache.insert(0x2000_0004, DecodedInsn::Nop, 2);
+        cache.insert(0x2000_0006, DecodedInsn::Nop, 2);
+        cache.invalidate_range(0x2000_0002, 0x2000_0004);
+        assert!(cache.lookup(0x2000_0000).is_none());
+        assert!(cache.lookup(0x2000_0004).is_some());
+        assert!(cache.lookup(0x2000_0006).is_some());
+        cache.invalidate_range(0x2000_0005, 0x2000_0006);
+        assert!(cache.lookup(0x2000_0004).is_none());
+        assert!(cache.lookup(0x2000_0006).is_some());
+    }
+
+    #[test]
+    fn large_range_falls_back_to_full_invalidation() {
+        let mut cache = DecodeCache::new();
+        cache.insert(0x0800_0000, DecodedInsn::Nop, 2);
+        cache.invalidate_range(0x2000_0000, 0x2000_3000);
+        assert!(cache.lookup(0x0800_0000).is_none());
     }
 }

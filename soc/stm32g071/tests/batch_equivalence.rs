@@ -214,6 +214,71 @@ fn cached_sram_code_is_invalidated_after_host_and_cpu_writes() {
     assert_eq!(s.cpu().r[0], 3);
 }
 
+#[test]
+fn cpu_store_replaces_cached_sram_instruction_inside_batch() {
+    let mut s = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+    s.bus_mut().load_flash(0, &image);
+    s.bus_mut().load_sram(0, &[1, 0x20, 0x11, 0x80, 0xfc, 0xe7]);
+    s.reset().unwrap();
+    s.step_one();
+    s.cpu_mut().r[1] = 0x2003;
+    s.cpu_mut().r[2] = 0x2000_0000;
+    s.cpu_mut().pc = 0x2000_0002;
+    s.run_until(Tick(s.current_tick().0 + 3));
+    assert_eq!(s.cpu().r[0], 3);
+    assert_eq!(s.batch_exits(), 1);
+}
+
+#[test]
+fn cpu_store_to_second_halfword_invalidates_cached_bl() {
+    let mut s = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+    s.bus_mut().load_flash(0, &image);
+    s.bus_mut().load_sram(
+        0,
+        &[0x00, 0xf0, 0x00, 0xf8, 0x01, 0x20, 0x11, 0x80, 0xfa, 0xe7],
+    );
+    s.reset().unwrap();
+    s.step_one();
+    assert_eq!(s.cpu().pc, 0x2000_0004);
+    s.cpu_mut().r[1] = 0xf801;
+    s.cpu_mut().r[2] = 0x2000_0002;
+    s.cpu_mut().pc = 0x2000_0006;
+    s.run_until(Tick(s.current_tick().0 + 3));
+    assert_eq!(s.cpu().pc, 0x2000_0006);
+    assert_eq!(s.batch_exits(), 1);
+}
+
+#[test]
+fn dma_mem2mem_replaces_cached_sram_instruction() {
+    use essiun_core::bus::BusAccessor;
+    let mut s = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+    s.bus_mut().load_flash(0, &image);
+    s.bus_mut().load_sram(0, &[1, 0x20, 0xfe, 0xe7, 3, 0x20]);
+    s.reset().unwrap();
+    s.step_one();
+    let b = s.bus_mut();
+    b.write32(&(), 0x4002_1038, 1).unwrap();
+    b.write32(&(), 0x4002_0010, 0x2000_0004).unwrap();
+    b.write32(&(), 0x4002_0014, 0x2000_0000).unwrap();
+    b.write32(&(), 0x4002_000c, 2).unwrap();
+    b.write32(&(), 0x4002_0008, 1 | 1 << 6 | 1 << 7 | 1 << 14)
+        .unwrap();
+    s.run_until(Tick(s.current_tick().0 + 4));
+    assert_eq!(s.bus_mut().read16(&(), 0x2000_0000).unwrap(), 0x2003);
+    s.cpu_mut().pc = 0x2000_0000;
+    s.step_one();
+    assert_eq!(s.cpu().r[0], 3);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
     #[test]

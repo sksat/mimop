@@ -118,6 +118,7 @@ fn g071_workload_contract() {
     for id in [
         "stm32g071/busy_loop/run_until",
         "stm32g071/busy_loop/step_one",
+        "stm32g071/call_loop/run_until",
         "stm32g071/hello_sleep/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");

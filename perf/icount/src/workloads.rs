@@ -401,6 +401,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m0plus_asm",
         Path::StepOne,
     ),
+    (
+        "stm32g071",
+        "call_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(90.0),
+    ),
     // Full 2M-tick native run after 200k warmup: 99.925% fast-forwarded.
     (
         "stm32g071",

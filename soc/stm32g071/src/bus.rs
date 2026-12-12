@@ -61,6 +61,7 @@ pub struct Stm32g071Bus {
     tick: Tick,
     dma_last_tick: u64,
     code_epoch: u64,
+    sram_writes: Option<(u32, u32)>,
     next_due: std::cell::Cell<Option<Option<Tick>>>,
     pad_dirty: bool,
 }
@@ -152,6 +153,7 @@ impl Stm32g071Bus {
             tick: Tick(0),
             dma_last_tick: 0,
             code_epoch: 0,
+            sram_writes: None,
             next_due: std::cell::Cell::new(None),
             pad_dirty: true,
         };
@@ -168,6 +170,9 @@ impl Stm32g071Bus {
     }
     pub(crate) fn code_epoch(&self) -> u64 {
         self.code_epoch
+    }
+    pub(crate) fn take_sram_writes(&mut self) -> Option<(u32, u32)> {
+        self.sram_writes.take()
     }
     pub(crate) fn invalidate_event_cache(&self) {
         self.next_due.set(None);
@@ -705,7 +710,11 @@ impl Stm32g071Bus {
             Target::Flash(_) => self.flash_if[4] |= 1 << 7,
             Target::Sram(o) => {
                 self.sram[o..o + size].copy_from_slice(&value.to_le_bytes()[..size]);
-                self.code_epoch = self.code_epoch.wrapping_add(1);
+                let end = address + size as u32;
+                self.sram_writes = Some(match self.sram_writes {
+                    Some((start, old_end)) => (start.min(address), old_end.max(end)),
+                    None => (address, end),
+                });
             }
             Target::Exti(o) => self.exti.write(o & !3, shifted, lanes),
             Target::Rcc(o) => {

@@ -136,7 +136,11 @@ impl CpuBus<'_> {
             2 => self.bus.write16(&(), a, v as u16),
             _ => self.bus.write32(&(), a, v),
         };
-        if result.is_ok() && a < 0x4000_0000 {
+        if result.is_ok()
+            && (crate::memory_map::SRAM_BASE
+                ..crate::memory_map::SRAM_BASE + crate::memory_map::SRAM_SIZE as u32)
+                .contains(&a)
+        {
             self.code_write = true;
         }
         result
@@ -494,6 +498,9 @@ impl Stm32g071System {
             self.cache.invalidate_all();
             self.cache_epoch = self.bus.code_epoch();
         }
+        if let Some((start, end)) = self.bus.take_sram_writes() {
+            self.cache.invalidate_range(start, end);
+        }
         let before_mask = self.cpu.primask;
         let pc = self.cpu.pc;
         let mut wrapper = CpuBus {
@@ -545,6 +552,9 @@ impl Stm32g071System {
             self.cache.invalidate_all();
             self.cache_epoch = self.bus.code_epoch();
         }
+        if let Some((start, end)) = self.bus.take_sram_writes() {
+            self.cache.invalidate_range(start, end);
+        }
         let mut wrapper = CpuBus {
             bus: &mut self.bus,
             scs: &mut self.scs,
@@ -587,11 +597,16 @@ impl Stm32g071System {
                     Err(e) => (Err(e), true),
                 }
             };
+            if wrapper.code_write {
+                if let Some((start, end)) = wrapper.bus.take_sram_writes() {
+                    self.cache.invalidate_range(start, end);
+                }
+                wrapper.code_write = false;
+            }
             self.executed += 1;
             if result.0.is_err()
                 || result.1
                     && (wrapper.touched_mmio
-                        || wrapper.code_write
                         || self.cpu.has_requests()
                         || before_mask != self.cpu.primask
                         || wrapper.unsupported_mpu
