@@ -285,9 +285,13 @@ the submodule nor these files are part of the published crate
 its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
-`README.md` lists its STM32F4 files as ST's SVD package v2.0) is read, by the STM32F411 peripheral tests
-(`soc/stm32f411/tests/`), which check the models' register offsets and reset
-values against it. The submodule is not part of any crate or build artifact.
+`README.md` lists its STM32F4 files as ST's SVD package v2.0) and
+`stm32g0/STM32G071.svd` are read. The STM32F411 peripheral tests
+(`soc/stm32f411/tests/`) read the former; the STM32G071 tests
+(`soc/stm32g071/tests/`) and the shared ST IP tests
+(`peripheral-ip/st/tests/`) read the latter. The tests check the models'
+register offsets, reset values and writable masks against them. The
+submodule is not part of any crate or build artifact.
 
 ## stm32f4xx-hal (0BSD)
 
