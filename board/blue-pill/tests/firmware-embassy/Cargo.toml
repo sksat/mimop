@@ -1,0 +1,22 @@
+[package]
+name = "essiun-test-fw-f103-embassy"
+version = "0.1.0"
+publish = false
+edition = "2024"
+[workspace]
+[dependencies]
+embassy-stm32 = { version = "=0.6.0", features = ["defmt", "stm32f103c8", "unstable-pac", "memory-x", "time-driver-any", "exti"] }
+embassy-executor = { version = "=0.10.0", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-time = { version = "=0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }
+cortex-m-rt = "=0.7.7"
+cortex-m = { version = "=0.7.10", features = ["critical-section-single-core", "inline-asm"] }
+defmt = "=1.2.0"
+defmt-rtt = "=1.3.1"
+panic-probe = { version = "=1.0.0", features = ["print-defmt"] }
+heapless = { version = "=0.9.4", default-features = false }
+[profile.release]
+opt-level = "s"
+debug = true
+strip = false
+lto = false
+codegen-units = 1

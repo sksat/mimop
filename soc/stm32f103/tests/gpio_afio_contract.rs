@@ -79,7 +79,7 @@ fn remap_moves_both_signals() {
 #[test]
 fn illegal_muxes_and_pa8_clock_contention() {
     let mut b = bus();
-    for v in [3 << 24, 5 << 24, 6 << 24, 7 << 24, 2 << 4] {
+    for v in [3 << 24, 5 << 24, 6 << 24, 2 << 4] {
         b.write32(&(), AFIO_BASE + 4, v).unwrap();
         assert!(b.take_unsupported().unwrap().contains("AFIO"));
     }
@@ -134,4 +134,19 @@ fn partial_access_aborts_gpio_lock() {
     b.write32(&(), lock, 0x10001).unwrap();
     assert_eq!(b.read8(&(), lock), Ok(0));
     assert_eq!(b.read32(&(), lock), Ok(0));
+}
+
+#[test]
+fn swj_no_op_preserves_debug_pads_while_remapping_tim2() {
+    let mut b = bus();
+    let mapr = AFIO_BASE + 4;
+    for mode in [0, 1, 2, 4] {
+        b.write32(&(), mapr, mode << 24).unwrap();
+        let before = b.gpio(A).drive()[13..].to_vec();
+        b.write32(&(), mapr, 7 << 24 | 3 << 8).unwrap();
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(b.afio().swj_cfg(), mode as u8);
+        assert_eq!(b.read32(&(), mapr), Ok(3 << 8));
+        assert_eq!(b.gpio(A).drive()[13..], before);
+    }
 }

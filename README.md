@@ -259,10 +259,15 @@ silicon yet (hardware-in-the-loop testing is planned).
   shared IRQ 18. Use `set_adc_voltage` for PA0–7 and PB0–1 (channels 0–9)
   with the pad in analog mode. ADC1 also has fixed temperature and VREFINT
   inputs. Software, timer capture/compare and EXTI11/15 can trigger conversions.
-  Dual and discontinuous modes, timer TRGO, JAUTO with JEXTTRIG, channels
+  DISCEN works for single regular conversions with SCAN and CONT clear.
+  Dual mode, other discontinuous modes, timer TRGO, JAUTO with JEXTTRIG, channels
   above 17 and conversions above 14 MHz ADCCLK halt as unsupported. Changing
   an active sequence or ADC divider mid-conversion, changing the divider
   during calibration and overlapping or interrupting calibration also halt.
+- Blue Pill tests run stm32f1xx-hal 0.11.0 examples for SysTick and TIM2
+  blinking, PWM, USART loopback and DMA, circular ADC DMA and EXTI.
+  Embassy 0.6.0 tests check blinky, hello, ADC and input capture through
+  defmt over RTT. Startup uses lenient MMIO for PWR_CR only.
 - Strict MMIO returns `Unmapped` for SPI1/2, I2C1/2,
   USB and its packet buffer, CAN1, BKP, PWR, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory

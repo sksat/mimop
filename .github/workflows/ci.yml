@@ -44,10 +44,10 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
+          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
-      # the tests read only the F411 and G071 files.
+      # the tests read only the F411, F103 and G071 files.
       - name: Fetch cmsis-svd-stm32 (sparse)
         run: |
           p=third_party/cmsis-svd-stm32
@@ -58,7 +58,7 @@ jobs:
           git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /LICENSE.md /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C "$p" checkout -q FETCH_HEAD
-      # Pin-data tests need one package and one board configuration, not the archive.
+      # Pin-data tests need two packages and one board configuration, not the archive.
       - name: Fetch stm32-open-pin-data (sparse)
         run: |
           p=third_party/stm32-open-pin-data
@@ -68,6 +68,7 @@ jobs:
           git -C "$p" remote add origin "$url"
           git -C "$p" sparse-checkout set --no-cone \
             '/mcu/STM32G071R(6-8-B)Tx.xml' \
+            '/mcu/STM32F103C(8-B)Tx.xml' \
             '/boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc' \
             /LICENSE /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
@@ -109,6 +110,8 @@ jobs:
             soc/rp2040/tests/firmware-rtt -> target
             soc/rp2040/tests/firmware-defmt -> target
             soc/rp2040/tests/firmware-embassy -> target
+            board/blue-pill/tests/firmware-hal -> target
+            board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
@@ -120,8 +123,8 @@ jobs:
       # ESSIUN_ACT_CLANG below); `clang` stays 18 for every other build.
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr clang lld lldb clang-20 lld-20
-      - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
-        run: rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf
+      - name: Install Cortex-M firmware targets
+        run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
         uses: astral-sh/setup-uv@v8.2.0
         with:
@@ -224,7 +227,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise FreeRTOS-Kernel and HAL submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -233,12 +236,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: thumbv7em-none-eabihf,thumbv6m-none-eabi
+          targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: release-equivalence
           workspaces: |
             . -> target
+            board/blue-pill/tests/firmware-hal -> target
+            board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
@@ -271,7 +276,7 @@ jobs:
         # so a few deps rebuild (~15 s locally); acceptable for this step.
         run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
       - name: STM32F103 and Blue Pill equivalence and E2E (release)
-        run: cargo test --release --locked -p essiun-stm32f103 -p essiun-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e
+        run: cargo test --release --locked -p essiun-stm32f103 -p essiun-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
         run: cargo test --release --locked -p essiun-stm32f411 -p essiun-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
       - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
@@ -301,7 +306,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise firmware submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -310,12 +315,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: thumbv7em-none-eabihf,thumbv6m-none-eabi
+          targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: icount
           workspaces: |
             . -> target
+            board/blue-pill/tests/firmware-hal -> target
+            board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target

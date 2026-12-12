@@ -66,12 +66,10 @@ impl Stm32f103Bus {
             }
             self.sample_adc = true;
             if let Err(reason) = adc.advance(self.now, |ch| {
-                let (port, pin) = match ch {
-                    0..=7 => (PortId::A, ch),
-                    8..=9 => (PortId::B, ch - 8),
-                    _ => return 0,
+                let Some((port, pin)) = crate::af::adc_pin(ch) else {
+                    return 0;
                 };
-                if self.gpio[port.index()].pin_mode(pin as usize) == PinMode::Analog {
+                if self.gpio[port.index()].pin_mode(pin) == PinMode::Analog {
                     self.analog[ch as usize].unwrap_or(0)
                 } else {
                     0

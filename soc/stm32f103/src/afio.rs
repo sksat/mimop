@@ -50,10 +50,13 @@ impl Afio {
             }
             if lanes & 0x0700_0000 != 0 {
                 let mode = (n >> 24) as u8;
-                if !matches!(mode, 0 | 1 | 2 | 4) {
-                    return Some("AFIO: reserved SWJ_CFG");
+                match mode {
+                    0 | 1 | 2 | 4 => self.swj = mode,
+                    // MAPR.SWJ_CFG is write-only. Embassy uses 111 (SwjCfg::NO_OP)
+                    // to change remaps without restoring JTAG on occupied pads.
+                    7 => {}
+                    _ => return Some("unsupported: AFIO reserved SWJ_CFG"),
                 }
-                self.swj = mode;
             }
             n &= 0x00ff_ffff;
         }

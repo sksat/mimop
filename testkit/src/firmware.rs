@@ -1505,6 +1505,83 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
     })
 }
 
+fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
+    if !rust_std_installed("thumbv7m-none-eabi") {
+        require_toolchain_or_skip("missing thumbv7m-none-eabi rust-std for Blue Pill firmware");
+        return None;
+    }
+    let dir = Path::new(manifest_dir).join("tests").join(fixture);
+    if fixture == "firmware-hal"
+        && !dir
+            .join("../../../../third_party/stm32f1xx-hal/examples/blinky.rs")
+            .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32f1xx-hal submodule");
+        return None;
+    }
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "--bins",
+                "--locked",
+                "-j",
+                "4",
+                "--target-dir",
+            ])
+            .arg(dir.join("target"))
+            .current_dir(&dir),
+    );
+    Some(dir.join("target/thumbv7m-none-eabi/release"))
+}
+
+/// Blue Pill HAL examples for Cortex-M3.
+pub struct F103HalElfs {
+    pub blinky: Vec<u8>,
+    pub blinky_timer_irq: Vec<u8>,
+    pub pwm: Vec<u8>,
+    pub serial: Vec<u8>,
+    pub serial_dma_tx: Vec<u8>,
+    pub adc_dma_circ: Vec<u8>,
+    pub exti: Vec<u8>,
+}
+
+/// Build the standalone HAL workspace under the Blue Pill board manifest.
+pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
+    let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
+    Some(F103HalElfs {
+        blinky: read_elf(&dir.join("blinky")),
+        blinky_timer_irq: read_elf(&dir.join("blinky_timer_irq")),
+        pwm: read_elf(&dir.join("pwm")),
+        serial: read_elf(&dir.join("serial")),
+        serial_dma_tx: read_elf(&dir.join("serial-dma-tx")),
+        adc_dma_circ: read_elf(&dir.join("adc-dma-circ")),
+        exti: read_elf(&dir.join("exti")),
+    })
+}
+
+/// Blue Pill Embassy examples for Cortex-M3.
+pub struct F103EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub hello: Vec<u8>,
+    pub adc: Vec<u8>,
+    pub input_capture: Vec<u8>,
+    pub pwm_input: Vec<u8>,
+}
+
+/// Build the standalone Embassy workspace under the Blue Pill board manifest.
+pub fn build_f103_embassy(manifest_dir: &str) -> Option<F103EmbassyElfs> {
+    let dir = build_f103_bins(manifest_dir, "firmware-embassy")?;
+    Some(F103EmbassyElfs {
+        blinky: read_elf(&dir.join("blinky")),
+        hello: read_elf(&dir.join("hello")),
+        adc: read_elf(&dir.join("adc")),
+        input_capture: read_elf(&dir.join("input_capture")),
+        pwm_input: read_elf(&dir.join("pwm_input")),
+    })
+}
+
 /// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
 pub struct F411HalElfs {
     pub blinky: Vec<u8>,

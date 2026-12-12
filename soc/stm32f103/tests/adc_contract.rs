@@ -196,7 +196,7 @@ fn compare_repeats_without_clearing_ccif_and_exti_injects() {
 fn unsupported_modes_and_overclock() {
     for (o, v) in [
         (4, 1 << 16),
-        (4, 1 << 11),
+        (4, (1 << 11) | (1 << 8)),
         (4, 1 << 12),
         (8, 0x180001),
         (8, 0x8001),
@@ -346,4 +346,20 @@ fn calibration_commands_cannot_overlap() {
         b.take_unsupported()
             .is_some_and(|r| r.starts_with("unsupported:"))
     );
+}
+
+#[test]
+fn single_regular_rank_with_discen_stops_after_one_trigger() {
+    // RM0008 §11.3: a single non-scanning rank exhausts the group on every trigger.
+    let mut b = Bus::new(None);
+    setup(&mut b);
+    write(&mut b, A + 4, 1 << 11);
+    write(&mut b, A + 8, 1);
+    write(&mut b, A + 8, SW);
+    assert_eq!(b.take_unsupported(), None);
+    b.set_now(Tick(28));
+    assert_eq!(read(&mut b, A + 76), 2048);
+    assert_eq!(b.next_event(), None);
+    write(&mut b, A + 8, 3);
+    assert!(b.take_unsupported().unwrap().contains("discontinuous"));
 }

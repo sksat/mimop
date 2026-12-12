@@ -35,6 +35,8 @@ const JEOCIE: u32 = 1 << 7;
 const SCAN: u32 = 1 << 8;
 const AWDSGL: u32 = 1 << 9;
 const JAUTO: u32 = 1 << 10;
+const DISCEN: u32 = 1 << 11;
+const JDISCEN: u32 = 1 << 12;
 const JAWDEN: u32 = 1 << 22;
 const AWDEN: u32 = 1 << 23;
 const ADON: u32 = 1;
@@ -240,9 +242,15 @@ impl Adc {
             if v & 0xf0000 != 0 {
                 return Err("unsupported: ADC dual mode");
             }
-            if v & 0x1800 != 0 {
+            // RM0008 §11: with SCAN off a single trigger exhausts the regular group.
+            if v & JDISCEN != 0
+                || (v & DISCEN != 0 && (v & SCAN != 0 || self.peek(CR2) & CONT != 0))
+            {
                 return Err("unsupported: ADC discontinuous mode");
             }
+        }
+        if o == CR2 && v & CONT != 0 && self.peek(CR1) & DISCEN != 0 {
+            return Err("unsupported: ADC discontinuous mode");
         }
         let in_use = match self.phase {
             Sampling(group, _) | Converting(group, _, _) => match o {
