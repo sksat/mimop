@@ -43,6 +43,34 @@ fn timing_presc_over8_and_lp() {
     assert_eq!(uart(Id::Lp, 0x2ff, 0).frame_ticks(), None);
 }
 #[test]
+fn parity_occupies_configured_word_msb() {
+    // RM0444 USART character description: PCE replaces the word MSB with parity.
+    for (word, payload_mask) in [(bit::CR1_M1, 0x3f), (0, 0x7f), (bit::CR1_M0, 0xff)] {
+        let mut u = uart(
+            Id::Full,
+            16,
+            bit::CR1_UE | bit::CR1_TE | bit::CR1_RE | bit::CR1_PCE | word,
+        );
+        let word_bits = if word == bit::CR1_M1 {
+            7
+        } else if word == bit::CR1_M0 {
+            9
+        } else {
+            8
+        };
+        assert_eq!(u.frame_ticks(), Some(16 * (word_bits + 2)));
+        u.write(reg::TDR, 0x1ff, !0, Tick(0));
+        u.sync(Tick(16 * (word_bits + 2)));
+        u.sync(Tick(32 * (word_bits + 2)));
+        assert_eq!(u.take_tx()[0].data, payload_mask);
+        u.inject_rx(0x1ff, Tick(32 * (word_bits + 2)));
+        assert_eq!(
+            u.read(reg::RDR, Tick(32 * (word_bits + 2))),
+            payload_mask as u32
+        );
+    }
+}
+#[test]
 fn tx_flags_and_dma() {
     let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE | bit::CR1_TCIE);
     assert!(!u.irq_line());

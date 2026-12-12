@@ -247,11 +247,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
             && self.r(reg::CR1) & (bit::CR1_UE | bit::CR1_RE) == bit::CR1_UE | bit::CR1_RE
     }
     fn data_mask(&self) -> u16 {
-        match self.r(reg::CR1) & (bit::CR1_M1 | bit::CR1_M0) {
-            bit::CR1_M1 => 0x7f,
-            bit::CR1_M0 => 0x1ff,
-            _ => 0xff,
-        }
+        let cr1 = self.r(reg::CR1);
+        let word_bits = match cr1 & (bit::CR1_M1 | bit::CR1_M0) {
+            bit::CR1_M1 => 7,
+            bit::CR1_M0 => 9,
+            _ => 8,
+        };
+        // RM0444 USART character description: parity takes the word MSB.
+        (1 << (word_bits - u32::from(cr1 & bit::CR1_PCE != 0))) - 1
     }
     fn prescaler(&self) -> u64 {
         const DIV: [u64; 16] = [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256, 1, 1, 1, 1];
@@ -264,13 +267,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if stop == 1 || stop == 3 {
             return None;
         }
-        let bits =
+        let bits: u32 =
             1 + match cr1 & (bit::CR1_M1 | bit::CR1_M0) {
                 bit::CR1_M1 => 7,
                 bit::CR1_M0 => 9,
                 _ => 8,
-            } + u32::from(cr1 & bit::CR1_PCE != 0)
-                + if stop == 2 { 2 } else { 1 };
+            } + if stop == 2 { 2 } else { 1 };
         let div = self.prescaler() * u64::from(self.apb);
         let ticks = if self.cap().lp {
             if brr < 0x300 {
