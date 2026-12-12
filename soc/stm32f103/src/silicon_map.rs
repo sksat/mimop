@@ -16,7 +16,7 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x4000_5c00, "USB"),
     (0x4000_6400, "CAN1"),
     (0x4000_6c00, "BKP"),
-    (0x4000_7000, "PWR"),
+    (m::PWR_BASE, "PWR"),
     (m::AFIO_BASE, "AFIO"),
     (m::EXTI_BASE, "EXTI"),
     (m::GPIOA_BASE, "GPIOA"),
@@ -53,6 +53,7 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         m::USART1_BASE
             | m::USART2_BASE
             | m::USART3_BASE
+            | m::PWR_BASE
             | m::AFIO_BASE
             | m::EXTI_BASE
             | m::GPIOA_BASE

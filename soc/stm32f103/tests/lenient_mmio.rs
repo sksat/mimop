@@ -53,3 +53,13 @@ fn firmware_spi2_access() {
     assert_eq!(lenient.cpu().r[2], 42);
     assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
 }
+
+#[test]
+fn pwr_uses_hardware_masks_even_when_lenient() {
+    let mut store = LenientMmio::with_reset_values(RESET_VALUES);
+    let mut bus = LenientBus::new(Stm32f103Bus::new(None), &mut store, 0, 0, Stm32Policy);
+    bus.write32(&(), 0x4002_101c, 1 << 28).unwrap();
+    bus.write32(&(), 0x4000_7000, !0).unwrap();
+    assert_eq!(bus.read32(&(), 0x4000_7000), Ok(0x1f3));
+    assert!(bus.store.warnings().is_empty());
+}

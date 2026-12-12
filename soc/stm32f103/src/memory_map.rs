@@ -15,6 +15,8 @@ pub const SRAM_SIZE: u32 = 20 * 1024;
 pub const USART2_BASE: u32 = 0x4000_4400;
 /// USART3 register bank.
 pub const USART3_BASE: u32 = 0x4000_4800;
+/// Power control register bank.
+pub const PWR_BASE: u32 = 0x4000_7000;
 /// AFIO register bank.
 pub const AFIO_BASE: u32 = 0x4001_0000;
 /// EXTI register bank.

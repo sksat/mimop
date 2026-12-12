@@ -20,12 +20,6 @@ fn firmware() -> Option<&'static F103EmbassyElfs> {
 fn startup(elf: &[u8]) -> BluePillSystem {
     let mut b = BluePillSystem::new();
     b.load_elf(elf).unwrap();
-    // Embassy unlocks the backup domain via DBP. No RTC or backup data is used.
-    b.set_mmio_policy(MmioPolicy::Lenient).unwrap();
-    b.run_until(Tick(1200));
-    let warnings = b.lenient_mmio_warnings();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("0x40007000 in PWR"));
     b.set_mmio_policy(MmioPolicy::Strict).unwrap();
     b
 }

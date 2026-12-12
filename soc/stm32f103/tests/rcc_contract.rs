@@ -76,6 +76,7 @@ fn gates_and_resets() {
     for (base, bit, enable, reset, initial) in [
         (GPIOA_BASE, 2, APB2ENR, APB2RSTR, 0x44444444),
         (AFIO_BASE, 0, APB2ENR, APB2RSTR, 0),
+        (PWR_BASE, 28, APB1ENR, APB1RSTR, 0),
         (USART1_BASE + 8, 14, APB2ENR, APB2RSTR, 0),
         (USART2_BASE + 8, 17, APB1ENR, APB1RSTR, 0),
         (USART3_BASE + 8, 18, APB1ENR, APB1RSTR, 0),

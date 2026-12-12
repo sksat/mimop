@@ -6,6 +6,7 @@ use essiun_stm32f103::{
     flash_interface::{self, FlashInterface},
     gpio::{self, GpioPort, PortId},
     lenient_reset_values::RESET_VALUES,
+    pwr::{self, Pwr},
     rcc::{self, Rcc},
     silicon_map,
     usart::{self, Usart, UsartId},
@@ -187,6 +188,7 @@ fn register_contracts() {
                     };
                     (o, timer.peek(o), timer.writable_mask(o))
                 }
+                "PWR" => contract!(pwr, Pwr, Pwr::default().read(offset), CR, CSR),
                 "RCC" => contract!(
                     rcc,
                     Rcc,
@@ -276,6 +278,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 241);
+    assert_eq!(checked, 243);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

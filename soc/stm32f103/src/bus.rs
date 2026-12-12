@@ -14,6 +14,7 @@ use crate::{
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PinMode, PortId},
     memory_map as m,
+    pwr::Pwr,
     rcc::{self, PeripheralId, Rcc},
     tim::{Tim, TimId, reg as tim_reg},
     usart::{self, Usart, UsartId},
@@ -60,6 +61,7 @@ enum Target {
     Usart(usize, u32),
     Dbg(u32),
     Afio(u32),
+    Pwr(u32),
     Exti(u32),
 }
 
@@ -99,6 +101,7 @@ pub struct Stm32f103Bus {
     pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
     dbg: Dbgmcu,
     afio: Afio,
+    pwr: Pwr,
     exti: Exti,
     unsupported: Option<String>,
     now: Tick,
@@ -191,6 +194,7 @@ impl Stm32f103Bus {
             pin_tx: Default::default(),
             dbg: Dbgmcu::new(),
             afio: Afio::new(),
+            pwr: Pwr::default(),
             exti: Exti::new(),
             now: Tick(0),
             next_event: Cell::new(None),
@@ -648,6 +652,9 @@ impl Stm32f103Bus {
     pub fn exti(&self) -> &Exti {
         &self.exti
     }
+    pub(crate) fn pwr(&self) -> &Pwr {
+        &self.pwr
+    }
     /// Inspect AFIO registers (RM0008 §9.4).
     pub fn afio(&self) -> &Afio {
         &self.afio
@@ -719,6 +726,9 @@ impl Stm32f103Bus {
         if (m::RCC_BASE..m::RCC_BASE + 0x400).contains(&address) {
             return Some(Target::Rcc(address - m::RCC_BASE));
         }
+        if (m::PWR_BASE..m::PWR_BASE + 0x400).contains(&address) {
+            return Some(Target::Pwr(address - m::PWR_BASE));
+        }
         if (m::AFIO_BASE..m::AFIO_BASE + 0x400).contains(&address) {
             return Some(Target::Afio(address - m::AFIO_BASE));
         }
@@ -754,6 +764,7 @@ impl Stm32f103Bus {
             Target::Adc(i, _) => self.clocked(converters::GATES[i]),
             Target::Dma(_) => self.clocked(PeripheralId::Dma1),
             Target::Gpio(i, _) => self.clocked(PortId::ALL[i].peripheral_id()),
+            Target::Pwr(_) => self.clocked(PeripheralId::Pwr),
             Target::Afio(_) => self.clocked(PeripheralId::Afio),
             Target::Usart(i, _) => self.clocked(UsartId::ALL[i].peripheral_id()),
             _ => true,
@@ -769,6 +780,9 @@ impl Stm32f103Bus {
             if self.rcc.in_reset(p.peripheral_id()) {
                 self.gpio[p.index()].reset_registers(p);
             }
+        }
+        if self.rcc.in_reset(PeripheralId::Pwr) {
+            self.pwr = Pwr::default();
         }
         if self.rcc.in_reset(PeripheralId::Afio) {
             self.afio = Afio::new();
@@ -856,6 +870,7 @@ impl Stm32f103Bus {
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Dbg(o) => self.dbg.read(o & !3),
+            Target::Pwr(o) => self.pwr.read(o & !3),
             Target::Afio(o) => self.afio.read(o & !3),
             Target::Exti(o) => self.exti.read(o & !3),
         };
@@ -925,6 +940,7 @@ impl Stm32f103Bus {
                 self.refresh_pads(before);
                 self.service_dma(false);
             }
+            Target::Pwr(o) => self.pwr.write(o & !3, value, lanes),
             Target::Afio(o) => {
                 let before = self.snapshot();
                 if let Some(reason) = self.afio.write(o & !3, value, lanes) {
@@ -1003,7 +1019,7 @@ macro_rules! restore_noop {
     };
 }
 
-restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Exti);
+restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Pwr, Exti);
 
 impl essiun_core::state::RestoreState for Stm32f103Bus {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {

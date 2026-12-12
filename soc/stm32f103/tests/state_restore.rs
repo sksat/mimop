@@ -43,3 +43,25 @@ fn pending_gpio_lock_survives_restore() {
     assert_eq!(restored.cpu_read32(lock), Ok(1));
     assert_eq!(restored.cpu_read32(lock), Ok(0x10001));
 }
+
+#[test]
+fn pwr_retains_configuration_while_gated() {
+    use essiun_stm32f103::memory_map::{PWR_BASE, RCC_BASE};
+    let mut s = common::program(&[0xe7fe]);
+    let enable = RCC_BASE + 0x1c;
+    s.cpu_write32(enable, 1 << 28).unwrap();
+    // RM0008 §5.4: CWUF/CSBF are commands. WUF/SBF/PVDO are read-only.
+    s.cpu_write32(PWR_BASE, !0).unwrap();
+    s.cpu_write32(PWR_BASE + 4, !0).unwrap();
+    s.cpu_write32(enable, 0).unwrap();
+    s.cpu_write32(PWR_BASE, 0).unwrap();
+    assert_eq!(s.cpu_read32(PWR_BASE), Ok(0));
+    let mut restored = Stm32f103System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(restored.snapshot().pwr, [0x1f3, 0x100]);
+    restored.cpu_write32(enable, 1 << 28).unwrap();
+    assert_eq!(restored.cpu_read32(PWR_BASE), Ok(0x1f3));
+    assert_eq!(restored.cpu_read32(PWR_BASE + 4), Ok(0x100));
+    restored.cpu_write32(RCC_BASE + 0x10, 1 << 28).unwrap();
+    assert_eq!(restored.snapshot().pwr, [0, 0]);
+}

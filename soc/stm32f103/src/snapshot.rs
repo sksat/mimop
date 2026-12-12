@@ -106,6 +106,7 @@ pub struct Stm32f103Snapshot {
     /// ISR through CMAR7, including reserved words.
     pub dma1: [u32; 35],
     pub swj_cfg: u8,
+    pub pwr: [u32; 2],
     pub afio: [u32; 7],
     pub exti: [u32; 6],
     pub flash_acr: u32,
@@ -218,6 +219,7 @@ impl Stm32f103Snapshot {
             adc: sys.bus().adc_registers(),
             dma1: std::array::from_fn(|i| sys.bus().dma1().read(i as u32 * 4)),
             swj_cfg: sys.bus().afio().swj_cfg(),
+            pwr: [0, 4].map(|offset| sys.bus().pwr().read(offset)),
             afio: [0, 4, 8, 12, 16, 20, 28].map(|offset| sys.bus().afio().read(offset)),
             exti: [0, 4, 8, 12, 16, 20].map(|offset| sys.bus().exti().read(offset)),
             flash_acr: sys

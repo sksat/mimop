@@ -43,6 +43,7 @@ pub enum PeripheralId {
     GpioC,
     GpioD,
     GpioE,
+    Pwr,
     Afio,
     Usart1,
     Usart2,
@@ -57,12 +58,13 @@ pub enum PeripheralId {
 }
 
 impl PeripheralId {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
         Self::GpioD,
         Self::GpioE,
+        Self::Pwr,
         Self::Afio,
         Self::Usart1,
         Self::Usart2,
@@ -84,6 +86,7 @@ impl PeripheralId {
             Self::Tim3 => (APB1ENR, 2),
             Self::Tim4 => (APB1ENR, 4),
             Self::Dma1 => (AHBENR, 1),
+            Self::Pwr => (APB1ENR, 1 << 28),
             Self::Afio => (APB2ENR, 1),
             Self::GpioA => (APB2ENR, 1 << 2),
             Self::GpioB => (APB2ENR, 1 << 3),
