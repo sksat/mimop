@@ -155,6 +155,80 @@ impl Stm32f103Bus {
         bus.refresh_rcc();
         bus
     }
+    // A core reset preserves firmware and host-side wires, including queued input.
+    pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
+        let mut fresh = Self::new(hse_hz);
+        fresh.flash = std::mem::take(&mut self.flash);
+        fresh.pin_tx = std::mem::take(&mut self.pin_tx);
+        fresh.pad_edges = self.pad_edges.take();
+        for port in PortId::ALL {
+            for (pin, level) in self.gpio[port.index()]
+                .external_inputs()
+                .into_iter()
+                .enumerate()
+            {
+                fresh.gpio[port.index()].set_external(pin, level);
+            }
+        }
+        for id in UsartId::ALL {
+            fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
+        }
+        fresh.set_now(now);
+        fresh.sample_exti();
+        fresh
+    }
+
+    // Only registers whose repeated reads are idempotent can participate in a
+    // polling proof. A real SR read has already armed the SR/DR clear sequence.
+    fn poll_target(&self, address: u32, width: AccessWidth) -> Option<Target> {
+        let t = self.check(address, width).ok()?;
+        let allowed = match t {
+            Target::Usart(_, o) => matches!(
+                o & !3,
+                usart::reg::SR
+                    | usart::reg::BRR
+                    | usart::reg::CR1
+                    | usart::reg::CR2
+                    | usart::reg::CR3
+            ),
+            Target::Gpio(_, o) => matches!(o & !3, crate::gpio::reg::IDR | crate::gpio::reg::ODR),
+            Target::Rcc(o) => matches!(
+                o & !3,
+                rcc::reg::CR | rcc::reg::CFGR | rcc::reg::BDCR | rcc::reg::CSR
+            ),
+            Target::FlashIf(o) => o & !3 == crate::flash_interface::reg::ACR,
+            _ => false,
+        };
+        allowed.then_some(t)
+    }
+
+    pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
+        self.poll_target(address, width).is_some()
+    }
+
+    pub(crate) fn poll_value(
+        &self,
+        address: u32,
+        width: AccessWidth,
+        now: Tick,
+    ) -> Option<(u32, Tick)> {
+        let target = self.poll_target(address, width)?;
+        let deadline = self.next_event().unwrap_or(Tick(u64::MAX));
+        if deadline <= now {
+            return None;
+        }
+        let (_, lanes) = access_lanes(address, width);
+        let word = match target {
+            _ if !self.enabled(target) => 0,
+            Target::Usart(i, o) => self.usart[i].clone().read(o & !3, now),
+            Target::Gpio(i, o) => self.gpio[i].clone().read_lanes(o & !3, lanes),
+            Target::Rcc(o) => self.rcc.read(o & !3),
+            Target::FlashIf(o) => self.flash_if.read(o & !3),
+            _ => unreachable!(),
+        };
+        Some(((word & lanes) >> ((address & 3) * 8), deadline))
+    }
+
     /// Load firmware bytes relative to main flash base.
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)

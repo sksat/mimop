@@ -16,6 +16,7 @@ pub mod bit {
     pub const KEY2: u32 = 0xcdef_89ab;
     pub const CR_LOCK: u32 = 1 << 7;
     pub const CR_OPTWRE: u32 = 1 << 9;
+    pub const CR_ERRIE: u32 = 1 << 10;
     pub const SR_PGERR: u32 = 1 << 2;
 }
 use bit::*;
@@ -103,6 +104,10 @@ impl FlashInterface {
             WRPR => !0,
             _ => 0,
         }
+    }
+    // PGERR is the only modelled error source (PM0075 §3).
+    pub(crate) fn irq_line(&self) -> bool {
+        self.cr & CR_ERRIE != 0 && self.sr & SR_PGERR != 0
     }
     pub fn set_pgerr(&mut self) {
         self.sr |= SR_PGERR;

@@ -208,6 +208,11 @@ impl Rcc {
             | ((cr & CR_HSERDY) >> 14)
             | ((cr & CR_PLLRDY) >> 21)
     }
+    // CIR pairs the five ready flags with enables eight bits higher (RM0008 §7.3.3).
+    pub(crate) fn irq_line(&self) -> bool {
+        let cir = self.read(CIR);
+        cir & (cir >> 8) & 0x1f != 0
+    }
     fn ready(&mut self) {
         let previous = self.ready_flags();
         let cfg = self.read(CFGR);

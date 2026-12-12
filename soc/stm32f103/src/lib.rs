@@ -1,9 +1,12 @@
-//! STM32F103C8 memory and peripherals (RM0008 Rev 21, DS5319 Table 5).
-//! Virtual time advances in HCLK cycles.
+//! STM32F103C8 SoC (RM0008 Rev 21, DS5319 Table 5). One executed instruction is one HCLK tick.
 pub mod af;
 pub mod afio;
 pub mod bus;
+pub mod cpu;
+pub mod cpu_bus;
 pub mod dbgmcu;
+pub mod elf;
+pub(crate) mod exception;
 pub mod exti;
 pub mod flash_interface;
 pub mod gpio;
@@ -11,7 +14,16 @@ pub mod lenient_policy;
 #[doc(hidden)]
 pub mod lenient_reset_values;
 pub mod memory_map;
+pub mod nvic;
+mod path_counters;
+mod poll_ff;
 pub mod rcc;
+pub mod scs;
 pub mod silicon_map;
+pub mod sleep;
+pub mod snapshot;
+pub mod state;
+pub mod system;
 pub mod usart;
+
 pub use essiun_st_ip::merge;

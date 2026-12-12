@@ -1,3 +1,5 @@
+mod common;
+
 use essiun_core::{
     bus::{BusAccessor, BusError},
     lenient_mmio::{LenientBus, LenientMmio},
@@ -5,6 +7,7 @@ use essiun_core::{
 use essiun_stm32f103::{
     bus::Stm32f103Bus, lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES,
 };
+
 #[test]
 fn only_device_slaves_get_plain_registers() {
     let mut b = Stm32f103Bus::new(None);
@@ -30,4 +33,23 @@ fn bit_band_and_byte_lanes_share_the_same_word() {
     bus.write32(&(), 0x4200_0000 + 4 * 13, 1).unwrap();
     assert_eq!(bus.read8(&(), 0x4000_0001).unwrap(), 0x20);
     assert_eq!(bus.store.warnings().len(), 1);
+}
+
+#[test]
+fn firmware_tim2_access() {
+    use essiun_core::board::MmioPolicy;
+    let mut s = common::program(&[0x6008, 0x680a]);
+    s.cpu_mut().r[1] = 0x40000000;
+    s.cpu_mut().r[0] = 42;
+    let mut lenient = s.fork().unwrap();
+    assert!(!s.step_one());
+    assert!(
+        s.halt_reason()
+            .unwrap()
+            .contains("unmodelled silicon address 0x40000000")
+    );
+    lenient.set_mmio_policy(MmioPolicy::Lenient);
+    assert!(lenient.step_one() && lenient.step_one());
+    assert_eq!(lenient.cpu().r[2], 42);
+    assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
 }
