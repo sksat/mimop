@@ -297,3 +297,19 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn forced_drive_bypasses_mode_but_preserves_external_resolution() {
+    let mut g = Gpio::new(Port::Full);
+    g.write(CRL, 1, !0);
+    g.set_forced_drive(0, Some(PullUp));
+    g.set_forced_drive(1, Some(Undriven));
+    g.set_external(1, Some(true));
+    assert_eq!(g.read(IDR), 3);
+    g.set_external(0, Some(false));
+    assert_eq!(g.read(IDR), 2);
+    g.reset_registers(Port::Full);
+    assert_eq!(g.drive()[0], PullUp);
+    g.set_forced_drive(0, None);
+    assert_eq!(g.drive()[0], Undriven);
+}

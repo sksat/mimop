@@ -253,9 +253,10 @@ def direct_text(node, tag):
 
 
 def generate_stm32(repo, cmsis_root, soc="stm32f411"):
-    map_path = repo / "soc" / soc / "src" / ("silicon_map.rs" if soc == "stm32f411" else "memory_map.rs")
+    family = soc[:7]
+    map_path = repo / "soc" / soc / "src" / ("memory_map.rs" if soc == "stm32g071" else "silicon_map.rs")
     map_text = map_path.read_text(encoding="utf-8")
-    if soc == "stm32f411":
+    if soc != "stm32g071":
         table_text = map_text.split("pub const PERIPHERAL_BASES", 1)[1].split("];", 1)[0]
         allowed_names = set(re.findall(r"\(\s*[^,]+,\s*\"([^\"]+)\"\s*\)", table_text))
     else:
@@ -268,7 +269,7 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
         )
     }
 
-    source = cmsis_root / ("stm32f4" if soc == "stm32f411" else "stm32g0") / ("STM32F411.svd" if soc == "stm32f411" else "STM32G071.svd")
+    source = cmsis_root / family / f"{soc.upper()}.svd"
     root = ET.parse(source).getroot()
     peripherals = {}
     for peripheral in root.findall("./peripherals/peripheral"):
@@ -325,12 +326,14 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
         reset = xml_int(direct_text(peripheral, "resetValue") or device_reset)
         walk_registers(inherited_registers(peripheral), base, reset)
 
+    if soc != "stm32f411":
+        return values
+
     # RM0383 gives AHBIDL=1 at reset; this SVD revision incorrectly sets bit 29.
-    if soc == "stm32f411":
-        grstctl = 0x50000010
-        if values.get(grstctl) != 0x20000000:
-            raise ValueError("unexpected STM32 SVD FS_GRSTCTL reset; review the RM0383 override")
-        values[grstctl] = 0x80000000
+    grstctl = 0x50000010
+    if values.get(grstctl) != 0x20000000:
+        raise ValueError("unexpected STM32 SVD FS_GRSTCTL reset; review the RM0383 override")
+    values[grstctl] = 0x80000000
     return values
 
 
@@ -386,6 +389,17 @@ def main():
         text = render(source, PICO_SDK_COMMIT, values)
         write_generated(repo / "soc" / soc / "src" / "lenient_reset_values.rs", text)
         print(f"{soc}: {len(values)} nonzero reset values")
+
+    values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32f103")
+    text = render(
+        "third_party/cmsis-svd-stm32/stm32f1/STM32F103.svd",
+        CMSIS_SVD_STM32_COMMIT,
+        values,
+    )
+    write_generated(
+        repo / "soc" / "stm32f103" / "src" / "lenient_reset_values.rs", text
+    )
+    print(f"stm32f103: {len(values)} nonzero reset values")
 
     values = generate_stm32(repo, args.cmsis_svd_stm32)
     text = render(

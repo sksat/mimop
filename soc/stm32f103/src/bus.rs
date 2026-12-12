@@ -1,0 +1,714 @@
+//! STM32F103C8 memory and MMIO (RM0008 Rev 21 §3.3 Table 3).
+//! Subword accesses select byte lanes of a word. USART reads have whole-register
+//! side effects. TX drives idle high and routes frames at completion, RX at enqueue.
+//! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
+use crate::{
+    af::Signal,
+    afio::Afio,
+    dbgmcu::Dbgmcu,
+    exti::Exti,
+    flash_interface::FlashInterface,
+    gpio::{GpioPort, PinDrive, PinMode, PortId},
+    memory_map as m,
+    rcc::{self, PeripheralId, Rcc},
+    usart::{self, Usart, UsartId},
+};
+use essiun_core::{
+    bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    time::Tick,
+};
+use std::ops::{Deref, DerefMut};
+type PadState = Option<(u16, [PinDrive; 16])>;
+fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
+    let byte_count = match width {
+        AccessWidth::Byte => 1,
+        AccessWidth::HalfWord => 2,
+        AccessWidth::Word => 4,
+    };
+    let low_mask = u32::MAX >> (32 - byte_count * 8);
+    (byte_count, low_mask << ((address & 3) * 8))
+}
+
+fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
+    let mut word = [0; 4];
+    word[..count].copy_from_slice(&bytes[offset..offset + count]);
+    u32::from_le_bytes(word)
+}
+
+#[derive(Clone, Copy)]
+enum Target {
+    Flash(usize),
+    Sram(usize),
+    Rcc(u32),
+    FlashIf(u32),
+    Gpio(usize, u32),
+    Usart(usize, u32),
+    Dbg(u32),
+    Afio(u32),
+    Exti(u32),
+}
+
+/// One observed GPIO pad level transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PadEdge {
+    pub tick: Tick,
+    pub port: PortId,
+    pub pin: u8,
+    pub level: bool,
+}
+
+/// Owns flash, SRAM, and the modelled STM32F103 peripheral banks.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Stm32f103Bus {
+    flash: Vec<u8>,
+    sram: Vec<u8>,
+    rcc: Rcc,
+    flash_if: FlashInterface,
+    gpio: [GpioPort; 5],
+    usart: [Usart; 3],
+    pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
+    dbg: Dbgmcu,
+    afio: Afio,
+    exti: Exti,
+    unsupported: Option<String>,
+    now: Tick,
+    #[serde(skip)]
+    pad_edges: Option<Vec<PadEdge>>,
+}
+
+/// Mutable RCC view that propagates clock and reset changes when released.
+pub struct RccGuard<'a> {
+    bus: &'a mut Stm32f103Bus,
+}
+
+/// Mutable GPIO view that applies AF routing changes when released.
+pub struct GpioMut<'a> {
+    bus: &'a mut Stm32f103Bus,
+    index: usize,
+    before: PadState,
+}
+
+impl Deref for GpioMut<'_> {
+    type Target = GpioPort;
+    fn deref(&self) -> &GpioPort {
+        &self.bus.gpio[self.index]
+    }
+}
+
+impl DerefMut for GpioMut<'_> {
+    fn deref_mut(&mut self) -> &mut GpioPort {
+        &mut self.bus.gpio[self.index]
+    }
+}
+
+impl Drop for GpioMut<'_> {
+    fn drop(&mut self) {
+        self.bus.finish_gpio(self.index, self.before);
+    }
+}
+
+impl RccGuard<'_> {
+    /// Write RCC register lanes and apply clock and reset effects immediately.
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
+        self.bus.rcc.write(offset, value, lanes);
+        self.bus.refresh_rcc();
+    }
+}
+
+impl Deref for RccGuard<'_> {
+    type Target = Rcc;
+    fn deref(&self) -> &Rcc {
+        &self.bus.rcc
+    }
+}
+
+impl DerefMut for RccGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Rcc {
+        &mut self.bus.rcc
+    }
+}
+
+impl Drop for RccGuard<'_> {
+    fn drop(&mut self) {
+        self.bus.refresh_rcc();
+    }
+}
+
+impl Stm32f103Bus {
+    /// Construct an erased-flash, zero-SRAM machine with optional HSE.
+    pub fn new(hse_hz: Option<u32>) -> Self {
+        let mut bus = Self {
+            flash: vec![0xff; m::FLASH_SIZE as usize],
+            sram: vec![0; m::SRAM_SIZE as usize],
+            rcc: Rcc::new(hse_hz),
+            flash_if: FlashInterface::new(),
+            gpio: PortId::ALL.map(GpioPort::new),
+            usart: std::array::from_fn(|_| Usart::new()),
+            pin_tx: Default::default(),
+            dbg: Dbgmcu::new(),
+            afio: Afio::new(),
+            exti: Exti::new(),
+            now: Tick(0),
+            pad_edges: None,
+            unsupported: None,
+        };
+        bus.refresh_rcc();
+        bus
+    }
+    /// Load firmware bytes relative to main flash base.
+    pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
+        self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)
+    }
+    /// Enable or disable recording of resolved GPIO pad level changes.
+    pub fn set_pad_edge_recording(&mut self, enabled: bool) {
+        if enabled {
+            self.pad_edges.get_or_insert_with(Vec::new);
+        } else {
+            self.pad_edges = None;
+        }
+    }
+
+    /// Drain recorded pad transitions.
+    pub fn take_pad_edges(&mut self) -> Vec<PadEdge> {
+        self.pad_edges
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Load SRAM bytes relative to its base.
+    pub fn load_sram(&mut self, offset: usize, bytes: &[u8]) {
+        self.sram[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+
+    /// Inspect side-effect-free memory.
+    pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        let (bytes, offset) = if address < m::FLASH_SIZE {
+            (&self.flash, address as usize)
+        } else if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
+            (&self.flash, (address - m::FLASH_BASE) as usize)
+        } else if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+            (&self.sram, (address - m::SRAM_BASE) as usize)
+        } else {
+            return None;
+        };
+        (width <= 4 && offset.checked_add(width)? <= bytes.len())
+            .then(|| read_bytes(bytes, offset, width))
+    }
+
+    /// Earliest serial deadline, including queued wire input.
+    pub fn next_event(&self) -> Option<Tick> {
+        self.usart.iter().filter_map(Usart::next_event).min()
+    }
+    pub fn now(&self) -> Tick {
+        self.now
+    }
+    /// Advance HCLK time, servicing only deadlines reached by this tick.
+    pub fn set_now(&mut self, now: Tick) {
+        if now < self.now {
+            return;
+        }
+        self.now = now;
+        if self.next_event().is_some_and(|t| t <= now) {
+            self.service_due_events(now);
+        }
+    }
+    /// Align all serial engines and sample the GPIO inputs at this boundary.
+    pub fn sync(&mut self, now: Tick) {
+        if now >= self.now {
+            self.now = now;
+            self.service_due_events(now);
+        }
+    }
+    fn service_due_events(&mut self, now: Tick) {
+        for u in &mut self.usart {
+            u.sync(now);
+        }
+        self.route_completed_tx();
+        self.sample_exti();
+    }
+    fn route_completed_tx(&mut self) {
+        for id in UsartId::ALL {
+            for frame in self.usart[id.index()].take_tx() {
+                // A frame without a routed output pad never left the chip.
+                for port in PortId::ALL {
+                    for pin in 0..16 {
+                        if self.routed(port, pin, crate::af::Signal::Tx) == Some(id) {
+                            self.pin_tx[port.index()][pin].push(frame);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Drain frames observed on one routed output pad.
+    pub fn take_tx_on_pin(&mut self, port: PortId, pin: usize) -> Vec<crate::usart::TxFrame> {
+        if pin >= 16 {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.pin_tx[port.index()][pin])
+    }
+
+    /// Inject an immediate byte only through a configured USART RX pad.
+    pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        self.usart[id.index()].inject_rx(data, now);
+        true
+    }
+
+    /// Inject a frame only through a configured USART RX alternate function.
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        self.usart[id.index()].push_rx(data, at)
+    }
+
+    pub fn push_rx_error_on_pin(
+        &mut self,
+        port: PortId,
+        pin: usize,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+            return false;
+        };
+        self.usart[id.index()].push_rx_error(data, error, at)
+    }
+
+    fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
+        let id = crate::af::route(port, pin, signal, &self.afio)?;
+        if port.capabilities().pads & (1 << pin) == 0 {
+            return None;
+        }
+        match (signal, self.gpio(port).pin_mode(pin)) {
+            (Signal::Tx, PinMode::OutputAf { .. })
+            | (Signal::Rx, PinMode::InputFloating | PinMode::InputPull { .. }) => Some(id),
+            _ => None,
+        }
+    }
+    fn pad_snapshot(&self, index: usize) -> PadState {
+        self.pad_edges
+            .as_ref()
+            .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
+    }
+
+    fn record_pad_edges(&mut self, index: usize, before: PadState, tick: Tick) {
+        let Some((old_levels, old_drive)) = before else {
+            return;
+        };
+        let new_levels = self.gpio[index].pad_levels();
+        let new_drive = self.gpio[index].drive();
+        if let Some(edges) = &mut self.pad_edges {
+            for pin in 0..16 {
+                if (old_levels ^ new_levels) & (1 << pin) != 0
+                    && (matches!(old_drive[pin], PinDrive::Low | PinDrive::High)
+                        || matches!(new_drive[pin], PinDrive::Low | PinDrive::High))
+                {
+                    edges.push(PadEdge {
+                        tick,
+                        port: PortId::ALL[index],
+                        pin: pin as u8,
+                        level: new_levels & (1 << pin) != 0,
+                    });
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> [PadState; 5] {
+        std::array::from_fn(|i| self.pad_snapshot(i))
+    }
+    fn finish_gpio(&mut self, i: usize, before: PadState) {
+        if let Some(reason) = self.gpio[i].unsupported() {
+            self.unsupported = Some(reason.into());
+        }
+        self.refresh_port(PortId::ALL[i]);
+        self.record_pad_edges(i, before, self.now);
+        self.exti.sample_port(i, self.gpio[i].pad_levels());
+    }
+    fn refresh_port(&mut self, port: PortId) {
+        let evcr = self.afio.read(crate::afio::reg::EVCR);
+        for pin in 0..16 {
+            let tx = self
+                .routed(port, pin, Signal::Tx)
+                .filter(|&id| self.usart(id).tx_enabled());
+            let gpio = &mut self.gpio[port.index()];
+            gpio.set_af_output(pin, tx.map(|_| true));
+            gpio.set_forced_drive(pin, self.afio.debug_drive(port, pin));
+
+            // EVENTOUT and clock outputs claim AF pads without synthesizing waveforms
+            // (RM0008 §9.4.1, DS5319 Table 5). USART TX routes are pairwise disjoint.
+            if !matches!(gpio.pin_mode(pin), PinMode::OutputAf { .. }) {
+                continue;
+            }
+            let mut owner = tx.map(|id| match id {
+                UsartId::One => "USART1 TX",
+                UsartId::Two => "USART2 TX",
+                UsartId::Three => "USART3 TX",
+            });
+            let mut claim = |name| {
+                if let Some(other) = owner.replace(name) {
+                    self.unsupported = Some(format!(
+                        "AFIO: {other} and {name} both drive P{port:?}{pin}"
+                    ));
+                }
+            };
+            if evcr == (0x80 | (port.index() as u32) << 4 | pin as u32) {
+                claim("EVENTOUT");
+            }
+            if port == PortId::A && pin == 8 {
+                if self.rcc.read(rcc::reg::CFGR) & (1 << 26) != 0 {
+                    claim("RCC MCO");
+                }
+                if self.usart[0].tx_enabled()
+                    && self.usart[0].config(usart::reg::CR2).unwrap_or(0) & (1 << 11) != 0
+                {
+                    claim("USART1 CK");
+                }
+            }
+        }
+    }
+    fn refresh_pads(&mut self, before: [PadState; 5]) {
+        for p in PortId::ALL {
+            self.refresh_port(p);
+            self.record_pad_edges(p.index(), before[p.index()], self.now);
+        }
+        self.sample_exti();
+    }
+    fn sample_exti(&mut self) {
+        let levels = std::array::from_fn(|i| self.gpio[i].pad_levels());
+        self.exti.sample(&levels, &self.afio.exti_codes());
+    }
+    /// Consume the latched WFE event independently of interrupt delivery.
+    pub fn take_exti_event(&mut self) -> bool {
+        self.exti.take_event()
+    }
+    /// Interrupt levels indexed by NVIC IRQ number (RM0008 Table 63).
+    pub fn exti_irq(&self, irq: usize) -> bool {
+        self.exti.irq_level(irq)
+    }
+    /// Update pad routing and sample EXTI when the host releases this guard.
+    pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
+        let index = id.index();
+        GpioMut {
+            before: self.pad_snapshot(index),
+            bus: self,
+            index,
+        }
+    }
+    /// Inspect a GPIO port.
+    pub fn gpio(&self, id: PortId) -> &GpioPort {
+        &self.gpio[id.index()]
+    }
+
+    /// Inspect EXTI registers (RM0008 §10.3).
+    pub fn exti(&self) -> &Exti {
+        &self.exti
+    }
+    /// Inspect AFIO registers (RM0008 §9.4).
+    pub fn afio(&self) -> &Afio {
+        &self.afio
+    }
+    /// Take the latest unsupported peripheral operation, if any.
+    pub fn take_unsupported(&mut self) -> Option<String> {
+        self.unsupported.take()
+    }
+    /// Inspect a USART.
+    pub fn usart(&self, id: UsartId) -> &Usart {
+        &self.usart[id.index()]
+    }
+
+    /// Drain output or inject input on a USART.
+    pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        &mut self.usart[id.index()]
+    }
+
+    /// Inspect RCC.
+    pub fn rcc(&self) -> &Rcc {
+        &self.rcc
+    }
+
+    /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.
+    pub fn rcc_mut(&mut self) -> RccGuard<'_> {
+        RccGuard { bus: self }
+    }
+
+    /// Inspect flash control state.
+    pub fn flash_interface(&self) -> &FlashInterface {
+        &self.flash_if
+    }
+
+    fn decode(address: u32) -> Option<Target> {
+        if address < m::FLASH_SIZE {
+            return Some(Target::Flash(address as usize));
+        }
+        if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
+            return Some(Target::Flash((address - m::FLASH_BASE) as usize));
+        }
+        if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+            return Some(Target::Sram((address - m::SRAM_BASE) as usize));
+        }
+        for (index, port) in PortId::ALL.iter().enumerate() {
+            let base = port.base();
+            if address >= base && address < base + 0x400 {
+                return Some(Target::Gpio(index, address - base));
+            }
+        }
+        for (index, usart) in UsartId::ALL.iter().enumerate() {
+            let base = usart.base();
+            if address >= base && address < base + 0x400 {
+                return Some(Target::Usart(index, address - base));
+            }
+        }
+        if (m::RCC_BASE..m::RCC_BASE + 0x400).contains(&address) {
+            return Some(Target::Rcc(address - m::RCC_BASE));
+        }
+        if (m::AFIO_BASE..m::AFIO_BASE + 0x400).contains(&address) {
+            return Some(Target::Afio(address - m::AFIO_BASE));
+        }
+        if (m::EXTI_BASE..m::EXTI_BASE + 0x400).contains(&address) {
+            return Some(Target::Exti(address - m::EXTI_BASE));
+        }
+        if (m::FLASH_INTERFACE_BASE..m::FLASH_INTERFACE_BASE + 0x400).contains(&address) {
+            return Some(Target::FlashIf(address - m::FLASH_INTERFACE_BASE));
+        }
+        if (m::DBGMCU_BASE..m::DBGMCU_BASE + 8).contains(&address) {
+            return Some(Target::Dbg(address - m::DBGMCU_BASE));
+        }
+        None
+    }
+
+    fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
+        let (len, _) = access_lanes(address, width);
+        let len = len as u32;
+        if !address.is_multiple_of(len) {
+            return Err(BusError::Alignment { address, width });
+        }
+        // Every block starts on and spans a multiple of 4 bytes, so an access
+        // aligned to its own width cannot straddle a block boundary.
+        Self::decode(address).ok_or(BusError::Unmapped { address })
+    }
+
+    fn clocked(&self, id: PeripheralId) -> bool {
+        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id)
+    }
+    fn enabled(&self, target: Target) -> bool {
+        match target {
+            Target::Gpio(i, _) => self.clocked(PortId::ALL[i].peripheral_id()),
+            Target::Afio(_) => self.clocked(PeripheralId::Afio),
+            Target::Usart(i, _) => self.clocked(UsartId::ALL[i].peripheral_id()),
+            _ => true,
+        }
+    }
+    fn refresh_rcc(&mut self) {
+        let before = self.snapshot();
+        let clocks = self.rcc.clocks();
+        for p in PortId::ALL {
+            if self.rcc.in_reset(p.peripheral_id()) {
+                self.gpio[p.index()].reset_registers(p);
+            }
+        }
+        if self.rcc.in_reset(PeripheralId::Afio) {
+            self.afio = Afio::new();
+        }
+        for id in UsartId::ALL {
+            let gate = id.peripheral_id();
+            let enabled = self.clocked(gate);
+            let u = &mut self.usart[id.index()];
+            if self.rcc.in_reset(gate) {
+                u.reset();
+            }
+            if !enabled {
+                u.set_clock_enabled(false, self.now);
+            }
+            u.set_apb_divider(
+                if id == UsartId::One {
+                    clocks.apb2_div
+                } else {
+                    clocks.apb1_div
+                },
+                self.now,
+            );
+            u.set_clock_enabled(enabled, self.now);
+        }
+        self.route_completed_tx();
+        self.refresh_pads(before);
+    }
+    fn check_limits(&mut self) {
+        let clocks = self.rcc.clocks();
+        let latency = self.flash_if.read(crate::flash_interface::reg::ACR) & 7;
+        if self.rcc.read(rcc::reg::CR) & rcc::bit::CR_PLLON != 0
+            && self.rcc.pll_config_error() == Some(rcc::PllConfigError::Sysclk)
+        {
+            self.unsupported = Some("RCC: PLL output exceeds 72 MHz".into());
+        } else if clocks.pclk1_hz > 36_000_000 {
+            self.unsupported = Some("RCC: PCLK1 exceeds 36 MHz".into());
+        } else if clocks.sysclk_hz > 24_000_000 * (latency.min(2) + 1) {
+            self.unsupported = Some("FLASH latency below SYSCLK requirement".into());
+        }
+    }
+    fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let target = self.check(address, width)?;
+        let (byte_count, lanes) = access_lanes(address, width);
+        let word = match target {
+            Target::Flash(index) => return Ok(read_bytes(&self.flash, index, byte_count)),
+            Target::Sram(index) => return Ok(read_bytes(&self.sram, index, byte_count)),
+
+            _ if !self.enabled(target) => 0,
+            Target::Rcc(o) => self.rcc.read(o & !3),
+            Target::FlashIf(o) => self.flash_if.read(o & !3),
+            Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
+            Target::Usart(i, o) => self.usart[i].read(o & !3, self.now),
+            Target::Dbg(o) => self.dbg.read(o & !3),
+            Target::Afio(o) => self.afio.read(o & !3),
+            Target::Exti(o) => self.exti.read(o & !3),
+        };
+        Ok((word & lanes) >> ((address & 3) * 8))
+    }
+
+    fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        let target = self.check(address, width)?;
+        let (byte_count, lanes) = access_lanes(address, width);
+        match target {
+            Target::Flash(_) => {
+                self.flash_if.set_pgerr();
+                return Ok(());
+            }
+            Target::Sram(index) => {
+                self.sram[index..index + byte_count]
+                    .copy_from_slice(&value.to_le_bytes()[..byte_count]);
+                return Ok(());
+            }
+
+            _ => {}
+        }
+        if !self.enabled(target) {
+            return Ok(());
+        }
+        let value = value << ((address & 3) * 8);
+        match target {
+            Target::Rcc(o) => {
+                self.rcc.write(o & !3, value, lanes);
+                self.refresh_rcc();
+                if matches!(o & !3, rcc::reg::CR | rcc::reg::CFGR) {
+                    self.check_limits();
+                }
+            }
+            Target::FlashIf(o) => {
+                if let Some(reason) = self.flash_if.write(o & !3, value, lanes) {
+                    self.unsupported = Some(reason.into());
+                }
+                if o & !3 == crate::flash_interface::reg::ACR {
+                    self.check_limits();
+                }
+            }
+            Target::Gpio(i, o) => self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes),
+            Target::Usart(i, o) => {
+                let before = self.snapshot();
+                let reg = o & !3;
+                self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
+                self.route_completed_tx();
+                self.refresh_pads(before);
+            }
+            Target::Afio(o) => {
+                let before = self.snapshot();
+                if let Some(reason) = self.afio.write(o & !3, value, lanes) {
+                    self.unsupported = Some(reason.into());
+                }
+                self.refresh_pads(before);
+            }
+            Target::Exti(o) => self.exti.write(o & !3, value, lanes),
+            Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
+            Target::Flash(_) | Target::Sram(_) => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+impl BusAccessor<()> for Stm32f103Bus {
+    fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
+        self.read(address, AccessWidth::Byte)
+            .map(|value| value as u8)
+    }
+
+    fn read16(&mut self, _: &(), address: u32) -> Result<u16, BusError> {
+        self.read(address, AccessWidth::HalfWord)
+            .map(|value| value as u16)
+    }
+
+    fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
+        self.read(address, AccessWidth::Word)
+    }
+
+    fn write8(&mut self, _: &(), address: u32, value: u8) -> Result<(), BusError> {
+        self.write(address, AccessWidth::Byte, value as u32)
+    }
+
+    fn write16(&mut self, _: &(), address: u32, value: u16) -> Result<(), BusError> {
+        self.write(address, AccessWidth::HalfWord, value as u32)
+    }
+
+    fn write32(&mut self, _: &(), address: u32, value: u32) -> Result<(), BusError> {
+        self.write(address, AccessWidth::Word, value)
+    }
+
+    fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
+        if address & 1 != 0 {
+            return None;
+        }
+        self.peek(address, 2).map(|x| x as u16)
+    }
+
+    fn probe(
+        &self,
+        _: &(),
+        address: u32,
+        width: AccessWidth,
+        _: BusAccessKind,
+    ) -> Result<(), BusError> {
+        self.check(address, width).map(|_| ())
+    }
+}
+
+macro_rules! restore_noop {
+    ($($component:ty),+ $(,)?) => {
+        $(impl essiun_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+            fn rebuild_caches(&mut self) {}
+        })+
+    };
+}
+
+restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Exti);
+
+impl essiun_core::state::RestoreState for Stm32f103Bus {
+    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        if self.flash.len() != m::FLASH_SIZE as usize
+            || self.sram.len() != m::SRAM_SIZE as usize
+            || !self
+                .gpio
+                .iter()
+                .zip(PortId::ALL)
+                .all(|(p, id)| p.valid_saved_state(id))
+        {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "Stm32f103Bus state".into(),
+            ));
+        }
+        for u in &self.usart {
+            u.validate_restored()?;
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        for port in PortId::ALL {
+            self.refresh_port(port);
+        }
+    }
+}

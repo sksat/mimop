@@ -70,6 +70,7 @@ pub struct GpioF1Port<P> {
     phase: LockPhase,
     external: [Option<bool>; 16],
     af: [Option<bool>; 16],
+    forced: [Option<PinDrive>; 16],
 }
 
 impl<P: GpioF1PortInstance> GpioF1Port<P> {
@@ -85,6 +86,7 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
             phase: LockPhase::Idle,
             external: [None; 16],
             af: [None; 16],
+            forced: [None; 16],
         }
     }
 
@@ -93,6 +95,7 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
         *self = Self {
             external: self.external,
             af: self.af,
+            forced: self.forced,
             ..Self::new(id)
         };
     }
@@ -252,11 +255,22 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
         }
     }
 
+    /// Override GPIO control for a system function such as SWJ (RM0008 §9.1.1).
+    /// A forced undriven pad still samples external levels through IDR.
+    pub fn set_forced_drive(&mut self, pin: usize, drive: Option<PinDrive>) {
+        if self.bonded(pin) {
+            self.forced[pin] = drive;
+        }
+    }
+
     /// Active drive or passive bias before host resolution.
     pub fn drive(&self) -> [PinDrive; 16] {
         std::array::from_fn(|pin| {
             if !self.bonded(pin) {
                 return PinDrive::Undriven;
+            }
+            if let Some(drive) = self.forced[pin] {
+                return drive;
             }
             let (level, open_drain) = match self.pin_mode(pin) {
                 PinMode::InputPull { up: true } => return PinDrive::PullUp,
@@ -278,7 +292,9 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
     pub fn pad_levels(&self) -> u16 {
         let mut levels = 0;
         for (pin, drive) in self.drive().into_iter().enumerate() {
-            if !self.bonded(pin) || self.pin_mode(pin) == PinMode::Analog {
+            if !self.bonded(pin)
+                || (self.forced[pin].is_none() && self.pin_mode(pin) == PinMode::Analog)
+            {
                 continue;
             }
             let high = match drive {

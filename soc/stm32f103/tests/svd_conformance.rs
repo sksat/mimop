@@ -1,0 +1,184 @@
+//! RM0008 Rev 21 medium-density register contracts against the family-wide SVD.
+use essiun_stm32f103::{
+    afio::{self, Afio},
+    dbgmcu::{self, Dbgmcu},
+    exti::{self, Exti},
+    flash_interface::{self, FlashInterface},
+    gpio::{self, GpioPort, PortId},
+    lenient_reset_values::RESET_VALUES,
+    rcc::{self, Rcc},
+    silicon_map,
+    usart::{self, Usart, UsartId},
+};
+use roxmltree::Node;
+fn field<'a>(node: Node<'a, '_>, key: &str) -> Option<&'a str> {
+    node.children().find(|n| n.has_tag_name(key))?.text()
+}
+
+fn number(node: Node<'_, '_>, key: &str) -> u32 {
+    let s = field(node, key).unwrap();
+    s.strip_prefix("0x").map_or_else(
+        || s.parse().unwrap(),
+        |hex| u32::from_str_radix(hex, 16).unwrap(),
+    )
+}
+
+fn mask(r: Node<'_, '_>) -> u32 {
+    r.descendants()
+        .filter(|f| {
+            f.has_tag_name("field")
+                && field(*f, "access").or_else(|| field(r, "access")) != Some("read-only")
+        })
+        .fold(0, |bits, f| {
+            bits | (u32::MAX >> (32 - number(f, "bitWidth"))) << number(f, "bitOffset")
+        })
+}
+// RM0008 §7.3 excludes high/XL-density gates. CSR flags clear only via RMVF.
+// §31.6.1 fixes the part and revision. F103.svd already gives USART_SR = 0xc0.
+fn exceptions(block: &str, name: &str, reset: u32, mask: u32) -> (u32, u32) {
+    match (block, name) {
+        ("RCC", "APB2ENR" | "APB2RSTR") => (reset, mask & 0x5e7d),
+        ("RCC", "APB1ENR" | "APB1RSTR") => (reset, mask & 0x1ae64807),
+        ("RCC", "AHBENR") => (reset, mask & 0x55),
+        ("RCC", "CSR") => (reset, mask & 0x01000001),
+        ("DBG", "IDCODE") => (0x20036410, mask),
+        _ => (reset, mask),
+    }
+}
+
+#[test]
+fn register_contracts() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32f1/STM32F103.svd"
+    );
+    let xml = match std::fs::read_to_string(path) {
+        Ok(xml) => xml,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => panic!("{e}"),
+    };
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let peripheral = |name: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("peripheral") && field(*n, "name") == Some(name))
+            .unwrap()
+    };
+    let mut resets = std::collections::BTreeMap::new();
+    let mut checked = 0;
+    for &(base, block) in silicon_map::PERIPHERAL_BASES {
+        let p = peripheral(block);
+        assert_eq!(number(p, "baseAddress"), base, "{block}");
+        let parent = p.attribute("derivedFrom").map_or(p, peripheral);
+        for r in parent.descendants().filter(|n| n.has_tag_name("register")) {
+            let name = field(r, "name").unwrap();
+            let offset = number(r, "addressOffset");
+            let reset = number(r, "resetValue");
+            if reset != 0 {
+                resets.insert(base + offset, reset);
+            }
+            if silicon_map::unmodelled_slave(base) {
+                continue;
+            }
+            let expected = exceptions(block, name, reset, mask(r));
+            macro_rules! contract {
+                ($module:ident, $ty:ty, $read:expr, $($reg:ident),+) => {{
+                    let model_offset = match name {
+                        $(stringify!($reg) => $module::reg::$reg,)+
+                        _ => panic!("{block}.{name}"),
+                    };
+                    (model_offset, $read, <$ty>::writable_mask(model_offset))
+                }};
+            }
+            let actual = match block {
+                "RCC" => contract!(
+                    rcc,
+                    Rcc,
+                    Rcc::new(None).read(offset),
+                    CR,
+                    CFGR,
+                    CIR,
+                    APB2RSTR,
+                    APB1RSTR,
+                    AHBENR,
+                    APB2ENR,
+                    APB1ENR,
+                    BDCR,
+                    CSR
+                ),
+                "FLASH" => contract!(
+                    flash_interface,
+                    FlashInterface,
+                    FlashInterface::new().read(offset),
+                    ACR,
+                    KEYR,
+                    OPTKEYR,
+                    SR,
+                    CR,
+                    AR,
+                    OBR,
+                    WRPR
+                ),
+                "DBG" => contract!(dbgmcu, Dbgmcu, Dbgmcu::new().read(offset), IDCODE, CR),
+                "AFIO" => contract!(
+                    afio,
+                    Afio,
+                    Afio::new().read(offset),
+                    EVCR,
+                    MAPR,
+                    EXTICR1,
+                    EXTICR2,
+                    EXTICR3,
+                    EXTICR4,
+                    MAPR2
+                ),
+                "EXTI" => contract!(
+                    exti,
+                    Exti,
+                    Exti::new().read(offset),
+                    IMR,
+                    EMR,
+                    RTSR,
+                    FTSR,
+                    SWIER,
+                    PR
+                ),
+                _ if block.starts_with("GPIO") => {
+                    let id = PortId::ALL.into_iter().find(|p| p.base() == base).unwrap();
+                    contract!(
+                        gpio,
+                        GpioPort,
+                        GpioPort::new(id).read(offset),
+                        CRL,
+                        CRH,
+                        IDR,
+                        ODR,
+                        BSRR,
+                        BRR,
+                        LCKR
+                    )
+                }
+                _ if block.starts_with("USART") => {
+                    assert!(UsartId::ALL.iter().any(|id| id.base() == base));
+                    let (o, v, _) = contract!(
+                        usart,
+                        Usart,
+                        Usart::new().read(offset, essiun_core::time::Tick(0)),
+                        SR,
+                        DR,
+                        BRR,
+                        CR1,
+                        CR2,
+                        CR3,
+                        GTPR
+                    );
+                    (o, v, usart::writable_mask(offset))
+                }
+                _ => panic!("{block}"),
+            };
+            assert_eq!(actual, (offset, expected.0, expected.1), "{block}.{name}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 89);
+    assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
+}
