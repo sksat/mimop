@@ -775,22 +775,9 @@ pub(super) fn bx_write_pc<P: MainlineProfile>(
     state: &mut CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
-    // BX and LoadWritePC preserve the fused loop's Thumb invariant here.
-    check_interworking_target(state, value)?;
-    let pc = if is_exc_return_branch(state, value) {
-        value
-    } else {
-        value & !1
-    };
+    let pc = interworking_pc(state, value, true)?;
     state.set_pc(pc);
     Ok(())
-}
-
-/// `true` if writing `value` to PC starts an exception return: only in
-/// Handler mode (the system layer checks the same condition on the
-/// resulting PC).
-fn is_exc_return_branch<P: MainlineProfile>(state: &CpuState<P>, value: u32) -> bool {
-    state.mode() == ExecMode::Handler && exc_return::is_exc_return(value)
 }
 
 /// Validate an interworking branch target *before* the instruction commits
@@ -808,17 +795,45 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
     state: &CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
-    if value & 1 == 0 {
-        if value == 0xFEFF_FFFE && state.coproc.enabled() {
-            return Err(CpuError::NonSecureExecution { target: value });
+    interworking_pc(state, value, true).map(|_| ())
+}
+
+#[inline]
+fn interworking_pc<P: MainlineProfile>(
+    state: &CpuState<P>,
+    value: u32,
+    allow_exc_return: bool,
+) -> Result<u32, CpuError<P>> {
+    // The 0xF000_0000 region is XN and contains EXC_RETURN and FNC_RETURN.
+    if value < 0xF000_0000 {
+        if value & 1 == 0 {
+            Err(CpuError::InvalidState { target: value })
+        } else {
+            Ok(value & !1)
         }
-        if !is_exc_return_branch(state, value) {
-            return Err(CpuError::InvalidState { target: value });
-        }
-    } else if value == 0xFEFF_FFFF && state.coproc.enabled() {
+    } else {
+        classify_high_interworking_target(state, value, allow_exc_return)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn classify_high_interworking_target<P: MainlineProfile>(
+    state: &CpuState<P>,
+    value: u32,
+    allow_exc_return: bool,
+) -> Result<u32, CpuError<P>> {
+    if value & !1 == 0xFEFF_FFFE && state.coproc.enabled() {
         return Err(CpuError::NonSecureExecution { target: value & !1 });
     }
-    Ok(())
+    if allow_exc_return && state.mode() == ExecMode::Handler && exc_return::is_exc_return(value) {
+        return Ok(value);
+    }
+    if value & 1 == 0 {
+        Err(CpuError::InvalidState { target: value })
+    } else {
+        Ok(value & !1)
+    }
 }
 
 /// `ExecutionPriority() > -1` as far as FAULTMASK writes are concerned
@@ -1944,19 +1959,11 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             // INVSTATE fault does not retire the BLX (LR unchanged). As in
             // check_interworking_target, fault before PC or T can change.
             let addr = state.read_reg(rm);
-            if addr & 1 == 0 {
-                if addr == 0xFEFF_FFFE && state.coproc.enabled() {
-                    return Err(CpuError::NonSecureExecution { target: addr });
-                }
-                return Err(CpuError::InvalidState { target: addr });
-            }
-            if addr == 0xFEFF_FFFF && state.coproc.enabled() {
-                return Err(CpuError::NonSecureExecution { target: addr & !1 });
-            }
+            let pc = interworking_pc(state, addr, false)?;
             // LR = address of next instruction (+2 for this 16-bit insn) | 1
             let value = state.pc().wrapping_add(2) | 1;
             state.set_lr(value);
-            state.set_pc(addr & !1);
+            state.set_pc(pc);
             Ok(false)
         }
         DecodedInsn::Bxns { .. } | DecodedInsn::Blxns { .. } | DecodedInsn::Sg => {
@@ -3215,6 +3222,131 @@ fn execute_security<P: MainlineProfile>(
 mod tests {
     use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    struct InterworkingProfile;
+
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    struct InterworkingSecurity(bool);
+
+    impl super::SecurityState for InterworkingSecurity {
+        fn enabled(&self) -> bool {
+            self.0
+        }
+    }
+
+    impl super::MainlineProfile for InterworkingProfile {
+        const ARCH: super::MainlineArch = super::MainlineArch::V8MMainline;
+        const FPU: crate::mainline::FpExtension = crate::mainline::FpExtension::FPv5Sp;
+        type CoprocState = InterworkingSecurity;
+        type CoprocFaultKind = crate::mainline::cortex_m33::CortexM33CoprocFault;
+        type Ports<'a> = ();
+
+        fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
+            _state: &mut super::CpuState<Self>,
+            _bus: &mut B,
+            _ctx: &Ctx,
+            _ports: &mut Self::Ports<'_>,
+            _insn: &DecodedInsn,
+        ) -> Result<bool, super::CpuError<Self>> {
+            Err(super::CpuError::NoCoprocessor)
+        }
+    }
+
+    #[test]
+    fn interworking_targets_preserve_branch_and_fault_semantics() {
+        use super::{CpuError, ExecMode};
+
+        for (name, words) in [
+            ("bx", [0x4708, 0]),
+            ("blx", [0x4788, 0]),
+            ("pop", [0xbd00, 0]),
+            ("ldr", [0xf8d1, 0xf000]),
+        ] as [(&str, [u16; 2]); 4]
+        {
+            for handler in [false, true] {
+                for security in [false, true] {
+                    for value in [
+                        BUS_BASE + 0x40,
+                        BUS_BASE + 0x41,
+                        0xf000_0040,
+                        0xf000_0041,
+                        0xffff_ffe0,
+                        0xffff_ffe1,
+                        0xfeff_fffe,
+                        0xfeff_ffff,
+                    ] {
+                        let mut state = super::CpuState::<InterworkingProfile> {
+                            reg: super::Registers {
+                                ..Default::default()
+                            },
+                            coproc: InterworkingSecurity(security),
+                            ..Default::default()
+                        };
+                        state.set_pc(BUS_BASE);
+                        state.set_sp_main(BUS_BASE + 0x300);
+                        state.set_lr(0x1234_5679);
+                        if handler {
+                            state.set_mode(ExecMode::Handler);
+                        }
+                        let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
+                        bus.load(BUS_BASE, &words[0].to_le_bytes());
+                        if words[1] != 0 {
+                            bus.load(BUS_BASE + 2, &words[1].to_le_bytes());
+                        }
+                        state.r[1] = if name == "ldr" {
+                            BUS_BASE + 0x200
+                        } else {
+                            value
+                        };
+                        if name == "pop" {
+                            bus.load(BUS_BASE + 0x300, &value.to_le_bytes());
+                        } else if name == "ldr" {
+                            bus.load(BUS_BASE + 0x200, &value.to_le_bytes());
+                        }
+                        let result = super::execute_one(&mut state, &mut bus, &());
+                        let fnc_fault = security && value & !1 == 0xfeff_fffe;
+                        let exc_return = handler && super::exc_return::is_exc_return(value);
+                        let expected_error = if fnc_fault {
+                            Some(CpuError::NonSecureExecution { target: value & !1 })
+                        } else if value & 1 == 0 && (name == "blx" || !exc_return) {
+                            Some(CpuError::InvalidState { target: value })
+                        } else {
+                            None
+                        };
+                        let faulted = expected_error.is_some();
+                        assert_eq!(
+                            result.map(|_| ()),
+                            expected_error.map_or(Ok(()), Err),
+                            "{name} handler={handler} security={security} value={value:#010x}"
+                        );
+                        if faulted {
+                            assert_eq!(state.pc(), BUS_BASE);
+                            assert_eq!(state.lr(), 0x1234_5679);
+                            if name == "pop" {
+                                assert_eq!(state.sp(), BUS_BASE + 0x300);
+                            }
+                        } else {
+                            let expected_pc = if exc_return && name != "blx" {
+                                value
+                            } else {
+                                value & !1
+                            };
+                            assert_eq!(state.pc(), expected_pc, "{name} value={value:#010x}");
+                            assert_eq!(
+                                state.lr(),
+                                if name == "blx" {
+                                    BUS_BASE + 3
+                                } else {
+                                    0x1234_5679
+                                }
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn immediate_shift_matches_register_shifter_for_legal_amounts() {
