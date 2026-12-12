@@ -47,7 +47,7 @@ jobs:
           git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
-      # the tests read only the F411, F103 and G071 files.
+      # the tests read only the F411, F446, F103 and G071 files.
       - name: Fetch cmsis-svd-stm32 (sparse)
         run: |
           p=third_party/cmsis-svd-stm32
@@ -55,10 +55,10 @@ jobs:
           url=$(git config -f .gitmodules "submodule.$p.url")
           git -C "$p" init -q
           git -C "$p" remote add origin "$url"
-          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /LICENSE.md /README.md
+          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f4/STM32F446.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /LICENSE.md /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C "$p" checkout -q FETCH_HEAD
-      # Pin-data tests need two packages and one board configuration, not the archive.
+      # Pin-data tests need a few packages, GPIO IP tables and board configurations, not the archive.
       - name: Fetch stm32-open-pin-data (sparse)
         run: |
           p=third_party/stm32-open-pin-data
@@ -69,6 +69,9 @@ jobs:
           git -C "$p" sparse-checkout set --no-cone \
             '/mcu/STM32G071R(6-8-B)Tx.xml' \
             '/mcu/STM32F103C(8-B)Tx.xml' \
+            '/mcu/STM32F446R(C-E)Tx.xml' \
+            '/mcu/IP/GPIO-STM32F446_gpio_v1_0_Modes.xml' \
+            '/boards/A42_Nucleo_NUCLEO-F446RE_STM32F446RE_Board_AllConfig.ioc' \
             '/boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc' \
             /LICENSE /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
@@ -283,6 +286,10 @@ jobs:
         run: cargo test --release --locked -p essiun-stm32f103 -p essiun-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
         run: cargo test --release --locked -p essiun-stm32f411 -p essiun-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
+      - name: STM32F446 and Nucleo-F446RE equivalence and E2E (release)
+        run: |
+          cargo test --release --locked -p essiun-stm32f446 --test batch_equivalence --test state_restore
+          cargo test --release --locked -p essiun-nucleo-f446re --test board_e2e --test hal_examples --test freertos_e2e
       - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
         run: |
           cargo test --release --locked -p essiun-stm32g071 --test batch_equivalence

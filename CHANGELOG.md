@@ -13,7 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- STM32F446RE SoC (`essiun-stm32f446`) and Nucleo-F446RE board (`essiun-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM and RTT. Available in the CLI (`--board nucleo-f446re`). Web UI support is pending.
+- STM32F446RE SoC (`essiun-stm32f446`) and Nucleo-F446RE board (`essiun-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM, RTT, lenient MMIO and versioned state save/restore. Available in the CLI (`--board nucleo-f446re`); the web UI does not offer it yet. `essiun-stm32f411` and `essiun-nucleo-f411re` become generic over the F4 chip (`F4Chip`, `Stm32f4System<C>`, `Nucleo64F4<B: NucleoProfile>`); the F411 type names remain as aliases.
 - STM32G071RB SoC (`essiun-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`essiun-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `essiun-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
 - STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
@@ -22,7 +22,7 @@ All crates in the workspace share one version and are released together.
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.
-- `--mmio strict|lenient` for RP2040, RP2350, STM32F411 and STM32F103. Strict remains the
+- `--mmio strict|lenient` for RP2040, RP2350, STM32F411, STM32F446 and STM32F103. Strict remains the
   default; lenient mode treats real but unmodelled peripheral blocks as
   deterministic plain registers with their documented reset values (0 if
   unknown) and warns once per register with the first-access tick. The policy, values,

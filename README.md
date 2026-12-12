@@ -204,7 +204,13 @@ silicon yet (hardware-in-the-loop testing is planned).
 - The CLI runs Cortex-M4F ELF firmware with a 16 MHz HSI and PLL clocks
   up to 180 MHz with overdrive. The web UI does not yet support this board.
 - LD2 uses PA5, B1 uses PC13, and the virtual COM port uses USART2 on
-  PA2/PA3. Tests cover HAL and Embassy firmware, TIM4 wakeups, DMA and ADC1.
+  PA2/PA3. Tests cover HAL and Embassy firmware, FreeRTOS, TIM4 wakeups,
+  DMA and ADC1.
+- The peripherals are the F411 set (GPIO A–E/H, USART1/2/6, TIM1–5/9–11,
+  DMA1/2, ADC1, EXTI, SYSCFG). Blocks that only F446 has, such as USART3,
+  UART4/5, TIM6/7/8/12–14, ADC2/3, GPIOF/G, CAN, SAI, QSPI and FMC, are not
+  modelled: an access halts in the default strict mode, and `--mmio lenient`
+  turns them into plain registers with their SVD reset values.
 
 **STM32G071RB / Nucleo-G071RB**
 

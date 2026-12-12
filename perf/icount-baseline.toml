@@ -327,7 +327,12 @@ firmware = "4d274e1ae1e618da"
 [workloads."stm32f446/embassy_blinky/run_until"]
 ticks = 2000000
 ir = 81831
-firmware = "759605b43e9716d3"
+firmware = "8feefaac6a04495d"
+
+[workloads."stm32f446/freertos/run_until"]
+ticks = 2000000
+ir = 22878835
+firmware = "ab5ece57be4dfb17"
 
 [workloads."stm32g071/busy_loop/run_until"]
 ticks = 2000000

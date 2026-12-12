@@ -286,8 +286,11 @@ its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `README.md` lists its STM32F4 files as ST's SVD package v2.0),
-`stm32f1/STM32F103.svd` and `stm32g0/STM32G071.svd` are read. The
-STM32F411 peripheral tests (`soc/stm32f411/tests/`) read the first; the
+`stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd` and
+`stm32g0/STM32G071.svd` are read. The STM32F411 peripheral tests
+(`soc/stm32f411/tests/`) read the first; the STM32F446 tests
+(`soc/stm32f446/tests/`) and `scripts/gen_lenient_reset_values.py` read the
+F446 file; the
 STM32F103 tests (`soc/stm32f103/tests/`) and the shared ST IP tests
 (`peripheral-ip/st/tests/`) read the second; the STM32G071 tests
 (`soc/stm32g071/tests/`) and the shared ST IP tests read the third. The tests check the models'
@@ -303,7 +306,10 @@ its files. The STM32G071 pin conformance tests read only
 `mcu/STM32G071R(6-8-B)Tx.xml` and
 `boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`; the
 Blue Pill tests read only `mcu/STM32F103C(8-B)Tx.xml` to verify the LQFP48
-pins and signals.
+pins and signals; the Nucleo-F446RE tests read only
+`mcu/STM32F446R(C-E)Tx.xml`, `mcu/IP/GPIO-STM32F446_gpio_v1_0_Modes.xml` and
+`boards/A42_Nucleo_NUCLEO-F446RE_STM32F446RE_Board_AllConfig.ioc` to verify
+the modelled alternate functions and the board wiring.
 The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
 not part of any published crate or build artifact.
 
@@ -348,9 +354,10 @@ DEALINGS IN THE SOFTWARE.
 
 `third_party/stm32f4xx-hal/` is a git submodule pinned to tag `v0.23.0`
 (commit `b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f`), licensed 0BSD.
-It is used only as test input. Two Nucleo-compatible examples are compiled
-directly from the submodule; three ported examples under
-`board/nucleo-f411re/tests/firmware-hal/src/bin/` are derived from it.
+It is used only as test input. Nucleo-compatible examples are compiled
+directly from the submodule for both Nucleo-F411RE and Nucleo-F446RE; the
+ported examples under `board/nucleo-f411re/tests/firmware-hal/src/bin/` and
+`board/nucleo-f446re/tests/firmware-hal/src/bin/` are derived from it.
 Each port records its upstream SHA-256 and exact board-specific changes.
 The upstream license is in `third_party/stm32f4xx-hal/LICENSE-0BSD.txt`.
 
@@ -381,7 +388,10 @@ commit and under the same MIT terms as the STM32F4 examples below.
 `button_exti`, `usart`, and `usart_buffered` from Embassy commit
 `84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
 `embassy-stm32-v0.6.0`, `examples/stm32f4`). Each port records its source
-SHA-256 and Nucleo-F411RE pin or button polarity changes. The upstream
+SHA-256 and Nucleo-F411RE pin or button polarity changes.
+`board/nucleo-f446re/tests/firmware-embassy/src/bin/` ports `blinky` and
+`usart` from the same commit and directory; each port records its source
+SHA-256 and its Nucleo-F446RE pin and 180 MHz clock changes. The upstream
 examples are dual licensed under MIT OR Apache-2.0; essiun uses them under
 the MIT terms. The text below is verbatim from Embassy's `LICENSE-MIT` at
 that commit:
