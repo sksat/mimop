@@ -1,3 +1,4 @@
+mod boot_config;
 mod bridge;
 #[cfg(feature = "scenario")]
 mod scenario;
@@ -162,6 +163,73 @@ impl EmulatorBridge {
         }
 
         Ok(())
+    }
+
+    pub fn set_boot_rom(&mut self, data: &[u8]) -> Result<String, JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_boot_rom(data.to_vec())
+            .map(|info| info.to_json())
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn clear_boot_rom(&mut self) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system.clear_boot_rom();
+        Ok(())
+    }
+
+    pub fn set_mmio_policy(&mut self, policy: &str) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        let policy = match policy {
+            "strict" => essiun_core::board::MmioPolicy::Strict,
+            "lenient" => essiun_core::board::MmioPolicy::Lenient,
+            _ => return Err(input_js_error("MMIO policy must be strict or lenient")),
+        };
+        self.system
+            .set_mmio_policy(policy)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn boot_info_json(&self) -> String {
+        self.system.boot_info_json()
+    }
+
+    pub fn mmio_policy(&self) -> Option<String> {
+        self.system.mmio_policy_live().map(|policy| match policy {
+            essiun_core::board::MmioPolicy::Strict => "strict".to_owned(),
+            essiun_core::board::MmioPolicy::Lenient => "lenient".to_owned(),
+        })
+    }
+
+    pub fn config_json(&self) -> String {
+        self.system.config_json()
+    }
+
+    pub fn lenient_mmio_warning_count(&self) -> u32 {
+        self.system
+            .lenient_mmio_warning_count()
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+
+    pub fn lenient_mmio_warnings_json(&self, start: u32) -> String {
+        self.system.lenient_mmio_warnings_json(start as usize)
+    }
+
+    pub fn state_requirements_json(&self, data: &[u8]) -> Result<String, JsValue> {
+        self.system
+            .state_requirements_json(data)
+            .map_err(|e| input_js_error(&e))
     }
 
     /// Browser deflate needs raw postcard bytes; downloaded files retain zstd.

@@ -8,14 +8,16 @@
 //! firmware format detection via `load_firmware()`, RTT capability via
 //! `rtt_capability()`); this file only routes.
 
+use crate::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::{BoardControl, BoardSystem, LedStates, UartRxAccept};
+use essiun_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use essiun_core::board_io::BoardInput;
 use essiun_core::board_io::BoardSignals;
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
 use essiun_nucleo_f411re::NucleoF411reSystem;
+use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -49,14 +51,59 @@ web_fingerprint!(
     NucleoF411reSystem
 );
 
+pub(crate) trait WebBootState {
+    fn web_boot_rom(&self) -> Option<WebBootRom>;
+}
+macro_rules! web_boot_state {
+    ($($board:ty => $mode:path, $variant:ident),* $(,)?) => {$ (
+        impl WebBootState for $board {
+            fn web_boot_rom(&self) -> Option<WebBootRom> {
+                match self.soc().boot_mode() {
+                    $mode(rom) => Some(WebBootRom::$variant(rom.clone())),
+                    _ => None,
+                }
+            }
+        }
+    )* };
+}
+web_boot_state!(
+    PicoSystem => essiun_rp2040::bootrom::BootMode::RomFlash, Rp2040,
+    XiaoRp2040System => essiun_rp2040::bootrom::BootMode::RomFlash, Rp2040,
+    Pico2System => essiun_rp2350::bootrom::BootMode::RomFlash, Rp2350,
+    XiaoRp2350System => essiun_rp2350::bootrom::BootMode::RomFlash, Rp2350,
+);
+impl WebBootState for ArduinoUnoSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoF411reSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+
 /// `BoardSignals` is needed by the scenario runner and, in every build, to
 /// report the host GPIO drives and ADC inputs a restored state carries.
 pub(crate) trait WebBoard:
-    BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint
+    BoardSystem
+    + BoardControl
+    + BoardInput
+    + BoardSignals
+    + SaveState
+    + WebFirmwareFingerprint
+    + WebBootState
 {
 }
-impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint>
-    WebBoard for T
+impl<
+    T: BoardSystem
+        + BoardControl
+        + BoardInput
+        + BoardSignals
+        + SaveState
+        + WebFirmwareFingerprint
+        + WebBootState,
+> WebBoard for T
 {
 }
 
@@ -161,42 +208,83 @@ pub(crate) struct WebSystem {
     /// `load_elf` rebuilds the same board kind via [`WebSystem::create`].
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
+    config: SessionConfig,
 }
 
 impl WebSystem {
     pub fn new(board: &str) -> Result<Self, String> {
-        let mut created = Self::create(board)?;
+        let config = SessionConfig::default();
+        let mut created = Self::create(board, &config)?;
         let rtt_capable = created.rtt_capability().is_some();
         Ok(Self {
             name: board.to_owned(),
             rtt_capable,
             board: created,
+            config,
         })
     }
 
     /// The single board-dispatch point in the web bridge.
-    fn create(name: &str) -> Result<Box<dyn WebBoard>, String> {
-        match name {
-            "pico" => Ok(Box::new(PicoSystem::new())),
-            "pico2" => Ok(Box::new(Pico2System::new())),
-            "xiao-rp2040" => Ok(Box::new(XiaoRp2040System::new())),
-            "xiao-rp2350" => Ok(Box::new(XiaoRp2350System::new())),
-            "arduino-uno" => Ok(Box::new(ArduinoUnoSystem::new())),
-            "nucleo-f411re" => Ok(Box::new(NucleoF411reSystem::new())),
-            _ => Err(format!(
-                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\""
-            )),
+    fn create(name: &str, config: &SessionConfig) -> Result<Box<dyn WebBoard>, String> {
+        macro_rules! rp_board {
+            ($ty:ty, $variant:expr, $rom:pat => $boot:expr) => {{
+                let mut board = if let Some($rom) = &config.boot_rom {
+                    let variant = ChipVariant::new(
+                        config.boot_rom.as_ref().unwrap().stepping(),
+                        $variant.package,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let mut board = <$ty>::with_errata(ErrataConfig::new(variant))
+                        .map_err(|e| e.to_string())?;
+                    board
+                        .soc_mut()
+                        .set_boot_mode($boot)
+                        .map_err(|e| e.to_string())?;
+                    board
+                } else {
+                    <$ty>::new()
+                };
+                board.set_mmio_policy(config.mmio)?;
+                Ok(Box::new(board) as Box<dyn WebBoard>)
+            }};
         }
+        let mut board: Box<dyn WebBoard> = match name {
+            "pico" => {
+                return rp_board!(PicoSystem, essiun_rp_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => essiun_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+            }
+            "xiao-rp2040" => {
+                return rp_board!(XiaoRp2040System, essiun_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => essiun_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+            }
+            "pico2" => {
+                return rp_board!(Pico2System, essiun_rp_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+            }
+            "xiao-rp2350" => {
+                return rp_board!(XiaoRp2350System, essiun_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+            }
+            "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
+            "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
+            _ => {
+                return Err(format!(
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\""
+                ));
+            }
+        };
+        board.set_mmio_policy(config.mmio)?;
+        Ok(board)
     }
 
     /// Load firmware with a full reset (board reconstruction), then
     /// board-side format auto-detection (ELF everywhere; Intel HEX on
     /// Arduino UNO).
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
-        self.board = Self::create(&self.name)?;
-        self.board.load_firmware(data).map_err(|e| e.to_string())?;
-        self.board
-            .set_web_fingerprint(Some(firmware_fingerprint(data)));
+        let mut target = Self::create(&self.name, &self.config)?;
+        if let Err(error) = target.load_firmware(data) {
+            // A rejected image leaves the session at a clean reset point.
+            self.board = Self::create(&self.name, &self.config)?;
+            return Err(error.to_string());
+        }
+        target.set_web_fingerprint(Some(firmware_fingerprint(data)));
+        self.board = target;
         Ok(())
     }
 
@@ -209,7 +297,10 @@ impl WebSystem {
         self.board.save_state_with(codec).map_err(|e| e.to_string())
     }
 
-    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn checked_state_header(
+        &self,
+        bytes: &[u8],
+    ) -> Result<essiun_core::state::StateHeader, String> {
         if bytes.len() > MAX_WEB_STATE_BYTES {
             return Err("web state exceeds 8 MiB limit".into());
         }
@@ -228,7 +319,179 @@ impl WebSystem {
                 header.id, self.name, expected
             ));
         }
-        self.board.restore_state(bytes).map_err(|e| e.to_string())
+        Ok(header)
+    }
+
+    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.checked_state_header(bytes)?;
+        let mut target = Self::create(&self.name, &self.config)?;
+        target.restore_state(bytes).map_err(|e| e.to_string())?;
+        // Reset and scenario reloads rebuild from the config, so it must
+        // describe the restored session rather than an earlier selection.
+        if let Some(mmio) = target.mmio_policy() {
+            self.config.mmio = mmio;
+        }
+        self.config.boot_rom = target.web_boot_rom();
+        self.board = target;
+        Ok(())
+    }
+
+    pub fn set_boot_rom(&mut self, bytes: Vec<u8>) -> Result<BootRomInfo, String> {
+        let rom = match self.name.as_str() {
+            "pico" | "xiao-rp2040" => {
+                use essiun_rp2040::bootrom::{BootRom, BootRomError, ROM_SIZE};
+                let rom = BootRom::new(bytes).map_err(|e| match e {
+                    BootRomError::WrongSize(size) => {
+                        format!("boot ROM has wrong size: {size} bytes (expected {ROM_SIZE})")
+                    }
+                    BootRomError::InvalidHeader => {
+                        "boot ROM has invalid RP2040 reset vectors or signature".to_owned()
+                    }
+                })?;
+                if !(1..=3).contains(&rom.version()) {
+                    return Err(format!(
+                        "unsupported RP2040 boot ROM version {}",
+                        rom.version()
+                    ));
+                }
+                WebBootRom::Rp2040(rom)
+            }
+            "pico2" | "xiao-rp2350" => {
+                use essiun_rp2350::bootrom::{BootRom, BootRomError, ROM_SIZE};
+                let rom = BootRom::new(bytes).map_err(|e| match e {
+                    BootRomError::WrongSize(size) => {
+                        format!("boot ROM has wrong size: {size} bytes (expected {ROM_SIZE})")
+                    }
+                    BootRomError::InvalidHeader => {
+                        "boot ROM has invalid RP2350 reset vectors or signature".to_owned()
+                    }
+                })?;
+                if !(2..=4).contains(&rom.version()) {
+                    return Err(format!(
+                        "unsupported RP2350 boot ROM version {}",
+                        rom.version()
+                    ));
+                }
+                WebBootRom::Rp2350(rom)
+            }
+            _ => return Err(format!("boot ROM is not supported on {}", self.name)),
+        };
+        let info = rom.info();
+        self.config.boot_rom = Some(rom);
+        Ok(info)
+    }
+
+    pub fn clear_boot_rom(&mut self) {
+        self.config.boot_rom = None;
+    }
+
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
+        let mut proposed = self.config.clone();
+        proposed.mmio = policy;
+        Self::create(&self.name, &proposed)?;
+        self.config = proposed;
+        Ok(())
+    }
+
+    pub fn boot_info_json(&self) -> String {
+        match self.board.web_boot_rom() {
+            Some(rom) => format!("{{\"mode\":\"rom-flash\",{}}}", &rom.to_json()[1..]),
+            None => "{\"mode\":\"direct\"}".to_owned(),
+        }
+    }
+
+    pub fn mmio_policy_live(&self) -> Option<MmioPolicy> {
+        self.board.mmio_policy()
+    }
+
+    pub fn config_json(&self) -> String {
+        let mmio = if self.config.mmio == MmioPolicy::Lenient {
+            "lenient"
+        } else {
+            "strict"
+        };
+        let rom = self
+            .config
+            .boot_rom
+            .as_ref()
+            .map_or_else(|| "null".to_owned(), WebBootRom::to_json);
+        format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom}}}")
+    }
+
+    pub fn lenient_mmio_warning_count(&self) -> usize {
+        self.board.lenient_mmio_warning_count()
+    }
+
+    pub fn lenient_mmio_warnings_json(&self, start: usize) -> String {
+        let mut json = String::from("[");
+        for (index, warning) in self
+            .board
+            .lenient_mmio_warnings_from(start)
+            .iter()
+            .enumerate()
+        {
+            if index != 0 {
+                json.push(',');
+            }
+            push_json_string(&mut json, warning);
+        }
+        json.push(']');
+        json
+    }
+
+    pub fn state_requirements_json(&self, bytes: &[u8]) -> Result<String, String> {
+        let header = self.checked_state_header(bytes)?;
+        let (sha, family) = match self.name.as_str() {
+            "pico" => (
+                PicoSystem::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Some("rp2040"),
+            ),
+            "xiao-rp2040" => (
+                XiaoRp2040System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Some("rp2040"),
+            ),
+            "pico2" => (
+                Pico2System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Some("rp2350"),
+            ),
+            "xiao-rp2350" => (
+                XiaoRp2350System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Some("rp2350"),
+            ),
+            _ => (None, None),
+        };
+        let variant = if family.is_some() {
+            let variant: ChipVariant =
+                postcard::from_bytes(&header.variant).map_err(|e| e.to_string())?;
+            format!("\"{}\"", stepping_name(variant.stepping))
+        } else {
+            "null".to_owned()
+        };
+        let (sha, known) = match (sha, family) {
+            (Some(sha), Some(family)) => {
+                let hex: String = sha.iter().map(|byte| format!("{byte:02x}")).collect();
+                let catalog = if family == "rp2040" {
+                    essiun_rp2040::bootrom::KNOWN_RP2040_ROMS
+                        .iter()
+                        .find(|rom| rom.sha256 == hex)
+                        .map(|rom| rom.name)
+                } else {
+                    essiun_rp2350::bootrom::KNOWN_RP2350_ROMS
+                        .iter()
+                        .find(|rom| rom.sha256 == hex)
+                        .map(|rom| rom.name)
+                };
+                (
+                    format!("\"{hex}\""),
+                    catalog.map_or_else(|| "null".to_owned(), |name| format!("\"{name}\"")),
+                )
+            }
+            _ => ("null".to_owned(), "null".to_owned()),
+        };
+        Ok(format!(
+            "{{\"board\":\"{}\",\"bootRomSha256\":{sha},\"bootRomKnown\":{known},\"variant\":{variant}}}",
+            header.id
+        ))
     }
 
     pub fn state_fingerprint_matches(&self, data: &[u8]) -> bool {
@@ -659,6 +922,190 @@ fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn synthetic_rp2040(version: u8, fill: u8) -> Vec<u8> {
+        let mut bytes = vec![fill; essiun_rp2040::bootrom::ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(&[b'M', b'u', 1, version]);
+        bytes[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        bytes
+    }
+
+    fn synthetic_rp2350(version: u8) -> Vec<u8> {
+        let mut bytes = vec![0; essiun_rp2350::bootrom::ROM_SIZE];
+        bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+        bytes[0x10..0x14].copy_from_slice(&[b'M', b'u', 2, version]);
+        bytes[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        bytes
+    }
+
+    fn flash_elf() -> Vec<u8> {
+        let mut image = [0u8; 256];
+        image[..4].copy_from_slice(&0x2004_0000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x1000_0009u32.to_le_bytes());
+        let mut elf = Vec::new();
+        elf.extend_from_slice(&[0x7f, b'E', b'L', b'F', 1, 1, 1, 0]);
+        elf.extend_from_slice(&[0; 8]);
+        elf.extend_from_slice(&2u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&0x1000_0001u32.to_le_bytes());
+        elf.extend_from_slice(&52u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&0u32.to_le_bytes());
+        elf.extend_from_slice(&52u16.to_le_bytes());
+        elf.extend_from_slice(&32u16.to_le_bytes());
+        elf.extend_from_slice(&1u16.to_le_bytes());
+        elf.extend_from_slice(&40u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&0u16.to_le_bytes());
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&84u32.to_le_bytes());
+        elf.extend_from_slice(&0x1000_0000u32.to_le_bytes());
+        elf.extend_from_slice(&0x1000_0000u32.to_le_bytes());
+        elf.extend_from_slice(&(image.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&(image.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&5u32.to_le_bytes());
+        elf.extend_from_slice(&4u32.to_le_bytes());
+        elf.extend_from_slice(&image);
+        elf
+    }
+
+    #[test]
+    fn boot_and_mmio_survive_firmware_reload() {
+        let mut web = WebSystem::new("pico").unwrap();
+        let elf = flash_elf();
+        web.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
+        web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        web.load_elf(&elf).unwrap();
+        assert!(web.boot_info_json().contains("rom-flash"));
+        assert_eq!(web.mmio_policy_live(), Some(MmioPolicy::Lenient));
+        web.load_elf(&elf).unwrap();
+        assert!(web.boot_info_json().contains("rom-flash"));
+        web.clear_boot_rom();
+        web.load_elf(&elf).unwrap();
+        assert_eq!(web.boot_info_json(), "{\"mode\":\"direct\"}");
+        assert_eq!(web.mmio_policy_live(), Some(MmioPolicy::Lenient));
+    }
+
+    #[test]
+    fn boot_rom_validation_and_stepping() {
+        for (name, versions, make) in [
+            (
+                "pico",
+                &[1, 2, 3][..],
+                synthetic_rp2040 as fn(u8, u8) -> Vec<u8>,
+            ),
+            ("xiao-rp2040", &[1, 2, 3][..], synthetic_rp2040),
+        ] {
+            let mut web = WebSystem::new(name).unwrap();
+            let before = web.config_json();
+            assert!(
+                web.set_boot_rom(vec![0; 8])
+                    .unwrap_err()
+                    .contains("expected 16384")
+            );
+            assert!(
+                web.set_boot_rom(vec![0; 16384])
+                    .unwrap_err()
+                    .contains("invalid")
+            );
+            assert_eq!(web.config_json(), before);
+            for &version in versions {
+                let info = web.set_boot_rom(make(version, 0)).unwrap().to_json();
+                assert!(info.contains("\"known\":null"));
+                assert!(info.contains(&format!("\"version\":{version}")));
+                web.load_elf(&flash_elf()).unwrap();
+            }
+        }
+        for name in ["pico2", "xiao-rp2350"] {
+            let mut web = WebSystem::new(name).unwrap();
+            for version in [2, 3, 4] {
+                web.set_boot_rom(synthetic_rp2350(version)).unwrap();
+                web.load_elf(&flash_elf()).unwrap();
+            }
+        }
+        let mut uno = WebSystem::new("arduino-uno").unwrap();
+        let before = uno.config_json();
+        assert!(
+            uno.set_boot_rom(synthetic_rp2040(3, 0))
+                .unwrap_err()
+                .contains("not supported")
+        );
+        assert_eq!(uno.config_json(), before);
+    }
+
+    #[test]
+    fn boot_rom_state_requirements_and_restore() {
+        let mut source = WebSystem::new("pico").unwrap();
+        let info = source
+            .set_boot_rom(synthetic_rp2040(3, 0))
+            .unwrap()
+            .to_json();
+        source.board = WebSystem::create("pico", &source.config).unwrap();
+        let saved = source.save_state(false).unwrap();
+        let requirements = source.state_requirements_json(&saved).unwrap();
+        let sha = source.config.boot_rom.as_ref().unwrap().sha256_hex();
+        assert!(requirements.contains(sha));
+        assert!(requirements.contains("\"variant\":\"B2\""));
+        assert!(info.contains(sha));
+        let mut target = WebSystem::new("pico").unwrap();
+        let before = target.save_state(false).unwrap();
+        assert!(target.restore_state(&saved).is_err());
+        assert_eq!(target.save_state(false).unwrap(), before);
+        target.set_boot_rom(synthetic_rp2040(3, 1)).unwrap();
+        assert!(target.restore_state(&saved).is_err());
+        target.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
+        target.restore_state(&saved).unwrap();
+        assert!(target.boot_info_json().contains("rom-flash"));
+        target.clear_boot_rom();
+        assert!(target.boot_info_json().contains("rom-flash"));
+    }
+
+    #[test]
+    fn rp2350_boot_rom_state_requirements_and_restore() {
+        let image = synthetic_rp2350(4);
+        let mut source = WebSystem::new("pico2").unwrap();
+        source.set_boot_rom(image.clone()).unwrap();
+        source.board = WebSystem::create("pico2", &source.config).unwrap();
+        let saved = source.save_state(false).unwrap();
+        let requirements = source.state_requirements_json(&saved).unwrap();
+        assert!(requirements.contains(source.config.boot_rom.as_ref().unwrap().sha256_hex()));
+        assert!(requirements.contains("\"variant\":\"A4\""));
+        let mut target = WebSystem::new("pico2").unwrap();
+        assert!(target.restore_state(&saved).is_err());
+        target.set_boot_rom(image).unwrap();
+        target.restore_state(&saved).unwrap();
+        assert!(target.boot_info_json().contains("rom-flash"));
+    }
+
+    #[test]
+    fn restored_direct_state_drops_pending_rom_selection() {
+        let source = WebSystem::new("pico").unwrap();
+        let saved = source.save_state(false).unwrap();
+        let mut target = WebSystem::new("pico").unwrap();
+        target.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
+        target.restore_state(&saved).unwrap();
+        assert_eq!(target.boot_info_json(), "{\"mode\":\"direct\"}");
+        assert!(target.config_json().contains("\"bootRom\":null"));
+    }
+
+    #[test]
+    fn mmio_config_and_state_restore() {
+        let mut source = WebSystem::new("pico").unwrap();
+        source.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        assert_eq!(source.mmio_policy_live(), Some(MmioPolicy::Strict));
+        assert_eq!(source.lenient_mmio_warning_count(), 0);
+        assert_eq!(source.lenient_mmio_warnings_json(10), "[]");
+        source.board = WebSystem::create("pico", &source.config).unwrap();
+        assert_eq!(source.mmio_policy_live(), Some(MmioPolicy::Lenient));
+        let saved = source.save_state(false).unwrap();
+        let mut target = WebSystem::new("pico").unwrap();
+        target.restore_state(&saved).unwrap();
+        assert!(target.config_json().contains("\"mmio\":\"lenient\""));
+    }
 
     #[test]
     fn state_codecs_round_trip_for_every_board() {

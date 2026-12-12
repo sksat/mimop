@@ -19,6 +19,9 @@ scenario = ["dep:essiun-scenario", "dep:essiun-wave", "dep:serde_json"]
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
+essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
+postcard.workspace = true
 essiun-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
 essiun-rp-pico = { path = "../../board/rp-pico", version = "0.1.0" }
 essiun-rp-pico2 = { path = "../../board/rp-pico2", version = "0.1.0" }
