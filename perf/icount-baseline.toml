@@ -283,3 +283,23 @@ firmware = "5d00ba49d171b6f0"
 ticks = 2000000
 ir = 407796
 firmware = "37d35b9e668ce8bd"
+
+[workloads."stm32g071/busy_loop/run_until"]
+ticks = 2000000
+ir = 128184364
+firmware = "fa0546cdc7a6df2a"
+
+[workloads."stm32g071/busy_loop/step_one"]
+ticks = 500000
+ir = 212752647
+firmware = "fa0546cdc7a6df2a"
+
+[workloads."stm32g071/call_loop/run_until"]
+ticks = 2000000
+ir = 438912173
+firmware = "5d328b95c288f229"
+
+[workloads."stm32g071/hello_sleep/run_until"]
+ticks = 2000000
+ir = 1650411
+firmware = "6ea492d71b0f6d6a"
