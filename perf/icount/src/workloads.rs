@@ -5,6 +5,7 @@ use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
+use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f411::system::Stm32f411System;
 use essiun_stm32g071::system::Stm32g071System;
 use essiun_testkit::elf_fingerprint as fingerprint;
@@ -470,6 +471,39 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "f411_embassy",
         Path::SleepFastForward(95.0),
     ),
+    // Blue Pill flash ALU loop through both Cortex-M3 drivers.
+    (
+        "stm32f103",
+        "busy_loop",
+        "run_until",
+        "m3_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32f103",
+        "busy_loop",
+        "step_one",
+        "m3_asm",
+        Path::StepOne,
+    ),
+    // SysTick COUNTFLAG polling after the UART greeting. Native 2M-tick
+    // run after 200k warmup: 99.30% poll fast-forwarded.
+    (
+        "stm32f103",
+        "blink_systick",
+        "run_until",
+        "m3_asm",
+        Path::PollFastForward(90.0),
+    ),
+    // At 72 MHz, SysTick interrupts wake WFI. Native 2M-tick run after
+    // 200k warmup: 99.83% sleep fast-forwarded.
+    (
+        "stm32f103",
+        "clock72_irq",
+        "run_until",
+        "m3_asm",
+        Path::SleepFastForward(95.0),
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",
@@ -563,6 +597,14 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "m33_c" => firmware::build_m33_c(manifest, name),
             "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
             "m33_freertos" => firmware::build_rp2350_freertos(manifest),
+            "m3_asm" => firmware::build_m3_asm(
+                manifest,
+                match name {
+                    "blink_systick" => "hello",
+                    "clock72_irq" => "clock72",
+                    _ => name,
+                },
+            ),
             "m4_asm" => firmware::build_m4_asm(manifest, name),
             "m0plus_asm" => firmware::build_m0plus_asm(
                 manifest,
@@ -593,6 +635,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing toolchain for {soc}/{name}: {}",
                 if soc == "atmega328p" {
                     "clang with AVR target and avr-ld"
+                } else if kind == "m3_asm" {
+                    "arm-none-eabi GCC, assembler and linker for Cortex-M3"
                 } else if kind == "f411_hal" || kind == "f411_hal_syst" || kind == "f411_embassy" {
                     "thumbv7em-none-eabihf rust-std"
                 } else {
@@ -625,6 +669,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
 enum System {
     Rp2040(Box<Rp2040System>),
     Rp2350(Box<Rp2350System>),
+    Stm32f103(Box<Stm32f103System>),
     Stm32f411(Box<Stm32f411System>),
     Stm32g071(Box<Stm32g071System>),
     Avr(Box<Atmega328pSystem>),
@@ -661,6 +706,13 @@ impl WorkloadState {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
             (System::Stm32g071(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
+            (System::Stm32f103(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32f103(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
+            (System::Stm32f103(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Stm32f411(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
@@ -684,6 +736,7 @@ impl WorkloadState {
         match &self.system {
             System::Rp2040(s) => s.current_tick.0,
             System::Rp2350(s) => s.current_tick().0,
+            System::Stm32f103(s) => s.current_tick().0,
             System::Stm32f411(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
@@ -693,6 +746,7 @@ impl WorkloadState {
         match &self.system {
             System::Rp2040(s) => s.is_halted(),
             System::Rp2350(s) => s.is_halted(),
+            System::Stm32f103(s) => s.halt_reason().is_some(),
             System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Stm32g071(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
@@ -707,6 +761,7 @@ impl WorkloadState {
             let slice = match &self.system {
                 System::Rp2040(_) => 125_000,
                 System::Rp2350(_) => 150_000,
+                System::Stm32f103(_) => 8_000,
                 System::Stm32f411(_) => 16_000,
                 System::Stm32g071(_) => 16_000,
                 System::Avr(_) => 16_000,
@@ -715,6 +770,7 @@ impl WorkloadState {
             match &mut self.system {
                 System::Rp2040(s) => s.run_until(Tick(next)),
                 System::Rp2350(s) => s.run_until(Tick(next)),
+                System::Stm32f103(s) => s.run_until(Tick(next)),
                 System::Stm32f411(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Avr(s) => s.run_until(Tick(next)),
@@ -728,6 +784,7 @@ impl WorkloadState {
                         s.periph.uart0.drain_tx();
                     }
                     System::Avr(_) => unreachable!(),
+                    System::Stm32f103(_) => unreachable!(),
                     System::Stm32f411(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
                 }
@@ -758,6 +815,14 @@ impl WorkloadState {
             System::Stm32g071(s) => {
                 for _ in 0..count {
                     if s.is_halted() {
+                        break;
+                    }
+                    s.step_one();
+                }
+            }
+            System::Stm32f103(s) => {
+                for _ in 0..count {
+                    if s.halt_reason().is_some() {
                         break;
                     }
                     s.step_one();
@@ -821,6 +886,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32g071System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Stm32g071(Box::new(s))
+        }
+        "stm32f103" => {
+            let mut s = Stm32f103System::new(Some(8_000_000));
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            System::Stm32f103(Box::new(s))
         }
         "stm32f411" => {
             let mut s = Stm32f411System::new(None);

@@ -254,6 +254,26 @@ ticks = 2000000
 ir = 223737336
 firmware = "545a63fac63a4a0e"
 
+[workloads."stm32f103/blink_systick/run_until"]
+ticks = 2000000
+ir = 6568858
+firmware = "6457f223943588f2"
+
+[workloads."stm32f103/busy_loop/run_until"]
+ticks = 2000000
+ir = 208290090
+firmware = "2903dd07e68382b4"
+
+[workloads."stm32f103/busy_loop/step_one"]
+ticks = 500000
+ir = 144517212
+firmware = "2903dd07e68382b4"
+
+[workloads."stm32f103/clock72_irq/run_until"]
+ticks = 2000000
+ir = 6691029
+firmware = "a5e6da75759761a3"
+
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
 ir = 204510527

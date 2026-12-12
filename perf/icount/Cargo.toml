@@ -15,6 +15,7 @@ essiun-core = { path = "../../core" }
 essiun-rp2040 = { path = "../../soc/rp2040" }
 essiun-rp2350 = { path = "../../soc/rp2350" }
 essiun-stm32g071 = { path = "../../soc/stm32g071" }
+essiun-stm32f103 = { path = "../../soc/stm32f103" }
 essiun-stm32f411 = { path = "../../soc/stm32f411" }
 essiun-atmega328p = { path = "../../soc/atmega328p" }
 essiun-testkit = { path = "../../testkit" }

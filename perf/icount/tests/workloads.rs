@@ -27,6 +27,8 @@ fn tiny_native_runs() {
             "rp2350/dualcore_compute/run_until"
                 | "rp2350/dualcore_pio/run_until"
                 | "rp2350/freertos/run_until"
+                | "stm32f103/blink_systick/run_until"
+                | "stm32f103/clock72_irq/run_until"
                 | "stm32f411/freertos/run_until"
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
@@ -62,9 +64,13 @@ fn tiny_native_runs() {
 }
 
 #[test]
-fn f411_workload_contract() {
+fn stm32_workload_contract() {
     let ids = essiun_icount::workloads::ids();
     for id in [
+        "stm32f103/busy_loop/run_until",
+        "stm32f103/busy_loop/step_one",
+        "stm32f103/blink_systick/run_until",
+        "stm32f103/clock72_irq/run_until",
         "stm32f411/busy_loop/run_until",
         "stm32f411/busy_loop/step_one",
         "stm32f411/freertos/run_until",
@@ -74,7 +80,7 @@ fn f411_workload_contract() {
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-f411-test");
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-stm32-test");
     if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
         if e.contains("missing toolchain")
             || e.contains("missing FreeRTOS-Kernel submodule")
@@ -87,6 +93,18 @@ fn f411_workload_contract() {
         panic!("{e}");
     }
     for (id, expected_counter, min_pct) in [
+        ("stm32f103/busy_loop/run_until", "batched_ticks/ticks", 90.0),
+        ("stm32f103/busy_loop/step_one", "batched_ticks/ticks", 0.0),
+        (
+            "stm32f103/blink_systick/run_until",
+            "poll_ff_ticks/ticks",
+            90.0,
+        ),
+        (
+            "stm32f103/clock72_irq/run_until",
+            "sleep_ff_ticks/ticks",
+            95.0,
+        ),
         ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
