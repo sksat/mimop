@@ -166,7 +166,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
 ticks = 500000
-ir = 221061148
+ir = 223510709
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
@@ -176,7 +176,7 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
 ticks = 500000
-ir = 206717750
+ir = 208721461
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
@@ -186,7 +186,7 @@ firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 573785002
+ir = 582802558
 firmware = "2c96d38fd592c393"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
@@ -226,12 +226,12 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 204114790
+ir = 205898553
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 307082914
+ir = 308845741
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
@@ -241,7 +241,7 @@ firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 4363829
+ir = 4412925
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
