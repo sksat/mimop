@@ -140,6 +140,39 @@ pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     Some(read_elf(&elf))
 }
 
+/// Missing ARM GCC/binutils skip locally; a present but failing toolchain panics.
+pub fn build_m0plus_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware"),
+        manifest.join("../../board/nucleo-g071rb/tests/firmware"),
+        manifest.join("../board/nucleo-g071rb/tests/firmware"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("g071.ld").exists())
+        .unwrap_or(&candidates[0]);
+    let out = build_scratch_dir();
+    let elf = out.join(format!("{name}.elf"));
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args([
+                "-mcpu=cortex-m0plus",
+                "-mthumb",
+                "-nostdlib",
+                "-Wl,--build-id=none",
+            ])
+            .arg(format!("-Wl,-T,{}", dir.join("g071.ld").display()))
+            .arg(dir.join(format!("{name}.s")))
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
+}
+
 /// ELFs built from the unmodified pico-sdk RP2350 examples.
 pub struct SdkElfs {
     pub hello_serial: Vec<u8>,

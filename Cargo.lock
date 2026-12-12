@@ -1127,6 +1127,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-nucleo-g071rb"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-cortex-m",
+ "essiun-stm32g071",
+ "essiun-testkit",
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "essiun-peripheral-ip"
 version = "0.1.0"
 dependencies = [
