@@ -16,7 +16,6 @@ pub mod lenient_policy;
 pub mod lenient_reset_values;
 pub mod memory_map;
 pub mod nvic;
-mod path_counters;
 mod poll_ff;
 pub mod pwr;
 pub mod rcc;

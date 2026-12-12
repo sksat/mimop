@@ -1,0 +1,22 @@
+[package]
+name = "essiun-stm32-mainline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/essiun-stm32-mainline"
+description = "Shared ARMv7-M (Cortex-M3/M4) SoC glue for essiun’s STM32 models: NVIC and execution path counters"
+keywords = ["stm32", "cortex-m", "nvic", "emulator", "embedded"]
+categories = ["emulators", "embedded"]
+# Ship the library sources only. The SoC-level contract tests that exercise
+# these models live in the SoC crates and read the ST SVD submodule.
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+essiun-core = { path = "../../core", version = "0.1.0" }
+serde = { workspace = true }

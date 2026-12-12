@@ -6,7 +6,6 @@ use crate::{
     cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
     exception,
-    path_counters::PathCounters,
     poll_ff::{self, Backoff},
     scs::Scs,
     sleep::{SleepKind, SleepState},
@@ -23,6 +22,7 @@ use essiun_cortex_m::mainline::{
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
+use essiun_stm32_mainline::path_counters::PathCounters;
 
 /// Single-core STM32F103 machine.
 pub struct Stm32f103System {

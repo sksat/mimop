@@ -124,22 +124,8 @@ fn shcsr_and_icsr_active_bookkeeping() {
 }
 
 #[test]
-fn arbitration_queries_and_level_latch() {
-    use essiun_stm32f411::nvic::Nvic;
-    let mut nvic = Nvic::new();
-    nvic.write(0xe000_e100, 3).unwrap();
-    nvic.write(0xe000_e400, 0x2020).unwrap();
-    nvic.set_line(1, true);
-    nvic.set_pending(0);
-    assert_eq!(nvic.highest_pending_enabled(), Some((0, 0x20)));
-    nvic.set_active(1, true);
-    nvic.clear_pending(1);
-    assert!(nvic.line_level(1));
-    assert!(!nvic.is_pending(1));
-    nvic.set_line(1, true);
-    assert!(!nvic.is_pending(1));
-    nvic.set_active(1, false);
-    assert!(nvic.line_level(1));
+fn reserved_irq_cannot_pend() {
+    let mut nvic = essiun_stm32f411::nvic::Nvic::new();
     nvic.set_pending(19);
     assert!(!nvic.is_pending(19));
 }

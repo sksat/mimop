@@ -14,6 +14,7 @@ members = [
     "soc/rp2040",
     "soc/rp2350",
     "soc/atmega328p",
+    "soc/stm32-mainline",
     "soc/stm32f411",
     "soc/stm32g071",
     "soc/stm32f103",

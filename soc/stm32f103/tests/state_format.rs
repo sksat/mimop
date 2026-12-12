@@ -38,7 +38,7 @@ fn exercised_payload_hash() {
     );
 }
 
-#[path = "../../tests/stm32_glue.rs"]
+#[path = "../../stm32-mainline/tests/support/glue_state.rs"]
 mod stm32_glue;
 use essiun_stm32f103::sleep::SleepKind;
 type System = Stm32f103System;
