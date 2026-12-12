@@ -355,7 +355,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           }
           break;
         case "boot_config": {
-          if (event.epoch !== undefined && event.epoch < uartEpochRef.current) break;
+          // Init and replay acks can precede the recovery load's UART epoch.
+          if (event.epoch !== undefined && event.epoch < uartEpochRef.current && !boot.expectsReplayAck()) break;
           if (boot.acceptConfig(event, firmwareLoadedRef.current && !!lastGoodLoadRef.current)) beginReload();
           break;
         }

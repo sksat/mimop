@@ -162,6 +162,50 @@ describe("useEmulatorWorker", () => {
     expect(result.current.scenario.error).toBe("Scenario aborted: RangeError: Maximum call stack size exceeded; emulator state was reset.");
   });
 
+  it("accepts initial and replay boot acknowledgments during scenario recovery", () => {
+    const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
+    const bytes = new Uint8Array([7]);
+    const session = { mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const { result } = renderHook(() => useEmulatorWorker("pico", session));
+    const strict = { type: "boot_config" as const, epoch: 0, config: { mmio: "strict" as const, bootRom: null }, live: { mode: "direct" as const, mmio: "strict" as const } };
+    const lenient = { ...strict, config: { mmio: "lenient" as const, bootRom: null } };
+    const withRom = { ...strict, config: { mmio: "lenient" as const, bootRom: info } };
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    simulateEvent(strict);
+    simulateEvent(lenient);
+    simulateEvent(withRom);
+    const firmware = new Uint8Array([1]);
+    act(() => result.current.loadElf(firmware, "good.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    simulateEvent({ type: "scenario_fatal", message: "boom" });
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: firmware, name: "good.elf" });
+    simulateEvent(strict);
+    simulateEvent(lenient);
+    simulateEvent(withRom);
+    simulateEvent({ type: "load_done", rtt: false });
+    simulateEvent({ ...withRom, epoch: 1 });
+    expect(result.current.bootConfigReady).toBe(true);
+    expect(result.current.bootConfig).toEqual(withRom.config);
+  });
+
+  it("drops stale boot config after normal replay completes", () => {
+    const session = { mmio: "lenient" as const, rom: null, apply: vi.fn() };
+    const { result } = renderHook(() => useEmulatorWorker("pico", session));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    expect(result.current.bootConfigReady).toBe(true);
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    expect(result.current.bootConfig).toEqual({ mmio: "lenient", bootRom: null });
+  });
+
   it("recovers a fatal scenario with the firmware a restore attached", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "old.elf"));

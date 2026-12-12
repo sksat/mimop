@@ -86,6 +86,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
     init, acceptConfig, acceptError, change,
+    expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,
     clearReady,
     clearWarnings,
     restoreAcknowledged: () => { syncRestored.current = true; setMmioWarnings([]); },
