@@ -205,4 +205,7 @@ impl TimInstance for TimId {
     fn capabilities(self) -> TimCapabilities {
         self.capabilities()
     }
+    fn ti1_reset_mode(self) -> bool {
+        self == Self::Two
+    }
 }

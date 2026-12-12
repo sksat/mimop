@@ -18,6 +18,13 @@ impl<I: TimInstance> Tim<I> {
         }
     }
 
+    /// SoC integration: whether a routed TI source affects capture or reset mode.
+    pub fn uses_input(&self, source: usize) -> bool {
+        (source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
+            || (0..self.id.capabilities().channels as usize)
+                .any(|ch| self.input_source(ch) == Some(source))
+    }
+
     /// SoC integration: seed a TI source in 0..4 before sampling routed edges.
     pub fn prime_input(&mut self, source: usize, level: bool) {
         self.ti_levels[source] = level;
@@ -25,7 +32,9 @@ impl<I: TimInstance> Tim<I> {
 
     /// SoC integration: sample a routed TI source in 0..4 at the current SoC tick; returns whether capture state changed.
     pub fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
-        if self.input_mask == 0 {
+        if self.input_mask == 0
+            && !(source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
+        {
             return false;
         }
         let old = self.ti_levels[source];
@@ -55,6 +64,25 @@ impl<I: TimInstance> Tim<I> {
                     self.force_capture(ch);
                     changed = true;
                 }
+            }
+        }
+        if source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54 {
+            // RM0444 reset mode triggers on TI1FP1 after CC1P/CC1NP edge selection,
+            // regardless of the capture channel's CC1S and CC1E settings.
+            let polarity = self.get(reg::CCER) & 0xa;
+            let active = match polarity {
+                0 => level,
+                2 => !level,
+                0xa => true,
+                _ => false,
+            };
+            if active {
+                self.set(reg::CNT, 0);
+                self.psc_phase = 0;
+                self.hclk_phase = 0;
+                self.set(reg::SR, self.get(reg::SR) | (1 << 6));
+                self.update(true);
+                changed = true;
             }
         }
         changed

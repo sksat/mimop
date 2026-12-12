@@ -114,6 +114,10 @@ pub trait TimInstance:
 {
     /// Static capability table of this instance.
     fn capabilities(self) -> TimCapabilities;
+    /// Whether TI1FP1 reset mode is wired to this instance.
+    fn ti1_reset_mode(self) -> bool {
+        false
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Timer register and counter state.
@@ -593,7 +597,9 @@ impl<I: TimInstance> Tim<I> {
         if self.get(reg::CR1) & 0x70 != 0 {
             return Some("unsupported: TIM down-counting or center-aligned mode");
         }
-        if self.get(reg::SMCR) & 7 != 0 {
+        if self.get(reg::SMCR) & 7 != 0
+            && !(self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
+        {
             return Some("unsupported: TIM slave mode");
         }
         if self.get(reg::CR2) & 0x70 != 0 {

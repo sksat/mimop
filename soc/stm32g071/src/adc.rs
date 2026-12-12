@@ -102,6 +102,9 @@ impl Adc {
             *slot = mv;
         }
     }
+    pub fn external_voltage(&self, channel: u8) -> Option<u32> {
+        self.voltages.get(channel as usize).copied().flatten()
+    }
     pub fn inherit_voltages(&mut self, old: &Self) {
         self.voltages = old.voltages;
     }
@@ -215,7 +218,9 @@ impl Adc {
                         .cycles_to_ticks(2, hclk, pclk, sysclk, adcsel)
                         .map(|n| now + n);
                 }
-                if command & ADSTART != 0 && self.regs[ISR] & 1 != 0 && self.regs[CR] & ADSTART == 0
+                if command & ADSTART != 0
+                    && self.regs[CR] & ADEN != 0
+                    && self.regs[CR] & ADSTART == 0
                 {
                     if self.regs[CFGR1] & (3 << 10) != 0 {
                         self.halted = Some("ADC external trigger");

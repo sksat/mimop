@@ -110,11 +110,10 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
         if offset < CSR && offset.is_multiple_of(4) {
             if let Some(v) = self.channels.get_mut((offset / 4) as usize) {
                 *v = merge(*v, value, lanes, CHANNEL_MASK);
+                // RM0444 DMAMUX: EGE events feed request-generator or synchronization
+                // inputs on G0; those consumers already halt as unsupported when enabled.
                 if *v & (1 << 16) != 0 {
                     return Some("DMAMUX synchronization");
-                }
-                if *v & (1 << 9) != 0 {
-                    return Some("DMAMUX event generation");
                 }
             }
         } else if (RG_BASE..RGSR).contains(&offset)

@@ -1,6 +1,151 @@
 use essiun_core::{bus::BusAccessor, time::Tick};
 use essiun_stm32g071::bus::Stm32g071Bus;
 use essiun_stm32g071::tim::{Tim, TimId};
+
+#[test]
+fn tim2_ti1_reset_mode_captures_period_before_reset() {
+    // RM0444 TIM2 PWM input: SMS=100 resets CNT on TI1FP1 after CCR1 captures it.
+    use essiun_stm32g071::tim::reg;
+    let mut tim = Tim::new(TimId::Two);
+    tim.set_clock(true, 1, Tick(0));
+    tim.write(reg::ARR, u32::MAX, u32::MAX, Tick(0));
+    tim.write(reg::CCMR1, 1, u32::MAX, Tick(0));
+    tim.write(reg::CCER, 1, u32::MAX, Tick(0));
+    assert_eq!(tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0)), None);
+    tim.write(reg::CR1, 1, u32::MAX, Tick(0));
+    tim.prime_input(0, false);
+    assert!(tim.sample_input(0, true, Tick(1000)));
+    assert_eq!(tim.peek(reg::CCR1), 1000);
+    assert_eq!(tim.peek(reg::CNT), 0);
+    tim.sample_input(0, false, Tick(2000));
+    assert!(tim.sample_input(0, true, Tick(3000)));
+    assert_eq!(tim.peek(reg::CCR1), 2000);
+    assert_eq!(tim.peek(reg::CNT), 0);
+}
+
+#[test]
+fn tim2_reset_trigger_uses_ti1fp1_polarity_without_capture_enable() {
+    use essiun_stm32g071::tim::reg;
+    for (polarity, first, second) in [(0, true, false), (1 << 1, false, true), (0xa, true, true)] {
+        let mut tim = Tim::new(TimId::Two);
+        tim.set_clock(true, 1, Tick(0));
+        tim.write(reg::ARR, 100, u32::MAX, Tick(0));
+        tim.write(reg::CCER, polarity, u32::MAX, Tick(0));
+        tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0));
+        tim.write(reg::CR1, 1, u32::MAX, Tick(0));
+        tim.prime_input(0, false);
+        tim.sample_input(0, true, Tick(3));
+        assert_eq!(
+            tim.peek(reg::CNT),
+            if first { 0 } else { 3 },
+            "{polarity:#x} rising"
+        );
+        tim.sample_input(0, false, Tick(5));
+        assert_eq!(
+            tim.peek(reg::CNT),
+            if second { 0 } else { 2 },
+            "{polarity:#x} falling"
+        );
+        assert_eq!(tim.peek(reg::SR) & (1 << 1), 0);
+    }
+}
+
+#[test]
+fn tim2_reset_trigger_sets_tif_and_respects_urs_for_uif() {
+    use essiun_stm32g071::tim::reg;
+    for urs in [false, true] {
+        let mut tim = Tim::new(TimId::Two);
+        tim.set_clock(true, 1, Tick(0));
+        tim.write(reg::ARR, 100, u32::MAX, Tick(0));
+        tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0));
+        tim.write(reg::DIER, 1 << 6, u32::MAX, Tick(0));
+        tim.write(reg::CR1, 1 | (u32::from(urs) << 2), u32::MAX, Tick(0));
+        tim.prime_input(0, false);
+        tim.sample_input(0, true, Tick(3));
+        assert_eq!(tim.peek(reg::SR) & 0x41, 0x40 | u32::from(!urs));
+        assert!(tim.trigger_commutation_irq());
+        assert!(tim.irq());
+    }
+}
+
+#[test]
+fn tim2_reset_trigger_transfers_arr_and_psc_preloads() {
+    use essiun_stm32g071::tim::reg;
+    let mut tim = Tim::new(TimId::Two);
+    tim.set_clock(true, 1, Tick(0));
+    tim.write(reg::ARR, 100, u32::MAX, Tick(0));
+    tim.write(reg::CR1, 1 | (1 << 7), u32::MAX, Tick(0));
+    tim.write(reg::EGR, 1, u32::MAX, Tick(0));
+    tim.write(reg::SR, 0, u32::MAX, Tick(0));
+    tim.write(reg::ARR, 3, u32::MAX, Tick(0));
+    tim.write(reg::PSC, 1, u32::MAX, Tick(0));
+    tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0));
+    tim.prime_input(0, false);
+    tim.sample_input(0, true, Tick(5));
+    assert_eq!(tim.peek(reg::CNT), 0);
+    tim.sync(Tick(11));
+    assert_eq!(tim.peek(reg::CNT), 3);
+    tim.sync(Tick(13));
+    assert_eq!(tim.peek(reg::CNT), 0);
+}
+
+#[test]
+fn tim2_reset_trigger_transfers_output_compare_preload() {
+    use essiun_stm32g071::tim::reg;
+    let mut tim = Tim::new(TimId::Two);
+    tim.set_clock(true, 1, Tick(0));
+    tim.write(reg::ARR, 100, u32::MAX, Tick(0));
+    tim.write(reg::CCMR1, 0x6800, u32::MAX, Tick(0));
+    tim.write(reg::CCER, 1 << 4, u32::MAX, Tick(0));
+    tim.write(reg::CCR2, 1, u32::MAX, Tick(0));
+    tim.write(reg::EGR, 1, u32::MAX, Tick(0));
+    tim.write(reg::CCR2, 3, u32::MAX, Tick(0));
+    tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0));
+    tim.write(reg::CR1, 1, u32::MAX, Tick(0));
+    tim.prime_input(0, false);
+    tim.sample_input(0, true, Tick(5));
+    tim.sync(Tick(6));
+    assert_eq!(tim.output(1), Some(true));
+    tim.sync(Tick(8));
+    assert_eq!(tim.output(1), Some(false));
+}
+
+#[test]
+fn tim2_falling_capture_latches_counter_before_reset() {
+    use essiun_stm32g071::tim::reg;
+    let mut tim = Tim::new(TimId::Two);
+    tim.set_clock(true, 1, Tick(0));
+    tim.write(reg::ARR, 100, u32::MAX, Tick(0));
+    tim.write(reg::CCMR1, 1, u32::MAX, Tick(0));
+    tim.write(reg::CCER, 1 | (1 << 1), u32::MAX, Tick(0));
+    tim.write(reg::SMCR, 0x54, u32::MAX, Tick(0));
+    tim.write(reg::CR1, 1, u32::MAX, Tick(0));
+    tim.prime_input(0, true);
+    tim.sample_input(0, false, Tick(7));
+    assert_eq!(tim.peek(reg::CCR1), 7);
+    assert_eq!(tim.peek(reg::CNT), 0);
+    assert_eq!(tim.peek(reg::SR) & 0x43, 0x43);
+}
+
+#[test]
+fn tim2_bus_routes_reset_trigger_without_capture_channel() {
+    use essiun_stm32g071::gpio::PortId;
+    use essiun_stm32g071::tim::reg;
+    let mut bus = Stm32g071Bus::new(None);
+    let tim2 = TimId::Two.base();
+    bus.write32(&(), RCC + 0x34, 1).unwrap();
+    bus.write32(&(), RCC + 0x3c, 1).unwrap();
+    bus.write32(&(), 0x5000_0020, 2).unwrap();
+    bus.write32(&(), 0x5000_0000, 2).unwrap();
+    bus.write32(&(), tim2 + reg::ARR, 100).unwrap();
+    bus.write32(&(), tim2 + reg::SMCR, 0x54).unwrap();
+    bus.write32(&(), tim2 + reg::CR1, 1).unwrap();
+    bus.set_external(PortId::A, 0, Some(false));
+    bus.set_tick(Tick(5));
+    bus.set_external(PortId::A, 0, Some(true));
+    assert_eq!(bus.read32(&(), tim2 + reg::CNT).unwrap(), 0);
+    assert_ne!(bus.read32(&(), tim2 + reg::SR).unwrap() & (1 << 6), 0);
+}
 use roxmltree::Document;
 
 const RCC: u32 = 0x4002_1000;

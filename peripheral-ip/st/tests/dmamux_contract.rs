@@ -1,4 +1,12 @@
 use essiun_st_ip::dmamux::{Dmamux, reg};
+
+#[test]
+fn event_enable_preserves_request_routing() {
+    // RM0444 DMAMUX_CxCR.EGE emits a sideband event; it does not gate DMA requests.
+    let mut mux = Dmamux::<7, 4>::new();
+    assert_eq!(mux.write(4, 51 | (1 << 9), u32::MAX), None);
+    assert_eq!(mux.selected_request(1), Some(51));
+}
 #[test]
 fn selection_reset_masks_and_unsupported() {
     let mut m = Dmamux::<7, 4>::new();
@@ -11,10 +19,7 @@ fn selection_reset_masks_and_unsupported() {
         m.write(4, 1 << 16, u32::MAX),
         Some("DMAMUX synchronization")
     );
-    assert_eq!(
-        m.write(8, 1 << 9, u32::MAX),
-        Some("DMAMUX event generation")
-    );
+    assert_eq!(m.write(8, 1 << 9, u32::MAX), None);
     assert_eq!(
         m.write(reg::RG_BASE, 1 << 16, u32::MAX),
         Some("DMAMUX request generator")

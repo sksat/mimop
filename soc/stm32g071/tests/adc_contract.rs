@@ -7,6 +7,64 @@ use roxmltree::Document;
 const ADCEN: u32 = 1 << 20;
 
 #[test]
+fn rcc_adc_reset_preserves_host_analog_drive() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.set_analog_input(1, Some(1650));
+    bus.write32(&(), RCC_BASE + 0x30, ADCEN).unwrap();
+    assert_eq!(bus.adc.external_voltage(1), Some(1650));
+}
+
+#[test]
+fn conversion_starts_after_adrdy_flag_is_cleared() {
+    // RM0444 ADC_CR.ADEN is the enable state; ISR.ADRDY is a clearable notification.
+    let mut adc = Adc::new();
+    adc.set_voltage(1, Some(1650));
+    adc.write(
+        8,
+        1 << 28,
+        u32::MAX,
+        0,
+        16_000_000,
+        16_000_000,
+        16_000_000,
+        0,
+    );
+    adc.write(
+        8,
+        1 | 1 << 28,
+        u32::MAX,
+        400,
+        16_000_000,
+        16_000_000,
+        16_000_000,
+        0,
+    );
+    adc.sync(500, 16_000_000, 16_000_000, 16_000_000, 0);
+    adc.write(0, 1, u32::MAX, 500, 16_000_000, 16_000_000, 16_000_000, 0);
+    adc.write(
+        0x28,
+        1 << 1,
+        u32::MAX,
+        500,
+        16_000_000,
+        16_000_000,
+        16_000_000,
+        0,
+    );
+    adc.write(
+        8,
+        1 | 4 | 1 << 28,
+        u32::MAX,
+        500,
+        16_000_000,
+        16_000_000,
+        16_000_000,
+        0,
+    );
+    assert_ne!(adc.peek(8) & 4, 0);
+}
+
+#[test]
 fn adc_resets_and_write_masks_match_pinned_svd() {
     let xml = include_str!("../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd");
     let doc = Document::parse(xml).unwrap();

@@ -541,7 +541,7 @@ impl Stm32g071Bus {
                 let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
                 if let Some((timer, source)) = Self::timer_route(port, pin, af)
                     && gpio.config(0) >> (pin * 2) & 3 == 2
-                    && (0..4).any(|ch| self.tim[timer].input_source(ch) == Some(source))
+                    && self.tim[timer].uses_input(source)
                 {
                     self.tim[timer].sample_input(source, levels & (1 << pin) != 0, self.tick);
                 }
@@ -981,7 +981,9 @@ impl Stm32g071Bus {
                         self.usart[0].reset()
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & (1 << 20) != 0 {
-                        self.adc = Adc::new();
+                        let mut reset = Adc::new();
+                        reset.inherit_voltages(&self.adc);
+                        self.adc = reset;
                     }
                     if o & !3 == rcc::reg::APBRSTR2 {
                         for (i, id) in TimId::ALL.iter().copied().enumerate() {
