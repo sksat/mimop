@@ -23,7 +23,6 @@ essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
 essiun-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
 essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
-object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

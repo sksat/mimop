@@ -1,0 +1,122 @@
+//! Decisions at instruction exits and state restoration.
+use crate::{
+    MainlineChip, exception,
+    scs::Scs,
+    sleep::{SleepKind, SleepState},
+};
+use essiun_core::{bus::BusError, state::StateError};
+use essiun_cortex_m::mainline::{
+    MainlineProfile,
+    execute::CpuError,
+    state::{CpuState, ExecMode},
+};
+
+/// Reject restored exclusive monitors with a size no LDREX/STREX can tag.
+pub fn validate_monitor<P: MainlineProfile>(cpu: &CpuState<P>) -> Result<(), StateError> {
+    if cpu
+        .local_monitor
+        .is_some_and(|tag| !matches!(tag.size, 1 | 2 | 4))
+    {
+        return Err(StateError::InvalidState(
+            "Cortex-M exclusive monitor size".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Execute-never fetches remain eligible for architectural fault delivery.
+pub fn silicon_halt<P: MainlineProfile>(
+    error: &CpuError<P>,
+    pc: u32,
+    unmodelled: impl FnOnce(u32) -> bool,
+) -> Option<String> {
+    if let CpuError::BusError(BusError::Unmapped { address })
+    | CpuError::FetchError(BusError::Unmapped { address }) = error
+        && unmodelled(*address)
+        && !(matches!(error, CpuError::FetchError(_)) && exception::default_map_xn(*address))
+    {
+        return Some(format!(
+            "unmodelled silicon address {address:#010x} at PC {pc:#010x}"
+        ));
+    }
+    None
+}
+
+/// Halt reason for a CPU error that is not delivered as a fault.
+pub fn cpu_halt<P: MainlineProfile>(error: &CpuError<P>, pc: u32) -> String {
+    let address = match error {
+        CpuError::BusError(bus) | CpuError::FetchError(bus) => {
+            let (BusError::Unmapped { address }
+            | BusError::Alignment { address, .. }
+            | BusError::ReadOnly { address }
+            | BusError::AccessViolation { address }
+            | BusError::PrivilegeViolation { address }) = bus;
+            format!(" at address {address:#010x}")
+        }
+        _ => String::new(),
+    };
+    format!("CPU error at PC {pc:#010x}: {error:?}{address}")
+}
+
+/// Rare outcome of an instruction exit that needs the whole machine.
+pub enum Exit {
+    /// Stop with this reason.
+    Halt(String),
+    /// Perform a system reset (AIRCR.SYSRESETREQ).
+    Reset,
+}
+
+/// Apply the first pending hint or control request. Sleep and event updates
+/// are written in place, so the common WFI/WFE/SEV exits build no message.
+/// Only the selected request is consumed; a pending reset survives an
+/// unsupported operation.
+pub fn take_control<C: MainlineChip>(
+    cpu: &mut CpuState<C::Profile>,
+    scs: &mut Scs<C>,
+    sleep: &mut SleepState<C>,
+    pc: u32,
+) -> Option<Exit> {
+    if let Some(reason) = scs.take_unsupported() {
+        return Some(Exit::Halt(format!("{reason} at PC {pc:#010x}")));
+    } else if scs.take_reset_request() {
+        return Some(Exit::Reset);
+    } else if cpu.wfi_requested {
+        cpu.wfi_requested = false;
+        return enter_wfi(scs, sleep, pc).map(Exit::Halt);
+    } else if cpu.wfe_requested {
+        cpu.wfe_requested = false;
+        if sleep.event {
+            sleep.event = false;
+        } else {
+            sleep.kind = Some(SleepKind::Wfe);
+        }
+    } else if cpu.sev_requested {
+        cpu.sev_requested = false;
+        sleep.event = true;
+    }
+    None
+}
+
+/// SLEEPONEXIT only applies on the final return to Thread mode.
+pub fn sleep_on_exit<C: MainlineChip>(
+    mode: ExecMode,
+    scs: &Scs<C>,
+    sleep: &mut SleepState<C>,
+    pc: u32,
+) -> Option<String> {
+    if mode == ExecMode::Thread && scs.active_count() == 0 && scs.scr() & (1 << 1) != 0 {
+        enter_wfi(scs, sleep, pc)
+    } else {
+        None
+    }
+}
+
+fn enter_wfi<C: MainlineChip>(scs: &Scs<C>, sleep: &mut SleepState<C>, pc: u32) -> Option<String> {
+    if scs.scr() & (1 << 2) != 0 {
+        return Some(format!(
+            "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
+        ));
+    }
+    sleep.kind = Some(SleepKind::Wfi);
+    None
+}

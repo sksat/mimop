@@ -1,20 +1,25 @@
 //! ARMv7-M SoC glue shared by STM32F411 and STM32F103, with STM32F446 next.
 //! Shared components include the CPU bus view, NVIC, system control registers,
 //! sleep state, exception arbitration and delivery, polling fast-forward proof
-//! and execution path counters. Each SoC retains its interrupt geometry,
+//! and execution path counters, ELF loading, lenient MMIO, observed steps
+//! and CPU control decisions. Each SoC retains its interrupt geometry,
 //! bus decode, peripheral classification and scheduling.
 
 use essiun_cortex_m::mainline::MainlineProfile;
 
 pub mod bus;
 pub mod cpu_bus;
+pub mod elf;
 pub mod exception;
+pub mod lenient_policy;
 pub mod nvic;
+pub mod observe;
 #[doc(hidden)]
 pub mod path_counters;
 pub mod poll_ff;
 pub mod scs;
 pub mod sleep;
+pub mod system;
 
 /// Core and integration choices for an STM32 Mainline SoC.
 pub trait MainlineChip: 'static {

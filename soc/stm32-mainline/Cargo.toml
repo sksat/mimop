@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun-stm32-mainline"
-description = "Shared ARMv7-M (Cortex-M3/M4) SoC glue for essiun’s STM32 models: CPU bus, NVIC, SCS, sleep, exception arbitration and delivery, polling fast-forward and execution path counters"
+description = "Shared ARMv7-M SoC glue for essiun’s STM32 models, including CPU bus and lenient MMIO, NVIC, SCS, exceptions, sleep, polling, ELF loading and execution observation"
 keywords = ["stm32", "cortex-m", "nvic", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. The SoC-level contract tests that exercise
@@ -21,3 +21,4 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 serde = { workspace = true }
+object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }

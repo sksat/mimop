@@ -14,7 +14,7 @@ fn only_device_slaves_get_plain_registers() {
     let address = 0x40003800;
     assert_eq!(b.read32(&(), address), Err(BusError::Unmapped { address }));
     let mut store = LenientMmio::with_reset_values(RESET_VALUES);
-    let mut bus = LenientBus::new(b, &mut store, 0, 0, Stm32Policy);
+    let mut bus = LenientBus::new(b, &mut store, 0, 0, Stm32Policy::new());
     bus.write8(&(), address + 1, 1).unwrap();
     assert_eq!(bus.read32(&(), address).unwrap(), 256);
     assert_eq!(bus.read32(&(), 0x40002c00).unwrap(), 127);
@@ -29,7 +29,13 @@ fn only_device_slaves_get_plain_registers() {
 #[test]
 fn bit_band_and_byte_lanes_share_the_same_word() {
     let mut store = LenientMmio::with_reset_values(RESET_VALUES);
-    let mut bus = LenientBus::new(Stm32f103Bus::new(None), &mut store, 0x80, 9, Stm32Policy);
+    let mut bus = LenientBus::new(
+        Stm32f103Bus::new(None),
+        &mut store,
+        0x80,
+        9,
+        Stm32Policy::new(),
+    );
     bus.write32(&(), 0x4207_0000 + 4 * 13, 1).unwrap();
     assert_eq!(bus.read8(&(), 0x4000_3801).unwrap(), 0x20);
     assert_eq!(bus.store.warnings().len(), 1);
@@ -57,7 +63,13 @@ fn firmware_spi2_access() {
 #[test]
 fn pwr_uses_hardware_masks_even_when_lenient() {
     let mut store = LenientMmio::with_reset_values(RESET_VALUES);
-    let mut bus = LenientBus::new(Stm32f103Bus::new(None), &mut store, 0, 0, Stm32Policy);
+    let mut bus = LenientBus::new(
+        Stm32f103Bus::new(None),
+        &mut store,
+        0,
+        0,
+        Stm32Policy::new(),
+    );
     bus.write32(&(), 0x4002_101c, 1 << 28).unwrap();
     bus.write32(&(), 0x4000_7000, !0).unwrap();
     assert_eq!(bus.read32(&(), 0x4000_7000), Ok(0x1f3));

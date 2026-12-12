@@ -1,5 +1,6 @@
 //! Medium-density silicon blocks (RM0008 Rev 21 Table 3, DS5319 Table 2).
 use crate::memory_map as m;
+use essiun_stm32_mainline::lenient_policy::PeripheralBlock;
 /// SVD names and peripheral base addresses, including unmodelled slaves.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (m::TIM2_BASE, "TIM2"),
@@ -35,12 +36,6 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x4002_3000, "CRC"),
     (m::DBGMCU_BASE, "DBG"),
 ];
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PeripheralBlock {
-    pub base: u32,
-    pub name: &'static str,
-}
 
 /// Leniency applies only to device slaves. The USB packet buffer shares the USB window.
 pub fn unmodelled_slave(address: u32) -> bool {

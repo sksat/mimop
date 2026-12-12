@@ -1282,6 +1282,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-cortex-m",
+ "object 0.38.1",
  "serde",
 ]
 
@@ -1294,7 +1295,6 @@ dependencies = [
  "essiun-st-ip",
  "essiun-stm32-mainline",
  "essiun-testkit",
- "object 0.38.1",
  "proptest",
  "roxmltree",
  "serde",
@@ -1309,7 +1309,6 @@ dependencies = [
  "essiun-st-ip",
  "essiun-stm32-mainline",
  "essiun-testkit",
- "object 0.38.1",
  "proptest",
  "roxmltree",
  "serde",

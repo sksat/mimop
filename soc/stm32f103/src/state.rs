@@ -21,16 +21,7 @@ pub struct Stm32f103State {
 impl essiun_core::state::RestoreState for Stm32f103State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         self.bus.validate_restored()?;
-        if self
-            .cpu
-            .local_monitor
-            .is_some_and(|tag| !matches!(tag.size, 1 | 2 | 4))
-        {
-            return Err(essiun_core::state::StateError::InvalidState(
-                "Cortex-M exclusive monitor size".into(),
-            ));
-        }
-        Ok(())
+        essiun_stm32_mainline::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {

@@ -1,5 +1,6 @@
 //! Implemented silicon peripheral blocks from STM32F411.svd and RM0383 Table 1.
 use crate::{memory_map as m, tim::TimId};
+use essiun_stm32_mainline::lenient_policy::PeripheralBlock;
 
 /// SVD peripheral bases used to cross-check the RM0383 bus map.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
@@ -51,12 +52,6 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x50000e00, "OTG_FS_PWRCLK"),
     (0xe0042000, "DBG"),
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PeripheralBlock {
-    pub base: u32,
-    pub name: &'static str,
-}
 
 /// Distinguish a device peripheral slave from an unpopulated bus hole.
 /// Flash, system memory, OTP and PPB are not candidates for lenient MMIO.

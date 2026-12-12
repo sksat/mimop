@@ -22,7 +22,10 @@ use essiun_cortex_m::mainline::{
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use essiun_stm32_mainline::path_counters::PathCounters;
+use essiun_stm32_mainline::{
+    path_counters::PathCounters,
+    system::{self, Exit},
+};
 
 /// Single-core STM32F103 machine.
 pub struct Stm32f103System {
@@ -477,7 +480,7 @@ impl Stm32f103System {
             self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
             pc,
             self.tick.0 - 1,
-            crate::lenient_policy::Stm32Policy,
+            crate::lenient_policy::Stm32Policy::new(),
         );
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
@@ -517,15 +520,10 @@ impl Stm32f103System {
         if let Err(error) = result
             && let Err(error) = self.retry_unmapped_error(error, pc)
         {
-            if let CpuError::BusError(BusError::Unmapped { address })
-            | CpuError::FetchError(BusError::Unmapped { address }) = &error
-                && crate::silicon_map::unmodelled_silicon(*address)
-                && !(matches!(error, CpuError::FetchError(_))
-                    && exception::default_map_xn(*address))
+            if let Some(reason) =
+                system::silicon_halt(&error, pc, crate::silicon_map::unmodelled_silicon)
             {
-                self.halt = Some(format!(
-                    "unmodelled silicon address {address:#010x} at PC {pc:#010x}"
-                ));
+                self.halt = Some(reason);
                 return;
             }
             if self.fault_policy == FaultPolicy::Deliver
@@ -540,22 +538,7 @@ impl Stm32f103System {
                 }
                 return;
             }
-            let address = match &error {
-                CpuError::BusError(BusError::Unmapped { address })
-                | CpuError::BusError(BusError::Alignment { address, .. })
-                | CpuError::BusError(BusError::ReadOnly { address })
-                | CpuError::BusError(BusError::AccessViolation { address })
-                | CpuError::BusError(BusError::PrivilegeViolation { address })
-                | CpuError::FetchError(BusError::Unmapped { address })
-                | CpuError::FetchError(BusError::Alignment { address, .. })
-                | CpuError::FetchError(BusError::ReadOnly { address })
-                | CpuError::FetchError(BusError::AccessViolation { address })
-                | CpuError::FetchError(BusError::PrivilegeViolation { address }) => {
-                    format!(" at address {address:#010x}")
-                }
-                _ => String::new(),
-            };
-            self.halt = Some(format!("CPU error at PC {pc:#010x}: {error:?}{address}"));
+            self.halt = Some(system::cpu_halt(&error, pc));
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
@@ -568,48 +551,20 @@ impl Stm32f103System {
                 return;
             }
             self.sleep.event = true;
-            if self.cpu.mode() == ExecMode::Thread
-                && self.scs.active_count() == 0
-                && self.scs.scr() & (1 << 1) != 0
+            if let Some(reason) =
+                system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
             {
-                if self.scs.scr() & (1 << 2) != 0 {
-                    self.halt = Some(format!(
-                        "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
-                    ));
-                } else {
-                    self.sleep.kind = Some(SleepKind::Wfi);
-                }
+                self.halt = Some(reason);
             }
         }
-        self.handle_hint_and_control(pc);
-    }
-
-    fn handle_hint_and_control(&mut self, pc: u32) {
-        if let Some(reason) = self.scs.take_unsupported() {
-            self.halt = Some(format!("{reason} at PC {pc:#010x}"));
-        } else if self.scs.take_reset_request() {
-            if let Err(error) = self.reset() {
-                self.halt = Some(error);
+        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+            None => {}
+            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Reset) => {
+                if let Err(error) = self.reset() {
+                    self.halt = Some(error);
+                }
             }
-        } else if self.cpu.wfi_requested {
-            self.cpu.wfi_requested = false;
-            if self.scs.scr() & (1 << 2) != 0 {
-                self.halt = Some(format!(
-                    "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
-                ));
-            } else {
-                self.sleep.kind = Some(SleepKind::Wfi);
-            }
-        } else if self.cpu.wfe_requested {
-            self.cpu.wfe_requested = false;
-            if self.sleep.event {
-                self.sleep.event = false;
-            } else {
-                self.sleep.kind = Some(SleepKind::Wfe);
-            }
-        } else if self.cpu.sev_requested {
-            self.cpu.sev_requested = false;
-            self.sleep.event = true;
         }
     }
 
@@ -783,7 +738,7 @@ impl Stm32f103System {
                     store,
                     self.cpu.pc(),
                     self.tick.0,
-                    crate::lenient_policy::Stm32Policy,
+                    crate::lenient_policy::Stm32Policy::new(),
                 )
                 .read32(&(), address)
             })
@@ -803,7 +758,7 @@ impl Stm32f103System {
                     store,
                     self.cpu.pc(),
                     self.tick.0,
-                    crate::lenient_policy::Stm32Policy,
+                    crate::lenient_policy::Stm32Policy::new(),
                 )
                 .write32(&(), address, value)
             })
