@@ -74,7 +74,7 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     let vector = bus
         .read32(ctx, vector_address(scs, exception_number))
         .map_err(EntryError::VectorFetch)?;
-    push_exception_frame(state, bus, ctx, exception_number, vector, false)
+    push_exception_frame(state, bus, ctx, exception_number, vector, false, true)
         .map_err(EntryError::Stacking)?;
     nvic.clear_pending(irq);
     nvic.set_active(irq);

@@ -114,7 +114,7 @@ pub(crate) fn take(
     }
     let result = {
         let mut wrapper = CpuBus::new(bus, scs, true);
-        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy)
+        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, true)
     };
     match result {
         Ok(fpcar) => {
@@ -207,7 +207,7 @@ pub(crate) fn return_from(
     };
     let result = {
         let mut wrapper = CpuBus::new(bus, scs, true);
-        let result = exception_return(cpu, &mut wrapper, &(), &mut lazy, value);
+        let result = exception_return(cpu, &mut wrapper, &(), &mut lazy, value, true);
         (result, lazy.0)
     };
     scs.set_lspact_local(result.1);

@@ -1,6 +1,6 @@
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
-use super::MainlineArch;
+use super::FpExtension;
 use super::coproc_access;
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, ImmShift, LoadStoreOp, ShiftType, thumb_expand_imm_c,
@@ -272,6 +272,9 @@ pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> bool {
+    if P::FPU == FpExtension::None {
+        return false;
+    }
     let cpacr = coproc_access::read_cpacr(bus, ctx);
     coproc_access::cp_enabled(cpacr, 10, coproc_access::is_privileged(state))
 }
@@ -540,14 +543,14 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         8 => state.sp_main(),                   // MSP
         9 => state.sp_process(),                // PSP
         10 => {
-            if P::ARCH == MainlineArch::V7EM {
+            if P::ARCH.is_v7() {
                 0
             } else {
                 state.msplim
             }
         }
         11 => {
-            if P::ARCH == MainlineArch::V7EM {
+            if P::ARCH.is_v7() {
                 0
             } else {
                 state.psplim
@@ -558,7 +561,7 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         17 | 18 => state.basepri as u32,
         19 => u32::from(state.faultmask), // FAULTMASK
         20 => {
-            if P::ARCH == MainlineArch::V7EM {
+            if P::ARCH.is_v7() {
                 (state.control() & 0x07) as u32
             } else {
                 state.control() as u32
@@ -602,10 +605,9 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
         9 => state.set_sp_process(value & !0x3), // PSP
         // MSPLIM / PSPLIM: bits [2:0] RES0. Writing a limit never faults,
         // even when the current SP is already below it (ARMv8-M).
-        // Armv7E-M has no stack-limit registers: RAZ/WI keeps the limit
-        // checks inert for Cortex-M4F.
-        10 if P::ARCH != MainlineArch::V7EM => state.msplim = value & !0x7,
-        11 if P::ARCH != MainlineArch::V7EM => state.psplim = value & !0x7,
+        // Armv7-M has no stack-limit registers.
+        10 if !P::ARCH.is_v7() => state.msplim = value & !0x7,
+        11 if !P::ARCH.is_v7() => state.psplim = value & !0x7,
         16 => state.primask = value & 1 != 0, // PRIMASK
         17 => {
             // BASEPRI: full 8-bit write, lower nibble RES0 on RP2350.
@@ -629,6 +631,7 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
             }
         }
         20 => {
+            // set_control also masks FPCA on profiles without an FPU.
             // CONTROL. Per ARMv8-M (MSR pseudocode): nPRIV (bit0) is written
             // in any mode; SPSEL (bit1) only in Thread mode; FPCA (bit2) IS
             // writable from Rn when the FP extension is present (software uses
@@ -645,7 +648,7 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
                 let value = (state.control() & 0x08) | (value as u8 & 0x07);
                 state.set_control(value);
             }
-            if P::ARCH == MainlineArch::V7EM {
+            if P::ARCH.is_v7() {
                 let value = state.control() & 0x07;
                 state.set_control(value);
             }
@@ -2822,7 +2825,7 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
 
         DecodedInsn::CoprocStub { rt, rt2 } => {
-            if P::ARCH == MainlineArch::V7EM {
+            if P::ARCH.is_v7() {
                 return Err(CpuError::NoCoprocessor);
             }
             // RP2350 coprocessor stub: silent no-op. Any ARM destination

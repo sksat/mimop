@@ -1,4 +1,4 @@
-use super::MainlineArch;
+use super::FpExtension;
 use super::profile::MainlineProfile;
 use std::marker::PhantomData;
 
@@ -121,6 +121,7 @@ pub struct Registers<P: MainlineProfile> {
     pub basepri: u8,     // 8-bit priority mask (upper 4 bits used on RP2350)
     pub faultmask: bool, // masks all exceptions except NMI
     /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
+    #[serde(deserialize_with = "Registers::<P>::deserialize_control")]
     pub(super) control: u8, // bit 0: nPRIV, bit 1: SPSEL, bit 2: FPCA, bit 3: SFPA
     /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
     pub(super) mode: ExecMode,
@@ -242,6 +243,18 @@ impl<P: MainlineProfile> Registers<P> {
             std::mem::swap(&mut self.r[13], &mut self.inactive_sp);
         }
     }
+    fn mask_control(value: u8) -> u8 {
+        if P::FPU == FpExtension::None {
+            value & !super::execute::CONTROL_FPCA
+        } else {
+            value
+        }
+    }
+
+    fn deserialize_control<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+        serde::Deserialize::deserialize(d).map(Self::mask_control)
+    }
+
     #[inline(always)]
     pub fn control(&self) -> u8 {
         self.control
@@ -249,7 +262,7 @@ impl<P: MainlineProfile> Registers<P> {
     #[inline(always)]
     pub fn set_control(&mut self, control: u8) {
         let was_main = self.sp_is_main();
-        self.control = control;
+        self.control = Self::mask_control(control);
         if was_main != self.sp_is_main() {
             std::mem::swap(&mut self.r[13], &mut self.inactive_sp);
         }
@@ -326,7 +339,7 @@ impl<P: MainlineProfile> Registers<P> {
     /// Stack limit guarding the MSP (`main`) or the PSP.
     #[inline(always)]
     pub fn sp_limit(&self, main: bool) -> u32 {
-        if P::ARCH == MainlineArch::V7EM {
+        if P::ARCH.is_v7() {
             0
         } else if main {
             self.msplim

@@ -1,4 +1,4 @@
-use super::MainlineArch;
+use super::FpExtension;
 use super::profile::MainlineProfile;
 
 /// EXC_RETURN magic values (ARMv8-M, no Security Extensions, FType=1).
@@ -50,7 +50,10 @@ pub struct InvalidExcReturn;
 /// Armv8-M has additional DCRS/ES/S integrity rules that this profile does
 /// not yet model; its existing acceptance behavior is preserved.
 pub fn exc_return_integrity<P: MainlineProfile>(value: u32) -> Result<(), InvalidExcReturn> {
-    if P::ARCH == MainlineArch::V7EM
+    if P::FPU == FpExtension::None && value & EXC_RETURN_FTYPE_BIT == 0 {
+        return Err(InvalidExcReturn);
+    }
+    if P::ARCH.is_v7()
         && !matches!(
             value,
             EXC_RETURN_HANDLER_MSP_FP

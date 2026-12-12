@@ -9,6 +9,7 @@
 //! file. That rests on rustc's ordering, not on this crate: re-run the
 //! reorder and rename probes when the toolchain changes (DESIGN.md §10.13).
 
+use super::FpExtension;
 use super::decode::{self, DecodeError, DecodedInsn};
 use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
 #[cfg(debug_assertions)]
@@ -256,7 +257,7 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             let value = state.pc().wrapping_add(u32::from(resolved.width));
             state.set_pc(value);
         }
-        fused.fp_ready = true;
+        fused.fp_ready = P::FPU != FpExtension::None;
         return FusedOutcome::success(resolved.flags);
     }
     if was_in_it && (resolved.flags.has(InsnFlags::FAST) || fast_vfp) {
@@ -267,7 +268,7 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         || eval_condition((state.it_state >> 4) & 0xf, &state.apsr);
     let result = execute_resolved(state, bus, ctx, ports, resolved);
     if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
-        fused.fp_ready = true;
+        fused.fp_ready = P::FPU != FpExtension::None;
     }
     fused.record_result(result)
 }
@@ -325,7 +326,7 @@ fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         it_advance(state);
     }
     if resolved.flags.has(InsnFlags::VFP) {
-        fused.fp_ready = true;
+        fused.fp_ready = P::FPU != FpExtension::None;
     }
     FusedOutcome::success(resolved.flags)
 }

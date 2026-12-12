@@ -761,7 +761,7 @@ fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
     // before the push commits the handler state.
     let capture =
         (lspen && state.control() & FPCA_BIT != 0).then(|| lazy_fp_capture(state, scs, nvic, exec));
-    match push_exception_frame(state, bus, ctx, target.number(), vector, lspen) {
+    match push_exception_frame(state, bus, ctx, target.number(), vector, lspen, true) {
         Ok(lazy) => {
             if let (Some(fpcar), Some(capture)) = (lazy, capture) {
                 record_lazy_fp(scs, fpcar, capture);
@@ -2050,6 +2050,7 @@ mod tests {
             &(),
             &mut scs,
             exc_return,
+            true,
         )
         .unwrap_err();
         assert_eq!(state.sp_main(), 0x3000_0000, "nothing unstacked");

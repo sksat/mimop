@@ -1,5 +1,4 @@
-//! Profile-generic Mainline exception frame mechanics (Cortex-M33 and
-//! Cortex-M4F).
+//! Profile-generic Mainline exception frame mechanics.
 //!
 //! Scope: the stack-frame mechanics shared by every exception — external
 //! IRQs and the synchronous system exceptions, whose arbitration, priority
@@ -11,12 +10,9 @@
 //! from Thread+PSP still unwinds correctly), but the MVP does not exercise
 //! that path.
 //!
-//! CCR.STKALIGN (RAO/WI on ARMv8-M Mainline) is honoured: if the pre-entry
-//! SP is not 8-byte aligned an extra padding word is pushed and the stacked
-//! xPSR bit 9 is set so the matching return pops it back (ARMv8-M ARM
-//! B3.3.1). Cortex-M4F reset STKALIGN is 1 (r0p1); an SoC that permits
-//! STKALIGN=0 must pass that setting into these helpers in a later
-//! extension.
+//! CCR.STKALIGN is sampled separately on entry and return (DDI 0403E
+//! B1.5.6, B1.5.8). It resets clear on Cortex-M3 r1p1 (PM0056), resets
+//! set on Cortex-M4F and is RAO/WI on Armv8-M Mainline.
 //!
 //! FP context stacking: if CONTROL.FPCA is set at entry (a VFP instruction
 //! was executed in the interrupted context with FPCCR.ASPEN = 1, or software
@@ -68,6 +64,7 @@ pub use super::exc_return::{
 use super::execute::preflight_words;
 use super::profile::MainlineProfile;
 use super::state::{CpuState as GenericCpuState, ExecMode};
+use super::{FpExtension, MainlineArch};
 use essiun_core::bus::{BusAccessKind, BusAccessor, BusError};
 
 /// CONTROL bit 2: FPCA (floating-point context active).
@@ -115,7 +112,7 @@ pub struct StackingFailure {
 /// EXC_RETURN for an exception taken from the current context: Handler
 /// or Thread (+ MSP / PSP), basic or extended (CONTROL.FPCA) frame.
 pub fn exc_return_for<P: MainlineProfile>(state: &GenericCpuState<P>) -> u32 {
-    let fp_active = state.control() & CONTROL_FPCA_BIT != 0;
+    let fp_active = P::FPU != FpExtension::None && state.control() & CONTROL_FPCA_BIT != 0;
     match (state.mode(), state.control() & 0x02 != 0, fp_active) {
         (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
         (ExecMode::Handler, _, true) => EXC_RETURN_HANDLER_MSP_FP,
@@ -157,6 +154,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     exception_number: u16,
     vector: u32,
     lazy_fp: bool,
+    stkalign: bool,
 ) -> Result<Option<u32>, StackingFailure> {
     let frame_sp = state.sp();
     let on_main = state.sp_is_main();
@@ -168,9 +166,9 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // S0-S15 + FPSCR so the handler may freely clobber them: written now
     // (eager), or only reserved for a deferred save (lazy). Otherwise the
     // classic basic frame (FType=1) is pushed unchanged.
-    let fp_active = state.control() & CONTROL_FPCA_BIT != 0;
-    let lazy = fp_active && lazy_fp;
     let exc_return = exc_return_for(state);
+    let fp_active = exc_return & EXC_RETURN_FTYPE_BIT == 0;
+    let lazy = fp_active && lazy_fp;
 
     // Basic 8-word integer frame (low-to-high address):
     //   SP+0:R0, +4:R1, +8:R2, +12:R3, +16:R12, +20:LR, +24:ReturnPC, +28:xPSR
@@ -181,20 +179,11 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // (final-SP) address — the FP registers are stacked *higher*, never below
     // the integer frame.
     //
-    // ARMv8-M Mainline mandates 8-byte SP alignment at exception entry
-    // (CCR.STKALIGN is RAO/WI — ARMv8-M ARM B3.3.1 / B3.5.7). If SP[2] is
-    // set we insert a single padding word so the frame is placed at an
-    // 8-byte aligned address, and we record this in stacked xPSR[9] so the
-    // matching exception_return pops the pad word back. Both 32 and 104 are
-    // multiples of 8, so the alignment decision is independent of frame size.
+    // Both frame sizes preserve SP[2] before the PushStack alignment mask.
     let base_size: u32 = if fp_active { 104 } else { 32 };
-    let needs_padding = (frame_sp & 0x4) != 0;
-    let adjustment = if needs_padding {
-        base_size + 4
-    } else {
-        base_size
-    };
-    let new_sp = frame_sp.wrapping_sub(adjustment);
+    let align_mask = if stkalign { 4 } else { 0 };
+    let needs_padding = frame_sp & align_mask != 0;
+    let new_sp = frame_sp.wrapping_sub(base_size) & !align_mask;
     // ARMv8-M PushStack: UpdateFPCCR(frameptr + 0x20) — FPCAR is the S0 slot.
     let lazy_area = lazy.then(|| new_sp.wrapping_add(0x20));
     // Words actually written now: the lazy frame only writes R0..xPSR.
@@ -357,8 +346,8 @@ pub fn enter_tail_chained<P: MainlineProfile>(
 
 /// Return-from-exception triggered when a BX / POP-PC writes an EXC_RETURN
 /// value into PC. Returns `Ok(true)` if the unstacking actually happened
-/// (i.e. `exc_return` matched a known pattern). On `Ok(false)` the caller
-/// can treat `exc_return` as a normal branch target.
+/// and `Ok(false)` for a non-return or a rejected no-FPU return. The SoC
+/// must route integrity failures to INVPC before attempting to unstack.
 ///
 /// An extended-frame return with FPCCR.LSPACT = 1 (`lazy_fp`) finds the lazy
 /// save never happened: LSPACT is cleared and the live S0-S15 / FPSCR —
@@ -378,8 +367,11 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     ctx: &Ctx,
     lazy_fp: &mut impl LazyFpContext,
     exc_return: u32,
+    stkalign: bool,
 ) -> Result<bool, BusError> {
-    if !is_exc_return(exc_return) {
+    if !is_exc_return(exc_return)
+        || (P::FPU == FpExtension::None && exc_return_integrity::<P>(exc_return).is_err())
+    {
         return Ok(false);
     }
 
@@ -438,12 +430,19 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         state.fpscr = words[24] & super::softfp::FPSCR_MASK;
     }
 
-    // Reverse the CCR.STKALIGN fixup: if the entry inserted a pad word the
-    // stacked xPSR[9] is 1, so add an extra word back on top of the frame to
-    // restore the pre-entry SP. ARMv8-M ARM B3.3.4. The base frame size is
-    // 104 for the extended frame, 32 for the basic frame.
-    let stkalign_pad = if xpsr & XPSR_STKALIGN_BIT != 0 { 4 } else { 0 };
-    let new_sp = frame_sp.wrapping_add(base_size).wrapping_add(stkalign_pad);
+    // DDI 0403E B1.5.8 PopStack sets SP[2] without a carry. Preserve
+    // M4F/M33 addition for software-supplied frames with SP[2] already set.
+    let pad = if stkalign && xpsr & XPSR_STKALIGN_BIT != 0 {
+        4
+    } else {
+        0
+    };
+    let popped = frame_sp.wrapping_add(base_size);
+    let new_sp = if P::ARCH == MainlineArch::V7M {
+        popped | pad
+    } else {
+        popped.wrapping_add(pad)
+    };
     if use_psp {
         state.set_sp_process(new_sp);
     } else {
@@ -561,14 +560,14 @@ mod tests {
     fn return_unstacks_and_restores_mode() {
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
         let saved_pc = state.pc();
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
 
         // Pretend the handler scribbled over R0/R1.
         state.r[0] = 0xFF;
         state.r[1] = 0xEE;
         let exc_return = state.lr();
 
-        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(did);
         assert_eq!(state.r[0], 0x11);
         assert_eq!(state.r[1], 0x22);
@@ -589,7 +588,7 @@ mod tests {
         state.set_control(0x02);
         let pc = state.pc();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert_eq!(state.mode(), ExecMode::Handler);
         assert!(state.sp_is_main());
         assert_eq!(state.sp_main(), msp);
@@ -597,7 +596,7 @@ mod tests {
         assert_eq!(state.lr(), EXC_RETURN_THREAD_PSP);
 
         let exc_return = state.lr();
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert_eq!(state.mode(), ExecMode::Thread);
         assert!(!state.sp_is_main());
         assert_eq!(state.sp_main(), msp);
@@ -617,7 +616,7 @@ mod tests {
         let old_sp = state.sp();
         assert_eq!(old_sp & 0x4, 0x4, "test precondition: SP[2]==1");
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
 
         // 32 bytes for the basic frame + 4 bytes of padding to realign.
         let new_sp = state.sp();
@@ -635,7 +634,7 @@ mod tests {
         let old_sp = state.sp();
         assert_eq!(old_sp & 0x7, 0, "test precondition: SP is 8-byte aligned");
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
 
         let new_sp = state.sp();
         assert_eq!(new_sp, old_sp.wrapping_sub(32));
@@ -650,10 +649,10 @@ mod tests {
         state.reg.set_sp_main(0x2004_0000 - 4);
         let pre_entry_sp = state.sp();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         let exc_return = state.lr();
 
-        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(did);
         // SP must be fully restored, including the alignment padding word.
         assert_eq!(state.sp(), pre_entry_sp);
@@ -667,10 +666,10 @@ mod tests {
         let pre_entry_sp = state.sp();
         assert_eq!(pre_entry_sp & 0x7, 0);
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         let exc_return = state.lr();
 
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert_eq!(state.sp(), pre_entry_sp);
     }
 
@@ -699,12 +698,12 @@ mod tests {
     #[test]
     fn return_auto_clears_faultmask() {
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         // Handler sets FAULTMASK (e.g. via CPSID f) while running.
         state.faultmask = true;
         let exc_return = state.lr();
 
-        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(did);
         assert!(
             !state.faultmask,
@@ -721,11 +720,11 @@ mod tests {
     #[test]
     fn return_leaves_faultmask_false_when_already_clear() {
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert!(!state.faultmask, "precondition");
         let exc_return = state.lr();
 
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(!state.faultmask);
     }
 
@@ -741,12 +740,12 @@ mod tests {
         };
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
         state.local_monitor = Some(tag);
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert_eq!(state.local_monitor, None, "entry clears");
 
         state.local_monitor = Some(tag); // handler LDREX
         let exc_return = state.lr();
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert_eq!(state.local_monitor, None, "return clears");
     }
 
@@ -761,7 +760,7 @@ mod tests {
         assert_eq!(state.control() & 0x04, 0, "precondition: FPCA clear");
         let old_sp = state.sp();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
 
         assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP, "basic frame → FType=1");
         assert_ne!(state.lr() & EXC_RETURN_FTYPE_BIT, 0, "bit 4 set");
@@ -785,7 +784,7 @@ mod tests {
         let old_pc = state.pc();
         let old_lr = state.lr();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
 
         assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP_FP, "extended → FType=0");
         assert_eq!(state.lr() & EXC_RETURN_FTYPE_BIT, 0, "bit 4 cleared");
@@ -827,7 +826,7 @@ mod tests {
         state.fpscr = 0x0000_BEEF;
         let pre_entry_sp = state.sp();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         let exc_return = state.lr();
         assert_eq!(state.control() & 0x04, 0, "FPCA cleared on entry");
 
@@ -837,7 +836,7 @@ mod tests {
         }
         state.fpscr = 0xFFFF_FFFF;
 
-        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(did);
         // S0-S15 and FPSCR restored from the stacked frame.
         for i in 0..16 {
@@ -868,7 +867,7 @@ mod tests {
         state.reg.set_sp_main(0x2004_0000 - 4); // SP[2] == 1
         let pre_entry_sp = state.sp();
 
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert_eq!(
             state.sp(),
             pre_entry_sp.wrapping_sub(108),
@@ -877,7 +876,7 @@ mod tests {
         assert_eq!(state.sp() & 0x7, 0, "frame is 8-byte aligned");
 
         let exc_return = state.lr();
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert_eq!(state.sp(), pre_entry_sp, "SP restored incl. pad word");
     }
 
@@ -912,7 +911,7 @@ mod tests {
         state.fpscr = thread_fpscr;
 
         // Outer exception (IRQ0): extended frame, FType=0.
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         let outer_lr = state.lr();
         assert_eq!(
             outer_lr, EXC_RETURN_THREAD_MSP_FP,
@@ -922,7 +921,7 @@ mod tests {
         assert_eq!(state.control() & 0x04, 0, "FPCA cleared in handler0");
 
         // Inner exception (IRQ1) preempts WITHOUT any FP use → basic frame.
-        push_exception_frame(&mut state, &mut bus, &(), 17, 0x2000_3001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 17, 0x2000_3001, false, true).unwrap();
         let inner_lr = state.lr();
         assert_eq!(inner_lr, EXC_RETURN_HANDLER_MSP, "inner is basic FType=1");
         assert_ne!(inner_lr & EXC_RETURN_FTYPE_BIT, 0);
@@ -935,12 +934,12 @@ mod tests {
 
         // Return from inner: basic shape (LR.FType==1) even though the FP
         // context "morally" exists below it. FPCA must end up cleared.
-        exception_return(&mut state, &mut bus, &(), &mut scs, inner_lr).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, inner_lr, true).unwrap();
         assert_eq!(state.lr(), outer_lr, "inner return restored outer LR");
         assert_eq!(state.control() & 0x04, 0, "basic return clears FPCA");
 
         // Return from outer: extended shape (LR.FType==0) restores S0-S15.
-        exception_return(&mut state, &mut bus, &(), &mut scs, outer_lr).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, outer_lr, true).unwrap();
         assert_ne!(state.control() & 0x04, 0, "extended return restores FPCA");
         for i in 0..16 {
             assert_eq!(state.s[i], 0x7000_0000 + i as u32, "outer S{i} restored");
@@ -964,8 +963,8 @@ mod tests {
         state.set_sp_main(MOCK_END + 0x40);
         let before = state.reg.clone();
         bus.clear_log();
-        let failure =
-            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap_err();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true)
+            .unwrap_err();
         assert_eq!(
             failure.fault,
             StackingFault::Bus(BusError::Unmapped { address: MOCK_END })
@@ -984,14 +983,14 @@ mod tests {
         let sp = state.sp_main();
         state.msplim = sp - 64; // a basic frame would fit, an extended not
         bus.clear_log();
-        let failure =
-            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap_err();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true)
+            .unwrap_err();
         assert_eq!(failure.fault, StackingFault::Limit { limit: sp - 64 });
         assert_eq!(failure.sp, sp - 64);
         assert!(bus.access_log().is_empty());
         // Without FPCA the same limit admits the basic frame.
         state.clear_control_bits(0x04);
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert_eq!(state.sp_main(), sp - 32);
     }
 
@@ -1006,8 +1005,8 @@ mod tests {
             state.set_sp_main(MOCK_END - size + 4);
             let before = state.reg.clone();
             bus.clear_log();
-            let err =
-                exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap_err();
+            let err = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true)
+                .unwrap_err();
             assert_eq!(
                 err,
                 BusError::Unmapped { address: MOCK_END },
@@ -1048,7 +1047,8 @@ mod tests {
     fn lazy_push_reserves_the_fp_area_without_writing_it() {
         let (mut state, mut bus, _) = setup_fp_context();
         let old_sp = state.sp();
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true).unwrap();
+        let lazy =
+            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true).unwrap();
         let frame = old_sp - 104;
         assert_eq!(state.sp(), frame, "extended frame reserved");
         assert_eq!(lazy, Some(frame + 0x20), "FPCAR = S0 slot");
@@ -1075,7 +1075,8 @@ mod tests {
         let value = state.sp_main() - 4;
         state.set_sp_main(value); // SP[2] == 1
         let old_sp = state.sp();
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true).unwrap();
+        let lazy =
+            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true).unwrap();
         assert_eq!(state.sp(), old_sp - 108);
         assert_eq!(lazy, Some(old_sp - 108 + 0x20));
     }
@@ -1086,7 +1087,8 @@ mod tests {
     fn lazy_push_without_fpca_is_a_basic_frame() {
         let (mut state, mut bus, _, _) = setup_for_irq();
         let old_sp = state.sp();
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true).unwrap();
+        let lazy =
+            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true).unwrap();
         assert_eq!(lazy, None);
         assert_eq!(state.sp(), old_sp - 32);
         assert_eq!(state.lr(), EXC_RETURN_THREAD_MSP);
@@ -1097,7 +1099,8 @@ mod tests {
     fn eager_push_writes_the_fp_area_and_records_nothing() {
         let (mut state, mut bus, _) = setup_fp_context();
         let frame = state.sp() - 104;
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        let lazy =
+            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         assert_eq!(lazy, None);
         assert_eq!(bus.read32(&(), frame + 0x20).unwrap(), 0x4000_0000, "S0");
         assert_eq!(bus.read32(&(), frame + 0x60).unwrap(), 0x0040_0000, "FPSCR");
@@ -1112,7 +1115,8 @@ mod tests {
         state.set_control_bits(0x04);
         // Frame = MOCK_END - 0x28 .. MOCK_END + 0x40: integer part mapped.
         state.set_sp_main(MOCK_END + 0x40);
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true).unwrap();
+        let lazy =
+            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true).unwrap();
         assert_eq!(lazy, Some(MOCK_END - 0x28 + 0x20));
         assert_eq!(state.sp_main(), MOCK_END - 0x28);
     }
@@ -1126,14 +1130,14 @@ mod tests {
         let (mut state, mut bus, _) = setup_fp_context();
         let sp = state.sp_main();
         state.msplim = sp - 64;
-        let failure =
-            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true).unwrap_err();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true)
+            .unwrap_err();
         assert_eq!(failure.fault, StackingFault::Limit { limit: sp - 64 });
         assert_eq!(failure.sp, sp - 64);
         assert_eq!(failure.lazy_fp, Some(sp - 104 + 0x20));
         // Eager pushes never carry one.
-        let failure =
-            push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap_err();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true)
+            .unwrap_err();
         assert_eq!(failure.lazy_fp, None);
     }
 
@@ -1145,13 +1149,13 @@ mod tests {
     fn return_with_lspact_keeps_the_live_fp_registers_and_clears_lspact() {
         let (mut state, mut bus, mut scs) = setup_fp_context();
         let pre_sp = state.sp();
-        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true)
+        let lazy = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, true, true)
             .unwrap()
             .unwrap();
         scs.activate_lazy_fp(lazy, test_fpccr::THREAD);
         let exc_return = state.lr();
         bus.clear_log();
-        assert!(exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap());
+        assert!(exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap());
         assert_eq!(scs.fpccr() & test_fpccr::LSPACT, 0, "LSPACT cleared");
         assert_eq!(state.s[0], 0x4000_0000, "S0 not reloaded from the sentinel");
         assert_eq!(state.s[15], 0x4000_000F);
@@ -1181,7 +1185,8 @@ mod tests {
                 &mut bus,
                 &(),
                 &mut scs,
-                EXC_RETURN_THREAD_MSP_FP
+                EXC_RETURN_THREAD_MSP_FP,
+                true,
             )
             .unwrap()
         );
@@ -1201,6 +1206,7 @@ mod tests {
             &(),
             &mut scs,
             EXC_RETURN_THREAD_MSP_FP,
+            true,
         )
         .unwrap_err();
         assert_ne!(scs.fpccr() & test_fpccr::LSPACT, 0);
@@ -1211,10 +1217,10 @@ mod tests {
     #[test]
     fn basic_return_leaves_lspact_alone() {
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
-        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false).unwrap();
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001, false, true).unwrap();
         scs.activate_lazy_fp(0x2000_0000, 0);
         let exc_return = state.lr();
-        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return).unwrap();
+        exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert_ne!(scs.fpccr() & test_fpccr::LSPACT, 0);
     }
 }

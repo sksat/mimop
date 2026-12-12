@@ -40,11 +40,24 @@ pub fn decode_for<P: MainlineProfile>(
     hw2: Option<u16>,
 ) -> Result<DecodedInsn, DecodeError> {
     let insn = decode::decode(hw1, hw2)?;
-    if (P::ARCH == MainlineArch::V7EM
+    // Without an FPU, even CP10/11 operations outside the shared FP
+    // decoder's subset fault on coprocessor access (NOCP). The Secure
+    // VLSTM/VLLDM row is unallocated on Armv7-M (DDI 0403E A6.4).
+    if P::FPU == FpExtension::None
+        && matches!(insn, DecodedInsn::Undefined { .. })
+        && hw1 & 0xec00 == 0xec00
+        && hw2
+            .is_some_and(|hw| hw & 0x0e00 == 0x0a00 && !super::unmodelled::is_vlstm_vlldm(hw1, hw))
+    {
+        return Ok(DecodedInsn::CoprocStub {
+            rt: None,
+            rt2: None,
+        });
+    }
+    if (P::ARCH.is_v7()
         && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
             || (hw2.is_none() && (hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0)))
-        || ((P::ARCH == MainlineArch::V7EM || P::FPU == FpExtension::FPv4Sp)
-            && rejected_by_profile::<P>(&insn))
+        || ((P::ARCH.is_v7() || P::FPU == FpExtension::FPv4Sp) && rejected_by_profile::<P>(&insn))
     {
         Ok(DecodedInsn::Undefined { halfword: hw1 })
     } else {
@@ -53,7 +66,20 @@ pub fn decode_for<P: MainlineProfile>(
 }
 
 fn rejected_by_profile<P: MainlineProfile>(insn: &DecodedInsn) -> bool {
-    if P::ARCH == MainlineArch::V7EM
+    if P::ARCH == MainlineArch::V7M
+        && matches!(
+            insn,
+            DecodedInsn::Dsp(_)
+                | DecodedInsn::LongMul {
+                    op: decode::LongMulOp::Umaal,
+                    ..
+                }
+                | DecodedInsn::ExtendW { rn: Some(_), .. }
+        )
+    {
+        return true;
+    }
+    if P::ARCH.is_v7()
         && (matches!(
             insn,
             DecodedInsn::LoadAcquire { .. }
@@ -809,7 +835,7 @@ impl<P: MainlineProfile> DecodeCache<P> {
         let insn = decode_for::<P>(hw1, hw2)?;
         // IT skip must advance by fetched width even after admission rejects
         // the instruction.
-        entry.width = if P::ARCH == MainlineArch::V7EM && hw2.is_some() {
+        entry.width = if P::ARCH.is_v7() && hw2.is_some() {
             4
         } else {
             insn.width() as u8
@@ -883,7 +909,7 @@ impl<P: MainlineProfile> Decoder for NoCache<P> {
         self.entry = Some(Entry {
             tag: u32::from(hw1) | (u32::from(hw2) << 16),
             mask: if wide { u32::MAX } else { 0xffff },
-            width: if P::ARCH == MainlineArch::V7EM && wide {
+            width: if P::ARCH.is_v7() && wide {
                 4
             } else {
                 insn.width() as u8

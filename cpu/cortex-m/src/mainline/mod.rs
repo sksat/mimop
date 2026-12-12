@@ -1,9 +1,10 @@
-//! Armv8-M Mainline / Armv7E-M core shared by SoCs and parameterised by a
+//! Armv8-M Mainline / Armv7-M / Armv7E-M core shared by SoCs and parameterised by a
 //! [`MainlineProfile`].
 //! The fused-loop entry lives in [`fused`]; SoC tick, bus, and run loops stay
 //! in their respective crates.
 
 pub mod coproc_access;
+pub mod cortex_m3;
 pub mod cortex_m33;
 pub mod cortex_m4f;
 pub mod decode;
@@ -23,22 +24,31 @@ pub mod softfp;
 pub mod state;
 pub mod unmodelled;
 
+pub use cortex_m3::CortexM3;
 pub use cortex_m4f::CortexM4F;
 pub use cortex_m33::CortexM33;
 pub use profile::MainlineProfile;
 
 /// Mainline architecture selection for instruction admission (Arm ARM
-/// DDI 0403 for Armv7E-M; DDI 0553 for Armv8-M Mainline).
+/// DDI 0403 for Armv7-M and Armv7E-M; DDI 0553 for Armv8-M Mainline).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainlineArch {
+    V7M,
     V7EM,
     V8MMainline,
+}
+
+impl MainlineArch {
+    pub const fn is_v7(self) -> bool {
+        matches!(self, Self::V7M | Self::V7EM)
+    }
 }
 
 /// Single-precision FP instruction set selection (Arm FP architecture
 /// DDI 0403 for FPv4-SP-D16; DDI 0553 for FPv5-SP-D16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FpExtension {
+    None,
     FPv4Sp,
     FPv5Sp,
 }

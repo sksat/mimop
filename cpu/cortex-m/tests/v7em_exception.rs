@@ -62,7 +62,8 @@ fn round_trip<P: MainlineProfile>(
     let old = state.clone();
     let old_sp = state.sp();
     let lazy_area =
-        exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, lazy).unwrap();
+        exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, lazy, true)
+            .unwrap();
     let frame_sp = if psp && mode == ExecMode::Thread {
         state.sp_process()
     } else {
@@ -95,7 +96,8 @@ fn round_trip<P: MainlineProfile>(
     });
     let mut context = FpContext(fp && lazy);
     assert!(
-        exception::exception_return(&mut state, &mut bus, &(), &mut context, exc_return).unwrap()
+        exception::exception_return(&mut state, &mut bus, &(), &mut context, exc_return, true)
+            .unwrap()
     );
     assert!(!context.0);
     assert_eq!(state.sp_main(), old.sp_main());
@@ -131,7 +133,7 @@ fn m4f_exception_frame_ignores_stack_limit_registers() {
     let mut state = setup::<CortexM4F>(ExecMode::Thread, false, false, false);
     state.msplim = state.sp_main() - 4;
     let mut bus = MockBus::new(BASE, 0x1000);
-    exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, false).unwrap();
+    exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, false, true).unwrap();
     assert_eq!(state.sp_main(), BASE + 0x7e0);
 }
 

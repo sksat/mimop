@@ -3311,6 +3311,7 @@ impl Rp2350System {
                 &(),
                 scs,
                 exc_return,
+                true,
             ) {
                 Ok(true) => {
                     if returning_from_nmi {

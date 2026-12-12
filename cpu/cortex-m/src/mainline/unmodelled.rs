@@ -36,7 +36,6 @@
 //!   UNDEFINSTR would make that emulator gap look like a firmware bug, so
 //!   they stop the emulator instead.
 
-use super::MainlineArch;
 use super::profile::MainlineProfile;
 
 /// `true` if the 32-bit encoding `hw1:hw2` lies in an architecturally
@@ -51,14 +50,14 @@ pub fn is_unmodelled_defined(hw1: u16, hw2: u16) -> bool {
 /// delivered as UNDEFINSTR, not halt as an emulator gap. Profile-rejected
 /// encodings never reach this: none of them lies in a covered space.
 pub fn is_unmodelled_defined_for<P: MainlineProfile>(hw1: u16, hw2: u16) -> bool {
-    if P::ARCH == MainlineArch::V7EM {
+    if P::ARCH.is_v7() {
         is_halfword_load_hint(hw1, hw2)
     } else {
         is_unmodelled_defined(hw1, hw2)
     }
 }
 
-fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
+pub(super) fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
     hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
 }
 
