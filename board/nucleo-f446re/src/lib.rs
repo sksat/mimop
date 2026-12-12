@@ -3,6 +3,7 @@
 
 use essiun_nucleo_f411re::{Nucleo64F4, NucleoProfile};
 
+/// Nucleo-F446RE identity and saved-state schema.
 pub struct NucleoF446re;
 
 impl NucleoProfile for NucleoF446re {
@@ -11,4 +12,5 @@ impl NucleoProfile for NucleoF446re {
     const SCHEMA_VERSION: u32 = 1;
 }
 
+/// STM32F446RE machine with Nucleo-64 wiring.
 pub type NucleoF446reSystem = Nucleo64F4<NucleoF446re>;

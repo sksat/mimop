@@ -35,6 +35,7 @@ pub trait NucleoProfile {
     const SCHEMA_VERSION: u32;
 }
 
+/// Nucleo-F411RE identity and saved-state schema.
 pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;

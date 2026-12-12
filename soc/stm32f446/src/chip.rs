@@ -7,6 +7,7 @@ use essiun_stm32f411::{
     rcc::{AuxPll, Registers},
 };
 
+/// STM32F446RE silicon profile for the shared STM32F4 machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f446;
 impl MainlineChip for Stm32f446 {
@@ -27,9 +28,9 @@ impl F4Chip for Stm32f446 {
     const NAME: &'static str = "Stm32f446";
     const STATE_ID: &'static str = "essiun-stm32f446";
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F446_STATE_SCHEMA_VERSION;
-    const FLASH_SIZE: u32 = crate::memory_map::FLASH_SIZE;
-    // SRAM2 starts immediately after the 112 KiB SRAM1 at 0x2001_c000.
-    const SRAM_SIZE: u32 = crate::memory_map::SRAM_SIZE;
+    // RM0390 §2.3, F446RE memory map. SRAM2 immediately follows SRAM1.
+    const FLASH_SIZE: u32 = 512 * 1024;
+    const SRAM_SIZE: u32 = (112 + 16) * 1024;
     const ADC1_SIZE: u32 = 0x100;
     const RESET_VALUES: &'static [(u32, u32)] = crate::lenient_reset_values::RESET_VALUES;
     fn unmodelled_silicon(address: u32) -> bool {

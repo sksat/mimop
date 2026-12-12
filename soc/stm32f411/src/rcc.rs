@@ -226,6 +226,8 @@ pub enum PllConfigError {
     Sysclk,
     /// PLL output divider R is outside 2..=7.
     R,
+    /// Auxiliary PLL divider Q is outside 2..=15.
+    Q,
 }
 
 /// Derived frequencies and APB divisors in HCLK cycles.
@@ -434,7 +436,7 @@ impl<C: F4Chip> F4Rcc<C> {
                 let cfg = self.read(pll.config_offset);
                 let m = cfg & 63;
                 let mul = (cfg >> 6) & 0x1ff;
-                if self.vco_error(m, mul).is_none() {
+                if self.vco_error(m, mul).is_none() && Self::valid_aux_q(pll.config_offset, cfg) {
                     n |= pll.ready;
                 }
             }
@@ -517,6 +519,12 @@ impl<C: F4Chip> F4Rcc<C> {
         }
     }
 
+    // RM0390 §§6.3.23–24 reserve Q=0 and Q=1. RM0383 has no PLLI2SQ.
+    fn valid_aux_q(offset: u32, cfg: u32) -> bool {
+        const Q: u32 = 0xf << 24;
+        C::rcc_writable_mask(offset) & Q == 0 || (cfg & Q) >> 24 >= 2
+    }
+
     /// PLLI2S configuration error, if any (RM0383 §6.3.20).
     pub fn plli2s_config_error(&self) -> Option<PllConfigError> {
         let cfg = self.regs[reg::PLLI2SCFGR as usize / 4];
@@ -527,6 +535,8 @@ impl<C: F4Chip> F4Rcc<C> {
         }
         if !(2..=7).contains(&((cfg >> 28) & 7)) {
             Some(PllConfigError::R)
+        } else if !Self::valid_aux_q(reg::PLLI2SCFGR, cfg) {
+            Some(PllConfigError::Q)
         } else {
             None
         }

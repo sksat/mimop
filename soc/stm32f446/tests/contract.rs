@@ -84,6 +84,10 @@ fn unmodelled_blocks_and_common_adc() {
         (0x4000_4800, "USART3", 0x00c0_0000),
         (0x4002_4000, "BKPSRAM", 0),
         (0xa000_1000, "QUADSPI", 0),
+        (0x4004_0e00, "OTG_HS_PWRCLK", 0),
+        (0x5000_0e00, "OTG_FS_PWRCLK", 0),
+        (0x4004_1000, "OTG_HS_DFIFO", 0),
+        (0x5000_1000, "OTG_FS_DFIFO", 0),
         (0x4004_0010, "OTG_HS_GLOBAL", 0x8000_0000),
         (0x5000_0010, "OTG_FS_GLOBAL", 0x8000_0000),
     ] {
@@ -347,4 +351,17 @@ fn hello() {
         .map(|e| e.level)
         .collect();
     assert!(levels.windows(2).any(|w| w == [true, false]));
+}
+
+#[test]
+fn auxiliary_plls_require_valid_q() {
+    // RM0390 §§6.3.23–24 forbid both reserved Q encodings even with a valid VCO.
+    for (offset, enable) in [(0x84, 1 << 26), (0x88, 1 << 28)] {
+        for q in 0..=15 {
+            let mut r = Rcc::new(None);
+            r.write(offset, q << 24, 15 << 24);
+            r.write(0, enable | 1, !0);
+            assert_eq!(r.read(0) & (enable << 1) != 0, q >= 2, "{offset:#x} Q={q}");
+        }
+    }
 }

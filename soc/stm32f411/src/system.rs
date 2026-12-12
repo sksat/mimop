@@ -114,7 +114,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         Ok(())
     }
     pub const SRAM_FAULT_BASE: u64 = 0x2000_0000;
-    pub const SRAM_FAULT_LEN: u64 = 0x2_0000;
+    pub const SRAM_FAULT_LEN: u64 = C::SRAM_SIZE as u64;
 
     pub fn inject_sram_xor(
         &mut self,

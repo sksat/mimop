@@ -1660,11 +1660,13 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
     Some(dir.join("target/thumbv7em-none-eabihf/release"))
 }
 
+/// Nucleo-F446RE blinky and serial firmware images.
 pub struct F446Elfs {
     pub blinky: Vec<u8>,
     pub serial: Vec<u8>,
 }
 
+/// Build the Nucleo-F446RE HAL examples when the toolchain is available.
 pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
     Some(F446Elfs {
@@ -1673,6 +1675,7 @@ pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     })
 }
 
+/// Build the Nucleo-F446RE Embassy examples when the toolchain is available.
 pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-embassy")?;
     Some(F446Elfs {

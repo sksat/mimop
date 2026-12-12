@@ -82,10 +82,17 @@ impl SiliconMap for Stm32f446 {
         if address >= 0xe000_0000 || Stm32f446Bus::is_modelled(address) {
             return None;
         }
+        // RM0390 USB FIFO windows are absent from the SVD peripheral list.
+        for (base, name) in [(0x4004_1000, "OTG_HS_DFIFO"), (0x5000_1000, "OTG_FS_DFIFO")] {
+            if (base..base + 0x3_f000).contains(&address) {
+                return Some(PeripheralBlock { base, name });
+            }
+        }
         // OTG host, device and power blocks nest inside the global aperture.
         PERIPHERAL_BASES.iter().rev().find_map(|&(base, name)| {
             let size = match base {
-                0x4004_0000 | 0x5000_0000 => 0x40000,
+                0x4004_0000 | 0x5000_0000 => 0x1000,
+                0x4004_0e00 | 0x5000_0e00 => 4, // PCGCCTL only
                 0xa000_0000 | 0xa000_1000 | 0x4002_4000 => 0x1000,
                 0x4001_2000..=0x4001_2300 => 0x100,
                 _ => 0x400,
