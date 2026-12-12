@@ -1,8 +1,8 @@
 //! Input capture state and edge selection (RM0383 §§12–14).
-use super::{Tim, TimId, reg};
+use super::{Tim, TimInstance, reg};
 use essiun_core::time::Tick;
 
-impl Tim {
+impl<I: TimInstance> Tim<I> {
     pub(crate) fn input_source(&self, channel: usize) -> Option<usize> {
         if self.input_mask & (1 << channel) == 0 || self.get(reg::CCER) & (1 << (channel * 4)) == 0
         {
@@ -32,7 +32,7 @@ impl Tim {
         }
         self.sync(now);
         let mut changed = false;
-        for ch in 0..self.id.channels() {
+        for ch in 0..self.id.capabilities().channels as usize {
             if self.input_source(ch) != Some(source) {
                 continue;
             }
@@ -72,19 +72,18 @@ impl Tim {
             return Some("unsupported: TIM TI1S XOR input");
         }
         // TIM2 ITR1_RMP only feeds the slave-mode trigger, which is rejected on its own.
-        // TIM5 TI4_RMP and TIM11 TI1_RMP replace a GPIO TI by an internal clock
-        // (RM0383 §13.4.21, §14.5.13); only a capture reading that TI depends on it.
-        let remapped_source = match self.id {
-            TimId::Five if self.get(reg::OR) & 0xc0 != 0 => Some(3),
-            TimId::Eleven if self.get(reg::OR) & 3 != 0 => Some(0),
-            _ => None,
-        };
+        // A TI remap matters only to a capture that reads the remapped TI.
+        let remapped_source =
+            self.id.capabilities().ti_remap.and_then(|(mask, source)| {
+                (self.get(reg::OR) & mask != 0).then_some(source as usize)
+            });
         if let Some(source) = remapped_source
-            && (0..self.id.channels()).any(|ch| self.input_source(ch) == Some(source))
+            && (0..self.id.capabilities().channels as usize)
+                .any(|ch| self.input_source(ch) == Some(source))
         {
             return Some("unsupported: TIM input remap");
         }
-        for ch in 0..self.id.channels() {
+        for ch in 0..self.id.capabilities().channels as usize {
             if self.get(reg::CCER) & (1 << (ch * 4)) == 0 {
                 continue;
             }
@@ -92,7 +91,7 @@ impl Tim {
             if ccmr & 3 == 3 {
                 return Some("unsupported: TIM TRC input capture");
             }
-            if ccmr & 3 == 2 && (ch ^ 1) >= self.id.channels() {
+            if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {
                 return Some("unsupported: TIM indirect input without neighbour TI");
             }
             if ccmr & 3 != 0 {

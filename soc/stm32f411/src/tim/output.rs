@@ -1,27 +1,30 @@
 //! Output reference, output stage, and transition deadline (RM0383 §§12–14).
-use super::{Tim, reg};
+use super::{Tim, TimInstance, reg};
 use essiun_core::time::Tick;
 
-impl Tim {
+impl<I: TimInstance> Tim<I> {
     pub(super) fn rebuild_ocref_mask(&mut self) {
-        self.compare_mask = (0..self.id.channels()).fold(0, |mask, channel| {
-            let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            if ccmr >> ((channel % 2) * 8) & 3 == 0 {
-                mask | 1 << channel
-            } else {
-                mask
-            }
-        });
-        self.input_mask = ((1 << self.id.channels()) - 1) & !self.compare_mask;
-        self.stateful_ocref_mask = (0..self.id.channels()).fold(0, |mask, channel| {
-            let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            let bits = ccmr >> ((channel % 2) * 8);
-            if bits & 3 == 0 && matches!((bits >> 4) & 7, 1..=3) {
-                mask | 1 << channel
-            } else {
-                mask
-            }
-        });
+        self.compare_mask =
+            (0..self.id.capabilities().channels as usize).fold(0, |mask, channel| {
+                let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                if ccmr >> ((channel % 2) * 8) & 3 == 0 {
+                    mask | 1 << channel
+                } else {
+                    mask
+                }
+            });
+        self.input_mask =
+            ((1 << self.id.capabilities().channels as usize) - 1) & !self.compare_mask;
+        self.stateful_ocref_mask =
+            (0..self.id.capabilities().channels as usize).fold(0, |mask, channel| {
+                let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
+                let bits = ccmr >> ((channel % 2) * 8);
+                if bits & 3 == 0 && matches!((bits >> 4) & 7, 1..=3) {
+                    mask | 1 << channel
+                } else {
+                    mask
+                }
+            });
     }
 
     pub(super) fn channel_mode(&self, channel: usize) -> u32 {
@@ -41,7 +44,7 @@ impl Tim {
     }
     /// Driven channel level, after polarity and TIM1 output control.
     pub fn output(&self, channel: usize) -> Option<bool> {
-        if channel >= self.id.channels() || !self.output_mode(channel) {
+        if channel >= self.id.capabilities().channels as usize || !self.output_mode(channel) {
             return None;
         }
         let ccer = self.get(reg::CCER);
@@ -78,7 +81,8 @@ impl Tim {
             return None;
         }
         let before: [Option<bool>; 4] = std::array::from_fn(|i| self.output(i));
-        if !(0..self.id.channels()).any(|i| routed[i] && before[i].is_some()) {
+        if !(0..self.id.capabilities().channels as usize).any(|i| routed[i] && before[i].is_some())
+        {
             return None;
         }
         // With stable PWM shadows, each driven channel changes at either its
@@ -88,7 +92,7 @@ impl Tim {
             let arr = self.active_arr as u64;
             let mut steps = None;
             let mut all_simple = true;
-            for i in 0..self.id.channels() {
+            for i in 0..self.id.capabilities().channels as usize {
                 if !routed[i] || before[i].is_none() {
                     continue;
                 }
@@ -110,7 +114,7 @@ impl Tim {
         }
         if !self.preload_pending()
             && self.get(reg::CNT) <= self.active_arr
-            && !(0..self.id.channels()).any(|i| {
+            && !(0..self.id.capabilities().channels as usize).any(|i| {
                 if !routed[i] || before[i].is_none() {
                     return false;
                 }
@@ -134,11 +138,15 @@ impl Tim {
             let cnt = future.get(reg::CNT) as u64;
             let arr = future.active_arr as u64;
             let mut steps = if cnt > arr {
-                future.id.width() as u64 - cnt + 1
+                future.id.capabilities().width() as u64 - cnt + 1
             } else {
                 arr - cnt + 1
             };
-            for (i, &route) in routed.iter().enumerate().take(future.id.channels()) {
+            for (i, &route) in routed
+                .iter()
+                .enumerate()
+                .take(future.id.capabilities().channels as usize)
+            {
                 if route
                     && future.output(i).is_some()
                     && let Some(d) = future.steps_to_compare(i)
@@ -148,7 +156,9 @@ impl Tim {
             }
             let due = future.deadline_for_steps(steps).ok()?;
             future.sync(due);
-            if (0..future.id.channels()).any(|i| routed[i] && future.output(i) != before[i]) {
+            if (0..future.id.capabilities().channels as usize)
+                .any(|i| routed[i] && future.output(i) != before[i])
+            {
                 return Some(due);
             }
             if future.get(reg::CR1) & 1 == 0 {

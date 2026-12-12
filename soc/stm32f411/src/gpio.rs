@@ -31,6 +31,28 @@ pub mod bit {
     pub const LCKR_LCKK: u32 = 1 << 16;
 }
 
+/// Power-on register values and physically implemented pads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpioPortCapabilities {
+    /// MODER power-on value.
+    pub moder: u32,
+    /// OSPEEDR power-on value.
+    pub ospeedr: u32,
+    /// PUPDR power-on value.
+    pub pupdr: u32,
+    /// Bit n set when pad n is bonded out.
+    pub pads: u16,
+}
+
+/// Instance data required by the GPIO engine.
+pub trait GpioPortInstance:
+    Copy + Eq + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned
+{
+    /// Static capability table of this instance.
+    fn capabilities(self) -> GpioPortCapabilities;
+}
+
+// F411 instance data.
 /// Available GPIO port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortId {
@@ -91,6 +113,44 @@ impl PortId {
     }
 }
 
+impl PortId {
+    /// F411 power-on state and implemented pads (RM0383 §8.4).
+    pub const fn capabilities(self) -> GpioPortCapabilities {
+        match self {
+            Self::A => GpioPortCapabilities {
+                moder: 0xa800_0000,
+                ospeedr: 0x0c00_0000,
+                pupdr: 0x6400_0000,
+                pads: 0xffff,
+            },
+            Self::B => GpioPortCapabilities {
+                moder: 0x280,
+                ospeedr: 0xc0,
+                pupdr: 0x100,
+                pads: 0xffff,
+            },
+            Self::H => GpioPortCapabilities {
+                moder: 0,
+                ospeedr: 0,
+                pupdr: 0,
+                pads: 0x0003,
+            },
+            _ => GpioPortCapabilities {
+                moder: 0,
+                ospeedr: 0,
+                pupdr: 0,
+                pads: 0xffff,
+            },
+        }
+    }
+}
+
+impl GpioPortInstance for PortId {
+    fn capabilities(self) -> GpioPortCapabilities {
+        PortId::capabilities(self)
+    }
+}
+
 /// Observable pad drive state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PinDrive {
@@ -108,8 +168,8 @@ pub enum PinDrive {
 
 /// GPIO registers, lock state, and external pad hooks.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GpioPort {
-    id: PortId,
+pub struct GpioPort<P = PortId> {
+    id: P,
     regs: [u32; 10],
     external: [Option<bool>; 16],
     af: [Option<bool>; 16],
@@ -118,10 +178,7 @@ pub struct GpioPort {
     locked: bool,
 }
 
-impl GpioPort {
-    pub(crate) fn valid_saved_state(&self, expected: PortId) -> bool {
-        self.id == expected && self.phase <= 4
-    }
+impl GpioPort<PortId> {
     /// Writable register bits (RM0383 §8.4).
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {
@@ -131,23 +188,20 @@ impl GpioPort {
             _ => 0,
         }
     }
+}
+
+impl<P: GpioPortInstance> GpioPort<P> {
+    pub(crate) fn valid_saved_state(&self, expected: P) -> bool {
+        self.id == expected && self.phase <= 4
+    }
 
     /// Power-on port state, including debug pin modes (RM0383 §8.4).
-    pub fn new(id: PortId) -> Self {
+    pub fn new(id: P) -> Self {
         let mut r = [0; 10];
-        match id {
-            PortId::A => {
-                r[reg::MODER as usize / 4] = 0xa800_0000;
-                r[reg::OSPEEDR as usize / 4] = 0x0c00_0000;
-                r[reg::PUPDR as usize / 4] = 0x6400_0000
-            }
-            PortId::B => {
-                r[reg::MODER as usize / 4] = 0x280;
-                r[reg::OSPEEDR as usize / 4] = 0xc0;
-                r[reg::PUPDR as usize / 4] = 0x100
-            }
-            _ => {}
-        }
+        let caps = id.capabilities();
+        r[reg::MODER as usize / 4] = caps.moder;
+        r[reg::OSPEEDR as usize / 4] = caps.ospeedr;
+        r[reg::PUPDR as usize / 4] = caps.pupdr;
         Self {
             id,
             regs: r,
@@ -160,7 +214,7 @@ impl GpioPort {
     }
 
     /// Restore peripheral registers and lock state while retaining pad connections.
-    pub fn reset_registers(&mut self, id: PortId) {
+    pub fn reset_registers(&mut self, id: P) {
         let reset = Self::new(id);
         self.regs = reset.regs;
         self.phase = 0;
@@ -272,7 +326,7 @@ impl GpioPort {
 
     /// Set an externally driven level, or release the pin.
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
-        if pin < 16 && (self.id != PortId::H || pin < 2) {
+        if pin < 16 && (self.id.capabilities().pads & (1 << pin) != 0) {
             self.external[pin] = level
         }
     }
@@ -283,7 +337,7 @@ impl GpioPort {
 
     /// Set an alternate-function output level, or release it.
     pub fn set_af_output(&mut self, pin: usize, level: Option<bool>) {
-        if pin < 16 && (self.id != PortId::H || pin < 2) {
+        if pin < 16 && (self.id.capabilities().pads & (1 << pin) != 0) {
             self.af[pin] = level
         }
     }
@@ -291,7 +345,7 @@ impl GpioPort {
     /// Active drive or passive pull for each pad.
     pub fn drive(&self) -> [PinDrive; 16] {
         std::array::from_fn(|pin| {
-            if self.id == PortId::H && pin >= 2 {
+            if self.id.capabilities().pads & (1 << pin) == 0 {
                 return PinDrive::Undriven;
             }
             let mode = (self.regs[reg::MODER as usize / 4] >> (pin * 2)) & 3;
