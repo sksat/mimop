@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun"
-description = "essiun microcontroller emulator (RP2040, RP2350, STM32F411, ATmega328P): library facade over the SoC and board crates, and the `essiun` command-line runner, debugger and test harness"
+description = "essiun microcontroller emulator (RP2040, RP2350, STM32F411, STM32G071, ATmega328P): library facade over the SoC and board crates, and the `essiun` command-line runner, debugger and test harness"
 keywords = ["emulator", "microcontroller", "rp2040", "rp2350", "avr"]
 categories = ["command-line-utilities", "emulators", "development-tools"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -57,6 +57,8 @@ essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
 essiun-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
 essiun-xiao-rp2040 = { path = "../board/xiao-rp2040", version = "0.1.0" }
 essiun-xiao-rp2350 = { path = "../board/xiao-rp2350", version = "0.1.0" }
+essiun-stm32g071 = { path = "../soc/stm32g071", version = "0.1.0" }
+essiun-nucleo-g071rb = { path = "../board/nucleo-g071rb", version = "0.1.0" }
 essiun-stm32f411 = { path = "../soc/stm32f411", version = "0.1.0" }
 essiun-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
 essiun-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }

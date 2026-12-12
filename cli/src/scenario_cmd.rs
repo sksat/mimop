@@ -15,6 +15,7 @@ pub fn types() -> String {
         ("xiao-rp2350", Board::XiaoRp2350),
         ("arduino-uno", Board::ArduinoUno),
         ("nucleo-f411re", Board::NucleoF411re),
+        ("nucleo-g071rb", Board::NucleoG071rb),
     ];
     dts::generate(&boards.map(|(name, kind)| {
         let board = run::create_board(kind, &crate::errata_cmd::VariantArgs::default()).unwrap();

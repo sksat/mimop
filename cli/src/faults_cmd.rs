@@ -19,6 +19,7 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::XiaoRp2350 => essiun_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
         Board::ArduinoUno => essiun_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
         Board::NucleoF411re => essiun_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
+        Board::NucleoG071rb => essiun_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&caps).unwrap());

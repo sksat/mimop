@@ -2,6 +2,7 @@ use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_rp_pico2::rp2350::system::{CpuCore, Rp2350System};
 use essiun_rp2040::system::Rp2040System;
 use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32g071::system::Stm32g071System;
 
 use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
 
@@ -51,6 +52,20 @@ pub fn print_f411_trace_line(sys: &Stm32f411System, regs: bool) {
         eprintln!("SP={:08X} LR={:08X}", cpu.sp_main(), cpu.lr());
     } else {
         eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, cpu.pc());
+    }
+}
+
+/// Print the STM32G071 core's PC and optional registers.
+pub fn print_g071_trace_line(sys: &Stm32g071System, regs: bool) {
+    let cpu = sys.cpu();
+    if regs {
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, cpu.pc);
+        for i in 0..13 {
+            eprint!("r{}={:08X} ", i, cpu.reg.r[i]);
+        }
+        eprintln!("SP={:08X} LR={:08X}", cpu.reg.sp_main, cpu.reg.lr);
+    } else {
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick().0, cpu.pc);
     }
 }
 

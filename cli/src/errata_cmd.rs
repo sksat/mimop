@@ -32,6 +32,7 @@ fn board_name(board: Board) -> &'static str {
     match board {
         Board::ArduinoUno => "Arduino UNO",
         Board::NucleoF411re => "Nucleo-F411RE",
+        Board::NucleoG071rb => "Nucleo-G071RB",
         _ => unreachable!(),
     }
 }
@@ -40,7 +41,7 @@ pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
     match board {
         Board::Pico | Board::XiaoRp2040 => Some(essiun_rp2040::errata::ERRATA),
         Board::Pico2 | Board::XiaoRp2350 => Some(essiun_rp2350::errata::ERRATA),
-        Board::ArduinoUno | Board::NucleoF411re => None,
+        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb => None,
     }
 }
 
@@ -63,7 +64,7 @@ pub fn resolve(
         Board::XiaoRp2040 => essiun_xiao_rp2040::DEFAULT_VARIANT,
         Board::Pico2 => essiun_rp_pico2::DEFAULT_VARIANT,
         Board::XiaoRp2350 => essiun_xiao_rp2350::DEFAULT_VARIANT,
-        Board::ArduinoUno | Board::NucleoF411re => unreachable!(),
+        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb => unreachable!(),
     };
     let stepping = args.stepping.unwrap_or(default.stepping);
     if std::mem::discriminant(&stepping) != std::mem::discriminant(&default.stepping) {

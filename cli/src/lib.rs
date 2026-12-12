@@ -1,7 +1,7 @@
 //! # essiun
 //!
 //! essiun is a deterministic microcontroller emulator for the RP2040, the
-//! RP2350 (Arm cores), STM32F411 (Arm Cortex-M4F), and the ATmega328P, built for testing firmware on a
+//! RP2350 (Arm cores), STM32F411 (Arm Cortex-M4F), STM32G071 (Arm Cortex-M0+), and the ATmega328P, built for testing firmware on a
 //! host and in the browser (WebAssembly).
 //!
 //! This crate is the single entry point: it re-exports the SoC, board and
@@ -16,8 +16,9 @@
 //! | [`rp2040`] | `essiun-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
 //! | [`rp2350`] | `essiun-rp2350` | RP2350 SoC (Cortex-M33 ×2, FPU/DSP, MPU, PIO, DMA) |
 //! | [`stm32f411`] | `essiun-stm32f411` | STM32F411 SoC (Cortex-M4F) |
+//! | [`stm32g071`] | `essiun-stm32g071` | STM32G071 SoC (Cortex-M0+) |
 //! | [`atmega328p`] | `essiun-atmega328p` | ATmega328P SoC (AVR) |
-//! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno`, `essiun-nucleo-f411re` | board profiles |
+//! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno`, `essiun-nucleo-f411re`, `essiun-nucleo-g071rb` | board profiles |
 //! | [`coverage`] | `essiun-coverage` | firmware coverage and virtual-time profiling |
 //! | [`wave`] | `essiun-wave` | waveform capture and export |
 
@@ -28,12 +29,14 @@ pub use essiun_coverage as coverage;
 pub use essiun_rp2040 as rp2040;
 pub use essiun_rp2350 as rp2350;
 pub use essiun_stm32f411 as stm32f411;
+pub use essiun_stm32g071 as stm32g071;
 pub use essiun_wave as wave;
 
 /// Board profiles: a SoC plus its fixed on-board wiring.
 pub mod boards {
     pub use essiun_arduino_uno as arduino_uno;
     pub use essiun_nucleo_f411re as nucleo_f411re;
+    pub use essiun_nucleo_g071rb as nucleo_g071rb;
     pub use essiun_rp_pico as rp_pico;
     pub use essiun_rp_pico2 as rp_pico2;
     pub use essiun_xiao_rp2040 as xiao_rp2040;

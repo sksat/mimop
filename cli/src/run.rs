@@ -15,6 +15,7 @@ use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use essiun_nucleo_f411re::NucleoF411reSystem;
+use essiun_nucleo_g071rb::NucleoG071rbSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
@@ -54,6 +55,9 @@ pub enum Board {
     /// ST Nucleo-F411RE (STM32F411RE)
     #[value(name = "nucleo-f411re")]
     NucleoF411re,
+    /// ST Nucleo-G071RB (STM32G071RB)
+    #[value(name = "nucleo-g071rb")]
+    NucleoG071rb,
 }
 
 fn board_id(board: Board) -> &'static str {
@@ -64,6 +68,7 @@ fn board_id(board: Board) -> &'static str {
         Board::XiaoRp2350 => "xiao-rp2350",
         Board::ArduinoUno => "arduino-uno",
         Board::NucleoF411re => "nucleo-f411re",
+        Board::NucleoG071rb => "nucleo-g071rb",
     }
 }
 
@@ -762,6 +767,26 @@ impl CliBoard for NucleoF411reSystem {
     }
 }
 
+impl CliBoard for NucleoG071rbSystem {
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        NucleoG071rbSystem::set_firmware_fingerprint(self, fingerprint);
+    }
+    fn print_trace_line(&self, regs: bool) {
+        output::print_g071_trace_line(self.soc(), regs);
+    }
+
+    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        if !is_elf(data) {
+            return Err("Nucleo-G071RB currently accepts ELF firmware only".into());
+        }
+        BoardSystemTrait::load_elf(self, data)?;
+        if args.verbose {
+            eprintln!("Nucleo-G071RB ELF loaded: {} bytes", data.len());
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn create_board(
     board: Board,
     variant: &VariantArgs,
@@ -781,12 +806,13 @@ pub(crate) fn create_board(
             Board::XiaoRp2350 => {
                 Box::new(XiaoRp2350System::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
-            Board::ArduinoUno | Board::NucleoF411re => unreachable!(),
+            Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb => unreachable!(),
         })
     } else {
         Ok(match board {
             Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
             Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
+            Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
             _ => unreachable!(),
         })
     }
