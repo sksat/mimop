@@ -6,6 +6,7 @@ use crate::{
 };
 use essiun_core::bus::BusError;
 use essiun_cortex_m::mainline::exception::LazyFpContext;
+use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
 use essiun_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
 use essiun_cortex_m::v6m::systick::{self, SysTick};
 use serde::{Deserialize, Serialize};
@@ -19,9 +20,56 @@ pub trait CoreScs:
     type Profile: MainlineProfile;
     const CCR_RESET: u32;
     const REQUIRES_STKALIGN: bool;
+    /// Whether the core can enter lazy FP state preservation (and therefore
+    /// `CpuAccessMode::LazyFp`).
+    const LAZY_FP: bool;
+    /// Architectural reads that bypass application privilege and batch bookkeeping.
+    fn direct_sysreg(address: u32) -> bool;
+
+    /// FP state sampled before stacking and committed only on success.
+    type Capture;
+    /// Whether to reserve a lazy frame and what to record if one is reserved.
+    fn prepare_entry<C: MainlineChip<Core = Self>>(
+        cpu: &CpuState<C::Profile>,
+        scs: &Scs<C>,
+        exec: i16,
+    ) -> (bool, Self::Capture);
+    fn finish_entry<C: MainlineChip<Core = Self>>(
+        scs: &mut Scs<C>,
+        capture: Self::Capture,
+        fpcar: Option<u32>,
+    );
+
+    /// Detached because the CPU bus borrows the SCS during unstacking.
+    type Pop: LazyFpContext + Copy;
+    fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> Self::Pop;
+    /// Commit the updated context or restore the original on INVPC.
+    fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: Self::Pop);
     fn read(&self, offset: u32) -> Option<u32>;
     /// Return false for offsets without writable storage.
     fn write(&mut self, offset: u32, value: u32) -> bool;
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct LazyFlag(bool);
+impl LazyFpContext for LazyFlag {
+    fn lspact(&self) -> bool {
+        self.0
+    }
+    fn set_lspact(&mut self, value: bool) {
+        self.0 = value;
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct NoFp;
+impl LazyFpContext for NoFp {
+    fn lspact(&self) -> bool {
+        false
+    }
+    fn set_lspact(&mut self, _: bool) {}
 }
 
 /// Cortex-M3 r1p1 (PM0056).
@@ -36,6 +84,25 @@ impl CoreScs for CortexM3Scs {
     type Profile = CortexM3;
     const CCR_RESET: u32 = 0;
     const REQUIRES_STKALIGN: bool = false;
+    const LAZY_FP: bool = false;
+    fn direct_sysreg(address: u32) -> bool {
+        address == 0xe000_ed14
+    }
+
+    type Capture = ();
+    fn prepare_entry<C: MainlineChip<Core = Self>>(
+        _: &CpuState<C::Profile>,
+        _: &Scs<C>,
+        _: i16,
+    ) -> (bool, ()) {
+        (false, ())
+    }
+    fn finish_entry<C: MainlineChip<Core = Self>>(_: &mut Scs<C>, _: (), _: Option<u32>) {}
+    type Pop = NoFp;
+    fn begin_pop<C: MainlineChip<Core = Self>>(_: &Scs<C>) -> NoFp {
+        NoFp
+    }
+    fn finish_pop<C: MainlineChip<Core = Self>>(_: &mut Scs<C>, _: NoFp) {}
 
     fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
@@ -80,6 +147,57 @@ impl CoreScs for CortexM4Scs {
     type Profile = CortexM4F;
     const CCR_RESET: u32 = 0x200;
     const REQUIRES_STKALIGN: bool = true;
+    const LAZY_FP: bool = true;
+    fn direct_sysreg(address: u32) -> bool {
+        matches!(
+            address,
+            0xe000_ed14 | 0xe000_ed88 | 0xe000_ef34 | 0xe000_ef38 | 0xe000_ef3c
+        )
+    }
+
+    type Capture = Option<u32>;
+    fn prepare_entry<C: MainlineChip<Core = Self>>(
+        cpu: &CpuState<C::Profile>,
+        scs: &Scs<C>,
+        exec: i16,
+    ) -> (bool, Self::Capture) {
+        let lazy = scs.fpccr() & (1 << 30) != 0;
+        let fp_active = cpu.control() & 4 != 0;
+        let mut capture = 0;
+        if cpu.mode() == ExecMode::Thread {
+            capture |= 1 << 3;
+        }
+        if cpu.mode() == ExecMode::Thread && cpu.control() & 1 != 0 {
+            capture |= 1 << 1;
+        }
+        if exec > -1 {
+            capture |= 1 << 4;
+        }
+        if scs.fault_enabled(5) && exec > scs.group_priority(scs.priority(5)) {
+            capture |= 1 << 6;
+        }
+        if scs.fault_enabled(4) && exec > scs.group_priority(scs.priority(4)) {
+            capture |= 1 << 5;
+        }
+
+        (lazy, (lazy && fp_active).then_some(capture))
+    }
+    fn finish_entry<C: MainlineChip<Core = Self>>(
+        scs: &mut Scs<C>,
+        capture: Self::Capture,
+        fpcar: Option<u32>,
+    ) {
+        if let (Some(bits), Some(address)) = (capture, fpcar) {
+            scs.record_lazy_fp(address, bits);
+        }
+    }
+    type Pop = LazyFlag;
+    fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> LazyFlag {
+        LazyFlag(scs.fpccr() & 1 != 0)
+    }
+    fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: LazyFlag) {
+        scs.set_lspact_local(context.0);
+    }
 
     fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
@@ -691,10 +809,10 @@ impl<C: MainlineChip> Default for Scs<C> {
     }
 }
 
-impl<C: MainlineChip<Core = CortexM3Scs>> Scs<C> {
+impl<C: MainlineChip> Scs<C> {
     #[doc(hidden)]
     pub fn stkalign(&self) -> bool {
-        self.ccr & (1 << 9) != 0
+        C::Core::REQUIRES_STKALIGN || self.ccr & (1 << 9) != 0
     }
 }
 

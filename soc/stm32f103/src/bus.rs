@@ -278,17 +278,22 @@ impl Stm32f103Bus {
         };
         allowed.then_some(t)
     }
+}
 
-    pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
+impl essiun_stm32_mainline::bus::PollBus for Stm32f103Bus {
+    type Chip = crate::chip::Stm32f103;
+    fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        self.peek(address, width)
+    }
+    fn next_event(&self) -> Option<Tick> {
+        self.next_event()
+    }
+
+    fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.poll_target(address, width).is_some()
     }
 
-    pub(crate) fn poll_value(
-        &self,
-        address: u32,
-        width: AccessWidth,
-        now: Tick,
-    ) -> Option<(u32, Tick)> {
+    fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
         let target = self.poll_target(address, width)?;
         let polled = match target {
             Target::Tim(i, o) if o & !3 == tim_reg::SR => self.tim[i].flag_deadline().ok()?,
@@ -318,7 +323,9 @@ impl Stm32f103Bus {
         };
         Some(((word & lanes) >> ((address & 3) * 8), deadline))
     }
+}
 
+impl Stm32f103Bus {
     /// Load firmware bytes relative to main flash base.
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes)
@@ -1064,6 +1071,35 @@ impl Stm32f103Bus {
             Target::Flash(_) | Target::Sram(_) => unreachable!(),
         }
         Ok(())
+    }
+}
+
+impl essiun_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
+    const FLASH_BASE: u32 = m::FLASH_BASE;
+    const FLASH_SIZE: u32 = m::FLASH_SIZE;
+    const SRAM_BASE: u32 = m::SRAM_BASE;
+    const SRAM_SIZE: u32 = m::SRAM_SIZE;
+    // A flash array store can raise PGERR and therefore IRQ 4.
+    const FLASH_STORE_MMIO: bool = true;
+    fn set_now(&mut self, now: Tick) {
+        self.set_now(now)
+    }
+    type ReadMark = ();
+    fn read_mark(&self) {}
+    fn read_needs_boundary(&self, _: (), address: u32) -> bool {
+        // An ADC/USART DR or input capture CCR read can deassert an interrupt before BX LR. Aliases
+        // have the same register side effects (PM0056 §2.2.5).
+        let target = crate::cpu_bus::CpuBus::alias(address).map_or(address, |(target, _)| target);
+        crate::usart::UsartId::ALL
+            .iter()
+            .any(|id| target & !3 == id.base() + crate::usart::reg::DR)
+            || [m::ADC1_BASE, m::ADC2_BASE]
+                .iter()
+                .any(|base| target & !3 == base + crate::adc::reg::DR)
+            || crate::tim::TimId::ALL.iter().any(|id| {
+                (crate::tim::reg::CCR1..=crate::tim::reg::CCR4)
+                    .contains(&(target & !3).wrapping_sub(id.base()))
+            })
     }
 }
 

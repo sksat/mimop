@@ -399,8 +399,19 @@ impl Stm32f411Bus {
         self.next_event.set(None);
         self.events_dirty.set(true);
     }
+}
+
+impl essiun_stm32_mainline::bus::PollBus for Stm32f411Bus {
+    type Chip = crate::chip::Stm32f411;
+    fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        self.peek(address, width)
+    }
+    fn next_event(&self) -> Option<Tick> {
+        self.next_event()
+    }
+
     /// Identify idempotent MMIO reads eligible for polling (RM0383 §§8.4, 9.5, 13.4, 19.6).
-    pub(crate) fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
+    fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
             .ok()
             .and_then(poll_register)
@@ -408,12 +419,7 @@ impl Stm32f411Bus {
     }
 
     /// Return the CPU-visible value and exclusive validity deadline for idempotent MMIO (RM0383 §§8.4, 9.5, 13.4, 19.6).
-    pub(crate) fn poll_value(
-        &self,
-        address: u32,
-        width: AccessWidth,
-        now: Tick,
-    ) -> Option<(u32, Tick)> {
+    fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
         let target = self.check(address, width).ok()?;
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 3;
@@ -462,6 +468,9 @@ impl Stm32f411Bus {
             deadline.unwrap_or(Tick(u64::MAX)),
         ))
     }
+}
+
+impl Stm32f411Bus {
     fn check_flash_voltage_limits(&mut self) {
         // Nucleo VDD=3.3 V (UM1724); RM0383 §3.4 Table 6 and §5.1.3.
         let hclk = self.rcc.clocks().hclk_hz;
@@ -1930,6 +1939,25 @@ impl DmaPort for Stm32f411Bus {
     }
 }
 
+impl essiun_stm32_mainline::bus::MainlineBus for Stm32f411Bus {
+    const FLASH_BASE: u32 = m::FLASH_BASE;
+    const FLASH_SIZE: u32 = m::FLASH_SIZE;
+    const SRAM_BASE: u32 = m::SRAM_BASE;
+    const SRAM_SIZE: u32 = m::SRAM_SIZE;
+
+    const FLASH_STORE_MMIO: bool = false;
+    fn set_now(&mut self, now: Tick) {
+        self.set_now(now)
+    }
+    type ReadMark = u64;
+    fn read_mark(&self) -> u64 {
+        self.boundary_generation()
+    }
+    fn read_needs_boundary(&self, mark: u64, _: u32) -> bool {
+        self.boundary_generation() != mark
+    }
+}
+
 impl BusAccessor<()> for Stm32f411Bus {
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
         self.read(address, AccessWidth::Byte)
@@ -2156,6 +2184,7 @@ mod exti_edge_tests {
 #[cfg(test)]
 mod poll_tests {
     use super::*;
+    use essiun_stm32_mainline::bus::PollBus;
 
     #[test]
     fn poll_value_matches_cpu_reads_for_every_listed_register_and_lane() {
