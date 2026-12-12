@@ -5,9 +5,19 @@ import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
 import { EMPTY_INPUT_CAPABILITIES, parseInputCapabilities } from "../recording/types";
+import { parseBootConfig, parseLiveBoot, parseRomInfo, parseStateRequirements } from "../boot/bootConfig";
 
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
+  set_boot_rom?(data: Uint8Array): string;
+  clear_boot_rom?(): void;
+  set_mmio_policy?(policy: string): void;
+  boot_info_json?(): string;
+  mmio_policy?(): string | undefined;
+  config_json?(): string;
+  lenient_mmio_warning_count?(): number;
+  lenient_mmio_warnings_json?(start: number): string;
+  state_requirements_json?(data: Uint8Array): string;
   load_elf(data: Uint8Array): void;
   save_state(compressed: boolean): Uint8Array;
   restore_state(data: Uint8Array): void;
@@ -127,6 +137,22 @@ export function createHandler(
   let emu: EmulatorBridgeLike | null = null;
   let board = "";
   let running = false;
+  let warningCursor = 0;
+  let liveMmio = "strict";
+  function postBootConfig() {
+    if (!emu?.config_json || !emu.boot_info_json) return;
+    liveMmio = emu.mmio_policy?.() ?? "strict";
+    post({ type: "boot_config", epoch: uartEpoch, config: parseBootConfig(emu.config_json()), live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
+  }
+  function pollMmioWarnings() {
+    if (liveMmio !== "lenient" || !emu?.lenient_mmio_warning_count || !emu.lenient_mmio_warnings_json) return;
+    const count = emu.lenient_mmio_warning_count();
+    if (count <= warningCursor) return;
+    const start = warningCursor;
+    const warnings = JSON.parse(emu.lenient_mmio_warnings_json(start)) as string[];
+    warningCursor = count;
+    post({ type: "mmio_warnings", epoch: uartEpoch, start, warnings });
+  }
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let targetSpeed: SpeedTarget = "unlimited";
   let batchSize = DEFAULT_BATCH_SIZE;
@@ -493,6 +519,7 @@ export function createHandler(
     }
     drainUart();
     drainRtt();
+    pollMmioWarnings();
     post({
       type: "state",
       ...readState(),
@@ -517,6 +544,7 @@ export function createHandler(
 
     const wallBefore = performance.now();
     const tickAfter = emu.run_slice(batchSize);
+    pollMmioWarnings();
     const sliceHalted = emu.is_halted();
     const sliceLedOn = emu.led_on();
     const sliceLedRgb = readLedRgb();
@@ -633,6 +661,7 @@ export function createHandler(
     scenario.invalidate();
     // WF-G: both load_elf and reset count here, before the emulator check.
     uartEpoch += 1;
+    warningCursor = 0;
     if (!emu) {
       post({ type: "error", message: "emulator not initialized" });
       return;
@@ -666,6 +695,7 @@ export function createHandler(
         type: "load_done",
         rtt: emu.is_rp2040() ? emu.has_rtt() : null,
       });
+      postBootConfig();
       // Send initial state so UI can show tick=0, LED=OFF etc.
       post({
         type: "state",
@@ -681,6 +711,7 @@ export function createHandler(
       if (debugSnapshotSubscribed) emitDebugSnapshotNow();
     } catch (e) {
       firmwareLoaded = false;
+      postBootConfig();
       post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "firmware load failed" });
       post({ type: "error", message: String(e) });
     }
@@ -713,6 +744,7 @@ export function createHandler(
           if (typeof emu.input_capabilities_json === "function") inputs = parseInputCapabilities(emu.input_capabilities_json());
           inputCapabilities = inputs;
           post({ type: "init_done", sysClkHz: cachedSysClkHz, inputs });
+          postBootConfig();
         } catch (e) {
           post({ type: "error", message: String(e) });
         }
@@ -721,6 +753,22 @@ export function createHandler(
 
       case "load_elf": {
         loadElf(cmd.data, cmd.name);
+        break;
+      }
+      case "set_boot_rom":
+      case "clear_boot_rom":
+      case "set_mmio_policy": {
+        if (!emu || running || (firmwareLoaded && !lastGoodElf && !(cmd.type === "set_boot_rom" && cmd.forRestore))) {
+          post({ type: "error", message: running ? "Pause before changing Boot & MMIO settings." : "Attach firmware before changing Boot & MMIO settings after restoring a state." });
+          break;
+        }
+        try {
+          if (cmd.type === "set_boot_rom") parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data)));
+          if (cmd.type === "clear_boot_rom") emu.clear_boot_rom?.();
+          if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
+          postBootConfig();
+          if (firmwareLoaded && lastGoodElf) loadElf(lastGoodElf, lastGoodElfName ?? undefined);
+        } catch (error) { post({ type: "error", message: String(error) }); }
         break;
       }
       case "save_state": {
@@ -752,10 +800,19 @@ export function createHandler(
         // of the saved state, so what is buffered after a restore belongs to
         // the restored session and must not be discarded.
         try {
+          if (emu.state_requirements_json && emu.config_json) {
+            const requirements = parseStateRequirements(emu.state_requirements_json(cmd.data));
+            const config = parseBootConfig(emu.config_json());
+            if (requirements.bootRomSha256 && config.bootRom?.sha256 !== requirements.bootRomSha256) {
+              post({ type: "state_error", message: `This state was saved with boot ROM ${requirements.bootRomSha256.slice(0, 12)} (${requirements.bootRomKnown ?? "unknown"}). Select that ROM to load it.` });
+              break;
+            }
+          }
           drainUart();
           drainRtt();
           emu.restore_state(cmd.data);
           uartEpoch += 1;
+          warningCursor = 0;
           clearPendingUartRx();
           firmwareLoaded = true;
           const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
@@ -765,6 +822,7 @@ export function createHandler(
           post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
           post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
           post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+          postBootConfig();
           postPausedState();
         } catch (error) {
           post({ type: "state_error", message: String(error) });
@@ -830,6 +888,7 @@ export function createHandler(
         if (emu) {
           drainUart();
           drainRtt();
+          pollMmioWarnings();
           post({
             type: "state",
             ...readState(),
@@ -853,6 +912,7 @@ export function createHandler(
         // towards the arrival ticks the emulator assigned.
         drainPendingUartRx();
         emu.step_one();
+        pollMmioWarnings();
         emu.poll_rtt();
         drainUart();
         drainRtt();

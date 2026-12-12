@@ -40,6 +40,21 @@ function simulateEvent(event: WorkerEvent) {
 }
 
 describe("useEmulatorWorker", () => {
+  it("replays tab settings only to a matching SoC on init and reflects boot events", () => {
+    const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
+    const bytes = new Uint8Array([7]);
+    const session = { mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const { result, rerender } = renderHook(({ board }: { board: Board }) => useEmulatorWorker(board, session), { initialProps: { board: "pico" as Board } });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_mmio_policy", policy: "lenient" });
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_boot_rom", data: bytes });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", bootRom: info }, live: { mode: "direct", mmio: "strict" } });
+    expect(result.current.bootConfig.bootRom?.sha256).toBe(info.sha256);
+    rerender({ board: "pico2" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    expect(mockWorker.postMessage).not.toHaveBeenCalledWith({ type: "set_boot_rom", data: bytes });
+    expect(result.current.bootNotice).toMatch(/not applied/);
+  });
   it("keeps a GPIO drive pending until its matching acknowledgment or rejection", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "high" }));

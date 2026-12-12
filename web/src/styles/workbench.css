@@ -1140,7 +1140,23 @@ body {
 .analog-input-row label { min-width: 0; }
 .analog-applied { text-align: right; }
 .board-adc-badge { fill: #fff; font-family: monospace; font-weight: 700; }
+.boot-mmio-settings { min-width: 0; margin-bottom: 12px; }
+.boot-mmio-settings > summary { cursor: pointer; min-height: 36px; padding: 7px 0; font: inherit; font-weight: 600; }
+.boot-summary-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.boot-mmio-body { min-width: 0; padding: 8px 0 12px; border-top: 1px solid var(--border-subtle); }
+.boot-mmio-body label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.boot-mmio-body .speed-select { max-width: 100%; min-width: 0; }
+.boot-mmio-body .btn { margin: 0 0 6px; }
+.boot-mmio-body .boot-hint { color: var(--text-muted); font: 12px/1.45 var(--font-ui); margin: 2px 0 10px; overflow-wrap: anywhere; }
+.boot-mmio-body ul { max-height: 12rem; overflow: auto; padding-left: 1.4rem; overflow-wrap: anywhere; }
+.rom-file-input { display: none !important; }
+.boot-badge { display: inline-block; margin: 3px 6px 3px 0; padding: 2px 7px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 0.8rem; }
+.boot-status { grid-area: state; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+
 @media (max-width: 719px) {
   .pin-input-list button, .pin-input-list summary, .board-reset { min-height: 44px; min-width: 44px; }
   .analog-input-row input { min-height: 44px; }
 }
+
+.shared-rom-notice { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.shared-rom-notice .btn { max-width: 100%; }

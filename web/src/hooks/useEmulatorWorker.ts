@@ -14,8 +14,13 @@ import type {
 import EmulatorWorker from "../worker/emulator.worker?worker";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scenarioMessageAccepted, type ScenarioClientAction } from "./scenarioClient";
+import { firmwareLoadError, type MmioPolicy } from "../boot/bootConfig";
+import { useBootChannel } from "./useBootChannel";
+import type { BootSession } from "./useBootSettings";
 
-export function useEmulatorWorker(board: Board) {
+export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
+  const bootSessionRef = useRef(bootSession);
+  useEffect(() => { bootSessionRef.current = bootSession; }, [bootSession]);
   const [workerGeneration, setWorkerGeneration] = useState(0);
   const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
   const [recording, dispatchRecording] = useState(initialRecording);
@@ -54,6 +59,7 @@ export function useEmulatorWorker(board: Board) {
   };
   const [wasmReady, setWasmReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const firmwareLoadedRef = useRef(false);
   const [resetAvailable, setResetAvailable] = useState(false);
   const saveRequestRef = useRef(0);
   const pendingSavesRef = useRef(new Map<number, { resolve: (value: { bytes: Uint8Array; tick: number }) => void; reject: (error: Error) => void }>());
@@ -232,6 +238,12 @@ export function useEmulatorWorker(board: Board) {
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
+  function send(cmd: WorkerCommand) {
+    workerRef.current?.postMessage(cmd);
+  }
+  const boot = useBootChannel(send, bootSessionRef);
+  const { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice, clearReady, clearWarnings } = boot;
+
   const forceStopScenario = useCallback((fatalEvent?: Extract<WorkerEvent, { type: "scenario_fatal" }>) => {
     clearScenarioStopTimer();
     workerRef.current?.terminate();
@@ -241,6 +253,8 @@ export function useEmulatorWorker(board: Board) {
       ? { type: "message", event: fatalEvent, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current }
       : { type: "force_stop" });
     setLoaded(false);
+    firmwareLoadedRef.current = false;
+    clearReady();
     setInputCaps(undefined);
     dispatchRecording(initialRecording());
     clearPendingDrives();
@@ -252,7 +266,7 @@ export function useEmulatorWorker(board: Board) {
     resetAllUartOutput();
     setRttOutput("");
     setWorkerGeneration((n) => n + 1);
-  }, [resetAllUartOutput]);
+  }, [resetAllUartOutput, clearReady]);
 
   useEffect(() => {
     clearScenarioStopTimer();
@@ -263,9 +277,30 @@ export function useEmulatorWorker(board: Board) {
     pendingAnalogRef.current.clear();
   }, [board]);
 
-  function send(cmd: WorkerCommand) {
-    workerRef.current?.postMessage(cmd);
-  }
+  const beginReload = useCallback(() => {
+    setLoadBusy(true);
+    loadingRef.current = true;
+    loadKindRef.current = "reset";
+    setLoading(true);
+    setLoaded(false);
+    setLoadError(null);
+    setLoadErrorKind(null);
+    setRunning(false);
+    setHalted(false);
+    setHaltReason(undefined);
+    setTick(0);
+    uartEpochRef.current += 1;
+    setUartEpoch(uartEpochRef.current);
+    resetAllUartOutput();
+    setRttOutput("");
+    setHasDefmt(false);
+    setRttAvailable(null);
+    setDebugSnapshotRaw(null);
+    setGpio(undefined);
+    clearWarnings();
+    setWarning(null);
+    setError(null);
+  }, [setLoadBusy, resetAllUartOutput, setWarning, clearWarnings]);
 
   useEffect(() => {
     const worker = new EmulatorWorker();
@@ -293,6 +328,7 @@ export function useEmulatorWorker(board: Board) {
           send({ type: "init", board });
           break;
         case "init_done":
+          boot.init(board);
           setInputCaps(event.inputs);
           if (!recoveringRef.current) {
             dispatchScenario({ type: "init" });
@@ -314,7 +350,18 @@ export function useEmulatorWorker(board: Board) {
             }
           }
           break;
+        case "boot_config": {
+          if (event.epoch !== undefined && event.epoch < uartEpochRef.current) break;
+          if (boot.acceptConfig(event, firmwareLoadedRef.current && !!lastGoodLoadRef.current)) beginReload();
+          break;
+        }
+        case "mmio_warnings":
+          if (event.epoch < uartEpochRef.current) break;
+          boot.acceptWarnings(event);
+          break;
         case "load_done":
+          firmwareLoadedRef.current = true;
+          clearWarnings();
           setResetAvailable(true);
           setLoadBusy(false);
           if (loadKindRef.current === "load" && lastLoadRef.current) lastGoodLoadRef.current = lastLoadRef.current;
@@ -356,6 +403,9 @@ export function useEmulatorWorker(board: Board) {
           break;
         }
         case "state_restored":
+          firmwareLoadedRef.current = true;
+          boot.restoreAcknowledged();
+          clearWarnings();
           lastGoodLoadRef.current = event.firmware !== null ? pendingRestoreFirmwareRef.current : null;
           pendingRestoreFirmwareRef.current = null;
           uartEpochRef.current = event.epoch;
@@ -459,17 +509,16 @@ export function useEmulatorWorker(board: Board) {
           record({ type: "host_drives", driven: event.driven, analog: event.analog });
           break;
         case "error":
+          boot.acceptError();
           clearPendingDrives();
           if (loadingRef.current) {
+            firmwareLoadedRef.current = false;
             setLoadBusy(false);
             loadingRef.current = false;
             setLoading(false);
             setLoaded(false);
             setLoadErrorKind("load");
-            const message = event.message.replace(/\.+$/, "");
-            setLoadError(
-              `Could not load ${lastLoadRef.current?.name ?? "firmware"}: ${message}.`,
-            );
+            setLoadError(firmwareLoadError(lastLoadRef.current?.name ?? "firmware", event.message, bootConfig.bootRom !== null));
           } else {
             setError(event.message);
           }
@@ -535,6 +584,9 @@ export function useEmulatorWorker(board: Board) {
       workerRef.current = null;
       worker.terminate();
     };
+  // The worker is intentionally recreated only for a board switch or forced recovery.
+  // Boot callbacks use refs and state setters, so later renders do not require a new worker.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetAllUartOutput, forceStopScenario]);
 
   const beginFileRead = useCallback(() => {
@@ -556,6 +608,7 @@ export function useEmulatorWorker(board: Board) {
     setLoadError(null);
     setLoadErrorKind(null);
     setLoaded(false);
+    firmwareLoadedRef.current = false;
     setRunning(false);
     setHalted(false);
     setHaltReason(undefined);
@@ -585,30 +638,9 @@ export function useEmulatorWorker(board: Board) {
 
   const reset = useCallback(() => {
     if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
-    setLoadBusy(true);
-    loadingRef.current = true;
-    loadKindRef.current = "reset";
-    setLoading(true);
-    // Like loadElf: Run / Step stay disabled until the worker confirms
-    // the reload with load_done, so they cannot be queued behind it.
-    setLoaded(false);
-    setLoadError(null);
-    setRunning(false);
-    setHalted(false);
-    setHaltReason(undefined);
-    setTick(0);
-    uartEpochRef.current += 1;
-    setUartEpoch((epoch) => epoch + 1);
-    resetAllUartOutput();
-    setRttOutput("");
-    setHasDefmt(false);
-    setRttAvailable(null);
-    setDebugSnapshotRaw(null);
-    setGpio(undefined);
-    setWarning(null);
-    setError(null);
+    beginReload();
     send({ type: "reset" });
-  }, [loaded, resetAvailable, resetAllUartOutput, setWarning, setLoadBusy]);
+  }, [loaded, resetAvailable, beginReload]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
     if (!workerRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving state.")); return; }
@@ -624,6 +656,13 @@ export function useEmulatorWorker(board: Board) {
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });
   }), [running]);
+
+  const bootChangeAllowed = (forRestore = false) => !running && !scenarioBusy() && !loadInProgressRef.current && (!loaded || resetAvailable || forRestore);
+  const bootChangeRejected = () => setError("Pause firmware with Reset available before changing Boot & MMIO settings.");
+  const setMmioPolicy = (policy: MmioPolicy) => { if (!boot.setMmioPolicy(policy, bootChangeAllowed())) bootChangeRejected(); };
+  const setBootRom = (data: Uint8Array) => { if (!boot.setBootRom(data, bootChangeAllowed())) bootChangeRejected(); };
+  const setBootRomForRestore = (data: Uint8Array) => { if (!boot.setBootRomForRestore(data, bootChangeAllowed(true))) bootChangeRejected(); };
+  const clearBootRom = () => { if (!boot.clearBootRom(bootChangeAllowed())) bootChangeRejected(); };
 
   const retryLoad = useCallback(() => {
     const last = lastLoadRef.current;
@@ -823,6 +862,16 @@ export function useEmulatorWorker(board: Board) {
     resetAvailable,
     saveState,
     restoreState,
+    bootConfig,
+    bootConfigReady,
+    bootSettingBusy,
+    liveBoot,
+    mmioWarnings,
+    bootNotice,
+    setMmioPolicy,
+    setBootRom,
+    setBootRomForRestore,
+    clearBootRom,
     failFileRead,
     failSampleLoad,
     beginSampleLoad,

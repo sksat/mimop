@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../worker/protocol";
 import type { Sample } from "../samples";
+import type { BootConfig, LiveBoot } from "../boot/bootConfig";
 import {
   buildShareUrl,
   encodeShareFragment,
@@ -42,9 +43,11 @@ interface Options {
   running?: boolean;
   scenarioRunning?: boolean;
   saveState?: (compressed: boolean) => Promise<{ bytes: Uint8Array; tick: number }>;
+  liveBoot?: LiveBoot;
+  bootConfig?: BootConfig;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState }: Options) {
+export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState, liveBoot, bootConfig }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
@@ -65,6 +68,13 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
   const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario, withState = includeState) => {
     flushSync(() => setStatus({ kind: "idle" }));
     const state: SharedState = { v: 1, board, speed: targetSpeed };
+    const mmio = bootConfig?.mmio ?? liveBoot?.mmio;
+    const rom = bootConfig?.bootRom ?? (liveBoot?.mode === "rom-flash" ? liveBoot : null);
+    if (mmio === "lenient" || rom) {
+      state.v = 3;
+      if (mmio === "lenient") state.mmio = "lenient";
+      if (rom) { state.boot = "rom"; state.rom = rom.sha256; }
+    }
     let savedTick: number | undefined;
     if (withScenario && scenarioSource) state.scn = scenarioSource;
     let firmware = "no firmware";
@@ -85,6 +95,9 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         const saved = await saveState(false);
         state.v = 2;
         state.state = saved.bytes;
+        delete state.mmio;
+        delete state.boot;
+        delete state.rom;
         savedTick = saved.tick;
       }
       const url = buildShareUrl(location.href, await encodeShareFragment(state));
@@ -110,7 +123,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         });
       }
     }
-  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState]);
+  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState, liveBoot, bootConfig]);
 
   return {
     status,

@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { useSavedState } from "../hooks/useSavedState";
+import { RomFilePicker } from "./RomFilePicker";
 
 interface Props {
   loaded: boolean;
@@ -53,6 +54,7 @@ export function StateControls({ loaded, wasmReady = true, running, scenarioRunni
       {state.error && (
         <div role="alert" className="notice notice-error">
           {state.error}
+          {state.needsRom && state.selectRom && <RomFilePicker label="Select required boot ROM" inputLabel="Required boot ROM file" onRom={state.selectRom} />}
           <button type="button" aria-label="Dismiss state error" onClick={state.dismissError}>Dismiss</button>
         </div>
       )}

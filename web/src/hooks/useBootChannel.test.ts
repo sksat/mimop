@@ -1,0 +1,42 @@
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { useBootChannel } from "./useBootChannel";
+import type { BootSession } from "./useBootSettings";
+
+const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
+const direct = { mode: "direct" as const, mmio: "strict" as const };
+
+describe("useBootChannel", () => {
+  it("replays session settings, counts acknowledgments, then accepts changes", () => {
+    const bytes = new Uint8Array([1, 2]);
+    const apply = vi.fn();
+    const send = vi.fn();
+    const session = { current: { mmio: "lenient", rom: { bytes, info }, apply } as BootSession };
+    const { result } = renderHook(() => useBootChannel(send, session));
+    act(() => result.current.init("pico"));
+    expect(send).toHaveBeenCalledWith({ type: "set_mmio_policy", policy: "lenient" });
+    expect(send).toHaveBeenCalledWith({ type: "set_boot_rom", data: bytes });
+    act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", bootRom: null }, live: direct }, false)).toBe(false); });
+    expect(result.current.bootConfigReady).toBe(false);
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "lenient", bootRom: null }, live: direct }, false); });
+    expect(result.current.bootConfigReady).toBe(false);
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "lenient", bootRom: info }, live: direct }, false); });
+    expect(result.current.bootConfigReady).toBe(true);
+    act(() => { expect(result.current.setMmioPolicy("strict", true)).toBe(true); });
+    expect(result.current.bootSettingBusy).toBe(true);
+    act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", bootRom: info }, live: direct }, true)).toBe(true); });
+    expect(result.current.bootSettingBusy).toBe(false);
+    expect(apply).toHaveBeenCalledWith({ mmio: "strict", bootRom: info }, undefined);
+  });
+  it("rejects duplicate changes and clears a failed command", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useBootChannel(send, { current: undefined }));
+    act(() => result.current.init("pico"));
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", bootRom: null }, live: direct }, false); });
+    act(() => { expect(result.current.setBootRom(new Uint8Array([1]), true)).toBe(true); });
+    act(() => { expect(result.current.clearBootRom(true)).toBe(false); });
+    act(() => result.current.acceptError());
+    expect(result.current.bootSettingBusy).toBe(false);
+    act(() => { expect(result.current.clearBootRom(true)).toBe(true); });
+  });
+});

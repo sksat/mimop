@@ -3,6 +3,15 @@ import type { WorkerEvent } from "./protocol";
 
 // Mock EmulatorBridge
 interface MockBridge {
+  set_boot_rom: ReturnType<typeof vi.fn>;
+  clear_boot_rom: ReturnType<typeof vi.fn>;
+  set_mmio_policy: ReturnType<typeof vi.fn>;
+  boot_info_json: ReturnType<typeof vi.fn>;
+  config_json: ReturnType<typeof vi.fn>;
+  mmio_policy: ReturnType<typeof vi.fn>;
+  lenient_mmio_warning_count: ReturnType<typeof vi.fn>;
+  lenient_mmio_warnings_json: ReturnType<typeof vi.fn>;
+  state_requirements_json: ReturnType<typeof vi.fn>;
   save_state: ReturnType<typeof vi.fn>;
   restore_state: ReturnType<typeof vi.fn>;
   attach_firmware: ReturnType<typeof vi.fn>;
@@ -56,6 +65,15 @@ function rxSummary(fields: {
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
   return {
+    set_boot_rom: vi.fn(() => JSON.stringify({ soc: "rp2040", sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" })),
+    clear_boot_rom: vi.fn(),
+    set_mmio_policy: vi.fn(),
+    boot_info_json: vi.fn(() => '{"mode":"direct"}'),
+    config_json: vi.fn(() => '{"mmio":"strict","bootRom":null}'),
+    mmio_policy: vi.fn(() => "strict"),
+    lenient_mmio_warning_count: vi.fn(() => 0),
+    lenient_mmio_warnings_json: vi.fn(() => "[]"),
+    state_requirements_json: vi.fn(() => '{"board":"pico","bootRomSha256":null,"bootRomKnown":null,"variant":null}'),
     save_state: vi.fn(() => new Uint8Array([1, 2])),
     restore_state: vi.fn(),
     attach_firmware: vi.fn(() => true),
@@ -103,6 +121,107 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
 // The worker exports a createHandler function for testability
 import { createHandler } from "./emulator.worker";
 import type { ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
+
+describe("Boot & MMIO worker protocol", () => {
+  it("reloads paused firmware after a valid setting change and advances its recording epoch", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge();
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "set_mmio_policy", policy: "lenient" });
+    expect(bridge.set_mmio_policy).toHaveBeenCalledWith("lenient");
+    expect(bridge.load_elf).toHaveBeenCalledTimes(2);
+    expect(events.filter((event) => event.type === "recording" && event.state === "fresh").map((event) => event.epoch)).toEqual([1, 2]);
+    handle({ type: "set_boot_rom", data: new Uint8Array([2]) });
+    expect(bridge.set_boot_rom).toHaveBeenCalledOnce();
+    expect(bridge.load_elf).toHaveBeenCalledTimes(3);
+  });
+  it("refuses running changes and keeps the bridge untouched", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ run_slice: vi.fn(() => 1) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "run" });
+    handle({ type: "set_mmio_policy", policy: "lenient" });
+    handle({ type: "pause" });
+    expect(bridge.set_mmio_policy).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "error" && /Pause/.test(event.message))).toBe(true);
+  });
+  it("keeps the board and firmware on a ROM validation failure", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ set_boot_rom: vi.fn(() => { throw Error("invalid ROM"); }) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "set_boot_rom", data: new Uint8Array([0]) });
+    expect(bridge.load_elf).toHaveBeenCalledOnce();
+    expect(events.some((event) => event.type === "error" && /invalid ROM/.test(event.message))).toBe(true);
+  });
+  it("keeps settings pending after a failed load leaves a blank board", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ load_elf: vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw Error("bad ELF"); }) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "load_elf", data: new Uint8Array([2]) });
+    handle({ type: "set_mmio_policy", policy: "lenient" });
+    expect(bridge.set_mmio_policy).toHaveBeenCalledWith("lenient");
+    expect(bridge.load_elf).toHaveBeenCalledTimes(2);
+    expect(events.some((event) => event.type === "boot_config")).toBe(true);
+  });
+  it("polls lenient warnings incrementally and resets the cursor on load", () => {
+    const events: WorkerEvent[] = [];
+    let count = 0;
+    const bridge = createMockBridge({ mmio_policy: vi.fn(() => "lenient"), lenient_mmio_warning_count: vi.fn(() => count), lenient_mmio_warnings_json: vi.fn((start: number) => JSON.stringify([`warning ${start}`])) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    count = 1;
+    handle({ type: "step" });
+    count = 2;
+    handle({ type: "step" });
+    expect(bridge.lenient_mmio_warnings_json.mock.calls.map(([start]) => start)).toEqual([0, 1]);
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    count = 1;
+    handle({ type: "step" });
+    expect(bridge.lenient_mmio_warnings_json.mock.calls.map(([start]) => start)).toEqual([0, 1, 0]);
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    count = 1;
+    handle({ type: "step" });
+    expect(bridge.lenient_mmio_warnings_json.mock.calls.map(([start]) => start)).toEqual([0, 1, 0, 0]);
+    expect(events.filter((event) => event.type === "mmio_warnings")).toHaveLength(4);
+  });
+  it("does not count warnings on the strict run path", () => {
+    const bridge = createMockBridge();
+    const handle = createHandler(() => {}, () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "step" });
+    expect(bridge.lenient_mmio_warning_count).not.toHaveBeenCalled();
+  });
+  it("checks ROM requirements before restoring", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ state_requirements_json: vi.fn(() => JSON.stringify({ board: "pico", bootRomSha256: "a".repeat(64), bootRomKnown: null, variant: "rom-flash" })) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "restore_state", data: new Uint8Array([9]) });
+    expect(bridge.restore_state).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "state_error" && /Select that ROM/.test(event.message))).toBe(true);
+  });
+  it("accepts a ROM for a later restore when no firmware is attached", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({ attach_firmware: vi.fn(() => false) });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "restore_state", data: new Uint8Array([1]) });
+    handle({ type: "set_boot_rom", data: new Uint8Array([2]), forRestore: true });
+    expect(bridge.set_boot_rom).toHaveBeenCalledOnce();
+    expect(bridge.load_elf).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "boot_config")).toBe(true);
+  });
+});
 
 describe("saved state worker transaction", () => {
   it("replies to save requests and leaves the emulator running state alone", () => {

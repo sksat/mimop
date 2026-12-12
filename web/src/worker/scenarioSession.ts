@@ -257,6 +257,10 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
 
   function gate(cmd: WorkerCommand): boolean {
     if (fatal) return true;
+    if (scenarioRunning && (cmd.type === "set_boot_rom" || cmd.type === "clear_boot_rom" || cmd.type === "set_mmio_policy")) {
+      ctx.post({ type: "error", message: "Stop the scenario before changing Boot & MMIO settings." });
+      return true;
+    }
     if (scenarioRunning && (cmd.type === "save_state" || cmd.type === "restore_state")) {
       ctx.post({ type: "state_error", requestId: cmd.type === "save_state" ? cmd.requestId : undefined, message: "scenario is running" });
       return true;

@@ -7,6 +7,7 @@ import { formatTick, toInputScriptToml, toScenarioTs } from "../recording/export
 import { pinLabel } from "./board/pinLabel";
 import { MomentaryButton } from "./MomentaryButton";
 import { BOARD_ART_BUTTONS } from "../boards";
+import type { LiveBoot } from "../boot/bootConfig";
 
 interface Props {
   board: Board;
@@ -16,6 +17,7 @@ interface Props {
   buttons: string[];
   enabled: boolean;
   running?: boolean;
+  liveBoot?: LiveBoot;
   onButton: (name: string, pressed: boolean) => void;
   onOpenScenario?: (source: string) => void;
 }
@@ -28,13 +30,13 @@ function statusText(recording: RecordingState): string {
 }
 
 export function RecordedInputs({
-  board, recording, sysClkHz, endTick, buttons, enabled, running = false, onButton, onOpenScenario,
+  board, recording, sysClkHz, endTick, buttons, enabled, running = false, liveBoot, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
   const artButtons = BOARD_ART_BUTTONS[board] ?? {};
   const panelButtons = buttons.filter((name) => !Object.hasOwn(artButtons, name));
   const reason = running ? "Pause to export the recording" : exportBlockReason(recording);
-  const toml = () => toInputScriptToml(recording.entries, { board, endTick, sysClkHz });
+  const toml = () => toInputScriptToml(recording.entries, { board, endTick, sysClkHz, liveBoot });
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(toml());
@@ -55,6 +57,7 @@ export function RecordedInputs({
     board,
     sysClkHz,
     endTick,
+    liveBoot,
     pinLabel: (pin) => pinLabel(board, pin),
   }));
 

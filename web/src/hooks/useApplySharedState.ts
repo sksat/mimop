@@ -6,6 +6,7 @@ import type { SpeedTarget } from "../worker/protocol";
 import type { BoardInputAction } from "../worker/protocol";
 import type { InputCapabilities } from "../recording/types";
 import { adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts } from "../components/board/adcInput";
+import type { BootConfig } from "../boot/bootConfig";
 
 interface Loader {
   loadSampleById: (id: string) => Promise<Sample | false>;
@@ -27,6 +28,8 @@ interface Emulator {
   inputCaps?: InputCapabilities | null;
   recording?: { analog: Readonly<Record<number, number>> };
   restoreState?: (data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => Promise<{ firmware: string | null; tick: number }>;
+  bootConfig?: BootConfig;
+  loadInProgress?: boolean;
 }
 
 interface Notice {
@@ -48,6 +51,10 @@ export function useApplySharedState(
   const [dismissed, setDismissed] = useState(false);
   const [appliedReady, setAppliedReady] = useState(false);
   const [restored, setRestored] = useState<{ firmware: string | null; tick: number; sampleTitle?: string; fetchError?: string } | null>(null);
+  const [pendingRomRestore, setPendingRomRestore] = useState<{ shaPrefix: string; bytes: Uint8Array; firmware?: { name: string; bytes: Uint8Array }; sampleTitle?: string; sample?: Sample } | null>(null);
+  const restoreState = emu.restoreState;
+  const bootRomSha = emu.bootConfig?.bootRom?.sha256;
+  const restoreBusy = emu.loadInProgress;
   const { wasmReady, setTargetSpeed } = emu;
   const { loadSampleById, loadFile, fetchSampleById, rememberAttachedSample, rememberAttachedFile } = loader;
 
@@ -64,6 +71,9 @@ export function useApplySharedState(
       if (state.speed !== undefined) setTargetSpeed(state.speed);
       if (state.scn !== undefined) setScenarioSource(state.scn);
       if (state.state && emu.restoreState) {
+        let pendingFirmware = state.elf;
+        let pendingSampleTitle: string | undefined;
+        let pendingSample: Sample | undefined;
         void (async () => {
           let firmware = state.elf;
           let sampleTitle: string | undefined;
@@ -72,7 +82,7 @@ export function useApplySharedState(
           if (state.sample && fetchSampleById) {
             try {
               const found = await fetchSampleById(state.sample);
-              if (found) { firmware = { name: found.sample.file, bytes: found.bytes }; sampleTitle = found.sample.title; fetchedSample = found.sample; }
+              if (found) { firmware = { name: found.sample.file, bytes: found.bytes }; sampleTitle = found.sample.title; fetchedSample = found.sample; pendingFirmware = firmware; pendingSampleTitle = sampleTitle; pendingSample = fetchedSample; }
               else fetchError = `The shared sample "${state.sample}" is not available.`;
             } catch (error) { fetchError = error instanceof Error ? error.message : String(error); }
           }
@@ -80,7 +90,13 @@ export function useApplySharedState(
           if (result.firmware && fetchedSample) rememberAttachedSample?.(fetchedSample);
           else if (result.firmware && state.elf) rememberAttachedFile?.(state.elf.name, state.elf.bytes);
           if (mounted.current) setRestored({ ...result, sampleTitle, fetchError });
-        })().catch((error) => { if (mounted.current) setAsyncError(error instanceof Error ? error.message : String(error)); });
+        })().catch((error) => {
+          if (!mounted.current) return;
+          const message = error instanceof Error ? error.message : String(error);
+          const shaPrefix = /boot ROM ([0-9a-f]{12})/.exec(message)?.[1];
+          if (shaPrefix) setPendingRomRestore({ shaPrefix, bytes: state.state!, firmware: pendingFirmware, sampleTitle: pendingSampleTitle, sample: pendingSample });
+          setAsyncError(message);
+        });
       } else if (state.elf) {
         loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
@@ -98,6 +114,20 @@ export function useApplySharedState(
       queueMicrotask(() => { if (mounted.current) setAsyncError(message); });
     }
   }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource, emu.restoreState, fetchSampleById, rememberAttachedSample, rememberAttachedFile]);
+
+  useEffect(() => {
+    if (!pendingRomRestore || !bootRomSha?.startsWith(pendingRomRestore.shaPrefix) || restoreBusy || !restoreState) return;
+    let active = true;
+    void restoreState(pendingRomRestore.bytes, pendingRomRestore.firmware).then((result) => {
+      if (!active) return;
+      if (result.firmware && pendingRomRestore.sample) rememberAttachedSample?.(pendingRomRestore.sample);
+      else if (result.firmware && pendingRomRestore.firmware) rememberAttachedFile?.(pendingRomRestore.firmware.name, pendingRomRestore.firmware.bytes);
+      setRestored({ ...result, sampleTitle: pendingRomRestore.sampleTitle });
+      setPendingRomRestore(null);
+      setAsyncError(null);
+    }).catch((error) => { if (active) setAsyncError(error instanceof Error ? error.message : String(error)); });
+    return () => { active = false; };
+  }, [pendingRomRestore, bootRomSha, restoreBusy, restoreState, rememberAttachedSample, rememberAttachedFile]);
 
   const expectedName = state?.elf?.name ?? sample?.file;
   const firmwareReady = !!expectedName && emu.loaded && emu.fileName === expectedName;
@@ -146,5 +176,5 @@ export function useApplySharedState(
     }
   }
 
-  return { notice, dismiss: () => setDismissed(true) };
+  return { notice, needsRom: pendingRomRestore !== null, dismiss: () => setDismissed(true) };
 }

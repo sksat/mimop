@@ -40,7 +40,7 @@ describe("v2 state links", () => {
     await expect(decodeShareFragment(`#v=2&board=pico&st=${encoded}`)).rejects.toThrow(/board/i);
     const corrupt = toBase64Url(await deflateRaw(new Uint8Array([1, 2, 3])));
     await expect(decodeShareFragment(`#v=2&board=pico&st=${corrupt}`)).rejects.toThrow(/magic|state/i);
-    await expect(decodeShareFragment("#v=3&board=pico")).rejects.toThrow(/newer version/);
+    await expect(decodeShareFragment("#v=4&board=pico")).rejects.toThrow(/newer version/);
   });
   it("enforces raw and encoded state limits", async () => {
     await expect(encodeShareFragment({ v: 2, board: "pico", state: new Uint8Array(8 * 1024 * 1024 + 1) }))
@@ -59,6 +59,24 @@ describe("v2 state links", () => {
 });
 
 const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
+
+describe("v3 boot settings links", () => {
+  const rom = "a".repeat(64);
+  it("round trips required settings while defaults remain v1", async () => {
+    const link = await encodeShareFragment({ v: 3, board: "pico", mmio: "lenient", boot: "rom", rom });
+    expect(link).toContain("#v=3&board=pico&mmio=lenient&boot=rom&rom=");
+    expect(await decodeShareFragment(link)).toMatchObject({ v: 3, mmio: "lenient", boot: "rom", rom });
+    expect(await encodeShareFragment({ v: 1, board: "pico" })).toBe("#v=1&board=pico&speed=unlimited");
+    expect((await decodeShareFragment(`#v=1&board=pico&mmio=lenient&boot=rom&rom=${rom}`)).ignored).toEqual(["mmio", "boot", "rom"]);
+  });
+  it.each(["", "mmio=other", "boot=direct", "boot=rom", `rom=${rom}`, "boot=rom&rom=ABC", `boot=rom&rom=${rom}&rom=${rom}`, `st=abc`])("rejects invalid settings %s", async (fields) => {
+    await expect(decodeShareFragment(`#v=3&board=pico&${fields}`)).rejects.toThrow();
+  });
+  it("keeps state links on v2", async () => {
+    await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
+    await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
+  });
+});
 
 describe("share fragment", () => {
   it("round trips sorted analog inputs and accepts old links", async () => {
@@ -146,7 +164,7 @@ describe("share fragment", () => {
   });
 
   it.each([
-    "#", "#board=pico", "#v=3&board=pico", "#v=abc&board=pico",
+    "#", "#board=pico", "#v=4&board=pico", "#v=abc&board=pico",
     "#v=1&board=nope", "#v=1&board=pico&sample=Bad!",
     "#v=1&board=pico&sample=x&elf=AA", "#v=1&board=pico&elf=a!",
     "#v=1&board=pico&speed=3",
@@ -155,7 +173,7 @@ describe("share fragment", () => {
   });
 
   it("explains newer versions", async () => {
-    await expect(decodeShareFragment("#v=3&board=pico"))
+    await expect(decodeShareFragment("#v=4&board=pico"))
       .rejects.toThrow(/newer version/i);
   });
 

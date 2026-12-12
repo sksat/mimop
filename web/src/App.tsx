@@ -38,6 +38,10 @@ import { StateControls } from "./components/StateControls";
 import { SharedLinkNotice } from "./components/SharedLinkNotice";
 import type { SharedState } from "./share/link";
 import type { GpioSnapshot, LedRgb } from "./worker/protocol";
+import { BootMmioSettings } from "./components/BootMmioSettings";
+import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
+import { useSharedBootGate } from "./hooks/useSharedBootGate";
+import { RomFilePicker } from "./components/RomFilePicker";
 
 interface BoardArtProps {
   board: Board;
@@ -120,14 +124,17 @@ function Workbench({
   incomingShare,
   incomingError,
   onDismissIncomingError,
+  bootSession,
 }: {
   board: Board;
   onBoardChange: (board: Board) => void;
   incomingShare?: SharedState;
   incomingError?: string;
   onDismissIncomingError: () => void;
+  bootSession: BootSession;
 }) {
-  const emu = useEmulatorWorker(board);
+  const emu = useEmulatorWorker(board, bootSession);
+  const { incomingToApply, romMissing: linkRomMissing, requiredRom, bootDirect } = useSharedBootGate(incomingShare, emu, bootSession);
   const [readingFile, setReadingFile] = useState(false);
   const [scenarioOpenRequest, setScenarioOpenRequest] = useState(0);
   const {
@@ -172,7 +179,7 @@ function Workbench({
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
-  const savedState = useSavedState(board, emu.saveState, emu.restoreState);
+  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !emu.loadInProgress && !emu.running, emu.setBootRomForRestore);
   const shareLink = useShareLink({
     board,
     source: sampleLoader.source,
@@ -185,8 +192,10 @@ function Workbench({
     running: emu.running,
     scenarioRunning: scenarioBusy,
     saveState: emu.saveState,
+    liveBoot: emu.liveBoot,
+    bootConfig: emu.bootConfig,
   });
-  const shared = useApplySharedState(incomingShare, emu, sampleLoader, showShared);
+  const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
   useEffect(() => {
     if (!focusAfterEmptyLoad.current) return;
     if (emu.uiState === "ready") {
@@ -269,7 +278,7 @@ function Workbench({
               fileName={emu.fileName}
               loadError={emu.loadError}
               loadErrorKind={emu.loadErrorKind}
-              disabled={emu.running || scenarioBusy || loadBusy}
+              disabled={emu.running || scenarioBusy || loadBusy || !!linkRomMissing}
               loadInProgress={loadBusy}
               onBeginRead={emu.beginFileRead}
               onReadingChange={setReadingFile}
@@ -279,7 +288,11 @@ function Workbench({
             />
           </div>
           <StateControls loaded={emu.loaded} wasmReady={emu.wasmReady} running={emu.running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
-          <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
+          <div className="boot-status">
+            <StatusBar state={emu.uiState} haltReason={emu.haltReason} />
+            {emu.liveBoot.mode === "rom-flash" && <span className="boot-badge">ROM boot ({emu.liveBoot.stepping})</span>}
+            {emu.liveBoot.mmio === "lenient" && <span className="boot-badge">lenient MMIO</span>}
+          </div>
         </div>
         <div className="toolbar-run">
           <Controls
@@ -287,7 +300,7 @@ function Workbench({
             showHint={false}
             running={emu.running}
             scenarioRunning={scenarioBusy}
-            loaded={emu.loaded}
+            loaded={emu.loaded && !linkRomMissing}
             halted={emu.halted}
             haltReason={emu.haltReason}
             tick={emu.tick}
@@ -333,6 +346,8 @@ function Workbench({
           {shared.notice && (
             <SharedLinkNotice {...shared.notice} onDismiss={shared.dismiss} returnFocusTo={shareRef} />
           )}
+          {shared.needsRom && <div className="notice notice-info shared-rom-notice">Required boot ROM for shared state <RomFilePicker label="Select boot ROM" inputLabel="Shared state boot ROM file" onRom={emu.setBootRomForRestore} /></div>}
+          {linkRomMissing && <div className="notice notice-info shared-rom-notice" role="status">This link requires boot ROM {requiredRom?.slice(0, 12)}. Select that ROM to load the firmware. <button type="button" disabled={emu.bootSettingBusy || loadBusy} onClick={bootDirect}>Boot direct instead</button></div>}
           {emu.sampleError && (
             <div className="notice notice-error" role="alert">
               <span>{emu.sampleError}</span>
@@ -364,7 +379,7 @@ function Workbench({
               <button
                 type="button"
                 className="btn elf-choose-primary"
-                disabled={emu.running || loadBusy}
+                disabled={emu.running || loadBusy || !!linkRomMissing}
                 onClick={() => {
                   emptyFileChooser.current = true;
                   firmwareInputRef.current?.click();
@@ -381,7 +396,7 @@ function Workbench({
                       type="button"
                       className="elf-sample-row"
                       aria-label={`${sample.title}: ${sample.description}`}
-                      disabled={emu.running || loadBusy}
+                      disabled={emu.running || loadBusy || !!linkRomMissing}
                       onClick={() => {
                         emptyFileChooser.current = false;
                         focusAfterEmptyLoad.current = true;
@@ -408,6 +423,7 @@ function Workbench({
               )}
             </section>
           )}
+          <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} running={emu.running} busy={loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy} disabledReason={emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a state restore" : undefined} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
           <div className="workbench-sidebar">
             <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
@@ -461,6 +477,7 @@ function Workbench({
               running={emu.running}
               onButton={onButton}
               onOpenScenario={emu.scenario ? openRecordedScenario : undefined}
+              liveBoot={emu.liveBoot}
             />
             {emu.scenario && <ScenarioPanel
               board={board}
@@ -529,6 +546,7 @@ function licensesUrl(): string | undefined {
 
 export default function App() {
   const [board, setBoard] = useState<Board>(loadSavedBoard);
+  const bootSession = useBootSettings();
   const licenses = licensesUrl();
   const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {
     setBoard(linkedBoard);
@@ -571,6 +589,7 @@ export default function App() {
           incomingShare={incoming.stateToApply}
           incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
           onDismissIncomingError={incoming.dismissError}
+          bootSession={bootSession}
         />
       )}
     </div>

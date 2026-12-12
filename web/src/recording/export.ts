@@ -1,4 +1,5 @@
 import type { RecordedInput } from "./types";
+import { replayFlags, type LiveBoot } from "../boot/bootConfig";
 
 const printable = (bytes: number[]) => bytes.every((b) => (b >= 32 && b <= 126) || b === 10 || b === 13 || b === 9);
 const text = (bytes: number[]) => String.fromCharCode(...bytes);
@@ -6,10 +7,10 @@ const text = (bytes: number[]) => String.fromCharCode(...bytes);
 // forbids a raw DEL, and U+2028/2029 are escaped for readability.
 const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-export function toInputScriptToml(entries: RecordedInput[], opts: { board: string; endTick?: number; sysClkHz?: number }): string {
+export function toInputScriptToml(entries: RecordedInput[], opts: { board: string; endTick?: number; sysClkHz?: number; liveBoot?: LiveBoot }): string {
   const endTick = opts.endTick ?? 0;
   const timed = endTick > 0;
-  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>${timed ? ` --timeout ${endTick}` : ""}`];
+  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>${replayFlags(opts.liveBoot)}${timed ? ` --timeout ${endTick}` : ""}`];
   if (timed && opts.sysClkHz && opts.sysClkHz > 0) lines.push(`# Recording ended at tick ${endTick} (${formatTick(endTick, opts.sysClkHz)})`);
   lines.push("version = 1");
   for (const { tick, action } of entries) {
@@ -47,9 +48,10 @@ export function formatTick(tick: number, hz: number): string {
   return `${ns / divisor}/${den / divisor}${unit}`;
 }
 
-export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sysClkHz: number; endTick: number; pinLabel?: (pin: number) => string | undefined }): string {
+export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sysClkHz: number; endTick: number; pinLabel?: (pin: number) => string | undefined; liveBoot?: LiveBoot }): string {
   const lines = [
     `// Recorded in the essiun web UI on ${opts.board} (${opts.sysClkHz} Hz). Replays each input at its recorded tick.`,
+    ...(replayFlags(opts.liveBoot) ? [`// Replay with: essiun run <firmware> --board ${opts.board}${replayFlags(opts.liveBoot)}`] : []),
     'import type { Scenario } from "essiun-scenario";',
     `export default async function (s: Scenario<${quoted(opts.board)}>) {`,
     `  const HZ = ${opts.sysClkHz}n;`,
