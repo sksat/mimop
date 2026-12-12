@@ -221,13 +221,15 @@ impl Stm32f103System {
             self.bus.set_now(self.tick);
             return false;
         }
-        let deadline = self.service_boundary();
+        if self.boundary_dirty || self.sleep.kind.is_some() {
+            self.service_boundary();
+        }
         if self.halt.is_some() {
             return false;
         }
         if self.sleep.kind.is_some() {
             self.tick = Tick(self.tick.0 + 1);
-            let _ = self.service_boundary();
+            self.service_boundary();
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
@@ -255,19 +257,23 @@ impl Stm32f103System {
                 && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
-        if result.is_err() || control_exit {
+        let exit = result.is_err() || control_exit;
+        if exit {
             self.handle_exit(result, pc);
         }
         let systick_due = self.scs.systick_deadline() <= self.tick.0;
         if systick_due {
             self.scs.consume_systick(self.tick.0);
         }
-        let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
+        let event_due = self.bus.advance_to(self.tick);
         if touched || event_due {
             self.sample_irq_lines();
         }
         if touched || event_due || systick_due {
             self.sleep.observe_pending(&self.scs);
+        }
+        if touched || event_due || systick_due || exit {
+            self.boundary_dirty |= self.scs.any_pending();
         }
         self.halt.is_none()
     }
@@ -297,8 +303,8 @@ impl Stm32f103System {
         self.bus.set_now(self.tick);
         let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
-            if !std::mem::take(&mut resumed) {
-                let _ = self.service_boundary();
+            if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
+                self.service_boundary();
                 if self.halt.is_some() {
                     break;
                 }
@@ -308,7 +314,7 @@ impl Stm32f103System {
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
                 self.path_counters.record_sleep(self.tick.0 - before);
-                let _ = self.service_boundary();
+                self.service_boundary();
                 continue;
             }
             let before = self.executed;
@@ -382,6 +388,7 @@ impl Stm32f103System {
             self.bus.set_now(self.tick);
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
+            self.boundary_dirty |= self.scs.any_pending();
         }
     }
 
@@ -410,30 +417,18 @@ impl Stm32f103System {
         self.path_counters.batched_ticks += skipped;
     }
 
-    fn service_boundary(&mut self) -> Option<Tick> {
-        let mut deadline = self.bus.next_event();
-        if !self.boundary_dirty
-            && self.sleep.kind.is_none()
-            && self.scs.systick_deadline() > self.tick.0
-            && deadline.is_none_or(|due| due > self.tick)
-            && !self.scs.any_pending()
-        {
-            return deadline;
-        }
-        self.boundary_dirty = false;
-        if self.bus.set_now_with_deadline(self.tick, deadline) {
-            deadline = self.bus.next_event();
-        }
+    fn service_boundary(&mut self) {
+        // Tails consume deadlines through the current tick. A masked pending
+        // exception still needs arbitration after a register-only CPSIE.
+        self.bus.set_now(self.tick);
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
         }
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
-        if !self.sleep.wake(&self.cpu, &self.scs) {
-            return self.bus.next_event_if_dirty(deadline);
-        }
-        if !self.scs.any_pending() {
-            return self.bus.next_event_if_dirty(deadline);
+        self.boundary_dirty = self.scs.any_pending();
+        if !self.sleep.wake(&self.cpu, &self.scs) || !self.boundary_dirty {
+            return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
@@ -441,21 +436,14 @@ impl Stm32f103System {
             } else {
                 self.sleep.event = true;
                 self.sleep.observe_pending(&self.scs);
+                self.boundary_dirty = self.scs.any_pending();
             }
         }
-        self.bus.next_event_if_dirty(deadline)
     }
 
     fn sample_irq_lines(&mut self) {
         self.sleep.event |= self.bus.take_exti_event();
-        // RM0008 Table 63. Internal EXTI lines have SWIER but no hardware sources yet.
-        for irq in [1, 6, 7, 8, 9, 10, 23, 40, 41, 42] {
-            self.scs.nvic.set_line(irq, self.bus.exti_irq(irq));
-        }
-        self.scs
-            .nvic
-            .set_line(4, self.bus.flash_interface().irq_line());
-        self.scs.nvic.set_line(5, self.bus.rcc().irq_line());
+        self.bus.sample_io_lines(&mut self.scs.nvic);
         if let Some(lines) = self.bus.timer_lines() {
             for (i, level) in lines.into_iter().enumerate() {
                 self.scs.nvic.set_line(24 + i, level);
@@ -469,11 +457,7 @@ impl Stm32f103System {
                 self.scs.nvic.set_line(11 + i, level);
             }
         }
-        for id in crate::usart::UsartId::ALL {
-            self.scs
-                .nvic
-                .set_line(37 + id.index(), self.bus.usart(id).irq_line());
-        }
+        self.scs.nvic.repend_held();
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
         }
@@ -735,6 +719,7 @@ impl Stm32f103System {
     }
     /// Inject a host byte at a routed RX pad and latch its interrupt level.
     pub fn inject_rx_on_pin(&mut self, port: crate::gpio::PortId, pin: usize, data: u16) -> bool {
+        self.boundary_dirty = true;
         let accepted = self.bus.inject_rx_on_pin(port, pin, data, self.tick);
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
@@ -748,6 +733,7 @@ impl Stm32f103System {
         data: u16,
         at: Tick,
     ) -> bool {
+        self.boundary_dirty = true;
         let accepted = self.bus.push_rx_on_pin(port, pin, data, at);
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
@@ -761,6 +747,7 @@ impl Stm32f103System {
         error: essiun_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
+        self.boundary_dirty = true;
         let accepted = self.bus.push_rx_error_on_pin(port, pin, data, error, at);
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
@@ -772,6 +759,7 @@ impl Stm32f103System {
     }
     /// Allow host setup of system control state before execution.
     pub fn scs_mut(&mut self) -> &mut Scs {
+        self.bus.invalidate_irq_lines();
         self.boundary_dirty = true;
         &mut self.scs
     }

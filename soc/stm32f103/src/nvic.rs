@@ -97,6 +97,13 @@ impl Nvic {
             }
         }
     }
+    // ICPR can clear pending without changing the sampled peripheral levels.
+    // Apply after all deassertions so a falling line cannot re-pend (DDI 0403E B1.5.5).
+    pub(crate) fn repend_held(&mut self) {
+        for i in 0..self.line.len() {
+            self.pending[i] |= self.line[i] & !self.active[i];
+        }
+    }
     /// Report whether a held peripheral line requires re-pending on return (DDI 0403E B1.5.8).
     pub fn line_level(&self, irq: usize) -> bool {
         Self::bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)

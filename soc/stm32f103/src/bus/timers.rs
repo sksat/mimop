@@ -1,6 +1,14 @@
 use super::*;
 use crate::af::timer_pins;
 
+// A bit denotes one physical TI source (4 * timer + TI), even if direct
+// and indirect channels both listen to it (RM0008 §15.3.6).
+#[derive(Clone, Default)]
+pub(super) struct CaptureRoutes {
+    ports: [u16; 5],
+    pins: [u16; 16],
+}
+
 impl Stm32f103Bus {
     pub fn tim(&self, id: TimId) -> &Tim {
         &self.tim[id.index()]
@@ -21,10 +29,8 @@ impl Stm32f103Bus {
         if !self.sample_tim {
             return None;
         }
-        let lines = std::array::from_fn(|i| self.tim_irq(24 + i));
-        // Held levels may re-pend after exception return (DDI 0403E B1.5.8).
-        self.sample_tim = lines.contains(&true);
-        Some(lines)
+        self.sample_tim = false;
+        Some(std::array::from_fn(|i| self.tim_irq(24 + i)))
     }
 
     pub(super) fn timer_deadline(&self) -> Option<Tick> {
@@ -48,37 +54,63 @@ impl Stm32f103Bus {
             .min()
     }
 
-    pub(super) fn rebuild_timer_routes(&mut self) {
+    pub(super) fn invalidate_timers(&self) {
+        self.timers_dirty.set(true);
         self.events_dirty.set(true);
-        self.timer_outputs = TimId::ALL.map(|id| {
-            timer_pins(id, &self.afio).map(|(port, pin)| {
+    }
+
+    pub(super) fn rebuild_timer_routes(&mut self) {
+        self.invalidate_timers();
+        self.captures = CaptureRoutes::default();
+        for id in TimId::ALL {
+            let i = id.index();
+            let pins = timer_pins(id, &self.afio);
+            self.timer_outputs[i] = pins.map(|(port, pin)| {
                 port.capabilities().pads & (1 << pin) != 0
                     && self.afio.debug_drive(port, pin).is_none()
                     && matches!(self.gpio(port).pin_mode(pin), PinMode::OutputAf { .. })
-            })
-        });
-    }
-
-    // Reconfiguration seeds the detector without manufacturing an edge.
-    pub(super) fn capture_inputs(&mut self, prime: bool) {
-        for id in TimId::ALL {
-            for (ch, (port, pin)) in timer_pins(id, &self.afio).into_iter().enumerate() {
-                let level = port.capabilities().pads & (1 << pin) != 0
+            });
+            for ch in 0..4 {
+                let Some(source) = self.tim[i].input_source(ch) else {
+                    continue;
+                };
+                let (port, pin) = pins[source];
+                let bit = 4 * i + source;
+                self.captures.ports[port.index()] |= 1 << bit;
+                // A disconnected TI reads low. GPIO mode changes can themselves
+                // produce an edge even if the physical pad stays high.
+                if port.capabilities().pads & (1 << pin) != 0
                     && self.afio.debug_drive(port, pin).is_none()
                     && matches!(
                         self.gpio(port).pin_mode(pin),
                         PinMode::InputFloating | PinMode::InputPull { .. }
                     )
-                    && self.gpio(port).pad_levels() & (1 << pin) != 0;
-                let timer = &mut self.tim[id.index()];
-                if prime {
-                    timer.prime_input(ch, level);
-                } else {
-                    let pulses = timer.capture_events(ch, level, self.now);
-                    if pulses != 0 {
-                        self.events_dirty.set(true);
-                        self.adc_cc_events(id.index(), pulses);
-                    }
+                {
+                    self.captures.pins[bit] = 1 << pin;
+                }
+            }
+        }
+    }
+
+    pub(super) fn capture_inputs(&mut self, port: usize, changed: Option<u16>, prime: bool) {
+        let mut routes = self.captures.ports[port];
+        while routes != 0 {
+            let bit = routes.trailing_zeros() as usize;
+            routes &= routes - 1;
+            let pin = self.captures.pins[bit];
+            if changed.is_some_and(|mask| mask & pin == 0) {
+                continue;
+            }
+            let level = self.levels[port] & pin != 0;
+            let i = bit / 4;
+            let source = bit % 4;
+            if prime {
+                self.tim[i].prime_input(source, level);
+            } else {
+                let pulses = self.tim[i].capture_events(source, level, self.now);
+                if pulses != 0 {
+                    self.sample_tim = true;
+                    self.adc_cc_events(i, pulses);
                 }
             }
         }
@@ -89,7 +121,7 @@ impl Stm32f103Bus {
         for timer in &mut self.tim {
             timer.sync(self.now);
         }
-        self.events_dirty.set(true);
+        self.invalidate_timers();
     }
 
     pub(super) fn service_timers(&mut self) {
@@ -106,20 +138,13 @@ impl Stm32f103Bus {
         if !self.timer_outputs.iter().any(|r| r.contains(&true)) {
             return;
         }
-        let before = self.snapshot();
         // AOE can give TIM1 ownership of a pad at update without an MMIO write.
         if bdtr != self.tim[0].peek(tim_reg::BDTR) {
-            self.refresh_pads(before);
+            self.refresh_pads(self.snapshot());
             return;
         }
-        self.drive_timers();
-        for (i, pad) in before.into_iter().enumerate() {
-            self.record_pad_edges(i, pad, self.now);
-        }
-        self.sample_exti();
-    }
-
-    fn drive_timers(&mut self) {
+        let mut ports = 0u8;
+        let mut before = [None; 5];
         for id in TimId::ALL {
             let i = id.index();
             if !self.timer_outputs[i].contains(&true) {
@@ -129,9 +154,20 @@ impl Stm32f103Bus {
                 if self.timer_outputs[i][ch]
                     && let Some(level) = self.tim[i].output(ch)
                 {
-                    self.gpio[port.index()].set_af_output(pin, Some(level));
+                    let p = port.index();
+                    if ports & (1 << p) == 0 {
+                        before[p] = self.pad_snapshot(p);
+                        ports |= 1 << p;
+                    }
+                    self.gpio[p].set_af_output(pin, Some(level));
                 }
             }
+        }
+        // EXTI observes all simultaneous output changes on a port together.
+        while ports != 0 {
+            let p = ports.trailing_zeros() as usize;
+            ports &= ports - 1;
+            self.sample_port(p, before[p], false);
         }
     }
 }

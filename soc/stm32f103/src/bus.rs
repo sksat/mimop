@@ -88,6 +88,20 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     timer_due: Cell<Option<Tick>>,
     #[serde(skip)]
+    timers_dirty: Cell<bool>,
+    #[serde(skip)]
+    captures: timers::CaptureRoutes,
+    #[serde(skip)]
+    levels: [u16; 5],
+    #[serde(skip)]
+    sample_exti_irq: bool,
+    #[serde(skip)]
+    sample_flash: bool,
+    #[serde(skip)]
+    sample_rcc: bool,
+    #[serde(skip)]
+    sample_usart: bool,
+    #[serde(skip)]
     sample_tim: bool,
     #[serde(skip)]
     sample_dma: bool,
@@ -123,6 +137,7 @@ pub struct GpioMut<'a> {
     bus: &'a mut Stm32f103Bus,
     index: usize,
     before: PadState,
+    modes: [u32; 2],
 }
 
 impl Deref for GpioMut<'_> {
@@ -140,7 +155,8 @@ impl DerefMut for GpioMut<'_> {
 
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
-        self.bus.finish_gpio(self.index, self.before);
+        let mode_change = self.modes != self.bus.gpio_modes(self.index);
+        self.bus.finish_gpio(self.index, self.before, mode_change);
     }
 }
 
@@ -183,6 +199,13 @@ impl Stm32f103Bus {
             tim: TimId::ALL.map(Tim::new),
             timer_outputs: Default::default(),
             timer_due: Cell::new(None),
+            timers_dirty: Cell::new(true),
+            captures: Default::default(),
+            levels: [0; 5],
+            sample_exti_irq: true,
+            sample_flash: true,
+            sample_rcc: true,
+            sample_usart: true,
             sample_tim: true,
             sample_dma: true,
             dma: ChannelDma::new(),
@@ -225,8 +248,6 @@ impl Stm32f103Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.set_now(now);
-        // A guest reset can replace the bus mid-step with a pre-reset deadline in flight.
-        fresh.events_dirty.set(true);
         fresh.sample_exti();
         fresh
     }
@@ -347,15 +368,10 @@ impl Stm32f103Bus {
         self.next_event.get()
     }
 
-    pub(crate) fn next_event_if_dirty(&self, previous: Option<Tick>) -> Option<Tick> {
-        if self.events_dirty.get() {
-            return self.next_event();
-        }
-        previous
-    }
-
     fn refresh_event_cache(&self) -> Option<Tick> {
-        self.timer_due.set(self.timer_deadline());
+        if self.timers_dirty.replace(false) {
+            self.timer_due.set(self.timer_deadline());
+        }
         let next = self
             .usart
             .iter()
@@ -374,16 +390,15 @@ impl Stm32f103Bus {
     }
     /// Advance HCLK time, servicing only deadlines reached by this tick.
     pub fn set_now(&mut self, now: Tick) {
-        let deadline = self.next_event();
-        self.set_now_with_deadline(now, deadline);
+        self.advance_to(now);
     }
 
-    pub(crate) fn set_now_with_deadline(&mut self, now: Tick, deadline: Option<Tick>) -> bool {
+    pub(crate) fn advance_to(&mut self, now: Tick) -> bool {
         if now < self.now {
             return false;
         }
         self.now = now;
-        let deadline = self.next_event_if_dirty(deadline);
+        let deadline = self.next_event();
         let due = deadline.is_some_and(|event| now >= event);
         if due {
             self.service_due_events(now);
@@ -414,6 +429,7 @@ impl Stm32f103Bus {
             }
             let serial = self.usart.iter().any(|u| u.next_event() == Some(due));
             if serial {
+                self.sample_usart = true;
                 for u in &mut self.usart {
                     u.sync(due);
                 }
@@ -426,8 +442,6 @@ impl Stm32f103Bus {
             }
         }
         self.now = now;
-        // Callers may still hold the consumed deadline.
-        self.events_dirty.set(true);
     }
     fn route_completed_tx(&mut self) {
         for id in UsartId::ALL {
@@ -505,14 +519,14 @@ impl Stm32f103Bus {
     fn pad_snapshot(&self, index: usize) -> PadState {
         self.pad_edges
             .as_ref()
-            .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
+            .map(|_| (self.levels[index], self.gpio[index].drive()))
     }
 
     fn record_pad_edges(&mut self, index: usize, before: PadState, tick: Tick) {
         let Some((old_levels, old_drive)) = before else {
             return;
         };
-        let new_levels = self.gpio[index].pad_levels();
+        let new_levels = self.levels[index];
         let new_drive = self.gpio[index].drive();
         if let Some(edges) = &mut self.pad_edges {
             for pin in 0..16 {
@@ -534,18 +548,41 @@ impl Stm32f103Bus {
     fn snapshot(&self) -> [PadState; 5] {
         std::array::from_fn(|i| self.pad_snapshot(i))
     }
-    fn finish_gpio(&mut self, i: usize, before: PadState) {
+    fn gpio_modes(&self, i: usize) -> [u32; 2] {
+        use crate::gpio::reg::{CRH, CRL};
+        [CRL, CRH].map(|reg| self.gpio[i].config(reg))
+    }
+
+    fn finish_gpio(&mut self, i: usize, before: PadState, mode_change: bool) {
         if let Some(reason) = self.gpio[i].unsupported() {
             self.unsupported = Some(reason.into());
         }
-        self.sync_timers();
-        self.rebuild_timer_routes();
+        if mode_change {
+            self.sync_timers();
+            self.rebuild_timer_routes();
+        }
+        // The host guard also exposes AF and debug overrides. Restore ownership
+        // even when the host left CRL and CRH alone.
         self.refresh_port(PortId::ALL[i]);
-        self.capture_inputs(false);
-        self.record_pad_edges(i, before, self.now);
-        self.exti.sample_port(i, self.gpio[i].pad_levels());
-        self.adc_exti_events();
+        self.sample_port(i, before, mode_change);
     }
+
+    fn sample_port(&mut self, i: usize, before: PadState, mode_change: bool) {
+        let levels = self.gpio[i].pad_levels();
+        let changed = self.levels[i] ^ levels;
+        self.levels[i] = levels;
+        if mode_change || changed != 0 {
+            self.capture_inputs(i, (!mode_change).then_some(changed), false);
+        }
+        if changed != 0 {
+            self.record_pad_edges(i, before, self.now);
+            let pending = self.exti.read(crate::exti::reg::PR);
+            self.exti.sample_port(i, levels);
+            self.sample_exti_irq |= self.exti.read(crate::exti::reg::PR) != pending;
+            self.adc_exti_events();
+        }
+    }
+
     fn refresh_port(&mut self, port: PortId) {
         let mut outputs = [None; 16];
         for id in TimId::ALL {
@@ -616,15 +653,52 @@ impl Stm32f103Bus {
         self.rebuild_timer_routes();
         for p in PortId::ALL {
             self.refresh_port(p);
-            self.record_pad_edges(p.index(), before[p.index()], self.now);
         }
-        self.capture_inputs(true);
         self.sample_exti();
+        for (i, pad) in before.into_iter().enumerate() {
+            self.capture_inputs(i, None, true);
+            self.record_pad_edges(i, pad, self.now);
+        }
     }
     fn sample_exti(&mut self) {
-        let levels = std::array::from_fn(|i| self.gpio[i].pad_levels());
-        self.exti.sample(&levels, &self.afio.exti_codes());
+        self.levels = self.gpio.each_ref().map(GpioPort::pad_levels);
+        let pending = self.exti.read(crate::exti::reg::PR);
+        self.exti.sample(&self.levels, &self.afio.exti_codes());
+        self.sample_exti_irq |= self.exti.read(crate::exti::reg::PR) != pending;
         self.adc_exti_events();
+    }
+    pub(crate) fn invalidate_irq_lines(&mut self) {
+        self.sample_flash = true;
+        self.sample_exti_irq = true;
+        self.sample_rcc = true;
+        self.sample_usart = true;
+        self.sample_adc = true;
+        self.sample_dma = true;
+        self.sample_tim = true;
+    }
+
+    pub(crate) fn sample_io_lines(&mut self, nvic: &mut crate::nvic::Nvic) {
+        // RM0008 Table 63. NVIC retains the levels between source changes.
+        if self.sample_exti_irq {
+            for irq in [1, 6, 7, 8, 9, 10, 23, 40, 41, 42] {
+                nvic.set_line(irq, self.exti_irq(irq));
+            }
+            self.sample_exti_irq = false;
+        }
+        if self.sample_flash {
+            self.sample_flash = false;
+            nvic.set_line(4, self.flash_if.irq_line());
+        }
+        if self.sample_rcc {
+            self.sample_rcc = false;
+            nvic.set_line(5, self.rcc.irq_line());
+        }
+        if self.sample_usart {
+            self.sample_usart = false;
+            for (i, u) in self.usart.iter().enumerate() {
+                nvic.set_line(37 + i, u.irq_line());
+            }
+        }
     }
     /// Consume the latched WFE event independently of interrupt delivery.
     pub fn take_exti_event(&mut self) -> bool {
@@ -639,6 +713,7 @@ impl Stm32f103Bus {
         let index = id.index();
         GpioMut {
             before: self.pad_snapshot(index),
+            modes: self.gpio_modes(index),
             bus: self,
             index,
         }
@@ -671,6 +746,7 @@ impl Stm32f103Bus {
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.events_dirty.set(true);
+        self.sample_usart = true;
         &mut self.usart[id.index()]
     }
 
@@ -771,6 +847,8 @@ impl Stm32f103Bus {
         }
     }
     fn refresh_rcc(&mut self) {
+        self.sample_rcc = true;
+        self.sample_usart = true;
         self.refresh_adc();
         self.sample_dma = true;
         self.events_dirty.set(true);
@@ -851,7 +929,7 @@ impl Stm32f103Bus {
             Target::Tim(i, o) => {
                 let (value, changed) = self.tim[i].read_with_change(o & !3, self.now);
                 if changed {
-                    self.events_dirty.set(true);
+                    self.invalidate_timers();
                     self.sample_tim = true;
                 }
                 value
@@ -867,6 +945,7 @@ impl Stm32f103Bus {
             Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
             Target::Usart(i, o) => {
                 self.events_dirty.set(true);
+                self.sample_usart = true;
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Dbg(o) => self.dbg.read(o & !3),
@@ -882,6 +961,7 @@ impl Stm32f103Bus {
         let (byte_count, lanes) = access_lanes(address, width);
         match target {
             Target::Flash(_) => {
+                self.sample_flash = true;
                 self.flash_if.set_pgerr();
                 return Ok(());
             }
@@ -906,6 +986,7 @@ impl Stm32f103Bus {
                 }
             }
             Target::FlashIf(o) => {
+                self.sample_flash = true;
                 if let Some(reason) = self.flash_if.write(o & !3, value, lanes) {
                     self.unsupported = Some(reason.into());
                 }
@@ -914,30 +995,50 @@ impl Stm32f103Bus {
                 }
             }
             Target::Tim(i, o) => {
-                let before = self.snapshot();
+                let affects_pads = !matches!(o & !3, tim_reg::SR | tim_reg::DIER);
+                let before = affects_pads.then(|| self.snapshot());
                 if let Some(reason) = self.tim[i].write(o & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason.into());
                 }
                 if o & !3 == tim_reg::EGR {
                     self.adc_cc_events(i, ((value & lanes) >> 1) as u8 & 15);
                 }
-                if matches!(o & !3, tim_reg::SR | tim_reg::DIER) {
-                    self.sample_tim = true;
-                    self.events_dirty.set(true);
-                } else {
+                if let Some(before) = before {
                     self.refresh_pads(before);
+                } else {
+                    self.sample_tim = true;
+                    // SR is absent from the update, compare and output schedules.
+                    if o & !3 == tim_reg::DIER {
+                        self.invalidate_timers();
+                    }
                 }
             }
             Target::Adc(i, o) => self.write_adc(i, o & !3, value, lanes),
             Target::Dma(o) => self.write_dma(o & !3, value, lanes),
+            Target::Gpio(i, o)
+                if matches!(
+                    o & !3,
+                    crate::gpio::reg::ODR | crate::gpio::reg::BSRR | crate::gpio::reg::BRR
+                ) =>
+            {
+                // ODR/BSRR/BRR can change pull direction but never AF ownership.
+                let before = self.pad_snapshot(i);
+                self.gpio[i].write(o & !3, value, lanes);
+                self.sample_port(i, before, false);
+            }
             Target::Gpio(i, o) => self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes),
             Target::Usart(i, o) => {
-                let before = self.snapshot();
                 let reg = o & !3;
+                // Only UE/TE and CLKEN can change TX/CK ownership.
+                let before =
+                    matches!(reg, usart::reg::CR1 | usart::reg::CR2).then(|| self.snapshot());
                 self.events_dirty.set(true);
+                self.sample_usart = true;
                 self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
                 self.route_completed_tx();
-                self.refresh_pads(before);
+                if let Some(before) = before {
+                    self.refresh_pads(before);
+                }
                 self.service_dma(false);
             }
             Target::Pwr(o) => self.pwr.write(o & !3, value, lanes),
@@ -955,6 +1056,7 @@ impl Stm32f103Bus {
                 self.refresh_pads(before);
             }
             Target::Exti(o) => {
+                self.sample_exti_irq = true;
                 self.exti.write(o & !3, value, lanes);
                 self.adc_exti_events();
             }
@@ -1054,9 +1156,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
-        self.sample_adc = true;
-        self.sample_dma = true;
-        self.sample_tim = true;
+        self.invalidate_irq_lines();
         for timer in &mut self.tim {
             timer.rebuild_caches();
         }
@@ -1066,5 +1166,6 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
         for port in PortId::ALL {
             self.refresh_port(port);
         }
+        self.levels = self.gpio.each_ref().map(GpioPort::pad_levels);
     }
 }

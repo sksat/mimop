@@ -32,7 +32,7 @@ impl Stm32f103Bus {
         }
         let clocked = self.controller_clocked(0);
         let lines = std::array::from_fn(|i| clocked && self.dma.irq(i));
-        self.sample_dma = lines.contains(&true);
+        self.sample_dma = false;
         Some(lines)
     }
 
@@ -71,16 +71,17 @@ impl Stm32f103Bus {
     // Peripheral requests are sampled at their source. MEM2MEM and a TXE
     // reasserted by an empty shift register get a follow-up HCLK deadline.
     pub(super) fn service_dma(&mut self, due: bool) {
-        self.events_dirty.set(true);
-        self.dma_due = None;
-        if !self.controller_clocked(0) || self.unsupported.is_some() {
-            return;
+        let previous = self.dma_due.take();
+        if self.controller_clocked(0) && self.unsupported.is_none() {
+            if due || (0..7).any(|ch| self.dma_ready(ch, false)) {
+                dma_channel::service(self, 0);
+            }
+            if (0..7).any(|ch| self.dma_ready(ch, true)) {
+                self.dma_due = self.now.0.checked_add(1).map(Tick);
+            }
         }
-        if due || (0..7).any(|ch| self.dma_ready(ch, false)) {
-            dma_channel::service(self, 0);
-        }
-        if (0..7).any(|ch| self.dma_ready(ch, true)) {
-            self.dma_due = self.now.0.checked_add(1).map(Tick);
+        if previous != self.dma_due {
+            self.events_dirty.set(true);
         }
     }
 
@@ -145,6 +146,8 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
                 if self.clocked(UsartId::ALL[i].peripheral_id()) =>
             {
                 let (_, lanes) = access_lanes(address, width(n));
+                self.events_dirty.set(true);
+                self.sample_usart = true;
                 self.usart[i].write(usart::reg::DR, value, lanes, self.now);
                 Ok(())
             }

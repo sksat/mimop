@@ -21,8 +21,8 @@ impl Stm32f103Bus {
         if !self.sample_adc {
             return None;
         }
-        self.sample_adc = self.adc.iter().any(Adc::irq);
-        Some(self.sample_adc)
+        self.sample_adc = false;
+        Some(self.adc.iter().any(Adc::irq))
     }
 
     pub(super) fn refresh_adc(&mut self) {

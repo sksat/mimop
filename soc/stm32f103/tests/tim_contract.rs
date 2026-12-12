@@ -164,3 +164,88 @@ fn automatic_main_output_checks_pa9_contention_at_update() {
         reason.starts_with("unsupported:") && reason.contains("USART1") && reason.contains("TIM")
     );
 }
+
+#[test]
+fn shared_ti1_capture_tracks_pull_changes_across_restore() {
+    // RM0008 §15.3.6: direct IC1 and indirect IC2 share one TI1 edge detector input.
+    let mut s = common::program(&[0xe7fe]);
+    for (a, v) in [
+        (RCC_BASE + 24, 12),
+        (RCC_BASE + 28, 1),
+        (GPIOA_BASE, 0x4444_4448),
+        (GPIOA_BASE + 16, 1),
+        (TIM2_BASE + 44, 99),
+        (TIM2_BASE + 24, 0x201),
+        (TIM2_BASE + 32, 0x31),
+        (TIM2_BASE + 12, 6),
+        (TIM2_BASE, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(7));
+    let mut s = s.fork().unwrap();
+    s.cpu_write32(GPIOB_BASE + 16, 1).unwrap();
+    assert_eq!(s.cpu_read32(TIM2_BASE + 16).unwrap() & 6, 0);
+    s.cpu_write32(GPIOA_BASE + 20, 1).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.nvic_line[0], 1 << 28);
+    assert_eq!(s.cpu_read32(TIM2_BASE + 56).unwrap(), 7);
+    s.cpu_write32(GPIOA_BASE + 16, 1).unwrap();
+    assert_eq!(s.cpu_read32(TIM2_BASE + 52).unwrap(), 8);
+}
+
+#[test]
+fn pwm_drives_exti_between_timer_status_reads() {
+    let mut s = common::program(&[0xe7fe]);
+    for (a, v) in [
+        (RCC_BASE + 24, 4),
+        (RCC_BASE + 28, 1),
+        (GPIOA_BASE, 0x4444_444a),
+        (TIM2_BASE + 44, 9),
+        (TIM2_BASE + 52, 4),
+        (TIM2_BASE + 24, 0x60),
+        (TIM2_BASE + 32, 1),
+        (EXTI_BASE, 1),
+        (EXTI_BASE + 12, 1),
+        (TIM2_BASE, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for tick in [4, 14, 24] {
+        s.run_until(Tick(tick));
+        assert_eq!(s.snapshot().scs.nvic_line[0], 1 << 6);
+        // DDI 0403E B1.5.5: ICPR cannot permanently clear a held level.
+        s.cpu_write32(0xe000_e280, 1 << 6).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.cpu_read32(0xe000_e200).unwrap(), 1 << 6);
+        s.cpu_write32(EXTI_BASE + 20, 1).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.snapshot().scs.nvic_line[0], 0);
+        s.cpu_read32(TIM2_BASE + 16).unwrap();
+    }
+}
+
+#[test]
+fn remapping_ti1_primes_the_new_pin_and_releases_the_old_one() {
+    // RM0008 §9.3.8: partial TIM2 remap moves TI1 to PA15 after JTAG release.
+    let mut b = Stm32f103Bus::new(None);
+    b.gpio_mut(A).set_external(15, Some(true));
+    for (a, v) in [
+        (RCC_BASE + 24, 5),
+        (RCC_BASE + 28, 1),
+        (TIM2_BASE + 44, 99),
+        (TIM2_BASE + 24, 1),
+        (TIM2_BASE + 32, 3),
+        (TIM2_BASE, 1),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    b.set_now(Tick(5));
+    b.write32(&(), AFIO_BASE + 4, (2 << 24) | (1 << 8)).unwrap();
+    b.gpio_mut(A).set_external(0, Some(true));
+    b.gpio_mut(A).set_external(0, Some(false));
+    assert_eq!(b.read32(&(), TIM2_BASE + 16).unwrap() & 2, 0);
+    b.set_now(Tick(9));
+    b.gpio_mut(A).set_external(15, Some(false));
+    assert_eq!(b.read32(&(), TIM2_BASE + 52).unwrap(), 9);
+}

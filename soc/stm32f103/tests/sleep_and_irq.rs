@@ -222,3 +222,20 @@ fn usart2_rxne_line_drops_after_handler_reads_dr_at_same_tick_across_chunks() {
         assert_eq!(run(chunk), reference);
     }
 }
+
+#[test]
+fn pending_irq_survives_quiet_steps_until_cpsie() {
+    // PM0056 §2.1.3: clearing PRIMASK makes an already pending IRQ eligible.
+    let mut s = machine(&[0xbf00, 0xbf00, 0xb662, 0xe7fe]);
+    s.bus_mut()
+        .load_flash(22 * 4, &0x0800_0081u32.to_le_bytes());
+    s.cpu_mut().primask = true;
+    s.cpu_write32(0xe000_e100, 1 << 6).unwrap();
+    s.cpu_write32(0xe000_e200, 1 << 6).unwrap();
+    for _ in 0..3 {
+        assert!(s.step_one());
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+    }
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 22);
+}

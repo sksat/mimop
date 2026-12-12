@@ -1477,6 +1477,10 @@ STM32F103C8 (Blue Pill) の最初の E2E は HSI 8 MHz のまま USART1 で送�
 
 `Stm32f103Bus::next_event` は 1 命令に 3 回 USART を走査していた。F411 と同じく次の event の期限を cache し、期限が変わり得る操作で無効にする。`busy_loop` の `step_one` は 677.0 から 289.0 Ir/tick に下がった (F411 は 272.2 Ir/tick)。Ryzen 7 3700X 上でイメージを固定した `ubuntu:24.04` container を使って測った icount baseline は、`busy_loop` の `run_until` が 104.15、`step_one` が 289.03 Ir/tick である。`run_until` での `blink_systick` は 3.28 Ir/tick (poll の早送り 99.30%)、`clock72_irq` は 3.35 Ir/tick (sleep の早送り 99.83%) だった。
 
+TIM / DMA / ADC の接続後は、命令または batch の末尾でその tick までの期限を処理し、次の命令の前に割り込みを再評価するのは、外部からの変更、sleep、または保留中の例外がある場合に限る。PRIMASK などで配送を見送った例外は再評価の対象に残す。周辺の割り込み出力は変化し得るものだけを読み直し、ICPR で消した割り込みの再保留には NVIC が保持する入力レベルを使う。TIM の次の期限 (PWM の出力遷移と ADC の比較トリガを含む) はバス全体の期限と別に保持し、USART や DMA の期限だけが変わっても計算し直さない。
+
+入力キャプチャは CCMR / CCER、AFIO、GPIO の設定から port ごとに接続先の TI を求め、直接入力と間接入力が同じ TI を使う場合も 1 回だけ edge を渡す。ODR / BSRR / BRR の書き込みでは経路を組み直さず、PWM の期限でも出力先の port だけで pad の電位を比較する。電位の差分は入力キャプチャ、EXTI、edge 記録で共有する。これらの cache は保存せず、復元時に再構築する。
+
 icount の `stm32f103/freertos/run_until` は UART 入力を与えず、受信待ちの間の SysTick と idle の WFI を測る。`stm32f103/tim_pwm/run_until` は TIM2 の PWM 出力と update 割り込みを伴う WFI を測る。
 
 後続作業は Web UI のボード選択への追加である。
