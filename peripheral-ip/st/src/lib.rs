@@ -3,6 +3,7 @@
 //! IRQ/DMA request wiring, clocks, and bus decode.
 pub mod dma;
 pub mod gpio;
+pub mod serial;
 pub mod tim;
 pub mod usart;
 

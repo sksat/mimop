@@ -72,14 +72,7 @@ const CR1_WRITABLE: u32 = 0xbfff;
 const CR2_WRITABLE: u32 = 0x7f6f;
 const CR3_WRITABLE: u32 = 0x0fff;
 
-/// Completed transmit frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TxFrame {
-    /// Data bits as written; parity is not synthesized.
-    pub data: u16,
-    /// Exact final tick of the frame.
-    pub end: Tick,
-}
+pub use crate::serial::TxFrame;
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Shift {
     data: Option<u16>,
