@@ -1,0 +1,582 @@
+//! Single-core Cortex-M0+ machine. One instruction consumes one HCLK tick.
+use crate::elf::{ElfError, ElfLoadResult};
+use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
+use essiun_core::{
+    board::FaultPolicy,
+    bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    time::Tick,
+};
+use essiun_cortex_m::v6m::{
+    self, CortexM0Plus, CpuState,
+    decode_cache::DecodeCache,
+    fault::{self, FaultOutcome, SvcOutcome},
+    scs::{Exception, Scs},
+};
+
+#[derive(Debug, Default)]
+struct Mpu {
+    ctrl: u32,
+    rnr: u32,
+    rbar: [u32; 8],
+    rasr: [u32; 8],
+}
+impl Mpu {
+    fn read(&self, a: u32) -> Option<u32> {
+        Some(match a {
+            0xe000_ed90 => 0x800,
+            0xe000_ed94 => self.ctrl,
+            0xe000_ed98 => self.rnr,
+            0xe000_ed9c => self.rbar[self.rnr as usize],
+            0xe000_eda0 => self.rasr[self.rnr as usize],
+            _ => return None,
+        })
+    }
+    fn write(&mut self, a: u32, v: u32) -> Result<bool, ()> {
+        match a {
+            0xe000_ed90 => {}
+            0xe000_ed94 => {
+                self.ctrl = v & 7;
+                if self.ctrl & 1 != 0 {
+                    return Err(());
+                }
+            }
+            0xe000_ed98 => self.rnr = v & 7,
+            0xe000_ed9c => self.rbar[self.rnr as usize] = v,
+            0xe000_eda0 => self.rasr[self.rnr as usize] = v,
+            _ => return Ok(false),
+        };
+        Ok(true)
+    }
+}
+
+struct CpuBus<'a> {
+    bus: &'a mut Stm32g071Bus,
+    scs: &'a mut Scs<32>,
+    mpu: &'a mut Mpu,
+    now: u64,
+    ipsr: u8,
+    unsupported_mpu: bool,
+    unsupported_scs: Option<&'static str>,
+    touched_mmio: bool,
+}
+impl CpuBus<'_> {
+    fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
+        self.touched_mmio |= a >= 0x4000_0000;
+        if (0x4000_0000..0xe000_0000).contains(&a) {
+            self.bus.set_tick(Tick(self.now));
+        }
+        if a >= 0xe000_0000 {
+            if size != 4 || a & 3 != 0 {
+                return Err(BusError::Alignment {
+                    address: a,
+                    width: if size == 1 {
+                        AccessWidth::Byte
+                    } else if size == 2 {
+                        AccessWidth::HalfWord
+                    } else {
+                        AccessWidth::Word
+                    },
+                });
+            }
+            return self
+                .mpu
+                .read(a)
+                .or_else(|| self.scs.read_with_ipsr(a, self.now, self.ipsr))
+                .ok_or(BusError::Unmapped { address: a });
+        }
+        match size {
+            1 => self.bus.read8(&(), a).map(u32::from),
+            2 => self.bus.read16(&(), a).map(u32::from),
+            _ => self.bus.read32(&(), a),
+        }
+    }
+    fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), BusError> {
+        self.touched_mmio |= a >= 0x4000_0000;
+        if (0x4000_0000..0xe000_0000).contains(&a) {
+            self.bus.set_tick(Tick(self.now));
+        }
+        if a >= 0xe000_0000 {
+            if size != 4 || a & 3 != 0 {
+                return Err(BusError::Alignment {
+                    address: a,
+                    width: if size == 1 {
+                        AccessWidth::Byte
+                    } else if size == 2 {
+                        AccessWidth::HalfWord
+                    } else {
+                        AccessWidth::Word
+                    },
+                });
+            }
+            match self.mpu.write(a, v) {
+                Ok(true) => return Ok(()),
+                Err(()) => {
+                    self.unsupported_mpu = true;
+                    return Ok(());
+                }
+                _ => {}
+            }
+            if self.scs.write(a, v, self.now) {
+                if a == 0xe000_ed10 && v & 0x06 != 0 {
+                    self.unsupported_scs = Some("SCB SCR sleep control");
+                }
+                return Ok(());
+            }
+            return Err(BusError::Unmapped { address: a });
+        }
+        match size {
+            1 => self.bus.write8(&(), a, v as u8),
+            2 => self.bus.write16(&(), a, v as u16),
+            _ => self.bus.write32(&(), a, v),
+        }
+    }
+}
+impl BusAccessor<()> for CpuBus<'_> {
+    fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
+        self.read(a, 1).map(|v| v as u8)
+    }
+    fn read16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
+        self.read(a, 2).map(|v| v as u16)
+    }
+    fn read32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
+        self.read(a, 4)
+    }
+    fn write8(&mut self, _: &(), a: u32, v: u8) -> Result<(), BusError> {
+        self.write(a, 1, v as u32)
+    }
+    fn write16(&mut self, _: &(), a: u32, v: u16) -> Result<(), BusError> {
+        self.write(a, 2, v as u32)
+    }
+    fn write32(&mut self, _: &(), a: u32, v: u32) -> Result<(), BusError> {
+        self.write(a, 4, v)
+    }
+    fn probe(&self, _: &(), a: u32, w: AccessWidth, k: BusAccessKind) -> Result<(), BusError> {
+        if a >= 0xe000_0000 {
+            Ok(())
+        } else {
+            self.bus.probe(&(), a, w, k)
+        }
+    }
+}
+
+pub struct Stm32g071System {
+    cpu: CpuState<CortexM0Plus>,
+    bus: Stm32g071Bus,
+    scs: Scs<32>,
+    mpu: Mpu,
+    tick: Tick,
+    executed: u64,
+    halt: Option<String>,
+    hse_hz: Option<u32>,
+    fault_policy: FaultPolicy,
+    sleeping: bool,
+    event: bool,
+    observed_nvic_pending: u32,
+    observed_scb_pending: u32,
+    cache: DecodeCache,
+    cache_epoch: u64,
+    batched_ticks: u64,
+    sleep_ff_ticks: u64,
+    batch_exits: u64,
+}
+impl Stm32g071System {
+    pub fn new(hse_hz: Option<u32>) -> Self {
+        // TENMS assumes reset HSI16/HCLK=16 MHz with the RM0444 HCLK/8 reference.
+        Self {
+            cpu: CpuState::default(),
+            bus: Stm32g071Bus::new(hse_hz),
+            scs: Scs::new(8, 19_999),
+            mpu: Mpu::default(),
+            tick: Tick(0),
+            executed: 0,
+            halt: None,
+            hse_hz,
+            fault_policy: FaultPolicy::Deliver,
+            sleeping: false,
+            event: false,
+            observed_nvic_pending: 0,
+            observed_scb_pending: 0,
+            cache: DecodeCache::new(),
+            cache_epoch: 0,
+            batched_ticks: 0,
+            sleep_ff_ticks: 0,
+            batch_exits: 0,
+        }
+    }
+    pub fn cpu(&self) -> &CpuState<CortexM0Plus> {
+        &self.cpu
+    }
+    pub fn cpu_mut(&mut self) -> &mut CpuState<CortexM0Plus> {
+        &mut self.cpu
+    }
+    pub fn bus(&self) -> &Stm32g071Bus {
+        &self.bus
+    }
+    pub fn bus_mut(&mut self) -> &mut Stm32g071Bus {
+        &mut self.bus
+    }
+    pub fn scs(&self) -> &Scs<32> {
+        &self.scs
+    }
+    pub fn scs_mut(&mut self) -> &mut Scs<32> {
+        &mut self.scs
+    }
+    pub fn current_tick(&self) -> Tick {
+        self.tick
+    }
+    pub fn executed_instructions(&self) -> u64 {
+        self.executed
+    }
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.halt.as_deref()
+    }
+    pub fn is_halted(&self) -> bool {
+        self.halt.is_some()
+    }
+    pub fn sys_clk_hz(&self) -> u32 {
+        self.bus.hclk_hz()
+    }
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+    pub fn set_fault_policy(&mut self, p: FaultPolicy) {
+        self.fault_policy = p
+    }
+    pub fn load_elf(&mut self, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+        let mut staged = Stm32g071Bus::new(self.hse_hz);
+        let loaded = crate::elf::load_elf(&mut staged, data)?;
+        self.bus = staged;
+        self.tick = Tick(0);
+        self.executed = 0;
+        self.batched_ticks = 0;
+        self.sleep_ff_ticks = 0;
+        self.batch_exits = 0;
+        self.reset().map_err(ElfError::Reset)?;
+        Ok(loaded)
+    }
+    pub fn peek(&self, a: u32, size: usize) -> Option<u32> {
+        if a >= 0xe000_0000 {
+            if size != 4 || a & 3 != 0 {
+                return None;
+            }
+            self.mpu
+                .read(a)
+                .or_else(|| self.scs.peek_with_ipsr(a, self.tick.0, self.cpu.ipsr))
+        } else {
+            self.bus.peek(a, size)
+        }
+    }
+    pub fn snapshot(&self) -> Snapshot {
+        let (flash, sram) = self.bus.snapshot_bytes();
+        let (dma, dmamux, pin_tx) = self.bus.snapshot_peripherals();
+        let usart = std::array::from_fn(|i| {
+            std::array::from_fn(|r| self.bus.usart[i].config(r as u32 * 4).unwrap_or(0))
+        });
+        Snapshot {
+            cpu: self.cpu.clone(),
+            tick: self.tick.0,
+            executed: self.executed,
+            halt: self.halt.clone(),
+            scs: format!("{:?}", self.scs),
+            flash,
+            sram,
+            rcc: self.bus.rcc.registers(),
+            usart,
+            dma,
+            dmamux,
+            pin_tx,
+            bus_state: self.bus.snapshot_state(),
+            mpu: format!("{:?}", self.mpu),
+            sleeping: self.sleeping,
+            event: self.event,
+            observed_nvic_pending: self.observed_nvic_pending,
+            observed_scb_pending: self.observed_scb_pending,
+        }
+    }
+    pub fn reset(&mut self) -> Result<(), String> {
+        let sp = self
+            .bus
+            .read32(&(), 0)
+            .map_err(|e| format!("reset SP: {e:?}"))?;
+        let pc = self
+            .bus
+            .read32(&(), 4)
+            .map_err(|e| format!("reset PC: {e:?}"))?;
+        if pc & 1 == 0 {
+            return Err(format!("reset vector {pc:#010x} lacks Thumb bit"));
+        }
+        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
+        self.cpu = CpuState::default();
+        self.cpu.sp_main = sp;
+        self.cpu.pc = pc & !1;
+        self.cpu.epsr_t = true;
+        self.scs = Scs::new(8, 19_999);
+        self.mpu = Mpu::default();
+        self.cache.invalidate_all();
+        self.cache_epoch = self.bus.code_epoch();
+        self.halt = None;
+        self.sleeping = false;
+        self.event = false;
+        self.observed_nvic_pending = 0;
+        self.observed_scb_pending = 0;
+        self.sample_irqs();
+        Ok(())
+    }
+    fn sample_irqs(&mut self) {
+        for (i, line) in self.bus.exti_irq_lines().into_iter().enumerate() {
+            let irq = [5, 6, 7][i];
+            if line && !self.scs.nvic.is_active(irq) {
+                self.scs.nvic.set_pending(irq);
+            }
+        }
+        for (i, line) in self.bus.irq_lines().into_iter().enumerate() {
+            let irq = [27, 28, 29][i];
+            if line && !self.scs.nvic.is_active(irq) {
+                self.scs.nvic.set_pending(irq);
+            }
+        }
+        for i in 0..7 {
+            let irq = if i == 0 {
+                9
+            } else if i < 3 {
+                10
+            } else {
+                11
+            };
+            if self.bus.dma.irq(i) && !self.scs.nvic.is_active(irq) {
+                self.scs.nvic.set_pending(irq)
+            }
+        }
+        self.scs.nvic.clear_latch_dropped();
+    }
+    fn fault(&mut self, cause: String) {
+        if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+            self.halt = Some(cause);
+            return;
+        }
+        match fault::escalate_fault(&self.scs) {
+            FaultOutcome::PendHardFault => self.scs.scb.set_pending(Exception::HardFault),
+            FaultOutcome::Lockup => self.halt = Some(format!("lockup: {cause}")),
+        }
+    }
+    fn take_pending(&mut self) {
+        if let Some(e) = self.scs.highest_pending(self.cpu.primask) {
+            let ret = self.cpu.pc;
+            let result = v6m::exception::take_exception(
+                &mut self.cpu,
+                &mut self.bus,
+                &(),
+                &mut self.scs,
+                e,
+                ret,
+            );
+            if let Err(err) = result {
+                self.halt = Some(format!("exception entry {err:?}"));
+            }
+            if !self.cpu.epsr_t {
+                self.fault("invalid exception vector Thumb state".into())
+            }
+        }
+    }
+    fn requests(&mut self) {
+        let bits = self.cpu.take_requests();
+        if bits & CpuState::<CortexM0Plus>::EXC_RETURN_REQUEST != 0 {
+            let pc = self.cpu.pc;
+            let result = v6m::exception::return_exception(
+                &mut self.cpu,
+                &mut self.bus,
+                &(),
+                &mut self.scs,
+                pc,
+            );
+            if let Err(e) = result {
+                self.cpu.pc = self.cpu.exc_return_pc;
+                self.fault(format!("exception return {e:?}"));
+            }
+        }
+        if bits & CpuState::<CortexM0Plus>::SVC_REQUEST != 0 {
+            match fault::svc_outcome(&self.scs, self.cpu.primask) {
+                SvcOutcome::PendSvCall => self.scs.scb.set_pending(Exception::SvCall),
+                SvcOutcome::PendHardFault => self.fault("SVC priority".into()),
+                SvcOutcome::Lockup => self.halt = Some("lockup: SVC in HardFault or NMI".into()),
+            }
+        }
+        if bits & CpuState::<CortexM0Plus>::SEV_REQUEST != 0 {
+            self.event = true;
+            self.sleeping = false
+        }
+        if bits & CpuState::<CortexM0Plus>::WFE_REQUEST != 0 {
+            if self.event {
+                self.event = false
+            } else {
+                self.sleeping = true
+            }
+        }
+        if bits & CpuState::<CortexM0Plus>::WFI_REQUEST != 0 {
+            self.sleeping = true
+        }
+    }
+    fn service_boundary(&mut self) -> bool {
+        if self.halt.is_some() {
+            return false;
+        }
+        if self.scs.peek(0xe000_ed10, self.tick.0).unwrap_or(0) & 0x06 != 0 {
+            self.halt = Some("unsupported STM32G071 SCB SCR sleep control".into());
+            return false;
+        }
+        if self.scs.scb.take_sysreset_request() {
+            if let Err(e) = self.reset() {
+                self.halt = Some(e);
+            }
+            return true;
+        }
+        self.bus.set_tick(self.tick);
+        self.bus.sample_exti_edges();
+        if self.bus.take_exti_event() {
+            self.event = true;
+            self.sleeping = false;
+        }
+        self.scs.advance(self.tick.0);
+        self.sample_irqs();
+        if self.scs.peek(0xe000_ed10, self.tick.0).unwrap_or(0) & 0x10 != 0
+            && (self.scs.nvic.pending() & !self.observed_nvic_pending != 0
+                || self.scs.scb.pending() & !self.observed_scb_pending != 0)
+        {
+            self.event = true;
+            self.sleeping = false;
+        }
+        if self.sleeping && self.scs.highest_pending_for_wake().is_some() {
+            self.sleeping = false;
+        }
+        if !self.sleeping {
+            self.take_pending();
+        }
+        self.observed_nvic_pending = self.scs.nvic.pending();
+        self.observed_scb_pending = self.scs.scb.pending();
+        false
+    }
+    fn execute_cached(&mut self) -> bool {
+        if self.cache_epoch != self.bus.code_epoch() {
+            self.cache.invalidate_all();
+            self.cache_epoch = self.bus.code_epoch();
+        }
+        let before_mask = self.cpu.primask;
+        let pc = self.cpu.pc;
+        let mut wrapper = CpuBus {
+            bus: &mut self.bus,
+            scs: &mut self.scs,
+            mpu: &mut self.mpu,
+            now: self.tick.0,
+            ipsr: self.cpu.ipsr,
+            unsupported_mpu: false,
+            unsupported_scs: None,
+            touched_mmio: false,
+        };
+        let decoded = if let Some((insn, width)) = self.cache.lookup(pc) {
+            Ok((insn.clone(), width))
+        } else {
+            v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).inspect(|(insn, width)| {
+                self.cache.insert(pc, insn.clone(), *width);
+            })
+        };
+        let result = decoded.and_then(|(insn, width)| {
+            v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), &insn, width)
+        });
+        let touched = wrapper.touched_mmio;
+        if wrapper.unsupported_mpu {
+            self.halt = Some("unsupported STM32G071 MPU ENABLE".into());
+        }
+        if let Some(s) = wrapper.unsupported_scs {
+            self.halt = Some(format!("unsupported STM32G071 {s}"));
+        }
+        self.executed += 1;
+        let requested = self.cpu.has_requests();
+        if requested {
+            self.requests();
+        }
+        if let Err(e) = result {
+            self.fault(format!("CPU fault {e:?}"));
+        }
+        if let Some(s) = self.bus.take_halt_reason() {
+            self.halt = Some(s);
+        }
+        self.tick.0 += 1;
+        touched || requested || before_mask != self.cpu.primask || self.halt.is_some()
+    }
+    pub fn step_one(&mut self) -> bool {
+        if self.service_boundary() {
+            return self.halt.is_none();
+        }
+        if self.halt.is_some() {
+            return false;
+        }
+        if self.sleeping {
+            self.tick.0 += 1;
+        } else {
+            self.execute_cached();
+        }
+        self.service_boundary();
+        self.halt.is_none()
+    }
+    pub fn run_until(&mut self, limit: Tick) {
+        if self.tick >= limit || self.halt.is_some() {
+            return;
+        }
+        self.service_boundary();
+        while self.tick < limit && self.halt.is_none() {
+            let end = limit
+                .0
+                .min(self.bus.next_event().map_or(u64::MAX, |t| t.0))
+                .min(self.scs.systick.next_fire())
+                .max(self.tick.0 + 1);
+            if self.sleeping {
+                let before = self.tick.0;
+                self.tick.0 = end;
+                self.sleep_ff_ticks += end - before;
+                self.service_boundary();
+                continue;
+            }
+            let before = self.tick.0;
+            loop {
+                let exit = self.execute_cached();
+                if exit || self.tick.0 >= end {
+                    break;
+                }
+            }
+            self.batched_ticks += self.tick.0 - before;
+            self.batch_exits += 1;
+            self.service_boundary();
+        }
+    }
+    pub fn batched_ticks(&self) -> u64 {
+        self.batched_ticks
+    }
+    pub fn sleep_ff_ticks(&self) -> u64 {
+        self.sleep_ff_ticks
+    }
+    pub fn batch_exits(&self) -> u64 {
+        self.batch_exits
+    }
+    pub fn inject_rx_on_pin(&mut self, port: crate::gpio::PortId, pin: usize, data: u16) -> bool {
+        self.bus.inject_rx_on_pin(port, pin, data, self.tick)
+    }
+    pub fn push_rx_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        at: Tick,
+    ) -> bool {
+        self.bus.push_rx_on_pin(port, pin, data, at)
+    }
+    pub fn push_rx_error_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        self.bus.push_rx_error_on_pin(port, pin, data, error, at)
+    }
+}

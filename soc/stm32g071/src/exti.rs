@@ -1,0 +1,109 @@
+//! G0 EXTI GPIO edge and pending model (RM0444 EXTI chapter).
+
+#[derive(Debug, Clone)]
+pub struct Exti {
+    rtsr: u32,
+    ftsr: u32,
+    swier: u32,
+    rpr: u32,
+    fpr: u32,
+    exticr: [u32; 4],
+    imr: u32,
+    emr: u32,
+    prev: [u16; 5],
+    event: bool,
+}
+impl Default for Exti {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Exti {
+    pub fn new() -> Self {
+        Self {
+            rtsr: 0,
+            ftsr: 0,
+            swier: 0,
+            rpr: 0,
+            fpr: 0,
+            exticr: [0; 4],
+            imr: 0xfff8_0000,
+            emr: 0,
+            prev: [0; 5],
+            event: false,
+        }
+    }
+    pub fn read(&self, o: u32) -> u32 {
+        match o {
+            0 => self.rtsr,
+            4 => self.ftsr,
+            8 => self.swier,
+            12 => self.rpr,
+            16 => self.fpr,
+            0x60..=0x6c if o & 3 == 0 => self.exticr[((o - 0x60) / 4) as usize],
+            0x80 => self.imr,
+            0x84 => self.emr,
+            _ => 0,
+        }
+    }
+    pub fn write(&mut self, o: u32, value: u32, lanes: u32) {
+        let merge = |old, mask| essiun_st_ip::merge(old, value, lanes, mask);
+        match o {
+            0 => self.rtsr = merge(self.rtsr, 0x7ffff),
+            4 => self.ftsr = merge(self.ftsr, 0x7ffff),
+            8 => {
+                let set = value & lanes & 0x7ffff & !self.swier;
+                self.swier |= set;
+                self.rpr |= set;
+                self.event |= set & self.emr != 0;
+            }
+            12 => {
+                self.rpr &= !(value & lanes & 0x7ffff);
+                self.swier &= !(value & lanes & 0x7ffff);
+            }
+            16 => self.fpr &= !(value & lanes & 0x7ffff),
+            0x60..=0x6c if o & 3 == 0 => {
+                let i = ((o - 0x60) / 4) as usize;
+                self.exticr[i] = merge(self.exticr[i], u32::MAX);
+            }
+            0x80 => self.imr = merge(self.imr, 0xffff_ffff),
+            0x84 => self.emr = merge(self.emr, 0xfeaf_ffff),
+            _ => {}
+        }
+    }
+    pub fn sample(&mut self, levels: [u16; 5]) {
+        for pin in 0..16 {
+            let port = (self.exticr[pin / 4] >> ((pin % 4) * 8)) & 15;
+            let index = match port {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                5 => 4,
+                _ => continue,
+            };
+            let bit = 1u16 << pin;
+            let was = self.prev[index] & bit != 0;
+            let now = levels[index] & bit != 0;
+            if now && !was && self.rtsr & u32::from(bit) != 0 {
+                self.rpr |= u32::from(bit);
+                self.event |= self.emr & u32::from(bit) != 0;
+            }
+            if was && !now && self.ftsr & u32::from(bit) != 0 {
+                self.fpr |= u32::from(bit);
+                self.event |= self.emr & u32::from(bit) != 0;
+            }
+        }
+        self.prev = levels;
+    }
+    pub fn irq_lines(&self) -> [bool; 3] {
+        let pending = (self.rpr | self.fpr) & self.imr;
+        [pending & 3 != 0, pending & 12 != 0, pending & 0xfff0 != 0]
+    }
+    pub fn take_event(&mut self) -> bool {
+        std::mem::take(&mut self.event)
+    }
+    pub fn set_previous(&mut self, levels: [u16; 5]) {
+        self.prev = levels;
+    }
+}

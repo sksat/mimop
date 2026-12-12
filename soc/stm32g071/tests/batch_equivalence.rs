@@ -1,0 +1,200 @@
+use essiun_core::time::Tick;
+use essiun_stm32g071::system::Stm32g071System;
+use proptest::prelude::*;
+
+#[test]
+fn chunking_equals_single_steps() {
+    let mut a = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    a.bus_mut().load_flash(0, &image);
+    a.reset().unwrap();
+    let mut b = Stm32g071System::new(None);
+    b.bus_mut().load_flash(0, &image);
+    b.reset().unwrap();
+    for _ in 0..30 {
+        a.step_one();
+    }
+    b.run_until(Tick(7));
+    b.run_until(Tick(21));
+    b.run_until(Tick(30));
+    assert_eq!(a.snapshot(), b.snapshot());
+}
+
+#[test]
+fn zero_length_run_keeps_boundary_state() {
+    let mut s = Stm32g071System::new(None);
+    s.scs_mut()
+        .scb
+        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+    let before = s.snapshot();
+    s.run_until(Tick(0));
+    assert_eq!(s.snapshot(), before);
+}
+
+proptest! {
+    #[test]
+    fn random_chunking_matches_step_one(chunks in prop::collection::vec(1u8..12,1..20), wait in any::<bool>()) {
+        let mut image=vec![0xff;0x100];
+        image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+        image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+        image[0x40..0x44].copy_from_slice(if wait {&[0x30,0xbf,0xfe,0xe7]}else{&[0x00,0xbf,0xfe,0xe7]});
+        let build=||{let mut s=Stm32g071System::new(None);s.bus_mut().load_flash(0,&image);s.reset().unwrap();s};
+        let mut a=build();let mut b=build();
+        let limit:u64=chunks.iter().map(|x|*x as u64).sum();
+        for _ in 0..limit {a.step_one();}
+        let mut tick=0;
+        for chunk in chunks {tick+=chunk as u64;b.run_until(Tick(tick))}
+        prop_assert_eq!(a.snapshot(),b.snapshot());
+    }
+}
+
+fn dma_systick_machine() -> Stm32g071System {
+    use essiun_core::bus::BusAccessor;
+    use essiun_stm32g071::dma_map;
+    let mut s = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    image[15 * 4..15 * 4 + 4].copy_from_slice(&0x0800_0081u32.to_le_bytes());
+    image[0x80..0x82].copy_from_slice(&[0x70, 0x47]);
+    s.bus_mut().load_flash(0, &image);
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    b.write32(&(), 0x4002_1034, 1).unwrap();
+    b.write32(&(), 0x4002_1038, 1).unwrap();
+    b.write32(&(), 0x4002_103c, 1 << 17).unwrap();
+    b.write32(&(), 0x5000_0000, 0xebff_ffef).unwrap();
+    b.write32(&(), 0x5000_0020, 1 << 8).unwrap();
+    b.write32(&(), 0x4000_440c, 16).unwrap();
+    b.write32(&(), 0x4000_4408, 1 << 7).unwrap();
+    b.write32(&(), 0x4000_4400, 1 | 1 << 3).unwrap();
+    b.load_sram(0, b"AB");
+    b.write32(&(), 0x4002_0800, dma_map::USART2_TX as u32)
+        .unwrap();
+    b.write32(&(), 0x4002_0010, 0x4000_4428).unwrap();
+    b.write32(&(), 0x4002_0014, 0x2000_0000).unwrap();
+    b.write32(&(), 0x4002_000c, 2).unwrap();
+    b.write32(&(), 0x4002_0008, 1 | 1 << 4 | 1 << 7).unwrap();
+    s.scs_mut().write(0xe000_e014, 31, 0);
+    s.scs_mut().write(0xe000_e010, 7, 0);
+    s
+}
+
+#[test]
+fn usart_dma_and_systick_boundaries_match_chunks() {
+    let mut a = dma_systick_machine();
+    let mut b = dma_systick_machine();
+    for _ in 0..500 {
+        a.step_one();
+    }
+    for limit in [7, 31, 63, 128, 250, 500] {
+        b.run_until(Tick(limit))
+    }
+    assert_eq!(a.snapshot(), b.snapshot());
+    assert_eq!(
+        a.bus_mut()
+            .take_tx_on_pin(essiun_stm32g071::gpio::PortId::A, 2),
+        b.bus_mut()
+            .take_tx_on_pin(essiun_stm32g071::gpio::PortId::A, 2)
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(6))]
+    #[test]
+    fn dma_systick_random_chunking(chunks in prop::collection::vec(1u8..25, 2..10)) {
+        let mut steps = dma_systick_machine();
+        let mut batches = dma_systick_machine();
+        let limit: u64 = chunks.iter().map(|&x| u64::from(x)).sum();
+        for _ in 0..limit { steps.step_one(); }
+        let mut elapsed = 0;
+        for chunk in chunks { elapsed += u64::from(chunk); batches.run_until(Tick(elapsed)); }
+        prop_assert_eq!(steps.snapshot(), batches.snapshot());
+        prop_assert_eq!(steps.bus_mut().take_tx_on_pin(essiun_stm32g071::gpio::PortId::A, 2),
+            batches.bus_mut().take_tx_on_pin(essiun_stm32g071::gpio::PortId::A, 2));
+    }
+}
+
+#[test]
+fn cached_sram_code_is_invalidated_after_host_and_cpu_writes() {
+    let mut s = Stm32g071System::new(None);
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+    s.bus_mut().load_flash(0, &image);
+    s.bus_mut().load_sram(0, &[1, 0x20, 0xfe, 0xe7]);
+    s.reset().unwrap();
+    s.step_one();
+    assert_eq!(s.cpu().r[0], 1);
+    s.bus_mut().load_sram(0, &[2, 0x20]);
+    s.cpu_mut().pc = 0x2000_0000;
+    s.step_one();
+    assert_eq!(s.cpu().r[0], 2);
+    use essiun_core::bus::BusAccessor;
+    s.bus_mut().write16(&(), 0x2000_0000, 0x2003).unwrap();
+    s.cpu_mut().pc = 0x2000_0000;
+    s.step_one();
+    assert_eq!(s.cpu().r[0], 3);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn interrupt_sleep_and_sram_chunking(scenario in 0u8..4, chunks in prop::collection::vec(1u8..20, 2..10)) {
+        let build = || {
+            let mut s = Stm32g071System::new(None);
+            let mut image = vec![0xff; 0x200];
+            image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+            let reset = if scenario == 3 { 0x2000_0001u32 } else { 0x0800_0041u32 };
+            image[4..8].copy_from_slice(&reset.to_le_bytes());
+            image[0x40..0x46].copy_from_slice(match scenario {
+                1 => &[0x30, 0xbf, 0xfe, 0xe7, 0, 0],
+                2 => &[0x00, 0xdf, 0x00, 0xbf, 0xfe, 0xe7],
+                _ => &[0x00, 0xbf, 0xfe, 0xe7, 0, 0],
+            });
+            for vector in [11, 14, 15, 44] {
+                image[vector*4..vector*4+4].copy_from_slice(&0x0800_0081u32.to_le_bytes());
+            }
+            image[0x80..0x82].copy_from_slice(&[0x70, 0x47]);
+            if scenario == 0 {
+                for (i, insn) in [0x4802u16, 0x2141, 0x6281, 0x2109, 0x6001, 0x4770].iter().enumerate() {
+                    image[0x80+i*2..0x82+i*2].copy_from_slice(&insn.to_le_bytes());
+                }
+                image[0x8c..0x90].copy_from_slice(&0x4000_4400u32.to_le_bytes());
+            }
+            s.bus_mut().load_flash(0, &image);
+            if scenario == 3 { s.bus_mut().load_sram(0, &[0x05, 0x20, 0xfe, 0xe7]); }
+            s.reset().unwrap();
+            match scenario {
+                0 => {
+                    use essiun_core::bus::BusAccessor;
+                    s.scs_mut().write(0xe000_e100, 1 << 28, 0);
+                    s.bus_mut().write32(&(), 0x4002_1034, 1).unwrap();
+                    s.bus_mut().write32(&(), 0x4002_103c, 1 << 17).unwrap();
+                    s.bus_mut().write32(&(), 0x5000_0000, 0xebff_ffef).unwrap();
+                    s.bus_mut().write32(&(), 0x5000_0020, 1 << 8).unwrap();
+                    s.bus_mut().write32(&(), 0x4000_440c, 16).unwrap();
+                    s.bus_mut().write32(&(), 0x4000_4400, 1 | 1 << 3 | 1 << 7).unwrap();
+                }
+                1 => {
+                    s.scs_mut().write(0xe000_e014, 7, 0);
+                    s.scs_mut().write(0xe000_e010, 7, 0);
+                }
+                2 => { s.scs_mut().write(0xe000_ed04, 1 << 28, 0); }
+                _ => {}
+            }
+            s
+        };
+        let mut steps = build();
+        let mut batches = build();
+        let limit: u64 = chunks.iter().map(|&x| u64::from(x)).sum();
+        for _ in 0..limit { steps.step_one(); }
+        let mut elapsed = 0;
+        for chunk in chunks { elapsed += u64::from(chunk); batches.run_until(Tick(elapsed)); }
+        prop_assert_eq!(steps.snapshot(), batches.snapshot());
+    }
+}

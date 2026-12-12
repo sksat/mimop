@@ -1,0 +1,27 @@
+[package]
+name = "essiun-stm32g071"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/essiun-stm32g071"
+description = "STM32G071RB SoC emulator (Cortex-M0+) for essiun"
+keywords = ["stm32", "stm32g071", "emulator", "embedded"]
+categories = ["emulators", "embedded"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+serde = { workspace = true }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
+essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
+
+[dev-dependencies]
+proptest = { workspace = true }
+roxmltree = "0.21.2"
+essiun-testkit = { path = "../../testkit" }

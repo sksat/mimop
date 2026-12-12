@@ -1,0 +1,96 @@
+use essiun_core::bus::{BusAccessor, BusError};
+use essiun_stm32g071::bus::Stm32g071Bus;
+
+#[test]
+fn memory_bounds_and_boot_alias() {
+    let mut b = Stm32g071Bus::new(None);
+    b.load_flash(0, &[1, 2, 3, 4]);
+    assert_eq!(b.read32(&(), 0).unwrap(), 0x0403_0201);
+    assert_eq!(b.read32(&(), 0x0800_0000).unwrap(), 0x0403_0201);
+    assert!(matches!(
+        b.read8(&(), 0x0802_0000),
+        Err(BusError::Unmapped { .. })
+    ));
+    b.write8(&(), 0x2000_8fff, 0xa5).unwrap();
+    assert_eq!(b.read8(&(), 0x2000_8fff).unwrap(), 0xa5);
+    assert!(matches!(
+        b.read8(&(), 0x2000_9000),
+        Err(BusError::Unmapped { .. })
+    ));
+}
+
+#[test]
+fn gpio_lanes_brr_and_gate() {
+    let mut b = Stm32g071Bus::new(None);
+    assert_eq!(b.read32(&(), 0x5000_0000).unwrap(), 0);
+    b.write32(&(), 0x4002_1034, 1).unwrap();
+    assert_eq!(b.read32(&(), 0x5000_0000).unwrap(), 0xebff_ffff);
+    b.write8(&(), 0x5000_0014, 0xff).unwrap();
+    b.write16(&(), 0x5000_0028, 0x000f).unwrap();
+    assert_eq!(b.read32(&(), 0x5000_0014).unwrap(), 0x00f0);
+}
+
+#[test]
+fn flash_write_sets_pgserr_and_unlock_requires_both_keys() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x0800_0000, 0).unwrap();
+    assert_eq!(b.read32(&(), 0x0800_0000).unwrap(), 0xffff_ffff);
+    assert_ne!(b.read32(&(), 0x4002_2010).unwrap() & (1 << 7), 0);
+    b.write32(&(), 0x4002_2008, 0x4567_0123).unwrap();
+    assert_ne!(b.read32(&(), 0x4002_2014).unwrap() & (1 << 31), 0);
+    b.write32(&(), 0x4002_2008, 0xcdef_89ab).unwrap();
+    assert_eq!(b.read32(&(), 0x4002_2014).unwrap() & (1 << 31), 0);
+    b.write32(&(), 0x4002_2014, 1).unwrap();
+    assert!(b.halt_reason().unwrap().contains("FLASH programming"));
+}
+
+#[test]
+fn holes_and_known_unimplemented_blocks_are_distinct() {
+    let mut b = Stm32g071Bus::new(None);
+    assert!(matches!(
+        b.read32(&(), 0x6000_0000),
+        Err(BusError::Unmapped { .. })
+    ));
+    assert_eq!(b.read32(&(), 0x4002_1800).unwrap(), 0);
+    assert_eq!(b.halt_reason(), None);
+}
+
+#[test]
+fn peripheral_reset_clears_registers_and_blocks_writes_while_asserted() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002_1034, 1).unwrap();
+    b.write32(&(), 0x5000_0014, 0xff).unwrap();
+    b.write32(&(), 0x4002_1024, 1).unwrap();
+    assert_eq!(b.read32(&(), 0x5000_0014).unwrap(), 0);
+    b.write32(&(), 0x5000_0014, 0xaa).unwrap();
+    b.write32(&(), 0x4002_1024, 0).unwrap();
+    assert_eq!(b.read32(&(), 0x5000_0014).unwrap(), 0);
+}
+
+#[test]
+fn pwr_and_syscfg_reset_restore_power_on_state() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002_103c, 1 << 28).unwrap();
+    b.write32(&(), 0x4002_1040, 1).unwrap();
+    b.write32(&(), 0x4000_7000, 2 << 9).unwrap();
+    b.write32(&(), 0x4001_0000, 1 << 8).unwrap();
+    b.write32(&(), 0x4002_102c, 1 << 28).unwrap();
+    b.write32(&(), 0x4002_1030, 1).unwrap();
+    b.write32(&(), 0x4002_102c, 0).unwrap();
+    b.write32(&(), 0x4002_1030, 0).unwrap();
+    assert_eq!(b.read32(&(), 0x4000_7000).unwrap(), 0x200);
+    assert_eq!(b.read32(&(), 0x4001_0000).unwrap(), 0);
+}
+
+#[test]
+fn peek_does_not_consume_usart_rx_data() {
+    use essiun_core::time::Tick;
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002_103c, 1 << 17).unwrap();
+    b.write32(&(), 0x4000_440c, 16).unwrap();
+    b.write32(&(), 0x4000_4400, 1 | 1 << 2).unwrap();
+    b.usart[1].inject_rx(0x41, Tick(0));
+    assert_eq!(b.peek(0x4000_4424, 4), Some(0x41));
+    assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x41);
+    assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0);
+}

@@ -1260,6 +1260,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-stm32g071"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-cortex-m",
+ "essiun-st-ip",
+ "essiun-testkit",
+ "object 0.38.1",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
 name = "essiun-testkit"
 version = "0.1.0"
 dependencies = [

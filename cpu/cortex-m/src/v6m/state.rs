@@ -333,6 +333,9 @@ impl<P: V6mProfile> CpuState<P> {
     pub fn take_requests(&mut self) -> u8 {
         std::mem::take(&mut self.requests)
     }
+    pub fn has_requests(&self) -> bool {
+        self.requests != 0
+    }
 }
 
 impl<P: V6mProfile> Clone for CpuState<P> {

@@ -471,6 +471,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
         Some(self.r(offset))
     }
+    /// Side-effect-free register view, including the next received data item.
+    pub fn peek(&self, offset: u32) -> Option<u32> {
+        if offset == reg::RDR {
+            return Some(self.rx_fifo.front().copied().unwrap_or(0) as u32);
+        }
+        self.config(offset)
+    }
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32, now: Tick) {
         self.sync(now);
         if offset > reg::PRESC || !offset.is_multiple_of(4) {
@@ -631,6 +638,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     pub fn take_tx(&mut self) -> Vec<TxFrame> {
         std::mem::take(&mut self.tx)
+    }
+    /// A system reset drops USART state but leaves host frames already on the wire queued.
+    pub fn inherit_wire_input(&mut self, previous: &mut Self) {
+        self.rx = std::mem::take(&mut previous.rx);
     }
     pub fn tx_enabled(&self) -> bool {
         self.clock_enabled && self.enabled_tx()
