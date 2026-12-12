@@ -25,6 +25,17 @@ when the firmware uses them; otherwise supported boards show a quiet RTT
 capability note. All controls are reachable by Tab. Escape closes the debug
 drawer.
 
+The **Boot & MMIO** panel selects Strict or Lenient MMIO policy. Lenient
+tolerates unmodelled peripheral accesses; supported boards show first-access
+warnings. Arduino UNO tolerates them without per-register warnings. RP boards
+can run Direct ELF or boot through a user-supplied RP2040/RP2350 ROM into
+flash. ROM files are not bundled, uploaded, stored, or shared: their bytes
+stay only in this tab's memory and disappear on reload. The settings also
+reset to Strict and Direct ELF on reload. The RP2040 ROM contains mufplib,
+which Raspberry Pi licenses only for use on RP2040 devices; Mark Owen also
+offers it under GPLv2. Choose a licence that permits emulator use. The
+RP2350 ROM and its submodules are BSD-3-Clause licensed.
+
 ## Driving pins and recording inputs
 
 Once firmware is loaded, the GPIO pin labels on the board drawing are
@@ -81,6 +92,13 @@ same `.state` file as **Save state**; **Copy link without state** remains availa
 After **Load state** or opening a v2 link, recording and scenario export are
 disabled because recordings start from reset. **Reset** reloads the attached
 firmware and makes recording and scenario export available again.
+Nondefault MMIO or boot settings in a firmware link use v3. A v3 ROM link
+contains the ROM's SHA-256, never its bytes, and waits for a matching ROM or a
+Direct ELF choice before loading firmware. State links remain v2 because the
+state records these settings. Opening a v1 link resets this tab to Strict and
+Direct ELF; opening a v3 link replaces the tab's earlier settings with those
+specified by the link, using defaults for omitted fields. ROM links are valid
+only for RP boards.
 When the scenario was edited, opened from a link, or run in this session, **Include scenario** is checked by default. An untouched saved draft is excluded.
 Opening the link fills and opens the editor without running the scenario.
 
@@ -91,11 +109,14 @@ The state is stored in URL fragment parameters, for example:
 #v=1&board=pico&elf=<base64url(deflate-raw ELF bytes)>&name=blink.elf&speed=unlimited
 #v=1&board=pico&sample=rp2040-blink&scn=<base64url(deflate-raw UTF-8 TypeScript)>&speed=unlimited
 #v=2&board=pico&sample=rp2040-blink&st=<base64url(deflate-raw codec-1 state envelope)>&speed=unlimited
+#v=3&board=pico&sample=rp2040-blink&mmio=lenient&boot=rom&rom=<SHA-256>&speed=unlimited
 ```
 
 | Parameter | Meaning |
 |---|---|
-| `v` | Format version: `1` without state, `2` with state |
+| `v` | Format version: `1` for default firmware settings, `2` with state, `3` for nondefault firmware boot or MMIO settings |
+| `mmio` | v3 only: `lenient` (omitted means Strict) |
+| `boot`, `rom` | v3 only: `boot=rom&rom=<SHA-256>` requires an RP board and the matching user-supplied ROM; omitted means Direct ELF. v2 state links never carry these fields or `mmio` |
 | `board` | Board identifier |
 | `sample` | Bundled sample identifier, exclusive with `elf` |
 | `elf` | Base64url encoded raw-deflate ELF bytes, exclusive with `sample` |
