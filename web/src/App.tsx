@@ -42,6 +42,7 @@ import { BootMmioSettings } from "./components/BootMmioSettings";
 import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
 import { useSharedBootGate } from "./hooks/useSharedBootGate";
 import { RomFilePicker } from "./components/RomFilePicker";
+import { boardSoc } from "./boot/bootConfig";
 
 interface BoardArtProps {
   board: Board;
@@ -134,7 +135,8 @@ function Workbench({
   bootSession: BootSession;
 }) {
   const emu = useEmulatorWorker(board, bootSession);
-  const { incomingToApply, romMissing: linkRomMissing, requiredRom, bootDirect } = useSharedBootGate(incomingShare, emu, bootSession);
+  const { incomingToApply, romMissing: linkRomMissing, requiredRom, mismatch: linkRomMismatch, bootDirect } = useSharedBootGate(incomingShare, emu, bootSession);
+  const [romFileError, setRomFileError] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState(false);
   const [scenarioOpenRequest, setScenarioOpenRequest] = useState(0);
   const {
@@ -346,8 +348,9 @@ function Workbench({
           {shared.notice && (
             <SharedLinkNotice {...shared.notice} onDismiss={shared.dismiss} returnFocusTo={shareRef} />
           )}
-          {shared.needsRom && <div className="notice notice-info shared-rom-notice">Required boot ROM for shared state <RomFilePicker label="Select boot ROM" inputLabel="Shared state boot ROM file" onRom={emu.setBootRomForRestore} /></div>}
-          {linkRomMissing && <div className="notice notice-info shared-rom-notice" role="status">This link requires boot ROM {requiredRom?.slice(0, 12)}. Select that ROM to load the firmware. <button type="button" disabled={emu.bootSettingBusy || loadBusy} onClick={bootDirect}>Boot direct instead</button></div>}
+          {shared.needsRom && <div className="notice notice-info shared-rom-notice">Required boot ROM for shared state <RomFilePicker label="Select boot ROM" inputLabel="Shared state boot ROM file" expectedSize={boardSoc(board) === "rp2040" ? 16384 : 32768} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); emu.setBootRomForRestore(bytes); }} /></div>}
+          {linkRomMissing && <div className="notice notice-info shared-rom-notice" role="status">This link requires boot ROM {requiredRom?.slice(0, 12)}. Select that ROM to load the firmware. <RomFilePicker label="Select boot ROM" inputLabel="Link boot ROM file" expectedSize={boardSoc(board) === "rp2040" ? 16384 : 32768} disabled={emu.bootSettingBusy || loadBusy} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); emu.setBootRom(bytes); }} /> {linkRomMismatch && <span>Selected ROM {linkRomMismatch.slice(0, 12)} does not match the link&apos;s {requiredRom?.slice(0, 12)}.</span>} <button type="button" disabled={emu.bootSettingBusy || loadBusy} onClick={bootDirect}>Boot direct instead</button></div>}
+          {romFileError && <p role="alert">{romFileError}</p>}
           {emu.sampleError && (
             <div className="notice notice-error" role="alert">
               <span>{emu.sampleError}</span>

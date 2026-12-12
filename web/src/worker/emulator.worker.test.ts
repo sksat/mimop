@@ -209,6 +209,7 @@ describe("Boot & MMIO worker protocol", () => {
     handle({ type: "restore_state", data: new Uint8Array([9]) });
     expect(bridge.restore_state).not.toHaveBeenCalled();
     expect(events.some((event) => event.type === "state_error" && /Select that ROM/.test(event.message))).toBe(true);
+    expect(events).toContainEqual(expect.objectContaining({ type: "state_error", requiredBootRom: { sha256: "a".repeat(64), known: null } }));
   });
   it("accepts a ROM for a later restore when no firmware is attached", () => {
     const events: WorkerEvent[] = [];
@@ -629,6 +630,45 @@ describe("scenario worker", () => {
     handle({ type: "reset" });
     expect(scenario.step_one).toHaveBeenCalledOnce();
     expect(scenario.load_elf).toHaveBeenCalledTimes(2);
+  });
+
+  it("replays session MMIO and ROM onto a scenario bridge before loading firmware", async () => {
+    const events: WorkerEvent[] = [];
+    const sha256 = "a".repeat(64);
+    const info = { soc: "rp2040", sha256, known: null, version: 3, stepping: "B2" };
+    const config = { mmio: "strict", bootRom: null as typeof info | null };
+    const ordinary = createMockBridge({
+      set_mmio_policy: vi.fn((policy: string) => { config.mmio = policy; }),
+      set_boot_rom: vi.fn(() => { config.bootRom = info; return JSON.stringify(info); }),
+      config_json: vi.fn(() => JSON.stringify(config)),
+    });
+    const calls: string[] = [];
+    const candidate = {
+      ...createMockBridge({
+        set_mmio_policy: vi.fn(() => calls.push("mmio")),
+        set_boot_rom: vi.fn(() => { calls.push("rom"); return JSON.stringify(info); }),
+        load_elf: vi.fn(() => calls.push("load")),
+        config_json: vi.fn(() => JSON.stringify(config)),
+        mmio_policy: vi.fn(() => "lenient"),
+      }),
+      scenario_start: vi.fn(() => JSON.stringify({ status: "done", tick: 0, passed: true, outcome: {}, text: "", log: [] })),
+      scenario_resume: vi.fn(), scenario_stop: vi.fn(),
+    };
+    const handle = createHandler((event) => events.push(event), (() => ordinary) as CreateEmulator, async () => ({ create: () => candidate as unknown as ScenarioBridgeLike, compile: () => '{"ok":true}', types: () => "" }));
+    const rom = new Uint8Array(16384);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "set_mmio_policy", policy: "lenient" });
+    handle({ type: "set_boot_rom", data: rom });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "scenario_run", source: "", seed: "0" });
+    await vi.waitFor(() => expect(events.some((event) => event.type === "scenario_done")).toBe(true));
+    expect(calls.slice(0, 3)).toEqual(["mmio", "rom", "load"]);
+    expect(candidate.set_mmio_policy).toHaveBeenCalledWith("lenient");
+    expect(candidate.set_boot_rom).toHaveBeenCalledWith(rom);
+    expect(events).toContainEqual(expect.objectContaining({ type: "boot_config", config: { mmio: "lenient", bootRom: info } }));
+    handle({ type: "reset" });
+    expect(candidate.load_elf).toHaveBeenCalledTimes(2);
+    expect(candidate.config_json).toHaveBeenCalled();
   });
 
   it("compiles and serves board types while a scenario owns the emulator", async () => {

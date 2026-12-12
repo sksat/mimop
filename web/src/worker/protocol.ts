@@ -146,7 +146,7 @@ export type WorkerEvent =
    */
   | { type: "load_done"; rtt: boolean | null }
   | { type: "state_saved"; requestId: number; bytes: Uint8Array; tick: number }
-  | { type: "state_error"; requestId?: number; message: string }
+  | { type: "state_error"; requestId?: number; message: string; requiredBootRom?: { sha256: string; known: string | null } }
   | { type: "state_restored"; epoch: number; tick: number; firmware: string | null; rtt: boolean | null }
   | { type: "error"; message: string }
   | { type: "warning"; message: string; epoch: number }

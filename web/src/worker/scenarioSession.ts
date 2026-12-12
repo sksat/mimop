@@ -17,6 +17,10 @@ export interface ScenarioSessionContext {
   get uartEpoch(): number;
   set uartEpoch(value: number);
   get lastGoodElf(): Uint8Array | null;
+  get bootRomBytes(): Uint8Array | null;
+  postBootConfig(): void;
+  resetWarningCursor(): void;
+  pollMmioWarnings(): void;
   get running(): boolean;
   get timerId(): ReturnType<typeof setTimeout> | null;
   set timerId(value: ReturnType<typeof setTimeout> | null);
@@ -82,6 +86,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.stopScheduling();
     ctx.drainUart();
     ctx.drainRtt();
+    ctx.pollMmioWarnings();
     postHostDrives();
     ctx.post({
       type: "scenario_done",
@@ -114,6 +119,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       const result = JSON.parse(
         scenarioBridge.scenario_resume(scenarioBatchSize),
       ) as Record<string, unknown>;
+      ctx.pollMmioWarnings();
       if (result.status === "done") {
         finishScenario(result);
         return;
@@ -188,6 +194,12 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       if (!candidate) {
         candidate = module.create(ctx.board);
         try {
+          const config = ctx.emu.config_json ? JSON.parse(ctx.emu.config_json()) as { mmio: string; bootRom: unknown } : { mmio: "strict", bootRom: null };
+          candidate.set_mmio_policy?.(config.mmio);
+          if (config.bootRom) {
+            if (!ctx.bootRomBytes) throw new Error("Configured boot ROM bytes are unavailable for scenario reload.");
+            candidate.set_boot_rom?.(ctx.bootRomBytes);
+          }
           candidate.load_elf(ctx.lastGoodElf);
         } catch (error) {
           try { candidate.free(); } catch { /* The module may be poisoned. */ }
@@ -205,6 +217,8 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       }
       // scenario_start reloads firmware; the transition begins a fresh UART generation.
       ctx.uartEpoch += 1;
+      ctx.resetWarningCursor();
+      ctx.postBootConfig();
       ctx.post({ type: "recording", epoch: ctx.uartEpoch, state: "invalid", reason: "a scenario ran; press Reset to record again" });
       ctx.discardAllUartTx();
       ctx.emu.drain_rtt_string();

@@ -974,6 +974,27 @@ mod tests {
     }
 
     #[test]
+    fn lenient_mmio_warning_is_exposed_for_unmodelled_pico_register() {
+        let mut elf = flash_elf();
+        elf[24..28].copy_from_slice(&0x2000_0009u32.to_le_bytes());
+        elf[60..64].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+        elf[64..68].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+        elf[88..92].copy_from_slice(&0x2000_0009u32.to_le_bytes());
+        elf[92..94].copy_from_slice(&0x4901u16.to_le_bytes());
+        elf[94..96].copy_from_slice(&0x6008u16.to_le_bytes());
+        elf[96..98].copy_from_slice(&0xe7feu16.to_le_bytes());
+        elf[100..104].copy_from_slice(&0x4006_c000u32.to_le_bytes());
+        let mut web = WebSystem::new("pico").unwrap();
+        web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        web.load_elf(&elf).unwrap();
+        for _ in 0..3 {
+            web.step_one();
+        }
+        assert!(web.lenient_mmio_warning_count() > 0);
+        assert!(web.lenient_mmio_warnings_json(0).contains("4006c000"));
+    }
+
+    #[test]
     fn boot_and_mmio_survive_firmware_reload() {
         let mut web = WebSystem::new("pico").unwrap();
         let elf = flash_elf();

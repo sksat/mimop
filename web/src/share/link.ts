@@ -141,7 +141,7 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   const state: SharedState = { v: version === "2" ? 2 : version === "3" ? 3 : 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key) || (version === "2" && key === "adc")))] };
   if (version === "3") {
     if (params.has("st")) throw new ShareLinkError("State links must use v2.");
-    try { Object.assign(state, decodeV3BootParams(params)); }
+    try { Object.assign(state, decodeV3BootParams(params, board)); }
     catch (error) { throw new ShareLinkError(error instanceof Error ? error.message : String(error)); }
   }
   if (version === "2") {

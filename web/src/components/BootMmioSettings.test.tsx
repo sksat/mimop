@@ -19,9 +19,35 @@ describe("BootMmioSettings", () => {
     fireEvent.click(screen.getByText("Boot & MMIO"));
     fireEvent.change(screen.getByRole("combobox", { name: "MMIO policy" }), { target: { value: "lenient" } });
     expect(base.onMmio).toHaveBeenCalledWith("lenient");
-    const file = new File([new Uint8Array([1, 2, 3])], "boot.bin");
+    const bytes = new Uint8Array(16384); bytes.set([1, 2, 3]);
+    const file = new File([bytes], "boot.bin");
     fireEvent.change(screen.getByLabelText("Boot ROM file"), { target: { files: [file] } });
-    await waitFor(() => expect(onRom).toHaveBeenCalledWith(new Uint8Array([1, 2, 3])));
+    await waitFor(() => expect(onRom).toHaveBeenCalledWith(bytes));
+  });
+  it("rejects a wrong sized ROM before reading it", async () => {
+    const onRom = vi.fn();
+    render(<BootMmioSettings {...base} onRom={onRom} />);
+    fireEvent.click(screen.getByText("Boot & MMIO"));
+    fireEvent.change(screen.getByLabelText("Boot ROM file"), { target: { files: [new File([new Uint8Array(3)], "bad.bin")] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("16384 bytes");
+    expect(onRom).not.toHaveBeenCalled();
+  });
+  it("shows a read error when a correctly sized file cannot be read", async () => {
+    const onRom = vi.fn();
+    render(<BootMmioSettings {...base} onRom={onRom} />);
+    fireEvent.click(screen.getByText("Boot & MMIO"));
+    const file = new File([new Uint8Array(16384)], "boot.bin");
+    vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error("read failed"));
+    fireEvent.change(screen.getByLabelText("Boot ROM file"), { target: { files: [file] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not read");
+    expect(onRom).not.toHaveBeenCalled();
+  });
+  it("shows the matching SoC licence note", () => {
+    const { rerender } = render(<BootMmioSettings {...base} />);
+    fireEvent.click(screen.getByText("Boot & MMIO"));
+    expect(screen.getByText(/Mark Owen also offers them under GPLv2/)).toBeVisible();
+    rerender(<BootMmioSettings {...base} board="pico2" />);
+    expect(screen.getByText(/pico-bootrom-rp2350 and its submodules.*BSD-3-Clause/)).toBeVisible();
   });
   it("shows unknown identity and pending versus active settings", () => {
     const { rerender } = render(<BootMmioSettings {...base} config={{ mmio: "lenient", bootRom: rom }} />);
@@ -38,5 +64,6 @@ describe("BootMmioSettings", () => {
     expect(screen.getByRole("combobox", { name: "MMIO policy" })).toBeDisabled();
     expect(screen.getByText("Attach firmware first")).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Boot mode" })).not.toBeInTheDocument();
+    expect(screen.getByText(/without per-register warnings/)).toBeVisible();
   });
 });

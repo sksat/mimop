@@ -776,13 +776,14 @@ impl Stm32f411System {
             MmioPolicy::Strict
         }
     }
-    /// Return first-access diagnostics recorded by lenient MMIO mode.
+    /// Number of distinct lenient MMIO accesses recorded.
     pub fn lenient_mmio_warning_count(&self) -> usize {
         self.lenient_mmio
             .as_deref()
             .map_or(0, |mmio| mmio.warnings().len())
     }
 
+    /// Return lenient MMIO diagnostics starting at an index.
     pub fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
         self.lenient_mmio.as_deref().map_or_else(Vec::new, |mmio| {
             mmio.warnings()
@@ -794,6 +795,7 @@ impl Stm32f411System {
         })
     }
 
+    /// Return first-access diagnostics recorded by lenient MMIO mode.
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.lenient_mmio
             .as_deref()

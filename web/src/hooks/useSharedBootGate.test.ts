@@ -39,6 +39,13 @@ describe("useSharedBootGate", () => {
     rerender();
     expect(result.current.incomingToApply).toBe(romLink);
   });
+  it("keeps a mismatching ROM link blocked and reports both hashes", () => {
+    const wrong = { ...info, sha256: "b".repeat(64) };
+    const { result, emu } = setup(romLink, undefined, { bytes: new Uint8Array(16384), info: wrong });
+    expect(result.current.romMissing).toBe(true);
+    expect(result.current.mismatch).toBe(wrong.sha256);
+    expect(emu.setBootRom).not.toHaveBeenCalled();
+  });
   it("boot direct clears the ROM and opens after acknowledgment", () => {
     const { result, rerender, emu } = setup(romLink, { mmio: "strict", bootRom: { ...info, sha256: "b".repeat(64) } });
     act(() => result.current.bootDirect());

@@ -27,6 +27,7 @@ function fixture(start: object, resumes: object[] = [], compiled: object = { ok:
     get board() { return "pico"; },
     get uartEpoch() { return epoch; }, set uartEpoch(value) { epoch = value; },
     get lastGoodElf() { return new Uint8Array([1]); },
+    get bootRomBytes() { return null; }, postBootConfig: vi.fn(), resetWarningCursor: vi.fn(), pollMmioWarnings: vi.fn(),
     get running() { return false; },
     get timerId() { return timerId; }, set timerId(value) { timerId = value; },
     get targetSpeed() { return "unlimited" as const; },

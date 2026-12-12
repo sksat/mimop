@@ -51,7 +51,7 @@ export function formatTick(tick: number, hz: number): string {
 export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sysClkHz: number; endTick: number; pinLabel?: (pin: number) => string | undefined; liveBoot?: LiveBoot }): string {
   const lines = [
     `// Recorded in the essiun web UI on ${opts.board} (${opts.sysClkHz} Hz). Replays each input at its recorded tick.`,
-    ...(replayFlags(opts.liveBoot) ? [`// Replay with: essiun run <firmware> --board ${opts.board}${replayFlags(opts.liveBoot)}`] : []),
+    `// Replay with: essiun run <firmware> --board ${opts.board} --scenario <file>${replayFlags(opts.liveBoot)}`,
     'import type { Scenario } from "essiun-scenario";',
     `export default async function (s: Scenario<${quoted(opts.board)}>) {`,
     `  const HZ = ${opts.sysClkHz}n;`,

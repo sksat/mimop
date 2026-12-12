@@ -14,7 +14,7 @@ describe("recording export", () => {
   it("includes live boot and MMIO flags in TOML and scenario guidance", () => {
     const liveBoot = { mode: "rom-flash" as const, mmio: "lenient" as const, soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     expect(toInputScriptToml([], { board: "pico", liveBoot })).toContain("--mmio lenient --boot rom-flash --bootrom <bootrom.bin>");
-    expect(toScenarioTs([], { board: "pico", sysClkHz: 125_000_000, endTick: 0, liveBoot })).toContain("--mmio lenient --boot rom-flash --bootrom <bootrom.bin>");
+    expect(toScenarioTs([], { board: "pico", sysClkHz: 125_000_000, endTick: 0, liveBoot })).toContain("--scenario <file> --mmio lenient --boot rom-flash --bootrom <bootrom.bin> --stepping B2");
   });
   it("exports ADC values as TOML floats and integer millivolt scenario calls", () => {
     const adc: RecordedInput[] = [0, 1, 1650, 3000, 3300, 5000].map((millivolts) => ({ tick: 0, action: { kind: "adc", channel: 2, millivolts } }));
@@ -33,6 +33,7 @@ describe("recording export", () => {
   });
   it("writes the pico scenario with one wait per tick", () => {
     expect(toScenarioTs(entries, { board: "pico", sysClkHz: 125000000, endTick: 250000, pinLabel: () => "GP2" })).toBe(`// Recorded in the essiun web UI on pico (125000000 Hz). Replays each input at its recorded tick.
+// Replay with: essiun run <firmware> --board pico --scenario <file>
 import type { Scenario } from "essiun-scenario";
 export default async function (s: Scenario<"pico">) {
   const HZ = 125000000n;

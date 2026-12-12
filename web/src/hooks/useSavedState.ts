@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { getBoardInfo } from "../boards";
 import type { Board } from "../wasm";
 import { MAX_STATE_BYTES } from "../share/link";
+import { RequiredBootRomError, requiredRomMismatch } from "../boot/requiredRom";
+import { boardSoc } from "../boot/bootConfig";
 import { peekStateEnvelope } from "../share/stateEnvelope";
 
 export function stateFileName(board: Board, tick: number): string {
@@ -22,7 +24,8 @@ export function useSavedState(board: Board, saveState: (compressed: boolean) => 
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ bytes: Uint8Array; sha: string } | null>(null);
   useEffect(() => {
-    if (!pending || !bootRomSha?.startsWith(pending.sha) || !restoreReady) return;
+    if (!pending || !bootRomSha || !restoreReady) return;
+    if (bootRomSha !== pending.sha) return;
     let active = true;
     void restoreState(pending.bytes).then(() => { if (active) { setPending(null); setError(null); } }).catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
@@ -48,12 +51,10 @@ export function useSavedState(board: Board, saveState: (compressed: boolean) => 
       validateStateFile(bytes, board);
       try { await restoreState(bytes); }
       catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        const sha = /boot ROM ([0-9a-f]{12})/.exec(message)?.[1];
-        if (sha) setPending({ bytes, sha: sha });
+        if (cause instanceof RequiredBootRomError) setPending({ bytes, sha: cause.requiredBootRom.sha256 });
         throw cause;
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }, [board, restoreState]);
-  return { save, load, error, needsRom: !!pending, selectRom, dismissError: () => { setError(null); setPending(null); } };
+  return { save, load, error: pending && bootRomSha && bootRomSha !== pending.sha ? requiredRomMismatch(pending.sha, bootRomSha) : error, needsRom: !!pending, expectedRomSize: boardSoc(board) === "rp2040" ? 16384 : 32768, selectRom, dismissError: () => { setError(null); setPending(null); } };
 }

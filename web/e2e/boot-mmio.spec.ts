@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 
 const firmwareDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/firmware");
 const manifestPath = path.join(firmwareDir, "manifest.json");
@@ -45,6 +46,48 @@ function flashElf() {
   buffer.writeUInt32LE(0x10000009, 88);
   return { name: "flash.elf", mimeType: "application/octet-stream", buffer };
 }
+
+function unmodelledMmioElf() {
+  const elf = flashElf();
+  const buffer = elf.buffer;
+  buffer.writeUInt32LE(0x20000009, 24);
+  buffer.writeUInt32LE(0x20000000, 60);
+  buffer.writeUInt32LE(0x20000000, 64);
+  buffer.writeUInt32LE(0x20000009, 88);
+  buffer.writeUInt16LE(0x4901, 92);
+  buffer.writeUInt16LE(0x6008, 94);
+  buffer.writeUInt16LE(0xe7fe, 96);
+  buffer.writeUInt32LE(0x4006c000, 100);
+  return { ...elf, name: "mmio.elf" };
+}
+
+test("lenient MMIO records the first unmodelled register access", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(unmodelledMmioElf());
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.getByText("Boot & MMIO", { exact: true }).click();
+  await page.getByRole("combobox", { name: "MMIO policy" }).selectOption("lenient");
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Step", exact: true }).click();
+  const warnings = page.getByText(/MMIO warnings \([1-9]\d*\)/);
+  await expect(warnings).toBeVisible();
+  await warnings.click();
+  await expect(page.getByText(/4006c000/i)).toBeVisible();
+});
+
+test("a matching synthetic ROM opens a v3 firmware link", async ({ page }) => {
+  const rom = syntheticRom();
+  const sha = createHash("sha256").update(rom.buffer).digest("hex");
+  const elf = flashElf();
+  const encoded = deflateRawSync(elf.buffer).toString("base64url");
+  await page.goto(`/#v=3&board=pico&boot=rom&rom=${sha}&elf=${encoded}&name=flash.elf&speed=unlimited`);
+  await expect(page.getByRole("status").filter({ hasText: "This link requires boot ROM" })).toBeVisible();
+  await page.getByLabel("Link boot ROM file").setInputFiles(rom);
+  await expect(page.getByRole("status").filter({ hasText: "This link requires boot ROM" })).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await expect(page.getByText("ROM boot (B2)")).toBeVisible();
+});
 
 test("lenient MMIO reloads a sample and displays its live badge", async ({ page }) => {
   test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");

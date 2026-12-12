@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { useSavedState } from "../hooks/useSavedState";
 import { RomFilePicker } from "./RomFilePicker";
 
@@ -13,6 +13,7 @@ interface Props {
 
 export function StateControls({ loaded, wasmReady = true, running, scenarioRunning, loadInProgress = false, state }: Props) {
   const input = useRef<HTMLInputElement>(null);
+  const [romFileError, setRomFileError] = useState<string | null>(null);
   const commonReason = !wasmReady ? "Wait for the emulator to load" : loadInProgress ? "Wait for the firmware to load" : running ? "Pause the emulator first" : scenarioRunning ? "Stop the scenario first" : undefined;
   const saveReason = commonReason ?? (!loaded ? "Load firmware or a state first" : undefined);
   return (
@@ -54,7 +55,8 @@ export function StateControls({ loaded, wasmReady = true, running, scenarioRunni
       {state.error && (
         <div role="alert" className="notice notice-error">
           {state.error}
-          {state.needsRom && state.selectRom && <RomFilePicker label="Select required boot ROM" inputLabel="Required boot ROM file" onRom={state.selectRom} />}
+          {state.needsRom && state.selectRom && <RomFilePicker label="Select required boot ROM" inputLabel="Required boot ROM file" expectedSize={state.expectedRomSize} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); state.selectRom?.(bytes); }} />}
+          {romFileError && <span>{romFileError}</span>}
           <button type="button" aria-label="Dismiss state error" onClick={state.dismissError}>Dismiss</button>
         </div>
       )}

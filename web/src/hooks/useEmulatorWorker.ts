@@ -16,6 +16,7 @@ import { deriveEmulatorUiState } from "./emulatorUiState";
 import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scenarioMessageAccepted, type ScenarioClientAction } from "./scenarioClient";
 import { firmwareLoadError, type MmioPolicy } from "../boot/bootConfig";
 import { useBootChannel } from "./useBootChannel";
+import { RequiredBootRomError } from "../boot/requiredRom";
 import type { BootSession } from "./useBootSettings";
 
 export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
@@ -392,7 +393,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           break;
         }
         case "state_error": {
-          const failure = new Error(event.message);
+          const failure = event.requiredBootRom ? new RequiredBootRomError(event.message, event.requiredBootRom) : new Error(event.message);
           if (event.requestId !== undefined) {
             pendingSavesRef.current.get(event.requestId)?.reject(failure);
             pendingSavesRef.current.delete(event.requestId);

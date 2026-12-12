@@ -68,8 +68,8 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
   const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario, withState = includeState) => {
     flushSync(() => setStatus({ kind: "idle" }));
     const state: SharedState = { v: 1, board, speed: targetSpeed };
-    const mmio = bootConfig?.mmio ?? liveBoot?.mmio;
-    const rom = bootConfig?.bootRom ?? (liveBoot?.mode === "rom-flash" ? liveBoot : null);
+    const mmio = loaded ? liveBoot?.mmio : bootConfig?.mmio;
+    const rom = loaded ? (liveBoot?.mode === "rom-flash" ? liveBoot : null) : bootConfig?.bootRom;
     if (mmio === "lenient" || rom) {
       state.v = 3;
       if (mmio === "lenient") state.mmio = "lenient";

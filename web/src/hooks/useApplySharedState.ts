@@ -7,6 +7,7 @@ import type { BoardInputAction } from "../worker/protocol";
 import type { InputCapabilities } from "../recording/types";
 import { adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts } from "../components/board/adcInput";
 import type { BootConfig } from "../boot/bootConfig";
+import { RequiredBootRomError, requiredRomMismatch } from "../boot/requiredRom";
 
 interface Loader {
   loadSampleById: (id: string) => Promise<Sample | false>;
@@ -51,7 +52,7 @@ export function useApplySharedState(
   const [dismissed, setDismissed] = useState(false);
   const [appliedReady, setAppliedReady] = useState(false);
   const [restored, setRestored] = useState<{ firmware: string | null; tick: number; sampleTitle?: string; fetchError?: string } | null>(null);
-  const [pendingRomRestore, setPendingRomRestore] = useState<{ shaPrefix: string; bytes: Uint8Array; firmware?: { name: string; bytes: Uint8Array }; sampleTitle?: string; sample?: Sample } | null>(null);
+  const [pendingRomRestore, setPendingRomRestore] = useState<{ sha: string; bytes: Uint8Array; firmware?: { name: string; bytes: Uint8Array }; sampleTitle?: string; sample?: Sample } | null>(null);
   const restoreState = emu.restoreState;
   const bootRomSha = emu.bootConfig?.bootRom?.sha256;
   const restoreBusy = emu.loadInProgress;
@@ -93,8 +94,7 @@ export function useApplySharedState(
         })().catch((error) => {
           if (!mounted.current) return;
           const message = error instanceof Error ? error.message : String(error);
-          const shaPrefix = /boot ROM ([0-9a-f]{12})/.exec(message)?.[1];
-          if (shaPrefix) setPendingRomRestore({ shaPrefix, bytes: state.state!, firmware: pendingFirmware, sampleTitle: pendingSampleTitle, sample: pendingSample });
+          if (error instanceof RequiredBootRomError) setPendingRomRestore({ sha: error.requiredBootRom.sha256, bytes: state.state!, firmware: pendingFirmware, sampleTitle: pendingSampleTitle, sample: pendingSample });
           setAsyncError(message);
         });
       } else if (state.elf) {
@@ -116,7 +116,8 @@ export function useApplySharedState(
   }, [state, wasmReady, setTargetSpeed, loadSampleById, loadFile, setScenarioSource, emu.restoreState, fetchSampleById, rememberAttachedSample, rememberAttachedFile]);
 
   useEffect(() => {
-    if (!pendingRomRestore || !bootRomSha?.startsWith(pendingRomRestore.shaPrefix) || restoreBusy || !restoreState) return;
+    if (!pendingRomRestore || !bootRomSha || restoreBusy || !restoreState) return;
+    if (bootRomSha !== pendingRomRestore.sha) return;
     let active = true;
     void restoreState(pendingRomRestore.bytes, pendingRomRestore.firmware).then((result) => {
       if (!active) return;
@@ -142,7 +143,7 @@ export function useApplySharedState(
 
   let notice: Notice | null = null;
   if (state && wasmReady && appliedReady && !dismissed) {
-    const error = asyncError || emu.sampleError || emu.loadError;
+    const error = pendingRomRestore && bootRomSha && bootRomSha !== pendingRomRestore.sha ? requiredRomMismatch(pendingRomRestore.sha, bootRomSha) : asyncError || emu.sampleError || emu.loadError;
     const board = getBoardInfo(state.board).displayName;
     const speed = state.speed === undefined ? "" : `, speed ${state.speed === "unlimited" ? "unlimited" : `${state.speed}x`}`;
     const ignored = state.ignored?.length

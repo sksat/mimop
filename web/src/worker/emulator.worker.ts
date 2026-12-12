@@ -139,6 +139,7 @@ export function createHandler(
   let running = false;
   let warningCursor = 0;
   let liveMmio = "strict";
+  let bootRomBytes: Uint8Array | null = null;
   function postBootConfig() {
     if (!emu?.config_json || !emu.boot_info_json) return;
     liveMmio = emu.mmio_policy?.() ?? "strict";
@@ -205,6 +206,8 @@ export function createHandler(
     get board() { return board; },
     get uartEpoch() { return uartEpoch; }, set uartEpoch(value) { uartEpoch = value; },
     get lastGoodElf() { return lastGoodElf; },
+    get bootRomBytes() { return bootRomBytes; },
+    postBootConfig, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
     get running() { return running; },
     get timerId() { return timerId; }, set timerId(value) { timerId = value; },
     get targetSpeed() { return targetSpeed; },
@@ -763,8 +766,8 @@ export function createHandler(
           break;
         }
         try {
-          if (cmd.type === "set_boot_rom") parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data)));
-          if (cmd.type === "clear_boot_rom") emu.clear_boot_rom?.();
+          if (cmd.type === "set_boot_rom") { parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data))); bootRomBytes = cmd.data.slice(); }
+          if (cmd.type === "clear_boot_rom") { emu.clear_boot_rom?.(); bootRomBytes = null; }
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
           // A ROM for a pending restore is applied by that restore; reloading
@@ -807,13 +810,14 @@ export function createHandler(
             const requirements = parseStateRequirements(emu.state_requirements_json(cmd.data));
             const config = parseBootConfig(emu.config_json());
             if (requirements.bootRomSha256 && config.bootRom?.sha256 !== requirements.bootRomSha256) {
-              post({ type: "state_error", message: `This state was saved with boot ROM ${requirements.bootRomSha256.slice(0, 12)} (${requirements.bootRomKnown ?? "unknown"}). Select that ROM to load it.` });
+              post({ type: "state_error", message: `This state was saved with boot ROM ${requirements.bootRomSha256.slice(0, 12)} (${requirements.bootRomKnown ?? "unknown"}). Select that ROM to load it.`, requiredBootRom: { sha256: requirements.bootRomSha256, known: requirements.bootRomKnown } });
               break;
             }
           }
           drainUart();
           drainRtt();
           emu.restore_state(cmd.data);
+          if (emu.config_json && !parseBootConfig(emu.config_json()).bootRom) bootRomBytes = null;
           uartEpoch += 1;
           warningCursor = 0;
           clearPendingUartRx();

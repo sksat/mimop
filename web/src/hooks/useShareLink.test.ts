@@ -1,8 +1,9 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sample } from "../samples";
 import type { Board } from "../wasm";
 import { decodeShareFragment } from "../share/link";
+import { stateEnvelope } from "../share/stateEnvelopeFixture";
 import { useShareLink, type FirmwareSource } from "./useShareLink";
 
 const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2]);
@@ -208,3 +209,38 @@ describe("useShareLink", () => {
     expect(hook.result.current.status.kind).toBe("copied");
   });
 });
+
+{
+const rom = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
+const base = { board: "pico" as const, source: null, loaded: false, fileName: null, targetSpeed: "unlimited" as const, scenarioSource: "", scenarioTouched: false };
+
+describe("useShareLink boot settings", () => {
+  it("keeps default boot settings on v1", async () => {
+    const { result } = renderHook(() => useShareLink({ ...base, bootConfig: { mmio: "strict", bootRom: null } }));
+    await act(async () => { await result.current.shareWithoutFirmware(); });
+    expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=1") });
+  });
+  it("uses v1 defaults, v3 settings, and v2 for saved state", async () => {
+    const { result, rerender } = renderHook(({ loaded, withRom }) => useShareLink({ ...base, loaded, fileName: loaded ? "firmware.elf" : null, bootConfig: { mmio: "lenient", bootRom: withRom ? rom : null }, liveBoot: { mode: "rom-flash", mmio: "lenient", ...rom }, saveState: async () => ({ bytes: stateEnvelope(), tick: 1 }) }), { initialProps: { loaded: false, withRom: false } });
+    await act(async () => { await result.current.shareWithoutFirmware(); });
+    expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=3") });
+    expect(result.current.status).toMatchObject({ url: expect.stringContaining("mmio=lenient") });
+    rerender({ loaded: false, withRom: true });
+    await act(async () => { await result.current.shareWithoutFirmware(); });
+    expect(result.current.status).toMatchObject({ url: expect.stringContaining(`boot=rom&rom=${rom.sha256}`) });
+    rerender({ loaded: true, withRom: true });
+    act(() => result.current.setIncludeState(true));
+    await act(async () => { await result.current.shareWithoutFirmware(); });
+    expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=2") });
+    expect(result.current.status).not.toMatchObject({ url: expect.stringContaining("mmio=") });
+  });
+  it("shares the live settings while firmware is loaded", async () => {
+    const opts = { ...base, loaded: true, fileName: "firmware.elf", bootConfig: { mmio: "lenient" as const, bootRom: rom }, liveBoot: { mode: "direct" as const, mmio: "strict" as const } };
+    const { result } = renderHook(() => useShareLink(opts));
+    await act(async () => { await result.current.shareWithoutFirmware(); });
+    await waitFor(() => expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=1") }));
+    expect(result.current.status).not.toMatchObject({ url: expect.stringContaining("rom=") });
+  });
+});
+
+}

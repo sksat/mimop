@@ -47,7 +47,7 @@ export function parseStateRequirements(json: string): StateRequirements {
   return v as unknown as StateRequirements;
 }
 export function replayFlags(live?: LiveBoot | null): string {
-  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? " --boot rom-flash --bootrom <bootrom.bin>" : ""}`;
+  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --stepping ${live.stepping}` : ""}`;
 }
 
 export interface BootLinkSettings { mmio?: MmioPolicy; boot?: "rom"; rom?: string }
@@ -57,7 +57,7 @@ export function validateV3BootSettings(settings: BootLinkSettings): void {
   if (settings.boot !== undefined && settings.boot !== "rom") throw new Error("Invalid boot mode in shared link.");
   if ((settings.boot === "rom") !== (settings.rom !== undefined) || (settings.rom !== undefined && !/^[0-9a-f]{64}$/.test(settings.rom))) throw new Error("Invalid boot ROM SHA-256 in shared link.");
 }
-export function decodeV3BootParams(params: URLSearchParams): BootLinkSettings {
+export function decodeV3BootParams(params: URLSearchParams, board: Board): BootLinkSettings {
   const settings: BootLinkSettings = {};
   const mmio = params.get("mmio");
   const boot = params.get("boot");
@@ -66,6 +66,7 @@ export function decodeV3BootParams(params: URLSearchParams): BootLinkSettings {
   if (boot !== null) settings.boot = boot as "rom";
   if (rom !== null) settings.rom = rom;
   validateV3BootSettings(settings);
+  if (settings.boot === "rom" && boardSoc(board) === null) throw new Error("Boot ROM links require an RP board.");
   return settings;
 }
 export function encodeV3BootParams(settings: BootLinkSettings, params: URLSearchParams): void {

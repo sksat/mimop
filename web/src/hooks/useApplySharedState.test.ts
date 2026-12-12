@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Sample } from "../samples";
 import type { SharedState } from "../share/link";
 import { useApplySharedState } from "./useApplySharedState";
+import { RequiredBootRomError } from "../boot/requiredRom";
+import { stateEnvelope } from "../share/stateEnvelopeFixture";
 
 const sample: Sample = {
   id: "blink", file: "blink.elf", title: "Blink", boards: ["pico"],
@@ -203,3 +205,28 @@ describe("useApplySharedState", () => {
     expect(hook.result.current.notice?.message).toContain("Could not load sample Blink.");
   });
 });
+
+{
+const sha = "a".repeat(64);
+const rom = { soc: "rp2040" as const, sha256: sha, known: null, version: 3, stepping: "B2" };
+const state = { v: 2 as const, board: "pico" as const, state: stateEnvelope() };
+const loader = { loadSampleById: vi.fn(), loadFile: vi.fn() };
+
+describe("useApplySharedState ROM restore", () => {
+  it("waits for the full matching SHA and retries the restore", async () => {
+    const restoreState = vi.fn().mockRejectedValueOnce(new RequiredBootRomError("Select boot ROM", { sha256: sha, known: null })).mockResolvedValueOnce({ firmware: null, tick: 7 });
+    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null, sampleError: null, uiState: "no-firmware", setTargetSpeed: vi.fn(), restoreState, bootConfig: { mmio: "strict" as const, bootRom: null as typeof rom | null } };
+    const { result, rerender } = renderHook(() => useApplySharedState(state, emu, loader));
+    await waitFor(() => expect(result.current.needsRom).toBe(true));
+    emu.bootConfig = { mmio: "strict", bootRom: { ...rom, sha256: "a".repeat(12) + "b".repeat(52) } };
+    rerender();
+    expect(result.current.notice?.message).toMatch(/does not match/);
+    expect(restoreState).toHaveBeenCalledTimes(1);
+    emu.bootConfig = { mmio: "strict", bootRom: rom };
+    rerender();
+    await waitFor(() => expect(restoreState).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.needsRom).toBe(false));
+  });
+});
+
+}

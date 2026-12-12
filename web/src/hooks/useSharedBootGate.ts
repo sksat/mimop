@@ -41,6 +41,7 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
     incomingToApply: open ? incoming : undefined,
     romMissing: !open && !!targetRom && emu.bootConfig.bootRom?.sha256 !== targetRom,
     requiredRom,
+    mismatch: !open && !!targetRom && !!session.rom && session.rom.info.sha256 !== targetRom ? session.rom.info.sha256 : null,
     bootDirect: () => setDirect(true),
   };
 }

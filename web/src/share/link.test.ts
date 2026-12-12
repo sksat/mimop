@@ -76,6 +76,9 @@ describe("v3 boot settings links", () => {
     await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
     await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
   });
+  it.each(["arduino-uno", "nucleo-f411re"])("rejects a ROM link for %s", async (board) => {
+    await expect(decodeShareFragment(`#v=3&board=${board}&boot=rom&rom=${rom}`)).rejects.toThrow(/RP board/);
+  });
 });
 
 describe("share fragment", () => {
