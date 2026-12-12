@@ -13,4 +13,19 @@ describe("useBootSettings", () => {
     act(() => result.current.apply({ mmio: "strict", bootRom: null }, null));
     expect(result.current.rom).toBeNull();
   });
+
+  it("forgets the ROM when a restored state boots direct", () => {
+    const { result } = renderHook(useBootSettings);
+    act(() => result.current.apply({ mmio: "strict", bootRom: info }, new Uint8Array([1])));
+    act(() => result.current.apply({ mmio: "strict", bootRom: null }));
+    expect(result.current.rom).toBeNull();
+  });
+
+  it("keeps the ROM bytes when a restored state booted from the same ROM", () => {
+    const { result } = renderHook(useBootSettings);
+    const bytes = new Uint8Array([1]);
+    act(() => result.current.apply({ mmio: "strict", bootRom: info }, bytes));
+    act(() => result.current.apply({ mmio: "lenient", bootRom: info }));
+    expect(result.current.rom).toEqual({ bytes, info });
+  });
 });
