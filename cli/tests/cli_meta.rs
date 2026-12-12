@@ -29,7 +29,14 @@ fn version_flag_prints_crate_version() {
 fn help_names_every_supported_soc() {
     let (ok, stdout) = essiun(&["--help"]);
     assert!(ok, "essiun --help failed");
-    for soc in ["RP2040", "RP2350", "ATmega328P", "STM32F103", "STM32F411"] {
+    for soc in [
+        "RP2040",
+        "RP2350",
+        "ATmega328P",
+        "STM32F103",
+        "STM32F411",
+        "STM32F446",
+    ] {
         assert!(
             stdout.contains(soc),
             "--help does not mention {soc}:\n{stdout}"
@@ -65,7 +72,7 @@ fn run_help_marks_board_support_for_debug_options() {
         assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
         assert!(
             section.contains(if flag == "--rtt" {
-                "RP2040 boards, Nucleo-F411RE and Blue Pill only"
+                "RP2040 boards, Nucleo-F411RE, Nucleo-F446RE and Blue Pill only"
             } else {
                 "RP2040 boards only"
             }),

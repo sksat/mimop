@@ -112,6 +112,11 @@ pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-f411re", "f411.ld", "cortex-m4")
 }
 
+/// Build for the F446 memory map, including shared Nucleo-64 sources.
+pub fn build_f446_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "nucleo-f446re", "f446.ld", "cortex-m4")
+}
+
 /// Build a Blue Pill Cortex-M3 assembly ELF with its flash/SRAM script.
 pub fn build_m3_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "blue-pill", "f103.ld", "cortex-m3")
@@ -1615,6 +1620,70 @@ pub fn build_f103_embassy(manifest_dir: &str) -> Option<F103EmbassyElfs> {
     })
 }
 
+fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathBuf> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for STM32F4 firmware");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.to_path_buf(),
+        manifest.join("../../board").join(board),
+        manifest.join("../board").join(board),
+    ];
+    let dir = candidates
+        .into_iter()
+        .filter(|p| p.ends_with(board))
+        .map(|p| p.join("tests").join(fixture))
+        .find(|p| p.join("Cargo.toml").exists())
+        .expect("missing STM32F4 firmware workspace");
+    if fixture == "firmware-hal"
+        && !dir
+            .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
+            .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32f4xx-hal submodule");
+        return None;
+    }
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "-j",
+                "4",
+                "--release",
+                "--bins",
+                "--locked",
+                "--target-dir",
+            ])
+            .arg(dir.join("target"))
+            .current_dir(&dir)
+            .env_remove("CARGO_TARGET_DIR"),
+    );
+    Some(dir.join("target/thumbv7em-none-eabihf/release"))
+}
+
+pub struct F446Elfs {
+    pub blinky: Vec<u8>,
+    pub serial: Vec<u8>,
+}
+
+pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
+    let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
+    Some(F446Elfs {
+        blinky: read_elf(&dir.join("blinky")),
+        serial: read_elf(&dir.join("serial")),
+    })
+}
+
+pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446Elfs> {
+    let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-embassy")?;
+    Some(F446Elfs {
+        blinky: read_elf(&dir.join("blinky")),
+        serial: read_elf(&dir.join("usart")),
+    })
+}
+
 /// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
 pub struct F411HalElfs {
     pub blinky: Vec<u8>,
@@ -1627,39 +1696,7 @@ pub struct F411HalElfs {
 
 /// Build the standalone HAL workspace. Only an absent target may skip locally.
 pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
-    if !thumbv7em_rust_std_installed() {
-        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for HAL firmware");
-        return None;
-    }
-    let manifest = Path::new(manifest_dir);
-    let candidates = [
-        manifest.join("tests/firmware-hal"),
-        manifest.join("../../board/nucleo-f411re/tests/firmware-hal"),
-        manifest.join("../board/nucleo-f411re/tests/firmware-hal"),
-    ];
-    let dir = candidates
-        .iter()
-        .find(|path| path.join("Cargo.toml").exists())
-        .unwrap_or(&candidates[0]);
-    // Two bins are the unmodified upstream examples, compiled in place from the submodule.
-    if !dir
-        .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
-        .exists()
-    {
-        require_toolchain_or_skip(
-            "missing third_party/stm32f4xx-hal submodule: run `git submodule update --init third_party/stm32f4xx-hal`",
-        );
-        return None;
-    }
-    run_step(
-        Command::new("cargo")
-            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
-            .arg(dir.join("target"))
-            .current_dir(dir)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_NET_OFFLINE"),
-    );
-    let elf_dir = dir.join("target/thumbv7em-none-eabihf/release");
+    let elf_dir = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal")?;
     Some(F411HalElfs {
         blinky: read_elf(&elf_dir.join("blinky")),
         delay_syst_blinky: read_elf(&elf_dir.join("delay-syst-blinky")),
@@ -1756,29 +1793,7 @@ pub struct F411EmbassyElfs {
 
 /// Build the standalone F411 Embassy workspace (DEFMT_LOG comes from its .cargo/config.toml).
 pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
-    if !thumbv7em_rust_std_installed() {
-        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for Embassy firmware");
-        return None;
-    }
-    let manifest = Path::new(manifest_dir);
-    let candidates = [
-        manifest.join("tests/firmware-embassy"),
-        manifest.join("../../board/nucleo-f411re/tests/firmware-embassy"),
-        manifest.join("../board/nucleo-f411re/tests/firmware-embassy"),
-    ];
-    let dir = candidates
-        .iter()
-        .find(|p| p.join("Cargo.toml").exists())
-        .unwrap_or(&candidates[0]);
-    run_step(
-        Command::new("cargo")
-            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
-            .arg(dir.join("target"))
-            .current_dir(dir)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_NET_OFFLINE"),
-    );
-    let elves = dir.join("target/thumbv7em-none-eabihf/release");
+    let elves = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-embassy")?;
     Some(F411EmbassyElfs {
         blinky: read_elf(&elves.join("blinky")),
         button_exti: read_elf(&elves.join("button_exti")),

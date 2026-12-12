@@ -997,6 +997,7 @@ dependencies = [
  "essiun-core",
  "essiun-coverage",
  "essiun-nucleo-f411re",
+ "essiun-nucleo-f446re",
  "essiun-nucleo-g071rb",
  "essiun-rp-common",
  "essiun-rp-pico",
@@ -1006,6 +1007,7 @@ dependencies = [
  "essiun-scenario",
  "essiun-stm32f103",
  "essiun-stm32f411",
+ "essiun-stm32f446",
  "essiun-stm32g071",
  "essiun-testkit",
  "essiun-wave",
@@ -1124,6 +1126,7 @@ dependencies = [
  "essiun-rp2350",
  "essiun-stm32f103",
  "essiun-stm32f411",
+ "essiun-stm32f446",
  "essiun-stm32g071",
  "essiun-testkit",
  "serde",
@@ -1141,6 +1144,16 @@ dependencies = [
  "essiun-testkit",
  "proptest",
  "serde",
+]
+
+[[package]]
+name = "essiun-nucleo-f446re"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-nucleo-f411re",
+ "essiun-stm32f446",
+ "essiun-testkit",
 ]
 
 [[package]]

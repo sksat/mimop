@@ -15,6 +15,7 @@ pub fn types() -> String {
         ("xiao-rp2350", Board::XiaoRp2350),
         ("arduino-uno", Board::ArduinoUno),
         ("nucleo-f411re", Board::NucleoF411re),
+        ("nucleo-f446re", Board::NucleoF446re),
         ("nucleo-g071rb", Board::NucleoG071rb),
         ("blue-pill", Board::BluePill),
     ];

@@ -25,6 +25,7 @@ members = [
     "board/xiao-rp2350",
     "board/arduino-uno",
     "board/nucleo-f411re",
+    "board/nucleo-f446re",
     "board/nucleo-g071rb",
     "board/blue-pill",
     "cli",

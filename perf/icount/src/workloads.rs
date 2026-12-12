@@ -7,6 +7,7 @@ use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
 use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32f446::system::Stm32f446System;
 use essiun_stm32g071::system::Stm32g071System;
 use essiun_testkit::elf_fingerprint as fingerprint;
 use essiun_testkit::firmware;
@@ -389,6 +390,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::StepOne,
     ),
     (
+        "stm32f446",
+        "busy_loop",
+        "run_until",
+        "f446_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32f446",
+        "busy_loop",
+        "step_one",
+        "f446_asm",
+        Path::StepOne,
+    ),
+    (
         "stm32g071",
         "busy_loop",
         "run_until",
@@ -469,6 +484,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "embassy_blinky",
         "run_until",
         "f411_embassy",
+        Path::SleepFastForward(95.0),
+    ),
+    (
+        "stm32f446",
+        "embassy_blinky",
+        "run_until",
+        "f446_embassy",
         Path::SleepFastForward(95.0),
     ),
     // Blue Pill flash ALU loop through both Cortex-M3 drivers.
@@ -624,6 +646,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 },
             ),
             "m4_asm" => firmware::build_m4_asm(manifest, name),
+            "f446_asm" => firmware::build_f446_asm(manifest, name),
             "m0plus_asm" => firmware::build_m0plus_asm(
                 manifest,
                 if name == "hello_sleep" { "hello" } else { name },
@@ -638,6 +661,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 firmware::build_f411_hal(manifest).map(|elves| elves.delay_syst_blinky)
             }
             "f411_embassy" => firmware::build_f411_embassy(manifest).map(|elves| elves.blinky),
+            "f446_embassy" => firmware::build_f446_embassy(manifest).map(|elves| elves.blinky),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })
@@ -656,7 +680,10 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                     "clang with AVR target and avr-ld"
                 } else if kind == "m3_asm" {
                     "arm-none-eabi GCC, assembler and linker for Cortex-M3"
-                } else if kind == "f411_hal" || kind == "f411_hal_syst" || kind == "f411_embassy" {
+                } else if matches!(
+                    kind,
+                    "f411_hal" | "f411_hal_syst" | "f411_embassy" | "f446_embassy"
+                ) {
                     "thumbv7em-none-eabihf rust-std"
                 } else {
                     "arm-none-eabi assembler/linker/GCC"
@@ -690,6 +717,7 @@ enum System {
     Rp2350(Box<Rp2350System>),
     Stm32f103(Box<Stm32f103System>),
     Stm32f411(Box<Stm32f411System>),
+    Stm32f446(Box<Stm32f446System>),
     Stm32g071(Box<Stm32g071System>),
     Avr(Box<Atmega328pSystem>),
 }
@@ -739,6 +767,13 @@ impl WorkloadState {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
             (System::Stm32f411(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
+            (System::Stm32f446(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32f446(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
+            (System::Stm32f446(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
                 s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),
@@ -757,6 +792,7 @@ impl WorkloadState {
             System::Rp2350(s) => s.current_tick().0,
             System::Stm32f103(s) => s.current_tick().0,
             System::Stm32f411(s) => s.current_tick().0,
+            System::Stm32f446(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
         }
@@ -767,6 +803,7 @@ impl WorkloadState {
             System::Rp2350(s) => s.is_halted(),
             System::Stm32f103(s) => s.halt_reason().is_some(),
             System::Stm32f411(s) => s.halt_reason().is_some(),
+            System::Stm32f446(s) => s.halt_reason().is_some(),
             System::Stm32g071(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
         }
@@ -782,6 +819,7 @@ impl WorkloadState {
                 System::Rp2350(_) => 150_000,
                 System::Stm32f103(_) => 8_000,
                 System::Stm32f411(_) => 16_000,
+                System::Stm32f446(_) => 16_000,
                 System::Stm32g071(_) => 16_000,
                 System::Avr(_) => 16_000,
             };
@@ -791,6 +829,7 @@ impl WorkloadState {
                 System::Rp2350(s) => s.run_until(Tick(next)),
                 System::Stm32f103(s) => s.run_until(Tick(next)),
                 System::Stm32f411(s) => s.run_until(Tick(next)),
+                System::Stm32f446(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Avr(s) => s.run_until(Tick(next)),
             }
@@ -805,6 +844,7 @@ impl WorkloadState {
                     System::Avr(_) => unreachable!(),
                     System::Stm32f103(_) => unreachable!(),
                     System::Stm32f411(_) => unreachable!(),
+                    System::Stm32f446(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
                 }
             }
@@ -848,6 +888,14 @@ impl WorkloadState {
                 }
             }
             System::Stm32f411(s) => {
+                for _ in 0..count {
+                    if s.halt_reason().is_some() {
+                        break;
+                    }
+                    s.step_one();
+                }
+            }
+            System::Stm32f446(s) => {
                 for _ in 0..count {
                     if s.halt_reason().is_some() {
                         break;
@@ -915,6 +963,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32f411System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Stm32f411(Box::new(s))
+        }
+        "stm32f446" => {
+            let mut s = Stm32f446System::new(None);
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            System::Stm32f446(Box::new(s))
         }
         _ => {
             let mut s = Atmega328pSystem::new();

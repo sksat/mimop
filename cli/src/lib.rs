@@ -1,7 +1,7 @@
 //! # essiun
 //!
 //! essiun is a deterministic microcontroller emulator for the RP2040, the
-//! RP2350 (Arm cores), STM32F103 (Arm Cortex-M3), STM32F411 (Arm Cortex-M4F),
+//! RP2350 (Arm cores), STM32F103 (Arm Cortex-M3), STM32F411 and STM32F446 (Arm Cortex-M4F),
 //! STM32G071 (Arm Cortex-M0+), and the ATmega328P, built for testing firmware on a
 //! host and in the browser (WebAssembly).
 //!
@@ -17,10 +17,11 @@
 //! | [`rp2040`] | `essiun-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
 //! | [`rp2350`] | `essiun-rp2350` | RP2350 SoC (Cortex-M33 ×2, FPU/DSP, MPU, PIO, DMA) |
 //! | [`stm32f411`] | `essiun-stm32f411` | STM32F411 SoC (Cortex-M4F) |
+//! | [`stm32f446`] | `essiun-stm32f446` | STM32F446 SoC (Cortex-M4F) |
 //! | [`stm32g071`] | `essiun-stm32g071` | STM32G071 SoC (Cortex-M0+) |
 //! | [`stm32f103`] | `essiun-stm32f103` | STM32F103 SoC (Cortex-M3) |
 //! | [`atmega328p`] | `essiun-atmega328p` | ATmega328P SoC (AVR) |
-//! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno`, `essiun-nucleo-f411re`, `essiun-nucleo-g071rb`, `essiun-blue-pill` | board profiles |
+//! | [`boards`] | `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`, `essiun-arduino-uno`, `essiun-nucleo-f411re`, `essiun-nucleo-f446re`, `essiun-nucleo-g071rb`, `essiun-blue-pill` | board profiles |
 //! | [`coverage`] | `essiun-coverage` | firmware coverage and virtual-time profiling |
 //! | [`wave`] | `essiun-wave` | waveform capture and export |
 
@@ -32,6 +33,7 @@ pub use essiun_rp2040 as rp2040;
 pub use essiun_rp2350 as rp2350;
 pub use essiun_stm32f103 as stm32f103;
 pub use essiun_stm32f411 as stm32f411;
+pub use essiun_stm32f446 as stm32f446;
 pub use essiun_stm32g071 as stm32g071;
 pub use essiun_wave as wave;
 
@@ -40,6 +42,7 @@ pub mod boards {
     pub use essiun_arduino_uno as arduino_uno;
     pub use essiun_blue_pill as blue_pill;
     pub use essiun_nucleo_f411re as nucleo_f411re;
+    pub use essiun_nucleo_f446re as nucleo_f446re;
     pub use essiun_nucleo_g071rb as nucleo_g071rb;
     pub use essiun_rp_pico as rp_pico;
     pub use essiun_rp_pico2 as rp_pico2;

@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- STM32F446RE SoC (`essiun-stm32f446`) and Nucleo-F446RE board (`essiun-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM and RTT. Available in the CLI (`--board nucleo-f446re`). Web UI support is pending.
 - STM32G071RB SoC (`essiun-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`essiun-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `essiun-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
 - STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).

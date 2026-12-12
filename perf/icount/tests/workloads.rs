@@ -34,6 +34,7 @@ fn tiny_native_runs() {
                 | "stm32f411/freertos/run_until"
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
+                | "stm32f446/embassy_blinky/run_until"
                 | "stm32g071/hello_sleep/run_until"
                 | "stm32g071/freertos/run_until"
                 | "stm32g071/hal_blinky_timer/run_until"
@@ -77,10 +78,13 @@ fn stm32_workload_contract() {
         "stm32f103/tim_pwm/run_until",
         "stm32f411/busy_loop/run_until",
         "stm32f411/busy_loop/step_one",
+        "stm32f446/busy_loop/run_until",
+        "stm32f446/busy_loop/step_one",
         "stm32f411/freertos/run_until",
         "stm32f411/hal_tim_delay/run_until",
         "stm32f411/hal_syst_delay/run_until",
         "stm32f411/embassy_blinky/run_until",
+        "stm32f446/embassy_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
@@ -113,6 +117,8 @@ fn stm32_workload_contract() {
         ("stm32f103/tim_pwm/run_until", "sleep_ff_ticks/ticks", 75.0),
         ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
+        ("stm32f446/busy_loop/run_until", "batched_ticks/ticks", 90.0),
+        ("stm32f446/busy_loop/step_one", "batched_ticks/ticks", 0.0),
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
         (
             "stm32f411/hal_tim_delay/run_until",
@@ -126,6 +132,11 @@ fn stm32_workload_contract() {
         ),
         (
             "stm32f411/embassy_blinky/run_until",
+            "sleep_ff_ticks/ticks",
+            95.0,
+        ),
+        (
+            "stm32f446/embassy_blinky/run_until",
             "sleep_ff_ticks/ticks",
             95.0,
         ),

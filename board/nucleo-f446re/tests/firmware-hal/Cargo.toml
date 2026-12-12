@@ -1,0 +1,21 @@
+[package]
+name = "essiun-test-fw-f446-hal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+stm32f4xx-hal = { path = "../../../../third_party/stm32f4xx-hal", features = ["stm32f446"] }
+cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.7"
+panic-halt = "=1.0.0"
+
+[profile.release]
+opt-level = "s"
+debug = true
+strip = false
+lto = false
+codegen-units = 1
+panic = "abort"

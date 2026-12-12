@@ -17,7 +17,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "essiun",
     version,
-    about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P, STM32F103, STM32F411)"
+    about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P, STM32F103, STM32F411, STM32F446)"
 )]
 struct Cli {
     #[command(subcommand)]

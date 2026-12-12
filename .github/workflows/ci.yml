@@ -113,7 +113,9 @@ jobs:
             board/blue-pill/tests/firmware-hal -> target
             board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
+            board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-f446re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
       # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
@@ -245,7 +247,9 @@ jobs:
             board/blue-pill/tests/firmware-hal -> target
             board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
+            board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-f446re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
       # Firmware for the differential tests is built at test time; without
@@ -324,7 +328,9 @@ jobs:
             board/blue-pill/tests/firmware-hal -> target
             board/blue-pill/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
+            board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-f446re/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
       - name: Install firmware toolchains and Valgrind
