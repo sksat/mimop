@@ -992,6 +992,7 @@ dependencies = [
  "clap",
  "essiun-arduino-uno",
  "essiun-atmega328p",
+ "essiun-blue-pill",
  "essiun-circuit",
  "essiun-core",
  "essiun-coverage",
@@ -1003,6 +1004,7 @@ dependencies = [
  "essiun-rp2040",
  "essiun-rp2350",
  "essiun-scenario",
+ "essiun-stm32f103",
  "essiun-stm32f411",
  "essiun-stm32g071",
  "essiun-testkit",
@@ -1038,6 +1040,16 @@ dependencies = [
  "essiun-testkit",
  "object 0.38.1",
  "proptest",
+ "serde",
+]
+
+[[package]]
+name = "essiun-blue-pill"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-stm32f103",
+ "essiun-testkit",
  "serde",
 ]
 
@@ -1325,6 +1337,7 @@ dependencies = [
  "crc32fast",
  "essiun-arduino-uno",
  "essiun-atmega328p",
+ "essiun-blue-pill",
  "essiun-circuit",
  "essiun-core",
  "essiun-nucleo-f411re",

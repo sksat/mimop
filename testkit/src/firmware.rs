@@ -109,30 +109,45 @@ fn m33_firmware_dir(manifest_dir: &str) -> PathBuf {
 /// Build a Nucleo-F411RE Cortex-M4 assembly ELF with its flash/SRAM script.
 /// Missing ARM GCC/binutils skip locally; a present but failing toolchain panics.
 pub fn build_m4_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "nucleo-f411re", "f411.ld", "cortex-m4")
+}
+
+/// Build a Blue Pill Cortex-M3 assembly ELF with its flash/SRAM script.
+pub fn build_m3_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "blue-pill", "f103.ld", "cortex-m3")
+}
+
+fn build_stm32_asm(
+    manifest_dir: &str,
+    name: &str,
+    board: &str,
+    script: &str,
+    cpu: &str,
+) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
     let manifest = Path::new(manifest_dir);
     let candidates = [
         manifest.join("tests/firmware"),
-        manifest.join("../../board/nucleo-f411re/tests/firmware"),
-        manifest.join("../board/nucleo-f411re/tests/firmware"),
+        manifest
+            .join("../../board")
+            .join(board)
+            .join("tests/firmware"),
+        manifest.join("../board").join(board).join("tests/firmware"),
     ];
     let dir = candidates
         .iter()
-        .find(|p| p.join("f411.ld").exists())
+        .find(|p| p.join(script).exists())
         .unwrap_or(&candidates[0]);
     let out = build_scratch_dir();
     let elf = out.join(format!("{name}.elf"));
     run_step(
         Command::new("arm-none-eabi-gcc")
-            .args([
-                "-mcpu=cortex-m4",
-                "-mthumb",
-                "-nostdlib",
-                "-Wl,--build-id=none",
-            ])
-            .arg(format!("-Wl,-T,{}", dir.join("f411.ld").display()))
+            .arg(format!("-mcpu={cpu}"))
+            .arg(format!("-Wa,-I,{}", dir.display()))
+            .args(["-mthumb", "-nostdlib", "-Wl,--build-id=none"])
+            .arg(format!("-Wl,-T,{}", dir.join(script).display()))
             .arg(dir.join(format!("{name}.s")))
             .arg("-o")
             .arg(&elf),

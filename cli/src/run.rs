@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
 use essiun_arduino_uno::ArduinoUnoSystem;
+use essiun_blue_pill::BluePillSystem;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::board::BoardControl as BoardControlTrait;
@@ -58,6 +59,9 @@ pub enum Board {
     /// ST Nucleo-G071RB (STM32G071RB)
     #[value(name = "nucleo-g071rb")]
     NucleoG071rb,
+    /// Blue Pill (STM32F103C8)
+    #[value(name = "blue-pill")]
+    BluePill,
 }
 
 fn board_id(board: Board) -> &'static str {
@@ -69,6 +73,7 @@ fn board_id(board: Board) -> &'static str {
         Board::ArduinoUno => "arduino-uno",
         Board::NucleoF411re => "nucleo-f411re",
         Board::NucleoG071rb => "nucleo-g071rb",
+        Board::BluePill => "blue-pill",
     }
 }
 
@@ -264,7 +269,7 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
-    /// RP2040 boards and Nucleo-F411RE only.
+    /// RP2040 boards, Nucleo-F411RE and Blue Pill only.
     #[arg(long)]
     pub rtt: bool,
 
@@ -747,25 +752,39 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
-impl CliBoard for NucleoF411reSystem {
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        NucleoF411reSystem::set_firmware_fingerprint(self, fingerprint);
-    }
-    fn print_trace_line(&self, regs: bool) {
-        output::print_f411_trace_line(self.soc(), regs);
-    }
+macro_rules! stm32_cli_board {
+    ($board:ty, $name:literal) => {
+        impl CliBoard for $board {
+            fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+                <$board>::set_firmware_fingerprint(self, fingerprint);
+            }
+            fn print_trace_line(&self, regs: bool) {
+                let cpu = self.soc().cpu();
+                output::print_stm32_trace_line(
+                    self.current_tick().0,
+                    cpu.pc(),
+                    &cpu.r,
+                    cpu.sp_main(),
+                    cpu.lr(),
+                    regs,
+                );
+            }
 
-    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        if !is_elf(data) {
-            return Err("Nucleo-F411RE currently accepts ELF firmware only".into());
+            fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+                if !is_elf(data) {
+                    return Err(format!("{} currently accepts ELF firmware only", $name));
+                }
+                BoardSystemTrait::load_elf(self, data)?;
+                if args.verbose {
+                    eprintln!("{} ELF loaded: {} bytes", $name, data.len());
+                }
+                Ok(())
+            }
         }
-        BoardSystemTrait::load_elf(self, data)?;
-        if args.verbose {
-            eprintln!("Nucleo-F411RE ELF loaded: {} bytes", data.len());
-        }
-        Ok(())
-    }
+    };
 }
+stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE");
+stm32_cli_board!(BluePillSystem, "Blue Pill");
 
 impl CliBoard for NucleoG071rbSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -806,13 +825,16 @@ pub(crate) fn create_board(
             Board::XiaoRp2350 => {
                 Box::new(XiaoRp2350System::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
-            Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb => unreachable!(),
+            Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb | Board::BluePill => {
+                unreachable!()
+            }
         })
     } else {
         Ok(match board {
             Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
             Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
+            Board::BluePill => Box::new(BluePillSystem::new()),
             _ => unreachable!(),
         })
     }
@@ -1469,8 +1491,13 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     }
 
-    if args.rtt && sys.as_rp2040().is_none() && !matches!(board, Board::NucleoF411re) {
-        return Err("--rtt is only supported for RP2040 boards and Nucleo-F411RE".to_string());
+    if args.rtt
+        && sys.as_rp2040().is_none()
+        && !matches!(board, Board::NucleoF411re | Board::BluePill)
+    {
+        return Err(
+            "--rtt is only supported for RP2040 boards, Nucleo-F411RE and Blue Pill".to_string(),
+        );
     }
 
     // Load firmware (board-specific format detection). Fully qualified:

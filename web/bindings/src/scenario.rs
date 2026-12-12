@@ -182,6 +182,15 @@ mod tests {
     }
 
     #[test]
+    fn blue_pill_types_include_only_bonded_pins_and_three_uarts() {
+        let text = types("blue-pill").unwrap();
+        assert!(text.contains(r#""blue-pill": 0 | 1 | 2;"#));
+        assert!(text.contains(r#""PC13""#));
+        assert!(!text.contains(r#""PC12""#));
+        assert!(!text.contains(r#""B1""#));
+    }
+
+    #[test]
     fn nucleo_f411re_types_include_board_and_button() {
         let text = types("nucleo-f411re").unwrap();
         assert!(text.contains("nucleo-f411re"));

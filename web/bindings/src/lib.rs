@@ -109,7 +109,7 @@ impl EmulatorBridge {
     /// Create a new emulator for the given board.
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
-    /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`.
+    /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"blue-pill"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -846,6 +846,21 @@ mod tests {
         let mut bridge = EmulatorBridge::new("arduino-uno").unwrap();
         assert_eq!(bridge.drain_uart_tx_string(0), "");
         assert_eq!(bridge.drain_uart_tx_string(1), "");
+    }
+
+    #[test]
+    fn blue_pill_console_is_port_zero() {
+        let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+        else {
+            return;
+        };
+        let mut bridge = EmulatorBridge::new("blue-pill").unwrap();
+        bridge.load_elf(&elf).unwrap();
+        bridge.run_slice(20_000.0);
+        assert_eq!(bridge.drain_uart_tx_string(0), "hello, blue pill\r\n");
+        for port in 1..=3 {
+            assert_eq!(bridge.drain_uart_tx_string(port), "");
+        }
     }
 
     #[test]

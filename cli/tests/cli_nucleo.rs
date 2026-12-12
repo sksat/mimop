@@ -15,7 +15,7 @@ fn rejects_rtt_on_pico2() {
     assert!(!run.status.success());
     assert!(
         String::from_utf8_lossy(&run.stderr)
-            .contains("--rtt is only supported for RP2040 boards and Nucleo-F411RE")
+            .contains("--rtt is only supported for RP2040 boards, Nucleo-F411RE and Blue Pill")
     );
 }
 

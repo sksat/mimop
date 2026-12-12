@@ -24,6 +24,7 @@ members = [
     "board/arduino-uno",
     "board/nucleo-f411re",
     "board/nucleo-g071rb",
+    "board/blue-pill",
     "cli",
     "testkit",
     "perf/icount",

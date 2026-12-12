@@ -226,7 +226,7 @@ fn execute(
     }
     if matches!(
         board,
-        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb
+        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb | Board::BluePill
     ) {
         return Err("semihosting is not supported on this board".into());
     }
@@ -265,7 +265,9 @@ fn execute(
         Board::Pico2 => board!(essiun_rp_pico2::Pico2System),
         Board::XiaoRp2040 => board!(essiun_xiao_rp2040::XiaoRp2040System),
         Board::XiaoRp2350 => board!(essiun_xiao_rp2350::XiaoRp2350System),
-        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb => unreachable!(),
+        Board::ArduinoUno | Board::NucleoF411re | Board::NucleoG071rb | Board::BluePill => {
+            unreachable!()
+        }
     }
 }
 

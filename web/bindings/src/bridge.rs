@@ -10,6 +10,7 @@
 
 use crate::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use essiun_arduino_uno::ArduinoUnoSystem;
+use essiun_blue_pill::BluePillSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use essiun_core::board_io::BoardInput;
 use essiun_core::board_io::BoardSignals;
@@ -48,7 +49,8 @@ web_fingerprint!(
     XiaoRp2040System,
     XiaoRp2350System,
     ArduinoUnoSystem,
-    NucleoF411reSystem
+    NucleoF411reSystem,
+    BluePillSystem
 );
 
 pub(crate) trait WebBootState {
@@ -78,6 +80,11 @@ impl WebBootState for ArduinoUnoSystem {
     }
 }
 impl WebBootState for NucleoF411reSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for BluePillSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -263,9 +270,10 @@ impl WebSystem {
             }
             "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
             "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
+            "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\""
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"blue-pill\""
                 ));
             }
         };
@@ -1145,10 +1153,12 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "blue-pill",
         ] {
             let mut source = WebSystem::new(name).unwrap();
             let firmware = match name {
                 "pico" | "xiao-rp2040" => BLINK_ELF.as_ref(),
+                "blue-pill" => BLUE_PILL_HELLO_ELF.as_ref(),
                 "nucleo-f411re" => NUCLEO_HELLO_ELF.as_ref(),
                 _ => None,
             };
@@ -1303,6 +1313,7 @@ mod tests {
             ("xiao-rp2350", (1u64 << 30) - 1, false),
             ("arduino-uno", (1u64 << 23) - 1, true),
             ("nucleo-f411re", u64::MAX, true),
+            ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
             let json = sys.input_capabilities_json();
@@ -1348,6 +1359,7 @@ mod tests {
             ("pico2", 4),
             ("xiao-rp2350", 3),
             ("nucleo-f411re", 16),
+            ("blue-pill", 0),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
             for channel in 0..channels {
@@ -1401,7 +1413,7 @@ mod tests {
 
     #[test]
     fn reset_and_button_follow_board_contracts() {
-        for name in ["pico", "arduino-uno", "nucleo-f411re"] {
+        for name in ["pico", "arduino-uno", "nucleo-f411re", "blue-pill"] {
             assert!(
                 WebSystem::new(name).unwrap().board_reset().is_ok(),
                 "{name}"
@@ -1781,6 +1793,7 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
             sys.set_uart_rx_baud_override(0, Some(9600));
@@ -1804,6 +1817,8 @@ mod tests {
         LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_uart_tx"));
     static STORE42_ELF: LazyLock<Option<Vec<u8>>> =
         LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "store42"));
+    static BLUE_PILL_HELLO_ELF: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| firmware::build_m3_asm(MANIFEST_DIR, "hello"));
     static NUCLEO_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_m4_asm(
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f411re"),
@@ -2064,6 +2079,7 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
             let json = sys.gpio_snapshot_json();
@@ -2122,6 +2138,7 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
             // Check both the reset state and a state with some ticks on
@@ -2230,6 +2247,7 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
             let live = sys.rtt_capability().is_some();
