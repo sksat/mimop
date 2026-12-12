@@ -60,7 +60,7 @@ pub enum Board {
     #[value(name = "nucleo-g071rb")]
     NucleoG071rb,
     /// Blue Pill (STM32F103C8)
-    #[value(name = "blue-pill")]
+    #[value(name = "blue-pill", alias = "bluepill")]
     BluePill,
 }
 

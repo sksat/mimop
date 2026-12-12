@@ -229,6 +229,32 @@ silicon yet (hardware-in-the-loop testing is planned).
   USART synchronous/smartcard/IrDA/LIN/RS485/auto-baud modes halt as
   unsupported.
 
+**STM32F103C8 / Blue Pill**
+
+- The Cortex-M3 r1p1 has no DSP extension, FPU or MPU. It supports SysTick,
+  a 43-IRQ NVIC with four priority bits, fault delivery, SVC, PendSV and
+  WFI/WFE. DSP instructions raise UNDEFINSTR and FP accesses raise NOCP.
+- Only main flash boot (BOOT0 = 0) is modelled. The 64 KiB flash is aliased
+  at zero, and SRAM is 20 KiB. System-memory and SRAM boot are unavailable.
+  Select the board with `--board blue-pill` or `--board bluepill`.
+- RCC starts on the 8 MHz HSI. The board has an 8 MHz HSE and a PLL for
+  operation up to 72 MHz. The 32.768 kHz LSE reports ready immediately
+  when enabled. RTC and BKP are unmodelled.
+- Peripherals include FLASH, DBGMCU, GPIO A–E with CRL/CRH and configuration
+  locking, AFIO remapping, 19 EXTI lines and USART1–3 with interrupts.
+  The active-low LED is on PC13. Console port 0 uses USART1 on PA9/PA10.
+  There is no user button or onboard virtual COM port.
+- Strict MMIO returns `Unmapped` for TIM1–4, DMA1, ADC1/2, SPI1/2, I2C1/2,
+  USB and its packet buffer, CAN1, BKP, PWR, RTC, IWDG, WWDG and CRC.
+  Lenient MMIO treats these as registers without side effects. System memory
+  and option bytes remain unmapped in both modes.
+- Unsupported configurations halt with a reason and PC. These include PLL
+  output above 72 MHz, PCLK1 above 36 MHz, insufficient flash latency,
+  flash programming or erase requests, reserved GPIO input modes, reserved
+  USART3 remap or SWJ settings, conflicting AF drivers, AIRCR debug reset,
+  CCR.BFHFNMIGN=1 and SLEEPDEEP on sleep entry. Direct flash array writes
+  set PGERR.
+
 ## Install
 
 ### Prebuilt binaries
