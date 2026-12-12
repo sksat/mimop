@@ -218,7 +218,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   fast-forwards to events.
 - Versioned state save/restore, `--mmio lenient` for unimplemented SVD blocks,
   and fault injection for CPU registers, flash, SRAM and VCP RX line errors
-  are available through the board and CLI APIs.
+  are available through the board and CLI APIs. G071 HAL and Embassy firmware
+  examples, and the FreeRTOS ARM_CM0 queue/timer demo, run in board E2E tests.
+  RTT defmt logs are decoded from the 36 KiB SRAM window.
 - Limitations: no poll fast-forward yet. SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
   enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request

@@ -137,6 +137,13 @@ pub struct RttScanRange {
 }
 
 impl RttScanRange {
+    /// STM32G071RB SRAM window (RM0444, 36 KiB at 0x2000_0000).
+    pub fn stm32g071rb() -> Self {
+        Self {
+            sram_base: 0x2000_0000,
+            sram_size: 36 * 1024,
+        }
+    }
     /// STM32F411RE SRAM window (RM0383, 128 KiB at 0x2000_0000).
     pub fn stm32f411re() -> Self {
         Self {

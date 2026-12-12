@@ -314,6 +314,23 @@ directly from the submodule; three ported examples under
 Each port records its upstream SHA-256 and exact board-specific changes.
 The upstream license is in `third_party/stm32f4xx-hal/LICENSE-0BSD.txt`.
 
+## stm32g0xx-hal (MIT OR Apache-2.0)
+
+`third_party/stm32g0xx-hal/` is a git submodule pinned to tag `0.2.0`
+(commit `86b0ef9`). Its `blinky`, `blinky_timer`, `button`, `uart`, and `pwm`
+examples are compiled directly as G071 test firmware. The upstream license
+files are `LICENSE-MIT` and `LICENSE-APACHE`; essiun uses the MIT terms
+reproduced in the Embassy notice below.
+
+## Embassy STM32G0 examples (MIT OR Apache-2.0)
+
+`board/nucleo-g071rb/tests/firmware-embassy/src/bin/` contains copies of
+`blinky`, `button_exti`, `usart`, `usart_dma`, `usart_buffered`, `adc`,
+`input_capture`, and `pwm_input` from Embassy commit
+`84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
+`embassy-stm32-v0.6.0`, `examples/stm32g0`). Each copy records the upstream
+SHA-256 and any G071 port change. They use the MIT terms reproduced below.
+
 ## Embassy STM32F4 examples (MIT OR Apache-2.0)
 
 `board/nucleo-f411re/tests/firmware-embassy/src/bin/` ports `blinky`,

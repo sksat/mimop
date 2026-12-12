@@ -44,7 +44,7 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal
+          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
       # the tests read only the F411 and G071 files.
@@ -111,6 +111,8 @@ jobs:
             soc/rp2040/tests/firmware-embassy -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-g071rb/tests/firmware-hal -> target
+            board/nucleo-g071rb/tests/firmware-embassy -> target
       # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
       # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
       # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs
@@ -222,7 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise FreeRTOS-Kernel and HAL submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -231,7 +233,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf,thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: release-equivalence
@@ -239,6 +241,8 @@ jobs:
             . -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-g071rb/tests/firmware-hal -> target
+            board/nucleo-g071rb/tests/firmware-embassy -> target
       # Firmware for the differential tests is built at test time; without
       # these toolchains the firmware-backed tests would silently skip.
       # libstdc++-arm-none-eabi-newlib: the RP2350 sdk_e2e firmware (see the rust job).
@@ -271,7 +275,7 @@ jobs:
       - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
         run: |
           cargo test --release --locked -p essiun-stm32g071 --test batch_equivalence
-          cargo test --release --locked -p essiun-nucleo-g071rb --test board_e2e
+          cargo test --release --locked -p essiun-nucleo-g071rb --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
 
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
@@ -295,7 +299,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise firmware submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32g0xx-hal
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -304,7 +308,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf,thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: icount
@@ -312,6 +316,8 @@ jobs:
             . -> target
             board/nucleo-f411re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
+            board/nucleo-g071rb/tests/firmware-hal -> target
+            board/nucleo-g071rb/tests/firmware-embassy -> target
       - name: Install firmware toolchains and Valgrind
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
       - run: valgrind --version

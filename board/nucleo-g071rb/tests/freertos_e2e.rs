@@ -1,0 +1,88 @@
+use essiun_core::board::BoardSystem;
+use essiun_core::state::SaveState;
+use essiun_core::time::Tick;
+use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use essiun_stm32g071::gpio::PortId;
+use essiun_testkit::firmware::build_g071_freertos;
+use essiun_testkit::firmware_pins::{KnownBuild, check};
+use std::sync::OnceLock;
+
+static ELF: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+fn firmware() -> Option<&'static Vec<u8>> {
+    ELF.get_or_init(|| build_g071_freertos(env!("CARGO_MANIFEST_DIR")))
+        .as_ref()
+}
+
+#[test]
+fn freertos_queue_timer_and_chunking() {
+    let Some(elf) = firmware() else { return };
+    let mut baseline = NucleoG071rbSystem::new();
+    baseline.load_elf(elf).unwrap();
+    baseline.run_until(Tick(200_000));
+    assert!(!baseline.is_halted(), "{:?}", baseline.halt_reason());
+    let frames = baseline.take_tx_on_pin(PortId::A, 2);
+    let output: Vec<u8> = frames.iter().map(|f| f.data as u8).collect();
+    assert_eq!(
+        output,
+        include_bytes!("firmware-freertos/expected/freertos_demo.txt")
+    );
+    let snapshot = baseline.snapshot();
+    let mut chunked = NucleoG071rbSystem::new();
+    chunked.load_elf(elf).unwrap();
+    for end in (1..=200_000).step_by(7_919) {
+        chunked.run_until(Tick(end));
+    }
+    chunked.run_until(Tick(200_000));
+    assert!(!chunked.is_halted(), "{:?}", chunked.halt_reason());
+    assert_eq!(chunked.drain_uart_tx(0), output);
+    assert_eq!(chunked.snapshot(), snapshot);
+    const KNOWN: &[KnownBuild<'_>] = &[KnownBuild {
+        fingerprint: "813e66bb50ac3ecb",
+        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+        values: &[("sleep_ff_ticks", 158_935), ("last_frame", 98_587)],
+    }];
+    check(
+        "g071 freertos",
+        elf,
+        KNOWN,
+        &[
+            ("sleep_ff_ticks", baseline.soc().sleep_ff_ticks()),
+            ("last_frame", frames.last().unwrap().end.0),
+        ],
+    );
+}
+
+#[test]
+fn freertos_restore_at_timer_boundary() {
+    let Some(elf) = firmware() else { return };
+    let mut original = NucleoG071rbSystem::new();
+    original.load_elf(elf).unwrap();
+    original.run_until(Tick(50_000));
+    assert!(!original.is_halted(), "{:?}", original.halt_reason());
+    let bytes = original.save_state().unwrap();
+    let mut restored = NucleoG071rbSystem::new();
+    restored.restore_state(&bytes).unwrap();
+    original.run_until(Tick(200_000));
+    restored.run_until(Tick(200_000));
+    assert!(!restored.is_halted(), "{:?}", restored.halt_reason());
+    assert_eq!(original.snapshot(), restored.snapshot());
+    assert_eq!(original.drain_uart_tx(0), restored.drain_uart_tx(0));
+}
+
+#[test]
+fn freertos_step_prefix_matches_batch() {
+    let Some(elf) = firmware() else { return };
+    let mut stepped = NucleoG071rbSystem::new();
+    stepped.load_elf(elf).unwrap();
+    for _ in 0..10_000 {
+        assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
+    }
+    let prefix_tick = stepped.current_tick();
+    let mut batch = NucleoG071rbSystem::new();
+    batch.load_elf(elf).unwrap();
+    batch.run_until(prefix_tick);
+    assert_eq!(stepped.snapshot(), batch.snapshot());
+    stepped.run_until(Tick(200_000));
+    batch.run_until(Tick(200_000));
+    assert_eq!(stepped.snapshot(), batch.snapshot());
+}

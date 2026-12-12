@@ -1164,6 +1164,94 @@ pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     Some(read_elf(&elf))
 }
 
+/// Build the Cortex-M0+ FreeRTOS ARM_CM0 port with the G071 board fixture.
+pub fn build_g071_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
+    let Ok(multilib) = Command::new("arm-none-eabi-gcc")
+        .args(["-mcpu=cortex-m0plus", "-mthumb", "-print-multi-directory"])
+        .output()
+    else {
+        return None;
+    };
+    if !multilib.status.success()
+        || !String::from_utf8_lossy(&multilib.stdout)
+            .trim()
+            .ends_with("v6-m/nofp")
+    {
+        require_toolchain_or_skip("missing ARM v6-m no-FP multilib");
+        return None;
+    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let kernel = workspace.join("third_party/freertos-kernel");
+    if !kernel.join("tasks.c").exists() {
+        require_toolchain_or_skip("FreeRTOS-Kernel submodule not initialised");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware-freertos"),
+        manifest.join("../../board/nucleo-g071rb/tests/firmware-freertos"),
+        manifest.join("../board/nucleo-g071rb/tests/firmware-freertos"),
+    ];
+    let dir = candidates
+        .iter()
+        .find(|p| p.join("minimal.ld").exists())
+        .unwrap_or(&candidates[0]);
+    let port = kernel.join("portable/GCC/ARM_CM0");
+    let sources = [
+        dir.join("startup.s"),
+        dir.join("main.c"),
+        dir.join("board.c"),
+        dir.join("libc_min.c"),
+        kernel.join("tasks.c"),
+        kernel.join("list.c"),
+        kernel.join("queue.c"),
+        kernel.join("timers.c"),
+        port.join("port.c"),
+        port.join("portasm.c"),
+        kernel.join("portable/MemMang/heap_4.c"),
+    ];
+    let out = build_scratch_dir();
+    let mut objects = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let object = out.join(format!("source-{index}.o"));
+        run_step(
+            Command::new("arm-none-eabi-gcc")
+                .args([
+                    "-mcpu=cortex-m0plus",
+                    "-mthumb",
+                    "-Os",
+                    "-ffreestanding",
+                    "-nostdlib",
+                    "-c",
+                ])
+                .arg(repo_prefix_map())
+                .arg("-I")
+                .arg(dir)
+                .arg("-I")
+                .arg(kernel.join("include"))
+                .arg("-I")
+                .arg(&port)
+                .arg(canonical(source))
+                .arg("-o")
+                .arg(&object),
+        );
+        objects.push(object);
+    }
+    let elf = out.join("firmware.elf");
+    let mut link = Command::new("arm-none-eabi-gcc");
+    link.args(["-mcpu=cortex-m0plus", "-mthumb", "-nostdlib", "-T"])
+        .arg(dir.join("minimal.ld"));
+    for object in &objects {
+        link.arg(object);
+    }
+    link.args(["-lgcc", "-o"]).arg(&elf);
+    run_step(&mut link);
+    Some(read_elf(&elf))
+}
+
 /// Build the RP2350 FreeRTOS integration firmware for tests and perf workloads.
 pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -1576,6 +1664,113 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
         adc: read_elf(&elves.join("adc")),
         input_capture: read_elf(&elves.join("input_capture")),
     })
+}
+
+/// ELFs built from stm32g0xx-hal 0.2.0 examples for Nucleo-G071RB.
+pub struct G071HalElfs {
+    pub blinky: Vec<u8>,
+    pub blinky_timer: Vec<u8>,
+    pub button: Vec<u8>,
+    pub uart: Vec<u8>,
+    pub pwm: Vec<u8>,
+}
+
+/// Build the standalone G071 HAL workspace with its own target directory.
+pub fn build_g071_hal(manifest_dir: &str) -> Option<G071HalElfs> {
+    let dir = g071_firmware_dir(manifest_dir, "firmware-hal");
+    if !thumbv6m_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv6m-none-eabi rust-std for G071 HAL firmware");
+        return None;
+    }
+    if !dir
+        .join("../../../../third_party/stm32g0xx-hal/examples/blinky.rs")
+        .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32g0xx-hal submodule");
+        return None;
+    }
+    build_g071_rust(&dir);
+    let elves = dir.join("target/thumbv6m-none-eabi/release");
+    Some(G071HalElfs {
+        blinky: read_elf(&elves.join("blinky")),
+        blinky_timer: read_elf(&elves.join("blinky_timer")),
+        button: read_elf(&elves.join("button")),
+        uart: read_elf(&elves.join("uart")),
+        pwm: read_elf(&elves.join("pwm")),
+    })
+}
+
+/// ELFs ported from Embassy's stm32g0 examples at the pinned upstream commit.
+pub struct G071EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub button_exti: Vec<u8>,
+    pub usart: Vec<u8>,
+    pub usart_dma: Vec<u8>,
+    pub usart_buffered: Vec<u8>,
+    pub adc: Vec<u8>,
+    pub input_capture: Vec<u8>,
+    pub pwm_input: Vec<u8>,
+}
+
+pub fn build_g071_embassy(manifest_dir: &str) -> Option<G071EmbassyElfs> {
+    let dir = g071_firmware_dir(manifest_dir, "firmware-embassy");
+    if !thumbv6m_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv6m-none-eabi rust-std for G071 Embassy firmware");
+        return None;
+    }
+    build_g071_rust(&dir);
+    let elves = dir.join("target/thumbv6m-none-eabi/release");
+    Some(G071EmbassyElfs {
+        blinky: read_elf(&elves.join("blinky")),
+        button_exti: read_elf(&elves.join("button_exti")),
+        usart: read_elf(&elves.join("usart")),
+        usart_dma: read_elf(&elves.join("usart_dma")),
+        usart_buffered: read_elf(&elves.join("usart_buffered")),
+        adc: read_elf(&elves.join("adc")),
+        input_capture: read_elf(&elves.join("input_capture")),
+        pwm_input: read_elf(&elves.join("pwm_input")),
+    })
+}
+
+fn g071_firmware_dir(manifest_dir: &str, crate_name: &str) -> PathBuf {
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests").join(crate_name),
+        manifest
+            .join("../../board/nucleo-g071rb/tests")
+            .join(crate_name),
+        manifest
+            .join("../board/nucleo-g071rb/tests")
+            .join(crate_name),
+    ];
+    candidates
+        .iter()
+        .find(|path| path.join("Cargo.toml").exists())
+        .unwrap_or(&candidates[0])
+        .to_path_buf()
+}
+
+fn build_g071_rust(dir: &Path) {
+    let target = dir.join("target");
+    std::fs::create_dir_all(target.join("tmp")).unwrap();
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "--offline",
+                "--locked",
+                "--bins",
+                "-j",
+                "4",
+            ])
+            .current_dir(dir)
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+            .env("RUSTC_WRAPPER", "")
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_TARGET_DIR", &target)
+            .env("TMPDIR", target.join("tmp")),
+    );
 }
 
 /// Resolve the firmware-rs project directory.

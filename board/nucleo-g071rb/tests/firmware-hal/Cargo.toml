@@ -1,0 +1,42 @@
+[package]
+name = "essiun-test-fw-g071-hal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "blinky"
+path = "../../../../third_party/stm32g0xx-hal/examples/blinky.rs"
+
+[[bin]]
+name = "blinky_timer"
+path = "../../../../third_party/stm32g0xx-hal/examples/blinky_timer.rs"
+
+[[bin]]
+name = "button"
+path = "../../../../third_party/stm32g0xx-hal/examples/button.rs"
+
+[[bin]]
+name = "uart"
+path = "../../../../third_party/stm32g0xx-hal/examples/uart.rs"
+
+[[bin]]
+name = "pwm"
+path = "../../../../third_party/stm32g0xx-hal/examples/pwm.rs"
+
+[dependencies]
+stm32g0xx-hal = { version = "=0.2.0", features = ["stm32g071", "rt"] }
+cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.5"
+panic-halt = "=0.2.0"
+nb = "1"
+
+[profile.release]
+opt-level = "s"
+debug = true
+strip = false
+lto = false
+codegen-units = 1
+panic = "abort"

@@ -6,6 +6,7 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
 mod state;
 use essiun_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
@@ -98,6 +99,19 @@ impl NucleoG071rbSystem {
     }
     pub fn soc_mut(&mut self) -> &mut Stm32g071System {
         &mut self.system
+    }
+    /// Observe a routed serial TX pad, including non-VCP pins.
+    pub fn take_tx_on_pin(
+        &mut self,
+        port: PortId,
+        pin: usize,
+    ) -> Vec<essiun_stm32g071::usart::TxFrame> {
+        self.system.bus_mut().take_tx_on_pin(port, pin)
+    }
+    /// Queue host serial input on a routed RX pad.
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16) -> bool {
+        self.system
+            .push_rx_on_pin(port, pin, data, self.system.current_tick())
     }
     pub fn snapshot(&self) -> essiun_stm32g071::snapshot::Snapshot {
         self.system.snapshot()
@@ -244,6 +258,12 @@ impl BoardSystem for NucleoG071rbSystem {
             .filter_map(|f| u8::try_from(f.data).ok())
             .collect()
     }
+    fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+        Some(RttCapability {
+            scan_range: RttScanRange::stm32g071rb(),
+            memory: self,
+        })
+    }
     fn led_states(&self) -> LedStates {
         LedStates::Single { on: self.led_on() }
     }
@@ -312,6 +332,38 @@ impl BoardSystem for NucleoG071rbSystem {
     }
     fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.system.lenient_mmio_warnings()
+    }
+}
+
+impl RttMemory for NucleoG071rbSystem {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let range = RttScanRange::stm32g071rb();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = buf
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        for (index, byte) in buf[..count].iter_mut().enumerate() {
+            *byte = self.system.peek(addr + index as u32, 1).unwrap() as u8;
+        }
+        count
+    }
+
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let range = RttScanRange::stm32g071rb();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = data
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        if count != 0 {
+            self.system
+                .bus_mut()
+                .load_sram(offset as usize, &data[..count]);
+        }
+        count
     }
 }
 impl BoardControl for NucleoG071rbSystem {
