@@ -280,3 +280,60 @@ fn register_view_has_no_fp_registers() {
     let m4 = CpuState::<CortexM4F>::default();
     assert!(m4.reg.get("s0").is_some());
 }
+
+#[test]
+fn msr_apsr_nzcvqg_ignores_ge() {
+    let (mut state, mut bus) = setup::<CortexM3>(&[0xf380, 0x8c00, 0xf3ef, 0x8100]);
+    state.r[0] = 0xf80f_0000;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.r[1], 0xf800_0000);
+    assert_eq!(state.apsr.ge, 0);
+}
+
+#[test]
+fn exception_return_ignores_stacked_ge() {
+    use essiun_cortex_m::mainline::exception::{
+        LazyFpContext, exception_return, push_exception_frame,
+    };
+    struct NoFp;
+    impl LazyFpContext for NoFp {
+        fn lspact(&self) -> bool {
+            unreachable!()
+        }
+        fn set_lspact(&mut self, _: bool) {
+            unreachable!()
+        }
+    }
+    let (mut state, mut bus) = setup::<CortexM3>(&[]);
+    state.set_sp_main(BASE + 0x800);
+    push_exception_frame(&mut state, &mut bus, &(), 16, BASE + 1, false, false).unwrap();
+    bus.load(state.sp() + 28, &0x090f_0000u32.to_le_bytes());
+    let lr = state.lr();
+    assert!(exception_return(&mut state, &mut bus, &(), &mut NoFp, lr, false).unwrap());
+    assert_eq!(state.apsr.ge, 0);
+    assert_eq!(state.xpsr(), 0x0900_0000);
+}
+
+#[test]
+fn restored_apsr_masks_ge_only_on_m3() {
+    use essiun_cortex_m::mainline::state::Apsr;
+    let flags = Apsr::<CortexM4F>::from_xpsr_bits(0x080f_0000);
+    use essiun_core::state::{StateMeta, decode_state, encode_state};
+    let meta = StateMeta {
+        id: "apsr",
+        schema_version: 1,
+        variant: &[],
+        firmware_fingerprint: None,
+    };
+    let saved = encode_state(meta, &flags).unwrap();
+    assert_eq!(
+        decode_state::<Apsr<CortexM4F>>(&saved, "apsr", 1)
+            .unwrap()
+            .1,
+        flags
+    );
+    let (_, restored) = decode_state::<Apsr<CortexM3>>(&saved, "apsr", 1).unwrap();
+    assert_eq!(restored.ge, 0);
+    assert!(restored.q);
+}

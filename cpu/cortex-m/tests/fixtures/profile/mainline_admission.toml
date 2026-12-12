@@ -1,6 +1,6 @@
 # DDI 0553B.g C2.2.1/C2.2.2/C2.3: Armv8-M T32 load/store,
 # coprocessor/FP, branch, and special-register encoding tables.
-# DDI 0403E.e A5.2/A5.3.6 and A7: Armv7-M Thumb and FPv4-SP neighbours.
+# DDI 0403E.e A5.2/A5.3 and A7: Armv7-M Thumb, DSP and FPv4-SP neighbours.
 
 [[test]]
 name = "LDAB"
@@ -8,6 +8,7 @@ halfwords = [0xe8d1, 0xf8f]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "LDAH"
@@ -15,6 +16,7 @@ halfwords = [0xe8d1, 0xf9f]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "LDA"
@@ -22,6 +24,7 @@ halfwords = [0xe8d1, 0xfaf]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "LDAEXB"
@@ -29,6 +32,7 @@ halfwords = [0xe8d1, 0xfcf]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "LDAEXH"
@@ -36,6 +40,7 @@ halfwords = [0xe8d1, 0xfdf]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "LDAEX"
@@ -43,6 +48,7 @@ halfwords = [0xe8d1, 0xfef]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STLB"
@@ -50,6 +56,7 @@ halfwords = [0xe8c1, 0xf8f]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STLH"
@@ -57,6 +64,7 @@ halfwords = [0xe8c1, 0xf9f]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STL"
@@ -64,6 +72,7 @@ halfwords = [0xe8c1, 0xfaf]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STLEXB"
@@ -71,6 +80,7 @@ halfwords = [0xe8c1, 0xfc2]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STLEXH"
@@ -78,6 +88,7 @@ halfwords = [0xe8c1, 0xfd2]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "STLEX"
@@ -85,6 +96,7 @@ halfwords = [0xe8c1, 0xfe2]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "TT"
@@ -92,6 +104,7 @@ halfwords = [0xe841, 0xf000]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "TTT"
@@ -99,6 +112,7 @@ halfwords = [0xe841, 0xf040]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "TTA"
@@ -106,6 +120,7 @@ halfwords = [0xe841, 0xf080]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "TTAT"
@@ -113,6 +128,7 @@ halfwords = [0xe841, 0xf0c0]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "SG"
@@ -120,6 +136,7 @@ halfwords = [0xe97f, 0xe97f]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "BXNS r3"
@@ -127,6 +144,7 @@ halfwords = [0x471c]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "BLXNS r3"
@@ -134,6 +152,7 @@ halfwords = [0x479c]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "MRS MSP_NS"
@@ -141,6 +160,7 @@ halfwords = [0xf3ef, 0x8088]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "MSR MSP_NS"
@@ -148,6 +168,7 @@ halfwords = [0xf380, 0x8888]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "MRS CONTROL_NS"
@@ -155,6 +176,7 @@ halfwords = [0xf3ef, 0x8094]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "MSR CONTROL_NS"
@@ -162,6 +184,7 @@ halfwords = [0xf380, 0x8894]
 class = "v8m-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "undefined"
 
 [[test]]
 name = "VSEL EQ"
@@ -169,6 +192,7 @@ halfwords = [0xfe00, 0xa81]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VSEL VS"
@@ -176,6 +200,7 @@ halfwords = [0xfe10, 0xa81]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VSEL GE"
@@ -183,6 +208,7 @@ halfwords = [0xfe20, 0xa81]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VSEL GT"
@@ -190,6 +216,7 @@ halfwords = [0xfe30, 0xa81]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VMAXNM"
@@ -197,6 +224,7 @@ halfwords = [0xfe80, 0xa81]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VMINNM"
@@ -204,6 +232,7 @@ halfwords = [0xfe80, 0xac1]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTA"
@@ -211,6 +240,7 @@ halfwords = [0xfeb8, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTN"
@@ -218,6 +248,7 @@ halfwords = [0xfeb9, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTP"
@@ -225,6 +256,7 @@ halfwords = [0xfeba, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTM"
@@ -232,6 +264,7 @@ halfwords = [0xfebb, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTR"
@@ -239,6 +272,7 @@ halfwords = [0xeeb6, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTZ"
@@ -246,6 +280,7 @@ halfwords = [0xeeb6, 0xae0]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VRINTX"
@@ -253,6 +288,7 @@ halfwords = [0xeeb7, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTA.S"
@@ -260,6 +296,7 @@ halfwords = [0xfebc, 0xae0]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTA.U"
@@ -267,6 +304,7 @@ halfwords = [0xfebc, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTN.S"
@@ -274,6 +312,7 @@ halfwords = [0xfebd, 0xae0]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTN.U"
@@ -281,6 +320,7 @@ halfwords = [0xfebd, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTP.S"
@@ -288,6 +328,7 @@ halfwords = [0xfebe, 0xae0]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTP.U"
@@ -295,6 +336,7 @@ halfwords = [0xfebe, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTM.S"
@@ -302,6 +344,7 @@ halfwords = [0xfebf, 0xae0]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTM.U"
@@ -309,6 +352,7 @@ halfwords = [0xfebf, 0xa60]
 class = "fpv5-only"
 m33 = "accept"
 m4f = "undefined"
+m3 = "nocp"
 
 [[test]]
 name = "LDREX"
@@ -316,6 +360,7 @@ halfwords = [0xe851, 0xf00]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "LDREXB"
@@ -323,6 +368,7 @@ halfwords = [0xe8d1, 0xf4f]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "LDREXH"
@@ -330,6 +376,7 @@ halfwords = [0xe8d1, 0xf5f]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "STREX"
@@ -337,6 +384,7 @@ halfwords = [0xe841, 0x200]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "STREXB"
@@ -344,6 +392,7 @@ halfwords = [0xe8c1, 0xf42]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "STREXH"
@@ -351,6 +400,7 @@ halfwords = [0xe8c1, 0xf52]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "LDRD"
@@ -358,6 +408,7 @@ halfwords = [0xe9d1, 0x200]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "STRD"
@@ -365,6 +416,7 @@ halfwords = [0xe9c1, 0x200]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "NOP.W"
@@ -372,6 +424,7 @@ halfwords = [0xf3af, 0x8000]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "BX lr"
@@ -379,6 +432,7 @@ halfwords = [0x4770]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "BLX r3"
@@ -386,6 +440,7 @@ halfwords = [0x4798]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "VCVTR"
@@ -393,6 +448,7 @@ halfwords = [0xeebd, 0xa60]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVT RTZ"
@@ -400,6 +456,7 @@ halfwords = [0xeebd, 0xae0]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVT.F32.S32"
@@ -407,6 +464,7 @@ halfwords = [0xeeb8, 0xac0]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVT.F32.U32"
@@ -414,6 +472,7 @@ halfwords = [0xeeb8, 0xa40]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTB"
@@ -421,6 +480,7 @@ halfwords = [0xeeb2, 0xa60]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVTT"
@@ -428,6 +488,7 @@ halfwords = [0xeeb2, 0xae0]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VCVT fixed"
@@ -435,6 +496,7 @@ halfwords = [0xeeba, 0xa60]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VFMA"
@@ -442,6 +504,7 @@ halfwords = [0xeea0, 0xa81]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VFMS"
@@ -449,6 +512,7 @@ halfwords = [0xeea0, 0xac1]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VFNMA"
@@ -456,6 +520,7 @@ halfwords = [0xee90, 0xac1]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VFNMS"
@@ -463,6 +528,7 @@ halfwords = [0xee90, 0xa81]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VSQRT"
@@ -470,6 +536,7 @@ halfwords = [0xeeb1, 0xac0]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "VMOV imm"
@@ -477,6 +544,7 @@ halfwords = [0xeeb0, 0xa00]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "nocp"
 
 [[test]]
 name = "SMLAD"
@@ -484,6 +552,7 @@ halfwords = [0xfb21, 0x3002]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "undefined"
 
 [[test]]
 name = "UDIV"
@@ -491,6 +560,7 @@ halfwords = [0xfbb1, 0xf0f2]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MRS MSP"
@@ -498,6 +568,7 @@ halfwords = [0xf3ef, 0x8008]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MSR MSP"
@@ -505,6 +576,7 @@ halfwords = [0xf380, 0x8808]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MRS PSP"
@@ -512,6 +584,7 @@ halfwords = [0xf3ef, 0x8009]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MSR PSP"
@@ -519,6 +592,7 @@ halfwords = [0xf380, 0x8809]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MRS PRIMASK"
@@ -526,6 +600,7 @@ halfwords = [0xf3ef, 0x8010]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MSR PRIMASK"
@@ -533,6 +608,7 @@ halfwords = [0xf380, 0x8810]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MRS BASEPRI"
@@ -540,6 +616,7 @@ halfwords = [0xf3ef, 0x8011]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MSR BASEPRI"
@@ -547,6 +624,7 @@ halfwords = [0xf380, 0x8811]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MRS CONTROL"
@@ -554,6 +632,7 @@ halfwords = [0xf3ef, 0x8014]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
 
 [[test]]
 name = "MSR CONTROL"
@@ -561,3 +640,604 @@ halfwords = [0xf380, 0x8814]
 class = "v7em"
 m33 = "accept"
 m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SADD16"
+halfwords = [0xfa91, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SSUB8"
+halfwords = [0xfac1, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UADD8"
+halfwords = [0xfa81, 0xf042]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "USUB16"
+halfwords = [0xfad1, 0xf042]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "QASX"
+halfwords = [0xfaa1, 0xf012]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UQSAX"
+halfwords = [0xfae1, 0xf052]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SHADD8"
+halfwords = [0xfa81, 0xf022]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UHSUB16"
+halfwords = [0xfad1, 0xf062]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "QADD"
+halfwords = [0xfa82, 0xf081]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "QSUB"
+halfwords = [0xfa82, 0xf0a1]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "QDADD"
+halfwords = [0xfa82, 0xf091]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "QDSUB"
+halfwords = [0xfa82, 0xf0b1]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SEL"
+halfwords = [0xfaa1, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "USAD8"
+halfwords = [0xfb71, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "PKHBT"
+halfwords = [0xeac1, 0x0002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SXTAB16"
+halfwords = [0xfa21, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UXTAB16"
+halfwords = [0xfa31, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMULBB"
+halfwords = [0xfb11, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMULWT"
+halfwords = [0xfb31, 0xf012]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMUAD"
+halfwords = [0xfb21, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMUSD"
+halfwords = [0xfb41, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMMUL"
+halfwords = [0xfb51, 0xf002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SXTAB"
+halfwords = [0xfa41, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SXTAH"
+halfwords = [0xfa01, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UXTAB"
+halfwords = [0xfa51, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UXTAH"
+halfwords = [0xfa11, 0xf082]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SSAT16"
+halfwords = [0xf321, 0x0007]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "USAT16"
+halfwords = [0xf3a1, 0x0008]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SXTB16"
+halfwords = [0xfa2f, 0xf081]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UXTB16"
+halfwords = [0xfa3f, 0xf081]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "PKHTB"
+halfwords = [0xeac1, 0x2022]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "USADA8"
+halfwords = [0xfb71, 0x3002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLABT"
+halfwords = [0xfb11, 0x3012]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLAWB"
+halfwords = [0xfb31, 0x3002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLALTT"
+halfwords = [0xfbc2, 0x01b3]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLSD"
+halfwords = [0xfb41, 0x3002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLALD"
+halfwords = [0xfbc2, 0x01c3]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMLSLD"
+halfwords = [0xfbd2, 0x01c3]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMMLA"
+halfwords = [0xfb51, 0x3002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SMMLS"
+halfwords = [0xfb61, 0x3002]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "UMAAL"
+halfwords = [0xfbe2, 0x0163]
+class = "v7em-only"
+m33 = "accept"
+m4f = "accept"
+m3 = "undefined"
+
+[[test]]
+name = "SSAT"
+halfwords = [0xf301, 0x0007]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "USAT"
+halfwords = [0xf381, 0x0008]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SXTB"
+halfwords = [0xfa4f, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SXTH"
+halfwords = [0xfa0f, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "UXTB"
+halfwords = [0xfa5f, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "UXTH"
+halfwords = [0xfa1f, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "CLZ"
+halfwords = [0xfab1, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "RBIT"
+halfwords = [0xfa91, 0xf0a1]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "REV"
+halfwords = [0xfa91, 0xf081]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "REV16"
+halfwords = [0xfa91, 0xf091]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "REVSH"
+halfwords = [0xfa91, 0xf0b1]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SMULL"
+halfwords = [0xfb82, 0x0103]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "UMULL"
+halfwords = [0xfba2, 0x0103]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SMLAL"
+halfwords = [0xfbc2, 0x0103]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "UMLAL"
+halfwords = [0xfbe2, 0x0103]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "MLA"
+halfwords = [0xfb01, 0x3002]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "MLS"
+halfwords = [0xfb01, 0x3012]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SDIV"
+halfwords = [0xfb91, 0xf0f2]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "BFI"
+halfwords = [0xf361, 0x1007]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "SBFX"
+halfwords = [0xf341, 0x1003]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "UBFX"
+halfwords = [0xf3c1, 0x1003]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "BFC"
+halfwords = [0xf36f, 0x1007]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "TBB"
+halfwords = [0xe8d1, 0xf002]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "TBH"
+halfwords = [0xe8d1, 0xf012]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "CBZ"
+halfwords = [0xb100]
+class = "v7m"
+m33 = "accept"
+m4f = "accept"
+m3 = "accept"
+
+[[test]]
+name = "VADD.F32"
+halfwords = [0xee30, 0x0a81]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VLDR"
+halfwords = [0xed91, 0x0a00]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VMRS"
+halfwords = [0xeef1, 0x0a10]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VMOV r0,s0"
+halfwords = [0xee10, 0x0a10]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VMOV s0,r0"
+halfwords = [0xee00, 0x0a10]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VMOV pair"
+halfwords = [0xec40, 0x0a10]
+class = "fpv4"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VLDR D0"
+halfwords = [0xed91, 0x0b00]
+class = "cp11"
+m33 = "accept"
+m4f = "accept"
+m3 = "nocp"
+
+[[test]]
+name = "VLSTM"
+halfwords = [0xec20, 0x0a00]
+class = "secure-only"
+m33 = "undefined"
+m4f = "undefined"
+m3 = "undefined"
+
+[[test]]
+name = "VLLDM"
+halfwords = [0xec31, 0x0a00]
+class = "secure-only"
+m33 = "undefined"
+m4f = "undefined"
+m3 = "undefined"

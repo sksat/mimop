@@ -1,5 +1,5 @@
-use super::FpExtension;
 use super::profile::MainlineProfile;
+use super::{FpExtension, MainlineArch};
 use std::marker::PhantomData;
 
 /// CPU execution mode.
@@ -10,7 +10,7 @@ pub enum ExecMode {
     Handler,
 }
 
-/// APSR (Application Program Status Register) flags for Cortex-M33.
+/// APSR (Application Program Status Register) flags for Mainline profiles.
 ///
 /// Extends M0+ with Q (saturation) and `GE[3:0]` (SIMD/DSP).
 // Match the concrete core's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
@@ -21,7 +21,8 @@ pub struct Apsr<P: MainlineProfile> {
     pub c: bool, // Carry
     pub v: bool, // Overflow
     pub q: bool, // Saturation (DSP)
-    pub ge: u8,  // GE[3:0] (SIMD/DSP, lower 4 bits used)
+    #[serde(deserialize_with = "Apsr::<P>::deserialize_ge")]
+    pub ge: u8, // GE[3:0] (SIMD/DSP, lower 4 bits used)
     pub _profile: PhantomData<P>,
 }
 
@@ -56,6 +57,17 @@ impl<P: MainlineProfile> std::fmt::Debug for Apsr<P> {
 }
 
 impl<P: MainlineProfile> Apsr<P> {
+    // GE is reserved without the DSP extension, including on exception return.
+    const GE_MASK: u8 = if matches!(P::ARCH, MainlineArch::V7M) {
+        0
+    } else {
+        15
+    };
+
+    fn deserialize_ge<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+        <u8 as serde::Deserialize>::deserialize(d).map(|ge| ge & Self::GE_MASK)
+    }
+
     /// Pack APSR flags into xPSR bits.
     ///
     /// Layout: `N[31]` `Z[30]` `C[29]` `V[28]` `Q[27]` — `GE[19:16]`
@@ -76,7 +88,7 @@ impl<P: MainlineProfile> Apsr<P> {
         if self.q {
             bits |= 1 << 27;
         }
-        bits |= ((self.ge & 0xF) as u32) << 16;
+        bits |= ((self.ge & Self::GE_MASK) as u32) << 16;
         bits
     }
 
@@ -88,7 +100,7 @@ impl<P: MainlineProfile> Apsr<P> {
             c: bits & (1 << 29) != 0,
             v: bits & (1 << 28) != 0,
             q: bits & (1 << 27) != 0,
-            ge: ((bits >> 16) & 0xF) as u8,
+            ge: (bits >> 16) as u8 & Self::GE_MASK,
             _profile: PhantomData,
         }
     }

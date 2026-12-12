@@ -1,10 +1,9 @@
 use essiun_core::bus::{BusAccessor, BusError, MockBus};
-use essiun_cortex_m::mainline::CortexM4F;
-use essiun_cortex_m::mainline::CortexM33;
 use essiun_cortex_m::mainline::decode::{DecodedInsn, decode};
 use essiun_cortex_m::mainline::decode_cache::{DecodeCache, decode_for};
 use essiun_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
 use essiun_cortex_m::mainline::state::{CpuState, Registers};
+use essiun_cortex_m::mainline::{CortexM3, CortexM4F, CortexM33, MainlineProfile};
 
 const BASE: u32 = 0x2000_0000;
 
@@ -25,43 +24,60 @@ fn profile_admission_fixture() {
         let hw1 = words[0];
         let hw2 = words.get(1).copied();
         let neutral = decode(hw1, hw2).unwrap();
-        assert_ne!(
-            neutral,
-            DecodedInsn::Undefined { halfword: hw1 },
-            "{name}: bad fixture encoding"
-        );
-        assert_eq!(case["m33"].as_str(), Some("accept"), "{name}");
-        assert_eq!(
-            decode_for::<CortexM33>(hw1, hw2).unwrap(),
-            neutral,
-            "{name}"
-        );
-        let expected = match case["m4f"].as_str().unwrap() {
-            "accept" => neutral,
+        let m33 = match case["m33"].as_str().unwrap() {
+            "accept" => {
+                assert_ne!(
+                    neutral,
+                    DecodedInsn::Undefined { halfword: hw1 },
+                    "{name}: bad fixture encoding"
+                );
+                neutral
+            }
             "undefined" => DecodedInsn::Undefined { halfword: hw1 },
             other => panic!("{name}: invalid expectation {other}"),
         };
-        assert_eq!(
-            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
-            expected,
-            "{name}"
-        );
-        if case["m4f"].as_str() == Some("undefined") {
-            let (mut state, mut bus) = setup::<CortexM4F>(&words);
-            assert_eq!(
-                execute_one(&mut state, &mut bus, &()),
-                Err(CpuError::UndefinedInstruction { halfword: hw1 }),
-                "{name}: uncached"
-            );
-            let mut cache = DecodeCache::<CortexM4F>::new();
-            for pass in 0..2 {
-                assert_eq!(
-                    execute_one_cached(&mut state, &mut bus, &(), &mut (), &mut cache),
-                    Err(CpuError::UndefinedInstruction { halfword: hw1 }),
-                    "{name}: cache pass {pass}"
-                );
-            }
+        assert_eq!(decode_for::<CortexM33>(hw1, hw2).unwrap(), m33, "{name}");
+        check_admission::<CortexM4F>(name, &words, neutral, case["m4f"].as_str().unwrap());
+        check_admission::<CortexM3>(name, &words, neutral, case["m3"].as_str().unwrap());
+    }
+}
+
+fn check_admission<P: MainlineProfile>(
+    name: &str,
+    words: &[u16],
+    neutral: DecodedInsn,
+    expectation: &str,
+) {
+    let halfword = words[0];
+    let decoded = decode_for::<P>(halfword, words.get(1).copied()).unwrap();
+    let (expected, fault) = match expectation {
+        "accept" => {
+            assert_eq!(decoded, neutral, "{name}: {:?}", P::default());
+            return;
         }
+        "undefined" => (
+            DecodedInsn::Undefined { halfword },
+            CpuError::UndefinedInstruction { halfword },
+        ),
+        "nocp" => (
+            DecodedInsn::CoprocStub {
+                rt: None,
+                rt2: None,
+            },
+            CpuError::NoCoprocessor,
+        ),
+        other => panic!("{name}: invalid expectation {other}"),
+    };
+    assert_eq!(decoded, expected, "{name}: {:?}", P::default());
+    let (mut state, mut bus) = with_bus::<P>(words, 0);
+    let mut cache = DecodeCache::new();
+    for (pass, cached) in [false, true, true].into_iter().enumerate() {
+        assert_eq!(
+            step(&mut state, &mut bus, cached, &mut cache).unwrap_err(),
+            fault,
+            "{name}: {:?} pass {pass}",
+            P::default()
+        );
     }
 }
 

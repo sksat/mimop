@@ -39,12 +39,10 @@ pub fn decode_for<P: MainlineProfile>(
     hw1: u16,
     hw2: Option<u16>,
 ) -> Result<DecodedInsn, DecodeError> {
-    let insn = decode::decode(hw1, hw2)?;
     // Without an FPU, even CP10/11 operations outside the shared FP
     // decoder's subset fault on coprocessor access (NOCP). The Secure
     // VLSTM/VLLDM row is unallocated on Armv7-M (DDI 0403E A6.4).
     if P::FPU == FpExtension::None
-        && matches!(insn, DecodedInsn::Undefined { .. })
         && hw1 & 0xec00 == 0xec00
         && hw2
             .is_some_and(|hw| hw & 0x0e00 == 0x0a00 && !super::unmodelled::is_vlstm_vlldm(hw1, hw))
@@ -54,6 +52,7 @@ pub fn decode_for<P: MainlineProfile>(
             rt2: None,
         });
     }
+    let insn = decode::decode(hw1, hw2)?;
     if (P::ARCH.is_v7()
         && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
             || (hw2.is_none() && (hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0)))

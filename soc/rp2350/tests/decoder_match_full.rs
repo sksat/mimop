@@ -14,6 +14,7 @@ use essiun_core::isa_spec::matcher::{
     CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
+use essiun_cortex_m::mainline::CortexM3;
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::dsp::DspInsn;
 use essiun_rp2350::cpu::mainline::decode_cache::decode_for;
@@ -66,6 +67,30 @@ fn profile_only_class(hw1: u16, hw2: Option<u16>) -> Option<&'static str> {
     None
 }
 
+/// DDI 0403E A5.3. Operand restrictions within these rows can only
+/// make an encoding undefined, so need no separate register checks.
+fn v7em_only(first: u16, second: u16) -> bool {
+    let op = (first >> 4) & 15;
+    let sub = (second >> 4) & 15;
+    match first >> 8 {
+        0xea => op == 12 && second & 0x8010 == 0,             // PKH
+        0xf3 => matches!(op, 2 | 10) && second & 0xf0f0 == 0, // SAT16
+        0xfa if second >> 12 == 15 => match op {
+            0..=5 => (8..=11).contains(&sub) && (matches!(op, 2 | 3) || first & 15 != 15),
+            8..=15 if sub < 8 => !matches!(op, 11 | 15) && sub & 3 != 3, // parallel
+            8 => (8..=11).contains(&sub),                                // QADD family
+            10 => sub == 8,                                              // SEL
+            _ => false,
+        },
+        0xfb => matches!(
+            (op, sub),
+            (1, 0..=3) | (2..=6, 0..=1) | (7, 0) // multiply and absolute difference
+            | (12, 8..=13) | (13, 12..=13) | (14, 6)
+        ), // long multiply
+        _ => false,
+    }
+}
+
 #[test]
 #[ignore = "exhaustive profile admission sweep; run in release"]
 fn exhaustive_profile_admission_oracle() {
@@ -87,10 +112,25 @@ fn exhaustive_profile_admission_oracle() {
             }
             _ => neutral,
         };
+        let m4f = decode_for::<CortexM4F>(hw1, hw2).unwrap();
+        assert_eq!(m4f, expected, "M4F {hw1:04x} {hw2:?} class={class:?}");
+        let m3 = match hw2 {
+            Some(second) if hw1 & 0xffe0 == 0xec20 && second == 0x0a00 => {
+                DecodedInsn::Undefined { halfword: hw1 } // VLSTM/VLLDM
+            }
+            Some(second) if hw1 & 0xec00 == 0xec00 && matches!((second >> 8) & 15, 10 | 11) => {
+                DecodedInsn::CoprocStub {
+                    rt: None,
+                    rt2: None,
+                }
+            }
+            Some(second) if v7em_only(hw1, second) => DecodedInsn::Undefined { halfword: hw1 },
+            _ => m4f,
+        };
         assert_eq!(
-            decode_for::<CortexM4F>(hw1, hw2).unwrap(),
-            expected,
-            "M4F {hw1:04x} {hw2:?} class={class:?}"
+            decode_for::<CortexM3>(hw1, hw2).unwrap(),
+            m3,
+            "M3 {hw1:04x} {hw2:04x?}"
         );
     };
     let mut totals = BTreeMap::new();

@@ -1,6 +1,5 @@
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
-use super::FpExtension;
 use super::coproc_access;
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, ImmShift, LoadStoreOp, ShiftType, thumb_expand_imm_c,
@@ -13,6 +12,7 @@ use super::profile::MainlineProfile;
 use super::profile::SecurityState;
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
+use super::{FpExtension, MainlineArch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError<P: MainlineProfile> {
@@ -597,7 +597,7 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
                     ..new_apsr
                 };
             }
-            if mask & 0b01 != 0 {
+            if P::ARCH != MainlineArch::V7M && mask & 0b01 != 0 {
                 state.apsr.ge = new_apsr.ge;
             }
         }
