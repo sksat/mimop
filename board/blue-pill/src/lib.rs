@@ -539,6 +539,9 @@ impl BoardSignals for BluePillSystem {
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
     }
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
+    }
     fn uart_tx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         self.uart_config(port)
     }

@@ -1359,13 +1359,13 @@ mod tests {
             ("pico2", 4),
             ("xiao-rp2350", 3),
             ("nucleo-f411re", 16),
-            ("blue-pill", 0),
+            ("blue-pill", 10),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
             for channel in 0..channels {
                 for mv in [0, 1, 1650, 3300, 5000] {
                     #[cfg(feature = "scenario")]
-                    let expected = if name == "nucleo-f411re" {
+                    let expected = if matches!(name, "nucleo-f411re" | "blue-pill") {
                         mv.min(3300)
                     } else {
                         mv
