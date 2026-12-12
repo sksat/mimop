@@ -2,9 +2,9 @@
 use crate::memory_map as m;
 /// SVD names and peripheral base addresses, including unmodelled slaves.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
-    (0x4000_0000, "TIM2"),
-    (0x4000_0400, "TIM3"),
-    (0x4000_0800, "TIM4"),
+    (m::TIM2_BASE, "TIM2"),
+    (m::TIM3_BASE, "TIM3"),
+    (m::TIM4_BASE, "TIM4"),
     (0x4000_2800, "RTC"),
     (0x4000_2c00, "WWDG"),
     (0x4000_3000, "IWDG"),
@@ -26,10 +26,10 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (m::GPIOE_BASE, "GPIOE"),
     (0x4001_2400, "ADC1"),
     (0x4001_2800, "ADC2"),
-    (0x4001_2c00, "TIM1"),
+    (m::TIM1_BASE, "TIM1"),
     (0x4001_3000, "SPI1"),
     (m::USART1_BASE, "USART1"),
-    (0x4002_0000, "DMA1"),
+    (m::DMA1_BASE, "DMA1"),
     (m::RCC_BASE, "RCC"),
     (m::FLASH_INTERFACE_BASE, "FLASH"),
     (0x4002_3000, "CRC"),
@@ -60,6 +60,11 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
             | m::GPIOC_BASE
             | m::GPIOD_BASE
             | m::GPIOE_BASE
+            | m::TIM1_BASE
+            | m::TIM2_BASE
+            | m::TIM3_BASE
+            | m::TIM4_BASE
+            | m::DMA1_BASE
             | m::RCC_BASE
             | m::FLASH_INTERFACE_BASE
             | m::DBGMCU_BASE

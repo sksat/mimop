@@ -212,7 +212,7 @@ impl Stm32f103System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
-    /// Execute one instruction and service due serial events.
+    /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
         self.execute::<false>()
     }
@@ -456,6 +456,16 @@ impl Stm32f103System {
             .nvic
             .set_line(4, self.bus.flash_interface().irq_line());
         self.scs.nvic.set_line(5, self.bus.rcc().irq_line());
+        if let Some(lines) = self.bus.timer_lines() {
+            for (i, level) in lines.into_iter().enumerate() {
+                self.scs.nvic.set_line(24 + i, level);
+            }
+        }
+        if let Some(lines) = self.bus.dma_lines() {
+            for (i, level) in lines.into_iter().enumerate() {
+                self.scs.nvic.set_line(11 + i, level);
+            }
+        }
         for id in crate::usart::UsartId::ALL {
             self.scs
                 .nvic

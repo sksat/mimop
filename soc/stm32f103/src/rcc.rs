@@ -47,10 +47,15 @@ pub enum PeripheralId {
     Usart1,
     Usart2,
     Usart3,
+    Tim1,
+    Tim2,
+    Tim3,
+    Tim4,
+    Dma1,
 }
 
 impl PeripheralId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 14] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -60,9 +65,19 @@ impl PeripheralId {
         Self::Usart1,
         Self::Usart2,
         Self::Usart3,
+        Self::Tim1,
+        Self::Tim2,
+        Self::Tim3,
+        Self::Tim4,
+        Self::Dma1,
     ];
     fn gate(self) -> (u32, u32) {
         match self {
+            Self::Tim1 => (APB2ENR, 1 << 11),
+            Self::Tim2 => (APB1ENR, 1),
+            Self::Tim3 => (APB1ENR, 2),
+            Self::Tim4 => (APB1ENR, 4),
+            Self::Dma1 => (AHBENR, 1),
             Self::Afio => (APB2ENR, 1),
             Self::GpioA => (APB2ENR, 1 << 2),
             Self::GpioB => (APB2ENR, 1 << 3),
@@ -294,6 +309,6 @@ impl Rcc {
     }
     pub fn in_reset(&self, id: PeripheralId) -> bool {
         let (reg, bit) = id.gate();
-        self.read(if reg == APB2ENR { APB2RSTR } else { APB1RSTR }) & bit != 0
+        reg != AHBENR && self.read(if reg == APB2ENR { APB2RSTR } else { APB1RSTR }) & bit != 0
     }
 }

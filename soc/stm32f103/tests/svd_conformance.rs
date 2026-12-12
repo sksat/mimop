@@ -97,6 +97,61 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "DMA1" => {
+                    use essiun_st_ip::dma_channel::{ChannelDma, reg::*};
+                    use essiun_stm32f103::memory_map::DMA1_BASE;
+                    assert_eq!(base, DMA1_BASE);
+                    let o = match name {
+                        "ISR" => ISR,
+                        "IFCR" => IFCR,
+                        _ => {
+                            let (kind, n) = name.split_at(name.len() - 1);
+                            CHANNEL_BASE
+                                + (n.parse::<u32>().unwrap() - 1) * CHANNEL_STRIDE
+                                + match kind {
+                                    "CCR" => 0,
+                                    "CNDTR" => 4,
+                                    "CPAR" => 8,
+                                    "CMAR" => 12,
+                                    _ => panic!("{name}"),
+                                }
+                        }
+                    };
+                    (
+                        o,
+                        ChannelDma::<7>::new().read(o),
+                        ChannelDma::<7>::writable_mask(o),
+                    )
+                }
+                _ if block.starts_with("TIM") => {
+                    use essiun_stm32f103::tim::{Tim, TimId, reg};
+                    let id = TimId::ALL.into_iter().find(|id| id.base() == base).unwrap();
+                    let timer = Tim::new(id);
+                    let o = match name.split('_').next().unwrap() {
+                        "CR1" => reg::CR1,
+                        "CR2" => reg::CR2,
+                        "SMCR" => reg::SMCR,
+                        "DIER" => reg::DIER,
+                        "SR" => reg::SR,
+                        "EGR" => reg::EGR,
+                        "CCMR1" => reg::CCMR1,
+                        "CCMR2" => reg::CCMR2,
+                        "CCER" => reg::CCER,
+                        "CNT" => reg::CNT,
+                        "PSC" => reg::PSC,
+                        "ARR" => reg::ARR,
+                        "CCR1" => reg::CCR1,
+                        "CCR2" => reg::CCR2,
+                        "CCR3" => reg::CCR3,
+                        "CCR4" => reg::CCR4,
+                        "DCR" => reg::DCR,
+                        "DMAR" => reg::DMAR,
+                        "RCR" => reg::RCR,
+                        "BDTR" => reg::BDTR,
+                        _ => panic!("{name}"),
+                    };
+                    (o, timer.peek(o), timer.writable_mask(o))
+                }
                 "RCC" => contract!(
                     rcc,
                     Rcc,
@@ -186,6 +241,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 89);
+    assert_eq!(checked, 201);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

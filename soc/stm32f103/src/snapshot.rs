@@ -99,6 +99,10 @@ pub struct Stm32f103Snapshot {
     pub rcc: RccSnapshot,
     pub gpio: [GpioSnapshot; 5],
     pub usart: [UsartSnapshot; 3],
+    /// CR1 through DMAR in register order.
+    pub tim: [[u32; 20]; 4],
+    /// ISR through CMAR7, including reserved words.
+    pub dma1: [u32; 35],
     pub swj_cfg: u8,
     pub afio: [u32; 7],
     pub exti: [u32; 6],
@@ -204,6 +208,12 @@ impl Stm32f103Snapshot {
                     tx_in_flight,
                 }
             }),
+            tim: crate::tim::TimId::ALL.map(|id| {
+                let mut t = sys.bus().tim(id).clone();
+                t.sync(sys.current_tick());
+                std::array::from_fn(|i| t.peek(i as u32 * 4))
+            }),
+            dma1: std::array::from_fn(|i| sys.bus().dma1().read(i as u32 * 4)),
             swj_cfg: sys.bus().afio().swj_cfg(),
             afio: [0, 4, 8, 12, 16, 20, 28].map(|offset| sys.bus().afio().read(offset)),
             exti: [0, 4, 8, 12, 16, 20].map(|offset| sys.bus().exti().read(offset)),

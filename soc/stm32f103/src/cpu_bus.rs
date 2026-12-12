@@ -137,12 +137,16 @@ impl<'a> CpuBus<'a> {
         }
         self.sync_peripheral_time(address);
         let result = self.read_inner(address, width);
-        // A USART DR read can deassert an interrupt before BX LR. Aliases
+        // A USART DR or input capture CCR read can deassert an interrupt before BX LR. Aliases
         // have the same register side effects (PM0056 §2.2.5).
         let target = Self::alias(address).map_or(address, |(target, _)| target);
         if crate::usart::UsartId::ALL
             .iter()
             .any(|id| target & !3 == id.base() + crate::usart::reg::DR)
+            || crate::tim::TimId::ALL.iter().any(|id| {
+                (crate::tim::reg::CCR1..=crate::tim::reg::CCR4)
+                    .contains(&(target & !3).wrapping_sub(id.base()))
+            })
         {
             self.needs_boundary = true;
         } else if self.poll_hint_ends_batch

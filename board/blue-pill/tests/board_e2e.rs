@@ -177,3 +177,119 @@ fn qadd_raises_undefined_instruction_usage_fault() {
     assert_eq!(b.soc().peek(0x20000000, 4), Some(1 << 16));
     assert_eq!(b.snapshot().cpu.xpsr & 511, 6);
 }
+
+#[test]
+fn pwm_and_dma_replay() {
+    use essiun_core::state::SaveState;
+    for name in ["tim_pwm", "dma_uart"] {
+        let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), name) else {
+            return;
+        };
+        let run = |chunk: u64, restore: bool| {
+            let mut b = BluePillSystem::new();
+            b.load_elf(&elf).unwrap();
+            b.soc_mut().bus_mut().set_pad_edge_recording(true);
+            let mut edges = Vec::new();
+            for end in [377, 1100].into_iter().filter(|&t| restore || t == 1100) {
+                while b.current_tick().0 < end {
+                    if chunk == 0 {
+                        assert!(b.step_one(), "{:?}", b.halt_reason());
+                    } else {
+                        b.run_until(Tick(end.min(b.current_tick().0 + chunk)));
+                        assert!(!b.is_halted(), "{:?}", b.halt_reason());
+                    }
+                }
+                edges.extend(b.soc_mut().bus_mut().take_pad_edges());
+                if restore && end == 377 {
+                    let bytes = b.save_state().unwrap();
+                    let deadline = b.soc().bus().next_event();
+                    b = BluePillSystem::new();
+                    b.restore_state(&bytes).unwrap();
+                    assert_eq!(b.soc().bus().next_event(), deadline);
+                    assert_eq!(b.save_state().unwrap(), bytes);
+                    b.soc_mut().bus_mut().set_pad_edge_recording(true);
+                }
+            }
+            (
+                b.snapshot(),
+                edges,
+                b.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 9),
+            )
+        };
+        let reference = run(0, false);
+        assert_eq!(run(0, true), reference);
+        for chunk in [1, 7, 131, 1100] {
+            assert_eq!(run(chunk, false), reference);
+            assert_eq!(run(chunk, true), reference);
+        }
+        let (_, edges, frames) = reference;
+        let ticks = |port, pin| {
+            edges
+                .iter()
+                .filter(|e| e.port == port && e.pin == pin)
+                .map(|e| e.tick.0)
+                .collect::<Vec<_>>()
+        };
+        let led = ticks(PortId::C, 13);
+        if name == "tim_pwm" {
+            let a = ticks(PortId::A, 0);
+            let b = ticks(PortId::A, 1);
+            assert_eq!(led.len(), 10);
+            assert_eq!((a.len(), b.len()), (22, 21));
+            for pin in [0, 1] {
+                for (i, edge) in edges
+                    .iter()
+                    .filter(|e| e.port == PortId::A && e.pin == pin)
+                    .enumerate()
+                {
+                    assert_eq!(edge.level, i % 2 == 0);
+                }
+            }
+            for i in 0..10 {
+                assert_eq!(a[2 * i + 1], a[1] + 100 * i as u64);
+                assert_eq!(b[2 * i + 1], a[2 * i + 1] + 50);
+                assert_eq!(a[2 * i + 2], a[2 * i + 1] + 75);
+                assert_eq!(b[2 * i + 2], a[2 * i + 2]);
+                assert_eq!(led[i], led[0] + 100 * i as u64);
+            }
+            check(
+                name,
+                &elf,
+                &[KnownBuild {
+                    fingerprint: "fbe8794265db8bb5",
+                    toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+                    values: &[("pa0", 62), ("pa1", 112), ("wrap", 137), ("led", 143)],
+                }],
+                &[
+                    ("pa0", a[1]),
+                    ("pa1", b[1]),
+                    ("wrap", a[2]),
+                    ("led", led[0]),
+                ],
+            );
+        } else {
+            assert_eq!(
+                frames.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
+                b"DMA!\n"
+            );
+            assert_eq!(led.len(), 1);
+            for pair in frames.windows(2) {
+                assert_eq!(pair[1].end.0 - pair[0].end.0, 160);
+            }
+            check(
+                name,
+                &elf,
+                &[KnownBuild {
+                    fingerprint: "32e59f2d37e138be",
+                    toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+                    values: &[("first", 333), ("last", 973), ("led", 659)],
+                }],
+                &[
+                    ("first", frames[0].end.0),
+                    ("last", frames[4].end.0),
+                    ("led", led[0]),
+                ],
+            );
+        }
+    }
+}

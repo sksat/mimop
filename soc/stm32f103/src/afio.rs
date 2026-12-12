@@ -42,6 +42,9 @@ impl Afio {
         }
         let mut n = merge(old, value, lanes, Self::writable_mask(offset));
         if offset == MAPR {
+            if n >> 6 & 3 == 2 || n >> 10 & 3 == 1 {
+                return Some("unsupported: AFIO reserved TIM remap");
+            }
             if n >> 4 & 3 == 2 {
                 return Some("AFIO: reserved USART3_REMAP");
             }

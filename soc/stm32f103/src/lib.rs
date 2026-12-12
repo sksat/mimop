@@ -24,6 +24,7 @@ pub mod sleep;
 pub mod snapshot;
 pub mod state;
 pub mod system;
+pub mod tim;
 pub mod usart;
 
 pub use essiun_st_ip::merge;

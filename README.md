@@ -244,7 +244,17 @@ silicon yet (hardware-in-the-loop testing is planned).
   locking, AFIO remapping, 19 EXTI lines and USART1–3 with interrupts.
   The active-low LED is on PC13. Console port 0 uses USART1 on PA9/PA10.
   There is no user button or onboard virtual COM port.
-- Strict MMIO returns `Unmapped` for TIM1–4, DMA1, ADC1/2, SPI1/2, I2C1/2,
+- TIM1–4 support 16-bit up-counting, update and compare interrupts, PWM
+  and input capture on AFIO-remapped pins. TIM1 also supports repetition
+  and main output control. Down-counting, center alignment, slave mode,
+  master triggers, timer DMA requests, complementary outputs, break input,
+  commutation preload, OCxCE, TI1S, TRC and input filters halt as unsupported.
+- DMA1 supports seven channels, memory copies, normal and circular USART1–3
+  TX/RX transfers, and half-transfer, completion and error interrupts.
+  ADC1 requests are not connected yet. Circular memory copies, reserved
+  widths, mismatched request addresses or directions, and peripheral
+  increment on USART transfers halt with an `unsupported:` reason and PC.
+- Strict MMIO returns `Unmapped` for ADC1/2, SPI1/2, I2C1/2,
   USB and its packet buffer, CAN1, BKP, PWR, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory
   and option bytes remain unmapped in both modes.
