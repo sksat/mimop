@@ -1,6 +1,6 @@
 // Upstream: stm32f4xx-hal/examples/blinky.rs, tag v0.23.0 (b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f).
 // Upstream SHA-256: da789ddb3f4df083b0881b54fd317ee9a85dacb2e93d72fea1042b2bfbed04ae.
-// Changes: GPIOC/PC13 -> GPIOA/PA5 (Nucleo LD2).
+// Changes: GPIOC/PC13 -> GPIOA/PA5 (Nucleo LD2). Set 180 MHz SYSCLK via the HSI PLL instead of RCC defaults.
 //! Blinks an LED
 
 #![deny(unsafe_code)]

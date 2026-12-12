@@ -5,11 +5,11 @@
 #include "semphr.h"
 #include "timers.h"
 #include "markers.h"
+#include <spare_irq.h>
 struct markers test_markers __attribute__((section(".markers"), used));
 void board_init(void);
 void board_led_toggle(void);
-void board_spare_irqs_enable(void);
-void board_spare_irqs_pend(void);
+void board_spare_irqs_enable(void), board_spare_irqs_pend(void); /* One line keeps later __LINE__ values, and so the pinned firmware fingerprints. */
 uint32_t board_rx_read(void);
 void uart_putc(char);
 void uart_puts(const char *);
@@ -157,7 +157,7 @@ void SPI4_IRQHandler(void) {
     test_markers.high_count++;
     log_event(1);
 }
-void SPI5_IRQHandler(void) { test_markers.low_count++; log_event(3); }
+void LOW_HANDLER(void) { test_markers.low_count++; log_event(3); }
 static void check_basepri(void) {
     board_spare_irqs_enable();
     taskENTER_CRITICAL();

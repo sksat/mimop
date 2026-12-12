@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <spare_irq.h>
 #define R(a) (*(volatile uint32_t *)(a))
 #define GPIOA 0x40020000u
 #define RCC 0x40023800u
@@ -28,10 +29,17 @@ void uart_number(uint32_t n) {
     while (i) uart_putc(b[--i]);
 }
 uint32_t board_rx_read(void) { return R(USART2 + 4) & 0xffu; }
+#define SPARE_MASK ((1u << (84 - 64)) | (1u << (LOW_IRQ - 64)))
 void board_spare_irqs_enable(void) {
+#if LOW_IRQ == 85
     R(0xe000e454u) = 0x70u << 8 | 0x20u;
-    R(0xe000e108u) = (1u << 20) | (1u << 21);
+#else
+    volatile uint8_t *priority = (volatile uint8_t *)0xe000e400u;
+    priority[84] = 0x20;
+    priority[LOW_IRQ] = 0x70;
+#endif
+    R(0xe000e108u) = SPARE_MASK;
 }
 void board_spare_irqs_pend(void) {
-    R(0xe000e208u) = (1u << 20) | (1u << 21);
+    R(0xe000e208u) = SPARE_MASK;
 }

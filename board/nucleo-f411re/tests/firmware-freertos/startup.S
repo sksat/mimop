@@ -1,3 +1,4 @@
+#include <spare_irq.h>
 .syntax unified
 .cpu cortex-m4
 .fpu fpv4-sp-d16
@@ -11,10 +12,17 @@
 .word 0
 .endr
 .word USART2_IRQHandler
-.rept 45
+.set irq, 39
+.rept 47
+.if irq == LOW_IRQ
+.word LOW_HANDLER
+.elseif irq == 84
+.word SPI4_IRQHandler
+.else
 .word 0
+.endif
+.set irq, irq + 1
 .endr
-.word SPI4_IRQHandler, SPI5_IRQHandler
 .section .text.Reset_Handler,"ax"
 .thumb_func
 .global Reset_Handler

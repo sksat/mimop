@@ -2,7 +2,9 @@
 // Commit: 84444a19eb57d978e3c09fcdc8e60cdd7278eb03 (embassy-stm32-v0.6.0)
 // SHA-256: d08e71157819c5fbfa51eaea432bd8dcf8936c249015fef8b01b3e8411c92745
 // License: MIT OR Apache-2.0
-// Port change: PB7 -> PA5: Nucleo-64 LD2 is on PA5.
+// Changes: PB7 -> PA5: Nucleo-64 LD2 is on PA5.
+// Use the board init helper for 180 MHz SYSCLK from the HSI PLL,
+// with APB1 /4 and APB2 /2, in place of the default clocks.
 #![no_std]
 #![no_main]
 

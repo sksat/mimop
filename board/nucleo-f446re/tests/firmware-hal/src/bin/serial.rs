@@ -1,6 +1,9 @@
 // Upstream: stm32f4xx-hal/examples/serial.rs, tag v0.23.0 (b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f).
 // Upstream SHA-256: b7a5ad9d8d345d0bfc6d4abb72283c55c8edce780dc0713c4f24e486f31f2a91.
-// Changes: HSE 25 MHz -> HSI (UM1724 §6.7.1; no HSE in model); USART1/PA9 -> USART2/PA2 (Nucleo ST-LINK VCP).
+// Changes: Use HSI with 180 MHz SYSCLK in place of the absent 25 MHz HSE.
+// Route USART1/PA9 to USART2/PA2 for the ST-LINK VCP. Replace TIM1 delay_ms
+// with delay::<10_000> to fit the prescaler. Drop setup, formatting and loop
+// comments and the commented-out alternative Serial::tx call.
 #![no_main]
 #![no_std]
 

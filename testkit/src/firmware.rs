@@ -1098,9 +1098,18 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// Build the Nucleo-F411RE Cortex-M4F FreeRTOS integration firmware.
 pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_f4_freertos(manifest_dir, "nucleo-f411re")
+}
+
+/// Build the Nucleo-F446RE Cortex-M4F FreeRTOS integration firmware.
+pub fn build_f446_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_f4_freertos(manifest_dir, "nucleo-f446re")
+}
+
+fn build_f4_freertos(manifest_dir: &str, board: &str) -> Option<Vec<u8>> {
     build_stm32_freertos(
         manifest_dir,
-        "nucleo-f411re",
+        board,
         "ARM_CM4F",
         "v7e-m+fp/hard",
         &[
@@ -1157,23 +1166,30 @@ fn build_stm32_freertos(
     }
     let manifest = Path::new(manifest_dir);
     let candidates = [
-        manifest.join("tests/firmware-freertos"),
-        manifest
-            .join("../../board")
-            .join(board)
-            .join("tests/firmware-freertos"),
-        manifest
-            .join("../board")
-            .join(board)
-            .join("tests/firmware-freertos"),
+        manifest.to_path_buf(),
+        manifest.join("../../board").join(board),
+        manifest.join("../board").join(board),
     ];
-    let dir = candidates
-        .iter()
-        .find(|p| p.join("minimal.ld").exists())
-        .unwrap_or(&candidates[0]);
+    let (fixture_file, startup) = if port == "ARM_CM4F" {
+        ("spare_irq.h", "startup.S")
+    } else {
+        ("minimal.ld", "startup.s")
+    };
+    let fixture = candidates
+        .into_iter()
+        .filter(|p| p.ends_with(board))
+        .map(|p| p.join("tests/firmware-freertos"))
+        .find(|p| p.join(fixture_file).exists())
+        .expect("missing STM32 FreeRTOS fixture");
+    // Both Nucleo boards have 512 KiB flash and 128 KiB SRAM.
+    let dir = if board == "nucleo-f446re" {
+        workspace.join("board/nucleo-f411re/tests/firmware-freertos")
+    } else {
+        fixture.clone()
+    };
     let port = kernel.join("portable/GCC").join(port);
     let sources = [
-        dir.join("startup.s"),
+        dir.join(startup),
         dir.join("main.c"),
         dir.join("board.c"),
         dir.join("libc_min.c"),
@@ -1193,7 +1209,9 @@ fn build_stm32_freertos(
             .args(["-Os", "-ffreestanding", "-nostdlib", "-c"])
             .arg(repo_prefix_map())
             .arg("-I")
-            .arg(dir)
+            .arg(&fixture)
+            .arg("-I")
+            .arg(&dir)
             .arg("-I")
             .arg(kernel.join("include"))
             .arg("-I")
@@ -1660,8 +1678,11 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
     Some(dir.join("target/thumbv7em-none-eabihf/release"))
 }
 
-/// Nucleo-F446RE blinky and serial firmware images.
+/// Nucleo-F446RE HAL firmware images.
 pub struct F446Elfs {
+    pub delay_syst_blinky: Vec<u8>,
+    pub blinky_timer_irq: Vec<u8>,
+    pub pwm: Vec<u8>,
     pub blinky: Vec<u8>,
     pub serial: Vec<u8>,
 }
@@ -1670,15 +1691,24 @@ pub struct F446Elfs {
 pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
     Some(F446Elfs {
+        delay_syst_blinky: read_elf(&dir.join("delay-syst-blinky")),
+        blinky_timer_irq: read_elf(&dir.join("blinky-timer-irq")),
+        pwm: read_elf(&dir.join("pwm")),
         blinky: read_elf(&dir.join("blinky")),
         serial: read_elf(&dir.join("serial")),
     })
 }
 
+/// Nucleo-F446RE Embassy firmware images.
+pub struct F446EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub serial: Vec<u8>,
+}
+
 /// Build the Nucleo-F446RE Embassy examples when the toolchain is available.
-pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446Elfs> {
+pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446EmbassyElfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-embassy")?;
-    Some(F446Elfs {
+    Some(F446EmbassyElfs {
         blinky: read_elf(&dir.join("blinky")),
         serial: read_elf(&dir.join("usart")),
     })

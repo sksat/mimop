@@ -462,6 +462,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m4_freertos",
         Path::SleepFastForward(80.0),
     ),
+    (
+        "stm32f446",
+        "freertos",
+        "run_until",
+        "m4_freertos",
+        Path::SleepFastForward(80.0),
+    ),
     // TIM5 polling delay after HAL clock and GPIO initialization.
     (
         "stm32f411",
@@ -652,6 +659,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 if name == "hello_sleep" { "hello" } else { name },
             ),
             "m3_freertos" => firmware::build_f103_freertos(manifest),
+            "m4_freertos" if soc == "stm32f446" => firmware::build_f446_freertos(manifest),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
             "m0_freertos" => firmware::build_g071_freertos(manifest),
             "g071_hal" => firmware::build_g071_hal(manifest).map(|elves| elves.blinky_timer),
