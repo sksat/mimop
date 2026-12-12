@@ -5,6 +5,47 @@ use essiun_core::state::{SaveState, StateError};
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
 
 #[test]
+fn observed_step_matches_plain_step_and_reports_retirement() {
+    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    let mut plain = NucleoG071rbSystem::new();
+    let mut observed = NucleoG071rbSystem::new();
+    for board in [&mut plain, &mut observed] {
+        board.soc_mut().bus_mut().load_flash(0, &image);
+        board.soc_mut().reset().unwrap();
+    }
+    let mut obs = RecordingObserver::default();
+    for _ in 0..3 {
+        assert_eq!(
+            plain.step_one(),
+            observed.step_one_observed(&mut obs).unwrap()
+        );
+    }
+    assert_eq!(plain.snapshot(), observed.snapshot());
+    assert!(obs.events.iter().any(|event| matches!(
+        event,
+        ExecEvent::Retired {
+            pc: 0x0800_0040,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn pin_names_follow_bonded_pads() {
+    let b = NucleoG071rbSystem::new();
+    for pin in ["PD7", "PD10", "PD15", "gpio55", "gpio63", "PF0", "PF2"] {
+        assert_eq!(b.pin_by_name(pin), None, "{pin}");
+    }
+    for (pin, index) in [("PD0", 48), ("PD6", 54), ("PD8", 56), ("PD9", 57)] {
+        assert_eq!(b.pin_by_name(pin), Some(index), "{pin}");
+    }
+}
+
+#[test]
 fn um2324_fixed_wires_and_unsupported_state() {
     let mut board = NucleoG071rbSystem::new();
     assert_eq!(board.board_name(), "nucleo-g071rb");

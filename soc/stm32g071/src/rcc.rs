@@ -30,8 +30,14 @@ impl Rcc {
         let mut regs = [0; 25];
         // RM0444 RCC reset is 0x500; the pinned SVD's 0x63 sets reserved bits.
         regs[0] = 0x500;
-        regs[1] = 0x1000_0000;
+        // HSICAL is fixed at 0x40 for deterministic factory calibration.
+        regs[1] = 0x0000_4040;
         regs[3] = 0x1000;
+        regs[(reg::AHBENR / 4) as usize] = 0x0000_0100;
+        regs[0x48 / 4] = 0x0005_1301;
+        regs[0x4c / 4] = 0xff7e_4c33;
+        regs[0x50 / 4] = 0x0017_d801;
+        regs[(reg::CSR / 4) as usize] = (1 << 26) | (1 << 27);
         Self {
             regs,
             hse_hz,
@@ -46,6 +52,9 @@ impl Rcc {
     }
     pub fn unsupported(&self) -> Option<&'static str> {
         self.unsupported
+    }
+    pub(crate) fn software_reset_flags(&mut self, previous: u32) {
+        self.regs[(reg::CSR / 4) as usize] = (previous & 0xfe00_0000) | (1 << 28);
     }
     /// Register field masks from the STM32G071 SVD; clock-ready bits stay hardware-owned.
     pub const fn writable_mask(off: u32) -> u32 {
@@ -118,7 +127,15 @@ impl Rcc {
             if next & 1 != 0 { next |= 2 } else { next &= !2 }
         }
         if off == reg::CSR {
-            if next & 1 != 0 { next |= 2 } else { next &= !2 }
+            next = (next & !0xfe00_0000) | (old & 0xfe00_0000);
+            if next & 1 != 0 {
+                next |= 2
+            } else {
+                next &= !2
+            }
+            if value & lanes & (1 << 23) != 0 {
+                next &= !0xfe80_0000;
+            }
         }
         self.regs[(off / 4) as usize] = next;
     }

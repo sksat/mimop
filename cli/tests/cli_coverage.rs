@@ -599,6 +599,12 @@ fn other_boards_export_observed_execution() {
             "hello",
             "reset",
         ),
+        (
+            "nucleo-g071rb",
+            essiun_testkit::firmware::build_m0plus_asm,
+            "hello",
+            "reset",
+        ),
     ];
     for (board, build, name, symbol) in cases {
         let Some(firmware) = build(root, name) else {

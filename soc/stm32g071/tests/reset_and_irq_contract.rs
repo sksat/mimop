@@ -25,6 +25,17 @@ fn system_reset_keeps_time_sram_and_host_wires() {
 }
 
 #[test]
+fn software_reset_sets_sftrstf_and_rmvf_clears_flags() {
+    let mut s = machine();
+    let csr = 0x4002_1060;
+    s.scs_mut().write(0xe000_ed0c, 0x05fa_0004, 0);
+    s.step_one();
+    assert_ne!(s.bus_mut().read32(&(), csr).unwrap() & (1 << 28), 0);
+    s.bus_mut().write32(&(), csr, 1 << 23).unwrap();
+    assert_eq!(s.bus_mut().read32(&(), csr).unwrap() & 0xfe00_0000, 0);
+}
+
+#[test]
 fn system_reset_keeps_queued_host_rx_frame() {
     let mut s = machine();
     s.bus_mut().write32(&(), 0x4002_1034, 1).unwrap();

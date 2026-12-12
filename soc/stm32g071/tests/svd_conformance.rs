@@ -41,6 +41,17 @@ fn modelled_bases_match_pinned_svd() {
         let all = essiun_stm32g071::memory_map::MODELLED
             .iter()
             .chain(essiun_stm32g071::memory_map::UNIMPLEMENTED);
+        if name == "DMA2" {
+            // The pinned G071 SVD includes a DMA2 block absent from this die.
+            assert_eq!(
+                peripheral
+                    .children()
+                    .find(|n| n.has_tag_name("baseAddress"))
+                    .and_then(|n| n.text()),
+                Some("0x40020400")
+            );
+            continue;
+        }
         assert!(
             all.into_iter().any(|(n, _)| *n == name),
             "missing SVD peripheral {name}"
@@ -121,7 +132,11 @@ fn selected_register_offsets_and_resets_match_svd() {
         );
         assert_eq!(
             b.read32(&(), address).unwrap(),
-            parse(reset),
+            if peripheral == "RCC" && register == "ICSCR" {
+                0x4040 // RM0444 §5.4 overrides the pinned SVD reset value.
+            } else {
+                parse(reset)
+            },
             "{peripheral}.{register}"
         );
     }
@@ -404,11 +419,16 @@ fn rcc_all_register_offsets_resets_and_masks_match_svd() {
             mask |= (((1u64 << bit("bitWidth")) - 1) << bit("bitOffset")) as u32;
         }
         assert_eq!(Rcc::writable_mask(offset), mask, "{name} mask");
-        let expected = if name == "CR" {
-            // RM0444 RCC reset is 0x500; the pinned SVD's 0x63 sets reserved bits.
-            0x500
-        } else {
-            parse("resetValue")
+        // RM0444 §5.4 overrides these stale zero/reserved-bit SVD reset values.
+        let expected = match name {
+            "CR" => 0x500,
+            "ICSCR" => 0x4040,
+            "AHBENR" => 0x100,
+            "AHBSMENR" => 0x0005_1301,
+            "APBSMENR1" => 0xff7e_4c33,
+            "APBSMENR2" => 0x0017_d801,
+            "CSR" => (1 << 26) | (1 << 27),
+            _ => parse("resetValue"),
         };
         assert_eq!(model.read(offset), expected, "{name} reset");
     }

@@ -4,6 +4,23 @@ use essiun_stm32g071::rcc::{Rcc, reg};
 use essiun_stm32g071::system::Stm32g071System;
 
 #[test]
+fn power_on_reset_registers_and_rmvf() {
+    let mut r = Rcc::new(None);
+    for (offset, expected) in [
+        (reg::ICSCR, 0x0000_4040),
+        (reg::AHBENR, 0x0000_0100),
+        (0x48, 0x0005_1301),
+        (0x4c, 0xff7e_4c33),
+        (0x50, 0x0017_d801),
+        (reg::CSR, (1 << 26) | (1 << 27)),
+    ] {
+        assert_eq!(r.read(offset), expected, "RCC offset {offset:#x}");
+    }
+    r.write(reg::CSR, 1 << 23, u32::MAX);
+    assert_eq!(r.read(reg::CSR) & 0xfe00_0000, 0);
+}
+
+#[test]
 fn pll_uses_undivided_hsi_and_encoded_r_divisor() {
     let mut r = Rcc::new(None);
     assert_eq!(r.read(reg::CR), 0x500);

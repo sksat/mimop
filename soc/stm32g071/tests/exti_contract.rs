@@ -43,6 +43,22 @@ fn exti_port_selection_and_software_event() {
 }
 
 #[test]
+fn swier_is_self_clearing_and_retriggers_without_rtsr() {
+    let mut s = Stm32g071System::new(None);
+    let b = s.bus_mut();
+    let swier = 0x4002_1808;
+    let rpr = 0x4002_180c;
+    b.write32(&(), swier, 1 << 2).unwrap();
+    assert_eq!(b.peek(swier, 4), Some(0));
+    assert_eq!(b.peek(rpr, 4), Some(1 << 2));
+    b.write32(&(), swier, 1 << 2).unwrap();
+    assert_eq!(b.peek(rpr, 4), Some(1 << 2));
+    b.write32(&(), rpr, 1 << 2).unwrap();
+    b.write32(&(), swier, 1 << 2).unwrap();
+    assert_eq!(b.peek(rpr, 4), Some(1 << 2));
+}
+
+#[test]
 fn exti_event_wakes_wfe_without_irq_mask() {
     use essiun_core::time::Tick;
     let mut s = Stm32g071System::new(None);

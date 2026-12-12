@@ -62,7 +62,6 @@ pub const MODELLED: &[(&str, u32)] = &[
 pub const UNIMPLEMENTED: &[(&str, u32)] = &[
     ("IWDG", 0x4000_3000),
     ("WWDG", 0x4000_2c00),
-    ("DMA2", 0x4002_0400),
     ("CRC", 0x4002_3000),
     ("USART3", USART3_BASE),
     ("USART4", USART4_BASE),

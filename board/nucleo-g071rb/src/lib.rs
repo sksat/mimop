@@ -8,7 +8,7 @@ use essiun_core::board_io::{
 };
 use essiun_core::state::{SaveState, StateCodec, StateError};
 use essiun_core::time::Tick;
-use essiun_stm32g071::gpio::{PortId, reg as gpio_reg};
+use essiun_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use essiun_stm32g071::system::Stm32g071System;
 use essiun_stm32g071::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
@@ -24,6 +24,12 @@ pub struct NucleoG071rbSystem {
     firmware_fingerprint: Option<[u8; 32]>,
 }
 impl NucleoG071rbSystem {
+    fn bonded(pin: u8) -> bool {
+        let Some(&port) = PORTS.get((pin / 16) as usize) else {
+            return false;
+        };
+        port.capabilities().pads & (1 << (pin % 16)) != 0
+    }
     pub fn new() -> Self {
         let mut board = Self {
             system: Stm32g071System::new(None),
@@ -139,6 +145,12 @@ impl BoardSystem for NucleoG071rbSystem {
     }
     fn step_one(&mut self) -> bool {
         self.system.step_one()
+    }
+    fn step_one_observed(
+        &mut self,
+        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        Ok(self.system.step_one_observed(obs))
     }
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);
@@ -329,6 +341,7 @@ impl BoardSignals for NucleoG071rbSystem {
     fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
         (port == 0).then(|| self.uart_config()).flatten()
     }
+    /// Resolves bonded PA–PD pads; PF pads are outside this board's 64-pin API.
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
@@ -344,7 +357,7 @@ impl BoardSignals for NucleoG071rbSystem {
             .or_else(|| lower.strip_prefix("gpio"))
             .unwrap_or(&lower);
         if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return digits.parse::<u8>().ok().filter(|pin| *pin < 64);
+            return digits.parse::<u8>().ok().filter(|pin| Self::bonded(*pin));
         }
         let port = n.as_bytes().get(1).copied()?;
         if !n.starts_with('P') {
@@ -358,7 +371,7 @@ impl BoardSignals for NucleoG071rbSystem {
             _ => return None,
         };
         let pin = n.get(2..)?.parse::<u8>().ok()?;
-        (pin < 16).then_some(base + pin)
+        (pin < 16 && Self::bonded(base + pin)).then_some(base + pin)
     }
     fn pin_label(&self, pin: u8) -> String {
         if pin < 64 {

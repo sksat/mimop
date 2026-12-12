@@ -2,6 +2,25 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_stm32g071::bus::Stm32g071Bus;
 
 #[test]
+fn dma2_is_unmapped_on_g071() {
+    let mut b = Stm32g071Bus::new(None);
+    assert!(matches!(
+        b.read32(&(), 0x4002_0400),
+        Err(BusError::Unmapped { .. })
+    ));
+}
+
+#[test]
+fn gated_dmamux_write_does_not_validate_request() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002_1038, 1).unwrap();
+    b.write32(&(), 0x4002_0008, 1).unwrap();
+    b.write32(&(), 0x4002_1038, 0).unwrap();
+    b.write32(&(), 0x4002_0800, 99).unwrap();
+    assert!(b.halt_reason().is_none());
+}
+
+#[test]
 fn memory_bounds_and_boot_alias() {
     let mut b = Stm32g071Bus::new(None);
     b.load_flash(0, &[1, 2, 3, 4]);

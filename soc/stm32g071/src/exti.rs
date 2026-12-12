@@ -4,7 +4,6 @@
 pub struct Exti {
     rtsr: u32,
     ftsr: u32,
-    swier: u32,
     rpr: u32,
     fpr: u32,
     exticr: [u32; 4],
@@ -23,7 +22,6 @@ impl Exti {
         Self {
             rtsr: 0,
             ftsr: 0,
-            swier: 0,
             rpr: 0,
             fpr: 0,
             exticr: [0; 4],
@@ -37,7 +35,7 @@ impl Exti {
         match o {
             0 => self.rtsr,
             4 => self.ftsr,
-            8 => self.swier,
+            8 => 0,
             12 => self.rpr,
             16 => self.fpr,
             0x60..=0x6c if o & 3 == 0 => self.exticr[((o - 0x60) / 4) as usize],
@@ -52,14 +50,12 @@ impl Exti {
             0 => self.rtsr = merge(self.rtsr, 0x7ffff),
             4 => self.ftsr = merge(self.ftsr, 0x7ffff),
             8 => {
-                let set = value & lanes & 0x7ffff & !self.swier;
-                self.swier |= set;
+                let set = value & lanes & 0x7ffff;
                 self.rpr |= set;
                 self.event |= set & self.emr != 0;
             }
             12 => {
                 self.rpr &= !(value & lanes & 0x7ffff);
-                self.swier &= !(value & lanes & 0x7ffff);
             }
             16 => self.fpr &= !(value & lanes & 0x7ffff),
             0x60..=0x6c if o & 3 == 0 => {

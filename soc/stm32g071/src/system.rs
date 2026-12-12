@@ -26,22 +26,31 @@ impl Mpu {
             0xe000_ed90 => 0x800,
             0xe000_ed94 => self.ctrl,
             0xe000_ed98 => self.rnr,
-            0xe000_ed9c => self.rbar[self.rnr as usize],
+            0xe000_ed9c => self.rbar[self.rnr as usize] | self.rnr,
             0xe000_eda0 => self.rasr[self.rnr as usize],
             _ => return None,
         })
     }
-    fn write(&mut self, a: u32, v: u32) -> Result<bool, ()> {
+    fn write(&mut self, a: u32, v: u32) -> Result<bool, &'static str> {
         match a {
             0xe000_ed90 => {}
             0xe000_ed94 => {
                 self.ctrl = v & 7;
                 if self.ctrl & 1 != 0 {
-                    return Err(());
+                    return Err("MPU ENABLE");
                 }
             }
             0xe000_ed98 => self.rnr = v & 7,
-            0xe000_ed9c => self.rbar[self.rnr as usize] = v,
+            0xe000_ed9c => {
+                // DDI 0419 B3.5.6: VALID redirects the write; address granularity is 256 B.
+                if v & (1 << 4) != 0 {
+                    if v & 0xf >= 8 {
+                        return Err("MPU RBAR region outside DREGION");
+                    }
+                    self.rnr = v & 7;
+                }
+                self.rbar[self.rnr as usize] = v & !0xff;
+            }
             0xe000_eda0 => self.rasr[self.rnr as usize] = v,
             _ => return Ok(false),
         };
@@ -55,7 +64,7 @@ struct CpuBus<'a> {
     mpu: &'a mut Mpu,
     now: u64,
     ipsr: u8,
-    unsupported_mpu: bool,
+    unsupported_mpu: Option<&'static str>,
     unsupported_scs: Option<&'static str>,
     touched_mmio: bool,
     code_write: bool,
@@ -124,8 +133,8 @@ impl CpuBus<'_> {
             }
             match self.mpu.write(a, v) {
                 Ok(true) => return Ok(()),
-                Err(()) => {
-                    self.unsupported_mpu = true;
+                Err(reason) => {
+                    self.unsupported_mpu = Some(reason);
                     return Ok(());
                 }
                 _ => {}
@@ -188,6 +197,7 @@ pub struct Stm32g071System {
     mpu: Mpu,
     tick: Tick,
     executed: u64,
+    last_instruction_ok: bool,
     halt: Option<String>,
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
@@ -212,6 +222,7 @@ impl Stm32g071System {
             mpu: Mpu::default(),
             tick: Tick(0),
             executed: 0,
+            last_instruction_ok: false,
             halt: None,
             hse_hz,
             fault_policy: FaultPolicy::Deliver,
@@ -276,6 +287,7 @@ impl Stm32g071System {
         self.bus = staged;
         self.tick = Tick(0);
         self.executed = 0;
+        self.last_instruction_ok = false;
         self.batched_ticks = 0;
         self.sleep_ff_ticks = 0;
         self.batch_exits = 0;
@@ -335,6 +347,7 @@ impl Stm32g071System {
         }
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
         self.cpu = CpuState::default();
+        self.last_instruction_ok = false;
         self.cpu.sp_main = sp;
         self.cpu.pc = pc & !1;
         self.cpu.epsr_t = true;
@@ -470,8 +483,11 @@ impl Stm32g071System {
             return false;
         }
         if self.scs.scb.take_sysreset_request() {
+            let flags = self.bus.rcc.read(crate::rcc::reg::CSR);
             if let Err(e) = self.reset() {
                 self.halt = Some(e);
+            } else {
+                self.bus.rcc.software_reset_flags(flags);
             }
             return true;
         }
@@ -516,7 +532,7 @@ impl Stm32g071System {
             mpu: &mut self.mpu,
             now: self.tick.0,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: false,
+            unsupported_mpu: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
@@ -533,12 +549,13 @@ impl Stm32g071System {
             })
         };
         let touched = wrapper.touched_mmio;
-        if wrapper.unsupported_mpu {
-            self.halt = Some("unsupported STM32G071 MPU ENABLE".into());
+        if let Some(reason) = wrapper.unsupported_mpu {
+            self.halt = Some(format!("unsupported STM32G071 {reason}"));
         }
         if let Some(s) = wrapper.unsupported_scs {
             self.halt = Some(format!("unsupported STM32G071 {s}"));
         }
+        self.last_instruction_ok = result.is_ok();
         self.executed += 1;
         let requested = self.cpu.has_requests();
         if requested {
@@ -568,7 +585,7 @@ impl Stm32g071System {
             mpu: &mut self.mpu,
             now: self.tick.0,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: false,
+            unsupported_mpu: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
@@ -616,7 +633,7 @@ impl Stm32g071System {
                     && (wrapper.touched_mmio
                         || self.cpu.has_requests()
                         || before_mask != self.cpu.primask
-                        || wrapper.unsupported_mpu
+                        || wrapper.unsupported_mpu.is_some()
                         || wrapper.unsupported_scs.is_some())
             {
                 exit_result = Some(result.0);
@@ -627,8 +644,8 @@ impl Stm32g071System {
         let unsupported_mpu = wrapper.unsupported_mpu;
         let unsupported_scs = wrapper.unsupported_scs;
         if let Some(result) = exit_result {
-            if unsupported_mpu {
-                self.halt = Some("unsupported STM32G071 MPU ENABLE".into());
+            if let Some(reason) = unsupported_mpu {
+                self.halt = Some(format!("unsupported STM32G071 {reason}"));
             }
             if let Some(s) = unsupported_scs {
                 self.halt = Some(format!("unsupported STM32G071 {s}"));
@@ -659,6 +676,52 @@ impl Stm32g071System {
             self.execute_cached();
         }
         self.service_boundary();
+        self.halt.is_none()
+    }
+    /// Execute one architectural step with instruction and exception observation.
+    pub fn step_one_observed<O: essiun_core::exec_observe::ExecObserver + ?Sized>(
+        &mut self,
+        obs: &mut O,
+    ) -> bool {
+        let tick = self.tick.0;
+        let mut pc = self.cpu.pc;
+        let mut ipsr = self.cpu.ipsr;
+        if self.service_boundary() {
+            if self.halt.is_none() {
+                obs.core_reset(0, self.cpu.pc, tick);
+            }
+            return self.halt.is_none();
+        }
+        if self.cpu.ipsr != ipsr {
+            obs.exception_entry(0, u16::from(self.cpu.ipsr), pc, self.cpu.pc, tick);
+            ipsr = self.cpu.ipsr;
+        }
+        if self.halt.is_some() {
+            return false;
+        }
+        if self.sleeping {
+            self.tick.0 += 1;
+        } else {
+            pc = self.cpu.pc;
+            let executed = self.executed;
+            self.execute_cached();
+            if self.executed != executed && self.last_instruction_ok && self.halt.is_none() {
+                obs.retired(0, pc, tick, 1);
+            }
+            if ipsr != 0 && self.cpu.ipsr != ipsr {
+                obs.exception_return(0, self.cpu.pc, self.tick.0);
+            }
+            ipsr = self.cpu.ipsr;
+            pc = self.cpu.pc;
+        }
+        let reset = self.service_boundary();
+        if reset && self.halt.is_none() {
+            obs.core_reset(0, self.cpu.pc, self.tick.0);
+            return true;
+        }
+        if self.cpu.ipsr != ipsr && self.halt.is_none() {
+            obs.exception_entry(0, u16::from(self.cpu.ipsr), pc, self.cpu.pc, self.tick.0);
+        }
         self.halt.is_none()
     }
     pub fn run_until(&mut self, limit: Tick) {
@@ -719,5 +782,28 @@ impl Stm32g071System {
     ) -> bool {
         self.boundary_dirty = true;
         self.bus.push_rx_error_on_pin(port, pin, data, error, at)
+    }
+}
+
+#[cfg(test)]
+mod mpu_contract {
+    use super::Mpu;
+
+    #[test]
+    fn rbar_valid_selects_region_and_read_raz_wi() {
+        let mut mpu = Mpu::default();
+        assert_eq!(mpu.read(0xe000_ed90), Some(0x800));
+        mpu.write(0xe000_ed9c, 0x2000_01e3).unwrap();
+        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0100));
+        mpu.write(0xe000_ed9c, 0x2000_02b5).unwrap();
+        assert_eq!(mpu.read(0xe000_ed98), Some(5));
+        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0205));
+        mpu.write(0xe000_ed98, 0).unwrap();
+        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0100));
+        assert_eq!(
+            mpu.write(0xe000_ed9c, 0x2000_0318),
+            Err("MPU RBAR region outside DREGION")
+        );
+        assert_eq!(mpu.read(0xe000_ed98), Some(0));
     }
 }
