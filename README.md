@@ -239,7 +239,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   Select the board with `--board blue-pill` or `--board bluepill`.
 - RCC starts on the 8 MHz HSI. The board has an 8 MHz HSE and a PLL for
   operation up to 72 MHz. The 32.768 kHz LSE reports ready immediately
-  when enabled. RTC and BKP are unmodelled.
+  when enabled. RCC gates and resets PWR_CR and PWR_CSR. VDD stays above
+  all PVD thresholds, so PVDO reads zero. Stop and Standby are unsupported,
+  and WUF and SBF stay clear. DBP is stored without enforcing backup-domain
+  write protection. RTC and BKP are unmodelled.
 - Peripherals include FLASH, DBGMCU, GPIO A–E with CRL/CRH and configuration
   locking, AFIO remapping, 19 EXTI lines and USART1–3 with interrupts.
   The active-low LED is on PC13. Console port 0 uses USART1 on PA9/PA10.
@@ -267,9 +270,12 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Blue Pill tests run stm32f1xx-hal 0.11.0 examples for SysTick and TIM2
   blinking, PWM, USART loopback and DMA, circular ADC DMA and EXTI.
   Embassy 0.6.0 tests check blinky, hello, ADC and input capture through
-  defmt over RTT. Startup uses lenient MMIO for PWR_CR only.
+  defmt over RTT with strict MMIO from reset.
+- The Blue Pill tests verify the FreeRTOS GCC ARM_CM3 port at 8 MHz HSI
+  with a 1 kHz SysTick. They check task switching, queues, mutexes, timers,
+  USART1 at 115200 baud, PC13 blinking and replay across UART interrupts.
 - Strict MMIO returns `Unmapped` for SPI1/2, I2C1/2,
-  USB and its packet buffer, CAN1, BKP, PWR, RTC, IWDG, WWDG and CRC.
+  USB and its packet buffer, CAN1, BKP, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory
   and option bytes remain unmapped in both modes.
 - Unsupported configurations halt with a reason and PC. These include PLL

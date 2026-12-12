@@ -504,6 +504,22 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m3_asm",
         Path::SleepFastForward(95.0),
     ),
+    // The idle hook sleeps between SysTick interrupts while RX waits for input.
+    (
+        "stm32f103",
+        "freertos",
+        "run_until",
+        "m3_freertos",
+        Path::SleepFastForward(80.0),
+    ),
+    // TIM2 compare edges interrupt fast-forward before each update IRQ.
+    (
+        "stm32f103",
+        "tim_pwm",
+        "run_until",
+        "m3_asm",
+        Path::SleepFastForward(75.0),
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",
@@ -561,10 +577,12 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         if !built.insert((soc, name)) {
             continue;
         }
-        if (kind == "m33_freertos" || kind == "m4_freertos" || kind == "m0_freertos")
-            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../third_party/freertos-kernel/tasks.c")
-                .exists()
+        if matches!(
+            kind,
+            "m33_freertos" | "m4_freertos" | "m3_freertos" | "m0_freertos"
+        ) && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../third_party/freertos-kernel/tasks.c")
+            .exists()
         {
             return Err(format!(
                 "missing FreeRTOS-Kernel submodule for {soc}/{name}: run `git submodule update --init third_party/freertos-kernel`"
@@ -610,6 +628,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 manifest,
                 if name == "hello_sleep" { "hello" } else { name },
             ),
+            "m3_freertos" => firmware::build_f103_freertos(manifest),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
             "m0_freertos" => firmware::build_g071_freertos(manifest),
             "g071_hal" => firmware::build_g071_hal(manifest).map(|elves| elves.blinky_timer),

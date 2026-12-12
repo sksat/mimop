@@ -1093,28 +1093,55 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// Build the Nucleo-F411RE Cortex-M4F FreeRTOS integration firmware.
 pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_stm32_freertos(
+        manifest_dir,
+        "nucleo-f411re",
+        "ARM_CM4F",
+        "v7e-m+fp/hard",
+        &[
+            "-mcpu=cortex-m4",
+            "-mthumb",
+            "-mfpu=fpv4-sp-d16",
+            "-mfloat-abi=hard",
+        ],
+    )
+}
+
+/// Build the Blue Pill Cortex-M3 FreeRTOS integration firmware.
+pub fn build_f103_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_stm32_freertos(
+        manifest_dir,
+        "blue-pill",
+        "ARM_CM3",
+        "v7-m/nofp",
+        &["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"],
+    )
+}
+
+fn build_stm32_freertos(
+    manifest_dir: &str,
+    board: &str,
+    port: &str,
+    multidir: &str,
+    flags: &[&str],
+) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
-    let flags = [
-        "-mcpu=cortex-m4",
-        "-mthumb",
-        "-mfpu=fpv4-sp-d16",
-        "-mfloat-abi=hard",
-    ];
     let Ok(multilib) = Command::new("arm-none-eabi-gcc")
         .args(flags)
         .arg("-print-multi-directory")
         .output()
     else {
+        require_toolchain_or_skip("cannot query ARM multilib");
         return None;
     };
     if !multilib.status.success()
         || !String::from_utf8_lossy(&multilib.stdout)
             .trim()
-            .ends_with("v7e-m+fp/hard")
+            .ends_with(multidir)
     {
-        require_toolchain_or_skip("missing ARM v7e-m+fp hard multilib");
+        require_toolchain_or_skip(&format!("missing ARM {multidir} multilib"));
         return None;
     }
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -1126,14 +1153,20 @@ pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     let manifest = Path::new(manifest_dir);
     let candidates = [
         manifest.join("tests/firmware-freertos"),
-        manifest.join("../../board/nucleo-f411re/tests/firmware-freertos"),
-        manifest.join("../board/nucleo-f411re/tests/firmware-freertos"),
+        manifest
+            .join("../../board")
+            .join(board)
+            .join("tests/firmware-freertos"),
+        manifest
+            .join("../board")
+            .join(board)
+            .join("tests/firmware-freertos"),
     ];
     let dir = candidates
         .iter()
         .find(|p| p.join("minimal.ld").exists())
         .unwrap_or(&candidates[0]);
-    let port = kernel.join("portable/GCC/ARM_CM4F");
+    let port = kernel.join("portable/GCC").join(port);
     let sources = [
         dir.join("startup.s"),
         dir.join("main.c"),

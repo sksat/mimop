@@ -29,6 +29,8 @@ fn tiny_native_runs() {
                 | "rp2350/freertos/run_until"
                 | "stm32f103/blink_systick/run_until"
                 | "stm32f103/clock72_irq/run_until"
+                | "stm32f103/freertos/run_until"
+                | "stm32f103/tim_pwm/run_until"
                 | "stm32f411/freertos/run_until"
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
@@ -71,6 +73,8 @@ fn stm32_workload_contract() {
         "stm32f103/busy_loop/step_one",
         "stm32f103/blink_systick/run_until",
         "stm32f103/clock72_irq/run_until",
+        "stm32f103/freertos/run_until",
+        "stm32f103/tim_pwm/run_until",
         "stm32f411/busy_loop/run_until",
         "stm32f411/busy_loop/step_one",
         "stm32f411/freertos/run_until",
@@ -105,6 +109,8 @@ fn stm32_workload_contract() {
             "sleep_ff_ticks/ticks",
             95.0,
         ),
+        ("stm32f103/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
+        ("stm32f103/tim_pwm/run_until", "sleep_ff_ticks/ticks", 75.0),
         ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
