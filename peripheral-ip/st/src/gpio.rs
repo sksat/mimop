@@ -1,5 +1,6 @@
 //! GPIO pad and register model (RM0383 §8). Floating inputs resolve low.
-//! F411 port H has only PH0/PH1 pads; all GPIOH registers remain writable.
+//! Pads missing from `GpioPortCapabilities::pads` (F411 PH2–PH15) are not bonded out,
+//! yet their register bits remain writable.
 use crate::merge;
 
 /// Register offsets (RM0383).

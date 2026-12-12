@@ -1,4 +1,4 @@
-//! STM32F411 USART (RM0383 §19). Serial events use absolute HCLK ticks.
+//! ST USART v1, the SR/DR register model of F1/F4 (RM0383 §19). Serial events use absolute HCLK ticks.
 //! RM0383 §19.3.2 idle preamble starts when CR1.UE and CR1.TE become enabled together,
 //! regardless of write order. RCC gating lets an in-flight TX frame finish at its
 //! latched end tick; queued TX and idle preambles wait for re-enable, while

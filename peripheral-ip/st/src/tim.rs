@@ -1,4 +1,5 @@
-//! General-purpose timer IP shared by STM32F411 TIM1–5 and TIM9–11 (RM0383 §12–14).
+//! ST general-purpose and advanced timer engine (RM0383 §12–14); instance differences
+//! come only from the SoC's `TimCapabilities` table.
 use crate::merge;
 use essiun_core::time::Tick;
 mod capture;

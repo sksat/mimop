@@ -52,12 +52,22 @@ All crates in the workspace share one version and are released together.
   (Cortex-M0+) state, decoder, decode cache and executor, generic over a
   static `V6mProfile`; exception entry / return, NVIC and the fused loops stay
   in the SoC crates.
+- `essiun-st-ip`: STMicroelectronics peripheral IP engines shared by STM32
+  SoC crates (USART v1, MODER-type GPIO, timers, stream DMA). The engines are
+  generic over an instance trait (`TimInstance`, `GpioPortInstance`) whose
+  static capability table the SoC crate supplies.
 
 ### Changed
 
 - `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
   `essiun_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
   the generic types for the Cortex-M0+ profile. Existing paths keep working.
+- `essiun_stm32f411::{usart, gpio, tim, dma}` now re-export `essiun_st_ip`;
+  `Tim` and `GpioPort` are aliases of the generic engines for `TimId` /
+  `PortId`. Existing paths and the `TimId` / `UsartId` / `PortId` methods keep
+  working. Breaking: `TimCapabilities` no longer has `apb2` (use
+  `TimId::apb2()`) and gains per-register implemented masks and the OR TI
+  remap, so code that builds it with a struct literal must add the new fields.
 
 ## [0.1.0] - Unreleased
 
