@@ -9,6 +9,7 @@ fn tiny_native_runs() {
         if e.contains("missing toolchain")
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
+            || e.contains("missing third_party/stm32g0xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -30,6 +31,9 @@ fn tiny_native_runs() {
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
                 | "stm32g071/hello_sleep/run_until"
+                | "stm32g071/freertos/run_until"
+                | "stm32g071/hal_blinky_timer/run_until"
+                | "stm32g071/embassy_blinky/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
@@ -75,6 +79,7 @@ fn f411_workload_contract() {
         if e.contains("missing toolchain")
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
+            || e.contains("missing third_party/stm32g0xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -120,6 +125,9 @@ fn g071_workload_contract() {
         "stm32g071/busy_loop/step_one",
         "stm32g071/call_loop/run_until",
         "stm32g071/hello_sleep/run_until",
+        "stm32g071/freertos/run_until",
+        "stm32g071/hal_blinky_timer/run_until",
+        "stm32g071/embassy_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }

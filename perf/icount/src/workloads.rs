@@ -416,6 +416,27 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m0plus_asm",
         Path::SleepFastForward(95.0),
     ),
+    (
+        "stm32g071",
+        "freertos",
+        "run_until",
+        "m0_freertos",
+        Path::SleepFastForward(80.0),
+    ),
+    (
+        "stm32g071",
+        "hal_blinky_timer",
+        "run_until",
+        "g071_hal",
+        Path::Any,
+    ),
+    (
+        "stm32g071",
+        "embassy_blinky",
+        "run_until",
+        "g071_embassy",
+        Path::SleepFastForward(95.0),
+    ),
     // SysTick/PendSV interrupt the idle task's WFI sleep. Full 2M-tick native
     // run after 200k warmup: 97.16% fast-forwarded.
     (
@@ -506,7 +527,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         if !built.insert((soc, name)) {
             continue;
         }
-        if (kind == "m33_freertos" || kind == "m4_freertos")
+        if (kind == "m33_freertos" || kind == "m4_freertos" || kind == "m0_freertos")
             && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../third_party/freertos-kernel/tasks.c")
                 .exists()
@@ -524,6 +545,15 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing third_party/stm32f4xx-hal submodule for {soc}/{name}: run `git submodule update --init third_party/stm32f4xx-hal`"
             ));
         }
+        if kind == "g071_hal"
+            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/stm32g0xx-hal/examples/blinky_timer.rs")
+                .exists()
+        {
+            return Err(format!(
+                "missing third_party/stm32g0xx-hal submodule for {soc}/{name}"
+            ));
+        }
         let path = out.join(soc).join(format!("{name}.elf"));
         let manifest = env!("CARGO_MANIFEST_DIR");
         let elf = std::panic::catch_unwind(|| match kind {
@@ -539,6 +569,9 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 if name == "hello_sleep" { "hello" } else { name },
             ),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
+            "m0_freertos" => firmware::build_g071_freertos(manifest),
+            "g071_hal" => firmware::build_g071_hal(manifest).map(|elves| elves.blinky_timer),
+            "g071_embassy" => firmware::build_g071_embassy(manifest).map(|elves| elves.blinky),
             "f411_hal" => firmware::build_f411_hal(manifest).map(|elves| elves.delay_timer_blinky),
             "f411_hal_syst" => {
                 firmware::build_f411_hal(manifest).map(|elves| elves.delay_syst_blinky)
