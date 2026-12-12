@@ -1642,23 +1642,20 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
             .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
             .exists()
     {
-        require_toolchain_or_skip("missing third_party/stm32f4xx-hal submodule");
+        require_toolchain_or_skip(
+            "missing third_party/stm32f4xx-hal submodule: run `git submodule update --init third_party/stm32f4xx-hal`",
+        );
         return None;
     }
     run_step(
         Command::new("cargo")
-            .args([
-                "build",
-                "-j",
-                "4",
-                "--release",
-                "--bins",
-                "--locked",
-                "--target-dir",
-            ])
+            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
             .arg(dir.join("target"))
             .current_dir(&dir)
-            .env_remove("CARGO_TARGET_DIR"),
+            .env_remove("CARGO_TARGET_DIR")
+            // The standalone workspaces have their own Cargo.lock and must fetch
+            // crates the main workspace does not vendor.
+            .env_remove("CARGO_NET_OFFLINE"),
     );
     Some(dir.join("target/thumbv7em-none-eabihf/release"))
 }
