@@ -405,7 +405,8 @@ fn rcc_all_register_offsets_resets_and_masks_match_svd() {
         }
         assert_eq!(Rcc::writable_mask(offset), mask, "{name} mask");
         let expected = if name == "CR" {
-            0x563
+            // RM0444 RCC reset is 0x500; the pinned SVD's 0x63 sets reserved bits.
+            0x500
         } else {
             parse("resetValue")
         };

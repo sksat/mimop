@@ -28,8 +28,8 @@ pub struct Rcc {
 impl Rcc {
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut regs = [0; 25];
-        // The pinned SVD's CR reset value omits HSION/HSIRDY; RM0444 reset runs from HSI16.
-        regs[0] = 0x563;
+        // RM0444 RCC reset is 0x500; the pinned SVD's 0x63 sets reserved bits.
+        regs[0] = 0x500;
         regs[1] = 0x1000_0000;
         regs[3] = 0x1000;
         Self {
@@ -128,21 +128,26 @@ impl Rcc {
     pub fn pll_hz(&self) -> Option<u32> {
         let cfg = self.regs[3];
         let input = match cfg & 3 {
-            1 => self.hsi_hz(),
+            1 => 16_000_000,
             2 => self.hse_hz?,
             _ => return None,
         };
         let m = ((cfg >> 4) & 7) + 1;
         let n = (cfg >> 8) & 0x7f;
-        let r = (((cfg >> 29) & 7) + 1) * 2;
-        if cfg & (1 << 28) == 0 || n < 8 || !(2_660_000..=16_000_000).contains(&(input / m)) {
+        let r = (cfg >> 29) & 7;
+        // RM0444 reserves PLLR=000; an enabled output cannot lock on that encoding.
+        if cfg & (1 << 28) == 0
+            || r == 0
+            || !(8..=86).contains(&n)
+            || !(2_660_000..=16_000_000).contains(&(input / m))
+        {
             return None;
         }
         let vco = (input as u64 * n as u64) / m as u64;
         if !(64_000_000..=344_000_000).contains(&vco) {
             return None;
         }
-        let out = vco / r as u64;
+        let out = vco / (r + 1) as u64;
         (out <= 64_000_000).then_some(out as u32)
     }
     pub fn sysclk_hz(&self) -> u32 {
