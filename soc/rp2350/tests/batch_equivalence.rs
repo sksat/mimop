@@ -1,10 +1,11 @@
 //! Run-until must agree with the single-tick reference at dense boundaries.
 //! These cases cover CPU-only stretches and the paths that must interrupt them.
 
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp_common::pio::block::PioBlock;
 use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp2350::bootrom::{BootMode, BootRom};
+use essiun_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
 use essiun_rp2350::snapshot::SnapshotRecorder;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
@@ -202,7 +203,9 @@ fn assert_apb_same(a: &Rp2350System, b: &Rp2350System) {
     for offset in [0, 4, 8, 0xc, 0x10, 0xf0, 0xf4, 0xf8, 0xfc, 0x100, 0x104] {
         assert_eq!(
             a.periph.pwm().debug_read(offset),
-            b.periph.pwm().debug_read(offset)
+            b.periph.pwm().debug_read(offset),
+            "PWM offset {offset:#x}, tick {}",
+            a.current_tick().0
         );
     }
     for offset in [0, 4, 0xc, 0x10, 0x14, 0x18] {
@@ -219,6 +222,90 @@ fn assert_apb_same(a: &Rp2350System, b: &Rp2350System) {
 
 fn parked_loop() -> Rp2350System {
     park(Rp2350System::new())
+}
+
+fn rom_flash_pwm_rom(sysresetreq: bool) -> BootRom {
+    let mut rom = vec![0; ROM_SIZE];
+    rom[..4].copy_from_slice(&0x2008_0000u32.to_le_bytes());
+    rom[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    rom[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
+    for offset in (0x100..0x160).step_by(2) {
+        rom[offset..offset + 2].copy_from_slice(&0xbf00u16.to_le_bytes());
+    }
+    if sysresetreq {
+        rom[0x150..0x152].copy_from_slice(&0x6001u16.to_le_bytes());
+    }
+    rom[0x160..0x162].copy_from_slice(&0xe7feu16.to_le_bytes());
+    rom[0x180..0x182].copy_from_slice(&0xe7feu16.to_le_bytes());
+    BootRom::new(rom).unwrap()
+}
+
+fn rom_flash_pwm_window(routed: bool, sysresetreq: bool) -> Rp2350System {
+    let mut sys = Rp2350System::new();
+    sys.set_boot_mode(BootMode::RomFlash(rom_flash_pwm_rom(sysresetreq)))
+        .unwrap();
+    let CpuCore::Arm(core0) = &mut sys.core0 else {
+        unreachable!()
+    };
+    core0.reg.r[0] = 0xe000_ed0c;
+    core0.reg.r[1] = 0x05fa_0004;
+    let CpuCore::Arm(core1) = &mut sys.core1 else {
+        unreachable!()
+    };
+    core1.reg.set_pc(0x180);
+    if routed {
+        sys.periph.io_bank0.write(0x4002_8004, 4);
+    }
+    let pwm = sys.periph.pwm_mut();
+    pwm.write(0x04, 4 << 4);
+    pwm.write(0x0c, 3);
+    pwm.write(0x10, 7);
+    pwm.write(0, 1);
+    sys
+}
+
+#[test]
+fn rom_flash_pwm_windows_and_sysresetreq_match_step_one() {
+    for routed in [false, true] {
+        for sysresetreq in [false, true] {
+            let make = || rom_flash_pwm_window(routed, sysresetreq);
+            check(make, 90);
+            let mut probe = make();
+            probe.run_until(Tick(120));
+            assert!(probe.batched_ticks() > 0);
+            if sysresetreq {
+                assert!(probe.batch_exits() > 0);
+            }
+            assert!(!probe.periph.pwm().is_lazy());
+        }
+    }
+}
+
+#[test]
+fn rom_flash_running_pwm_round_trips_across_windows() {
+    for routed in [false, true] {
+        let mut reference = rom_flash_pwm_window(routed, false);
+        let mut candidate = rom_flash_pwm_window(routed, false);
+        candidate.run_until(Tick(43));
+        while reference.current_tick().0 < 43 {
+            reference.step_one();
+        }
+        let candidate_bytes = candidate.save_state().unwrap();
+        let reference_bytes = reference.save_state().unwrap();
+        candidate = rom_flash_pwm_window(routed, false);
+        reference = rom_flash_pwm_window(routed, false);
+        candidate.restore_state(&candidate_bytes).unwrap();
+        reference.restore_state(&reference_bytes).unwrap();
+        assert_eq!(candidate.save_state().unwrap(), candidate_bytes);
+        assert_eq!(reference.save_state().unwrap(), reference_bytes);
+        for target in [44, 55, 77, 103] {
+            candidate.run_until(Tick(target));
+            while reference.current_tick().0 < target {
+                reference.step_one();
+            }
+            assert_same(&reference, &candidate, "RomFlash PWM after restore");
+        }
+    }
 }
 
 #[test]

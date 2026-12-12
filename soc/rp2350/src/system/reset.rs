@@ -36,13 +36,20 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     pub(super) fn apply_reset_domains(&mut self, domains: u32, peripherals: u32) {
-        self.periph.pwm.end_lazy(self.current_tick.0);
-        self.periph.quiet_pwm = (0, 0);
         let peripherals = if domains & (1 << 4) != 0 {
             sysctrl::RESETS_MASK
         } else {
             peripherals
         };
+        self.profile.end_lazy_pwm_resolves(self.current_tick.0);
+        if peripherals & (1 << 16) != 0 {
+            self.periph.pwm.end_lazy(self.current_tick.0);
+        } else {
+            self.periph.pwm.sync_lazy(self.current_tick.0);
+        }
+        if peripherals & ((1 << 16) | (1 << 6)) != 0 {
+            self.periph.quiet_pwm = (0, 0);
+        }
         let now = self.current_tick;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
@@ -303,7 +310,7 @@ impl Rp2350System {
         }
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
-        self.batch_break = false;
+        // Preserve the MMIO batch break so a ROM reset ends its window.
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -323,6 +330,37 @@ mod tests {
     use super::*;
     use crate::errata::{ChipVariant, ErrataConfig, Override};
     use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
+    #[test]
+    fn pwm_and_io_bank_resets_materialize_lazy_window() {
+        for peripheral in [1 << 16, 1 << 6] {
+            let mut sys = Rp2350System::new();
+            sys.periph.io_bank0.write(IO_BANK0_BASE + 4, 4);
+            let pwm = sys.periph.pwm_mut();
+            pwm.write(0x0c, 3);
+            pwm.write(0x10, 7);
+            pwm.write(0, 1);
+            sys.resolve_gpio();
+            assert_ne!(sys.resolved_gpio.oe() & 1, 0);
+            sys.periph.quiet_pwm = quiet_pwm_masks(&sys.periph);
+            sys.periph.pwm.begin_lazy(0);
+            sys.profile.begin_lazy_pwm_resolves(0);
+            sys.current_tick = Tick(10);
+            sys.apply_reset_domains(0, peripheral);
+            assert_eq!(sys.periph.quiet_pwm, (0, 0));
+            assert_eq!(sys.resolved_gpio.oe() & 1, 0);
+            #[cfg(feature = "profile")]
+            assert_eq!(sys.profile.gpio_resolves, 12);
+            if peripheral == 1 << 16 {
+                assert!(!sys.periph.pwm.is_lazy());
+                assert!(!sys.periph.pwm.has_any_enabled());
+            } else {
+                assert!(sys.periph.pwm.is_lazy());
+                sys.periph.pwm.end_lazy(10);
+                assert!(sys.periph.pwm.has_any_enabled());
+            }
+        }
+    }
 
     #[test]
     fn xip_domain_resets_qmi_controller_but_keeps_external_flash() {
