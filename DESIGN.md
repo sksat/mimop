@@ -602,6 +602,8 @@ essiun/
   arduino-uno/    # Arduino UNO ボードプロファイル
   stm32f411/      # STM32F411 SoC エミュレーション (Cortex-M4F、周辺、MMIO バス)
   nucleo-f411re/  # ST Nucleo-F411RE ボードプロファイル
+  stm32g071/      # STM32G071 SoC エミュレーション (Cortex-M0+、G0 周辺)
+  nucleo-g071rb/  # ST Nucleo-G071RB ボードプロファイル
   circuit/        # SoC 非依存の外部回路モデル
   wave/           # 入力の適用と VCD 記録
   scenario/       # 決定的なシナリオ実行 (essiun-scenario)
@@ -613,7 +615,7 @@ essiun/
   web/src/        # React フロントエンド
 ```
 
-依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← stm32f411/ ← nucleo-f411re/`, `circuit/` は SoC 非依存。
+依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← stm32f411/ ← nucleo-f411re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `circuit/` は SoC 非依存。
 
 ### 10.3 BoardSystem trait (観測 API) と DebugTarget trait (デバッグ制御 API)
 
@@ -765,7 +767,7 @@ UART MIS の判定は NVIC の enable を見ずに batch を打ち切る (`any_i
 | circuit/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
 | CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
 | peripheral-ip/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
-| peripheral-ip/st/ (essiun-st-ip) | 複数の STM32 で共有する ST の IP engine | `usart::Usart`、`gpio::GpioPort<P>`、`tim::Tim<I>`、`dma::Dma` (instance の能力表と配線は SoC 側) |
+| peripheral-ip/st/ (essiun-st-ip) | 複数の STM32 で共有する ST の IP engine | `usart::Usart`、`usart_v2::UsartV2<I>`、`gpio::GpioPort<P>`、`tim::Tim<I>`、`dma::Dma`、`dma_channel::ChannelDma`、`dmamux::Dmamux` (instance の能力表と配線は SoC 側) |
 
 #### RP2040 の embassy-rp 対応範囲
 
@@ -1368,7 +1370,7 @@ E2E firmware は USART2 の TC を待ってから割り込みなしの SysTick �
 
 周辺と MMIO バスの仕様:
 
-ST の周辺 IP のうち複数の STM32 で使い回す engine は `essiun-st-ip` (`peripheral-ip/st`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`gpio` (MODER 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller) と byte lane の `merge` である。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
+ST の周辺 IP のうち複数の STM32 で使い回す engine は `essiun-st-ip` (`peripheral-ip/st`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`usart_v2` (ISR / ICR / RDR / TDR 型)、`gpio` (MODER 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller)、`dma_channel`、`dmamux` と byte lane の `merge` である。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
 
 instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の集合と配列順 (`ALL` / `index`)、base address、RCC の識別子、APB の選択 (`TimId::apb2`)、instance ごとの能力表 (`TimInstance` / `GpioPortInstance` の実装: 実装されたレジスタ bit、OR による TI の remap、GPIO の power-on 値と bond された pad) である。engine は `Tim<I: TimInstance>` / `GpioPort<P: GpioPortInstance>` のように instance 型で generic にし、instance の variant を名指ししない。状態は従来どおり instance の id を保存するので、F411 の state のバイト列は変わらない。`essiun_stm32f411::{usart, gpio, tim, dma}` は `essiun_st_ip` の同名 module を re-export し、`Tim = Tim<TimId>` と `GpioPort = GpioPort<PortId>` の alias で公開 path と `TimId::base` などの method を保つ。SoC glue が使う engine の口 (`DmaPort`、`validate_start`、`service`、各 `valid_saved_state` など) は文書化した公開 API とし、DMA stream の cursor のような engine 内部の状態は公開しない。RCC、PWR、FLASH interface、ADC、EXTI、SYSCFG / AFIO、IRQ と DMA request の配線、clock、bus decode は family ごとに SoC crate で実装する。切り出し前後の icount gate を同じ container で比べると、F411 の hal_tim_delay は TIM の register mask を能力表から引くようになって 1.3% 減り、freertos は +0.003%、他の workload は同一だった (数値は commit message に記録)。
 
@@ -1378,7 +1380,7 @@ instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の�
 |---|---|---|---|---|---|
 | F411 (現行) | `gpio` | `usart` (v1) | `tim` + F411 の能力表 | `dma` (stream) | SoC (F411) |
 | F446 | `gpio` (GPIOA〜H) | `usart` (v1、USART3 / UART4 / 5 を追加) | `tim` + F446 の能力表 (TIM6 / 7 の基本 timer、TIM8、TIM12〜14 を追加) | `dma` (stream) | F4 共通の EXTI、RCC は SoC |
-| G071 | `gpio` (reset 値・AF 数は能力表) | 新規 `usart_v2` (ISR / ICR / RDR / TDR、FIFO、LPUART も同じ型で能力差を持つ)。共有するのは frame の時刻計算と host transcript | `tim` + G0 の能力表 (TIM6 / 7、TIM14〜17 を追加) | 新規 `dma_channel` + 新規 `dmamux` (別 block) | G0 型 EXTI (RPR / FPR、EXTICR) と RCC は SoC |
+| G071 | `gpio` (reset 値・AF 数は能力表) | `usart_v2` (ISR / ICR / RDR / TDR、FIFO、LPUART も同じ型で能力差を持つ)。共有するのは frame の時刻計算と host transcript | `tim` + G0 の能力表 (TIM6 / 7、TIM14〜17 を追加) | `dma_channel` + `dmamux` (別 block) | G0 型 EXTI (RPR / FPR、EXTICR) と RCC は SoC |
 | F103 | 新規 `gpio_f1` (CRL / CRH) と `afio` の remap。MODER 型へ変換しない | `usart` (v1、F1 の差は能力値) | `tim` + F1 の能力表 | `dma_channel` (固定の request 表、DMAMUX なし) | F4 と同じ register 配置の EXTI (選択は AFIO_EXTICR)、RCC は SoC |
 | L4 | `gpio` (BRR / ASCR は能力表) | `usart_v2` + LPUART | `tim` + L4 の能力表、LPTIM は新規 | `dma_channel` (CSELR で request 選択、L4+ は `dmamux`) | 2 bank の EXTI、低電力 mode を含む RCC / PWR は SoC |
 | H7 | `gpio` | `usart_v2` (FIFO・prescaler 付き) + LPUART | `tim` + H7 の能力表、LPTIM | DMA1 / 2 は `dma` (stream) を DMAMUX1 経由で使う。BDMA は `dma_channel` + DMAMUX2 を候補とし、MDMA は新規 | CPU ごとの mask と D1〜D3 domain を持つ EXTI / RCC は SoC。CPU は Cortex-M7 |
@@ -1404,6 +1406,24 @@ DMA は `dma.rs` が register bank、開始時の検査と level-driven の転�
 レジスタの base address・offset・reset 値・書き込める bit は、`third_party/cmsis-svd-stm32` (submodule) の ST の SVD (STM32F411 v1.9) と test で照合する。RM0383 と SVD の差は節を付けた例外表に置く。USART SR は SVD と RM0383 §19.6.1 の両方が reset 値を 0x00C0_0000 と印刷する bit 位置の誤記であり、同節の TXE (bit 7) / TC (bit 6) の説明に従い 0xC0 とする。副作用と時間は SVD からは分からないので、RM0383 を読んで手で書いた。
 
 後続作業: DMA、Web bindings。PWR_CR.DBP の gate は未実装で BDCR は現状無条件に書ける。USART の DMA request 出力は bus に集約していない。HSICAL は 0 を読み、HSIRDY は reset 時に 1 とする (RM0383 §6.3.1 の reset 表記は 0x0000_XX81)。
+
+### 10.15 STM32G071 SoC 仕様と Nucleo-G071RB
+
+`essiun-stm32g071` (`soc/stm32g071`) は STM32G071RB を RM0444 と STM32G071 SVD に従って模擬する。新世代の ST IP を使う最初の SoC で、`essiun-st-ip` の `usart_v2`、`dma_channel`、`dmamux` はここで加えた (設計レビュー: gpt-6-sol、2026-12-12)。
+
+- CPU: `essiun_cortex_m::v6m` の `CortexM0Plus` と `Scs<32>` を使う。F411 の SoC 側にある SCS / NVIC / 例外処理は共有しない (BASEPRI、優先度 grouping、FP context が v6m の配送規則と異なるため)。SysTick の外部参照は HCLK/8 で、`SYST_CALIB.TENMS` は reset 時の HSI16 を前提に 19,999 とした (SVD に Cortex-M の integration register が無い)。G071 は 8 region の MPU を持つので、MPU_TYPE は DREGION=8 を返し、RNR / RBAR / RASR は読み書きできる。CTRL.ENABLE=1 の書き込みは未対応として停止する。SCR.SLEEPDEEP と SLEEPONEXIT も停止し、SEVONPEND は実装した。1 命令を HCLK 1 tick とする簡略化は F411 と同じである。
+- IRQ: 周辺の IRQ 線は level で、ARMv6-M の規則どおり active でない IRQ だけを pending にし、例外復帰の後に標本化し直す。ISR が要因を消して戻ったときに余分に再入しない。共有線 (DMA1_Channel2_3、DMA1_Ch4_7_DMAMUX、USART3_4_LPUART1 など) は OR する。
+- メモリ: flash 0x0800_0000 (128 KiB)、SRAM 0x2000_0000 (36 KiB)。0 番地は main flash の alias に固定し、option byte による boot 選択と empty check は模擬しない。SRAM の parity も模擬しない。system reset は仮想時間を巻き戻さず、flash、SRAM、host の受信待ち frame と外部 pad 入力を保つ。
+- 周辺: RCC (HSI16 / HSIDIV、HSE、PLL の M / N / R、SW、HPRE / PPRE、clock gate と reset)、FLASH の LATENCY 検査と lock、PWR の VOS、SYSCFG の MEM_MODE、GPIO A〜D / F (MODER 型の共有 engine。G0 の BRR は能力表の `brr`)、G0 型 EXTI (GPIO line 0〜15、RPR1 / FPR1、EXTICR)、USART1 / 2 (FULL 型) と LPUART1 (LP 型)、TIM1 / 2 / 3 / 6 / 7 / 14 / 15 / 16 / 17 (共有 `tim` engine と G0 の能力表)、DMA1 の 7 channel と DMAMUX、DBGMCU IDCODE (DEV_ID 0x460、REV_ID は未確認なので 0)。LQFP64 の pad は PA / PB / PC の全 pin、PD0〜6、PD8〜9、PF0〜2 で、PD7 は bond されていない。
+- clock: RM0444 の PLLR は divisor = PLLR + 1 (000 は予約) で、PLL の HSI16 入力は HSIDIV で割らない。TIM の kernel clock は APB の分周比が 1 なら PCLK、それ以外は 2 × PCLK とする。USART / LPUART の CCIPR と TIM1SEL / TIM15SEL は PCLK (TIMPCLK) 以外を選ぶと停止する。
+- USART v2: `UsartV2<I: UsartV2Instance>` は RM0444 の FULL / BASIC / LP の実装区分を能力表 (FIFO、PRESC、OVER8、LPUART の 256 倍 BRR、register ごとの書き込み mask) で表す。frame の長さは開始時の BRR、PRESC、OVER8、word length、stop bit と APB 分周比で確定し、前の frame の終了 tick ちょうどに次を始める (v1 と同じ契約)。PCE=1 の parity は word length の MSB を占め、bit を足さない。同期、smartcard、IrDA、LIN、半二重、RS485 DE、auto baud、Stop からの wakeup、受信 timeout、flow control と 0.5 / 1.5 stop bit は `unsupported()` で報告し、SoC が停止する。
+- DMA: `dma_channel::ChannelDma<N>` は request の解決を `ChannelDmaPort::request` に任せ、DMAMUX を知らない。G0 では `dmamux::Dmamux` が返す DMAREQ_ID を SoC が周辺の request 線に引き、DMAMUX channel n を DMA1 channel n+1 につなぐ。F103 の固定表や L4 の CSELR も同じ口で解決できる。1 回の service は channel ごとに最大 1 item を運ぶので、request を出し続ける circular 転送でも 1 tick の仕事は有界である。非 circular の転送が終わっても EN は hardware が下げない (RM0444: 再設定には software が EN を下げる)。DMAMUX の同期、event 生成、request generator と timer の DMA request は停止する。request ID は RM0444 の DMAMUX 入力割り当て表に従う (LPUART1 14 / 15、USART1 50 / 51、USART2 52 / 53)。
+- 未実装の block (ADC、I2C、SPI、RTC、watchdog、CRC、LPTIM、UCPD、COMP、DAC、VREFBUF、TAMP、CEC、USART3 / 4 など) へのアクセスは `unimplemented STM32G071 peripheral <NAME>` で停止し、どの block にも属さない address (`BusError::Unmapped`) と区別する。SVD の全 peripheral base が「実装済み」か「未実装の一覧」のどちらかにあることを test で確かめる。lenient MMIO、state の save / restore、fault injection はまだ無い。
+- 実行 loop: `run_until` は batch の始まりで境界処理 (周辺の同期、EXTI の edge、IRQ の標本化、例外の受理、SysTick) を行い、その後は次の bus event、SysTick の期限、limit のいずれか、または MMIO / PPB に触れた命令、CPU の要求 (例外復帰、SVC、WFI / WFE / SEV)、fault、PRIMASK の変化まで命令を続けて実行する。`step_one` は同じ境界処理と 1 命令であり、任意の分割の `run_until` と `step_one` が同じ snapshot、tick、送信 frame、pad edge を返すことを proptest で確かめる。sleep 中は次の event まで tick を飛ばす。PPB へのアクセスは、batch の途中でも SysTick をその tick まで進めてから行う。RP2040 の fused loop と F411 の poll fast-forward はまだ移していない。
+
+`essiun-nucleo-g071rb` (`board/nucleo-g071rb`) は UM2324 (MB1360) の配線を固定する。LD4 は PA5 の active high、B1 は外部 pull-up 付きの PC13 の active low、ST-LINK VCP は USART2 の PA2 TX / PA3 RX (AF1) である。UM2324 の connector 図は PA2 / PA3 を USART1 と書くが、pin 表と ST-LINK の接続表は USART2 なので後者に従う。ST-LINK の MCO は solder bridge に依存するので HSE は無いものとする。GPIO snapshot は MCU pin 番号で PA0 = 0 … PD15 = 63 とし、PF は含めない。save / restore は `StateError::Unsupported` を返し、fault injection の capability は空である。CLI は `--board nucleo-g071rb` で ELF を受け付ける。
+
+性能 (Callgrind、pinned container、Ir / tick、2026-12-12): busy_loop の `run_until` は 64.09、`step_one` は 425.51、call_loop (BL / PUSH / POP と SRAM への store) の `run_until` は 219.46、hello_sleep (SysTick 割り込みの間の WFI) の `run_until` は 0.83 である。最初の実装は busy_loop の `step_one` が 9278、`run_until` が 171.8 だった。境界ごとに 5 port の pad 電位を計算し直し (EXTI と timer の入力標本化)、全 USART と timer を同期し、命令ごとに CPU bus の wrapper を作って decode 結果を複製していたためである。次の構造変更で上の値にした。bus は次の event の tick を cache し、何も期限が来ていなければ境界処理を省く。pad 電位は pad を動かしうる変化 (GPIO / RCC / TIM の書き込み、host の入力、timer の event) の後だけ計算する。batch は wrapper を 1 つにし、decode 結果を cache から借りる。SRAM への書き込みは decode cache 全体を捨てていた (call_loop は debug build で 5M tick に 34.8 秒) ので、書き込んだ byte に重なる slot だけを無効にし (v6m の `DecodeCache::invalidate_range`)、store で batch を終えないようにした (RP2040 は SRAM の 32 B line の bitmap で cache 済みの code への書き込みだけを検出する。G071 の方式は書き込みごとに数 slot を調べる簡単な形で、共有するかは STM32 の SoC が増えた段階で決める)。flash と SRAM への整列アクセスは MMIO の decode より前に範囲比較 1 回で直接読み書きする (call_loop 369 → 219)。各段の数値は commit message に記録した。
 
 ## 11. CLI ツール
 

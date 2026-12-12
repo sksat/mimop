@@ -33,6 +33,7 @@ builds firmware you can load there.
 | RP2350 | 2× Cortex-M33 (ARMv8-M Mainline), ARM mode only. **RISC-V (Hazard3) is not supported yet.** | Raspberry Pi Pico 2 (`pico2`), Seeeduino XIAO RP2350 (`xiao-rp2350`) |
 | ATmega328P | AVR (8-bit) | Arduino UNO (`arduino-uno`) |
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
+| STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`) |
 
 ### Support matrix
 
@@ -195,6 +196,28 @@ silicon yet (hardware-in-the-loop testing is planned).
   `usart_buffered`, `usart_dma`, `adc`, `pwm` and `input_capture` run with
   TIM4 as the 32,768 Hz time driver. The board advertises its 128 KiB SRAM
   for RTT, so `--rtt` decodes their defmt logs.
+
+**STM32G071RB / Nucleo-G071RB**
+
+- CPU: Cortex-M0+ (the shared ARMv6-M core) with HSI16 at reset and
+  modelled HSIDIV/PLL clocking; the board has no HSE. Firmware input is ELF
+  only. One instruction is one HCLK tick. Exception delivery covers faults,
+  SVC, PendSV, SysTick and 32 NVIC lines; IRQ lines are level-sensitive.
+- Peripherals: GPIO A–D/F (LQFP64 pads, BRR), RCC, FLASH latency/lock,
+  PWR voltage range, SYSCFG memory mode, EXTI for GPIO lines (rising and
+  falling pending registers, EXTICR), USART1/2 and LPUART1 (FIFO,
+  prescaler, pad-routed TX/RX), TIM1/2/3/6/7/14/15/16/17 through the
+  shared timer engine (PWM/output compare and input capture on AF pins,
+  TIMPCLK ×2 rule), DMA1 channels 1–7 with DMAMUX request selection for the
+  USARTs, and DBGMCU IDCODE. LD4 is PA5, B1 is PC13 and virtual COM is
+  USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events.
+- Limitations: no state save/restore, lenient MMIO, poll fast-forward or
+  fault injection yet. ADC, SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
+  COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
+  enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
+  generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the
+  USART synchronous/smartcard/IrDA/LIN/RS485/auto-baud modes halt as
+  unsupported.
 
 ## Install
 
@@ -539,13 +562,15 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-coverage`](https://crates.io/crates/essiun-coverage) | Firmware coverage and virtual-time profiling |
 | [`essiun-wave`](https://crates.io/crates/essiun-wave) | Waveform capture and export |
 | [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) |
-| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART, GPIO, TIM, stream DMA) |
+| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX) |
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
 | [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
+| [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
+| [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
 | [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |
 | [`essiun-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |
