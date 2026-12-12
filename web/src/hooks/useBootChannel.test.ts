@@ -39,4 +39,14 @@ describe("useBootChannel", () => {
     expect(result.current.bootSettingBusy).toBe(false);
     act(() => { expect(result.current.clearBootRom(true)).toBe(true); });
   });
+  it("does not ask for a reload after a ROM picked for a restore", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useBootChannel(send, { current: undefined }));
+    act(() => result.current.init("pico"));
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", bootRom: null }, live: direct }, false); });
+    act(() => { expect(result.current.setBootRomForRestore(new Uint8Array([1]), true)).toBe(true); });
+    act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", bootRom: info }, live: direct }, true)).toBe(false); });
+    act(() => { expect(result.current.setMmioPolicy("lenient", true)).toBe(true); });
+    act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "lenient", bootRom: info }, live: direct }, true)).toBe(true); });
+  });
 });

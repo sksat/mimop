@@ -767,7 +767,10 @@ export function createHandler(
           if (cmd.type === "clear_boot_rom") emu.clear_boot_rom?.();
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
-          if (firmwareLoaded && lastGoodElf) loadElf(lastGoodElf, lastGoodElfName ?? undefined);
+          // A ROM for a pending restore is applied by that restore; reloading
+          // now would discard the paused session even if the restore fails.
+          const forRestore = cmd.type === "set_boot_rom" && !!cmd.forRestore;
+          if (firmwareLoaded && lastGoodElf && !forRestore) loadElf(lastGoodElf, lastGoodElfName ?? undefined);
         } catch (error) { post({ type: "error", message: String(error) }); }
         break;
       }

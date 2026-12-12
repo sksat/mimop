@@ -18,6 +18,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const replayRemaining = useRef(0);
   const pendingBytes = useRef<Uint8Array | null | undefined>(undefined);
   const pendingChange = useRef(false);
+  const pendingForRestore = useRef(false);
   const syncRestored = useRef(false);
 
   const clearReady = useCallback(() => setBootConfigReady(false), []);
@@ -50,7 +51,9 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
       if (pendingBytes.current !== undefined) setBootNotice(null);
       session.current?.apply(event.config, pendingBytes.current);
       pendingBytes.current = undefined;
-      reload = firmwareLoaded;
+      // A ROM picked for a pending restore must not reset the paused
+      // session: the restore may still be refused.
+      reload = firmwareLoaded && !pendingForRestore.current;
     }
     if (syncRestored.current) {
       syncRestored.current = false;
@@ -74,6 +77,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const change = useCallback((command: WorkerCommand, bytes: Uint8Array | null | undefined, allowed: boolean) => {
     if (!allowed || pendingChange.current) return false;
     pendingChange.current = true;
+    pendingForRestore.current = command.type === "set_boot_rom" && !!command.forRestore;
     setBootSettingBusy(true);
     pendingBytes.current = bytes;
     send(command);

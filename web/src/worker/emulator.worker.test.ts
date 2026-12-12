@@ -221,6 +221,16 @@ describe("Boot & MMIO worker protocol", () => {
     expect(bridge.load_elf).not.toHaveBeenCalled();
     expect(events.some((event) => event.type === "boot_config")).toBe(true);
   });
+  it("keeps a paused firmware session when a ROM is picked for a restore", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge();
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "pico" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    handle({ type: "set_boot_rom", data: new Uint8Array([2]), forRestore: true });
+    expect(bridge.set_boot_rom).toHaveBeenCalledOnce();
+    expect(bridge.load_elf).toHaveBeenCalledOnce();
+  });
 });
 
 describe("saved state worker transaction", () => {
