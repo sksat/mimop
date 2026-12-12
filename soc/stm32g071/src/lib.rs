@@ -1,5 +1,5 @@
 //! STM32G071RB SoC model (RM0444), with tick-based execution, GPIO EXTI,
-//! USART pad routing, and system resets that preserve SRAM and host wires.
+//! USART and timer pad routing, and system resets that preserve SRAM and host wires.
 //! See the crate README for unsupported blocks and diagnostic behavior.
 pub mod bus;
 pub mod dma_map;
@@ -10,4 +10,5 @@ pub mod memory_map;
 pub mod rcc;
 pub mod snapshot;
 pub mod system;
+pub mod tim;
 pub mod usart;

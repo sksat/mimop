@@ -335,6 +335,12 @@ impl Stm32g071System {
                 self.scs.nvic.set_pending(irq);
             }
         }
+        for (i, line) in self.bus.timer_irq_lines().into_iter().enumerate() {
+            let irq = (13 + i) as u8;
+            if line && !self.scs.nvic.is_active(irq) {
+                self.scs.nvic.set_pending(irq);
+            }
+        }
         for i in 0..7 {
             let irq = if i == 0 {
                 9

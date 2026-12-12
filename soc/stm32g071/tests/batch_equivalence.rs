@@ -51,6 +51,79 @@ proptest! {
     }
 }
 
+fn timer_machine(pwm: bool) -> Stm32g071System {
+    use essiun_core::bus::BusAccessor;
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    let mut s = Stm32g071System::new(None);
+    s.bus_mut().load_flash(0, &image);
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    if pwm {
+        b.write32(&(), 0x4002_1034, 1).unwrap();
+        b.write32(&(), 0x4002_103c, 1 << 1).unwrap();
+        b.write32(&(), 0x5000_0020, 1 << 24).unwrap();
+        b.write32(&(), 0x5000_0000, 2 << 12).unwrap();
+        let tim = 0x4000_0400;
+        b.write32(&(), tim + 0x2c, 3).unwrap();
+        b.write32(&(), tim + 0x34, 2).unwrap();
+        b.write32(&(), tim + 0x18, 6 << 4).unwrap();
+        b.write32(&(), tim + 0x20, 1).unwrap();
+        b.write32(&(), tim, 1).unwrap();
+    } else {
+        b.write32(&(), 0x4002_103c, 1 << 4).unwrap();
+        let tim = 0x4000_1000;
+        b.write32(&(), tim + 0x2c, 3).unwrap();
+        b.write32(&(), tim + 0x0c, 1).unwrap();
+        b.write32(&(), tim, 1).unwrap();
+    }
+    s
+}
+
+#[test]
+fn tim3_pwm_pad_edge_ticks_match_batched_execution() {
+    use essiun_core::bus::BusAccessor;
+    let mut steps = timer_machine(true);
+    let mut batches = timer_machine(true);
+    let mut step_edges = Vec::new();
+    let mut previous = true;
+    for tick in 1..=24 {
+        steps.step_one();
+        let level = steps.bus_mut().read32(&(), 0x5000_0010).unwrap() & (1 << 6) != 0;
+        if level != previous {
+            step_edges.push((tick, level));
+            previous = level;
+        }
+    }
+    let mut batch_edges = Vec::new();
+    let mut previous = true;
+    for tick in (2..=24).step_by(2) {
+        batches.run_until(Tick(tick));
+        let level = batches.bus_mut().read32(&(), 0x5000_0010).unwrap() & (1 << 6) != 0;
+        if level != previous {
+            batch_edges.push((tick, level));
+            previous = level;
+        }
+    }
+    assert_eq!(batch_edges, step_edges);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn timer_update_and_pwm_chunking_matches_steps(chunks in prop::collection::vec(1u8..16, 2..8), pwm in any::<bool>()) {
+        let mut steps = timer_machine(pwm);
+        let mut batches = timer_machine(pwm);
+        let limit: u64 = chunks.iter().map(|&x| u64::from(x)).sum();
+        for _ in 0..limit { steps.step_one(); }
+        let mut elapsed = 0;
+        for chunk in chunks { elapsed += u64::from(chunk); batches.run_until(Tick(elapsed)); }
+        prop_assert_eq!(steps.snapshot(), batches.snapshot());
+    }
+}
+
 fn dma_systick_machine() -> Stm32g071System {
     use essiun_core::bus::BusAccessor;
     use essiun_stm32g071::dma_map;

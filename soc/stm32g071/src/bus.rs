@@ -4,6 +4,7 @@ use crate::{
     gpio::{GpioPort, PortId},
     memory_map as m,
     rcc::{self, Rcc},
+    tim::{Tim, TimId},
     usart::{Usart, UsartId},
 };
 use essiun_core::{
@@ -23,6 +24,7 @@ enum Target {
     Rcc(u32),
     Gpio(usize, u32),
     Usart(usize, u32),
+    Tim(usize, u32),
     Dma(u32),
     Dmamux(u32),
     FlashIf(u32),
@@ -39,6 +41,11 @@ pub struct Stm32g071Bus {
     pub rcc: Rcc,
     pub gpio: [GpioPort; 5],
     pub usart: [Usart; 3],
+    pub tim: [Tim; 9],
+    tim_extra: [[u32; 7]; 9],
+    tim_g0_cr1: [u32; 9],
+    tim_g0_ccmr: [[u32; 2]; 9],
+    timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
     pub dmamux: Dmamux<7, 4>,
     pub exti: Exti,
@@ -110,12 +117,24 @@ impl Stm32g071Bus {
         let mut pwr = [0; 20];
         pwr[0] = 0x200;
         pwr[2] = 0x8000;
-        Self {
+        let mut bus = Self {
             flash: vec![0xff; m::FLASH_SIZE],
             sram: vec![0; m::SRAM_SIZE],
             rcc: Rcc::new(hse_hz),
             gpio: PortId::ALL.map(GpioPort::new),
             usart: UsartId::ALL.map(Usart::new),
+            tim: TimId::ALL.map(Tim::new),
+            tim_extra: {
+                let mut extras = [[0; 7]; 9];
+                for i in [0, 6] {
+                    extras[i][4] = 1;
+                }
+                extras[0][5] = 1;
+                extras
+            },
+            tim_g0_cr1: [0; 9],
+            tim_g0_ccmr: [[0; 2]; 9],
+            timer_pads_configured: false,
             dma: ChannelDma::new(),
             dmamux: Dmamux::new(),
             exti: Exti::new(),
@@ -131,7 +150,9 @@ impl Stm32g071Bus {
             tick: Tick(0),
             dma_last_tick: 0,
             code_epoch: 0,
-        }
+        };
+        bus.tim[6].write(crate::tim::reg::ARR, 0xffff, u32::MAX, Tick(0));
+        bus
     }
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -163,6 +184,9 @@ impl Stm32g071Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.tick = now;
+        for timer in &mut fresh.tim {
+            timer.set_clock(false, 1, now);
+        }
         fresh.dma_last_tick = now.0;
         fresh.code_epoch = self.code_epoch.wrapping_add(1);
         fresh
@@ -172,6 +196,7 @@ impl Stm32g071Bus {
     }
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
         self.gpio[port.index()].set_external(pin, level);
+        self.sample_timer_inputs();
         self.sample_exti_edges();
     }
     pub fn sample_exti_edges(&mut self) {
@@ -240,6 +265,11 @@ impl Stm32g071Bus {
     }
     pub fn set_tick(&mut self, now: Tick) {
         self.tick = now;
+        for timer in &mut self.tim {
+            timer.sync(now);
+        }
+        self.route_timer_outputs();
+        self.sample_timer_inputs();
         for u in &mut self.usart {
             u.sync(now);
         }
@@ -267,6 +297,81 @@ impl Stm32g071Bus {
             }
         }
     }
+    fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(usize, usize)> {
+        // RM0444 timer channels on the STM32G071RB LQFP64 alternate-function table
+        // (cross-checked against stm32-metapac 21.0.0 STM32G071RB pin metadata).
+        // Complementary (CHxN) outputs are not routed.
+        match (port, pin, af) {
+            (PortId::A, 8, 2) | (PortId::C, 8, 2) => Some((0, 0)),
+            (PortId::A, 9, 2) | (PortId::B, 3, 1) | (PortId::C, 9, 2) => Some((0, 1)),
+            (PortId::A, 10, 2) | (PortId::B, 6, 1) | (PortId::C, 10, 2) => Some((0, 2)),
+            (PortId::A, 11, 2) | (PortId::C, 11, 2) => Some((0, 3)),
+            (PortId::A, 0 | 5 | 15, 2) | (PortId::C, 4, 2) => Some((1, 0)),
+            (PortId::A, 1, 2) | (PortId::B, 3, 2) | (PortId::C, 5, 2) => Some((1, 1)),
+            (PortId::A, 2, 2) | (PortId::B, 10, 2) | (PortId::C, 6, 2) => Some((1, 2)),
+            (PortId::A, 3, 2) | (PortId::B, 11, 2) | (PortId::C, 7, 2) => Some((1, 3)),
+            (PortId::A, 6, 1) | (PortId::B, 4, 1) | (PortId::C, 6, 1) => Some((2, 0)),
+            (PortId::A, 7, 1) | (PortId::B, 5, 1) | (PortId::C, 7, 1) => Some((2, 1)),
+            (PortId::B, 0, 1) | (PortId::C, 8, 1) => Some((2, 2)),
+            (PortId::B, 1, 1) | (PortId::C, 9, 1) => Some((2, 3)),
+            (PortId::A, 4 | 7, 4) | (PortId::B, 1, 0) | (PortId::C, 12, 2) | (PortId::F, 0, 2) => {
+                Some((5, 0))
+            }
+            (PortId::A, 6, 5) | (PortId::B, 8, 2) | (PortId::D, 0, 2) => Some((7, 0)),
+            (PortId::A, 7, 5) | (PortId::B, 9, 2) | (PortId::D, 1, 2) => Some((8, 0)),
+            _ => None,
+        }
+    }
+    fn route_timer_outputs(&mut self) {
+        if !self.timer_pads_configured {
+            return;
+        }
+        for port in PortId::ALL {
+            let i = port.index();
+            for pin in 0..16 {
+                let gpio = &self.gpio[i];
+                let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
+                if let Some((timer, channel)) = Self::timer_route(port, pin, af) {
+                    let mode = gpio.config(0) >> (pin * 2) & 3;
+                    let (g, b) = TimId::ALL[timer].gate();
+                    let level = if mode == 2 && self.rcc.gate(g, b) {
+                        self.tim[timer].output(channel)
+                    } else {
+                        None
+                    };
+                    self.gpio[i].set_af_output(pin, level);
+                }
+            }
+        }
+    }
+    fn sample_timer_inputs(&mut self) {
+        if !self.timer_pads_configured {
+            return;
+        }
+        for port in PortId::ALL {
+            let i = port.index();
+            let gpio = &self.gpio[i];
+            let levels = gpio.pad_levels();
+            for pin in 0..16 {
+                let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
+                if let Some((timer, source)) = Self::timer_route(port, pin, af)
+                    && gpio.config(0) >> (pin * 2) & 3 == 2
+                    && (0..4).any(|ch| self.tim[timer].input_source(ch) == Some(source))
+                {
+                    self.tim[timer].sample_input(source, levels & (1 << pin) != 0, self.tick);
+                }
+            }
+        }
+    }
+    fn update_timer_pads_configured(&mut self) {
+        self.timer_pads_configured = PortId::ALL.into_iter().any(|port| {
+            let gpio = &self.gpio[port.index()];
+            (0..16).any(|pin| {
+                let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
+                gpio.config(0) >> (pin * 2) & 3 == 2 && Self::timer_route(port, pin, af).is_some()
+            })
+        });
+    }
     pub fn take_tx_on_pin(&mut self, port: PortId, pin: usize) -> Vec<TxFrame> {
         if pin >= 16 {
             return Vec::new();
@@ -290,6 +395,12 @@ impl Stm32g071Bus {
             .iter()
             .filter_map(Usart::next_event)
             .chain(dma_due)
+            .chain(self.tim.iter().filter_map(|t| {
+                [t.next_event(), t.output_deadline(&[true; 4])]
+                    .into_iter()
+                    .flatten()
+                    .min()
+            }))
             .min()
     }
     pub fn snapshot_bytes(&self) -> (Vec<u8>, Vec<u8>) {
@@ -310,9 +421,13 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "gpio={:?};usart={:?};dma={:?};dmamux={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
+            "gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
             self.gpio,
             self.usart,
+            self.tim,
+            self.tim_extra,
+            self.tim_g0_cr1,
+            self.tim_g0_ccmr,
             self.dma,
             self.dmamux,
             self.exti,
@@ -329,6 +444,55 @@ impl Stm32g071Bus {
     }
     pub fn irq_lines(&self) -> [bool; 3] {
         self.usart.each_ref().map(Usart::irq_line)
+    }
+    pub fn timer_irq_lines(&self) -> [bool; 10] {
+        [
+            self.tim[0].break_irq()
+                || self.tim[0].update_irq()
+                || self.tim[0].trigger_commutation_irq(),
+            self.tim[0].compare_irq(),
+            self.tim[1].irq(),
+            self.tim[2].irq(),
+            self.tim[3].irq(),
+            self.tim[4].irq(),
+            self.tim[5].irq(),
+            self.tim[6].irq(),
+            self.tim[7].irq(),
+            self.tim[8].irq(),
+        ]
+    }
+    fn tim_read(&mut self, i: usize, off: u32) -> u32 {
+        if off >= 0x50 {
+            self.tim_extra[i][((off - 0x50) / 4) as usize]
+        } else {
+            self.tim[i].read(off, self.tick) | self.tim_g0_bits(i, off)
+        }
+    }
+    fn tim_peek(&self, i: usize, off: u32) -> u32 {
+        if off >= 0x50 {
+            self.tim_extra[i][((off - 0x50) / 4) as usize]
+        } else {
+            self.tim[i].peek(off) | self.tim_g0_bits(i, off)
+        }
+    }
+    fn tim_g0_bits(&self, i: usize, off: u32) -> u32 {
+        match off {
+            0 => self.tim_g0_cr1[i],
+            0x18 | 0x1c => self.tim_g0_ccmr[i][((off - 0x18) / 4) as usize],
+            _ => 0,
+        }
+    }
+    fn refresh_tim_clocks(&mut self) {
+        let apb_div = self.rcc.hclk_hz() / self.rcc.pclk_hz();
+        let divider = if apb_div == 1 {
+            1
+        } else {
+            (apb_div / 2) as u64
+        };
+        for (i, id) in TimId::ALL.iter().copied().enumerate() {
+            let (g, b) = id.gate();
+            self.tim[i].set_clock(self.rcc.gate(g, b), divider, self.tick);
+        }
     }
     fn decode(address: u32, size: usize) -> Option<Target> {
         let range = |base: u32, len: u32| {
@@ -364,6 +528,11 @@ impl Stm32g071Bus {
         for (i, u) in UsartId::ALL.iter().copied().enumerate() {
             if let Some(o) = range(u.base(), 0x30) {
                 return Some(Target::Usart(i, o));
+            }
+        }
+        for (i, id) in TimId::ALL.iter().copied().enumerate() {
+            if let Some(o) = range(id.base(), 0x6c) {
+                return Some(Target::Tim(i, o));
             }
         }
         if let Some(o) = range(m::FLASH_IF_BASE, 0x84) {
@@ -427,6 +596,15 @@ impl Stm32g071Bus {
                 let (gate, bit) = u.gate();
                 let v = if self.rcc.gate(gate, bit) {
                     self.usart[i].read(o & !3, self.tick)
+                } else {
+                    0
+                };
+                (v, (o & 3) * 8)
+            }
+            Target::Tim(i, o) => {
+                let (g, b) = TimId::ALL[i].gate();
+                let v = if self.rcc.gate(g, b) {
+                    self.tim_read(i, o & !3)
                 } else {
                     0
                 };
@@ -520,6 +698,15 @@ impl Stm32g071Bus {
                         self.flash_key_failed = false;
                     }
                     if o & !3 == rcc::reg::APBRSTR1 {
+                        for (i, id) in TimId::ALL.iter().copied().enumerate() {
+                            let (g, b) = id.gate();
+                            if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
+                                self.tim[i].reset(self.tick);
+                                self.tim_extra[i] = [0; 7];
+                                self.tim_g0_cr1[i] = 0;
+                                self.tim_g0_ccmr[i] = [0; 2];
+                            }
+                        }
                         for i in 1..3 {
                             let (g, b) = UsartId::ALL[i].gate();
                             if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
@@ -529,6 +716,31 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & (1 << 14) != 0 {
                         self.usart[0].reset()
+                    }
+                    if o & !3 == rcc::reg::APBRSTR2 {
+                        for (i, id) in TimId::ALL.iter().copied().enumerate() {
+                            let (g, b) = id.gate();
+                            if g == rcc::reg::APBENR2 && asserted & (1 << b) != 0 {
+                                self.tim[i].reset(self.tick);
+                                self.tim_extra[i] = [0; 7];
+                                self.tim_g0_cr1[i] = 0;
+                                self.tim_g0_ccmr[i] = [0; 2];
+                                if id == TimId::Fifteen {
+                                    self.tim[i].write(
+                                        crate::tim::reg::ARR,
+                                        0xffff,
+                                        u32::MAX,
+                                        self.tick,
+                                    );
+                                }
+                                if matches!(id, TimId::One | TimId::Fifteen) {
+                                    self.tim_extra[i][4] = 1;
+                                }
+                                if id == TimId::One {
+                                    self.tim_extra[i][5] = 1;
+                                }
+                            }
+                        }
                     }
                     if o & !3 == rcc::reg::APBRSTR1 && asserted & (1 << 28) != 0 {
                         self.pwr = [0; 20];
@@ -543,6 +755,13 @@ impl Stm32g071Bus {
                 if let Some(s) = self.rcc.unsupported() {
                     self.halt = Some(format!("unsupported STM32G071 {s}"))
                 }
+                if o & !3 == rcc::reg::CCIPR
+                    && self.rcc.read(rcc::reg::CCIPR) & ((1 << 22) | (1 << 24)) != 0
+                {
+                    self.halt =
+                        Some("unsupported STM32G071 TIM1/TIM15 kernel clock selection".into());
+                }
+                self.refresh_tim_clocks();
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                 {
@@ -564,7 +783,10 @@ impl Stm32g071Bus {
                     .rcc
                     .gate(rcc::reg::IOPENR, p.index() as u8 + u8::from(p == PortId::F))
                 {
-                    self.gpio[i].write(o & !3, shifted, lanes)
+                    self.gpio[i].write(o & !3, shifted, lanes);
+                    self.update_timer_pads_configured();
+                    self.route_timer_outputs();
+                    self.sample_timer_inputs();
                 }
             }
             Target::Usart(i, o) => {
@@ -576,6 +798,70 @@ impl Stm32g071Bus {
                         self.halt = Some(format!("unsupported STM32G071 USART feature {s}"))
                     }
                 }
+            }
+            Target::Tim(i, o) => {
+                let id = TimId::ALL[i];
+                let (g, b) = id.gate();
+                if self.rcc.gate(g, b) {
+                    let off = o & !3;
+                    if off >= 0x50 {
+                        let slot = ((off - 0x50) / 4) as usize;
+                        let old = self.tim_extra[i][slot];
+                        let n = essiun_st_ip::merge(old, shifted, lanes, id.extra_mask(off));
+                        self.tim_extra[i][slot] = n;
+                        if n != old && n != 0 {
+                            self.halt = Some(format!(
+                                "unsupported STM32G071 TIM {:?} {}",
+                                id,
+                                match off {
+                                    0x50 => "OR1",
+                                    0x54 => "CCMR3",
+                                    0x58 => "CCR5",
+                                    0x5c => "CCR6",
+                                    0x60 => "AF1",
+                                    0x64 => "AF2",
+                                    0x68 => "TISEL",
+                                    _ => "register",
+                                }
+                            ));
+                        }
+                    } else {
+                        if off == 0 {
+                            self.tim_g0_cr1[i] =
+                                essiun_st_ip::merge(self.tim_g0_cr1[i], shifted, lanes, 1 << 11);
+                        }
+                        if matches!(off, 0x18 | 0x1c) {
+                            let index = ((off - 0x18) / 4) as usize;
+                            let channels = id.capabilities().channels;
+                            let mask = if channels >= (index as u8 + 1) * 2 {
+                                0x0101_0000
+                            } else if index == 0 && channels == 1 {
+                                1 << 16
+                            } else {
+                                0
+                            };
+                            self.tim_g0_ccmr[i][index] = essiun_st_ip::merge(
+                                self.tim_g0_ccmr[i][index],
+                                shifted,
+                                lanes,
+                                mask,
+                            );
+                            if shifted & lanes & mask != 0 {
+                                self.halt = Some("unsupported STM32G071 TIM OCxM[3]".into());
+                            }
+                        }
+                        if off == 0 && shifted & lanes & (1 << 11) != 0 {
+                            self.halt = Some("unsupported STM32G071 TIM UIFREMAP".into());
+                        }
+                        if matches!(off, 0x48 | 0x4c) && shifted & lanes != 0 {
+                            self.halt = Some("unsupported STM32G071 TIM DMA burst register".into());
+                        }
+                        if let Some(reason) = self.tim[i].write(off, shifted, lanes, self.tick) {
+                            self.halt = Some(reason.into());
+                        }
+                    }
+                }
+                self.route_timer_outputs();
             }
             Target::Dma(o) => {
                 if self.rcc.gate(rcc::reg::AHBENR, 0)
@@ -729,6 +1015,14 @@ impl Stm32g071Bus {
                 let (g, b) = UsartId::ALL[i].gate();
                 if self.rcc.gate(g, b) {
                     self.usart[i].peek(o & !3).unwrap_or(0)
+                } else {
+                    0
+                }
+            }
+            Target::Tim(i, o) => {
+                let (g, b) = TimId::ALL[i].gate();
+                if self.rcc.gate(g, b) {
+                    self.tim_peek(i, o & !3)
                 } else {
                     0
                 }

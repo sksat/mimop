@@ -1,0 +1,195 @@
+//! STM32G071 timer instances (RM0444 TIM chapters; SVD register masks).
+use crate::{memory_map as m, rcc};
+pub use essiun_st_ip::tim::{TimCapabilities, TimInstance, reg};
+pub type Tim = essiun_st_ip::tim::Tim<TimId>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TimId {
+    One,
+    Two,
+    Three,
+    Six,
+    Seven,
+    Fourteen,
+    Fifteen,
+    Sixteen,
+    Seventeen,
+}
+impl TimId {
+    pub const ALL: [Self; 9] = [
+        Self::One,
+        Self::Two,
+        Self::Three,
+        Self::Six,
+        Self::Seven,
+        Self::Fourteen,
+        Self::Fifteen,
+        Self::Sixteen,
+        Self::Seventeen,
+    ];
+    pub const fn index(self) -> usize {
+        match self {
+            Self::One => 0,
+            Self::Two => 1,
+            Self::Three => 2,
+            Self::Six => 3,
+            Self::Seven => 4,
+            Self::Fourteen => 5,
+            Self::Fifteen => 6,
+            Self::Sixteen => 7,
+            Self::Seventeen => 8,
+        }
+    }
+    pub const fn base(self) -> u32 {
+        match self {
+            Self::One => m::TIM1_BASE,
+            Self::Two => m::TIM2_BASE,
+            Self::Three => m::TIM3_BASE,
+            Self::Six => m::TIM6_BASE,
+            Self::Seven => m::TIM7_BASE,
+            Self::Fourteen => m::TIM14_BASE,
+            Self::Fifteen => m::TIM15_BASE,
+            Self::Sixteen => m::TIM16_BASE,
+            Self::Seventeen => m::TIM17_BASE,
+        }
+    }
+    pub const fn gate(self) -> (u32, u8) {
+        match self {
+            Self::One => (rcc::reg::APBENR2, 11),
+            Self::Two => (rcc::reg::APBENR1, 0),
+            Self::Three => (rcc::reg::APBENR1, 1),
+            Self::Six => (rcc::reg::APBENR1, 4),
+            Self::Seven => (rcc::reg::APBENR1, 5),
+            Self::Fourteen => (rcc::reg::APBENR2, 15),
+            Self::Fifteen => (rcc::reg::APBENR2, 16),
+            Self::Sixteen => (rcc::reg::APBENR2, 17),
+            Self::Seventeen => (rcc::reg::APBENR2, 18),
+        }
+    }
+    pub const fn capabilities(self) -> TimCapabilities {
+        const GENERAL: TimCapabilities = TimCapabilities {
+            counter_bits: 16,
+            channels: 4,
+            advanced: false,
+            cr1: 0x3ff,
+            cr2: 0xf8,
+            smcr: 0xffff,
+            dier: 0x5f5f,
+            sr: 0x1e5f,
+            egr: 0x5f,
+            ccmr1: 0xffff,
+            ccmr2: 0xffff,
+            ccer: 0xbbbb,
+            psc: 0xffff,
+            rcr: 0,
+            bdtr: 0,
+            dcr: 0x1f1f,
+            dmar: 0xffff,
+            or: 0,
+            ti_remap: None,
+        };
+        const BASIC: TimCapabilities = TimCapabilities {
+            channels: 0,
+            cr1: 0x8f,
+            cr2: 0x70,
+            smcr: 0,
+            dier: 0x101,
+            sr: 1,
+            egr: 1,
+            ccmr1: 0,
+            ccmr2: 0,
+            ccer: 0,
+            dcr: 0,
+            dmar: 0,
+            ..GENERAL
+        };
+        const SINGLE: TimCapabilities = TimCapabilities {
+            channels: 1,
+            cr1: 0x38f,
+            cr2: 0,
+            smcr: 0,
+            dier: 3,
+            sr: 0x203,
+            egr: 3,
+            ccmr1: 0xff,
+            ccmr2: 0,
+            ccer: 0xb,
+            dcr: 0,
+            dmar: 0,
+            ..GENERAL
+        };
+        match self {
+            Self::One => TimCapabilities {
+                advanced: true,
+                cr2: 0x7ffd,
+                dier: 0x7fff,
+                sr: 0x3fff,
+                egr: 0xff,
+                ccer: 0xbfff,
+                rcr: 0xffff,
+                bdtr: 0xffff,
+                ..GENERAL
+            },
+            Self::Two => TimCapabilities {
+                counter_bits: 32,
+                ..GENERAL
+            },
+            Self::Three => GENERAL,
+            Self::Six | Self::Seven => BASIC,
+            Self::Fourteen => SINGLE,
+            Self::Fifteen => TimCapabilities {
+                channels: 2,
+                advanced: true,
+                cr1: 0x38f,
+                cr2: 0x7fd,
+                smcr: 0xf7,
+                dier: 0x67e7,
+                sr: 0x6e7,
+                egr: 0xe7,
+                ccmr1: 0x7f7f,
+                ccmr2: 0,
+                ccer: 0xbf,
+                rcr: 0xff,
+                bdtr: 0xffff,
+                ..GENERAL
+            },
+            Self::Sixteen | Self::Seventeen => TimCapabilities {
+                advanced: true,
+                cr1: 0x38f,
+                cr2: 0x30d,
+                dier: 0x23a3,
+                sr: 0x2a3,
+                egr: 0xa3,
+                ccmr1: 0x7f,
+                ccer: 0xf,
+                rcr: 0xff,
+                bdtr: 0xffff,
+                dcr: 0x1f1f,
+                dmar: 0xffff,
+                ..SINGLE
+            },
+        }
+    }
+    pub const fn extra_mask(self, off: u32) -> u32 {
+        match (self, off) {
+            (Self::One, 0x50) | (Self::Two | Self::Three, 0x50) => 1,
+            (Self::One, 0x54) => 0x0101_fcfc,
+            (Self::One, 0x58) => 0xe000_ffff,
+            (Self::One, 0x5c) => 0xffff,
+            (Self::One, 0x60) => 0x1ce07,
+            (Self::One, 0x64) => 0xf07,
+            (Self::Two | Self::Three, 0x60) => 0x3c000,
+            (Self::Two | Self::Three, 0x68) => 0xf0f,
+            (Self::Fourteen, 0x68) => 0xf,
+            (Self::Fifteen, 0x60) => 0x1e0f,
+            (Self::Sixteen | Self::Seventeen, 0x60) => 0xf07,
+            (Self::Fifteen | Self::Sixteen | Self::Seventeen, 0x68) => 0xf0f,
+            _ => 0,
+        }
+    }
+}
+impl TimInstance for TimId {
+    fn capabilities(self) -> TimCapabilities {
+        self.capabilities()
+    }
+}
