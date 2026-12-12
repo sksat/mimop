@@ -1236,11 +1236,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-st-ip"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "serde",
+]
+
+[[package]]
 name = "essiun-stm32f411"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-cortex-m",
+ "essiun-st-ip",
  "essiun-testkit",
  "object 0.38.1",
  "proptest",

@@ -8,6 +8,7 @@ members = [
     "coverage",
     "scenario",
     "peripheral-ip",
+    "peripheral-ip/st",
     "circuit",
     "soc/rp-common",
     "soc/rp2040",

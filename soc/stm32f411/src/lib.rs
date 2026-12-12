@@ -31,7 +31,4 @@ pub mod system;
 pub mod tim;
 pub mod usart;
 
-/// SoC integration: merge byte lanes with writable bits; callers supply the register's writable mask.
-pub fn merge(old: u32, value: u32, byte_mask: u32, writable: u32) -> u32 {
-    (old & !(byte_mask & writable)) | (value & byte_mask & writable)
-}
+pub use essiun_st_ip::merge;
