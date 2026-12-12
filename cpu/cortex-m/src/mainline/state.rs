@@ -453,10 +453,13 @@ impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
             "faultmask" => Some(RegValue::U32(u32::from(self.faultmask))),
             "control" => Some(RegValue::U32(u32::from(self.control))),
             "it_state" | "itstate" => Some(RegValue::U32(u32::from(self.it_state))),
-            "fpscr" => Some(RegValue::U32(self.fpscr)),
+            "fpscr" if P::FPU != FpExtension::None => Some(RegValue::U32(self.fpscr)),
             _ => {
-                // S0..S31 (FPv5-SP single-precision registers).
+                // S0..S31 exist only with an FP extension.
                 if let Some(idx_str) = name.strip_prefix('s') {
+                    if P::FPU == FpExtension::None {
+                        return None;
+                    }
                     let idx = idx_str.parse::<usize>().ok()?;
                     if idx < 32 {
                         return Some(RegValue::U32(self.s[idx]));
@@ -520,6 +523,9 @@ impl<P: MainlineProfile> essiun_core::board::Registers for Registers<P> {
             name: "it_state",
             value: RegValue::U32(u32::from(self.it_state)),
         });
+        if P::FPU == FpExtension::None {
+            return entries;
+        }
         for (i, name) in FPU_REG_NAMES.iter().enumerate() {
             entries.push(RegEntry {
                 name,

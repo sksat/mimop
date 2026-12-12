@@ -263,3 +263,20 @@ fn absent_fpu_faults_even_with_full_access() {
         assert_eq!(bus.cpacr_reads, 0);
     }
 }
+
+// Debug and observation consumers must not see FP registers a Cortex-M3 does not have.
+#[test]
+fn register_view_has_no_fp_registers() {
+    use essiun_core::board::Registers;
+    let m3 = CpuState::<CortexM3>::default();
+    let names: Vec<_> = m3.reg.iter_entries().iter().map(|e| e.name).collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| *n == "fpscr" || (n.starts_with('s') && *n != "sp"))
+    );
+    assert_eq!(m3.reg.get("s0"), None);
+    assert_eq!(m3.reg.get("fpscr"), None);
+    let m4 = CpuState::<CortexM4F>::default();
+    assert!(m4.reg.get("s0").is_some());
+}
