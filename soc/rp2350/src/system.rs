@@ -10608,8 +10608,8 @@ mod tests {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!("default arch is ARM/ARM");
         };
-        state.reg.pc = pc;
-        state.reg.sp_main = 0x2008_0000;
+        state.reg.set_pc(pc);
+        state.reg.set_sp_main(0x2008_0000);
 
         let n = 50u64;
         for _ in 0..n {
@@ -10652,8 +10652,8 @@ mod tests {
         let CpuCore::Arm(state0) = &mut sys.core0 else {
             unreachable!("default arch is ARM/ARM");
         };
-        state0.reg.pc = pc;
-        state0.reg.sp_main = 0x2008_0000;
+        state0.reg.set_pc(pc);
+        state0.reg.set_sp_main(0x2008_0000);
 
         // launch_core1 also installs PC/SP and clears WFE/event/exception
         // state on core1 — exactly what the SDK contract documents.
@@ -10687,8 +10687,8 @@ mod tests {
         let CpuCore::Arm(state0) = &mut sys.core0 else {
             unreachable!("default arch is ARM/ARM");
         };
-        state0.reg.pc = pc;
-        state0.reg.sp_main = 0x2008_0000;
+        state0.reg.set_pc(pc);
+        state0.reg.set_sp_main(0x2008_0000);
 
         sys.launch_core1(pc, 0x2007_0000, 0x2000_2000);
         // Put core1 to sleep on WFE *after* launch (launch clears the flag).
