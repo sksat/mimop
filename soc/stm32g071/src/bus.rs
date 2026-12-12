@@ -464,10 +464,7 @@ impl Stm32g071Bus {
             return cached;
         }
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0)
-            && (0..7).any(|i| {
-                let ccr = self.dma.read(8 + i * 20);
-                ccr & 1 != 0 && (ccr & (1 << 14) != 0 || self.request(0, i as usize))
-            });
+            && (0..7).any(|i| self.dma.serviceable(i, self.request(0, i)));
         let dma_due = dma_due.then_some(Tick(self.tick.0 + 1));
         let next = self
             .usart
@@ -969,9 +966,6 @@ impl Stm32g071Bus {
                 {
                     match dma_channel::validate_start(self, 0, ch) {
                         DmaStart::Valid => {}
-                        DmaStart::StaleFlags => {
-                            self.halt = Some("unsupported STM32G071 DMA stale flags".into())
-                        }
                         DmaStart::Unsupported(s) => {
                             self.halt = Some(format!("unsupported STM32G071 {s}"))
                         }
@@ -989,7 +983,7 @@ impl Stm32g071Bus {
                 {
                     self.halt = Some(format!("unsupported STM32G071 {s}"))
                 }
-                if o < 28 {
+                if self.rcc.gate(rcc::reg::AHBENR, 0) && o < 28 {
                     let ch = (o / 4) as usize;
                     if self.dma.read(8 + ch as u32 * 20) & 1 != 0
                         && let Some(id) = self.dmamux.selected_request(ch)

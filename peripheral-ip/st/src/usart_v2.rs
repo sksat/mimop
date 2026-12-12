@@ -256,6 +256,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
         // RM0444 USART character description: parity takes the word MSB.
         (1 << (word_bits - u32::from(cr1 & bit::CR1_PCE != 0))) - 1
     }
+    fn rx_word_mask(&self) -> u16 {
+        let cr1 = self.r(reg::CR1);
+        let word_bits = match cr1 & (bit::CR1_M1 | bit::CR1_M0) {
+            bit::CR1_M1 => 7,
+            bit::CR1_M0 => 9,
+            _ => 8,
+        };
+        (1 << word_bits) - 1
+    }
     fn prescaler(&self) -> u64 {
         const DIV: [u64; 16] = [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256, 1, 1, 1, 1];
         DIV[(self.r(reg::PRESC) & 15) as usize]
@@ -369,7 +378,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let Some(d) = self.duration() else { return };
         let r = self.rx.pop_front().unwrap();
         self.rx_shift = Some(RxShift {
-            data: r.data & self.data_mask(),
+            data: r.data & self.rx_word_mask(),
             errors: r.errors,
             end: Tick(at.0.saturating_add(d)),
             enabled_at_start: self.enabled_rx(),
@@ -383,7 +392,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             return;
         }
-        self.rx_fifo.push_back(data & self.data_mask());
+        self.rx_fifo.push_back(data & self.rx_word_mask());
         self.regs[7] |= u32::from(errors);
         self.refresh();
     }

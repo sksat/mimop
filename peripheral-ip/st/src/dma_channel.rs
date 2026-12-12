@@ -10,8 +10,6 @@ pub struct DmaPortError;
 pub enum DmaStart {
     /// The channel may be serviced.
     Valid,
-    /// Status flags from a prior sequence must be cleared.
-    StaleFlags,
     /// Reserved data width or circular memory-to-memory configuration.
     Unsupported(&'static str),
 }
@@ -265,6 +263,11 @@ impl<const N: usize> ChannelDma<N> {
             || f & HTIF != 0 && c & HTIE != 0
             || f & TEIF != 0 && c & TEIE != 0
     }
+    /// A channel can consume a peripheral request or a memory-to-memory slot.
+    pub fn serviceable(&self, i: usize, request: bool) -> bool {
+        let c = &self.channels[i];
+        c.ccr & EN != 0 && c.ndtr != 0 && (c.ccr & MEM2MEM != 0 || request)
+    }
     /// Validate deserialized channel state before service.
     pub fn valid_saved_state(&self) -> bool {
         N <= 8
@@ -306,9 +309,6 @@ pub fn validate_start<const N: usize>(
 ) -> DmaStart {
     let d = port.dma(controller);
     let c = &d.channels[channel];
-    if (d.flags >> (channel * 4)) & TEIF != 0 {
-        return DmaStart::StaleFlags;
-    }
     if (c.ccr >> 8) & 3 == 3 || (c.ccr >> 10) & 3 == 3 {
         return DmaStart::Unsupported("DMA reserved data width");
     }
@@ -328,10 +328,13 @@ pub fn service<const N: usize>(port: &mut impl ChannelDmaPort<N>, controller: us
     for priority in (0..4).rev() {
         for i in 0..N {
             let c = &port.dma(controller).channels[i];
-            if c.ccr & EN == 0 || c.ndtr == 0 || (c.ccr >> 12) & 3 != priority {
+            if (c.ccr >> 12) & 3 != priority {
                 continue;
             }
-            if c.ccr & MEM2MEM == 0 && !port.request(controller, i) {
+            if !port
+                .dma(controller)
+                .serviceable(i, port.request(controller, i))
+            {
                 continue;
             }
             let result = transfer_item(port, controller, i);

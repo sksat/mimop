@@ -64,10 +64,8 @@ fn parity_occupies_configured_word_msb() {
         u.sync(Tick(32 * (word_bits + 2)));
         assert_eq!(u.take_tx()[0].data, payload_mask);
         u.inject_rx(0x1ff, Tick(32 * (word_bits + 2)));
-        assert_eq!(
-            u.read(reg::RDR, Tick(32 * (word_bits + 2))),
-            payload_mask as u32
-        );
+        let received_mask = (1u32 << word_bits) - 1;
+        assert_eq!(u.read(reg::RDR, Tick(32 * (word_bits + 2))), received_mask);
     }
 }
 #[test]

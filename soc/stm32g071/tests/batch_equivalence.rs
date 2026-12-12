@@ -158,6 +158,33 @@ fn dma_systick_machine() -> Stm32g071System {
 }
 
 #[test]
+fn completed_dma_does_not_force_one_tick_batches() {
+    use essiun_core::bus::BusAccessor;
+    let mut tx = dma_systick_machine();
+    tx.scs_mut().write(0xe000_e010, 0, 0);
+    tx.run_until(Tick(100_000));
+    assert_eq!(tx.bus().dma.read(0x0c), 0);
+    assert_ne!(tx.bus().dma.read(8) & 1, 0);
+    assert!(tx.batch_exits() < 20, "TX exits: {}", tx.batch_exits());
+
+    let mut mem = dma_systick_machine();
+    mem.scs_mut().write(0xe000_e010, 0, 0);
+    let b = mem.bus_mut();
+    b.write32(&(), 0x4002_0008, 0).unwrap();
+    b.write32(&(), 0x4002_0004, 0xf).unwrap();
+    b.write32(&(), 0x4002_0010, 0x2000_0010).unwrap();
+    b.write32(&(), 0x4002_0008, 1 | 1 << 14 | 1 << 7).unwrap();
+    mem.run_until(Tick(100_000));
+    assert_eq!(mem.bus().dma.read(0x0c), 0);
+    assert_ne!(mem.bus().dma.read(8) & 1, 0);
+    assert!(
+        mem.batch_exits() < 20,
+        "MEM2MEM exits: {}",
+        mem.batch_exits()
+    );
+}
+
+#[test]
 fn usart_dma_and_systick_boundaries_match_chunks() {
     let mut a = dma_systick_machine();
     let mut b = dma_systick_machine();
