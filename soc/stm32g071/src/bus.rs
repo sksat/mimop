@@ -1,5 +1,6 @@
 //! STM32G071 memory and strict MMIO routing (RM0444 memory map).
 use crate::{
+    adc::Adc,
     exti::Exti,
     gpio::{GpioPort, GpioPortInstance, PortId},
     memory_map as m,
@@ -15,6 +16,18 @@ use essiun_st_ip::serial::TxFrame;
 use essiun_st_ip::{
     dma_channel::{self, ChannelDma, ChannelDmaPort, DmaPortError, DmaStart},
     dmamux::Dmamux,
+};
+
+// Only the three factory halfwords are decoded; intervening system memory stays unmapped.
+const FACTORY_CAL_BYTES: [u8; 36] = {
+    let mut bytes = [0; 36];
+    bytes[0] = 0xbf;
+    bytes[1] = 0x03;
+    bytes[2] = 0xe0;
+    bytes[3] = 0x05;
+    bytes[34] = 0xb7;
+    bytes[35] = 0x04;
+    bytes
 };
 
 // Keep conformance assertions anchored to the same decisions as pad dispatch.
@@ -45,6 +58,8 @@ enum Target {
     Pwr(u32),
     Syscfg(u32),
     Dbg(u32),
+    Adc(u32),
+    Factory(u32),
     Exti(u32),
     Unimplemented(&'static str),
 }
@@ -62,6 +77,7 @@ pub struct Stm32g071Bus {
     timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
     pub dmamux: Dmamux<7, 4>,
+    pub adc: Adc,
     pub exti: Exti,
     pin_tx: [[Vec<TxFrame>; 16]; 5],
     flash_if: [u32; 33],
@@ -202,6 +218,7 @@ impl Stm32g071Bus {
             timer_pads_configured: false,
             dma: ChannelDma::new(),
             dmamux: Dmamux::new(),
+            adc: Adc::new(),
             exti: Exti::new(),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             flash_if,
@@ -245,6 +262,7 @@ impl Stm32g071Bus {
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.sram = std::mem::take(&mut self.sram);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
+        fresh.adc.inherit_voltages(&self.adc);
         for port in PortId::ALL {
             for (pin, level) in self.gpio[port.index()]
                 .external_inputs()
@@ -274,6 +292,9 @@ impl Stm32g071Bus {
         self.pad_dirty = true;
         self.sample_timer_inputs();
         self.sample_exti_edges();
+    }
+    pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
+        self.adc.set_voltage(channel, millivolts);
     }
     pub fn sample_exti_edges(&mut self) {
         if !self.pad_dirty {
@@ -356,6 +377,15 @@ impl Stm32g071Bus {
         self.sample_timer_inputs();
         for u in &mut self.usart {
             u.sync(now);
+        }
+        if self.rcc.gate(rcc::reg::APBENR2, 20) {
+            self.adc.sync(
+                now.0,
+                self.rcc.hclk_hz(),
+                self.rcc.pclk_hz(),
+                self.rcc.sysclk_hz(),
+                (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
+            );
         }
         self.route_tx();
         if now.0 > self.dma_last_tick {
@@ -508,6 +538,13 @@ impl Stm32g071Bus {
             .iter()
             .filter_map(Usart::next_event)
             .chain(dma_due)
+            .chain(
+                self.rcc
+                    .gate(rcc::reg::APBENR2, 20)
+                    .then(|| self.adc.next_event())
+                    .flatten()
+                    .map(Tick),
+            )
             .chain(self.tim.iter().filter_map(|t| {
                 [t.next_event(), t.output_deadline(&[true; 4])]
                     .into_iter()
@@ -536,7 +573,7 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
+            "gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
             self.gpio,
             self.usart,
             self.tim,
@@ -545,6 +582,7 @@ impl Stm32g071Bus {
             self.tim_g0_ccmr,
             self.dma,
             self.dmamux,
+            self.adc,
             self.exti,
             self.flash_if,
             self.pwr,
@@ -623,6 +661,12 @@ impl Stm32g071Bus {
         if let Some(o) = range(m::SRAM_BASE, m::SRAM_SIZE as u32) {
             return Some(Target::Sram(o as usize));
         }
+        if let Some(o) = range(0x1fff_75a8, 4) {
+            return Some(Target::Factory(o));
+        }
+        if let Some(o) = range(0x1fff_75ca, 2) {
+            return Some(Target::Factory(o + 0x22));
+        }
         if let Some(o) = range(m::RCC_BASE, 0x64) {
             return Some(Target::Rcc(o));
         }
@@ -634,6 +678,9 @@ impl Stm32g071Bus {
         }
         if let Some(o) = range(m::DMAMUX_BASE, 0x400) {
             return Some(Target::Dmamux(o));
+        }
+        if let Some(o) = range(m::ADC_BASE, 0x30c) {
+            return Some(Target::Adc(o));
         }
         for (i, p) in PortId::ALL.iter().copied().enumerate() {
             if let Some(o) = range(p.base(), 0x2c) {
@@ -692,14 +739,33 @@ impl Stm32g071Bus {
             return Ok(value);
         }
         let target = Self::check(address, size, BusAccessKind::Read)?;
-        if matches!(target, Target::Usart(..) | Target::Tim(..)) {
+        if matches!(
+            target,
+            Target::Usart(..) | Target::Tim(..) | Target::Adc(..)
+        ) {
             self.next_due.set(None);
         }
         let (word, shift) = match target {
             Target::Flash(o) => return Ok(read_bytes(&self.flash, o, size)),
             Target::Sram(o) => return Ok(read_bytes(&self.sram, o, size)),
+            Target::Factory(o) => return Ok(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
             Target::Rcc(o) => (self.rcc.read(o & !3), (o & 3) * 8),
             Target::Exti(o) => (self.exti.read(o & !3), (o & 3) * 8),
+            Target::Adc(o) => (
+                if self.rcc.gate(rcc::reg::APBENR2, 20) {
+                    self.adc.read(
+                        o & !3,
+                        self.tick.0,
+                        self.rcc.hclk_hz(),
+                        self.rcc.pclk_hz(),
+                        self.rcc.sysclk_hz(),
+                        (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
+                    )
+                } else {
+                    0
+                },
+                (o & 3) * 8,
+            ),
             Target::Gpio(i, o) => {
                 let p = PortId::ALL[i];
                 let v = if self
@@ -804,7 +870,27 @@ impl Stm32g071Bus {
                     None => (address, end),
                 });
             }
+            Target::Factory(_) => {
+                self.halt = Some("unsupported STM32G071 factory calibration write".into())
+            }
             Target::Exti(o) => self.exti.write(o & !3, shifted, lanes),
+            Target::Adc(o) => {
+                if self.rcc.gate(rcc::reg::APBENR2, 20) {
+                    self.adc.write(
+                        o & !3,
+                        shifted,
+                        lanes,
+                        self.tick.0,
+                        self.rcc.hclk_hz(),
+                        self.rcc.pclk_hz(),
+                        self.rcc.sysclk_hz(),
+                        (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
+                    );
+                    if let Some(reason) = self.adc.unsupported() {
+                        self.halt = Some(format!("unsupported STM32G071 {reason}"));
+                    }
+                }
+            }
             Target::Rcc(o) => {
                 let old = self.rcc.read(o & !3);
                 self.rcc.write(o & !3, shifted, lanes);
@@ -850,6 +936,9 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & (1 << 14) != 0 {
                         self.usart[0].reset()
+                    }
+                    if o & !3 == rcc::reg::APBRSTR2 && asserted & (1 << 20) != 0 {
+                        self.adc = Adc::new();
                     }
                     if o & !3 == rcc::reg::APBRSTR2 {
                         for (i, id) in TimId::ALL.iter().copied().enumerate() {
@@ -1008,6 +1097,7 @@ impl Stm32g071Bus {
                         }
                     };
                     if let Some(id) = self.dmamux.selected_request(ch)
+                        && id != 5
                         && crate::dma_map::usart_request(id).is_none()
                     {
                         self.halt = Some(format!("unsupported STM32G071 DMAMUX request {id}"))
@@ -1024,6 +1114,7 @@ impl Stm32g071Bus {
                     let ch = (o / 4) as usize;
                     if self.dma.read(8 + ch as u32 * 20) & 1 != 0
                         && let Some(id) = self.dmamux.selected_request(ch)
+                        && id != 5
                         && crate::dma_map::usart_request(id).is_none()
                     {
                         self.halt = Some(format!("unsupported STM32G071 DMAMUX request {id}"))
@@ -1125,8 +1216,16 @@ impl Stm32g071Bus {
         let word = match target {
             Target::Flash(o) => return Some(read_bytes(&self.flash, o, size)),
             Target::Sram(o) => return Some(read_bytes(&self.sram, o, size)),
+            Target::Factory(o) => return Some(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
             Target::Rcc(o) => self.rcc.read(o & !3),
             Target::Exti(o) => self.exti.read(o & !3),
+            Target::Adc(o) => {
+                if self.rcc.gate(rcc::reg::APBENR2, 20) {
+                    self.adc.peek(o & !3)
+                } else {
+                    0
+                }
+            }
             Target::Gpio(i, o) => {
                 let p = PortId::ALL[i];
                 if !self
@@ -1267,6 +1366,9 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         self.rcc.gate(rcc::reg::AHBENR, 0)
     }
     fn request(&self, _: usize, ch: usize) -> bool {
+        if self.dmamux.selected_request(ch) == Some(5) {
+            return self.adc.dma_request();
+        }
         self.dmamux
             .selected_request(ch)
             .and_then(crate::dma_map::usart_request)

@@ -14,6 +14,7 @@ pub struct Snapshot {
     pub usart: [[u32; 12]; 3],
     pub dma: Vec<u32>,
     pub dmamux: Vec<u32>,
+    pub adc: crate::adc::Adc,
     pub pin_tx: Vec<essiun_st_ip::serial::TxFrame>,
     pub bus_state: String,
     pub mpu: String,

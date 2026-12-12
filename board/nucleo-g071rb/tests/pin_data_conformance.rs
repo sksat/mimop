@@ -131,6 +131,54 @@ fn routed_alternate_signals_exist_on_package_pads() {
 }
 
 #[test]
+fn adc_channel_pads_follow_pinned_xml() {
+    let Some(xml) = source("mcu/STM32G071R(6-8-B)Tx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let actual: BTreeMap<_, _> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("Pin"))
+        .filter_map(|pin| {
+            let gpio = gpio_name(pin.attribute("Name")?)?;
+            let signal = pin.children().find(|n| {
+                n.has_tag_name("Signal")
+                    && n.attribute("Name")
+                        .is_some_and(|s| s.starts_with("ADC1_IN"))
+            })?;
+            let channel = signal
+                .attribute("Name")?
+                .trim_start_matches("ADC1_IN")
+                .parse::<u8>()
+                .ok()?;
+            Some((channel, gpio))
+        })
+        .collect();
+    let expected = [
+        (0, "PA0"),
+        (1, "PA1"),
+        (2, "PA2"),
+        (3, "PA3"),
+        (4, "PA4"),
+        (5, "PA5"),
+        (6, "PA6"),
+        (7, "PA7"),
+        (8, "PB0"),
+        (9, "PB1"),
+        (10, "PB2"),
+        (11, "PB10"),
+        (15, "PB11"),
+        (16, "PB12"),
+        (17, "PC4"),
+        (18, "PC5"),
+    ]
+    .into_iter()
+    .map(|(ch, pad)| (ch, pad.to_owned()))
+    .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn nucleo_ioc_matches_board_wiring() {
     let Some(ioc) = source("boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc")
     else {

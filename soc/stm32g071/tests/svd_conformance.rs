@@ -70,7 +70,8 @@ fn selected_register_offsets_and_resets_match_svd() {
     b.write32(&(), 0x4002_1038, 1).unwrap();
     b.write32(&(), 0x4002_103c, (1 << 17) | (1 << 20) | (1 << 28))
         .unwrap();
-    b.write32(&(), 0x4002_1040, (1 << 14) | 1).unwrap();
+    b.write32(&(), 0x4002_1040, (1 << 14) | (1 << 20) | 1)
+        .unwrap();
     let cases = [
         ("RCC", "ICSCR", 0x4002_1004),
         ("RCC", "PLLSYSCFGR", 0x4002_100c),
@@ -86,6 +87,9 @@ fn selected_register_offsets_and_resets_match_svd() {
         ("DMAMUX", "DMAMUX_C0CR", 0x4002_0800),
         ("USART1", "ISR", 0x4001_381c),
         ("LPUART", "ISR", 0x4000_801c),
+        ("ADC", "ADC_ISR", 0x4001_2400),
+        ("ADC", "ADC_AWD1TR", 0x4001_2420),
+        ("ADC", "ADC_CCR", 0x4001_2708),
     ];
     for (peripheral, register, address) in cases {
         let p = doc

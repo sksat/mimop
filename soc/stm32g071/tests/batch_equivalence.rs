@@ -83,6 +83,54 @@ fn timer_machine(pwm: bool) -> Stm32g071System {
 }
 
 #[test]
+fn continuous_adc_circular_dma_batch_equals_single_step() {
+    use essiun_core::bus::BusAccessor;
+    let mut image = vec![0xff; 0x100];
+    image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    let build = || {
+        let mut s = Stm32g071System::new(None);
+        s.bus_mut().load_flash(0, &image);
+        s.reset().unwrap();
+        let b = s.bus_mut();
+        b.write32(&(), 0x4002_1038, 1).unwrap();
+        b.write32(&(), 0x4002_1040, 1 << 20).unwrap();
+        b.write32(&(), 0x4001_2408, 1 << 28).unwrap();
+        s
+    };
+    let mut a = build();
+    let mut b = build();
+    for _ in 0..321 {
+        a.step_one();
+    }
+    b.run_until(Tick(321));
+    for s in [&mut a, &mut b] {
+        let bus = s.bus_mut();
+        bus.set_analog_input(0, Some(1650));
+        bus.write32(&(), 0x4001_2428, 1).unwrap();
+        bus.write32(&(), 0x4001_240c, 0x2003).unwrap();
+        bus.write32(&(), 0x4002_0800, 5).unwrap();
+        bus.write32(&(), 0x4002_000c, 2).unwrap();
+        bus.write32(&(), 0x4002_0010, 0x4001_2440).unwrap();
+        bus.write32(&(), 0x4002_0014, 0x2000_0020).unwrap();
+        bus.write32(&(), 0x4002_0008, 0x5a1).unwrap();
+        bus.write32(&(), 0x4001_2408, 0x1000_0001).unwrap();
+    }
+    a.step_one();
+    b.run_until(Tick(322));
+    for s in [&mut a, &mut b] {
+        s.bus_mut().write32(&(), 0x4001_2408, 0x1000_0005).unwrap();
+    }
+    for _ in 322..1000 {
+        a.step_one();
+    }
+    b.run_until(Tick(600));
+    b.run_until(Tick(1000));
+    assert_eq!(a.snapshot(), b.snapshot());
+}
+
+#[test]
 fn tim3_pwm_pad_edge_ticks_match_batched_execution() {
     use essiun_core::bus::BusAccessor;
     let mut steps = timer_machine(true);

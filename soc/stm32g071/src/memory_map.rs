@@ -11,6 +11,7 @@ pub const DMAMUX_BASE: u32 = 0x4002_0800;
 pub const PWR_BASE: u32 = 0x4000_7000;
 pub const SYSCFG_BASE: u32 = 0x4001_0000;
 pub const USART1_BASE: u32 = 0x4001_3800;
+pub const ADC_BASE: u32 = 0x4001_2400;
 pub const TIM1_BASE: u32 = 0x4001_2c00;
 pub const TIM2_BASE: u32 = 0x4000_0000;
 pub const TIM3_BASE: u32 = 0x4000_0400;
@@ -32,6 +33,7 @@ pub const GPIOD_BASE: u32 = 0x5000_0c00;
 pub const GPIOF_BASE: u32 = 0x5000_1400;
 
 pub const MODELLED: &[(&str, u32)] = &[
+    ("ADC", ADC_BASE),
     ("TIM1", TIM1_BASE),
     ("TIM2", TIM2_BASE),
     ("TIM3", TIM3_BASE),
@@ -67,7 +69,6 @@ pub const UNIMPLEMENTED: &[(&str, u32)] = &[
     ("USART4", USART4_BASE),
     ("SPI1", 0x4001_3000),
     ("SPI2", 0x4000_3800),
-    ("ADC", 0x4001_2400),
     ("COMP", 0x4001_0200),
     ("TAMP", 0x4000_b000),
     ("UCPD1", 0x4000_a000),

@@ -1,0 +1,322 @@
+use essiun_core::{bus::BusAccessor, time::Tick};
+use essiun_stm32g071::adc::Adc;
+use essiun_stm32g071::bus::Stm32g071Bus;
+use essiun_stm32g071::memory_map::{ADC_BASE, RCC_BASE};
+use roxmltree::Document;
+
+const ADCEN: u32 = 1 << 20;
+
+#[test]
+fn adc_resets_and_write_masks_match_pinned_svd() {
+    let xml = include_str!("../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd");
+    let doc = Document::parse(xml).unwrap();
+    let peripheral = doc
+        .descendants()
+        .find(|n| {
+            n.has_tag_name("peripheral")
+                && n.children()
+                    .any(|c| c.has_tag_name("name") && c.text() == Some("ADC"))
+        })
+        .unwrap();
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    for register in peripheral
+        .descendants()
+        .filter(|n| n.has_tag_name("register"))
+    {
+        let name = register
+            .children()
+            .find(|c| c.has_tag_name("name"))
+            .unwrap()
+            .text()
+            .unwrap();
+        let off = u32::from_str_radix(
+            register
+                .children()
+                .find(|c| c.has_tag_name("addressOffset"))
+                .unwrap()
+                .text()
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
+        let reset = register
+            .children()
+            .find(|c| c.has_tag_name("resetValue"))
+            .and_then(|c| c.text())
+            .map(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).unwrap())
+            .unwrap_or(0);
+        assert_eq!(bus.read32(&(), ADC_BASE + off).unwrap(), reset, "{name}");
+        let fields = register
+            .descendants()
+            .filter(|n| n.has_tag_name("field"))
+            .fold(0u32, |mask, field| {
+                let number = |tag| {
+                    field
+                        .children()
+                        .find(|c| c.has_tag_name(tag))
+                        .unwrap()
+                        .text()
+                        .unwrap()
+                        .parse::<u32>()
+                        .unwrap()
+                };
+                mask | ((((1u64 << number("bitWidth")) - 1) << number("bitOffset")) as u32)
+            });
+        assert_eq!(
+            Adc::writable_mask(off, name == "ADC_CHSELRMOD1") & !fields,
+            0,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn reset_registers_follow_g071_svd() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    for (offset, expected) in [
+        (0, 0),
+        (8, 0),
+        (0x20, 0x0fff_0000),
+        (0x24, 0x0fff_0000),
+        (0x2c, 0x0fff_0000),
+        (0x40, 0),
+        (0x308, 0),
+    ] {
+        assert_eq!(
+            bus.read32(&(), ADC_BASE + offset).unwrap(),
+            expected,
+            "offset {offset:#x}"
+        );
+    }
+}
+
+#[test]
+fn calibration_enable_and_single_conversion_are_event_driven() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | (1 << 31))
+        .unwrap();
+    assert!(bus.next_event().is_some());
+    bus.set_tick(Tick(500));
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & (1 << 11), 0);
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(501));
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 1, 0);
+    bus.set_analog_input(0, Some(1650));
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(1000));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 2048);
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 0xc, 0);
+}
+
+#[test]
+fn scan_direction_resolution_and_overrun_follow_register_rules() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.set_analog_input(0, Some(825));
+    bus.set_analog_input(1, Some(1650));
+    bus.write32(&(), ADC_BASE + 0xc, 4 | (1 << 3)).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 3).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(334));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 512);
+    bus.set_tick(Tick(348));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 256);
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 8, 0);
+    assert_eq!(bus.next_event(), None);
+
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 2).unwrap();
+    bus.write32(&(), ADC_BASE + 0xc, 1 << 13).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(349));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(380));
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & (1 << 4), 0);
+}
+
+#[test]
+fn factory_words_are_read_only_and_internal_voltage_is_deterministic() {
+    let mut bus = Stm32g071Bus::new(None);
+    assert_eq!(bus.read16(&(), 0x1fff_75a8).unwrap(), 959);
+    assert_eq!(bus.read16(&(), 0x1fff_75aa).unwrap(), 1504);
+    assert_eq!(bus.read16(&(), 0x1fff_75ca).unwrap(), 1207);
+    bus.write16(&(), 0x1fff_75aa, 0).unwrap();
+    assert!(
+        bus.halt_reason()
+            .unwrap()
+            .contains("factory calibration write")
+    );
+}
+
+#[test]
+fn sequence_mode_end_marker_and_sampling_flag_have_distinct_events() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.set_analog_input(0, Some(825));
+    bus.set_analog_input(1, Some(1650));
+    bus.write32(&(), ADC_BASE + 0xc, 1 << 21).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 0xffff_ff10).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(323));
+    assert_eq!(bus.read32(&(), ADC_BASE).unwrap() & 0xe, 2);
+    bus.set_tick(Tick(335));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 1024);
+    bus.set_tick(Tick(349));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 2048);
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 8, 0);
+}
+
+#[test]
+fn dma_one_shot_stops_requests_after_first_sequence() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.write32(&(), ADC_BASE + 0xc, 0x2001).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(335));
+    assert!(bus.adc.dma_request());
+    bus.read32(&(), ADC_BASE + 0x40).unwrap();
+    bus.set_tick(Tick(349));
+    assert!(!bus.adc.dma_request());
+}
+
+#[test]
+fn oversampler_truncates_accumulator_to_sixteen_data_bits() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.set_analog_input(0, Some(3300));
+    bus.write32(&(), ADC_BASE + 0x10, 1 | (7 << 2)).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(4000));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 0xff00);
+}
+
+#[test]
+fn unsupported_trigger_watchdog_and_clock_report_precise_reason() {
+    for (offset, value, expected) in [
+        (0xc, 1 << 10, "ADC external trigger"),
+        (0xa0, 1, "ADC watchdog"),
+    ] {
+        let mut bus = Stm32g071Bus::new(None);
+        bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+        bus.write32(&(), ADC_BASE + offset, value).unwrap();
+        assert!(bus.halt_reason().unwrap().contains(expected));
+    }
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), RCC_BASE + 0x54, 1 << 30).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    assert!(bus.halt_reason().unwrap().contains("ADC clock selection"));
+}
+
+#[test]
+fn tovs_uses_one_software_trigger_per_oversample() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.set_analog_input(0, Some(825));
+    bus.write32(&(), ADC_BASE + 0x10, 1 | (1 << 5) | (1 << 9))
+        .unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(335));
+    assert_eq!(bus.read32(&(), ADC_BASE).unwrap() & 0xc, 0);
+    assert_eq!(bus.read32(&(), ADC_BASE + 8).unwrap() & 4, 0);
+    bus.set_analog_input(0, Some(1650));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(349));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 1536);
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 0xc, 0);
+}
+
+#[test]
+fn ccrdy_irq_is_level_sensitive_and_w1c() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 4, 1 << 13).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    assert!(bus.adc.irq());
+    bus.write32(&(), ADC_BASE, 1 << 13).unwrap();
+    assert!(!bus.adc.irq());
+}
+
+#[test]
+fn wait_pauses_until_dr_read_and_autooff_disables_after_sequence() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.write32(&(), ADC_BASE + 0xc, (1 << 13) | (1 << 14))
+        .unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 1).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(335));
+    assert_eq!(bus.adc.next_event(), None);
+    bus.set_tick(Tick(400));
+    bus.read32(&(), ADC_BASE + 0x40).unwrap();
+    assert_eq!(bus.adc.next_event(), Some(402));
+    bus.set_tick(Tick(414));
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 4, 0);
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 16).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 2).unwrap();
+    bus.write32(&(), ADC_BASE + 0xc, 1 << 15).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(415));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(429));
+    assert_eq!(bus.read32(&(), ADC_BASE + 8).unwrap() & 1, 0);
+}
+
+#[test]
+fn discontinuous_scan_resumes_at_next_channel_on_second_start() {
+    let mut bus = Stm32g071Bus::new(None);
+    bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    bus.write32(&(), ADC_BASE + 8, 1 << 28).unwrap();
+    bus.set_tick(Tick(320));
+    bus.set_analog_input(0, Some(825));
+    bus.set_analog_input(1, Some(1650));
+    bus.write32(&(), ADC_BASE + 0xc, 1 << 16).unwrap();
+    bus.write32(&(), ADC_BASE + 0x28, 3).unwrap();
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1).unwrap();
+    bus.set_tick(Tick(321));
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(335));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 1024);
+    assert_eq!(bus.read32(&(), ADC_BASE + 8).unwrap() & 4, 0);
+    assert_eq!(bus.read32(&(), ADC_BASE).unwrap() & 8, 0);
+    bus.write32(&(), ADC_BASE + 8, (1 << 28) | 1 | 4).unwrap();
+    bus.set_tick(Tick(349));
+    assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 2048);
+    assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 8, 0);
+}

@@ -324,6 +324,7 @@ impl Stm32g071System {
             usart,
             dma,
             dmamux,
+            adc: self.bus.adc.clone(),
             pin_tx,
             bus_state: self.bus.snapshot_state(),
             mpu: format!("{:?}", self.mpu),
@@ -365,6 +366,9 @@ impl Stm32g071System {
         Ok(())
     }
     fn sample_irqs(&mut self) {
+        if self.bus.adc.irq() && !self.scs.nvic.is_active(12) {
+            self.scs.nvic.set_pending(12);
+        }
         for (i, line) in self.bus.exti_irq_lines().into_iter().enumerate() {
             let irq = [5, 6, 7][i];
             if line && !self.scs.nvic.is_active(irq) {
