@@ -1,21 +1,29 @@
-//! STM32F411 architectural state; the payload schema version is tracked separately.
-use crate::{bus::Stm32f411Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
+//! STM32F4 architectural state; the payload schema version is tracked separately.
+use crate::{
+    bus::Stm32f4Bus,
+    chip::{F4Chip, Stm32f411},
+    cpu::CpuState,
+};
 use essiun_core::{board::FaultPolicy, time::Tick};
+use essiun_stm32_mainline::{scs::Scs, sleep::SleepState};
+
+pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
 pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Stm32f411State {
+#[serde(bound = "")]
+pub struct Stm32f4State<C: F4Chip> {
     pub(crate) cpu: CpuState,
     pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
-    pub(crate) bus: Stm32f411Bus,
-    pub(crate) scs: Scs,
+    pub(crate) bus: Stm32f4Bus<C>,
+    pub(crate) scs: Scs<C>,
     pub(crate) tick: Tick,
     pub(crate) halt: Option<String>,
     pub(crate) executed: u64,
     pub(crate) hse_hz: Option<u32>,
     pub(crate) fault_policy: FaultPolicy,
-    pub(crate) sleep: SleepState,
+    pub(crate) sleep: SleepState<C>,
 }
 
 #[cfg(test)]

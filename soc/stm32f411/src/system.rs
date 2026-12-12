@@ -1,14 +1,13 @@
 //! Single-core Cortex-M4F machine.
 mod observe;
 use crate::{
-    bus::Stm32f411Bus,
+    bus::Stm32f4Bus,
+    chip::{F4Chip, Stm32f411},
     cpu::{CpuState, DecodeCache},
-    cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
     exception,
     poll_ff::{self, Backoff},
-    scs::Scs,
-    sleep::{SleepKind, SleepState},
+    sleep::SleepKind,
 };
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
@@ -23,28 +22,34 @@ use essiun_cortex_m::mainline::{
     state::ExecMode,
 };
 use essiun_stm32_mainline::{
+    cpu_bus::CpuBus,
+    lenient_policy::Stm32Policy,
     path_counters::PathCounters,
+    scs::Scs,
+    sleep::SleepState,
     system::{self, Exit},
 };
 
-/// Single-core STM32F411 machine.
-pub struct Stm32f411System {
+pub type Stm32f411System = Stm32f4System<Stm32f411>;
+
+/// Single-core STM32F4 machine.
+pub struct Stm32f4System<C: F4Chip> {
     cpu: CpuState,
     cache: DecodeCache,
-    bus: Stm32f411Bus,
+    bus: Stm32f4Bus<C>,
     lenient_mmio: Option<Box<LenientMmio>>,
-    scs: Scs,
+    scs: Scs<C>,
     tick: Tick,
     halt: Option<String>,
     executed: u64,
     path_counters: PathCounters,
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
-    sleep: SleepState,
+    sleep: SleepState<C>,
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
 }
-impl Stm32f411System {
+impl<C: F4Chip> Stm32f4System<C> {
     pub fn inject_reg_xor(
         &mut self,
         core: u8,
@@ -90,10 +95,7 @@ impl Stm32f411System {
         xor: u8,
     ) -> Result<(), essiun_core::board_io::InputError> {
         use essiun_core::board_io::InputError;
-        if xor == 0
-            || addr < 0x0800_0000
-            || addr - 0x0800_0000 >= u64::from(crate::memory_map::FLASH_SIZE)
-        {
+        if xor == 0 || addr < 0x0800_0000 || addr - 0x0800_0000 >= u64::from(C::FLASH_SIZE) {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
             )));
@@ -148,7 +150,7 @@ impl Stm32f411System {
         Self {
             cpu: fresh_cpu(),
             cache: DecodeCache::new(),
-            bus: Stm32f411Bus::new(hse_hz),
+            bus: Stm32f4Bus::new(hse_hz),
             lenient_mmio: None,
             scs: Scs::new(),
             tick: Tick(0),
@@ -165,7 +167,7 @@ impl Stm32f411System {
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mmio_policy = self.mmio_policy();
-        let mut staged = Stm32f411Bus::new(self.hse_hz);
+        let mut staged = Stm32f4Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
@@ -554,7 +556,7 @@ impl Stm32f411System {
             self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
             pc,
             self.tick.0 - 1,
-            crate::lenient_policy::Stm32Policy::new(),
+            Stm32Policy::<C>::new(),
         );
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
@@ -594,9 +596,7 @@ impl Stm32f411System {
         if let Err(error) = result
             && let Err(error) = self.retry_unmapped_error(error, pc)
         {
-            if let Some(reason) =
-                system::silicon_halt(&error, pc, crate::silicon_map::unmodelled_silicon)
-            {
+            if let Some(reason) = system::silicon_halt(&error, pc, C::unmodelled_silicon) {
                 self.halt = Some(reason);
                 return;
             }
@@ -643,8 +643,8 @@ impl Stm32f411System {
     }
 
     /// Capture a side-effect-free state view at the current virtual tick.
-    pub fn snapshot(&self) -> crate::snapshot::Stm32f411Snapshot {
-        crate::snapshot::Stm32f411Snapshot::capture(self)
+    pub fn snapshot(&self) -> crate::snapshot::Stm32f4Snapshot<C> {
+        crate::snapshot::Stm32f4Snapshot::capture(self)
     }
     /// Report whether execution has stopped.
     pub fn is_halted(&self) -> bool {
@@ -716,9 +716,7 @@ impl Stm32f411System {
         match policy {
             MmioPolicy::Strict => self.lenient_mmio = None,
             MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
-                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
-                    crate::lenient_reset_values::RESET_VALUES,
-                )))
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(C::RESET_VALUES)))
             }
             MmioPolicy::Lenient => {}
         }
@@ -757,11 +755,11 @@ impl Stm32f411System {
             .map_or_else(Vec::new, LenientMmio::warning_lines)
     }
     /// Inspect memory and peripherals.
-    pub fn bus(&self) -> &Stm32f411Bus {
+    pub fn bus(&self) -> &Stm32f4Bus<C> {
         &self.bus
     }
     /// Modify memory and peripherals for setup.
-    pub fn bus_mut(&mut self) -> &mut Stm32f411Bus {
+    pub fn bus_mut(&mut self) -> &mut Stm32f4Bus<C> {
         self.boundary_dirty = true;
         &mut self.bus
     }
@@ -799,11 +797,11 @@ impl Stm32f411System {
         accepted
     }
     /// Inspect system control state.
-    pub fn scs(&self) -> &Scs {
+    pub fn scs(&self) -> &Scs<C> {
         &self.scs
     }
     /// Allow host setup of system control state before execution.
-    pub fn scs_mut(&mut self) -> &mut Scs {
+    pub fn scs_mut(&mut self) -> &mut Scs<C> {
         self.boundary_dirty = true;
         self.bus.invalidate_exti_irq();
         &mut self.scs
@@ -827,7 +825,7 @@ impl Stm32f411System {
                     store,
                     self.cpu.pc(),
                     self.tick.0,
-                    crate::lenient_policy::Stm32Policy::new(),
+                    Stm32Policy::<C>::new(),
                 )
                 .read32(&(), address)
             })
@@ -847,7 +845,7 @@ impl Stm32f411System {
                     store,
                     self.cpu.pc(),
                     self.tick.0,
-                    crate::lenient_policy::Stm32Policy::new(),
+                    Stm32Policy::<C>::new(),
                 )
                 .write32(&(), address, value)
             })
@@ -868,9 +866,11 @@ fn fresh_cpu() -> CpuState {
     }
 }
 
-impl Stm32f411System {
+impl<C: F4Chip> Stm32f4System<C> {
     /// Capture state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Stm32f411State, essiun_core::state::StateError> {
+    pub fn to_state(
+        &self,
+    ) -> Result<crate::state::Stm32f4State<C>, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let Self {
             cpu,
@@ -895,7 +895,7 @@ impl Stm32f411System {
         }
         let mut bus = bus.clone();
         bus.canonicalize_state();
-        Ok(crate::state::Stm32f411State {
+        Ok(crate::state::Stm32f4State {
             cpu: cpu.clone(),
             bus,
             lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
@@ -911,23 +911,20 @@ impl Stm32f411System {
 
     /// Validate memory geometry and restore deadline caches to dirty.
     pub fn from_state(
-        state: crate::state::Stm32f411State,
+        state: crate::state::Stm32f4State<C>,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         if essiun_core::state::RestoreState::validate_restored(&state.bus).is_err() {
-            return Err(StateError::InvalidState("STM32F411 memory geometry".into()));
+            return Err(StateError::InvalidState(format!(
+                "{} memory geometry",
+                C::NAME.to_ascii_uppercase()
+            )));
         }
         system::validate_monitor(&state.cpu)?;
         let mut system = Self::new(state.hse_hz);
         system.lenient_mmio = state
             .lenient_mmio
-            .map(|state| {
-                LenientMmio::from_state(
-                    state,
-                    crate::lenient_reset_values::RESET_VALUES,
-                    crate::lenient_policy::Stm32Policy::decode,
-                )
-            })
+            .map(|state| LenientMmio::from_state(state, C::RESET_VALUES, Stm32Policy::<C>::decode))
             .transpose()?
             .map(Box::new);
         system.cpu = state.cpu;
@@ -950,16 +947,16 @@ impl Stm32f411System {
     }
 }
 
-impl essiun_core::state::SaveState for Stm32f411System {
+impl<C: F4Chip> essiun_core::state::SaveState for Stm32f4System<C> {
     fn save_state_with(
         &self,
         codec: essiun_core::state::StateCodec,
     ) -> Result<Vec<u8>, essiun_core::state::StateError> {
         essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
-                id: "essiun-stm32f411",
+                id: C::STATE_ID,
                 variant: &[],
-                schema_version: crate::state::STM32F411_STATE_SCHEMA_VERSION,
+                schema_version: C::STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
             &self.to_state()?,
@@ -967,11 +964,8 @@ impl essiun_core::state::SaveState for Stm32f411System {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (_, state) = essiun_core::state::decode_state(
-            bytes,
-            "essiun-stm32f411",
-            crate::state::STM32F411_STATE_SCHEMA_VERSION,
-        )?;
+        let (_, state) =
+            essiun_core::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
         let restored = Self::from_state(state)?;
         *self = restored;
         Ok(())

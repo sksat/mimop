@@ -1,23 +1,34 @@
 //! Power control registers (RM0383 §5.4).
-use crate::merge;
+use crate::{
+    chip::{F4Chip, Stm32f411},
+    merge,
+};
+pub type Pwr = F4Pwr<Stm32f411>;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// STM32 power control register state.
-pub struct Pwr {
+#[serde(bound = "")]
+pub struct F4Pwr<C: F4Chip> {
+    #[serde(skip)]
+    chip: std::marker::PhantomData<C>,
     cr: u32,
     csr: u32,
 }
 
-impl Pwr {
+impl<C: F4Chip> F4Pwr<C> {
     /// Create reset power control registers.
     pub fn new() -> Self {
-        Self { cr: 0x8000, csr: 0 }
+        Self {
+            chip: std::marker::PhantomData,
+            cr: C::PWR_CR_RESET,
+            csr: 0,
+        }
     }
     /// Writable bits at a power control register offset.
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {
-            0 => 0x0030_efff,
-            4 => 0x300,
+            0 => C::PWR_WRITABLE[0],
+            4 => C::PWR_WRITABLE[1],
             _ => 0,
         }
     }
@@ -25,7 +36,7 @@ impl Pwr {
     pub fn read(&self, offset: u32, pll_on: bool) -> u32 {
         match offset {
             0 => self.cr,
-            4 => self.csr | if pll_on { 1 << 14 } else { 0 },
+            4 => self.csr | C::pwr_ready(self.cr, pll_on),
             _ => 0,
         }
     }
@@ -42,13 +53,13 @@ impl Pwr {
                 let mask = Self::writable_mask(0) & !0xc & if pll_on { !0xc000 } else { !0 };
                 self.cr = merge(self.cr, value, lanes, mask);
             }
-            4 => self.csr = merge(self.csr, value, lanes, 0x0000_0300),
+            4 => self.csr = merge(self.csr, value, lanes, C::PWR_WRITABLE[1]),
             _ => {}
         }
     }
 }
 
-impl Default for Pwr {
+impl<C: F4Chip> Default for F4Pwr<C> {
     fn default() -> Self {
         Self::new()
     }

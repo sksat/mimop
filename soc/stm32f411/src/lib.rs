@@ -1,4 +1,6 @@
-//! STM32F411 SoC. One executed instruction is one HCLK tick.
+//! STM32F4 SoC implementation and concrete STM32F411 aliases.
+//! Implement [`chip::F4Chip`] to select the silicon tables for [`system::Stm32f4System`].
+//! One executed instruction is one HCLK tick.
 pub mod adc;
 pub mod af;
 pub mod bus;

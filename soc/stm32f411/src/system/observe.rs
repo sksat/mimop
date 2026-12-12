@@ -1,9 +1,12 @@
 //! Architectural observation outside the STM32 execution path.
+use super::Stm32f4System;
+#[cfg(test)]
 use super::Stm32f411System;
+use crate::chip::F4Chip;
 use essiun_core::exec_observe::ExecObserver;
 use essiun_stm32_mainline::observe::ObservedStep;
 
-impl Stm32f411System {
+impl<C: F4Chip> Stm32f4System<C> {
     /// Execute one step and derive boundary entry and instruction retirement.
     /// Firmware-requested resets inside this step emit `core_reset`.
     /// Explicit `reset()` calls occur outside this step and emit no event.

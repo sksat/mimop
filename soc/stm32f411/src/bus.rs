@@ -1,4 +1,4 @@
-//! STM32F411 memory and MMIO bus. Unknown peripherals fail visibly; SCS belongs to the CPU.
+//! STM32F4 memory and MMIO bus. Unknown peripherals fail visibly; SCS belongs to the CPU.
 //! This bus does not decode bit-band aliases at 0x2200_0000 and 0x4200_0000;
 //! they belong to Cortex-M4 core integration.
 //! AHB and APB sub-word accesses use byte enables: a read selects lanes of the
@@ -13,15 +13,15 @@
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     adc::Adc,
-    dbgmcu::Dbgmcu,
+    chip::{F4Chip, Stm32f411},
+    dbgmcu::F4Dbgmcu,
     dma::{self, Dma, DmaPort, DmaPortError, bit as dma_bit},
-    dma_map::{dma_request_adc, dma_request_usart},
     exti::Exti,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
     memory_map as m,
-    pwr::Pwr,
-    rcc::{PeripheralBlock, PeripheralId, Rcc},
+    pwr::F4Pwr,
+    rcc::{F4Rcc, PeripheralBlock, PeripheralId},
     syscfg::Syscfg,
     tim::{Tim, TimId},
     usart::{Usart, UsartId},
@@ -30,6 +30,8 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
+
+pub type Stm32f411Bus = Stm32f4Bus<Stm32f411>;
 
 pub(crate) const IRQ_EXTI: u8 = 1 << 0;
 pub(crate) const IRQ_ADC: u8 = 1 << 1;
@@ -173,12 +175,13 @@ pub struct PadEdge {
     pub level: bool,
 }
 
-/// Owns flash, SRAM, and the modelled STM32F411 peripheral banks.
+/// Owns flash, SRAM, and the modelled STM32F4 peripheral banks.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct Stm32f411Bus {
+#[serde(bound = "")]
+pub struct Stm32f4Bus<C: F4Chip> {
     flash: Vec<u8>,
     sram: Vec<u8>,
-    rcc: Rcc,
+    rcc: F4Rcc<C>,
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
     #[serde(skip)]
@@ -193,10 +196,10 @@ pub struct Stm32f411Bus {
     capture_pin_masks: [u16; 6],
     usart: [Usart; 3],
     pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
-    dbg: Dbgmcu,
+    dbg: F4Dbgmcu<C>,
     syscfg: Syscfg,
     exti: Exti,
-    pwr: Pwr,
+    pwr: F4Pwr<C>,
     tim: [Tim; 8],
     dma: [Dma; 2],
     adc: Adc,
@@ -255,28 +258,28 @@ pub struct Stm32f411Bus {
 }
 
 /// Mutable RCC view that propagates clock and reset changes when released.
-pub struct RccGuard<'a> {
-    bus: &'a mut Stm32f411Bus,
+pub struct RccGuard<'a, C: F4Chip = Stm32f411> {
+    bus: &'a mut Stm32f4Bus<C>,
 }
 
 /// Mutable GPIO view that applies AF routing changes when released.
-pub struct GpioMut<'a> {
-    bus: &'a mut Stm32f411Bus,
+pub struct GpioMut<'a, C: F4Chip = Stm32f411> {
+    bus: &'a mut Stm32f4Bus<C>,
     index: usize,
     routing_before: [u32; 3],
 }
-impl Deref for GpioMut<'_> {
+impl<C: F4Chip> Deref for GpioMut<'_, C> {
     type Target = GpioPort;
     fn deref(&self) -> &GpioPort {
         &self.bus.gpio[self.index]
     }
 }
-impl DerefMut for GpioMut<'_> {
+impl<C: F4Chip> DerefMut for GpioMut<'_, C> {
     fn deref_mut(&mut self) -> &mut GpioPort {
         &mut self.bus.gpio[self.index]
     }
 }
-impl Drop for GpioMut<'_> {
+impl<C: F4Chip> Drop for GpioMut<'_, C> {
     fn drop(&mut self) {
         let port = &self.bus.gpio[self.index];
         let routing_after = [
@@ -297,22 +300,22 @@ impl Drop for GpioMut<'_> {
 }
 
 /// Mutable DMA register view that invalidates IRQ sampling when released.
-pub struct DmaGuard<'a> {
-    bus: &'a mut Stm32f411Bus,
+pub struct DmaGuard<'a, C: F4Chip = Stm32f411> {
+    bus: &'a mut Stm32f4Bus<C>,
     index: usize,
 }
-impl Deref for DmaGuard<'_> {
+impl<C: F4Chip> Deref for DmaGuard<'_, C> {
     type Target = Dma;
     fn deref(&self) -> &Dma {
         &self.bus.dma[self.index]
     }
 }
-impl DerefMut for DmaGuard<'_> {
+impl<C: F4Chip> DerefMut for DmaGuard<'_, C> {
     fn deref_mut(&mut self) -> &mut Dma {
         &mut self.bus.dma[self.index]
     }
 }
-impl Drop for DmaGuard<'_> {
+impl<C: F4Chip> Drop for DmaGuard<'_, C> {
     fn drop(&mut self) {
         self.bus.bump_boundary_generation();
         self.bus.dma_irq_dirty = true;
@@ -321,7 +324,7 @@ impl Drop for DmaGuard<'_> {
     }
 }
 
-impl RccGuard<'_> {
+impl<C: F4Chip> RccGuard<'_, C> {
     /// Write RCC register lanes and apply clock and reset effects immediately.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
         self.bus.rcc.write(offset, value, lanes);
@@ -329,34 +332,34 @@ impl RccGuard<'_> {
     }
 }
 
-impl Deref for RccGuard<'_> {
-    type Target = Rcc;
-    fn deref(&self) -> &Rcc {
+impl<C: F4Chip> Deref for RccGuard<'_, C> {
+    type Target = F4Rcc<C>;
+    fn deref(&self) -> &F4Rcc<C> {
         &self.bus.rcc
     }
 }
 
-impl DerefMut for RccGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Rcc {
+impl<C: F4Chip> DerefMut for RccGuard<'_, C> {
+    fn deref_mut(&mut self) -> &mut F4Rcc<C> {
         &mut self.bus.rcc
     }
 }
 
-impl Drop for RccGuard<'_> {
+impl<C: F4Chip> Drop for RccGuard<'_, C> {
     fn drop(&mut self) {
         self.bus.refresh_rcc();
     }
 }
 
-impl Stm32f411Bus {
+impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn canonicalize_state(&mut self) {
         for usart in &mut self.usart {
             usart.sync(self.now);
         }
     }
     pub(crate) fn valid_saved_state(&self) -> bool {
-        self.flash.len() == m::FLASH_SIZE as usize
-            && self.sram.len() == m::SRAM_SIZE as usize
+        self.flash.len() == C::FLASH_SIZE as usize
+            && self.sram.len() == C::SRAM_SIZE as usize
             && !self.dma_servicing
             && self
                 .gpio
@@ -401,8 +404,8 @@ impl Stm32f411Bus {
     }
 }
 
-impl essiun_stm32_mainline::bus::PollBus for Stm32f411Bus {
-    type Chip = crate::chip::Stm32f411;
+impl<C: F4Chip> essiun_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
+    type Chip = C;
     fn peek(&self, address: u32, width: usize) -> Option<u32> {
         self.peek(address, width)
     }
@@ -470,32 +473,18 @@ impl essiun_stm32_mainline::bus::PollBus for Stm32f411Bus {
     }
 }
 
-impl Stm32f411Bus {
+impl<C: F4Chip> Stm32f4Bus<C> {
     fn check_flash_voltage_limits(&mut self) {
-        // Nucleo VDD=3.3 V (UM1724); RM0383 §3.4 Table 6 and §5.1.3.
         let hclk = self.rcc.clocks().hclk_hz;
         let latency = self.flash_if.read(crate::flash_interface::reg::ACR) & 0xf;
-        let flash_limit = match latency {
-            0 => 30_000_000,
-            1 => 64_000_000,
-            2 => 90_000_000,
-            _ => 100_000_000,
-        };
+        let limits = C::FLASH_LIMITS_HZ;
+        let flash_limit = limits[(latency as usize).min(limits.len() - 1)];
         if hclk > flash_limit {
             self.unsupported = Some("unsupported: FLASH latency below HCLK requirement".into());
             return;
         }
         let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
-        let vos = self.pwr.read(0, pll_on) >> 14 & 3;
-        let scale_limit = if pll_on {
-            match vos {
-                3 => 100_000_000,
-                2 => 84_000_000,
-                _ => 64_000_000,
-            }
-        } else {
-            64_000_000
-        };
+        let scale_limit = C::voltage_limit_hz(self.pwr.read(0, pll_on), pll_on);
         if hclk > scale_limit {
             self.unsupported = Some("unsupported: HCLK exceeds voltage scale limit".into());
         }
@@ -503,9 +492,9 @@ impl Stm32f411Bus {
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut bus = Self {
-            flash: vec![0xff; m::FLASH_SIZE as usize],
-            sram: vec![0; m::SRAM_SIZE as usize],
-            rcc: Rcc::new(hse_hz),
+            flash: vec![0xff; C::FLASH_SIZE as usize],
+            sram: vec![0; C::SRAM_SIZE as usize],
+            rcc: F4Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: [
                 GpioPort::new(PortId::A),
@@ -522,10 +511,10 @@ impl Stm32f411Bus {
             capture_pin_masks: [0; 6],
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
-            dbg: Dbgmcu::new(),
+            dbg: F4Dbgmcu::new(),
             syscfg: Syscfg::new(),
             exti: Exti::new(),
-            pwr: Pwr::new(),
+            pwr: F4Pwr::new(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
             dma: std::array::from_fn(|_| Dma::new()),
             adc: Adc::new(),
@@ -617,11 +606,11 @@ impl Stm32f411Bus {
 
     /// Inspect side-effect-free memory.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
-        let (bytes, offset) = if address < m::FLASH_SIZE {
+        let (bytes, offset) = if address < C::FLASH_SIZE {
             (&self.flash, address as usize)
-        } else if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
+        } else if (m::FLASH_BASE..m::FLASH_BASE + C::FLASH_SIZE).contains(&address) {
             (&self.flash, (address - m::FLASH_BASE) as usize)
-        } else if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+        } else if (m::SRAM_BASE..m::SRAM_BASE + C::SRAM_SIZE).contains(&address) {
             (&self.sram, (address - m::SRAM_BASE) as usize)
         } else {
             return None;
@@ -903,7 +892,7 @@ impl Stm32f411Bus {
     }
 
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
-        let (id, af) = crate::af::route(port, pin, signal)?;
+        let (id, af) = C::usart_route(port, pin, signal)?;
         let gpio = &self.gpio[port.index()];
         if (gpio.config(crate::gpio::reg::MODER) >> (pin * 2)) & 3 != 2 {
             return None;
@@ -927,7 +916,7 @@ impl Stm32f411Bus {
             crate::gpio::reg::AFRH
         };
         let af = gpio.config(offset) >> ((pin % 8) * 4) & 15;
-        crate::af::timer_route(port, pin, af)
+        C::timer_route(port, pin, af)
     }
 
     fn rebuild_timer_routes(&mut self) {
@@ -1226,7 +1215,7 @@ impl Stm32f411Bus {
         &self.dma[index]
     }
     /// Mutate DMA state and refresh its IRQ output at the next boundary.
-    pub fn dma_mut(&mut self, index: usize) -> DmaGuard<'_> {
+    pub fn dma_mut(&mut self, index: usize) -> DmaGuard<'_, C> {
         DmaGuard { bus: self, index }
     }
     pub(crate) fn dma_irq_sample_needed(&mut self) -> bool {
@@ -1254,7 +1243,7 @@ impl Stm32f411Bus {
         tim
     }
     /// Return the power control registers.
-    pub fn pwr(&self) -> &Pwr {
+    pub fn pwr(&self) -> &F4Pwr<C> {
         &self.pwr
     }
     pub(crate) fn tim_irq_sample_needed(&mut self) -> bool {
@@ -1362,7 +1351,7 @@ impl Stm32f411Bus {
     }
 
     /// Mutably access GPIO pad hooks or registers.
-    pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
+    pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_, C> {
         // Mutable host GPIO access may change an EXTI input before the next boundary.
         self.sync_adc_before_pad_change();
         if self.timer_routed_mask != 0 {
@@ -1397,12 +1386,12 @@ impl Stm32f411Bus {
     }
 
     /// Inspect RCC.
-    pub fn rcc(&self) -> &Rcc {
+    pub fn rcc(&self) -> &F4Rcc<C> {
         &self.rcc
     }
 
     /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.
-    pub fn rcc_mut(&mut self) -> RccGuard<'_> {
+    pub fn rcc_mut(&mut self) -> RccGuard<'_, C> {
         RccGuard { bus: self }
     }
 
@@ -1412,13 +1401,13 @@ impl Stm32f411Bus {
     }
 
     fn decode(address: u32) -> Option<Target> {
-        if address < m::FLASH_SIZE {
+        if address < C::FLASH_SIZE {
             return Some(Target::Flash(address as usize));
         }
-        if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
+        if (m::FLASH_BASE..m::FLASH_BASE + C::FLASH_SIZE).contains(&address) {
             return Some(Target::Flash((address - m::FLASH_BASE) as usize));
         }
-        if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
+        if (m::SRAM_BASE..m::SRAM_BASE + C::SRAM_SIZE).contains(&address) {
             return Some(Target::Sram((address - m::SRAM_BASE) as usize));
         }
         for (index, port) in PortId::ALL.iter().enumerate() {
@@ -1439,7 +1428,10 @@ impl Stm32f411Bus {
                 return Some(Target::Tim(index, address - base));
             }
         }
-        if (m::ADC1_BASE..m::ADC1_BASE + 0x400).contains(&address) {
+        if (m::ADC1_BASE..m::ADC1_BASE + C::ADC1_SIZE).contains(&address)
+            || (C::ADC1_SIZE < 0x400
+                && (m::ADC_COMMON_BASE..m::ADC_COMMON_BASE + 0x100).contains(&address))
+        {
             return Some(Target::Adc(address - m::ADC1_BASE));
         }
         if (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address) {
@@ -1527,7 +1519,7 @@ impl Stm32f411Bus {
                     }
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
-                    PeripheralBlock::Pwr => self.pwr = Pwr::new(),
+                    PeripheralBlock::Pwr => self.pwr = F4Pwr::new(),
                     PeripheralBlock::Tim(tim) => self.tim[tim.index()].reset(self.now),
                     PeripheralBlock::Adc1 => {
                         let host = self.adc.host;
@@ -1860,7 +1852,7 @@ impl Stm32f411Bus {
     }
 }
 
-impl DmaPort for Stm32f411Bus {
+impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     fn dma(&self, controller: usize) -> &Dma {
         &self.dma[controller]
     }
@@ -1885,10 +1877,10 @@ impl DmaPort for Stm32f411Bus {
         channel: u32,
         direction: u32,
     ) -> Option<u32> {
-        if dma_request_adc(controller, stream, channel, direction) {
+        if C::dma_request_adc(controller, stream, channel, direction) {
             return Some(m::ADC1_BASE + crate::adc::reg::DR);
         }
-        dma_request_usart(controller, stream, channel, direction)
+        C::dma_request_usart(controller, stream, channel, direction)
             .map(|u| UsartId::ALL[u].base() + crate::usart::reg::DR)
     }
 
@@ -1901,10 +1893,10 @@ impl DmaPort for Stm32f411Bus {
     ) -> Option<bool> {
         // A gated or held-in-reset USART drives no request: it ignores the
         // DMA's DR access, so a level request would never drop.
-        if dma_request_adc(controller, stream, channel, direction) {
+        if C::dma_request_adc(controller, stream, channel, direction) {
             return Some(self.enabled(Target::Adc(0)) && self.adc.dma_request());
         }
-        dma_request_usart(controller, stream, channel, direction).map(|u| {
+        C::dma_request_usart(controller, stream, channel, direction).map(|u| {
             if !self.enabled(Target::Usart(u, 0)) {
                 false
             } else if direction == 0 {
@@ -1928,7 +1920,7 @@ impl DmaPort for Stm32f411Bus {
 
     fn transfer_complete(&mut self, controller: usize, stream: usize) {
         let s = &self.dma[controller].streams[stream];
-        if dma_request_adc(controller, stream, s.channel(), s.direction()) {
+        if C::dma_request_adc(controller, stream, s.channel(), s.direction()) {
             self.adc.dma_complete();
         }
     }
@@ -1939,11 +1931,11 @@ impl DmaPort for Stm32f411Bus {
     }
 }
 
-impl essiun_stm32_mainline::bus::MainlineBus for Stm32f411Bus {
+impl<C: F4Chip> essiun_stm32_mainline::bus::MainlineBus for Stm32f4Bus<C> {
     const FLASH_BASE: u32 = m::FLASH_BASE;
-    const FLASH_SIZE: u32 = m::FLASH_SIZE;
+    const FLASH_SIZE: u32 = C::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;
-    const SRAM_SIZE: u32 = m::SRAM_SIZE;
+    const SRAM_SIZE: u32 = C::SRAM_SIZE;
 
     const FLASH_STORE_MMIO: bool = false;
     fn set_now(&mut self, now: Tick) {
@@ -1958,7 +1950,7 @@ impl essiun_stm32_mainline::bus::MainlineBus for Stm32f411Bus {
     }
 }
 
-impl BusAccessor<()> for Stm32f411Bus {
+impl<C: F4Chip> BusAccessor<()> for Stm32f4Bus<C> {
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
         self.read(address, AccessWidth::Byte)
             .map(|value| value as u8)
@@ -2004,22 +1996,30 @@ impl BusAccessor<()> for Stm32f411Bus {
 }
 
 macro_rules! restore_noop {
-    ($($component:ty),+ $(,)?) => {
-        $(impl essiun_core::state::RestoreState for $component {
+    ($($component:ident $(<$chip:ident>)?),+ $(,)?) => {
+        $(impl $(<$chip: F4Chip>)? essiun_core::state::RestoreState for $component $(<$chip>)? {
             fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
 }
 
-restore_noop!(Rcc, FlashInterface, Dbgmcu, Syscfg, Exti, Pwr);
+restore_noop!(
+    F4Rcc<C>,
+    FlashInterface,
+    F4Dbgmcu<C>,
+    Syscfg,
+    Exti,
+    F4Pwr<C>
+);
 
-impl essiun_core::state::RestoreState for Stm32f411Bus {
+impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         if !self.valid_saved_state() {
-            return Err(essiun_core::state::StateError::InvalidState(
-                "Stm32f411Bus state".into(),
-            ));
+            return Err(essiun_core::state::StateError::InvalidState(format!(
+                "{}Bus state",
+                C::NAME
+            )));
         }
         let Self {
             flash: _,

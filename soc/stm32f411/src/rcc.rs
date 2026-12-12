@@ -1,5 +1,9 @@
 //! Reset and clock control (RM0383 §6.3). Ready and PLL lock are instantaneous.
-use crate::merge;
+use crate::{
+    chip::{F4Chip, Stm32f411},
+    merge,
+};
+pub type Rcc = F4Rcc<Stm32f411>;
 
 /// Register offsets (RM0383).
 pub mod reg {
@@ -211,9 +215,9 @@ pub enum PllConfigError {
     VcoInput,
     /// VCO output is outside 100..=432 MHz.
     VcoOutput,
-    /// SYSCLK output exceeds 100 MHz.
+    /// SYSCLK output exceeds the chip limit.
     Sysclk,
-    /// PLLI2SR is outside 2..=7.
+    /// PLL output divider R is outside 2..=7.
     R,
 }
 
@@ -234,33 +238,76 @@ pub struct Clocks {
     pub apb2_div: u32,
 }
 
+/// Retain the length-prefixed array encoding even for banks larger than 32 words.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Registers<const N: usize>(#[serde(with = "essiun_core::state::array")] pub [u32; N]);
+impl<const N: usize> std::ops::Deref for Registers<N> {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.0
+    }
+}
+impl<const N: usize> std::ops::DerefMut for Registers<N> {
+    fn deref_mut(&mut self) -> &mut [u32] {
+        &mut self.0
+    }
+}
+
+pub(crate) const F411_RESET: Registers<36> = {
+    let mut regs = [0; 36];
+    regs[0] = 0x83;
+    regs[1] = 0x2400_3010;
+    regs[reg::AHB1LPENR as usize / 4] = 0x0061_900f;
+    regs[reg::AHB2LPENR as usize / 4] = 0x80;
+    regs[reg::APB1LPENR as usize / 4] = 0x10e2_c80f;
+    regs[reg::APB2LPENR as usize / 4] = 0x0007_7930;
+    regs[reg::CSR as usize / 4] = 0x0e00_0000;
+    // RM0383 §6.3.20: reset bit 26 is reserved and remains read-only.
+    regs[reg::PLLI2SCFGR as usize / 4] = 0x2400_3000;
+    Registers(regs)
+};
+
+// RM0383 §6.3 register field masks, with SPI4/SPI5 additions from §6.3.10–16.
+pub(crate) fn f411_mask(offset: u32) -> u32 {
+    match offset {
+        reg::CR => 0x050d_00f9,
+        reg::PLLCFGR => 0x0f43_7fff,
+        reg::CFGR => 0xffff_fcf3,
+        reg::CIR => 0x00bf_3f00,
+        reg::AHB1RSTR | reg::AHB1ENR => 0x0060_109f,
+        reg::AHB2RSTR | reg::AHB2ENR | reg::AHB2LPENR => 0x80,
+        reg::APB1RSTR | reg::APB1ENR | reg::APB1LPENR => 0x10e2_c80f,
+        reg::APB2RSTR => 0x0007_5931 | bit::APB2RSTR_SPI4RST | bit::APB2RSTR_SPI5RST,
+        reg::APB2ENR => 0x0007_7931 | bit::APB2ENR_SPI5EN,
+        reg::APB2LPENR => 0x0007_7931 | bit::APB2LPENR_SPI5LPEN,
+        reg::AHB1LPENR => 0x0061_909f,
+        reg::BDCR => 0x0001_830d,
+        reg::CSR => 0x0100_0001,
+        reg::SSCGR => 0xcfff_ffff,
+        reg::PLLI2SCFGR => 0x7000_7fff,
+        reg::DCKCFGR => 1 << 24,
+        _ => 0,
+    }
+}
+
 /// RCC register bank.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Rcc {
-    #[serde(with = "essiun_core::state::array")]
-    regs: [u32; 36],
+#[serde(bound = "")]
+pub struct F4Rcc<C: F4Chip> {
+    regs: C::RccRegisters,
     hse: Option<u32>,
     lse: bool,
 }
 
-impl Rcc {
+impl<C: F4Chip> F4Rcc<C> {
     /// Power-on state; `None` leaves HSERDY low.
     pub fn new(hse_hz: Option<u32>) -> Self {
-        let mut r = Self {
-            regs: [0; 36],
+        Self {
+            regs: C::RCC_RESET,
             hse: hse_hz,
             lse: true,
-        };
-        r.regs[0] = 0x83;
-        r.regs[1] = 0x2400_3010;
-        r.regs[reg::AHB1LPENR as usize / 4] = 0x0061_900f;
-        r.regs[reg::AHB2LPENR as usize / 4] = 0x80;
-        r.regs[reg::APB1LPENR as usize / 4] = 0x10e2_c80f;
-        r.regs[reg::APB2LPENR as usize / 4] = 0x0007_7930;
-        r.regs[reg::CSR as usize / 4] = 0x0e00_0000;
-        // RM0383 §6.3.20: reset bit 26 is reserved and remains read-only.
-        r.regs[reg::PLLI2SCFGR as usize / 4] = 0x2400_3000;
-        r
+        }
     }
 
     /// Select whether an LSE crystal exists.
@@ -272,7 +319,7 @@ impl Rcc {
 
     /// Read one register or zero for a reserved offset.
     pub fn read(&self, offset: u32) -> u32 {
-        if Self::mask(offset) == 0
+        if C::rcc_writable_mask(offset) == 0
             && !matches!(
                 offset,
                 reg::CR | reg::PLLCFGR | reg::CFGR | reg::CIR | reg::CSR
@@ -285,29 +332,15 @@ impl Rcc {
 
     /// Writable-bit mask for a register (RM0383 §6.3).
     pub fn writable_mask(offset: u32) -> u32 {
-        Self::mask(offset)
+        C::rcc_writable_mask(offset)
     }
 
-    // RM0383 §6.3 register field masks, with SPI4/SPI5 additions from §6.3.10–16.
-    fn mask(offset: u32) -> u32 {
-        match offset {
-            reg::CR => 0x050d_00f9,
-            reg::PLLCFGR => 0x0f43_7fff,
-            reg::CFGR => 0xffff_fcf3,
-            reg::CIR => 0x00bf_3f00,
-            reg::AHB1RSTR | reg::AHB1ENR => 0x0060_109f,
-            reg::AHB2RSTR | reg::AHB2ENR | reg::AHB2LPENR => 0x80,
-            reg::APB1RSTR | reg::APB1ENR | reg::APB1LPENR => 0x10e2_c80f,
-            reg::APB2RSTR => 0x0007_5931 | bit::APB2RSTR_SPI4RST | bit::APB2RSTR_SPI5RST,
-            reg::APB2ENR => 0x0007_7931 | bit::APB2ENR_SPI5EN,
-            reg::APB2LPENR => 0x0007_7931 | bit::APB2LPENR_SPI5LPEN,
-            reg::AHB1LPENR => 0x0061_909f,
-            reg::BDCR => 0x0001_830d,
-            reg::CSR => 0x0100_0001,
-            reg::SSCGR => 0xcfff_ffff,
-            reg::PLLI2SCFGR => 0x7000_7fff,
-            reg::DCKCFGR => 1 << 24,
-            _ => 0,
+    fn pll_divider(&self, source: u32) -> Option<u32> {
+        let cfg = self.regs[reg::PLLCFGR as usize / 4];
+        match source {
+            2 => Some(2 * ((cfg >> 16 & 3) + 1)),
+            3 => C::pll_r(cfg),
+            _ => None,
         }
     }
 
@@ -323,37 +356,37 @@ impl Rcc {
         {
             return;
         }
-        let mut n = merge(old, value, lanes, Self::mask(offset));
+        let mut n = merge(old, value, lanes, C::rcc_writable_mask(offset));
         match offset {
             reg::CR => {
                 if old & (bit::CR_HSEON) != 0 {
                     n = (n & !(bit::CR_HSEBYP)) | (old & (bit::CR_HSEBYP));
                 }
                 let src = (self.regs[reg::CFGR as usize / 4] >> 2) & 3;
+                let pll = self.pll_divider(src).is_some();
                 if src == 0
-                    || (src == 2
-                        && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) == 0)
+                    || (pll && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) == 0)
                 {
                     n |= 1;
                 }
                 if src == 1
-                    || (src == 2
-                        && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) != 0)
+                    || (pll && self.regs[reg::PLLCFGR as usize / 4] & (bit::PLLCFGR_PLLSRC) != 0)
                 {
                     n |= old & (bit::CR_HSEON);
                 }
-                if src == 2 {
+                if pll {
                     n |= old & (bit::CR_PLLON);
                 }
             }
             reg::CFGR => {
                 n = (n & !0xc) | (old & 0xc);
-                if n & 3 == 3 {
+                if n & 3 == 3 && self.pll_divider(3).is_none() {
                     n = (n & !3) | (old & 3);
                 }
             }
             reg::CIR => {
-                n &= 0x3f00;
+                // Only interrupt enables persist. Clear strobes never read back.
+                n &= C::rcc_writable_mask(reg::CIR) & 0xff00;
             }
             reg::CSR => {
                 n = (old & !1) | (n & 1);
@@ -398,8 +431,7 @@ impl Rcc {
         let ready = match sw {
             0 => n & (1 << 1) != 0,
             1 => n & (bit::CR_HSERDY) != 0,
-            2 => n & (bit::CR_PLLRDY) != 0,
-            _ => false,
+            _ => self.pll_divider(sw).is_some() && n & bit::CR_PLLRDY != 0,
         };
         if ready {
             self.regs[reg::CFGR as usize / 4] =
@@ -444,8 +476,11 @@ impl Rcc {
         if let Some(error) = self.vco_error(m, n) {
             return Some(error);
         }
+        if C::pll_r(cfg).is_some_and(|r| !(2..=7).contains(&r)) {
+            return Some(PllConfigError::R);
+        }
         let p = 2 * (((cfg >> 16) & 3) + 1);
-        if self.source_hz() as u64 * n as u64 > m as u64 * p as u64 * 100_000_000 {
+        if self.source_hz() as u64 * n as u64 > m as u64 * p as u64 * C::MAX_SYSCLK_HZ as u64 {
             Some(PllConfigError::Sysclk)
         } else {
             None
@@ -474,11 +509,12 @@ impl Rcc {
         let pll_source_hz = self.source_hz();
         let pll_m = (pll_config & 63).max(1);
         let pll_n = (pll_config >> 6) & 0x1ff;
-        let pll_p = 2 * ((pll_config >> 16 & 3) + 1);
-        let sysclk_hz = match (config >> 2) & 3 {
-            1 => self.hse.unwrap_or(0),
-            2 if self.read(reg::CR) & bit::CR_PLLRDY != 0 => {
-                ((pll_source_hz as u64 * pll_n as u64) / (pll_m as u64 * pll_p as u64)) as u32
+        let source = (config >> 2) & 3;
+        let sysclk_hz = match (source, self.pll_divider(source)) {
+            (1, _) => self.hse.unwrap_or(0),
+            (_, Some(divider)) if self.read(reg::CR) & bit::CR_PLLRDY != 0 => {
+                ((pll_source_hz as u64 * pll_n as u64) / (pll_m as u64 * divider.max(1) as u64))
+                    as u32
             }
             _ => 16_000_000,
         };

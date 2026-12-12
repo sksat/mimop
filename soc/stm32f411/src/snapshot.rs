@@ -1,13 +1,17 @@
-//! Side-effect-free STM32F411 point-in-time state capture.
+//! Side-effect-free STM32F4 point-in-time state capture.
 use crate::{
+    chip::{F4Chip, Stm32f411},
     gpio::{PortId, reg as gpio_reg},
-    system::Stm32f411System,
+    system::Stm32f4System,
     usart::UsartId,
 };
 use essiun_core::board::FaultPolicy;
 use essiun_core::time::Tick;
 use essiun_cortex_m::mainline::state::ExecMode;
 use essiun_cortex_m::v6m::systick;
+
+pub type Stm32f411Snapshot = Stm32f4Snapshot<Stm32f411>;
+pub type ScsSnapshot = F4ScsSnapshot<crate::nvic::Stm32f411Irqs>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSnapshot {
@@ -28,7 +32,7 @@ pub struct CpuSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScsSnapshot {
+pub struct F4ScsSnapshot<G: essiun_stm32_mainline::nvic::NvicGeometry> {
     pub vtor: u32,
     pub aircr_prigroup: u32,
     pub scr: u32,
@@ -36,10 +40,10 @@ pub struct ScsSnapshot {
     pub shpr: [u32; 3],
     pub shcsr: u32,
     pub icsr: u32,
-    pub nvic_enabled: [u32; 3],
-    pub nvic_pending: [u32; 3],
-    pub nvic_active: [u32; 3],
-    pub nvic_line: [u32; 3],
+    pub nvic_enabled: G::Words,
+    pub nvic_pending: G::Words,
+    pub nvic_active: G::Words,
+    pub nvic_line: G::Words,
     pub nvic_priority: Vec<u8>,
     pub system_pending: [bool; 3],
     pub nmi_active: bool,
@@ -94,7 +98,7 @@ pub struct UsartSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stm32f411Snapshot {
+pub struct Stm32f4Snapshot<C: F4Chip> {
     pub sleep: Option<crate::sleep::SleepKind>,
     pub event_register: bool,
     pub tick: Tick,
@@ -103,21 +107,21 @@ pub struct Stm32f411Snapshot {
     pub lockup: bool,
     pub fault_policy: FaultPolicy,
     pub cpu: CpuSnapshot,
-    pub scs: ScsSnapshot,
+    pub scs: F4ScsSnapshot<C::Irqs>,
     pub rcc: RccSnapshot,
     pub gpio: [GpioSnapshot; 6],
     pub usart: [UsartSnapshot; 3],
     pub syscfg: [u32; 7],
     pub exti: [u32; 6],
-    pub pwr: crate::pwr::Pwr,
+    pub pwr: crate::pwr::F4Pwr<C>,
     pub flash_acr: u32,
     pub tim: [crate::tim::Tim; 8],
     pub dma: [crate::dma::Dma; 2],
     pub adc: crate::adc::Adc,
 }
 
-impl Stm32f411Snapshot {
-    pub(crate) fn capture(sys: &Stm32f411System) -> Self {
+impl<C: F4Chip> Stm32f4Snapshot<C> {
+    pub(crate) fn capture(sys: &Stm32f4System<C>) -> Self {
         let cpu = sys.cpu();
         let scs = sys.scs();
         let read = |offset: u32| scs.read(0xe000_e000 + offset).unwrap();
@@ -156,7 +160,7 @@ impl Stm32f411Snapshot {
                 s: cpu.s,
                 mode: cpu.mode(),
             },
-            scs: ScsSnapshot {
+            scs: F4ScsSnapshot {
                 vtor: read(0xd08),
                 aircr_prigroup: read(0xd0c) & 0x700,
                 scr: read(0xd10),
@@ -168,7 +172,7 @@ impl Stm32f411Snapshot {
                 nvic_pending: nvic.pending,
                 nvic_active: nvic.active,
                 nvic_line: nvic.line,
-                nvic_priority: nvic.priority.to_vec(),
+                nvic_priority: nvic.priority.as_ref().to_vec(),
                 system_pending: [flags.pendsv, flags.pendst, flags.nmi_pending],
                 nmi_active: flags.nmi_active,
                 hardfault_active: flags.hardfault_active,
