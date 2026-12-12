@@ -594,25 +594,8 @@ impl<C: F4Chip> Stm32f4System<C> {
         pc: u32,
     ) {
         if let Err(error) = result
-            && let Err(error) = self.retry_unmapped_error(error, pc)
+            && self.handle_error(error, pc)
         {
-            if let Some(reason) = system::silicon_halt(&error, pc, C::unmodelled_silicon) {
-                self.halt = Some(reason);
-                return;
-            }
-            if self.fault_policy == FaultPolicy::Deliver
-                && let Some((n, bits, bfar)) = exception::classify(&error)
-            {
-                if let Err(reason) =
-                    exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
-                {
-                    self.halt = Some(reason);
-                } else {
-                    self.sleep.event = true;
-                }
-                return;
-            }
-            self.halt = Some(system::cpu_halt(&error, pc));
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
@@ -634,11 +617,48 @@ impl<C: F4Chip> Stm32f4System<C> {
         match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
-            Some(Exit::Reset) => {
-                if let Err(error) = self.reset() {
-                    self.halt = Some(error);
-                }
+            Some(Exit::Reset) => self.handle_reset_exit(),
+        }
+    }
+
+    // Faults and resets are rarer than exception returns, which FreeRTOS takes
+    // on every context switch; keeping them out of `handle_exit` keeps its
+    // frame small for that common exit.
+    #[cold]
+    #[inline(never)]
+    fn handle_error(
+        &mut self,
+        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        pc: u32,
+    ) -> bool {
+        let Err(error) = self.retry_unmapped_error(error, pc) else {
+            return false;
+        };
+        if let Some(reason) = system::silicon_halt(&error, pc, C::unmodelled_silicon) {
+            self.halt = Some(reason);
+            return true;
+        }
+        if self.fault_policy == FaultPolicy::Deliver
+            && let Some((n, bits, bfar)) = exception::classify(&error)
+        {
+            if let Err(reason) =
+                exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
+            {
+                self.halt = Some(reason);
+            } else {
+                self.sleep.event = true;
             }
+            return true;
+        }
+        self.halt = Some(system::cpu_halt(&error, pc));
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn handle_reset_exit(&mut self) {
+        if let Err(error) = self.reset() {
+            self.halt = Some(error);
         }
     }
 

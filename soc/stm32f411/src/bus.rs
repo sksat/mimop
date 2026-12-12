@@ -68,6 +68,11 @@ mod sorted_reset {
     }
 }
 
+// `Stm32f4Bus<C>` is monomorphised in the crate that names the chip, so these
+// non-generic helpers on its hot read/write path need `#[inline]` to be
+// inlined across the crate boundary (without it F411 `step_one` paid a call
+// and a libc memcpy per access).
+#[inline]
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {
         AccessWidth::Byte => 1,
@@ -78,6 +83,7 @@ fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     (byte_count, low_mask << ((address & 3) * 8))
 }
 
+#[inline]
 fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
     let mut word = [0; 4];
     word[..count].copy_from_slice(&bytes[offset..offset + count]);
@@ -114,6 +120,7 @@ enum PollRegister {
     Static,
 }
 
+#[inline]
 fn poll_register(target: Target) -> Option<PollRegister> {
     match target {
         Target::Adc(o) if o & !3 == crate::adc::reg::SR => Some(PollRegister::AdcSr),
