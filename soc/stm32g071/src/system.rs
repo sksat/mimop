@@ -1,6 +1,7 @@
 //! Single-core Cortex-M0+ machine. One instruction consumes one HCLK tick.
 use crate::elf::{ElfError, ElfLoadResult};
 use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
+use essiun_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
 use essiun_core::{
     board::FaultPolicy,
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
@@ -13,12 +14,97 @@ use essiun_cortex_m::v6m::{
     scs::{Exception, Scs},
 };
 
-#[derive(Debug, Default)]
-struct Mpu {
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Mpu {
     ctrl: u32,
     rnr: u32,
     rbar: [u32; 8],
     rasr: [u32; 8],
+}
+
+impl essiun_core::state::SaveState for Stm32g071System {
+    fn save_state_with(
+        &self,
+        codec: essiun_core::state::StateCodec,
+    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
+        essiun_core::state::encode_state_with(
+            essiun_core::state::StateMeta {
+                id: "essiun-stm32g071",
+                variant: &[],
+                schema_version: crate::state::STM32G071_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
+            &self.to_state()?,
+            codec,
+        )
+    }
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+        let (_, state) = essiun_core::state::decode_state(
+            bytes,
+            "essiun-stm32g071",
+            crate::state::STM32G071_STATE_SCHEMA_VERSION,
+        )?;
+        *self = Self::from_state(state)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod state_validation_tests {
+    use super::*;
+    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+
+    #[test]
+    fn invalid_mpu_region_is_rejected_without_mutation() {
+        let source = Stm32g071System::new(None);
+        let mut state = source.to_state().unwrap();
+        state.mpu.rnr = 8;
+        let bytes = encode_state(
+            StateMeta {
+                id: "essiun-stm32g071",
+                variant: &[],
+                schema_version: crate::state::STM32G071_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
+            &state,
+        )
+        .unwrap();
+        let mut target = Stm32g071System::new(None);
+        let before = target.save_state().unwrap();
+        assert!(matches!(
+            target.restore_state(&bytes),
+            Err(StateError::InvalidState(_))
+        ));
+        assert_eq!(target.save_state().unwrap(), before);
+    }
+
+    #[test]
+    fn invalid_lenient_register_key_is_rejected_without_mutation() {
+        let mut source = Stm32g071System::new(None);
+        source.set_mmio_policy(MmioPolicy::Lenient);
+        let mut state = source.to_state().unwrap();
+        state.lenient_mmio = Some(essiun_core::lenient_mmio::LenientMmioState {
+            values: [(0x4002_0400, 0x1234)].into(),
+            warnings: vec![],
+        });
+        let bytes = encode_state(
+            StateMeta {
+                id: "essiun-stm32g071",
+                variant: &[],
+                schema_version: crate::state::STM32G071_STATE_SCHEMA_VERSION,
+                firmware_fingerprint: None,
+            },
+            &state,
+        )
+        .unwrap();
+        let mut target = Stm32g071System::new(None);
+        let before = target.save_state().unwrap();
+        assert!(matches!(
+            target.restore_state(&bytes),
+            Err(StateError::InvalidState(_))
+        ));
+        assert_eq!(target.save_state().unwrap(), before);
+    }
 }
 impl Mpu {
     fn read(&self, a: u32) -> Option<u32> {
@@ -60,9 +146,12 @@ impl Mpu {
 
 struct CpuBus<'a> {
     bus: &'a mut Stm32g071Bus,
+    lenient_mmio: Option<&'a mut LenientMmio>,
     scs: &'a mut Scs<32>,
     mpu: &'a mut Mpu,
     now: u64,
+    pc: u32,
+    suppress_warnings: bool,
     ipsr: u8,
     unsupported_mpu: Option<&'static str>,
     unsupported_scs: Option<&'static str>,
@@ -71,12 +160,35 @@ struct CpuBus<'a> {
 }
 impl CpuBus<'_> {
     fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
+        if a & (size as u32 - 1) != 0 {
+            return Err(BusError::Alignment {
+                address: a,
+                width: match size {
+                    1 => AccessWidth::Byte,
+                    2 => AccessWidth::HalfWord,
+                    _ => AccessWidth::Word,
+                },
+            });
+        }
         if let Some(value) = self.bus.read_memory_fast(a, size) {
             return Ok(value);
         }
         self.touched_mmio |= a >= 0x4000_0000;
         if (0x4000_0000..0xe000_0000).contains(&a) {
             self.bus.set_tick(Tick(self.now));
+        }
+        if let Some(store) = self.lenient_mmio.as_deref_mut()
+            && crate::lenient_policy::Stm32Policy.claims(a)
+        {
+            let read = |store: &mut LenientMmio| {
+                crate::lenient_policy::Stm32Policy.read(store, a, size as u8, self.now, self.pc)
+            };
+            return (if self.suppress_warnings {
+                store.without_warning_records(read)
+            } else {
+                read(store)
+            })
+            .ok_or(BusError::Unmapped { address: a });
         }
         if a >= 0xe000_0000 {
             // A batch services SysTick only at its boundaries; PPB accesses must
@@ -107,6 +219,16 @@ impl CpuBus<'_> {
         }
     }
     fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), BusError> {
+        if a & (size as u32 - 1) != 0 {
+            return Err(BusError::Alignment {
+                address: a,
+                width: match size {
+                    1 => AccessWidth::Byte,
+                    2 => AccessWidth::HalfWord,
+                    _ => AccessWidth::Word,
+                },
+            });
+        }
         if self.bus.write_sram_fast(a, size, v) {
             self.code_write = true;
             return Ok(());
@@ -114,6 +236,20 @@ impl CpuBus<'_> {
         self.touched_mmio |= a >= 0x4000_0000;
         if (0x4000_0000..0xe000_0000).contains(&a) {
             self.bus.set_tick(Tick(self.now));
+        }
+        if let Some(store) = self.lenient_mmio.as_deref_mut()
+            && crate::lenient_policy::Stm32Policy.claims(a)
+        {
+            let write = |store: &mut LenientMmio| {
+                crate::lenient_policy::Stm32Policy.write(store, a, size as u8, v, self.now, self.pc)
+            };
+            if if self.suppress_warnings {
+                store.without_warning_records(write)
+            } else {
+                write(store)
+            } {
+                return Ok(());
+            }
         }
         if a >= 0xe000_0000 {
             // A batch services SysTick only at its boundaries; PPB accesses must
@@ -201,6 +337,7 @@ pub struct Stm32g071System {
     halt: Option<String>,
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
+    lenient_mmio: Option<Box<LenientMmio>>,
     sleeping: bool,
     event: bool,
     observed_nvic_pending: u32,
@@ -213,6 +350,146 @@ pub struct Stm32g071System {
     boundary_dirty: bool,
 }
 impl Stm32g071System {
+    pub fn to_state(&self) -> Result<crate::state::Stm32g071State, essiun_core::state::StateError> {
+        let mut bus = self.bus.clone();
+        bus.canonicalize_state();
+        Ok(crate::state::Stm32g071State {
+            cpu: self.cpu.clone(),
+            bus,
+            scs: self.scs.clone(),
+            mpu: self.mpu.clone(),
+            lenient_mmio: self.lenient_mmio.as_deref().map(LenientMmio::to_state),
+            tick: self.tick,
+            executed: self.executed,
+            halt: self.halt.clone(),
+            hse_hz: self.hse_hz,
+            fault_policy: self.fault_policy,
+            sleeping: self.sleeping,
+            event: self.event,
+            observed_nvic_pending: self.observed_nvic_pending,
+            observed_scb_pending: self.observed_scb_pending,
+        })
+    }
+    pub fn from_state(
+        state: crate::state::Stm32g071State,
+    ) -> Result<Self, essiun_core::state::StateError> {
+        use essiun_core::state::StateError;
+        if !state.scs.systick.valid_saved_state(state.tick.0)
+            || state.cpu.ipsr > 47
+            || !state.bus.valid_saved_state()
+            || state.mpu.rnr >= 8
+            || state.mpu.ctrl & !7 != 0
+            || state.mpu.ctrl & 1 != 0
+            || state.mpu.rbar.iter().any(|&base| base & 0xff != 0)
+        {
+            return Err(StateError::InvalidState(
+                "STM32G071 bus or MPU state".into(),
+            ));
+        }
+        let lenient_mmio = state
+            .lenient_mmio
+            .map(|value| {
+                LenientMmio::from_state(
+                    value,
+                    crate::lenient_reset_values::RESET_VALUES,
+                    crate::lenient_policy::Stm32Policy::decode,
+                )
+            })
+            .transpose()?
+            .map(Box::new);
+        let mut system = Self::new(state.hse_hz);
+        system.cpu = state.cpu;
+        system.bus = state.bus;
+        system.bus.restore_caches();
+        system.scs = state.scs;
+        system.mpu = state.mpu;
+        system.lenient_mmio = lenient_mmio;
+        system.tick = state.tick;
+        system.executed = state.executed;
+        system.halt = state.halt;
+        system.fault_policy = state.fault_policy;
+        system.sleeping = state.sleeping;
+        system.event = state.event;
+        system.observed_nvic_pending = state.observed_nvic_pending;
+        system.observed_scb_pending = state.observed_scb_pending;
+        system.cache_epoch = system.bus.code_epoch();
+        system.boundary_dirty = false;
+        Ok(system)
+    }
+    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+        Self::from_state(self.to_state()?)
+    }
+    pub fn inject_reg_xor(
+        &mut self,
+        core: u8,
+        reg: &str,
+        xor: u32,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let mask = essiun_core::fault::register_xor_mask(reg, false)
+            .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
+        if core != 0 || xor == 0 || xor & !mask != 0 {
+            return Err(InputError::InvalidArgument(format!(
+                "register XOR {reg} on core {core}"
+            )));
+        }
+        match reg {
+            "sp" => {
+                let value = self.cpu.sp() ^ xor;
+                self.cpu.set_sp(value);
+            }
+            "lr" => self.cpu.lr ^= xor,
+            "pc" => self.cpu.pc ^= xor,
+            "xpsr" => {
+                let value = self.cpu.xpsr() ^ xor;
+                self.cpu.restore_xpsr(value);
+            }
+            _ => {
+                let n: usize = reg[1..]
+                    .parse()
+                    .map_err(|_| InputError::InvalidArgument(format!("register {reg}")))?;
+                self.cpu.r[n] ^= xor;
+            }
+        }
+        self.scs.advance(self.tick.0);
+        self.boundary_dirty = true;
+        Ok(())
+    }
+    pub fn inject_flash_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let offset = addr
+            .checked_sub(u64::from(crate::memory_map::FLASH_BASE))
+            .filter(|&o| o < crate::memory_map::FLASH_SIZE as u64 && xor != 0)
+            .ok_or_else(|| InputError::InvalidArgument(format!("flash XOR at {addr:#x}")))?;
+        let value = self.bus.peek(addr as u32, 1).unwrap() as u8 ^ xor;
+        self.bus.load_flash(offset as usize, &[value]);
+        self.cache.invalidate_all();
+        self.cache_epoch = self.bus.code_epoch();
+        self.scs.advance(self.tick.0);
+        self.boundary_dirty = true;
+        Ok(())
+    }
+    pub fn inject_sram_xor(
+        &mut self,
+        addr: u64,
+        xor: u8,
+    ) -> Result<(), essiun_core::board_io::InputError> {
+        use essiun_core::board_io::InputError;
+        let offset = addr
+            .checked_sub(u64::from(crate::memory_map::SRAM_BASE))
+            .filter(|&o| o < crate::memory_map::SRAM_SIZE as u64 && xor != 0)
+            .ok_or_else(|| InputError::InvalidArgument(format!("SRAM XOR at {addr:#x}")))?;
+        let value = self.bus.peek(addr as u32, 1).unwrap() as u8 ^ xor;
+        self.bus.load_sram(offset as usize, &[value]);
+        self.cache.invalidate_range(addr as u32, addr as u32 + 1);
+        self.scs.advance(self.tick.0);
+        self.boundary_dirty = true;
+        Ok(())
+    }
     pub fn new(hse_hz: Option<u32>) -> Self {
         // TENMS assumes reset HSI16/HCLK=16 MHz with the RM0444 HCLK/8 reference.
         Self {
@@ -226,6 +503,7 @@ impl Stm32g071System {
             halt: None,
             hse_hz,
             fault_policy: FaultPolicy::Deliver,
+            lenient_mmio: None,
             sleeping: false,
             event: false,
             observed_nvic_pending: 0,
@@ -281,10 +559,71 @@ impl Stm32g071System {
     pub fn set_fault_policy(&mut self, p: FaultPolicy) {
         self.fault_policy = p
     }
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        match policy {
+            MmioPolicy::Strict => self.lenient_mmio = None,
+            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                )));
+            }
+            MmioPolicy::Lenient => {}
+        }
+    }
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        if self.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
+    }
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.lenient_mmio
+            .as_deref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
+    }
+    pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
+        let mut wrapper = CpuBus {
+            bus: &mut self.bus,
+            lenient_mmio: self.lenient_mmio.as_deref_mut(),
+            scs: &mut self.scs,
+            mpu: &mut self.mpu,
+            now: self.tick.0,
+            pc: self.cpu.pc,
+            suppress_warnings: true,
+            ipsr: self.cpu.ipsr,
+            unsupported_mpu: None,
+            unsupported_scs: None,
+            touched_mmio: false,
+            code_write: false,
+        };
+        wrapper.read32(&(), address)
+    }
+    pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.boundary_dirty = true;
+        let mut wrapper = CpuBus {
+            bus: &mut self.bus,
+            lenient_mmio: self.lenient_mmio.as_deref_mut(),
+            scs: &mut self.scs,
+            mpu: &mut self.mpu,
+            now: self.tick.0,
+            pc: self.cpu.pc,
+            suppress_warnings: true,
+            ipsr: self.cpu.ipsr,
+            unsupported_mpu: None,
+            unsupported_scs: None,
+            touched_mmio: false,
+            code_write: false,
+        };
+        wrapper.write32(&(), address, value)
+    }
     pub fn load_elf(&mut self, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = Stm32g071Bus::new(self.hse_hz);
         let loaded = crate::elf::load_elf(&mut staged, data)?;
         self.bus = staged;
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_all();
+        }
         self.tick = Tick(0);
         self.executed = 0;
         self.last_instruction_ok = false;
@@ -532,9 +871,12 @@ impl Stm32g071System {
         let pc = self.cpu.pc;
         let mut wrapper = CpuBus {
             bus: &mut self.bus,
+            lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
             mpu: &mut self.mpu,
             now: self.tick.0,
+            pc,
+            suppress_warnings: false,
             ipsr: self.cpu.ipsr,
             unsupported_mpu: None,
             unsupported_scs: None,
@@ -585,9 +927,12 @@ impl Stm32g071System {
         }
         let mut wrapper = CpuBus {
             bus: &mut self.bus,
+            lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
             mpu: &mut self.mpu,
             now: self.tick.0,
+            pc: self.cpu.pc,
+            suppress_warnings: false,
             ipsr: self.cpu.ipsr,
             unsupported_mpu: None,
             unsupported_scs: None,
@@ -599,6 +944,7 @@ impl Stm32g071System {
             let pc = self.cpu.pc;
             let before_mask = self.cpu.primask;
             wrapper.now = self.tick.0;
+            wrapper.pc = pc;
             let entry = self.cache.entry_mut(pc);
             let result = if entry.matches(pc) {
                 let (insn, width, full) = entry.decoded();

@@ -1,6 +1,6 @@
 //! G0 EXTI GPIO edge and pending model (RM0444 EXTI chapter).
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Exti {
     rtsr: u32,
     ftsr: u32,

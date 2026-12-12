@@ -23,6 +23,19 @@ pub mod csr {
     pub const COUNTFLAG: u32 = 1 << 16;
 }
 
+#[cfg(test)]
+mod saved_state_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_reference_period_is_rejected() {
+        let mut systick = SysTick::new(8);
+        assert!(systick.valid_saved_state(0));
+        systick.reference_ticks = 0;
+        assert!(!systick.valid_saved_state(0));
+    }
+}
+
 /// Default calibration for direct timer peeks; the SCS uses the SoC value.
 pub const SYST_CALIB_VALUE: u32 = 0x0000_0000;
 
@@ -88,6 +101,14 @@ fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
 }
 
 impl SysTick {
+    /// Reject malformed persisted counter geometry before deadline arithmetic.
+    pub fn valid_saved_state(&self, now: u64) -> bool {
+        self.reference_ticks != 0
+            && self.rvr <= COUNTER_MASK
+            && self.value <= COUNTER_MASK
+            && self.base <= now
+            && (self.next_fire == NEVER || self.next_fire >= self.base)
+    }
     /// Create a counter with a SoC-supplied reference period in processor ticks.
     pub fn new(reference_ticks: u64) -> Self {
         Self {

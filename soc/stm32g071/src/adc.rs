@@ -16,8 +16,9 @@ const ADVREGEN: u32 = 1 << 28;
 const ADCAL: u32 = 1 << 31;
 const EOC: u32 = 1 << 2;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Adc {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; CCR + 1],
     voltages: [Option<u32>; 19],
     regulator_ready: u64,
@@ -33,6 +34,7 @@ pub struct Adc {
     tovs_waiting: bool,
     tovs_remaining: u32,
     tovs_sum: u32,
+    #[serde(skip)]
     halted: Option<&'static str>,
 }
 impl Default for Adc {
@@ -41,6 +43,15 @@ impl Default for Adc {
     }
 }
 impl Adc {
+    pub fn valid_saved_state(&self) -> bool {
+        self.sequence_len <= self.sequence.len()
+            && (self.sequence_len == 0 && self.position < self.sequence.len()
+                || self.sequence_len != 0 && self.position < self.sequence_len)
+            && self.sequence[..self.sequence_len]
+                .iter()
+                .all(|&channel| channel < 19)
+            && self.voltages.iter().flatten().all(|&mv| mv <= 3300)
+    }
     pub const fn writable_mask(off: u32, sequence_mode: bool) -> u32 {
         match off {
             0 | 4 => 0x2b9f,
@@ -461,5 +472,23 @@ impl Adc {
             self.sample_due = None;
             self.regs[ISR] |= 1 << 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod state_validation_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_sequence_cannot_be_restored() {
+        let mut adc = Adc::new();
+        adc.sequence_len = 20;
+        assert!(!adc.valid_saved_state());
+        adc.sequence_len = 1;
+        adc.sequence[0] = 19;
+        assert!(!adc.valid_saved_state());
+        adc.sequence[0] = 0;
+        adc.position = 1;
+        assert!(!adc.valid_saved_state());
     }
 }

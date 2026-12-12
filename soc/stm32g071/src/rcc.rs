@@ -19,10 +19,11 @@ pub mod reg {
     pub const CSR: u32 = 0x60;
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
     regs: [u32; 25],
     hse_hz: Option<u32>,
+    #[serde(skip)]
     unsupported: Option<&'static str>,
 }
 impl Rcc {

@@ -252,11 +252,15 @@ def direct_text(node, tag):
     return None if child is None or child.text is None else child.text.strip()
 
 
-def generate_stm32(repo, cmsis_root):
-    map_path = repo / "soc" / "stm32f411" / "src" / "silicon_map.rs"
+def generate_stm32(repo, cmsis_root, soc="stm32f411"):
+    map_path = repo / "soc" / soc / "src" / ("silicon_map.rs" if soc == "stm32f411" else "memory_map.rs")
     map_text = map_path.read_text(encoding="utf-8")
-    table_text = map_text.split("pub const PERIPHERAL_BASES", 1)[1].split("];", 1)[0]
-    allowed_names = set(re.findall(r"\(\s*[^,]+,\s*\"([^\"]+)\"\s*\)", table_text))
+    if soc == "stm32f411":
+        table_text = map_text.split("pub const PERIPHERAL_BASES", 1)[1].split("];", 1)[0]
+        allowed_names = set(re.findall(r"\(\s*[^,]+,\s*\"([^\"]+)\"\s*\)", table_text))
+    else:
+        table_text = map_text.split("pub const UNIMPLEMENTED", 1)[1].split("];", 1)[0]
+        allowed_names = set(re.findall(r"\(\s*\"([^\"]+)\"\s*,", table_text))
     literal_bases = {
         name: rust_int(base)
         for base, name in re.findall(
@@ -264,7 +268,7 @@ def generate_stm32(repo, cmsis_root):
         )
     }
 
-    source = cmsis_root / "stm32f4" / "STM32F411.svd"
+    source = cmsis_root / ("stm32f4" if soc == "stm32f411" else "stm32g0") / ("STM32F411.svd" if soc == "stm32f411" else "STM32G071.svd")
     root = ET.parse(source).getroot()
     peripherals = {}
     for peripheral in root.findall("./peripherals/peripheral"):
@@ -322,10 +326,11 @@ def generate_stm32(repo, cmsis_root):
         walk_registers(inherited_registers(peripheral), base, reset)
 
     # RM0383 gives AHBIDL=1 at reset; this SVD revision incorrectly sets bit 29.
-    grstctl = 0x50000010
-    if values.get(grstctl) != 0x20000000:
-        raise ValueError("unexpected STM32 SVD FS_GRSTCTL reset; review the RM0383 override")
-    values[grstctl] = 0x80000000
+    if soc == "stm32f411":
+        grstctl = 0x50000010
+        if values.get(grstctl) != 0x20000000:
+            raise ValueError("unexpected STM32 SVD FS_GRSTCTL reset; review the RM0383 override")
+        values[grstctl] = 0x80000000
     return values
 
 
@@ -359,8 +364,19 @@ def main():
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--pico-sdk", type=Path, required=True)
     parser.add_argument("--cmsis-svd-stm32", type=Path, required=True)
+    parser.add_argument("--target", choices=["stm32g071"])
+    parser.add_argument("--stdout", action="store_true")
     args = parser.parse_args()
     repo = args.repo_root.resolve()
+
+    if args.target == "stm32g071":
+        values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32g071")
+        generated = render("third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd", CMSIS_SVD_STM32_COMMIT, values)
+        if args.stdout:
+            sys.stdout.write(generated)
+        else:
+            write_generated(repo / "soc" / "stm32g071" / "src" / "lenient_reset_values.rs", generated)
+        return
 
     for soc in ("rp2040", "rp2350"):
         values = generate_rp(repo, args.pico_sdk, soc)
@@ -382,6 +398,11 @@ def main():
         repo / "soc" / "stm32f411" / "src" / "lenient_reset_values.rs", text
     )
     print(f"stm32f411: {len(values)} nonzero reset values")
+
+    values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32g071")
+    text = render("third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd", CMSIS_SVD_STM32_COMMIT, values)
+    write_generated(repo / "soc" / "stm32g071" / "src" / "lenient_reset_values.rs", text)
+    print(f"stm32g071: {len(values)} nonzero reset values")
 
 
 if __name__ == "__main__":

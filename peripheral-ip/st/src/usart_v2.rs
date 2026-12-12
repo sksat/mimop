@@ -200,6 +200,7 @@ pub struct UsartV2<I> {
     rx: VecDeque<PendingRx>,
     rx_shift: Option<RxShift>,
     idle_due: Option<Tick>,
+    #[serde(skip)]
     unsupported: Option<&'static str>,
 }
 impl<I: UsartV2Instance> UsartV2<I> {

@@ -64,6 +64,7 @@ enum Target {
     Unimplemented(&'static str),
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stm32g071Bus {
     flash: Vec<u8>,
     sram: Vec<u8>,
@@ -74,12 +75,14 @@ pub struct Stm32g071Bus {
     tim_extra: [[u32; 7]; 9],
     tim_g0_cr1: [u32; 9],
     tim_g0_ccmr: [[u32; 2]; 9],
+    #[serde(skip)]
     timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
     pub dmamux: Dmamux<7, 4>,
     pub adc: Adc,
     pub exti: Exti,
     pin_tx: [[Vec<TxFrame>; 16]; 5],
+    #[serde(with = "essiun_core::state::array")]
     flash_if: [u32; 33],
     flash_key_phase: u8,
     flash_key_failed: bool,
@@ -90,12 +93,52 @@ pub struct Stm32g071Bus {
     halt: Option<String>,
     tick: Tick,
     dma_last_tick: u64,
+    #[serde(skip)]
     code_epoch: u64,
+    #[serde(skip)]
     sram_writes: Option<(u32, u32)>,
+    #[serde(skip)]
     next_due: std::cell::Cell<Option<Option<Tick>>>,
+    #[serde(skip)]
     pad_dirty: bool,
 }
 impl Stm32g071Bus {
+    pub(crate) fn canonicalize_state(&mut self) {
+        for gpio in &mut self.gpio {
+            for pin in 0..16 {
+                gpio.set_af_output(pin, None);
+            }
+        }
+    }
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        self.flash.len() == m::FLASH_SIZE
+            && self.sram.len() == m::SRAM_SIZE
+            && self
+                .gpio
+                .iter()
+                .zip(PortId::ALL)
+                .all(|(gpio, id)| gpio.valid_saved_state(id))
+            && self.usart.iter().all(Usart::valid_saved_state)
+            && self
+                .tim
+                .iter()
+                .zip(TimId::ALL)
+                .all(|(tim, id)| tim.valid_saved_state(id))
+            && self.dma.valid_saved_state()
+            && self.dmamux.valid_saved_state()
+            && self.adc.valid_saved_state()
+            && self.flash_key_phase <= 1
+    }
+    pub(crate) fn restore_caches(&mut self) {
+        for tim in &mut self.tim {
+            essiun_core::state::RestoreState::rebuild_caches(tim);
+        }
+        self.update_timer_pads_configured();
+        self.route_timer_outputs();
+        self.next_due.set(None);
+        self.pad_dirty = true;
+        self.sram_writes = None;
+    }
     fn memory_offset(address: u32, base: u32, len: usize, size: usize) -> Option<usize> {
         let offset = address.wrapping_sub(base);
         (offset <= (len - size) as u32 && address & (size as u32 - 1) == 0)
