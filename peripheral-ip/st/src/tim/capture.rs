@@ -32,18 +32,30 @@ impl<I: TimInstance> Tim<I> {
 
     /// SoC integration: sample a routed TI source in 0..4 at the current SoC tick; returns whether capture state changed.
     pub fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
+        let (events, reset) = self.sample_edges(source, level, now);
+        events != 0 || reset
+    }
+
+    /// Return individual CC pulses even when an earlier CCxIF is still set.
+    pub fn capture_events(&mut self, source: usize, level: bool, now: Tick) -> u8 {
+        self.sample_edges(source, level, now).0
+    }
+
+    /// Returns the channels that captured and whether TI1FP1 reset mode fired.
+    fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
         if self.input_mask == 0
             && !(source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
         {
-            return false;
+            return (0, false);
         }
         let old = self.ti_levels[source];
         self.ti_levels[source] = level;
         if old == level || !self.enabled {
-            return false;
+            return (0, false);
         }
         self.sync(now);
-        let mut changed = false;
+        let mut changed = 0;
+        let mut reset = false;
         for ch in 0..self.id.capabilities().channels as usize {
             if self.input_source(ch) != Some(source) {
                 continue;
@@ -62,7 +74,7 @@ impl<I: TimInstance> Tim<I> {
                 if self.ic_prescaler[ch] >= divisor {
                     self.ic_prescaler[ch] = 0;
                     self.force_capture(ch);
-                    changed = true;
+                    changed |= 1 << ch;
                 }
             }
         }
@@ -82,10 +94,10 @@ impl<I: TimInstance> Tim<I> {
                 self.hclk_phase = 0;
                 self.set(reg::SR, self.get(reg::SR) | (1 << 6));
                 self.update(true);
-                changed = true;
+                reset = true;
             }
         }
-        changed
+        (changed, reset)
     }
 
     pub(super) fn force_capture(&mut self, ch: usize) {

@@ -11,6 +11,7 @@ pub struct Exti {
     previous: u16,
     selected: [u8; 16],
     event: bool,
+    adc_events: u32,
 }
 
 impl Exti {
@@ -21,6 +22,7 @@ impl Exti {
             previous: 0,
             selected: [0; 16],
             event: false,
+            adc_events: 0,
         }
     }
     /// Implemented writable line bits from STM32F103 SVD (RM0008 Rev 21 §10.3).
@@ -46,7 +48,7 @@ impl Exti {
                 let new = bits & !self.regs[4];
                 self.regs[4] |= bits;
                 self.regs[5] |= new & self.regs[0];
-                self.event |= new & self.regs[1] != 0;
+                self.raise_events(new);
             }
             PR => {
                 self.regs[5] &= !bits;
@@ -90,13 +92,21 @@ impl Exti {
         {
             // PR latches a selected edge even when IMR masks its interrupt (§10.3.6).
             self.regs[5] |= reg_bit;
-            self.event |= self.regs[1] & reg_bit != 0;
+            self.raise_events(reg_bit);
         }
         self.previous = (self.previous & !bit) | if level { bit } else { 0 };
     }
     /// Rebase the edge latch on reset, so a held pad is not a new edge (RM0008 Rev 21 §10.2.3).
     pub fn reset_sample(&mut self, ports: &[u16; 5]) {
         self.sample(ports, &[0; 16]);
+    }
+    fn raise_events(&mut self, lines: u32) {
+        let active = lines & self.regs[1];
+        self.event |= active != 0;
+        self.adc_events |= active & ((1 << 11) | (1 << 15));
+    }
+    pub(crate) fn take_adc_events(&mut self) -> u32 {
+        std::mem::take(&mut self.adc_events)
     }
     /// Return and clear external event output (DDI 0403E B1.5.18).
     pub fn take_event(&mut self) -> bool {

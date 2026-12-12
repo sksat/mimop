@@ -713,6 +713,26 @@ impl<I: TimInstance> Tim<I> {
         ))
     }
 
+    /// A peripheral trigger observes CC matches independently of DIER and SR.
+    pub fn compare_deadline(&self, channel: usize) -> Option<Tick> {
+        if self.input_mask & (1 << channel) != 0 {
+            return None;
+        }
+        let mut probe = self.clone();
+        let flag = 1 << (channel + 1);
+        probe.set(reg::DIER, flag);
+        let due = probe.next_event()?;
+        // OPM can stop the timer before the selected compare.
+        if self.get(reg::CR1) & 8 != 0 {
+            probe.set(reg::SR, 0);
+            probe.sync(due);
+            if probe.get(reg::SR) & flag == 0 {
+                return None;
+            }
+        }
+        Some(due)
+    }
+
     /// TIM1 AOE can enable a routed output at the next update.
     pub fn auto_enable_deadline(&self) -> Option<Tick> {
         if self.id.capabilities().advanced

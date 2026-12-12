@@ -6,8 +6,7 @@ fn bank(ch: usize) -> u32 {
     CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE
 }
 
-// ADC1_DR is reserved for the regular conversion request on channel 1.
-const ADC1_DR: u32 = 0x4001_244c;
+const ADC1_DR: u32 = m::ADC1_BASE + adc::reg::DR;
 
 fn usart_route(ch: usize) -> Option<(UsartId, Signal)> {
     use UsartId::*;
@@ -116,7 +115,7 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
     }
     fn request(&self, _: usize, ch: usize) -> bool {
         if ch == 0 {
-            return self.adc1_request;
+            return self.adc[0].dma_request();
         }
         usart_route(ch).is_some_and(|(id, signal)| {
             let u = self.usart(id);
@@ -128,9 +127,12 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
     }
     fn read(&mut self, address: u32, n: usize) -> Result<u32, DmaPortError> {
         match Self::decode(address) {
-            Some(Target::Flash(_) | Target::Sram(_) | Target::Usart(_, usart::reg::DR)) => {
-                self.read(address, width(n)).map_err(|_| DmaPortError)
-            }
+            Some(
+                Target::Flash(_)
+                | Target::Sram(_)
+                | Target::Adc(0, adc::reg::DR)
+                | Target::Usart(_, usart::reg::DR),
+            ) => self.read(address, width(n)).map_err(|_| DmaPortError),
             _ => Err(DmaPortError),
         }
     }

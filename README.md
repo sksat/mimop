@@ -251,10 +251,19 @@ silicon yet (hardware-in-the-loop testing is planned).
   commutation preload, OCxCE, TI1S, TRC and input filters halt as unsupported.
 - DMA1 supports seven channels, memory copies, normal and circular USART1–3
   TX/RX transfers, and half-transfer, completion and error interrupts.
-  ADC1 requests are not connected yet. Circular memory copies, reserved
-  widths, mismatched request addresses or directions, and peripheral
-  increment on USART transfers halt with an `unsupported:` reason and PC.
-- Strict MMIO returns `Unmapped` for ADC1/2, SPI1/2, I2C1/2,
+  ADC1 uses channel 1 for normal or circular transfers. Circular memory
+  copies, reserved widths, mismatched request addresses or directions and
+  PINC on peripheral transfers halt with an `unsupported:` reason and PC.
+- ADC1 and ADC2 support independent 12-bit regular and injected conversions,
+  calibration, continuous scans, injected preemption, analog watchdogs and
+  shared IRQ 18. Use `set_adc_voltage` for PA0–7 and PB0–1 (channels 0–9)
+  with the pad in analog mode. ADC1 also has fixed temperature and VREFINT
+  inputs. Software, timer capture/compare and EXTI11/15 can trigger conversions.
+  Dual and discontinuous modes, timer TRGO, JAUTO with JEXTTRIG, channels
+  above 17 and conversions above 14 MHz ADCCLK halt as unsupported. Changing
+  an active sequence or ADC divider mid-conversion, changing the divider
+  during calibration and overlapping or interrupting calibration also halt.
+- Strict MMIO returns `Unmapped` for SPI1/2, I2C1/2,
   USB and its packet buffer, CAN1, BKP, PWR, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory
   and option bytes remain unmapped in both modes.

@@ -2,7 +2,9 @@
 //! Subword accesses select byte lanes of a word. USART reads have whole-register
 //! side effects. TX drives idle high and routes frames at completion, RX at enqueue.
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
+mod converters;
 mod dma;
+use crate::adc::{self, Adc};
 mod timers;
 use crate::{
     af::Signal,
@@ -53,6 +55,7 @@ enum Target {
     FlashIf(u32),
     Gpio(usize, u32),
     Tim(usize, u32),
+    Adc(usize, u32),
     Dma(u32),
     Usart(usize, u32),
     Dbg(u32),
@@ -88,7 +91,10 @@ pub struct Stm32f103Bus {
     sample_dma: bool,
     dma: ChannelDma<7>,
     dma_due: Option<Tick>,
-    adc1_request: bool,
+    adc: [Adc; 2],
+    analog: [Option<u32>; 10],
+    #[serde(skip)]
+    sample_adc: bool,
     usart: [Usart; 3],
     pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
     dbg: Dbgmcu,
@@ -178,7 +184,9 @@ impl Stm32f103Bus {
             sample_dma: true,
             dma: ChannelDma::new(),
             dma_due: None,
-            adc1_request: false,
+            adc: [Adc::new(false), Adc::new(true)],
+            analog: [None; 10],
+            sample_adc: true,
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: Default::default(),
             dbg: Dbgmcu::new(),
@@ -196,6 +204,7 @@ impl Stm32f103Bus {
     // A core reset preserves firmware and host-side wires, including queued input.
     pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
         let mut fresh = Self::new(hse_hz);
+        fresh.analog = self.analog;
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
@@ -224,6 +233,7 @@ impl Stm32f103Bus {
         let t = self.check(address, width).ok()?;
         let allowed = match t {
             Target::Tim(_, o) => matches!(o & !3, tim_reg::SR | tim_reg::CNT | tim_reg::CR1),
+            Target::Adc(_, o) => matches!(o & !3, adc::reg::SR | adc::reg::CR2),
             Target::Dma(o) => o & !3 == 0,
             Target::Usart(_, o) => matches!(
                 o & !3,
@@ -272,6 +282,7 @@ impl Stm32f103Bus {
         let (_, lanes) = access_lanes(address, width);
         let word = match target {
             _ if !self.enabled(target) => 0,
+            Target::Adc(i, o) => self.adc[i].peek(o & !3),
             Target::Tim(i, o) => self.tim[i].clone().read(o & !3, now),
             Target::Dma(o) => self.dma.read(o & !3),
             Target::Usart(i, o) => self.usart[i].clone().read(o & !3, now),
@@ -324,7 +335,7 @@ impl Stm32f103Bus {
             .then(|| read_bytes(bytes, offset, width))
     }
 
-    /// Earliest IRQ, routed output, DMA or serial deadline.
+    /// Earliest timer, ADC, DMA or serial deadline.
     pub fn next_event(&self) -> Option<Tick> {
         if self.events_dirty.get() {
             return self.refresh_event_cache();
@@ -346,6 +357,7 @@ impl Stm32f103Bus {
             .iter()
             .filter_map(Usart::next_event)
             .chain(self.timer_due.get())
+            .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
             .min();
         self.next_event.set(next);
@@ -404,7 +416,8 @@ impl Stm32f103Bus {
                 self.route_completed_tx();
             }
             let dma = self.dma_due == Some(due);
-            if serial || dma {
+            let adc_request = self.service_adc();
+            if serial || dma || adc_request {
                 self.service_dma(dma);
             }
         }
@@ -527,6 +540,7 @@ impl Stm32f103Bus {
         self.capture_inputs(false);
         self.record_pad_edges(i, before, self.now);
         self.exti.sample_port(i, self.gpio[i].pad_levels());
+        self.adc_exti_events();
     }
     fn refresh_port(&mut self, port: PortId) {
         let mut outputs = [None; 16];
@@ -606,6 +620,7 @@ impl Stm32f103Bus {
     fn sample_exti(&mut self) {
         let levels = std::array::from_fn(|i| self.gpio[i].pad_levels());
         self.exti.sample(&levels, &self.afio.exti_codes());
+        self.adc_exti_events();
     }
     /// Consume the latched WFE event independently of interrupt delivery.
     pub fn take_exti_event(&mut self) -> bool {
@@ -682,6 +697,10 @@ impl Stm32f103Bus {
                 return Some(Target::Tim(id.index(), address - id.base()));
             }
         }
+        let offset = address.wrapping_sub(m::ADC1_BASE);
+        if offset < 0x800 {
+            return Some(Target::Adc((offset >> 10) as usize, offset & 0x3ff));
+        }
         if address.wrapping_sub(m::DMA1_BASE) < 0x400 {
             return Some(Target::Dma(address - m::DMA1_BASE));
         }
@@ -732,6 +751,7 @@ impl Stm32f103Bus {
     fn enabled(&self, target: Target) -> bool {
         match target {
             Target::Tim(i, _) => self.clocked(TimId::ALL[i].peripheral_id()),
+            Target::Adc(i, _) => self.clocked(converters::GATES[i]),
             Target::Dma(_) => self.clocked(PeripheralId::Dma1),
             Target::Gpio(i, _) => self.clocked(PortId::ALL[i].peripheral_id()),
             Target::Afio(_) => self.clocked(PeripheralId::Afio),
@@ -740,6 +760,7 @@ impl Stm32f103Bus {
         }
     }
     fn refresh_rcc(&mut self) {
+        self.refresh_adc();
         self.sample_dma = true;
         self.events_dirty.set(true);
         let before = self.snapshot();
@@ -822,6 +843,13 @@ impl Stm32f103Bus {
                 value
             }
             Target::Dma(o) => self.dma.read(o & !3),
+            Target::Adc(i, o) => {
+                if o & !3 == adc::reg::DR {
+                    self.sample_adc = true;
+                    self.events_dirty.set(true);
+                }
+                self.adc[i].read(o & !3)
+            }
             Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
             Target::Usart(i, o) => {
                 self.events_dirty.set(true);
@@ -875,6 +903,9 @@ impl Stm32f103Bus {
                 if let Some(reason) = self.tim[i].write(o & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason.into());
                 }
+                if o & !3 == tim_reg::EGR {
+                    self.adc_cc_events(i, ((value & lanes) >> 1) as u8 & 15);
+                }
                 if matches!(o & !3, tim_reg::SR | tim_reg::DIER) {
                     self.sample_tim = true;
                     self.events_dirty.set(true);
@@ -882,6 +913,7 @@ impl Stm32f103Bus {
                     self.refresh_pads(before);
                 }
             }
+            Target::Adc(i, o) => self.write_adc(i, o & !3, value, lanes),
             Target::Dma(o) => self.write_dma(o & !3, value, lanes),
             Target::Gpio(i, o) => self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes),
             Target::Usart(i, o) => {
@@ -898,9 +930,18 @@ impl Stm32f103Bus {
                 if let Some(reason) = self.afio.write(o & !3, value, lanes) {
                     self.unsupported = Some(reason.into());
                 }
+                for adc in &self.adc {
+                    if let Err(reason) = adc.check_triggers(self.afio.read(crate::afio::reg::MAPR))
+                    {
+                        self.unsupported = Some(reason.into());
+                    }
+                }
                 self.refresh_pads(before);
             }
-            Target::Exti(o) => self.exti.write(o & !3, value, lanes),
+            Target::Exti(o) => {
+                self.exti.write(o & !3, value, lanes);
+                self.adc_exti_events();
+            }
             Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
             Target::Flash(_) | Target::Sram(_) => unreachable!(),
         }
@@ -972,6 +1013,12 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
             .iter()
             .zip(TimId::ALL)
             .all(|(t, id)| t.valid_saved_state(id))
+            || !self
+                .adc
+                .iter()
+                .enumerate()
+                .all(|(i, a)| a.valid(i == 1, self.now))
+            || self.analog.iter().flatten().any(|&mv| mv > 3300)
             || self.dma_due.is_some_and(|t| t <= self.now)
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
@@ -991,6 +1038,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.sample_adc = true;
         self.sample_dma = true;
         self.sample_tim = true;
         for timer in &mut self.tim {

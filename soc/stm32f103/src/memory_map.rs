@@ -37,6 +37,8 @@ pub const RCC_BASE: u32 = 0x4002_1000;
 pub const FLASH_INTERFACE_BASE: u32 = 0x4002_2000;
 /// DBG register bank.
 pub const DBGMCU_BASE: u32 = 0xe004_2000;
+pub const ADC1_BASE: u32 = 0x4001_2400;
+pub const ADC2_BASE: u32 = 0x4001_2800;
 pub const TIM1_BASE: u32 = 0x4001_2c00;
 pub const TIM2_BASE: u32 = 0x4000_0000;
 pub const TIM3_BASE: u32 = 0x4000_0400;

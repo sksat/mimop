@@ -101,6 +101,8 @@ pub struct Stm32f103Snapshot {
     pub usart: [UsartSnapshot; 3],
     /// CR1 through DMAR in register order.
     pub tim: [[u32; 20]; 4],
+    /// ADC1 and ADC2, SR through DR without acknowledging EOC.
+    pub adc: [[u32; 20]; 2],
     /// ISR through CMAR7, including reserved words.
     pub dma1: [u32; 35],
     pub swj_cfg: u8,
@@ -213,6 +215,7 @@ impl Stm32f103Snapshot {
                 t.sync(sys.current_tick());
                 std::array::from_fn(|i| t.peek(i as u32 * 4))
             }),
+            adc: sys.bus().adc_registers(),
             dma1: std::array::from_fn(|i| sys.bus().dma1().read(i as u32 * 4)),
             swj_cfg: sys.bus().afio().swj_cfg(),
             afio: [0, 4, 8, 12, 16, 20, 28].map(|offset| sys.bus().afio().read(offset)),

@@ -47,6 +47,8 @@ pub enum PeripheralId {
     Usart1,
     Usart2,
     Usart3,
+    Adc1,
+    Adc2,
     Tim1,
     Tim2,
     Tim3,
@@ -55,7 +57,7 @@ pub enum PeripheralId {
 }
 
 impl PeripheralId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -65,6 +67,8 @@ impl PeripheralId {
         Self::Usart1,
         Self::Usart2,
         Self::Usart3,
+        Self::Adc1,
+        Self::Adc2,
         Self::Tim1,
         Self::Tim2,
         Self::Tim3,
@@ -73,6 +77,8 @@ impl PeripheralId {
     ];
     fn gate(self) -> (u32, u32) {
         match self {
+            Self::Adc1 => (APB2ENR, 1 << 9),
+            Self::Adc2 => (APB2ENR, 1 << 10),
             Self::Tim1 => (APB2ENR, 1 << 11),
             Self::Tim2 => (APB1ENR, 1),
             Self::Tim3 => (APB1ENR, 2),

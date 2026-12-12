@@ -1,0 +1,139 @@
+use super::*;
+use crate::adc::Trigger;
+
+pub(super) const GATES: [PeripheralId; 2] = [PeripheralId::Adc1, PeripheralId::Adc2];
+
+impl Stm32f103Bus {
+    pub(crate) fn adc_registers(&self) -> [[u32; 20]; 2] {
+        self.adc
+            .each_ref()
+            .map(|a| std::array::from_fn(|i| a.peek(i as u32 * 4)))
+    }
+
+    /// Host voltages persist across peripheral resets. PC0–5 are unbonded on C8.
+    pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
+        if let Some(input) = self.analog.get_mut(channel as usize) {
+            *input = millivolts.map(|mv| mv.min(3300));
+        }
+    }
+
+    pub(crate) fn adc_line(&mut self) -> Option<bool> {
+        if !self.sample_adc {
+            return None;
+        }
+        self.sample_adc = self.adc.iter().any(Adc::irq);
+        Some(self.sample_adc)
+    }
+
+    pub(super) fn refresh_adc(&mut self) {
+        self.sample_adc = true;
+        let clocks = self.rcc.clocks();
+        let pre = 2 + 2 * ((self.rcc.read(rcc::reg::CFGR) >> 14) & 3);
+        for (i, gate) in GATES.into_iter().enumerate() {
+            if self.rcc.in_reset(gate) {
+                self.adc[i] = Adc::new(i == 1);
+            }
+            let enabled = self.clocked(gate);
+            if let Err(reason) = self.adc[i].clock(
+                self.now,
+                enabled,
+                u64::from(pre * clocks.apb2_div),
+                clocks.pclk2_hz > 14_000_000 * pre,
+            ) {
+                self.unsupported = Some(reason.into());
+            }
+        }
+    }
+
+    pub(super) fn write_adc(&mut self, i: usize, o: u32, value: u32, lanes: u32) {
+        // A newly selected compare must never replay a match from a lazy TIM's past.
+        if o == adc::reg::CR2 {
+            self.sync_timers();
+        }
+        self.events_dirty.set(true);
+        self.sample_adc = true;
+        let mapr = self.afio.read(crate::afio::reg::MAPR);
+        if let Err(reason) = self.adc[i].write(o, value, lanes, self.now, mapr) {
+            self.unsupported = Some(reason.into());
+        }
+    }
+
+    pub(super) fn service_adc(&mut self) -> bool {
+        let mut dma = false;
+        for adc in &mut self.adc {
+            if adc.next_event() != Some(self.now) {
+                continue;
+            }
+            self.sample_adc = true;
+            if let Err(reason) = adc.advance(self.now, |ch| {
+                let (port, pin) = match ch {
+                    0..=7 => (PortId::A, ch),
+                    8..=9 => (PortId::B, ch - 8),
+                    _ => return 0,
+                };
+                if self.gpio[port.index()].pin_mode(pin as usize) == PinMode::Analog {
+                    self.analog[ch as usize].unwrap_or(0)
+                } else {
+                    0
+                }
+            }) {
+                self.unsupported = Some(reason.into());
+            }
+            dma |= adc.dma_request();
+        }
+        dma
+    }
+
+    pub(super) fn adc_compare_deadline(&self) -> Option<Tick> {
+        let mut next = None;
+        for adc in &self.adc {
+            if !adc.armed() {
+                continue;
+            }
+            for injected in [false, true] {
+                if let Some(Trigger::Compare(i, ch)) = adc.trigger(injected)
+                    && let Some(due) = self.tim[i].compare_deadline(ch)
+                {
+                    next = Some(next.map_or(due, |t: Tick| t.min(due)));
+                }
+            }
+        }
+        next
+    }
+
+    pub(super) fn trigger_adc(&mut self, matches: impl Fn(Trigger, &[Tim; 4], Tick) -> bool) {
+        for adc in &mut self.adc {
+            if !adc.armed() {
+                continue;
+            }
+            for injected in [false, true] {
+                if adc
+                    .trigger(injected)
+                    .is_some_and(|src| matches(src, &self.tim, self.now))
+                {
+                    self.events_dirty.set(true);
+                    if let Err(reason) = adc.start(injected, self.now) {
+                        self.unsupported = Some(reason.into());
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn adc_cc_events(&mut self, index: usize, mask: u8) {
+        if mask != 0 {
+            self.trigger_adc(
+                |src, _, _| matches!(src, Trigger::Compare(i, ch) if i == index && mask & (1 << ch) != 0),
+            );
+        }
+    }
+
+    pub(super) fn adc_exti_events(&mut self) {
+        let lines = self.exti.take_adc_events();
+        if lines != 0 {
+            self.trigger_adc(
+                |src, _, _| matches!(src, Trigger::Exti(line) if lines & (1 << line) != 0),
+            );
+        }
+    }
+}

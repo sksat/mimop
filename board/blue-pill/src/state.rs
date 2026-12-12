@@ -1,4 +1,4 @@
-//! Version 1 Blue Pill board state.
+//! Blue Pill board state.
 use crate::BluePillSystem;
 use essiun_core::{
     board_io::GpioDrive,
@@ -7,11 +7,12 @@ use essiun_core::{
 use essiun_stm32f103::{state::Stm32f103State, system::Stm32f103System};
 
 const BOARD_ID: &str = "blue-pill";
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
     soc: Stm32f103State,
+    host_adc: [Option<u32>; 10],
     host_drive_mask: u64,
     host_drive_level: u64,
     next_rx_start: [u64; 3],
@@ -22,6 +23,7 @@ impl SaveState for BluePillSystem {
         let Self {
             firmware_fingerprint,
             system,
+            host_adc,
             host_drive,
             next_rx_start,
         } = self;
@@ -34,6 +36,7 @@ impl SaveState for BluePillSystem {
             },
             &BluePillState {
                 soc: system.to_state()?,
+                host_adc: *host_adc,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
                 next_rx_start: *next_rx_start,
@@ -48,10 +51,14 @@ impl SaveState for BluePillSystem {
         {
             return Err(StateError::InvalidState("Blue Pill GPIO drive".into()));
         }
+        if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
+            return Err(StateError::InvalidState("Blue Pill ADC host input".into()));
+        }
         let system = Stm32f103System::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
+            host_adc: state.host_adc,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
@@ -78,7 +85,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
         let bytes = BluePillSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -86,7 +93,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "476edd4bba949240f24c1e63c735a5df00c146de807ba4d13f765f94f91ff0e4",
+            hash, "a2ed8ff19d14b5929c43dc7b075a059aef0ad263f37b1c1888687677c221ffa5",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

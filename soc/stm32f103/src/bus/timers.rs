@@ -44,6 +44,7 @@ impl Stm32f103Bus {
                     .auto_enable_deadline()
                     .filter(|_| self.tim[0].peek(tim_reg::CR1) & 2 == 0),
             )
+            .chain(self.adc_compare_deadline())
             .min()
     }
 
@@ -72,8 +73,12 @@ impl Stm32f103Bus {
                 let timer = &mut self.tim[id.index()];
                 if prime {
                     timer.prime_input(ch, level);
-                } else if timer.sample_input(ch, level, self.now) {
-                    self.events_dirty.set(true);
+                } else {
+                    let pulses = timer.capture_events(ch, level, self.now);
+                    if pulses != 0 {
+                        self.events_dirty.set(true);
+                        self.adc_cc_events(id.index(), pulses);
+                    }
                 }
             }
         }
@@ -88,6 +93,9 @@ impl Stm32f103Bus {
     }
 
     pub(super) fn service_timers(&mut self) {
+        self.trigger_adc(|src, timers, now| {
+            matches!(src, adc::Trigger::Compare(i, ch) if timers[i].compare_deadline(ch) == Some(now))
+        });
         let bdtr = self.tim[0].peek(tim_reg::BDTR);
         // The shared whole-period shortcut coalesces updates. Isolate the
         // first AOE wrap so it runs the output-enable side effect as well.

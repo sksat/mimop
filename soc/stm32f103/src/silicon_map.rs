@@ -24,8 +24,8 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (m::GPIOC_BASE, "GPIOC"),
     (m::GPIOD_BASE, "GPIOD"),
     (m::GPIOE_BASE, "GPIOE"),
-    (0x4001_2400, "ADC1"),
-    (0x4001_2800, "ADC2"),
+    (m::ADC1_BASE, "ADC1"),
+    (m::ADC2_BASE, "ADC2"),
     (m::TIM1_BASE, "TIM1"),
     (0x4001_3000, "SPI1"),
     (m::USART1_BASE, "USART1"),
@@ -60,6 +60,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
             | m::GPIOC_BASE
             | m::GPIOD_BASE
             | m::GPIOE_BASE
+            | m::ADC1_BASE
+            | m::ADC2_BASE
             | m::TIM1_BASE
             | m::TIM2_BASE
             | m::TIM3_BASE

@@ -43,6 +43,8 @@ fn exceptions(block: &str, name: &str, reset: u32, mask: u32) -> (u32, u32) {
         ("RCC", "CSR") => (reset, mask & 0x01000001),
         // The family SVD includes XL-density remaps absent on C8 (RM0008 §9.4.7).
         ("AFIO", "MAPR2") => (reset, 0),
+        // RM0008 §11.12.3 reserves DMA and TSVREFE on ADC2.
+        ("ADC2", "CR2") => (reset, mask & !0x800100),
         ("DBG", "IDCODE") => (0x20036410, mask),
         _ => (reset, mask),
     }
@@ -97,6 +99,39 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "ADC1" | "ADC2" => {
+                    use essiun_stm32f103::{
+                        adc::{Adc, reg::*},
+                        memory_map::*,
+                    };
+                    let second = block == "ADC2";
+                    assert_eq!(base, if second { ADC2_BASE } else { ADC1_BASE });
+                    let adc = Adc::new(second);
+                    let o = match name {
+                        "SR" => SR,
+                        "CR1" => CR1,
+                        "CR2" => CR2,
+                        "SMPR1" => SMPR1,
+                        "SMPR2" => SMPR2,
+                        "JOFR1" => JOFR1,
+                        "JOFR2" => JOFR2,
+                        "JOFR3" => JOFR3,
+                        "JOFR4" => JOFR4,
+                        "HTR" => HTR,
+                        "LTR" => LTR,
+                        "SQR1" => SQR1,
+                        "SQR2" => SQR2,
+                        "SQR3" => SQR3,
+                        "JSQR" => JSQR,
+                        "JDR1" => JDR1,
+                        "JDR2" => JDR2,
+                        "JDR3" => JDR3,
+                        "JDR4" => JDR4,
+                        "DR" => DR,
+                        _ => panic!("{name}"),
+                    };
+                    (o, adc.peek(o), adc.writable_mask(o))
+                }
                 "DMA1" => {
                     use essiun_st_ip::dma_channel::{ChannelDma, reg::*};
                     use essiun_stm32f103::memory_map::DMA1_BASE;
@@ -241,6 +276,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 201);
+    assert_eq!(checked, 241);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

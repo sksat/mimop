@@ -76,6 +76,7 @@ fn bonded(pin: u8) -> bool {
 pub struct BluePillSystem {
     system: Stm32f103System,
     host_drive: GpioDrive,
+    host_adc: [Option<u32>; 10],
     next_rx_start: [u64; 3],
     firmware_fingerprint: Option<[u8; 32]>,
 }
@@ -96,6 +97,7 @@ impl BluePillSystem {
         Self {
             system: Stm32f103System::new(Some(HSE_HZ)),
             host_drive: GpioDrive::default(),
+            host_adc: [None; 10],
             next_rx_start: [0; 3],
             firmware_fingerprint: None,
         }
@@ -109,6 +111,9 @@ impl BluePillSystem {
         &mut self.system
     }
     fn apply_inputs(&mut self) {
+        for (channel, mv) in self.host_adc.iter().enumerate() {
+            self.system.bus_mut().set_analog_input(channel as u8, *mv);
+        }
         for port in PORTS {
             let mut gpio = self.system.bus_mut().gpio_mut(port);
             for pin in 0..16 {
@@ -452,7 +457,7 @@ impl BoardInput for BluePillSystem {
         InputCapabilities {
             gpio_drive_mask: BONDED,
             buttons: vec![],
-            adc_channels: 0,
+            adc_channels: 0x3ff,
             paced_uart_ports: 0b111,
             reset: true,
         }
@@ -480,6 +485,17 @@ impl BoardInput for BluePillSystem {
             .bus_mut()
             .gpio_mut(PORTS[usize::from(pin / 16)])
             .set_external(usize::from(pin % 16), level);
+        Ok(())
+    }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if channel >= 10 || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts.clamp(0.0, 3.3) * 1000.0 + 0.5) as u32;
+        self.host_adc[channel as usize] = Some(mv);
+        self.system.bus_mut().set_analog_input(channel, Some(mv));
         Ok(())
     }
     fn reset(&mut self) -> Result<(), InputError> {

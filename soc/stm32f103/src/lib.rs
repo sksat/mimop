@@ -1,4 +1,5 @@
 //! STM32F103C8 SoC (RM0008 Rev 21, DS5319 Table 5). One executed instruction is one HCLK tick.
+pub mod adc;
 pub mod af;
 pub mod afio;
 pub mod bus;

@@ -181,12 +181,18 @@ fn qadd_raises_undefined_instruction_usage_fault() {
 #[test]
 fn pwm_and_dma_replay() {
     use essiun_core::state::SaveState;
-    for name in ["tim_pwm", "dma_uart"] {
+    for name in ["tim_pwm", "dma_uart", "adc_demo"] {
         let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), name) else {
             return;
         };
         let run = |chunk: u64, restore: bool| {
             let mut b = BluePillSystem::new();
+            if name == "adc_demo" {
+                assert_eq!(b.input_capabilities().adc_channels, 0x3ff);
+                b.set_adc_voltage(0, 1.65).unwrap();
+                b.set_adc_voltage(1, 2.2).unwrap();
+                assert!(b.set_adc_voltage(10, 0.0).is_err());
+            }
             b.load_elf(&elf).unwrap();
             b.soc_mut().bus_mut().set_pad_edge_recording(true);
             let mut edges = Vec::new();
@@ -210,6 +216,9 @@ fn pwm_and_dma_replay() {
                     b.soc_mut().bus_mut().set_pad_edge_recording(true);
                 }
             }
+            if name == "adc_demo" {
+                assert_eq!(b.soc().peek(0x20000000, 4), Some(0x0aaa0800));
+            }
             (
                 b.snapshot(),
                 edges,
@@ -231,7 +240,19 @@ fn pwm_and_dma_replay() {
                 .collect::<Vec<_>>()
         };
         let led = ticks(PortId::C, 13);
-        if name == "tim_pwm" {
+        if name == "adc_demo" {
+            assert_eq!(led.len(), 1);
+            check(
+                name,
+                &elf,
+                &[KnownBuild {
+                    fingerprint: "65621e686095ebea",
+                    toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+                    values: &[("led", 440)],
+                }],
+                &[("led", led[0])],
+            );
+        } else if name == "tim_pwm" {
             let a = ticks(PortId::A, 0);
             let b = ticks(PortId::A, 1);
             assert_eq!(led.len(), 10);
