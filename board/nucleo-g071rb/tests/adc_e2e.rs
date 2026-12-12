@@ -1,0 +1,46 @@
+use essiun_core::assert_dsl::MemWidth;
+use essiun_core::board::BoardSystem;
+use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::time::Tick;
+use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use essiun_testkit::firmware::build_m0plus_asm;
+
+#[test]
+fn firmware_calibrates_and_reports_oversampled_external_and_vrefint() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc") else {
+        return;
+    };
+    let mut board = NucleoG071rbSystem::new();
+    assert_eq!(board.input_capabilities().adc_channels, 0x7_8fff);
+    board.set_adc_voltage(0, 1.65).unwrap();
+    assert_eq!(board.host_adc_millivolts(0), Some(1650));
+    board.load_elf(&elf).unwrap();
+    let mut bytes = Vec::new();
+    for tick in 1..7000 {
+        board.run_until(Tick(tick));
+        for byte in board.drain_uart_tx(0) {
+            bytes.push((tick, byte));
+        }
+    }
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    assert_eq!(bytes, [(2807, 0), (4197, 8), (5587, 0xe0), (6977, 5)]);
+}
+
+#[test]
+fn firmware_continuous_adc_circular_dma_tracks_changed_voltage() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc_dma") else {
+        return;
+    };
+    let mut board = NucleoG071rbSystem::new();
+    board.set_adc_voltage(0, 1.65).unwrap();
+    board.load_elf(&elf).unwrap();
+    board.run_until(Tick(2200));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    assert_eq!(board.read_memory(0x2000_0020, MemWidth::U16), Some(2048));
+    assert_eq!(board.read_memory(0x2000_0022, MemWidth::U16), Some(2048));
+    board.set_adc_voltage(0, 0.825).unwrap();
+    board.run_until(Tick(3000));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    assert_eq!(board.read_memory(0x2000_0020, MemWidth::U16), Some(1024));
+    assert_eq!(board.read_memory(0x2000_0022, MemWidth::U16), Some(1024));
+}

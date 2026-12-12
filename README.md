@@ -208,13 +208,16 @@ silicon yet (hardware-in-the-loop testing is planned).
   falling pending registers, EXTICR), USART1/2 and LPUART1 (FIFO,
   prescaler, pad-routed TX/RX), TIM1/2/3/6/7/14/15/16/17 through the
   shared timer engine (PWM/output compare and input capture on AF pins,
-  TIMPCLK ×2 rule), DMA1 channels 1–7 with DMAMUX request selection for the
-  USARTs, and DBGMCU IDCODE. LD4 is PA5, B1 is PC13 and virtual COM is
-  USART2 on PA2/PA3. The LQFP64 pad and Nucleo wiring facts are checked against
-  STM32_open_pin_data tag `STM32CubeMX-DB.6.0.190`; its board `.ioc` confirms
-  USART2 for the VCP. WFI/WFE sleep fast-forwards to events.
+  TIMPCLK ×2 rule), ADC1 with host analog inputs and circular DMA, DMA1
+  channels 1–7 with DMAMUX request selection, and DBGMCU IDCODE. LD4 is PA5,
+  B1 is PC13 and virtual COM is USART2 on PA2/PA3. The LQFP64 pad and Nucleo
+  wiring facts are checked against STM32_open_pin_data tag
+  `STM32CubeMX-DB.6.0.190`; its board `.ioc` confirms
+  USART2 for the VCP. `BoardInput::set_adc_voltage` drives external ADC
+  channels 0–11 and 15–18; undriven channels read 0 mV. WFI/WFE sleep
+  fast-forwards to events.
 - Limitations: no state save/restore, lenient MMIO, poll fast-forward or
-  fault injection yet. ADC, SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
+  fault injection yet. SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
   enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
   generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the

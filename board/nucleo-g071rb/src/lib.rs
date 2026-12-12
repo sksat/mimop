@@ -71,6 +71,7 @@ pub struct NucleoG071rbSystem {
     host_drive: GpioDrive,
     button_pressed: bool,
     next_rx_start: u64,
+    host_adc: [Option<u32>; 19],
     firmware_fingerprint: Option<[u8; 32]>,
 }
 impl NucleoG071rbSystem {
@@ -86,6 +87,7 @@ impl NucleoG071rbSystem {
             host_drive: GpioDrive::default(),
             button_pressed: false,
             next_rx_start: 0,
+            host_adc: [None; 19],
             firmware_fingerprint: None,
         };
         board.apply_inputs();
@@ -107,6 +109,9 @@ impl NucleoG071rbSystem {
         self.firmware_fingerprint = value;
     }
     fn apply_inputs(&mut self) {
+        for (channel, mv) in self.host_adc.iter().copied().enumerate() {
+            self.system.bus_mut().set_analog_input(channel as u8, mv);
+        }
         for (index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
@@ -130,14 +135,22 @@ impl NucleoG071rbSystem {
             && gpio.pad_levels() & (1 << LED_PIN) != 0
     }
     fn uart_config(&self) -> Option<UartLineConfig> {
-        let u = &self.system.bus().usart[UsartId::Usart2.index()];
+        let af = (self.system.bus().gpio[0].config(gpio_reg::AFRL) >> 8) & 15;
+        let id = if af == 6 {
+            UsartId::Lpuart1
+        } else {
+            UsartId::Usart2
+        };
+        let u = &self.system.bus().usart[id.index()];
         let cr1 = u.config(usart_reg::CR1)?;
         let cr2 = u.config(usart_reg::CR2)?;
         let brr = u.config(usart_reg::BRR)?;
         let presc = u.config(usart_reg::PRESC)? & 15;
         const DIV: [u64; 12] = [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256];
         let div = *DIV.get(presc as usize)?;
-        let bit = if cr1 & usart_bit::CR1_OVER8 != 0 {
+        let bit = if id == UsartId::Lpuart1 {
+            brr & 0xfffff
+        } else if cr1 & usart_bit::CR1_OVER8 != 0 {
             ((brr >> 4) << 3) | (brr & 7)
         } else {
             brr & 0xffff
@@ -161,7 +174,7 @@ impl NucleoG071rbSystem {
             bit_ticks_num: u64::from(bit)
                 * div
                 * u64::from(self.system.bus().rcc.hclk_hz() / self.system.bus().rcc.pclk_hz()),
-            bit_ticks_den: 1,
+            bit_ticks_den: if id == UsartId::Lpuart1 { 256 } else { 1 },
             data_bits: width - u8::from(cr1 & usart_bit::CR1_PCE != 0),
             parity: if cr1 & usart_bit::CR1_PCE == 0 {
                 UartParity::None
@@ -301,9 +314,14 @@ impl BoardControl for NucleoG071rbSystem {
             return UartRxAccept::UnknownPort;
         }
         let gpio = &self.system.bus().gpio[0];
-        let routed = (gpio.config(gpio_reg::MODER) >> 6) & 3 == 2
-            && (gpio.config(gpio_reg::AFRL) >> 12) & 15 == 1;
-        let u = &self.system.bus().usart[UsartId::Usart2.index()];
+        let af = (gpio.config(gpio_reg::AFRL) >> 12) & 15;
+        let routed = (gpio.config(gpio_reg::MODER) >> 6) & 3 == 2 && matches!(af, 1 | 6);
+        let id = if af == 6 {
+            UsartId::Lpuart1
+        } else {
+            UsartId::Usart2
+        };
+        let u = &self.system.bus().usart[id.index()];
         if !routed || !u.rx_enabled() {
             return UartRxAccept::ReceiverDisabled;
         }
@@ -331,7 +349,7 @@ impl BoardInput for NucleoG071rbSystem {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
             buttons: vec!["B1".into()],
-            adc_channels: 0,
+            adc_channels: 0x7_8fff,
             paced_uart_ports: 1,
             reset: true,
         }
@@ -366,6 +384,17 @@ impl BoardInput for NucleoG071rbSystem {
         self.apply_inputs();
         Ok(())
     }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if channel >= 19 || (12..=14).contains(&channel) || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts.clamp(0.0, 3.3) * 1000.0 + 0.5) as u32;
+        self.host_adc[channel as usize] = Some(mv);
+        self.system.bus_mut().set_analog_input(channel, Some(mv));
+        Ok(())
+    }
     fn reset(&mut self) -> Result<(), InputError> {
         self.system.reset().map_err(InputError::InvalidArgument)?;
         self.apply_inputs();
@@ -373,6 +402,9 @@ impl BoardInput for NucleoG071rbSystem {
     }
 }
 impl BoardSignals for NucleoG071rbSystem {
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
+    }
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS
