@@ -25,6 +25,8 @@ pub mod reg {
     pub const AFRL: u32 = 0x20;
     /// AFRH offset (RM0383 §8.4).
     pub const AFRH: u32 = 0x24;
+    /// G0 bit-reset register (RM0444 GPIO chapter).
+    pub const BRR: u32 = 0x28;
 }
 
 /// GPIO lock bit (RM0383 §8.4.8).
@@ -43,6 +45,8 @@ pub struct GpioPortCapabilities {
     pub pupdr: u32,
     /// Bit n set when pad n is bonded out.
     pub pads: u16,
+    /// Whether this instance implements BRR at offset 0x28.
+    pub brr: bool,
 }
 
 /// Instance data required by the GPIO engine.
@@ -85,6 +89,7 @@ impl<P: GpioPortInstance> GpioPort<P> {
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {
             reg::MODER | reg::OSPEEDR | reg::PUPDR | reg::BSRR | reg::AFRL | reg::AFRH => u32::MAX,
+            reg::BRR => 0xffff,
             reg::OTYPER | reg::ODR => 0xffff,
             reg::LCKR => 0x1ffff,
             _ => 0,
@@ -137,7 +142,7 @@ impl<P: GpioPortInstance> GpioPort<P> {
     pub fn read_lanes(&mut self, offset: u32, lanes: u32) -> u32 {
         match offset {
             reg::IDR => self.pad_levels() as u32,
-            reg::BSRR => 0,
+            reg::BSRR | reg::BRR => 0,
             reg::LCKR => {
                 if lanes != u32::MAX && !self.locked {
                     self.phase = 0;
@@ -162,6 +167,12 @@ impl<P: GpioPortInstance> GpioPort<P> {
             let clear_bits = (value & lanes) >> 16 & 0xffff;
             self.regs[reg::ODR as usize / 4] =
                 (self.regs[reg::ODR as usize / 4] & !clear_bits) | set_bits;
+            return;
+        }
+        if offset == reg::BRR {
+            if self.id.capabilities().brr {
+                self.regs[reg::ODR as usize / 4] &= !(value & lanes & 0xffff);
+            }
             return;
         }
         if offset == reg::IDR {

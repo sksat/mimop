@@ -73,24 +73,28 @@ impl PortId {
                 ospeedr: 0x0c00_0000,
                 pupdr: 0x6400_0000,
                 pads: 0xffff,
+                brr: false,
             },
             Self::B => GpioPortCapabilities {
                 moder: 0x280,
                 ospeedr: 0xc0,
                 pupdr: 0x100,
                 pads: 0xffff,
+                brr: false,
             },
             Self::H => GpioPortCapabilities {
                 moder: 0,
                 ospeedr: 0,
                 pupdr: 0,
                 pads: 0x0003,
+                brr: false,
             },
             _ => GpioPortCapabilities {
                 moder: 0,
                 ospeedr: 0,
                 pupdr: 0,
                 pads: 0xffff,
+                brr: false,
             },
         }
     }
