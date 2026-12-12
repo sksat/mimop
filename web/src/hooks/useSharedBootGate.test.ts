@@ -48,6 +48,35 @@ describe("useSharedBootGate", () => {
     rerender();
     expect(result.current.incomingToApply).toBe(romLink);
   });
+  it("resets a lenient ROM session to the defaults a v1 link implies", () => {
+    const link = { v: 1, board: "pico" } as SharedState;
+    const { result, rerender, emu } = setup(link, { mmio: "lenient", bootRom: info });
+    expect(emu.setMmioPolicy).toHaveBeenCalledWith("strict");
+    expect(result.current.incomingToApply).toBeUndefined();
+    emu.bootConfig = { mmio: "strict", bootRom: info };
+    rerender();
+    expect(emu.clearBootRom).toHaveBeenCalledOnce();
+    expect(result.current.incomingToApply).toBeUndefined();
+    emu.bootConfig = { mmio: "strict", bootRom: null };
+    rerender();
+    expect(result.current.incomingToApply).toBe(link);
+  });
+  it("treats a field a v3 link leaves out as its default", () => {
+    const { result, rerender, emu } = setup(romLink, { mmio: "lenient", bootRom: info });
+    expect(emu.setMmioPolicy).toHaveBeenCalledWith("strict");
+    emu.bootConfig = { mmio: "strict", bootRom: info };
+    rerender();
+    expect(result.current.incomingToApply).toBe(romLink);
+  });
+  it("stays open when the user changes settings after it opened", () => {
+    const link = { v: 1, board: "pico" } as SharedState;
+    const { result, rerender, emu } = setup(link);
+    expect(result.current.incomingToApply).toBe(link);
+    emu.bootConfig = { mmio: "lenient", bootRom: null };
+    rerender();
+    expect(result.current.incomingToApply).toBe(link);
+    expect(emu.setMmioPolicy).not.toHaveBeenCalled();
+  });
   it("passes non-v3 links through untouched", () => {
     const link = { v: 2, board: "pico" } as SharedState;
     const { result, rerender, emu } = setup(link);
