@@ -161,52 +161,52 @@ firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 224221313
+ir = 215665463
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
 ticks = 500000
-ir = 223510709
+ir = 212739122
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 180804463
+ir = 176819271
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
 ticks = 500000
-ir = 208721461
+ir = 198222698
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 185373002
+ir = 181392719
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 582802558
+ir = 563862411
 firmware = "2c96d38fd592c393"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 198859031
+ir = 197406257
 firmware = "5a2f5096f0742865"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 238920985
+ir = 237452906
 firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 373091398
+ir = 371029977
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 256019091
+ir = 258018755
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
@@ -216,22 +216,22 @@ firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 298211656
+ir = 294112673
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
 ticks = 500000
-ir = 263125135
+ir = 253420231
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 205898553
+ir = 202655865
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 308845741
+ir = 300529050
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
@@ -256,7 +256,7 @@ firmware = "545a63fac63a4a0e"
 
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
-ir = 206524324
+ir = 204510527
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
