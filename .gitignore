@@ -7,6 +7,8 @@ board/nucleo-f411re/tests/firmware-hal/target/
 board/nucleo-f411re/tests/firmware-embassy/target/
 board/nucleo-g071rb/tests/firmware-hal/target/
 board/nucleo-g071rb/tests/firmware-embassy/target/
+board/blue-pill/tests/firmware-hal/target/
+board/blue-pill/tests/firmware-embassy/target/
 
 # Firmware build artifacts (rebuilt from .s sources by tests)
 soc/rp2040/tests/firmware/*.o
