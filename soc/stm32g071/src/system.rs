@@ -58,6 +58,7 @@ struct CpuBus<'a> {
     unsupported_mpu: bool,
     unsupported_scs: Option<&'static str>,
     touched_mmio: bool,
+    code_write: bool,
 }
 impl CpuBus<'_> {
     fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
@@ -130,11 +131,15 @@ impl CpuBus<'_> {
             }
             return Err(BusError::Unmapped { address: a });
         }
-        match size {
+        let result = match size {
             1 => self.bus.write8(&(), a, v as u8),
             2 => self.bus.write16(&(), a, v as u16),
             _ => self.bus.write32(&(), a, v),
+        };
+        if result.is_ok() && a < 0x4000_0000 {
+            self.code_write = true;
         }
+        result
     }
 }
 impl BusAccessor<()> for CpuBus<'_> {
@@ -184,6 +189,7 @@ pub struct Stm32g071System {
     batched_ticks: u64,
     sleep_ff_ticks: u64,
     batch_exits: u64,
+    boundary_dirty: bool,
 }
 impl Stm32g071System {
     pub fn new(hse_hz: Option<u32>) -> Self {
@@ -207,24 +213,29 @@ impl Stm32g071System {
             batched_ticks: 0,
             sleep_ff_ticks: 0,
             batch_exits: 0,
+            boundary_dirty: true,
         }
     }
     pub fn cpu(&self) -> &CpuState<CortexM0Plus> {
         &self.cpu
     }
     pub fn cpu_mut(&mut self) -> &mut CpuState<CortexM0Plus> {
+        self.boundary_dirty = true;
         &mut self.cpu
     }
     pub fn bus(&self) -> &Stm32g071Bus {
         &self.bus
     }
     pub fn bus_mut(&mut self) -> &mut Stm32g071Bus {
+        self.boundary_dirty = true;
+        self.bus.invalidate_event_cache();
         &mut self.bus
     }
     pub fn scs(&self) -> &Scs<32> {
         &self.scs
     }
     pub fn scs_mut(&mut self) -> &mut Scs<32> {
+        self.boundary_dirty = true;
         &mut self.scs
     }
     pub fn current_tick(&self) -> Tick {
@@ -325,6 +336,7 @@ impl Stm32g071System {
         self.event = false;
         self.observed_nvic_pending = 0;
         self.observed_scb_pending = 0;
+        self.boundary_dirty = true;
         self.sample_irqs();
         Ok(())
     }
@@ -432,6 +444,16 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
+        if !self.boundary_dirty
+            && !self.sleeping
+            && self.scs.systick.next_fire() > self.tick.0
+            && self.bus.next_event().is_none_or(|due| due > self.tick)
+            && self.scs.highest_pending(self.cpu.primask).is_none()
+        {
+            self.bus.set_tick(self.tick);
+            return false;
+        }
+        self.boundary_dirty = false;
         if self.scs.peek(0xe000_ed10, self.tick.0).unwrap_or(0) & 0x06 != 0 {
             self.halt = Some("unsupported STM32G071 SCB SCR sleep control".into());
             return false;
@@ -483,17 +505,19 @@ impl Stm32g071System {
             unsupported_mpu: false,
             unsupported_scs: None,
             touched_mmio: false,
+            code_write: false,
         };
-        let decoded = if let Some((insn, width)) = self.cache.lookup(pc) {
-            Ok((insn.clone(), width))
+        let entry = self.cache.entry_mut(pc);
+        let result = if entry.matches(pc) {
+            let (insn, width, _) = entry.decoded();
+            v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
         } else {
-            v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).inspect(|(insn, width)| {
-                self.cache.insert(pc, insn.clone(), *width);
+            v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).and_then(|(insn, width)| {
+                entry.fill(pc, insn, width);
+                let (insn, width, _) = entry.decoded();
+                v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
             })
         };
-        let result = decoded.and_then(|(insn, width)| {
-            v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), &insn, width)
-        });
         let touched = wrapper.touched_mmio;
         if wrapper.unsupported_mpu {
             self.halt = Some("unsupported STM32G071 MPU ENABLE".into());
@@ -513,7 +537,92 @@ impl Stm32g071System {
             self.halt = Some(s);
         }
         self.tick.0 += 1;
+        self.boundary_dirty |= touched || requested || before_mask != self.cpu.primask;
         touched || requested || before_mask != self.cpu.primask || self.halt.is_some()
+    }
+    fn execute_batch(&mut self, end: u64) {
+        if self.cache_epoch != self.bus.code_epoch() {
+            self.cache.invalidate_all();
+            self.cache_epoch = self.bus.code_epoch();
+        }
+        let mut wrapper = CpuBus {
+            bus: &mut self.bus,
+            scs: &mut self.scs,
+            mpu: &mut self.mpu,
+            now: self.tick.0,
+            ipsr: self.cpu.ipsr,
+            unsupported_mpu: false,
+            unsupported_scs: None,
+            touched_mmio: false,
+            code_write: false,
+        };
+        let mut exit_result = None;
+        while self.tick.0 < end {
+            let pc = self.cpu.pc;
+            let before_mask = self.cpu.primask;
+            wrapper.now = self.tick.0;
+            let entry = self.cache.entry_mut(pc);
+            let result = if entry.matches(pc) {
+                let (insn, width, full) = entry.decoded();
+                (
+                    v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width),
+                    full,
+                )
+            } else {
+                match v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()) {
+                    Ok((insn, width)) => {
+                        entry.fill(pc, insn, width);
+                        let (insn, width, full) = entry.decoded();
+                        (
+                            v6m::execute::execute_decoded(
+                                &mut self.cpu,
+                                &mut wrapper,
+                                &(),
+                                insn,
+                                width,
+                            ),
+                            full,
+                        )
+                    }
+                    Err(e) => (Err(e), true),
+                }
+            };
+            self.executed += 1;
+            if result.0.is_err()
+                || result.1
+                    && (wrapper.touched_mmio
+                        || wrapper.code_write
+                        || self.cpu.has_requests()
+                        || before_mask != self.cpu.primask
+                        || wrapper.unsupported_mpu
+                        || wrapper.unsupported_scs.is_some())
+            {
+                exit_result = Some(result.0);
+                break;
+            }
+            self.tick.0 += 1;
+        }
+        let unsupported_mpu = wrapper.unsupported_mpu;
+        let unsupported_scs = wrapper.unsupported_scs;
+        if let Some(result) = exit_result {
+            if unsupported_mpu {
+                self.halt = Some("unsupported STM32G071 MPU ENABLE".into());
+            }
+            if let Some(s) = unsupported_scs {
+                self.halt = Some(format!("unsupported STM32G071 {s}"));
+            }
+            if self.cpu.has_requests() {
+                self.requests();
+            }
+            if let Err(e) = result {
+                self.fault(format!("CPU fault {e:?}"));
+            }
+            if let Some(s) = self.bus.take_halt_reason() {
+                self.halt = Some(s);
+            }
+            self.boundary_dirty = true;
+            self.tick.0 += 1;
+        }
     }
     pub fn step_one(&mut self) -> bool {
         if self.service_boundary() {
@@ -549,12 +658,7 @@ impl Stm32g071System {
                 continue;
             }
             let before = self.tick.0;
-            loop {
-                let exit = self.execute_cached();
-                if exit || self.tick.0 >= end {
-                    break;
-                }
-            }
+            self.execute_batch(end);
             self.batched_ticks += self.tick.0 - before;
             self.batch_exits += 1;
             self.service_boundary();
@@ -570,6 +674,7 @@ impl Stm32g071System {
         self.batch_exits
     }
     pub fn inject_rx_on_pin(&mut self, port: crate::gpio::PortId, pin: usize, data: u16) -> bool {
+        self.boundary_dirty = true;
         self.bus.inject_rx_on_pin(port, pin, data, self.tick)
     }
     pub fn push_rx_on_pin(
@@ -579,6 +684,7 @@ impl Stm32g071System {
         data: u16,
         at: Tick,
     ) -> bool {
+        self.boundary_dirty = true;
         self.bus.push_rx_on_pin(port, pin, data, at)
     }
     pub fn push_rx_error_on_pin(
@@ -589,6 +695,7 @@ impl Stm32g071System {
         error: essiun_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
+        self.boundary_dirty = true;
         self.bus.push_rx_error_on_pin(port, pin, data, error, at)
     }
 }

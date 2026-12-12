@@ -61,6 +61,8 @@ pub struct Stm32g071Bus {
     tick: Tick,
     dma_last_tick: u64,
     code_epoch: u64,
+    next_due: std::cell::Cell<Option<Option<Tick>>>,
+    pad_dirty: bool,
 }
 impl Stm32g071Bus {
     pub const fn syscfg_writable_mask(offset: u32) -> u32 {
@@ -150,6 +152,8 @@ impl Stm32g071Bus {
             tick: Tick(0),
             dma_last_tick: 0,
             code_epoch: 0,
+            next_due: std::cell::Cell::new(None),
+            pad_dirty: true,
         };
         bus.tim[6].write(crate::tim::reg::ARR, 0xffff, u32::MAX, Tick(0));
         bus
@@ -164,6 +168,9 @@ impl Stm32g071Bus {
     }
     pub(crate) fn code_epoch(&self) -> u64 {
         self.code_epoch
+    }
+    pub(crate) fn invalidate_event_cache(&self) {
+        self.next_due.set(None);
     }
     /// SRAM and externally driven wires survive SYSRESETREQ (RM0444 reset domain).
     pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
@@ -196,10 +203,16 @@ impl Stm32g071Bus {
     }
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
         self.gpio[port.index()].set_external(pin, level);
+        self.next_due.set(None);
+        self.pad_dirty = true;
         self.sample_timer_inputs();
         self.sample_exti_edges();
     }
     pub fn sample_exti_edges(&mut self) {
+        if !self.pad_dirty {
+            return;
+        }
+        self.pad_dirty = false;
         self.exti
             .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
     }
@@ -233,12 +246,14 @@ impl Stm32g071Bus {
             return false;
         };
         self.usart[i].inject_rx(data, now);
+        self.next_due.set(None);
         true
     }
     pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
         let Some(i) = self.routed_rx(port, pin) else {
             return false;
         };
+        self.next_due.set(None);
         self.usart[i].push_rx(data, at)
     }
     pub fn push_rx_error_on_pin(
@@ -252,6 +267,7 @@ impl Stm32g071Bus {
         let Some(i) = self.routed_rx(port, pin) else {
             return false;
         };
+        self.next_due.set(None);
         self.usart[i].push_rx_error(data, error, at)
     }
     pub fn halt_reason(&self) -> Option<&str> {
@@ -264,11 +280,16 @@ impl Stm32g071Bus {
         self.tick
     }
     pub fn set_tick(&mut self, now: Tick) {
+        let due = self.next_event();
         self.tick = now;
+        if due.is_none_or(|due| due > now) {
+            return;
+        }
         for timer in &mut self.tim {
             timer.sync(now);
         }
         self.route_timer_outputs();
+        self.pad_dirty = true;
         self.sample_timer_inputs();
         for u in &mut self.usart {
             u.sync(now);
@@ -278,6 +299,7 @@ impl Stm32g071Bus {
             self.dma_last_tick = now.0;
             dma_channel::service(self, 0)
         }
+        self.next_due.set(None);
     }
     fn route_tx(&mut self) {
         for i in 0..3 {
@@ -385,13 +407,17 @@ impl Stm32g071Bus {
         self.rcc.pclk_hz()
     }
     pub fn next_event(&self) -> Option<Tick> {
+        if let Some(cached) = self.next_due.get() {
+            return cached;
+        }
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0)
             && (0..7).any(|i| {
                 let ccr = self.dma.read(8 + i * 20);
                 ccr & 1 != 0 && (ccr & (1 << 14) != 0 || self.request(0, i as usize))
             });
         let dma_due = dma_due.then_some(Tick(self.tick.0 + 1));
-        self.usart
+        let next = self
+            .usart
             .iter()
             .filter_map(Usart::next_event)
             .chain(dma_due)
@@ -401,7 +427,9 @@ impl Stm32g071Bus {
                     .flatten()
                     .min()
             }))
-            .min()
+            .min();
+        self.next_due.set(Some(next));
+        next
     }
     pub fn snapshot_bytes(&self) -> (Vec<u8>, Vec<u8>) {
         (self.flash.clone(), self.sram.clone())
@@ -574,6 +602,9 @@ impl Stm32g071Bus {
     }
     fn read_access(&mut self, address: u32, size: usize) -> Result<u32, BusError> {
         let target = Self::check(address, size, BusAccessKind::Read)?;
+        if matches!(target, Target::Usart(..) | Target::Tim(..)) {
+            self.next_due.set(None);
+        }
         let (word, shift) = match target {
             Target::Flash(o) => return Ok(read_bytes(&self.flash, o, size)),
             Target::Sram(o) => return Ok(read_bytes(&self.sram, o, size)),
@@ -662,6 +693,12 @@ impl Stm32g071Bus {
     }
     fn write_access(&mut self, address: u32, size: usize, value: u32) -> Result<(), BusError> {
         let target = Self::check(address, size, BusAccessKind::Write)?;
+        if !matches!(target, Target::Flash(_) | Target::Sram(_)) {
+            self.next_due.set(None);
+        }
+        if matches!(target, Target::Gpio(..) | Target::Rcc(..) | Target::Tim(..)) {
+            self.pad_dirty = true;
+        }
         let lanes = lane_mask(address, size);
         let shifted = value << ((address & 3) * 8);
         match target {
