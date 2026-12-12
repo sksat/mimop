@@ -66,6 +66,54 @@ pub struct Stm32g071Bus {
     pad_dirty: bool,
 }
 impl Stm32g071Bus {
+    fn memory_offset(address: u32, base: u32, len: usize, size: usize) -> Option<usize> {
+        let offset = address.wrapping_sub(base);
+        (offset <= (len - size) as u32 && address & (size as u32 - 1) == 0)
+            .then_some(offset as usize)
+    }
+
+    pub(crate) fn read_memory_fast(&self, address: u32, size: usize) -> Option<u32> {
+        let flash = Self::memory_offset(address, 0, m::FLASH_SIZE, size)
+            .or_else(|| Self::memory_offset(address, m::FLASH_BASE, m::FLASH_SIZE, size));
+        let (bytes, offset) = if let Some(offset) = flash {
+            (&self.flash[..], offset)
+        } else {
+            (
+                &self.sram[..],
+                Self::memory_offset(address, m::SRAM_BASE, m::SRAM_SIZE, size)?,
+            )
+        };
+        Some(match size {
+            1 => u32::from(bytes[offset]),
+            2 => u32::from(u16::from_le_bytes(
+                bytes[offset..offset + 2].try_into().unwrap(),
+            )),
+            4 => u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()),
+            _ => unreachable!(),
+        })
+    }
+
+    pub(crate) fn write_sram_fast(&mut self, address: u32, size: usize, value: u32) -> bool {
+        let Some(offset) = Self::memory_offset(address, m::SRAM_BASE, m::SRAM_SIZE, size) else {
+            return false;
+        };
+        let bytes = value.to_le_bytes();
+        self.sram[offset] = bytes[0];
+        if size >= 2 {
+            self.sram[offset + 1] = bytes[1];
+        }
+        if size == 4 {
+            self.sram[offset + 2] = bytes[2];
+            self.sram[offset + 3] = bytes[3];
+        }
+        let end = address + size as u32;
+        self.sram_writes = Some(match self.sram_writes {
+            Some((start, old_end)) => (start.min(address), old_end.max(end)),
+            None => (address, end),
+        });
+        true
+    }
+
     pub const fn syscfg_writable_mask(offset: u32) -> u32 {
         match offset {
             0 => 0x01ff_07fb,
@@ -606,6 +654,9 @@ impl Stm32g071Bus {
         Ok(t)
     }
     fn read_access(&mut self, address: u32, size: usize) -> Result<u32, BusError> {
+        if let Some(value) = self.read_memory_fast(address, size) {
+            return Ok(value);
+        }
         let target = Self::check(address, size, BusAccessKind::Read)?;
         if matches!(target, Target::Usart(..) | Target::Tim(..)) {
             self.next_due.set(None);
@@ -697,6 +748,9 @@ impl Stm32g071Bus {
         Ok((word >> shift) & low_mask(size))
     }
     fn write_access(&mut self, address: u32, size: usize, value: u32) -> Result<(), BusError> {
+        if self.write_sram_fast(address, size, value) {
+            return Ok(());
+        }
         let target = Self::check(address, size, BusAccessKind::Write)?;
         if !matches!(target, Target::Flash(_) | Target::Sram(_)) {
             self.next_due.set(None);
@@ -1137,16 +1191,20 @@ impl BusAccessor<()> for Stm32g071Bus {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        Self::check(
-            address,
-            match width {
-                AccessWidth::Byte => 1,
-                AccessWidth::HalfWord => 2,
-                AccessWidth::Word => 4,
-            },
-            kind,
-        )
-        .map(|_| ())
+        let size = match width {
+            AccessWidth::Byte => 1,
+            AccessWidth::HalfWord => 2,
+            AccessWidth::Word => 4,
+        };
+        if match kind {
+            BusAccessKind::Read => self.read_memory_fast(address, size).is_some(),
+            BusAccessKind::Write => {
+                Self::memory_offset(address, m::SRAM_BASE, m::SRAM_SIZE, size).is_some()
+            }
+        } {
+            return Ok(());
+        }
+        Self::check(address, size, kind).map(|_| ())
     }
     fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
         self.read_access(address, 1).map(|v| v as u8)
@@ -1198,4 +1256,28 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
     }
     fn dma_irq_dirty(&mut self) {}
     fn transfer_complete(&mut self, _: usize, _: usize) {}
+}
+
+#[cfg(test)]
+mod memory_fast_path_contract {
+    use super::*;
+
+    #[test]
+    fn sram_write_range_covers_disjoint_stores_and_resets_on_take() {
+        let mut bus = Stm32g071Bus::new(None);
+        assert_eq!(bus.take_sram_writes(), None);
+        bus.write32(&(), m::SRAM_BASE + 0x100, 0x1234_5678).unwrap();
+        bus.write8(&(), m::SRAM_BASE + 0x10, 0xaa).unwrap();
+        bus.write16(&(), m::SRAM_BASE + 0x180, 0xbbcc).unwrap();
+        assert_eq!(
+            bus.take_sram_writes(),
+            Some((m::SRAM_BASE + 0x10, m::SRAM_BASE + 0x182))
+        );
+        assert_eq!(bus.take_sram_writes(), None);
+        bus.write8(&(), m::SRAM_BASE + 0x20, 0xdd).unwrap();
+        assert_eq!(
+            bus.take_sram_writes(),
+            Some((m::SRAM_BASE + 0x20, m::SRAM_BASE + 0x21))
+        );
+    }
 }

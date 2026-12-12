@@ -216,11 +216,13 @@ impl DecodeCache {
             self.invalidate_all();
             return;
         }
-        for pc in (first..end).step_by(2) {
+        let mut pc = first;
+        while pc < end {
             let entry = &mut self.entries[Self::index(pc)];
             if entry.tag == pc {
                 entry.tag = u32::MAX;
             }
+            pc = pc.saturating_add(2);
         }
     }
 
@@ -359,5 +361,13 @@ mod tests {
         cache.insert(0x0800_0000, DecodedInsn::Nop, 2);
         cache.invalidate_range(0x2000_0000, 0x2000_3000);
         assert!(cache.lookup(0x0800_0000).is_none());
+    }
+
+    #[test]
+    fn range_at_top_of_address_space_terminates() {
+        let mut cache = DecodeCache::new();
+        cache.insert(0xffff_fffc, DecodedInsn::Nop, 2);
+        cache.invalidate_range(0xffff_fffe, u32::MAX);
+        assert!(cache.lookup(0xffff_fffc).is_none());
     }
 }

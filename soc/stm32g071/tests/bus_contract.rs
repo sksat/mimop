@@ -1,4 +1,4 @@
-use essiun_core::bus::{BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_stm32g071::bus::Stm32g071Bus;
 
 #[test]
@@ -17,6 +17,53 @@ fn memory_bounds_and_boot_alias() {
         b.read8(&(), 0x2000_9000),
         Err(BusError::Unmapped { .. })
     ));
+}
+
+#[test]
+fn flash_alias_and_sram_lanes_at_window_edges() {
+    let mut b = Stm32g071Bus::new(None);
+    b.load_flash(0, &[0x12, 0x34, 0x56, 0x78]);
+    b.load_flash(128 * 1024 - 4, &[0x9a, 0xbc, 0xde, 0xf0]);
+    for base in [0, 0x0800_0000] {
+        assert_eq!(b.read8(&(), base + 1), Ok(0x34));
+        assert_eq!(b.read16(&(), base + 2), Ok(0x7856));
+        assert_eq!(b.read32(&(), base + 128 * 1024 - 4), Ok(0xf0de_bc9a));
+        assert!(matches!(
+            b.read32(&(), base + 128 * 1024 - 2),
+            Err(BusError::Alignment { .. })
+        ));
+        assert!(matches!(
+            b.read8(&(), base + 128 * 1024),
+            Err(BusError::Unmapped { .. })
+        ));
+    }
+    let base = 0x2000_0000;
+    b.write32(&(), base, 0x1234_5678).unwrap();
+    b.write16(&(), base + 2, 0xabcd).unwrap();
+    b.write8(&(), base + 1, 0xef).unwrap();
+    assert_eq!(b.read32(&(), base), Ok(0xabcd_ef78));
+    b.write32(&(), base + 36 * 1024 - 4, 0x8765_4321).unwrap();
+    assert_eq!(b.read32(&(), base + 36 * 1024 - 4), Ok(0x8765_4321));
+    assert!(matches!(
+        b.write16(&(), base + 36 * 1024 - 1, 0),
+        Err(BusError::Alignment { .. })
+    ));
+    assert!(matches!(
+        b.write8(&(), base + 36 * 1024, 0),
+        Err(BusError::Unmapped { .. })
+    ));
+    assert_eq!(
+        b.probe(
+            &(),
+            base + 36 * 1024 - 2,
+            AccessWidth::Word,
+            BusAccessKind::Read
+        ),
+        Err(BusError::Alignment {
+            address: base + 36 * 1024 - 2,
+            width: AccessWidth::Word
+        })
+    );
 }
 
 #[test]

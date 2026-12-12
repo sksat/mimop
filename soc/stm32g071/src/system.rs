@@ -62,6 +62,9 @@ struct CpuBus<'a> {
 }
 impl CpuBus<'_> {
     fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
+        if let Some(value) = self.bus.read_memory_fast(a, size) {
+            return Ok(value);
+        }
         self.touched_mmio |= a >= 0x4000_0000;
         if (0x4000_0000..0xe000_0000).contains(&a) {
             self.bus.set_tick(Tick(self.now));
@@ -95,6 +98,10 @@ impl CpuBus<'_> {
         }
     }
     fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), BusError> {
+        if self.bus.write_sram_fast(a, size, v) {
+            self.code_write = true;
+            return Ok(());
+        }
         self.touched_mmio |= a >= 0x4000_0000;
         if (0x4000_0000..0xe000_0000).contains(&a) {
             self.bus.set_tick(Tick(self.now));
