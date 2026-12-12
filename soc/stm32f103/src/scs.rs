@@ -38,8 +38,11 @@ pub struct Scs {
     cfsr: u32,
     hfsr: u32,
     dfsr: u32,
-    // MMFAR and BFAR share storage, so their validity bits are mutually exclusive.
-    mmfar: u32,
+    // Cortex-M3 implements MMFAR and BFAR as one physical register, so MMARVALID
+    // and BFARVALID are mutually exclusive (ARMv7-M ARM B3.2.17–18,
+    // Cortex-M3 DGUG §4.3.13–14).
+    #[serde(rename = "mmfar")]
+    fault_address: u32,
     // ACTLR.DISMCYCINT, DISDEFWBUF and DISFOLD are stored only. Instruction
     // timing has no pipeline, folding or deferred stores (PM0056 §4).
     actlr: u32,
@@ -111,7 +114,7 @@ impl Scs {
             cfsr: 0,
             hfsr: 0,
             dfsr: 0,
-            mmfar: 0,
+            fault_address: 0,
             actlr: 0,
             demcr: 0,
             dwt_ctrl: 0,
@@ -319,7 +322,7 @@ impl Scs {
     pub(crate) fn latch_fault(&mut self, cfsr: u32, bfar: Option<u32>, forced: bool) {
         self.cfsr |= cfsr;
         if let Some(address) = bfar {
-            self.mmfar = address;
+            self.fault_address = address;
             self.cfsr &= !(1 << 7);
             self.cfsr |= 1 << 15;
         }
@@ -455,8 +458,8 @@ impl Scs {
             0xd28 => self.cfsr,
             0xd2c => self.hfsr,
             0xd30 => self.dfsr,
-            0xd34 => self.mmfar,
-            0xd38 => self.mmfar,
+            0xd34 => self.fault_address,
+            0xd38 => self.fault_address,
             0xd3c => 0,
             // No MPU on medium-density F103 (DDI 0403E B3.5.5, DREGION=0).
             0xd90..=0xdb8 if offset & 3 == 0 => 0,
@@ -525,8 +528,8 @@ impl Scs {
             0xd28 => self.cfsr &= !value,
             0xd2c => self.hfsr &= !value,
             0xd30 => self.dfsr &= !value,
-            0xd34 => self.mmfar = value,
-            0xd38 => self.mmfar = value,
+            0xd34 => self.fault_address = value,
+            0xd38 => self.fault_address = value,
             0x008 => self.actlr = value & 7,
             _ if address == 0xe000_1fb0 => {}
             _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
@@ -586,6 +589,26 @@ mod tests {
         assert!(!scs.any_pending());
         scs.write(0xe000_ed24, 1 << 13 | 1 << 16).unwrap();
         assert!(scs.any_pending());
+    }
+    #[test]
+    fn mmfar_and_bfar_are_one_physical_register() {
+        const MMFAR: u32 = 0xe000_ed34;
+        const BFAR: u32 = 0xe000_ed38;
+        const MMARVALID: u32 = 1 << 7;
+        const BFARVALID: u32 = 1 << 15;
+
+        let mut scs = Scs::new();
+        scs.write(BFAR, 0x2000_0010).unwrap();
+        assert_eq!(scs.read(MMFAR), Ok(0x2000_0010));
+        scs.write(MMFAR, 0x2000_0020).unwrap();
+        assert_eq!(scs.read(BFAR), Ok(0x2000_0020));
+
+        scs.cfsr = MMARVALID;
+        let addr = 0x2000_0030;
+        scs.latch_fault(0, Some(addr), false);
+        assert_eq!(scs.cfsr & (MMARVALID | BFARVALID), BFARVALID);
+        assert_eq!(scs.read(MMFAR), Ok(addr));
+        assert_eq!(scs.read(BFAR), Ok(addr));
     }
     #[test]
     fn shcsr_active_bits_support_context_restore_writes() {
