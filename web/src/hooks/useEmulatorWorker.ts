@@ -243,6 +243,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   }
   const boot = useBootChannel(send, bootSessionRef);
   const { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice, clearReady, clearWarnings } = boot;
+  // The worker message handler outlives renders, so it reads the config through a ref.
+  const bootRomConfiguredRef = useRef(false);
+  useEffect(() => { bootRomConfiguredRef.current = bootConfig.bootRom !== null; }, [bootConfig.bootRom]);
 
   const forceStopScenario = useCallback((fatalEvent?: Extract<WorkerEvent, { type: "scenario_fatal" }>) => {
     clearScenarioStopTimer();
@@ -518,7 +521,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
             setLoading(false);
             setLoaded(false);
             setLoadErrorKind("load");
-            setLoadError(firmwareLoadError(lastLoadRef.current?.name ?? "firmware", event.message, bootConfig.bootRom !== null));
+            setLoadError(firmwareLoadError(lastLoadRef.current?.name ?? "firmware", event.message, bootRomConfiguredRef.current));
           } else {
             setError(event.message);
           }

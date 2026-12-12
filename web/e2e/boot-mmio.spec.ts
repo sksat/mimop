@@ -60,6 +60,18 @@ test("lenient MMIO reloads a sample and displays its live badge", async ({ page 
   await expect(page.locator(".tick-display .tick-value").first()).toHaveText("0");
 });
 
+test("a RAM-only ELF under ROM boot explains how to load it", async ({ page }) => {
+  test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByText("Boot & MMIO", { exact: true }).click();
+  await page.getByLabel("Boot ROM file").setInputFiles(syntheticRom());
+  await expect(page.getByText(/Unknown ROM/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample!.id);
+  await page.getByRole("button", { name: "Load sample" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "rp2040-blink" })).toContainText("switch Boot mode to Direct ELF");
+});
+
 test("v3 MMIO link applies settings without starting firmware", async ({ page }) => {
   await page.goto("/#v=3&board=pico&mmio=lenient&speed=unlimited");
   await page.getByText("Boot & MMIO", { exact: true }).click();
