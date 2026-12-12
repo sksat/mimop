@@ -322,6 +322,18 @@ impl<G: NvicGeometry> Default for Nvic<G> {
 }
 
 #[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct FourWords;
+
+#[cfg(test)]
+impl NvicGeometry for FourWords {
+    type Words = [u32; 4];
+    type Priorities = [u8; 97];
+    const IRQ_COUNT: usize = 97;
+    const IMPLEMENTED: Self::Words = [u32::MAX, u32::MAX, u32::MAX, 1];
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -352,15 +364,6 @@ mod tests {
         assert!(nvic.line_level(1));
         nvic.repend_held();
         assert!(nvic.is_pending(1));
-    }
-
-    struct FourWords;
-
-    impl NvicGeometry for FourWords {
-        type Words = [u32; 4];
-        type Priorities = [u8; 97];
-        const IRQ_COUNT: usize = 97;
-        const IMPLEMENTED: Self::Words = [u32::MAX, u32::MAX, u32::MAX, 1];
     }
 
     #[test]

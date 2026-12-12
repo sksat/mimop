@@ -2,6 +2,7 @@
 pub mod adc;
 pub mod af;
 pub mod bus;
+pub mod chip;
 pub mod cpu;
 pub mod cpu_bus;
 pub mod dbgmcu;

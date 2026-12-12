@@ -1281,6 +1281,7 @@ name = "essiun-stm32-mainline"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-cortex-m",
  "serde",
 ]
 

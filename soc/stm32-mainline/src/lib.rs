@@ -1,7 +1,27 @@
 //! ARMv7-M SoC glue shared by STM32F411 and STM32F103, with STM32F446 next.
-//! The NVIC and execution path counters live here. Each SoC retains its
-//! interrupt geometry, bus decode and scheduling.
+//! The NVIC, system control registers, sleep state, exception arbitration and
+//! execution path counters live here. Each SoC retains its interrupt geometry,
+//! bus decode, exception delivery and scheduling.
 
+use essiun_cortex_m::mainline::MainlineProfile;
+
+pub mod exception;
 pub mod nvic;
 #[doc(hidden)]
 pub mod path_counters;
+pub mod scs;
+pub mod sleep;
+
+/// Core and integration choices for an STM32 Mainline SoC.
+pub trait MainlineChip: 'static {
+    /// Instruction-set profile executed by the core.
+    type Profile: MainlineProfile;
+    /// External interrupt positions from the SoC vector table.
+    type Irqs: nvic::NvicGeometry + std::fmt::Debug + Clone;
+    /// Core-revision SCS registers, shared by every SoC with that core.
+    type Core: scs::CoreScs<Profile = Self::Profile>;
+    /// SYST_CALIB is independent of the running HCLK/8 reference.
+    const SYSTICK_CALIB: u32;
+    /// Whether the MPU window reads as zero and ignores writes.
+    const MPU_RAZ_WI: bool;
+}

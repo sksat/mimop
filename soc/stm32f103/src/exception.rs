@@ -1,4 +1,4 @@
-//! STM32F103 exception arbitration and delivery (DDI 0403E B1.5).
+//! STM32F103 exception delivery (DDI 0403E B1.5).
 use crate::{bus::Stm32f103Bus, cpu::CpuState, cpu_bus::CpuBus, scs::Scs};
 use essiun_core::bus::{BusAccessor, BusError};
 use essiun_cortex_m::mainline::{
@@ -11,44 +11,8 @@ use essiun_cortex_m::mainline::{
     state::ExecMode,
 };
 
-/// Compute the current preemption ceiling from active handlers and masks.
-pub(crate) fn execution_priority(cpu: &CpuState, scs: &Scs) -> i16 {
-    execution_priority_with(cpu, scs, true)
-}
-
-fn execution_priority_with(cpu: &CpuState, scs: &Scs, honour_primask: bool) -> i16 {
-    let mut priority = scs
-        .active_exceptions()
-        .map(|n| scs.group_priority(scs.priority(n)))
-        .min()
-        .unwrap_or(256);
-    if honour_primask && cpu.primask {
-        priority = priority.min(0);
-    }
-    if cpu.basepri != 0 {
-        priority = priority.min(scs.group_priority(cpu.basepri as i16));
-    }
-    if cpu.faultmask {
-        priority = priority.min(-1);
-    }
-    priority
-}
-
-/// Select the highest-priority exception eligible to preempt.
-pub(crate) fn choose(cpu: &CpuState, scs: &Scs) -> Option<u16> {
-    let execution = execution_priority(cpu, scs);
-    scs.pending_exceptions()
-        .filter(|&n| scs.group_priority(scs.priority(n)) < execution)
-        .min_by_key(|&n| (scs.priority(n), n))
-}
-
-/// WFI wake ignores PRIMASK but retains BASEPRI and FAULTMASK (DDI 0403E B1.5.19).
-pub(crate) fn choose_for_wake(cpu: &CpuState, scs: &Scs) -> Option<u16> {
-    let priority = execution_priority_with(cpu, scs, false);
-    scs.pending_exceptions()
-        .filter(|&n| scs.group_priority(scs.priority(n)) < priority)
-        .min_by_key(|&n| (scs.priority(n), n))
-}
+pub(crate) use essiun_stm32_mainline::exception::choose;
+use essiun_stm32_mainline::exception::execution_priority;
 
 fn vector(bus: &mut Stm32f103Bus, scs: &mut Scs, n: u16) -> Result<(u16, u32), String> {
     let address = scs.vtor().wrapping_add(u32::from(n) * 4);
