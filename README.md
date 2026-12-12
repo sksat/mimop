@@ -33,7 +33,7 @@ builds firmware you can load there.
 | RP2350 | 2× Cortex-M33 (ARMv8-M Mainline), ARM mode only. **RISC-V (Hazard3) is not supported yet.** | Raspberry Pi Pico 2 (`pico2`), Seeeduino XIAO RP2350 (`xiao-rp2350`) |
 | ATmega328P | AVR (8-bit) | Arduino UNO (`arduino-uno`) |
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
-| STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`) |
+| STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
 
 ### Support matrix
 

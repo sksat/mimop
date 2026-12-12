@@ -252,6 +252,10 @@ jobs:
         run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
         run: cargo test --release --locked -p essiun-stm32f411 -p essiun-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
+      - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
+        run: |
+          cargo test --release --locked -p essiun-stm32g071 --test batch_equivalence
+          cargo test --release --locked -p essiun-nucleo-g071rb --test board_e2e
 
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
