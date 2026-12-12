@@ -1,5 +1,5 @@
 import type { RecordedInput } from "./types";
-import { replayFlags, type LiveBoot } from "../boot/bootConfig";
+import { replayFlags, type LiveBoot } from "../boot/bootConfig.ts";
 
 const printable = (bytes: number[]) => bytes.every((b) => (b >= 32 && b <= 126) || b === 10 || b === 13 || b === 9);
 const text = (bytes: number[]) => String.fromCharCode(...bytes);
