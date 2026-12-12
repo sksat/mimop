@@ -1,0 +1,122 @@
+//! STM32F446 silicon tables.
+use crate::{af::Signal, gpio::PortId, rcc, tim::TimId, usart::UsartId};
+use essiun_stm32_mainline::MainlineChip;
+pub use essiun_stm32f411::chip::F4Chip;
+use essiun_stm32f411::{
+    af, dma_map,
+    rcc::{AuxPll, Registers},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stm32f446;
+impl MainlineChip for Stm32f446 {
+    type Profile = essiun_cortex_m::mainline::CortexM4F;
+    type Irqs = crate::nvic::Stm32f446Irqs;
+    type Core = essiun_stm32_mainline::scs::CortexM4r0p1Scs;
+    const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
+    // RM0390 §10.1.2 specifies a fixed calibration independent of SYSCLK.
+    const SYSTICK_CALIB: u32 = 18750;
+    const MPU_RAZ_WI: bool = false;
+}
+
+const ODEN: u32 = 1 << 16;
+const ODSWEN: u32 = 1 << 17;
+const OD: u32 = ODEN | ODSWEN;
+
+impl F4Chip for Stm32f446 {
+    const NAME: &'static str = "Stm32f446";
+    const STATE_ID: &'static str = "essiun-stm32f446";
+    const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F446_STATE_SCHEMA_VERSION;
+    const FLASH_SIZE: u32 = crate::memory_map::FLASH_SIZE;
+    // SRAM2 starts immediately after the 112 KiB SRAM1 at 0x2001_c000.
+    const SRAM_SIZE: u32 = crate::memory_map::SRAM_SIZE;
+    const ADC1_SIZE: u32 = 0x100;
+    const RESET_VALUES: &'static [(u32, u32)] = crate::lenient_reset_values::RESET_VALUES;
+    fn unmodelled_silicon(address: u32) -> bool {
+        crate::silicon_map::unmodelled_silicon(address)
+    }
+
+    type RccRegisters = Registers<38>;
+    const RCC_RESET: Self::RccRegisters = rcc::RESET;
+    fn rcc_writable_mask(offset: u32) -> u32 {
+        rcc::mask(offset)
+    }
+    const AUX_PLL: Option<AuxPll> = Some(AuxPll {
+        config_offset: rcc::reg::PLLSAICFGR,
+        enable: 1 << 28,
+        ready: 1 << 29,
+    });
+    const MAX_SYSCLK_HZ: u32 = 180_000_000;
+    fn pll_r(cfg: u32) -> Option<u32> {
+        Some(cfg >> 28 & 7)
+    }
+
+    const PWR_CR_RESET: u32 = 0xc000;
+    const PWR_WRITABLE: [u32; 2] = [0x003f_efff, 0x000c_0380];
+    // UDRDY requires a Stop exit, not just UDEN (RM0390 §5.4.2).
+    const PWR_CSR_W1C: u32 = 3 << 18;
+    fn pwr_cr_write(old: u32, new: u32, rcc: Option<&rcc::Rcc>) -> u32 {
+        // RM0390 §5.1.3 and §5.4.1 require HSI/HSE and ODRDY before switching.
+        if rcc.is_some_and(|r| r.read(rcc::reg::CFGR) & (1 << 3) != 0) {
+            (new & !OD) | (old & OD)
+        } else if old & new & ODEN == 0 {
+            new & !ODSWEN
+        } else {
+            new
+        }
+    }
+    fn pwr_ready(cr: u32, pll_on: bool) -> u32 {
+        (cr & OD) | (u32::from(pll_on) << 14)
+    }
+    // RM0390 §3.4.1, Table 5 at 2.7–3.6 V. Scale 3 applies with PLL off.
+    fn voltage_limit_hz(cr: u32, pll_on: bool) -> u32 {
+        let scale = if pll_on { cr >> 14 & 3 } else { 1 };
+        match (scale, cr & OD == OD) {
+            (3, true) => 180_000_000,
+            (3, false) | (2, true) => 168_000_000,
+            (2, false) => 144_000_000,
+            _ => 120_000_000,
+        }
+    }
+    const FLASH_LIMITS_HZ: &'static [u32] = &[
+        30_000_000,
+        60_000_000,
+        90_000_000,
+        120_000_000,
+        150_000_000,
+        180_000_000,
+    ];
+    // RM0390 §33.6.1: revision 1 shares REV_ID with A. Preserve the SVD reserved nibble.
+    const DBGMCU_IDCODE: u32 = 0x1000_6421;
+    const DBGMCU_WRITABLE: [u32; 3] = [0xe7, 0x07e0_1dff, 0x0007_0003];
+
+    // RM0390 Tables 28–29 agree with F411 except DMA1 S7 CH6 is vacant.
+    fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
+        dma_map::dma_request_adc(controller, stream, channel, direction)
+    }
+    fn dma_request_usart(
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<usize> {
+        if (controller, stream, channel) == (0, 7, 6) {
+            return None;
+        }
+        dma_map::dma_request_usart(controller, stream, channel, direction)
+    }
+    // GPIO-STM32F446_gpio_v1_0_Modes.xml describes the die, including unbonded pads.
+    fn usart_route(port: PortId, pin: usize, signal: Signal) -> Option<(UsartId, u32)> {
+        match (port, pin) {
+            (PortId::A, 11 | 12 | 15) | (PortId::B, 3) => None,
+            _ => af::route(port, pin, signal),
+        }
+    }
+    fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(TimId, usize)> {
+        match (port, pin, af) {
+            (PortId::B, 2 | 11, 1) => Some((TimId::Two, 3)),
+            (PortId::B, 8 | 9, 1) => Some((TimId::Two, pin - 8)),
+            _ => af::timer_route(port, pin, af),
+        }
+    }
+}

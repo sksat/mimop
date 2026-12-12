@@ -28,6 +28,8 @@ pub trait F4Chip:
         + serde::de::DeserializeOwned;
     const RCC_RESET: Self::RccRegisters;
     fn rcc_writable_mask(offset: u32) -> u32;
+    /// Optional third PLL, independently gated and locked.
+    const AUX_PLL: Option<rcc::AuxPll> = None;
     const MAX_SYSCLK_HZ: u32;
     /// Additional main PLL output divider, if present in PLLCFGR.
     fn pll_r(cfg: u32) -> Option<u32>;
@@ -35,6 +37,12 @@ pub trait F4Chip:
     const PWR_CR_RESET: u32;
     /// CR and CSR write masks, in offset order.
     const PWR_WRITABLE: [u32; 2];
+    /// Status bits cleared by writing one instead of storing the written value.
+    const PWR_CSR_W1C: u32 = 0;
+    /// Apply any transition restrictions after masking CR and locking active VOS.
+    fn pwr_cr_write(_old: u32, new: u32, _rcc: Option<&rcc::F4Rcc<Self>>) -> u32 {
+        new
+    }
     /// Instantaneous CSR status derived from CR and PLL state.
     fn pwr_ready(cr: u32, pll_on: bool) -> u32;
     fn voltage_limit_hz(cr: u32, pll_on: bool) -> u32;

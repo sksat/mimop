@@ -1400,6 +1400,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.flash_if
     }
 
+    /// Keep lenient device maps disjoint from the shared decoder.
+    #[doc(hidden)]
+    pub fn is_modelled(address: u32) -> bool {
+        Self::decode(address).is_some()
+    }
+
     fn decode(address: u32) -> Option<Target> {
         if address < C::FLASH_SIZE {
             return Some(Target::Flash(address as usize));
@@ -1826,7 +1832,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::Pwr(offset) => {
                 let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
-                self.pwr.write(offset & !3, value, lanes, pll_on);
+                self.pwr
+                    .write_with_source(offset & !3, value, lanes, pll_on, Some(&self.rcc));
                 if offset & !3 == 0 {
                     self.check_flash_voltage_limits();
                 }

@@ -40,8 +40,19 @@ impl<C: F4Chip> F4Pwr<C> {
             _ => 0,
         }
     }
-    /// Write a power control register.
+    /// Write a power control register with HSI or HSE selected.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32, pll_on: bool) {
+        self.write_with_source(offset, value, lanes, pll_on, None);
+    }
+
+    pub(crate) fn write_with_source(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+        pll_on: bool,
+        rcc: Option<&crate::rcc::F4Rcc<C>>,
+    ) {
         match offset {
             0 => {
                 if value & lanes & (1 << 2) != 0 {
@@ -51,9 +62,12 @@ impl<C: F4Chip> F4Pwr<C> {
                     self.csr &= !(1 << 1);
                 }
                 let mask = Self::writable_mask(0) & !0xc & if pll_on { !0xc000 } else { !0 };
-                self.cr = merge(self.cr, value, lanes, mask);
+                self.cr = C::pwr_cr_write(self.cr, merge(self.cr, value, lanes, mask), rcc);
             }
-            4 => self.csr = merge(self.csr, value, lanes, C::PWR_WRITABLE[1]),
+            4 => {
+                self.csr = merge(self.csr, value, lanes, C::PWR_WRITABLE[1] & !C::PWR_CSR_W1C);
+                self.csr &= !(value & lanes & C::PWR_CSR_W1C);
+            }
             _ => {}
         }
     }

@@ -326,14 +326,13 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
         reset = xml_int(direct_text(peripheral, "resetValue") or device_reset)
         walk_registers(inherited_registers(peripheral), base, reset)
 
-    if soc != "stm32f411":
-        return values
-
-    # RM0383 gives AHBIDL=1 at reset; this SVD revision incorrectly sets bit 29.
-    grstctl = 0x50000010
-    if values.get(grstctl) != 0x20000000:
-        raise ValueError("unexpected STM32 SVD FS_GRSTCTL reset; review the RM0383 override")
-    values[grstctl] = 0x80000000
+    # RM0383 and RM0390 §31.15.5 give AHBIDL=1; the SVD sets bit 29 instead.
+    if soc in ("stm32f411", "stm32f446"):
+        bases = [0x50000000] if soc == "stm32f411" else [0x50000000, 0x40040000]
+        for base in bases:
+            if values.get(base + 0x10) != 0x20000000:
+                raise ValueError(f"unexpected {soc} GRSTCTL reset at {base:#x}; review override")
+            values[base + 0x10] = 0x80000000
     return values
 
 
@@ -362,23 +361,36 @@ def write_generated(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def generate_stm32_file(repo, cmsis_root, soc, stdout):
+    values = generate_stm32(repo, cmsis_root, soc)
+    note = None
+    if soc == "stm32f411":
+        note = "OTG_FS_GLOBAL.FS_GRSTCTL follows RM0383 (the SVD reset is 0x20000000)."
+    elif soc == "stm32f446":
+        note = "OTG FS and HS GRSTCTL follow RM0390 §31.15.5 (the SVD reset is 0x20000000)."
+    generated = render(
+        f"third_party/cmsis-svd-stm32/{soc[:7]}/{soc.upper()}.svd",
+        CMSIS_SVD_STM32_COMMIT, values, note,
+    )
+    if stdout:
+        sys.stdout.write(generated)
+    else:
+        write_generated(repo / "soc" / soc / "src" / "lenient_reset_values.rs", generated)
+        print(f"{soc}: {len(values)} nonzero reset values")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--pico-sdk", type=Path, required=True)
     parser.add_argument("--cmsis-svd-stm32", type=Path, required=True)
-    parser.add_argument("--target", choices=["stm32g071"])
+    parser.add_argument("--target", choices=["stm32g071", "stm32f411", "stm32f446"])
     parser.add_argument("--stdout", action="store_true")
     args = parser.parse_args()
     repo = args.repo_root.resolve()
 
-    if args.target == "stm32g071":
-        values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32g071")
-        generated = render("third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd", CMSIS_SVD_STM32_COMMIT, values)
-        if args.stdout:
-            sys.stdout.write(generated)
-        else:
-            write_generated(repo / "soc" / "stm32g071" / "src" / "lenient_reset_values.rs", generated)
+    if args.target:
+        generate_stm32_file(repo, args.cmsis_svd_stm32, args.target, args.stdout)
         return
 
     for soc in ("rp2040", "rp2350"):
@@ -390,33 +402,8 @@ def main():
         write_generated(repo / "soc" / soc / "src" / "lenient_reset_values.rs", text)
         print(f"{soc}: {len(values)} nonzero reset values")
 
-    values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32f103")
-    text = render(
-        "third_party/cmsis-svd-stm32/stm32f1/STM32F103.svd",
-        CMSIS_SVD_STM32_COMMIT,
-        values,
-    )
-    write_generated(
-        repo / "soc" / "stm32f103" / "src" / "lenient_reset_values.rs", text
-    )
-    print(f"stm32f103: {len(values)} nonzero reset values")
-
-    values = generate_stm32(repo, args.cmsis_svd_stm32)
-    text = render(
-        "third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd",
-        CMSIS_SVD_STM32_COMMIT,
-        values,
-        "OTG_FS_GLOBAL.FS_GRSTCTL follows RM0383 (the SVD reset is 0x20000000).",
-    )
-    write_generated(
-        repo / "soc" / "stm32f411" / "src" / "lenient_reset_values.rs", text
-    )
-    print(f"stm32f411: {len(values)} nonzero reset values")
-
-    values = generate_stm32(repo, args.cmsis_svd_stm32, "stm32g071")
-    text = render("third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd", CMSIS_SVD_STM32_COMMIT, values)
-    write_generated(repo / "soc" / "stm32g071" / "src" / "lenient_reset_values.rs", text)
-    print(f"stm32g071: {len(values)} nonzero reset values")
+    for soc in ("stm32f103", "stm32f411", "stm32f446", "stm32g071"):
+        generate_stm32_file(repo, args.cmsis_svd_stm32, soc, False)
 
 
 if __name__ == "__main__":

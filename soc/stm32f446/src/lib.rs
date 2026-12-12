@@ -1,0 +1,44 @@
+//! STM32F446RE integration of the shared STM32F4 machine.
+pub mod chip;
+mod lenient_reset_values;
+pub mod nvic;
+pub mod rcc;
+pub mod silicon_map;
+
+pub use essiun_stm32f411::{
+    adc, cpu, dma, elf, exti, flash_interface, gpio, memory_map, sleep, syscfg, tim, usart,
+};
+pub use {
+    bus::Stm32f446Bus, chip::Stm32f446, snapshot::Stm32f446Snapshot, state::Stm32f446State,
+    system::Stm32f446System,
+};
+
+pub mod system {
+    pub type Stm32f446System = essiun_stm32f411::system::Stm32f4System<crate::Stm32f446>;
+}
+pub mod bus {
+    pub use essiun_stm32f411::bus::PadEdge;
+    pub type Stm32f446Bus = essiun_stm32f411::bus::Stm32f4Bus<crate::Stm32f446>;
+}
+pub mod snapshot {
+    pub use essiun_stm32f411::snapshot::{CpuSnapshot, GpioSnapshot, RccSnapshot, UsartSnapshot};
+    pub type Stm32f446Snapshot = essiun_stm32f411::snapshot::Stm32f4Snapshot<crate::Stm32f446>;
+    pub type ScsSnapshot = essiun_stm32f411::snapshot::F4ScsSnapshot<crate::nvic::Stm32f446Irqs>;
+}
+pub mod scs {
+    pub type Scs = essiun_stm32_mainline::scs::Scs<crate::Stm32f446>;
+}
+pub mod state {
+    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 1;
+    pub type Stm32f446State = essiun_stm32f411::state::Stm32f4State<crate::Stm32f446>;
+}
+pub mod dbgmcu {
+    pub use essiun_stm32f411::dbgmcu::reg;
+    pub type Dbgmcu = essiun_stm32f411::dbgmcu::F4Dbgmcu<crate::Stm32f446>;
+}
+pub mod pwr {
+    pub type Pwr = essiun_stm32f411::pwr::F4Pwr<crate::Stm32f446>;
+}
+pub mod af {
+    pub use essiun_stm32f411::af::Signal;
+}

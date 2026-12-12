@@ -202,6 +202,13 @@ pub enum PeripheralBlock {
     Tim(crate::tim::TimId),
 }
 
+/// Additional PLL with the shared M/N fields and dedicated CR control bits.
+pub struct AuxPll {
+    pub config_offset: u32,
+    pub enable: u32,
+    pub ready: u32,
+}
+
 /// First invalid PLL operating constraint (RM0383 §6.3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PllConfigError {
@@ -352,6 +359,7 @@ impl<C: F4Chip> F4Rcc<C> {
         let cr = self.regs[reg::CR as usize / 4];
         // Reject active PLL configuration writes so readback and derived clocks agree.
         if (offset == reg::PLLCFGR && cr & bit::CR_PLLON != 0)
+            || C::AUX_PLL.is_some_and(|pll| offset == pll.config_offset && cr & pll.enable != 0)
             || (offset == reg::PLLI2SCFGR && cr & bit::CR_PLLI2SON != 0)
         {
             return;
@@ -420,6 +428,17 @@ impl<C: F4Chip> F4Rcc<C> {
         if cr & (bit::CR_PLLI2SON) != 0 && src_ready && self.plli2s_config_error().is_none() {
             n |= bit::CR_PLLI2SRDY;
         }
+        if let Some(pll) = C::AUX_PLL {
+            n &= !pll.ready;
+            if cr & pll.enable != 0 && src_ready {
+                let cfg = self.read(pll.config_offset);
+                let m = cfg & 63;
+                let mul = (cfg >> 6) & 0x1ff;
+                if self.vco_error(m, mul).is_none() {
+                    n |= pll.ready;
+                }
+            }
+        }
         self.regs[reg::CR as usize / 4] = n;
         let bd = self.regs[reg::BDCR as usize / 4];
         self.regs[reg::BDCR as usize / 4] =
@@ -431,7 +450,12 @@ impl<C: F4Chip> F4Rcc<C> {
         let ready = match sw {
             0 => n & (1 << 1) != 0,
             1 => n & (bit::CR_HSERDY) != 0,
-            _ => self.pll_divider(sw).is_some() && n & bit::CR_PLLRDY != 0,
+            2 => n & bit::CR_PLLRDY != 0,
+            // PLL_R may exceed SYSCLK's ceiling even with a legal PLL_P.
+            _ => self.pll_divider(sw).is_some_and(|r| {
+                let cfg = self.regs[reg::PLLCFGR as usize / 4];
+                n & bit::CR_PLLRDY != 0 && self.pll_output_fits(cfg, r)
+            }),
         };
         if ready {
             self.regs[reg::CFGR as usize / 4] =
@@ -468,6 +492,12 @@ impl<C: F4Chip> F4Rcc<C> {
         None
     }
 
+    fn pll_output_fits(&self, cfg: u32, divisor: u32) -> bool {
+        let m = cfg & 63;
+        let n = (cfg >> 6) & 0x1ff;
+        self.source_hz() as u64 * n as u64 <= m as u64 * divisor as u64 * C::MAX_SYSCLK_HZ as u64
+    }
+
     /// Main PLL configuration error, if any (RM0383 §6.3.2).
     pub fn pll_config_error(&self) -> Option<PllConfigError> {
         let cfg = self.regs[reg::PLLCFGR as usize / 4];
@@ -480,7 +510,7 @@ impl<C: F4Chip> F4Rcc<C> {
             return Some(PllConfigError::R);
         }
         let p = 2 * (((cfg >> 16) & 3) + 1);
-        if self.source_hz() as u64 * n as u64 > m as u64 * p as u64 * C::MAX_SYSCLK_HZ as u64 {
+        if !self.pll_output_fits(cfg, p) {
             Some(PllConfigError::Sysclk)
         } else {
             None

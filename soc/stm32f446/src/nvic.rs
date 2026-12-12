@@ -1,0 +1,17 @@
+//! RM0390 Table 38 extends through FMPI2C1 error at position 96.
+use essiun_stm32_mainline::nvic::NvicGeometry;
+
+pub const IRQ_COUNT: usize = 97;
+pub const IMPLEMENTED: [u32; 4] = [0xffff_ffff, 0x9fff_ffff, 0xf892_7fff, 1];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stm32f446Irqs;
+impl NvicGeometry for Stm32f446Irqs {
+    type Words = [u32; 4];
+    type Priorities = [u8; IRQ_COUNT];
+    const IRQ_COUNT: usize = IRQ_COUNT;
+    const PRIORITY_BITS: u32 = 4;
+    const IMPLEMENTED: &'static [u32] = &IMPLEMENTED;
+}
+pub type Nvic = essiun_stm32_mainline::nvic::Nvic<Stm32f446Irqs>;
+pub type NvicState = essiun_stm32_mainline::nvic::NvicState<Stm32f446Irqs>;

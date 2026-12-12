@@ -1,0 +1,350 @@
+use essiun_core::{
+    board::MmioPolicy,
+    state::{SaveState, StateError},
+    time::Tick,
+};
+use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32f446::{
+    af::Signal::{Rx, Tx},
+    chip::{F4Chip, Stm32f446 as Chip},
+    gpio::PortId::{A, B},
+    memory_map::{FLASH_INTERFACE_BASE as FLASH, PWR_BASE as PWR, RCC_BASE as RCC},
+    rcc::Rcc,
+    system::Stm32f446System as System,
+    tim::TimId,
+    usart::UsartId,
+};
+
+fn boot(hse: Option<u32>, op: u16) -> System {
+    let mut s = System::new(hse);
+    s.bus_mut().load_flash(0, &0x2002_0000u32.to_le_bytes());
+    s.bus_mut().load_flash(4, &0x0800_0041u32.to_le_bytes());
+    s.bus_mut().load_flash(0x40, &op.to_le_bytes());
+    s.reset().unwrap();
+    s
+}
+
+#[test]
+fn identification_and_interrupts() {
+    let mut s = System::new(None);
+    assert_eq!(s.cpu_read32(0xe000_e01c), Ok(18750));
+    assert_eq!(s.cpu_read32(0xe004_2000), Ok(0x1000_6421));
+    for (i, mask) in [u32::MAX, 0x9fff_ffff, 0xf892_7fff, 1]
+        .into_iter()
+        .enumerate()
+    {
+        let iser = 0xe000_e100 + 4 * i as u32;
+        s.cpu_write32(iser, !0).unwrap();
+        assert_eq!(s.cpu_read32(iser), Ok(mask));
+    }
+    s.cpu_write32(0xe000_e460, !0).unwrap();
+    assert_eq!(s.cpu_read32(0xe000_e460), Ok(0xf0));
+    s.cpu_write32(0xe000_e18c, 1).unwrap();
+    assert_eq!(s.cpu_read32(0xe000_e10c), Ok(0));
+}
+
+#[test]
+fn memory_boundaries() {
+    let mut s = System::new(None);
+    for addr in [0x2001_bffc, 0x2001_c000, 0x2001_fffc] {
+        s.cpu_write32(addr, addr).unwrap();
+        s.cpu_write32(0x2200_0000 + (addr - 0x2000_0000) * 32, 1)
+            .unwrap();
+        assert_eq!(s.cpu_read32(addr), Ok(addr | 1));
+    }
+    assert!(s.cpu_read32(0x2002_0000).is_err());
+    assert_eq!(s.cpu_read32(0x0807_fffc), Ok(!0));
+    assert!(s.cpu_read32(0x0808_0000).is_err());
+    for addr in [
+        0x1fff_0000,
+        0x1fff_77ff,
+        0x1fff_7800,
+        0x1fff_7a0f,
+        0x1fff_c000,
+        0x1fff_c00f,
+    ] {
+        assert!(Chip::unmodelled_silicon(addr));
+    }
+    for addr in [
+        0x1fff_8000,
+        0x1fff_c010,
+        0x4000_2400,
+        0x4002_5000,
+        0xa000_2000,
+    ] {
+        assert!(!Chip::unmodelled_silicon(addr));
+    }
+}
+
+#[test]
+fn unmodelled_blocks_and_common_adc() {
+    for (addr, name, reset) in [
+        (0x4001_2124, "ADC2", 0xfff),
+        (0x4001_2224, "ADC3", 0xfff),
+        (0x4000_4800, "USART3", 0x00c0_0000),
+        (0x4002_4000, "BKPSRAM", 0),
+        (0xa000_1000, "QUADSPI", 0),
+        (0x4004_0010, "OTG_HS_GLOBAL", 0x8000_0000),
+        (0x5000_0010, "OTG_FS_GLOBAL", 0x8000_0000),
+    ] {
+        for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+            let mut s = boot(None, 0x6808); // ldr r0, [r1]
+            s.set_mmio_policy(policy);
+            s.cpu_write32(RCC + 0x44, 1 << 8).unwrap();
+            s.cpu_write32(0x4001_2304, 1 << 16).unwrap();
+            assert_eq!(s.cpu_read32(0x4001_2304), Ok(1 << 16));
+            s.cpu_mut().r[1] = addr;
+            s.step_one();
+            if policy == MmioPolicy::Strict {
+                assert!(
+                    s.halt_reason()
+                        .unwrap()
+                        .contains(&format!("unmodelled silicon address {addr:#010x}"))
+                );
+            } else {
+                assert!(!s.is_halted(), "{:?}", s.halt_reason());
+                assert_eq!(s.cpu().r[0], reset, "{name}");
+                assert!(s.lenient_mmio_warnings()[0].contains(name));
+            }
+        }
+    }
+}
+
+#[test]
+fn pll_r_and_extended_bank() {
+    let mut r = Rcc::new(None);
+    for (offset, reset) in [
+        (0x84, 0x2400_3010),
+        (0x88, 0x0400_3010),
+        (0x8c, 0),
+        (0x90, 0),
+        (0x94, 0),
+    ] {
+        assert_eq!(r.read(offset), reset);
+        r.write(offset, !0, !0);
+        assert_eq!(r.read(offset), Rcc::writable_mask(offset));
+    }
+    for divider in 0..=7 {
+        r.write(4, divider << 28 | 4 << 24 | 360 << 6 | 16, !0);
+        assert_eq!(r.read(4) >> 28, divider);
+        assert_eq!(r.pll_config_error().is_none(), divider >= 2);
+    }
+    r.write(4, 0x3400_0010 | 360 << 6, !0);
+    r.write(0, 1 << 24 | 1, !0);
+    r.write(8, 3, !0);
+    assert_eq!(r.read(8) & 15, 15);
+    assert_eq!(r.clocks().sysclk_hz, 120_000_000);
+}
+
+#[test]
+fn pll_r_must_fit_sysclk_even_when_pll_p_is_in_range() {
+    let mut r = Rcc::new(None);
+    // VCO 400 MHz, PLLP /4, PLLR /2.
+    r.write(4, 0x2801_0010 | 400 << 6, !0);
+    r.write(0, 1 << 24 | 1, !0);
+    r.write(8, 2, !0);
+    assert_eq!(r.clocks().sysclk_hz, 100_000_000);
+    r.write(8, 3, !0);
+    assert_eq!(r.read(8) >> 2 & 3, 2);
+}
+
+#[test]
+fn pllsai_lock_and_configuration_protection() {
+    let mut r = Rcc::new(None);
+    r.write(0, 1 << 28 | 1, !0);
+    assert_ne!(r.read(0) & (1 << 29), 0);
+    r.write(0x88, 0, !0);
+    assert_eq!(r.read(0x88), 0x0400_3010);
+    r.write(0, 1, !0);
+    assert_eq!(r.read(0) & (1 << 29), 0);
+    r.write(0x88, 0, !0);
+    r.write(0, 1 << 28 | 1, !0);
+    assert_eq!(r.read(0) & (1 << 29), 0);
+}
+
+const OD: u32 = 1 << 16;
+const SWITCH: u32 = 1 << 17;
+#[test]
+fn power_sequence() {
+    let mut s = System::new(None);
+    s.cpu_write32(RCC + 0x40, 1 << 28).unwrap();
+    assert_eq!(s.cpu_read32(PWR), Ok(0xc000));
+    assert_eq!(s.cpu_read32(PWR + 4), Ok(0));
+    s.cpu_write32(PWR, 0xc000 | SWITCH).unwrap();
+    assert_eq!(s.cpu_read32(PWR), Ok(0xc000));
+    s.cpu_write32(PWR, 0xc000 | OD | SWITCH).unwrap();
+    assert_eq!(s.cpu_read32(PWR + 4), Ok(OD));
+    s.cpu_write32(PWR, 0xc000 | OD | SWITCH).unwrap();
+    assert_eq!(s.cpu_read32(PWR + 4), Ok(OD | SWITCH));
+    s.cpu_write32(PWR, 0xcc000 | SWITCH).unwrap();
+    assert_eq!(s.cpu_read32(PWR), Ok(0xcc000));
+    // UDRDY is W1C and requires a Stop exit (RM0390 §5.4.2).
+    s.cpu_write32(PWR + 4, 0xc0000).unwrap();
+    assert_eq!(s.cpu_read32(PWR + 4), Ok(0));
+}
+
+fn clock(hse: bool, mhz: u32, vos: u32, overdrive: bool, ws: u32) -> System {
+    let mut s = boot(hse.then_some(8_000_000), 0x6008); // str r0, [r1]
+    s.cpu_write32(RCC + 0x40, 1 << 28).unwrap();
+    let scale = vos << 14;
+    s.cpu_write32(PWR, scale).unwrap();
+    let (src, enable) = if hse { (8 | 1 << 22, 5 << 16) } else { (16, 0) };
+    s.cpu_write32(RCC, enable | 1).unwrap();
+    // Keep VCO at or above 100 MHz for the 0 WS boundary.
+    let (pllp, n) = if mhz < 50 {
+        (1 << 16, mhz * 4)
+    } else {
+        (0, mhz * 2)
+    };
+    s.cpu_write32(RCC + 4, 0x2800_0000 | src | pllp | n << 6)
+        .unwrap();
+    s.cpu_write32(RCC, enable | 1 | 1 << 24).unwrap();
+    assert_eq!(s.cpu_read32(PWR + 4), Ok(1 << 14));
+    if overdrive {
+        s.cpu_write32(PWR, scale | OD).unwrap();
+        s.cpu_write32(PWR, scale | OD | SWITCH).unwrap();
+        assert_eq!(s.cpu_read32(PWR + 4), Ok(OD | SWITCH | 1 << 14));
+    }
+    s.cpu_write32(FLASH, ws).unwrap();
+    s.cpu_mut().r[0] = 2 | 5 << 10 | 4 << 13;
+    s.cpu_mut().r[1] = RCC + 8;
+    s.step_one();
+    s
+}
+
+#[test]
+fn voltage_and_flash_limits() {
+    for ws in 0..5 {
+        let limit = 30 * (ws + 1);
+        let s = clock(false, limit, 3, true, ws);
+        assert!(!s.is_halted());
+        assert_eq!(s.sys_clk_hz(), limit * 1_000_000);
+        assert!(
+            clock(false, limit + 1, 3, true, ws)
+                .halt_reason()
+                .unwrap()
+                .starts_with("unsupported: FLASH latency below HCLK requirement")
+        );
+    }
+    for hse in [false, true] {
+        let mut s = clock(hse, 180, 3, true, 5);
+        assert!(!s.is_halted(), "{:?}", s.halt_reason());
+        assert_eq!(s.sys_clk_hz(), 180_000_000);
+        s.cpu_write32(PWR, 0xc000).unwrap();
+        assert_eq!(s.cpu_read32(PWR), Ok(0x3c000));
+        assert!(
+            clock(hse, 180, 3, true, 4)
+                .halt_reason()
+                .unwrap()
+                .starts_with("unsupported: FLASH latency below HCLK requirement")
+        );
+    }
+    for (vos, od, max) in [
+        (1, false, 120),
+        (1, true, 120),
+        (2, false, 144),
+        (2, true, 168),
+        (3, false, 168),
+    ] {
+        let s = clock(false, max, vos, od, 5);
+        assert!(!s.is_halted());
+        assert_eq!(s.sys_clk_hz(), max * 1_000_000);
+        for mhz in [max + 1, 180] {
+            assert!(
+                clock(false, mhz, vos, od, 5)
+                    .halt_reason()
+                    .unwrap()
+                    .starts_with("unsupported: HCLK exceeds voltage scale limit")
+            );
+        }
+    }
+}
+
+#[test]
+fn routes() {
+    assert_eq!(Chip::usart_route(A, 2, Tx), Some((UsartId::Two, 7)));
+    assert_eq!(Chip::usart_route(A, 3, Rx), Some((UsartId::Two, 7)));
+    for (port, pin) in [(A, 11), (A, 12), (A, 15), (B, 3)] {
+        for sig in [Tx, Rx] {
+            assert_eq!(Chip::usart_route(port, pin, sig), None);
+        }
+    }
+    for (pin, ch) in [(2, 3), (8, 0), (9, 1), (11, 3)] {
+        assert_eq!(Chip::timer_route(B, pin, 1), Some((TimId::Two, ch)));
+    }
+    for controller in 0..2 {
+        for stream in 0..8 {
+            for channel in 0..8 {
+                for dir in 0..4 {
+                    let key = (controller, stream, channel, dir);
+                    let expected = match key {
+                        (0, 5, 4, 0) | (0, 6, 4, 1) => Some(1),
+                        (1, 2 | 5, 4, 0) | (1, 7, 4, 1) => Some(0),
+                        (1, 1 | 2, 5, 0) | (1, 6 | 7, 5, 1) => Some(2),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        Chip::dma_request_usart(controller, stream, channel, dir),
+                        expected,
+                        "{key:?}"
+                    );
+                    assert_eq!(
+                        Chip::dma_request_adc(controller, stream, channel, dir),
+                        matches!(key, (1, 0 | 4, 0, 0))
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn state_identity_and_roundtrip() {
+    let mut s = clock(true, 180, 3, true, 5);
+    s.cpu_write32(RCC + 0x94, 1 << 29).unwrap();
+    s.cpu_write32(0xe000_e10c, 1).unwrap();
+    let bytes = s.save_state().unwrap();
+    let mut restored = System::new(None);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.save_state().unwrap(), bytes);
+    assert_eq!(restored.cpu_read32(RCC + 0x94), Ok(1 << 29));
+    assert_eq!(restored.cpu_read32(0xe000_e10c), Ok(1));
+    let mut other = Stm32f411System::new(None);
+    let f411 = other.save_state().unwrap();
+    assert!(
+        matches!(s.restore_state(&f411), Err(StateError::IdMismatch { expected, .. })
+            if expected == "essiun-stm32f446")
+    );
+    assert!(
+        matches!(other.restore_state(&bytes), Err(StateError::IdMismatch { actual, .. })
+            if actual == "essiun-stm32f446")
+    );
+}
+
+#[test]
+fn hello() {
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    else {
+        return;
+    };
+    let mut s = System::new(None);
+    s.load_elf(&elf).unwrap();
+    s.bus_mut().set_pad_edge_recording(true);
+    s.run_until(Tick(65_000));
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    let output: Vec<_> = s
+        .bus_mut()
+        .take_tx_on_pin(A, 2)
+        .into_iter()
+        .map(|f| f.data as u8)
+        .collect();
+    assert_eq!(output, b"Hello, Nucleo!\r\n");
+    let levels: Vec<_> = s
+        .bus_mut()
+        .take_pad_edges()
+        .into_iter()
+        .filter(|e| e.port == A && e.pin == 5)
+        .map(|e| e.level)
+        .collect();
+    assert!(levels.windows(2).any(|w| w == [true, false]));
+}
