@@ -104,8 +104,9 @@ const catalog = [
     title: "Nucleo FreeRTOS demo",
     description: "Prints A, B, Q, N, and T task events on the ST-LINK VCP, echoes three received bytes as RX lines, blinks LD2 four times, then prints COUNT, FPBAD, IRQ, IDLE, and DONE after all three VCP bytes arrive.",
     source: [
-      ...["startup.s", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => freertos + name),
+      ...["startup.S", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => freertos + name),
       ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM4F/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
+      freertos + "spare_irq.h",
     ],
     recipe: "f411-freertos",
     license: "MPL-2.0 AND MIT",
