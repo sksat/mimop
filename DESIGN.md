@@ -1483,6 +1483,8 @@ TIM / DMA / ADC の接続後は、命令または batch の末尾でその tick 
 
 icount の `stm32f103/freertos/run_until` は UART 入力を与えず、受信待ちの間の SysTick と idle の WFI を測る。`stm32f103/tim_pwm/run_until` は TIM2 の PWM 出力と update 割り込みを伴う WFI を測る。
 
+TIM / DMA / ADC の接続直後、同じ container の icount gate では `blink_systick` が 3.28 → 8.01、`clock72_irq` が 3.35 → 8.20、`busy_loop` の `step_one` が 289.03 → 317.03 Ir/tick に悪化していた。主因は GPIO の書き込みごとに 4 timer × 4 channel の入力キャプチャを走査する処理と、命令ごとの境界処理・割り込み線の再読込だった。上の 2 段落の変更後は `blink_systick` 2.84、`clock72_irq` 2.52、`busy_loop` の `run_until` 103.09、`step_one` 253.03 Ir/tick で、いずれも接続前より少ない。新しい workload は `freertos` が 22.03 (F411 は 11.40)、`tim_pwm` が 242.73 Ir/tick である。`tim_pwm` は PWM 周期を 10 倍、100 倍にすると 24.4、2.5 Ir/tick に下がり、費用は tick 数ではなく edge 数に比例する。STM32F411 と RP2040 / RP2350 / AVR の workload は main と変わらない。
+
 後続作業は Web UI のボード選択への追加である。
 
 F411 から複製した `scs` / `exception` / `nvic` / `cpu_bus` / `sleep` / `poll_ff` / `system` のうち STM32 Mainline に共通する処理は、動作を変えない commit に分けて切り出す。
