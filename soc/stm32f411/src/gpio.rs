@@ -191,7 +191,8 @@ impl GpioPort<PortId> {
 }
 
 impl<P: GpioPortInstance> GpioPort<P> {
-    pub(crate) fn valid_saved_state(&self, expected: P) -> bool {
+    /// SoC integration: verify the restored instance identity and lock handshake phase.
+    pub fn valid_saved_state(&self, expected: P) -> bool {
         self.id == expected && self.phase <= 4
     }
 
@@ -232,8 +233,8 @@ impl<P: GpioPortInstance> GpioPort<P> {
         self.read_lanes(offset, u32::MAX)
     }
 
-    /// Only a full-width final LCKR read completes the RM0383 §8.4.8 handshake.
-    pub(crate) fn read_lanes(&mut self, offset: u32, lanes: u32) -> u32 {
+    /// SoC integration: pass the actual byte-lane mask; only a full-width final LCKR read completes the RM0383 §8.4.8 handshake.
+    pub fn read_lanes(&mut self, offset: u32, lanes: u32) -> u32 {
         match offset {
             reg::IDR => self.pad_levels() as u32,
             reg::BSRR => 0,
@@ -331,7 +332,8 @@ impl<P: GpioPortInstance> GpioPort<P> {
         }
     }
 
-    pub(crate) fn external_inputs(&self) -> [Option<bool>; 16] {
+    /// SoC integration: inspect external pad drives without changing their ownership.
+    pub fn external_inputs(&self) -> [Option<bool>; 16] {
         self.external
     }
 

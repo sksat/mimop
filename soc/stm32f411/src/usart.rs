@@ -174,7 +174,8 @@ impl Default for Usart {
 }
 
 impl Usart {
-    pub(crate) fn valid_saved_state(&self) -> bool {
+    /// SoC integration: verify restored serial state before reconnecting the wire.
+    pub fn valid_saved_state(&self) -> bool {
         const ERROR_MASK: u8 = (bit::SR_PE | bit::SR_FE | bit::SR_NF) as u8;
         self.apb != 0
             && self
@@ -492,12 +493,13 @@ impl Usart {
         self.clock_enabled = clock_enabled;
     }
 
-    pub(crate) fn inherit_wire_input(&mut self, previous: &mut Self) {
+    /// SoC integration: transfer queued wire input from the previous instance during peripheral reset.
+    pub fn inherit_wire_input(&mut self, previous: &mut Self) {
         self.rx = std::mem::take(&mut previous.rx);
     }
 
-    /// Side-effect-free status and configuration view for snapshots.
-    pub(crate) fn snapshot_registers(&self) -> (u32, u32, u32, u32, u32, bool) {
+    /// SoC integration: read snapshot registers without consuming receive data or clearing status.
+    pub fn snapshot_registers(&self) -> (u32, u32, u32, u32, u32, bool) {
         (
             self.sr,
             self.cr1,

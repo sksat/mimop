@@ -14,7 +14,7 @@
 use crate::{
     adc::Adc,
     dbgmcu::Dbgmcu,
-    dma::{self, Dma, DmaPort, bit as dma_bit},
+    dma::{self, Dma, DmaPort, DmaPortError, bit as dma_bit},
     dma_map::{dma_request_adc, dma_request_usart},
     exti::Exti,
     flash_interface::FlashInterface,
@@ -1906,7 +1906,7 @@ impl DmaPort for Stm32f411Bus {
         })
     }
 
-    fn transfer(&mut self, source: u32, destination: u32, size: usize) -> Result<(), ()> {
+    fn transfer(&mut self, source: u32, destination: u32, size: usize) -> Result<(), DmaPortError> {
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
@@ -1914,7 +1914,7 @@ impl DmaPort for Stm32f411Bus {
         };
         self.read(source, width)
             .and_then(|value| self.write(destination, width, value))
-            .map_err(|_| ())
+            .map_err(|_| DmaPortError)
     }
 
     fn transfer_complete(&mut self, controller: usize, stream: usize) {

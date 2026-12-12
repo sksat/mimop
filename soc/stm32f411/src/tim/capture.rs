@@ -3,7 +3,8 @@ use super::{Tim, TimInstance, reg};
 use essiun_core::time::Tick;
 
 impl<I: TimInstance> Tim<I> {
-    pub(crate) fn input_source(&self, channel: usize) -> Option<usize> {
+    /// SoC integration: resolve the TI source for a channel index in 0..4.
+    pub fn input_source(&self, channel: usize) -> Option<usize> {
         if self.input_mask & (1 << channel) == 0 || self.get(reg::CCER) & (1 << (channel * 4)) == 0
         {
             return None;
@@ -17,11 +18,13 @@ impl<I: TimInstance> Tim<I> {
         }
     }
 
-    pub(crate) fn prime_input(&mut self, source: usize, level: bool) {
+    /// SoC integration: seed a TI source in 0..4 before sampling routed edges.
+    pub fn prime_input(&mut self, source: usize, level: bool) {
         self.ti_levels[source] = level;
     }
 
-    pub(crate) fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
+    /// SoC integration: sample a routed TI source in 0..4 at the current SoC tick; returns whether capture state changed.
+    pub fn sample_input(&mut self, source: usize, level: bool, now: Tick) -> bool {
         if self.input_mask == 0 {
             return false;
         }

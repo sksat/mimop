@@ -296,7 +296,8 @@ pub struct Tim<I = TimId> {
     ic_prescaler: [u8; 4],
 }
 impl<I: TimInstance> Tim<I> {
-    pub(crate) fn valid_saved_state(&self, expected: I) -> bool {
+    /// SoC integration: verify restored identity, counter widths, and cached phases before use.
+    pub fn valid_saved_state(&self, expected: I) -> bool {
         self.id == expected
             && self.divider != 0
             && self.hclk_phase < self.divider

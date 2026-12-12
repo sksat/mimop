@@ -1,11 +1,19 @@
 //! ST stream DMA controller IP (RM0383 §9); F411 request routing lives in `dma_map`.
 use crate::merge;
 
-/// Bus services needed by the DMA stream engine.
-pub(crate) trait DmaPort {
+/// A DMA item could not be transferred through the SoC bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmaPortError;
+
+/// SoC integration: bus services for the DMA engine; controller and stream indices must be valid.
+pub trait DmaPort {
+    /// Return the indexed controller for register inspection.
     fn dma(&self, controller: usize) -> &Dma;
+    /// Return the indexed controller for stream state changes.
     fn dma_mut(&mut self, controller: usize) -> &mut Dma;
+    /// Report whether the indexed controller may service requests.
     fn controller_clocked(&self, controller: usize) -> bool;
+    /// Resolve the peripheral data register for a routed request, if supported.
     fn request_register(
         &self,
         controller: usize,
@@ -13,6 +21,7 @@ pub(crate) trait DmaPort {
         channel: u32,
         direction: u32,
     ) -> Option<u32>;
+    /// Report the routed request's level, or None for an unsupported route.
     fn request(
         &self,
         controller: usize,
@@ -20,22 +29,27 @@ pub(crate) trait DmaPort {
         channel: u32,
         direction: u32,
     ) -> Option<bool>;
-    fn transfer(&mut self, source: u32, destination: u32, width: usize) -> Result<(), ()>;
+    /// Transfer one item; return an error when either bus access fails.
+    fn transfer(&mut self, source: u32, destination: u32, width: usize)
+    -> Result<(), DmaPortError>;
+    /// Mark DMA interrupt state dirty after a stream flag changes.
     fn dma_irq_dirty(&mut self);
+    /// Notify the SoC when a stream finishes an item sequence.
     fn transfer_complete(&mut self, controller: usize, stream: usize);
 }
 
-pub(crate) enum DmaStart {
+/// SoC integration: one DMA stream enable attempt and its validation outcome.
+pub enum DmaStart {
+    /// The stream may begin servicing requests.
     Valid,
+    /// The caller must clear EN because old interrupt flags remain.
     StaleFlags,
+    /// The caller must record the unsupported configuration.
     Unsupported(String),
 }
 
-pub(crate) fn validate_start(
-    port: &mut impl DmaPort,
-    controller: usize,
-    stream: usize,
-) -> DmaStart {
+/// SoC integration: validate a stream after EN is requested; indices must address an existing stream.
+pub fn validate_start(port: &mut impl DmaPort, controller: usize, stream: usize) -> DmaStart {
     if port.dma(controller).stream_flags(stream) & !bit::HTIF != 0 {
         // stm32f4xx-hal Transfer::next_transfer clears only TCIF before
         // re-enabling and runs on silicon. HTIF sets at halfway even with
@@ -98,7 +112,8 @@ pub(crate) fn validate_start(
     DmaStart::Valid
 }
 
-pub(crate) fn service(port: &mut impl DmaPort) {
+/// SoC integration: service active requests until no stream progresses; the caller prevents reentry.
+pub fn service(port: &mut impl DmaPort) {
     // Each request is level-driven. One pass can expose a new TXE request when DR starts shifting.
     loop {
         let mut progressed = false;
@@ -243,9 +258,9 @@ pub struct Stream {
     pub m1ar: u32,
     /// FIFO control register.
     pub fcr: u32,
-    pub(crate) programmed: u32,
-    pub(crate) peripheral_offset: u32,
-    pub(crate) memory_offset: u32,
+    programmed: u32,
+    peripheral_offset: u32,
+    memory_offset: u32,
 }
 impl Default for Stream {
     fn default() -> Self {
@@ -263,7 +278,7 @@ impl Default for Stream {
     }
 }
 impl Stream {
-    pub(crate) fn valid_saved_state(&self) -> bool {
+    fn valid_saved_state(&self) -> bool {
         self.ndtr <= 0xffff
             && self.programmed <= 0xffff
             && self.peripheral_offset <= 0xffff * 4
@@ -360,7 +375,8 @@ impl Default for Dma {
     }
 }
 impl Dma {
-    pub(crate) fn valid_saved_state(&self) -> bool {
+    /// SoC integration: validate all restored stream cursors before servicing this controller.
+    pub fn valid_saved_state(&self) -> bool {
         self.streams.iter().all(Stream::valid_saved_state)
     }
     /// Construct reset register values (RM0383 §9.5).
