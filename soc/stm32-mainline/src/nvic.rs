@@ -11,8 +11,10 @@ pub trait NvicGeometry: 'static {
     type Priorities: NvicPriorities;
     /// Number of external interrupt positions, including gaps.
     const IRQ_COUNT: usize;
+    /// High bits shared by NVIC_IPR and SCB_SHPR (CMSIS __NVIC_PRIO_BITS).
+    const PRIORITY_BITS: u32;
     /// Only implemented positions may latch writes or peripheral levels.
-    const IMPLEMENTED: Self::Words;
+    const IMPLEMENTED: &'static [u32];
 }
 
 /// Fixed arrays preserve the snapshot's tuple encoding without a length prefix.
@@ -27,6 +29,7 @@ pub trait NvicWords:
     + Serialize
     + for<'de> Deserialize<'de>
 {
+    const LEN: usize;
     const ZERO: Self;
     fn from_fn(f: impl FnMut(usize) -> u32) -> Self;
 }
@@ -35,6 +38,7 @@ impl<const N: usize> NvicWords for [u32; N]
 where
     Self: Serialize + for<'de> Deserialize<'de>,
 {
+    const LEN: usize = N;
     const ZERO: Self = [0; N];
     fn from_fn(f: impl FnMut(usize) -> u32) -> Self {
         std::array::from_fn(f)
@@ -45,12 +49,14 @@ where
 pub trait NvicPriorities:
     Copy + Debug + Eq + AsRef<[u8]> + Index<usize, Output = u8> + IndexMut<usize>
 {
+    const LEN: usize;
     const ZERO: Self;
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>;
     fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>;
 }
 
 impl<const N: usize> NvicPriorities for [u8; N] {
+    const LEN: usize = N;
     const ZERO: Self = [0; N];
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         essiun_core::state::array::serialize(self, serializer)
@@ -89,8 +95,21 @@ pub struct Nvic<G: NvicGeometry> {
     priority: G::Priorities,
 }
 impl<G: NvicGeometry> Nvic<G> {
+    pub(crate) const PRIORITY_MASK: u8 = u8::MAX << (8 - G::PRIORITY_BITS);
+
     /// Reset all interrupt enables, pending, active, lines and priorities (DDI 0403E B3.4).
     pub fn new() -> Self {
+        const {
+            assert!(G::PRIORITY_BITS >= 3 && G::PRIORITY_BITS <= 8);
+            assert!(G::IRQ_COUNT <= 496);
+            assert!(G::Words::LEN == G::IRQ_COUNT.div_ceil(32));
+            assert!(G::Priorities::LEN == G::IRQ_COUNT);
+            assert!(G::IMPLEMENTED.len() == G::Words::LEN);
+            let tail = G::IRQ_COUNT % 32;
+            if tail != 0 {
+                assert!(G::IMPLEMENTED[G::Words::LEN - 1] >> tail == 0);
+            }
+        }
         Self {
             enabled: G::Words::ZERO,
             pending: G::Words::ZERO,
@@ -186,7 +205,7 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Report whether pending and enable intersect at any implemented position (DDI 0403E B3.4.4-B3.4.5).
     pub fn any_pending_enabled(&self) -> bool {
-        (0..G::IMPLEMENTED.as_ref().len()).any(|i| self.pending[i] & self.enabled[i] != 0)
+        (0..G::Words::LEN).any(|i| self.pending[i] & self.enabled[i] != 0)
     }
     /// Iterate deliverable external exception numbers in vector order.
     pub fn pending_enabled_exceptions(&self) -> impl Iterator<Item = u16> + '_ {
@@ -257,22 +276,22 @@ impl<G: NvicGeometry> Nvic<G> {
         let idx = ((off & 0x7f) / 4) as usize;
         match off {
             0x100..=0x17c => {
-                if idx < G::IMPLEMENTED.as_ref().len() {
+                if idx < G::Words::LEN {
                     self.enabled[idx] |= value & G::IMPLEMENTED[idx];
                 }
             }
             0x180..=0x1fc => {
-                if idx < G::IMPLEMENTED.as_ref().len() {
+                if idx < G::Words::LEN {
                     self.enabled[idx] &= !value;
                 }
             }
             0x200..=0x27c => {
-                if idx < G::IMPLEMENTED.as_ref().len() {
+                if idx < G::Words::LEN {
                     self.pending[idx] |= value & G::IMPLEMENTED[idx];
                 }
             }
             0x280..=0x2fc => {
-                if idx < G::IMPLEMENTED.as_ref().len() {
+                if idx < G::Words::LEN {
                     self.pending[idx] &= !value;
                 }
             }
@@ -282,7 +301,7 @@ impl<G: NvicGeometry> Nvic<G> {
                 for lane in 0..4 {
                     let irq = start + lane;
                     if Self::bit(irq).is_some() {
-                        self.priority[irq] = ((value >> (lane * 8)) as u8) & 0xf0;
+                        self.priority[irq] = ((value >> (lane * 8)) as u8) & Self::PRIORITY_MASK;
                     }
                 }
             }
@@ -330,7 +349,8 @@ impl NvicGeometry for FourWords {
     type Words = [u32; 4];
     type Priorities = [u8; 97];
     const IRQ_COUNT: usize = 97;
-    const IMPLEMENTED: Self::Words = [u32::MAX, u32::MAX, u32::MAX, 1];
+    const PRIORITY_BITS: u32 = 4;
+    const IMPLEMENTED: &'static [u32] = &[u32::MAX, u32::MAX, u32::MAX, 1];
 }
 
 #[cfg(test)]
@@ -343,7 +363,8 @@ mod tests {
         type Words = [u32; 1];
         type Priorities = [u8; 32];
         const IRQ_COUNT: usize = 32;
-        const IMPLEMENTED: Self::Words = [u32::MAX];
+        const PRIORITY_BITS: u32 = 4;
+        const IMPLEMENTED: &'static [u32] = &[u32::MAX];
     }
 
     #[test]

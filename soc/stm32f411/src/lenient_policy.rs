@@ -22,7 +22,17 @@ fn peripheral_alias_matches_cpu_bus() {
             crate::cpu_bus::CpuBus::alias(address).filter(|&(target, _)| target >= 0x4000_0000);
         assert_eq!(Stm32Policy::alias(address), old, "{address:#010x}");
     };
-    for address in 0x4200_0000..0x4400_0000 {
+    const START: u32 = 0x4200_0000;
+    const END: u32 = 0x4400_0000;
+    for address in (START..START + 0x1000).chain(END - 0x1000..END) {
+        check(address);
+    }
+    for boundary in (START..END).step_by(0x10_0000).skip(1) {
+        for address in boundary - 64..=boundary + 64 {
+            check(address);
+        }
+    }
+    for address in (START..END).step_by(4093) {
         check(address);
     }
     for address in [

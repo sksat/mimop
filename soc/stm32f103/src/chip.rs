@@ -8,9 +8,10 @@ pub struct Stm32f103;
 impl MainlineChip for Stm32f103 {
     type Profile = essiun_cortex_m::mainline::CortexM3;
     type Irqs = crate::nvic::Stm32f103Irqs;
-    type Core = essiun_stm32_mainline::scs::CortexM3Scs;
+    type Core = essiun_stm32_mainline::scs::CortexM3r1p1Scs;
+    // RM0008 Figure 8, HCLK/8 to the Cortex System timer.
+    const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // PM0056 §4.5.4 specifies 9000 counts at 9 MHz, SKEW=NOREF=0.
-    // HCLK/8 supplies the reference independently of the calibration (RM0008 §7.2).
     const SYSTICK_CALIB: u32 = 0x2328;
     // No MPU on medium-density F103 (DDI 0403E B3.5.5, DREGION=0).
     const MPU_RAZ_WI: bool = true;

@@ -1,3 +1,7 @@
+//! Included via `#[path]` by `soc/stm32f411/tests/elf_loader.rs` and
+//! `soc/stm32f103/tests/elf_loader.rs`. `cargo test -p essiun-stm32-mainline`
+//! does not build this module. Each includer must provide `System`, `ElfError`, `INITIAL_SP` and `INVALID_SEGMENT` in `super`.
+
 use super::{ElfError, INITIAL_SP, INVALID_SEGMENT, System};
 use essiun_core::time::Tick;
 

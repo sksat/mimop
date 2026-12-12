@@ -29,7 +29,9 @@ pub trait MainlineChip: 'static {
     type Irqs: nvic::NvicGeometry + std::fmt::Debug + Clone;
     /// Core-revision SCS registers, shared by every SoC with that core.
     type Core: scs::CoreScs<Profile = Self::Profile>;
-    /// SYST_CALIB is independent of the running HCLK/8 reference.
+    /// Divider from HCLK to the SysTick external reference when CLKSOURCE=0.
+    const SYSTICK_REFERENCE_DIVIDER: u32;
+    /// SYST_CALIB is independent of SYSTICK_REFERENCE_DIVIDER.
     const SYSTICK_CALIB: u32;
     /// Whether the MPU window reads as zero and ignores writes.
     const MPU_RAZ_WI: bool;

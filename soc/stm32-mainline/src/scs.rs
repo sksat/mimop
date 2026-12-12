@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 const BASE: u32 = 0xe000_e000;
 
 /// Registers and CCR constraints specific to a core revision.
+/// Implementations require one physical MMFAR/BFAR register, as on all Cortex-M3
+/// and Cortex-M4 revisions (DDI 0403E B3.2.17-18, PM0056 / M3 DGUG 4.3.13-14,
+/// PM0214 4.4.15 / M4 DGUG 4.3.11). Separate registers require another storage
+/// field and a state-format version bump.
 pub trait CoreScs:
     Default + Clone + std::fmt::Debug + Serialize + for<'de> Deserialize<'de>
 {
@@ -74,14 +78,15 @@ impl LazyFpContext for NoFp {
 
 /// Cortex-M3 r1p1 (PM0056).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CortexM3Scs {
+pub struct CortexM3r1p1Scs {
     // ACTLR.DISMCYCINT, DISDEFWBUF and DISFOLD are stored only. Instruction
     // timing has no pipeline, folding or deferred stores (PM0056 §4).
     actlr: u32,
 }
 
-impl CoreScs for CortexM3Scs {
+impl CoreScs for CortexM3r1p1Scs {
     type Profile = CortexM3;
+    // Cortex-M3 r2p0 and later reset CCR.STKALIGN to 1.
     const CCR_RESET: u32 = 0;
     const REQUIRES_STKALIGN: bool = false;
     const LAZY_FP: bool = false;
@@ -125,14 +130,14 @@ impl CoreScs for CortexM3Scs {
 
 /// Cortex-M4 r0p1 (PM0214).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CortexM4Scs {
+pub struct CortexM4r0p1Scs {
     cpacr: u32,
     fpccr: u32,
     fpcar: u32,
     fpdscr: u32,
 }
 
-impl Default for CortexM4Scs {
+impl Default for CortexM4r0p1Scs {
     fn default() -> Self {
         Self {
             cpacr: 0,
@@ -143,7 +148,7 @@ impl Default for CortexM4Scs {
     }
 }
 
-impl CoreScs for CortexM4Scs {
+impl CoreScs for CortexM4r0p1Scs {
     type Profile = CortexM4F;
     const CCR_RESET: u32 = 0x200;
     const REQUIRES_STKALIGN: bool = true;
@@ -294,6 +299,7 @@ pub struct ScsFlags {
     pub unsupported_request: Option<&'static str>,
 }
 impl<C: MainlineChip> Scs<C> {
+    const PRIORITY_MASK: u32 = Nvic::<C::Irqs>::PRIORITY_MASK as u32;
     const LAST_EXCEPTION: u16 = 15 + C::Irqs::IRQ_COUNT as u16;
 
     #[doc(hidden)]
@@ -322,6 +328,7 @@ impl<C: MainlineChip> Scs<C> {
     }
     /// Create reset system control state.
     pub fn new() -> Self {
+        const { assert!(C::SYSTICK_REFERENCE_DIVIDER != 0) }
         Self {
             vtor: 0,
             prigroup: 0,
@@ -347,7 +354,7 @@ impl<C: MainlineChip> Scs<C> {
             hardfault_active: false,
             nvic: Nvic::new(),
             reset_request: false,
-            systick: SysTick::new(8),
+            systick: SysTick::new(u64::from(C::SYSTICK_REFERENCE_DIVIDER)),
         }
     }
     /// Reset the lazy timer at the current virtual tick.
@@ -432,9 +439,9 @@ impl<C: MainlineChip> Scs<C> {
         match n {
             2 => -2,
             3 => -1,
-            4..=6 => ((self.shpr[0] >> (8 * (n - 4))) & 0xf0) as i16,
-            11 => ((self.shpr[1] >> 24) & 0xf0) as i16,
-            14..=15 => ((self.shpr[2] >> (16 + 8 * (n - 14))) & 0xf0) as i16,
+            4..=6 => ((self.shpr[0] >> (8 * (n - 4))) & Self::PRIORITY_MASK) as i16,
+            11 => ((self.shpr[1] >> 24) & Self::PRIORITY_MASK) as i16,
+            14..=15 => ((self.shpr[2] >> (16 + 8 * (n - 14))) & Self::PRIORITY_MASK) as i16,
             16.. if n <= Self::LAST_EXCEPTION => self.nvic.priority((n - 16) as usize) as i16,
             _ => 256,
         }
@@ -445,8 +452,10 @@ impl<C: MainlineChip> Scs<C> {
         if priority < 0 {
             return priority;
         }
-        let sub_bits = (self.prigroup >> 8).saturating_sub(3).min(4);
-        priority & !((1 << (sub_bits + 4)) - 1)
+        // AIRCR.PRIGROUP excludes bits [PRIGROUP:0] (DDI 0403E B1.5.4).
+        // Raw BASEPRI may also contain unimplemented bits.
+        let shift = ((self.prigroup >> 8) + 1).max(8 - C::Irqs::PRIORITY_BITS);
+        priority & (-1i16 << shift)
     }
     /// Report deliverable pending state for one exception.
     pub(crate) fn pending(&self, n: u16) -> bool {
@@ -678,7 +687,7 @@ impl<C: MainlineChip> Scs<C> {
                 }
             }
             // ICTR encodes the number of 32-IRQ groups minus one.
-            0x004 => (C::Irqs::IMPLEMENTED.as_ref().len() - 1) as u32,
+            0x004 => (C::Irqs::IMPLEMENTED.len() - 1) as u32,
             0xd04 => self.icsr(),
             0xd08 => self.vtor,
             0xd0c => 0xfa05_0000 | self.prigroup,
@@ -750,9 +759,9 @@ impl<C: MainlineChip> Scs<C> {
             0xd18..=0xd20 if offset & 3 == 0 => {
                 self.shpr[((offset - 0xd18) / 4) as usize] = value
                     & match offset {
-                        0xd18 => 0x00f0_f0f0,
-                        0xd1c => 0xf000_0000,
-                        _ => 0xf0f0_0000,
+                        0xd18 => Self::PRIORITY_MASK * 0x0001_0101,
+                        0xd1c => Self::PRIORITY_MASK << 24,
+                        _ => Self::PRIORITY_MASK * 0x0101_0000,
                     }
             }
             // Active bits are architecturally read/write so an RTOS can restore
@@ -816,7 +825,7 @@ impl<C: MainlineChip> Scs<C> {
     }
 }
 
-impl<C: MainlineChip<Core = CortexM4Scs>> Scs<C> {
+impl<C: MainlineChip<Core = CortexM4r0p1Scs>> Scs<C> {
     /// Supply lazy FP stacking configuration to the core.
     #[doc(hidden)]
     pub fn fpccr(&self) -> u32 {
@@ -835,7 +844,7 @@ impl<C: MainlineChip<Core = CortexM4Scs>> Scs<C> {
     }
 }
 
-impl<C: MainlineChip<Core = CortexM4Scs>> LazyFpContext for Scs<C> {
+impl<C: MainlineChip<Core = CortexM4r0p1Scs>> LazyFpContext for Scs<C> {
     fn lspact(&self) -> bool {
         self.core.fpccr & 1 != 0
     }
@@ -853,12 +862,31 @@ mod tests {
         type Profile = T::Profile;
         type Core = T;
         type Irqs = crate::nvic::FourWords;
+        const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
         const SYSTICK_CALIB: u32 = 0;
         const MPU_RAZ_WI: bool = false;
     }
 
-    type M4 = Scs<TestChip<CortexM4Scs>>;
-    type M3 = Scs<TestChip<CortexM3Scs>>;
+    type M4 = Scs<TestChip<CortexM4r0p1Scs>>;
+    type M3 = Scs<TestChip<CortexM3r1p1Scs>>;
+
+    #[test]
+    fn four_bit_group_priority_matches_previous_split() {
+        let mut scs = M4::new();
+        for prigroup in 0u32..=7 {
+            scs.write(BASE + 0xd0c, 0x05fa_0000 | (prigroup << 8))
+                .unwrap();
+            let sub_bits = prigroup.saturating_sub(3).min(4);
+            for priority in 0..=0xff {
+                let expected = priority & !((1 << (sub_bits + 4)) - 1);
+                assert_eq!(
+                    scs.group_priority(priority),
+                    expected,
+                    "PRIGROUP={prigroup}, priority={priority:#x}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn fourth_word_extends_exception_range() {

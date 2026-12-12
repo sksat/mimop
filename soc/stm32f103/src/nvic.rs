@@ -13,7 +13,9 @@ impl NvicGeometry for Stm32f103Irqs {
     type Words = [u32; 2];
     type Priorities = [u8; IRQ_COUNT];
     const IRQ_COUNT: usize = IRQ_COUNT;
-    const IMPLEMENTED: Self::Words = IMPLEMENTED;
+    // PM0056 §4.3.7
+    const PRIORITY_BITS: u32 = 4;
+    const IMPLEMENTED: &'static [u32] = &IMPLEMENTED;
 }
 
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for RM0008 Table 63 positions (DDI 0403E B3.4).
