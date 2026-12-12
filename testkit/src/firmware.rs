@@ -1751,25 +1751,13 @@ fn g071_firmware_dir(manifest_dir: &str, crate_name: &str) -> PathBuf {
 }
 
 fn build_g071_rust(dir: &Path) {
-    let target = dir.join("target");
-    std::fs::create_dir_all(target.join("tmp")).unwrap();
     run_step(
         Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "--offline",
-                "--locked",
-                "--bins",
-                "-j",
-                "4",
-            ])
+            .args(["build", "--release", "--bins", "--locked", "--target-dir"])
+            .arg(dir.join("target"))
             .current_dir(dir)
-            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-            .env("RUSTC_WRAPPER", "")
-            .env("CARGO_NET_OFFLINE", "true")
-            .env("CARGO_TARGET_DIR", &target)
-            .env("TMPDIR", target.join("tmp")),
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_NET_OFFLINE"),
     );
 }
 
