@@ -19,19 +19,36 @@ use essiun_core::board_io::{
 };
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_stm32f411::chip::{F4Chip, Stm32f411};
 use essiun_stm32f411::gpio::{PortId, reg as gpio_reg};
-use essiun_stm32f411::system::Stm32f411System;
+use essiun_stm32f411::system::Stm32f4System;
 use essiun_stm32f411::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
 const LED_PIN: u8 = 5;
 const BUTTON_PIN: u8 = 32 + 13;
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
+/// Board identity and state schema are independent of the bare SoC.
+pub trait NucleoProfile {
+    type Chip: F4Chip;
+    const ID: &'static str;
+    const SCHEMA_VERSION: u32;
+}
+
+pub struct NucleoF411re;
+impl NucleoProfile for NucleoF411re {
+    type Chip = Stm32f411;
+    const ID: &'static str = "nucleo-f411re";
+    const SCHEMA_VERSION: u32 = 2;
+}
+
+pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
+
 /// Board wrapper. GPIO snapshots expose only ports A–D (64 MCU pins).
 /// HSE is absent: UM1724 §6.7.1 makes ST-LINK MCO depend on board revision
 /// and solder bridges, so the model does not assume an external oscillator.
-pub struct NucleoF411reSystem {
-    system: Stm32f411System,
+pub struct Nucleo64F4<B: NucleoProfile> {
+    system: Stm32f4System<B::Chip>,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
@@ -39,7 +56,12 @@ pub struct NucleoF411reSystem {
     firmware_fingerprint: Option<[u8; 32]>,
 }
 
-impl NucleoF411reSystem {
+impl<B: NucleoProfile> Nucleo64F4<B> {
+    const RTT_RANGE: RttScanRange = RttScanRange {
+        sram_base: essiun_stm32f411::memory_map::SRAM_BASE,
+        sram_size: B::Chip::SRAM_SIZE,
+    };
+
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -53,7 +75,7 @@ impl NucleoF411reSystem {
     /// Construct a reset board with released B1 pulled high.
     pub fn new() -> Self {
         let mut board = Self {
-            system: Stm32f411System::new(None),
+            system: Stm32f4System::new(None),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,
@@ -63,12 +85,12 @@ impl NucleoF411reSystem {
         board.apply_inputs();
         board
     }
-    /// Inspect the underlying F411 machine.
-    pub fn soc(&self) -> &Stm32f411System {
+    /// Inspect the underlying STM32F4 machine.
+    pub fn soc(&self) -> &Stm32f4System<B::Chip> {
         &self.system
     }
-    /// Modify the underlying F411 machine for setup and diagnostics.
-    pub fn soc_mut(&mut self) -> &mut Stm32f411System {
+    /// Modify the underlying STM32F4 machine for setup and diagnostics.
+    pub fn soc_mut(&mut self) -> &mut Stm32f4System<B::Chip> {
         &mut self.system
     }
     fn apply_inputs(&mut self) {
@@ -98,7 +120,7 @@ impl NucleoF411reSystem {
         }
     }
     /// Capture a side-effect-free SoC state view.
-    pub fn snapshot(&self) -> essiun_stm32f411::snapshot::Stm32f411Snapshot {
+    pub fn snapshot(&self) -> essiun_stm32f411::snapshot::Stm32f4Snapshot<B::Chip> {
         self.system.snapshot()
     }
     /// LD2 is active high on PA5 (UM1724).
@@ -143,17 +165,17 @@ impl NucleoF411reSystem {
         })
     }
 }
-impl Default for NucleoF411reSystem {
+impl<B: NucleoProfile> Default for Nucleo64F4<B> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BoardSystem for NucleoF411reSystem {
+impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
-        self.system = Stm32f411System::new(None);
+        self.system = Stm32f4System::new(None);
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
         self.next_rx_start = 0;
@@ -245,7 +267,7 @@ impl BoardSystem for NucleoF411reSystem {
         )
     }
     fn board_name(&self) -> &'static str {
-        "nucleo-f411re"
+        B::ID
     }
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
@@ -282,14 +304,14 @@ impl BoardSystem for NucleoF411reSystem {
     }
     fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         Some(RttCapability {
-            scan_range: RttScanRange::stm32f411re(),
+            scan_range: Self::RTT_RANGE,
             memory: self,
         })
     }
 }
-impl RttMemory for NucleoF411reSystem {
+impl<B: NucleoProfile> RttMemory for Nucleo64F4<B> {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        let range = RttScanRange::stm32f411re();
+        let range = Self::RTT_RANGE;
         let Some(offset) = addr.checked_sub(range.sram_base) else {
             return 0;
         };
@@ -302,7 +324,7 @@ impl RttMemory for NucleoF411reSystem {
         count
     }
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        let range = RttScanRange::stm32f411re();
+        let range = Self::RTT_RANGE;
         let Some(offset) = addr.checked_sub(range.sram_base) else {
             return 0;
         };
@@ -317,7 +339,7 @@ impl RttMemory for NucleoF411reSystem {
         count
     }
 }
-impl BoardControl for NucleoF411reSystem {
+impl<B: NucleoProfile> BoardControl for Nucleo64F4<B> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
@@ -335,7 +357,7 @@ impl BoardControl for NucleoF411reSystem {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 }
-impl NucleoF411reSystem {
+impl<B: NucleoProfile> Nucleo64F4<B> {
     fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,
@@ -377,7 +399,7 @@ impl NucleoF411reSystem {
         }
     }
 }
-impl BoardInput for NucleoF411reSystem {
+impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         essiun_core::fault::FaultCapabilities {
@@ -389,8 +411,8 @@ impl BoardInput for NucleoF411reSystem {
             }],
             sram: vec![essiun_core::fault::MemRegion {
                 name: "SRAM".into(),
-                base: Stm32f411System::SRAM_FAULT_BASE,
-                len: Stm32f411System::SRAM_FAULT_LEN,
+                base: Stm32f4System::<B::Chip>::SRAM_FAULT_BASE,
+                len: Stm32f4System::<B::Chip>::SRAM_FAULT_LEN,
             }],
             uart_rx_errors: vec![(0, vec![Framing, Parity, Break, Noise])],
             watchdog_reset: false,
@@ -475,7 +497,7 @@ impl BoardInput for NucleoF411reSystem {
         Ok(())
     }
 }
-impl BoardSignals for NucleoF411reSystem {
+impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

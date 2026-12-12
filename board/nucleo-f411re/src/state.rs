@@ -1,17 +1,14 @@
-//! Version 2 Nucleo-F411RE board state.
-use crate::NucleoF411reSystem;
+//! Nucleo-64 STM32F4 board state.
+use crate::{Nucleo64F4, NucleoProfile};
 use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use essiun_stm32f411::{state::Stm32f411State, system::Stm32f411System};
-
-const BOARD_ID: &str = "nucleo-f411re";
-const SCHEMA_VERSION: u32 = 2;
+use essiun_stm32f411::{state::Stm32f4State, system::Stm32f4System};
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct NucleoF411reState {
-    soc: Stm32f411State,
+struct NucleoState<S> {
+    soc: S,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 16],
@@ -19,7 +16,7 @@ struct NucleoF411reState {
     next_rx_start: u64,
 }
 
-impl SaveState for NucleoF411reSystem {
+impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             firmware_fingerprint,
@@ -31,12 +28,12 @@ impl SaveState for NucleoF411reSystem {
         } = self;
         encode_state_with(
             essiun_core::state::StateMeta {
-                id: BOARD_ID,
+                id: B::ID,
                 variant: &[],
-                schema_version: SCHEMA_VERSION,
+                schema_version: B::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &NucleoF411reState {
+            &NucleoState {
                 soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
@@ -48,12 +45,12 @@ impl SaveState for NucleoF411reSystem {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, NucleoF411reState) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, NucleoState<Stm32f4State<B::Chip>>) =
+            decode_state(bytes, B::ID, B::SCHEMA_VERSION)?;
         if state.host_adc.iter().flatten().any(|mv| *mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
-        let system = Stm32f411System::from_state(state.soc)?;
+        let system = Stm32f4System::<B::Chip>::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
@@ -69,7 +66,7 @@ impl SaveState for NucleoF411reSystem {
     }
 }
 
-impl NucleoF411reSystem {
+impl<B: NucleoProfile> Nucleo64F4<B> {
     /// Fork the board; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
@@ -81,11 +78,12 @@ impl NucleoF411reSystem {
 #[cfg(test)]
 mod format_tests {
     use super::*;
+    use crate::{NucleoF411re, NucleoF411reSystem};
     use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(NucleoF411re::SCHEMA_VERSION, 2);
         let bytes = NucleoF411reSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
