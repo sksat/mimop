@@ -66,6 +66,9 @@ impl CpuBus<'_> {
             self.bus.set_tick(Tick(self.now));
         }
         if a >= 0xe000_0000 {
+            // A batch services SysTick only at its boundaries; PPB accesses must
+            // observe it at the access tick exactly as step_one does.
+            self.scs.advance(self.now);
             if size != 4 || a & 3 != 0 {
                 return Err(BusError::Alignment {
                     address: a,
@@ -96,6 +99,9 @@ impl CpuBus<'_> {
             self.bus.set_tick(Tick(self.now));
         }
         if a >= 0xe000_0000 {
+            // A batch services SysTick only at its boundaries; PPB accesses must
+            // observe it at the access tick exactly as step_one does.
+            self.scs.advance(self.now);
             if size != 4 || a & 3 != 0 {
                 return Err(BusError::Alignment {
                     address: a,
