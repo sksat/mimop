@@ -1583,6 +1583,28 @@ fn pwm_routed_edges_batch_and_match_each_tick() {
 }
 
 #[test]
+fn pwm_pio_overlapping_resolves_match_each_tick() {
+    for routed in [false, true] {
+        let make = || {
+            let mut sys = pio_with_code(&[0xe7fe]);
+            pio_program(&mut sys, 0, &[0xe301, 0xe300], 3);
+            if routed {
+                sys.periph.io_bank0.write(0x4001_4014, 4);
+            }
+            sys.periph.pwm.write(0x04, 4 << 4);
+            sys.periph.pwm.write(0x10, 0xffff);
+            sys.periph.pwm.write(0, 1);
+            sys.step_one();
+            sys
+        };
+        compare_every_tick(make, 100);
+        let mut probe = make();
+        probe.run_until(Tick(1000));
+        assert!(probe.fused_ticks() > 500, "routed {routed}");
+    }
+}
+
+#[test]
 fn pwm_unrouted_long_window_batches() {
     let make = || {
         let mut sys = parked_loop();

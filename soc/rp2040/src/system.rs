@@ -3194,6 +3194,8 @@ impl Rp2040System {
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
+        #[cfg(feature = "profile")]
+        self.profile.end_lazy_pwm_resolves(current_tick.0);
 
         // DMA: due when active channels exist
         if self.dma.has_active_channels() {
@@ -3358,10 +3360,16 @@ impl Rp2040System {
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
+                    #[cfg(feature = "profile")]
+                    if self.periph.pwm.needs_stepping() {
+                        self.profile.begin_lazy_pwm_resolves(start);
+                    }
                     if self.periph.pwm.has_any_enabled() {
                         self.periph.pwm.begin_lazy(start);
                     }
                     let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
+                    #[cfg(feature = "profile")]
+                    self.profile.end_lazy_pwm_resolves(self.current_tick.0);
                     self.periph.pwm.end_lazy(self.current_tick.0);
                     debug_assert!(!self.periph.pwm.is_lazy());
                     if dma_escape

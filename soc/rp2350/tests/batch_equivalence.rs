@@ -83,6 +83,92 @@ fn pwm_routed_edges_batch_and_match_each_tick() {
 }
 
 #[test]
+fn pwm_dual_core_quiet_window_counts_resolves() {
+    let make = || {
+        dual(&COUNTER, &COUNTER, |sys| {
+            let pwm = sys.periph.pwm_mut();
+            pwm.write(0x04, 4 << 4);
+            pwm.write(0x10, 0xffff);
+            pwm.write(0, 1);
+        })
+    };
+    check(make, 64);
+    let mut probe = make();
+    probe.run_until(Tick(1000));
+    assert!(probe.fused_dual_ticks() > 500);
+}
+
+fn pwm_pio_overlap(routed: bool, dual_core: bool) -> Rp2350System {
+    let mut sys = if dual_core {
+        dual(&COUNTER, &COUNTER, |_| {})
+    } else {
+        parked_loop()
+    };
+    sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    if routed {
+        sys.periph.io_bank0.write(0x4002_8004 + 2 * 8, 4);
+    }
+    arm_pio(
+        &mut sys.periph.pio0,
+        &[0xe081, 0xe301, 0xe300],
+        3,
+        25,
+        Tick(0),
+    );
+    let pwm = sys.periph.pwm_mut();
+    pwm.write(0x04, 4 << 4);
+    pwm.write(0x10, 0xffff);
+    pwm.write(0, 1);
+    sys
+}
+
+#[test]
+fn pwm_pio_overlapping_resolves_match_each_tick() {
+    for routed in [false, true] {
+        let make = || pwm_pio_overlap(routed, false);
+        compare_every_tick_n(make, 100);
+        let mut probe = make();
+        probe.run_until(Tick(1000));
+        assert!(probe.batched_ticks() > 500, "routed {routed}");
+    }
+}
+
+#[test]
+fn pwm_pio_unrouted_poll_fast_forward_counts_resolves() {
+    let make = || {
+        let mut sys = poll_case(&POLL_SPIN, |sys| {
+            sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+            arm_pio(
+                &mut sys.periph.pio0,
+                &[0xe081, 0xe301, 0xe300],
+                3,
+                25,
+                Tick(0),
+            );
+            poll_regs(sys, PIO1_BASE, 0, 1);
+        });
+        let pwm = sys.periph.pwm_mut();
+        pwm.write(0x04, 4 << 4);
+        pwm.write(0x10, 0xffff);
+        pwm.write(0, 1);
+        sys
+    };
+    compare_every_tick_n(make, 100);
+    let mut probe = make();
+    probe.run_until(Tick(20_000));
+    assert!(probe.poll_ff_ticks() > 0);
+}
+
+#[test]
+fn pwm_pio_dual_core_overlapping_resolves_match_each_tick() {
+    let make = || pwm_pio_overlap(true, true);
+    check(make, 100);
+    let mut probe = make();
+    probe.run_until(Tick(1000));
+    assert!(probe.fused_dual_ticks() > 500);
+}
+
+#[test]
 fn pwm_unrouted_long_window_batches() {
     let make = || {
         let mut sys = parked_loop();

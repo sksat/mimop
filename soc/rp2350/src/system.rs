@@ -455,6 +455,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
                     *batch_dma_next = tick.0 + 1;
                 }
                 *next_pio = pio_next_due(inner.periph);
+                #[cfg(feature = "profile")]
+                profile.lazy_pwm_pio_post_resolve();
                 quiet_gpio.as_mut().unwrap().settle::<PWM>(
                     inner.periph,
                     #[cfg(debug_assertions)]
@@ -1614,6 +1616,10 @@ fn step_due_pio_and_settle_gpio_with(
         }
     }
     if *gpio_dirty {
+        #[cfg(feature = "profile")]
+        if pio0_due || pio1_due || pio2_due {
+            profile.lazy_pwm_pio_post_resolve();
+        }
         resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
         *gpio_dirty = false;
     }
@@ -2309,6 +2315,8 @@ impl Rp2350System {
     /// Post-CPU work for one virtual tick. The batch path calls this at the
     /// first event boundary or immediately after an MMIO/fault instruction.
     fn settle_tick(&mut self) {
+        #[cfg(feature = "profile")]
+        self.profile.end_lazy_pwm_resolves(self.current_tick.0 - 1);
         // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
@@ -3618,6 +3626,10 @@ impl Rp2350System {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     self.batch_windows += 1;
                     let start = self.current_tick.0;
+                    #[cfg(feature = "profile")]
+                    if self.periph.pwm.needs_stepping() {
+                        self.profile.begin_lazy_pwm_resolves(start);
+                    }
                     if self.periph.pwm.has_any_enabled() {
                         self.periph.quiet_pwm = quiet_pwm_masks(&self.periph);
                         self.periph.pwm.begin_lazy(start);
@@ -3638,6 +3650,8 @@ impl Rp2350System {
                     } else {
                         self.run_cpu_only_ticks::<false, false, false>(end)
                     };
+                    #[cfg(feature = "profile")]
+                    self.profile.end_lazy_pwm_resolves(self.current_tick.0);
                     self.periph.pwm.end_lazy(self.current_tick.0);
                     self.periph.quiet_pwm = (0, 0);
                     debug_assert!(!self.periph.pwm.is_lazy());

@@ -5,6 +5,9 @@
 /// exists but all increment methods compile to no-ops (zero overhead).
 #[derive(Debug, Clone, Default)]
 pub struct ProfileCounters {
+    /// Start tick, resolve count, and post-PIO resolves of a lazy PWM window.
+    #[cfg(feature = "profile")]
+    lazy_pwm_window: Option<(u64, u64, u64)>,
     /// Total scheduler steps (calls to `step_one()`).
     #[cfg(feature = "profile")]
     pub total_steps: u64,
@@ -161,6 +164,41 @@ impl ProfileCounters {
         }
     }
 
+    /// Record the start of a window whose PWM will dirty every quiet tick.
+    #[inline]
+    pub fn begin_lazy_pwm_resolves(&mut self, tick: u64) {
+        let _ = tick;
+        #[cfg(feature = "profile")]
+        {
+            debug_assert!(self.lazy_pwm_window.is_none());
+            self.lazy_pwm_window = Some((tick, self.gpio_resolves, 0));
+        }
+    }
+
+    /// A post-PIO resolve does not cover the reference PWM resolve.
+    #[inline]
+    pub fn lazy_pwm_pio_post_resolve(&mut self) {
+        #[cfg(feature = "profile")]
+        if let Some((_, _, extra)) = &mut self.lazy_pwm_window {
+            *extra += 1;
+        }
+    }
+
+    /// Account through the last completed quiet tick, before any full tail.
+    #[inline]
+    pub fn end_lazy_pwm_resolves(&mut self, tick: u64) {
+        let _ = tick;
+        #[cfg(feature = "profile")]
+        {
+            if let Some((start, before, extra)) = self.lazy_pwm_window.take() {
+                let ticks = tick - start;
+                let counted = self.gpio_resolves - before - extra;
+                debug_assert!(counted <= ticks);
+                self.gpio_resolves += ticks - counted;
+            }
+        }
+    }
+
     #[inline(always)]
     pub fn inc_irq_checks(&mut self) {
         #[cfg(feature = "profile")]
@@ -296,6 +334,7 @@ mod tests {
             timer_settles: 1000,
             cpu_stalls: 5,
             dma_stalls: 3,
+            ..ProfileCounters::new()
         };
         let s = c.to_string();
         assert!(s.contains("total_steps:    1000"));
