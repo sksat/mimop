@@ -33,6 +33,7 @@ builds firmware you can load there.
 | RP2350 | 2× Cortex-M33 (ARMv8-M Mainline), ARM mode only. **RISC-V (Hazard3) is not supported yet.** | Raspberry Pi Pico 2 (`pico2`), Seeeduino XIAO RP2350 (`xiao-rp2350`) |
 | ATmega328P | AVR (8-bit) | Arduino UNO (`arduino-uno`) |
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
+| STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
 | STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
 
 ### Support matrix
@@ -137,7 +138,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   configurations; Non-secure execution, OTP programming and SAU /
   ACCESSCTRL access enforcement (RomFlash runs Secure Arm images);
   HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
-  and `--rtt` (RP2040 / Nucleo-F411RE only).
+  and `--rtt` (RP2040 / Nucleo-F411RE / Blue Pill only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -155,7 +156,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   (USART0 is observed directly); the ADC auto-trigger supports Free Running
   mode only (the timer, comparator and INT0 trigger sources are not
   modelled); the CLI's `--gdb` and `--bmp` debug options are RP2040 only,
-  and `--rtt` is RP2040 / Nucleo-F411RE only.
+  and `--rtt` is RP2040 / Nucleo-F411RE / Blue Pill only.
 
 **STM32F411RE / Nucleo-F411RE**
 
@@ -323,6 +324,7 @@ essiun run firmware.elf --mmio lenient
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
 essiun run firmware.elf --board nucleo-f411re
+essiun run firmware.elf --board blue-pill
 
 # Save at a tick boundary, then resume from the board recorded in the state file
 essiun run firmware.elf --save-state boot.state --save-state-at 200000
@@ -334,7 +336,7 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE only)
+# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE / Blue Pill only)
 essiun run firmware.elf --gdb 1234
 essiun run firmware.elf --rtt
 
@@ -576,9 +578,11 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
 | [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
+| [`essiun-stm32f103`](https://crates.io/crates/essiun-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
 | [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
+| [`essiun-blue-pill`](https://crates.io/crates/essiun-blue-pill) | Blue Pill board profile |
 | [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
 | [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |

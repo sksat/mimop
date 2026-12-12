@@ -14,13 +14,14 @@ All crates in the workspace share one version and are released together.
 ### Added
 
 - STM32G071RB SoC (`essiun-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`essiun-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `essiun-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
+- STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
 - Deterministic firmware coverage and virtual-time profiling: `essiun run|check --coverage` (lcov from DWARF), `--coverage-json` (retired count per instruction), `--profile-folded` (folded stacks weighted in virtual ticks), `--profile-json` (self and inclusive ticks), and `--profile-top N` (per-core stderr table), on every board. `FNDA` counts function entries, excluding loops back to the entry. The folded flag is `--profile-folded` because `--profile` is the existing boolean `ProfileCounters` flag. `test-runner` does not offer these outputs because it runs many firmware cases; `--scenario` is rejected. New `essiun-coverage` crate and `BoardSystem::step_one_observed` / `ExecObserver` API.
 - RP2350 RomFlash boot on Pico 2 and XIAO RP2350 with pinned A2/A3/A4 mask ROM images, Secure-only SAU/IDAU/TT, blank OTP, QMI and SPI NOR flash, real ROM core 1 launch and reset paths, and state save/restore (unreleased schema 2). The ROM is supplied through `--bootrom` or `ESSIUN_RP2350_BOOTROM` and checked by SHA-256 on restore.
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.
-- `--mmio strict|lenient` for RP2040, RP2350 and STM32F411. Strict remains the
+- `--mmio strict|lenient` for RP2040, RP2350, STM32F411 and STM32F103. Strict remains the
   default; lenient mode treats real but unmodelled peripheral blocks as
   deterministic plain registers with their documented reset values (0 if
   unknown) and warns once per register with the first-access tick. The policy, values,
