@@ -78,3 +78,44 @@ fn lenient_payload_hash() {
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
+
+#[path = "../../tests/stm32_glue.rs"]
+mod stm32_glue;
+use essiun_stm32f411::sleep::SleepKind;
+type System = Stm32f411System;
+
+#[test]
+fn glue_payload_hash() {
+    assert_eq!(essiun_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 2);
+    let mut system = Stm32f411System::new(None);
+    stm32_glue::enter_hardfault(&mut system);
+    for (address, value) in [
+        (0xe000_ed88, 0x00f0_0000),
+        (0xe000_ef34, 0x8000_0100),
+        (0xe000_ef38, 0x2000_3210),
+        (0xe000_ef3c, 0x0340_0000),
+        (0xe000_e108, (1 << 7) | (1 << 8)),
+        (0xe000_e208, 1 << 7),
+        (0xe000_e444, 0xb000_0000),
+    ] {
+        system.cpu_write32(address, value).unwrap();
+    }
+    stm32_glue::sleep_in_nmi(&mut system);
+    let scs = system.snapshot().scs;
+    assert_eq!(scs.cpacr, 0x00f0_0000);
+    assert_eq!(scs.fpccr, 0x8000_0100);
+    assert_eq!(scs.fpcar, 0x2000_3210);
+    assert_eq!(scs.fpdscr, 0x0340_0000);
+    assert_eq!(scs.nvic_enabled[2], 0x180);
+    assert_eq!(scs.nvic_pending[2], 1 << 7);
+    assert_eq!(scs.nvic_priority[71], 0xb0);
+    let bytes = system.save_state().unwrap();
+    let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        hash, "05f3c3ad1533143ddaa839d4b3ee4e932a3f23632721e5c8adbacdc4d585078c",
+        "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
+    );
+}
