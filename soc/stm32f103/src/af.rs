@@ -1,4 +1,4 @@
-//! USART and timer remapping (RM0008 Rev 21 §9.3, DS5319 Table 5).
+//! ADC pins and USART and timer remapping (RM0008 Rev 21 §9.3, DS5319 Table 5).
 use crate::{
     afio::{Afio, reg::MAPR},
     gpio::PortId,
@@ -55,5 +55,14 @@ pub fn timer_pins(id: crate::tim::TimId, afio: &Afio) -> [(PortId, usize); 4] {
         },
         Four if map & (1 << 12) != 0 => [(D, 12), (D, 13), (D, 14), (D, 15)],
         Four => [(B, 6), (B, 7), (B, 8), (B, 9)],
+    }
+}
+
+/// External ADC1/2 inputs bonded on LQFP48 (DS5319 Table 5).
+pub const fn adc_pin(channel: u8) -> Option<(PortId, usize)> {
+    match channel {
+        0..=7 => Some((PortId::A, channel as usize)),
+        8..=9 => Some((PortId::B, (channel - 8) as usize)),
+        _ => None,
     }
 }

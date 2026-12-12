@@ -1050,6 +1050,7 @@ dependencies = [
  "essiun-core",
  "essiun-stm32f103",
  "essiun-testkit",
+ "roxmltree",
  "serde",
 ]
 

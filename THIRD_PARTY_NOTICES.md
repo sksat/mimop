@@ -285,11 +285,12 @@ the submodule nor these files are part of the published crate
 its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
-`README.md` lists its STM32F4 files as ST's SVD package v2.0) and
-`stm32g0/STM32G071.svd` are read. The STM32F411 peripheral tests
-(`soc/stm32f411/tests/`) read the former; the STM32G071 tests
-(`soc/stm32g071/tests/`) and the shared ST IP tests
-(`peripheral-ip/st/tests/`) read the latter. The tests check the models'
+`README.md` lists its STM32F4 files as ST's SVD package v2.0),
+`stm32f1/STM32F103.svd` and `stm32g0/STM32G071.svd` are read. The
+STM32F411 peripheral tests (`soc/stm32f411/tests/`) read the first; the
+STM32F103 tests (`soc/stm32f103/tests/`) and the shared ST IP tests
+(`peripheral-ip/st/tests/`) read the second; the STM32G071 tests
+(`soc/stm32g071/tests/`) and the shared ST IP tests read the third. The tests check the models'
 register offsets, reset values and writable masks against them. The
 submodule is not part of any crate or build artifact.
 
@@ -300,9 +301,48 @@ submodule is not part of any crate or build artifact.
 `STM32CubeMX-DB.6.0.190` (commit `45c04599e2e0a788c5ed9b6218dc5a28a36041f7`). essiun does not copy or modify
 its files. The STM32G071 pin conformance tests read only
 `mcu/STM32G071R(6-8-B)Tx.xml` and
-`boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`.
+`boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`; the
+Blue Pill tests read only `mcu/STM32F103C(8-B)Tx.xml` to verify the LQFP48
+pins and signals.
 The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
 not part of any published crate or build artifact.
+
+## stm32f1xx-hal (MIT OR Apache-2.0)
+
+`third_party/stm32f1xx-hal/` pins <https://github.com/stm32-rs/stm32f1xx-hal>
+at tag `v0.11.0` (commit `73746f3124b420ec4c3ee5c259c31959974456ca`).
+The Blue Pill HAL tests build four examples directly from the submodule.
+The PWM and two serial ports in `board/blue-pill/tests/firmware-hal/src/bin/`
+record the source hashes and changes. The submodule includes `LICENSE-APACHE`
+and `LICENSE-MIT`. The ports use the following MIT terms.
+
+```text
+Copyright (c) 2017-2018 Jorge Aparicio
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
 
 ## stm32f4xx-hal (0BSD)
 
@@ -331,7 +371,11 @@ reproduced in the Embassy notice below.
 `embassy-stm32-v0.6.0`, `examples/stm32g0`). Each copy records the upstream
 SHA-256 and any G071 port change. They use the MIT terms reproduced below.
 
-## Embassy STM32F4 examples (MIT OR Apache-2.0)
+## Embassy STM32F1 and STM32F4 examples (MIT OR Apache-2.0)
+
+`board/blue-pill/tests/firmware-embassy/src/bin/` contains `adc`, `blinky`,
+`hello`, `input_capture` and `pwm_input` from `examples/stm32f1` at the same
+commit and under the same MIT terms as the STM32F4 examples below.
 
 `board/nucleo-f411re/tests/firmware-embassy/src/bin/` ports `blinky`,
 `button_exti`, `usart`, and `usart_buffered` from Embassy commit

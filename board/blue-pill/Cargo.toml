@@ -23,3 +23,4 @@ essiun-stm32f103 = { path = "../../soc/stm32f103", version = "0.1.0" }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }
+roxmltree = "0.21.2"

@@ -29,6 +29,25 @@ use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 use essiun_stm32f103::{af, memory_map};
 
+/// LQFP48 positions of the LED, oscillators, reset, boot straps and serial
+/// headers in the wiring table (DS5319 Table 5). PB2 doubles as BOOT1.
+pub const PACKAGE_PINS: &[(&str, u8)] = &[
+    ("PC13", 2),
+    ("PC14", 3),
+    ("PC15", 4),
+    ("PD0", 5),
+    ("PD1", 6),
+    ("NRST", 7),
+    ("PA2", 12),
+    ("PA3", 13),
+    ("PB2", 20),
+    ("PB10", 21),
+    ("PB11", 22),
+    ("PA9", 30),
+    ("PA10", 31),
+    ("BOOT0", 44),
+];
+
 const HSE_HZ: u32 = 8_000_000;
 const LED_PIN: u8 = 32 + 13;
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
