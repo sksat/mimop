@@ -314,6 +314,21 @@ ticks = 2000000
 ir = 407796
 firmware = "37d35b9e668ce8bd"
 
+[workloads."stm32f446/busy_loop/run_until"]
+ticks = 2000000
+ir = 204905683
+firmware = "4d274e1ae1e618da"
+
+[workloads."stm32f446/busy_loop/step_one"]
+ticks = 500000
+ir = 137116591
+firmware = "4d274e1ae1e618da"
+
+[workloads."stm32f446/embassy_blinky/run_until"]
+ticks = 2000000
+ir = 81831
+firmware = "759605b43e9716d3"
+
 [workloads."stm32g071/busy_loop/run_until"]
 ticks = 2000000
 ir = 130185114

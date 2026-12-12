@@ -1510,6 +1510,37 @@ TIM / DMA / ADC の接続直後、同じ container の icount gate では `blink
 
 どの commit でも main より 0.1% を超えて増えた workload はない。途中で 2 つの後退を構造で除いた。(1) F411 にだけあった `CpuAccessMode::LazyFp` の分岐を共有の `ppb()` に入れると、Cortex-M3 の CPU アクセスごとの特権判定が重くなり、F103 の clock72_irq が +3.4%、freertos が +2.9%、tim_pwm が +1.5% 増えた。`CoreScs::LAZY_FP` の条件で分岐を compile 時に消し、F103 の code を従来と同じにした。(2) exit の判断を `String` を持つ enum で返す形は、exit ごとに値の受け渡しと破棄が増え、clock72_irq が +0.3% 増えた。sleep 状態をその場で更新し、まれな停止 / reset だけを返す形にした。
 
+### 10.17 STM32F446 SoC 仕様と Nucleo-F446RE
+
+STM32F446RE は F411 と同じ F4 系 (Cortex-M4F r0p1) の上位品で、2026-12-13 の設計レビュー (gpt-6-sol) で、3 つ目の複製を作らずに F411 の SoC を chip の型で一般化する方針に決めた。`essiun-stm32f411` (`soc/stm32f411`) の bus、system、RCC、PWR、DBGMCU、state、snapshot を静的な trait `F4Chip` (`MainlineChip` + `SiliconMap` の拡張、`soc/stm32f411/src/chip.rs`) について generic にし、F411 は `Stm32f411System = Stm32f4System<Stm32f411>` などの具体型 alias で従来の名前を保つ。crate の改名はしない。`essiun-stm32f446` (`soc/stm32f446`) は F446 の表と F446 だけの振る舞いを持つ薄い crate である。chip の差はすべて関連定数・関連型・静的関数で、hot path に `dyn` や実行時の chip 分岐はない。F411 の RCC bank は 36 word の長さ付き encoding のまま、追加の field は `PhantomData` なので、F411 の保存形式の byte は変わらない (state_format の fixture で確認)。
+
+`F4Chip` が持つもの: 名前と state の id / schema、flash / SRAM の大きさ、ADC1 の decode 窓、lenient の reset 値と silicon map、RCC の register 配列型・reset 値・書き込み mask・SYSCLK 上限・PLL_R の有無・追加 PLL (PLLSAI)、PWR の CR reset 値・mask・ready bit・CR 遷移の制約・W1C bit、電圧 scale と flash wait state ごとの HCLK 上限、DBGMCU の IDCODE と mask、DMA 要求と AF の経路である。既定値は F411 の振る舞いを保つ。
+
+F446 の値 (RM0390、`third_party/cmsis-svd-stm32/stm32f4/STM32F446.svd`、STM32_open_pin_data):
+
+- NVIC は vector position 0〜96 の 97 slot (Table 38、4 word)。RM0390 は「96 maskable channels」と書くが、配列は最大 position に合わせる。SVD に無い FPU position 81 も実装する。共有の bus が上げる IRQ (EXTI、DMA1/2 の stream、ADC、TIM1〜5/9〜11、USART1/2/6、FPU) の番号は F411 と同じなので、IRQ の seam は要らない。
+- SysTick CALIB は 18750 (§10.1.2、HCLK 150 MHz / 8 基準)。DBGMCU IDCODE は DEV_ID 0x421、REV_ID 0x1000 (rev A / 1)。
+- RCC は 0x94 までの 38 word (PLLSAICFGR、CKGATENR、DCKCFGR2 を追加)。PLLCFGR.PLLR (2〜7) と SW=0b11 の PLL_R 選択、PLLSAI の lock、SYSCLK 上限 180 MHz を扱う。SVD と RM0390 で reset 値が違う register (AHB1ENR、各 LPENR、PLLI2SCFGR、PLLSAICFGR) は RM0390 に従い、照合テストに差を記録した。
+- PWR は CR reset 0x0000_C000、over-drive の ODEN / ODSWEN と CSR の ODRDY / ODSWRDY を §5.1.3 の手順どおり即時に追従させる (PLL を SYSCLK に選んでいる間は ODEN / ODSWEN を変えられず、ODSWEN は ODEN が立っているときだけ立つ)。電圧 scale 1 / 2 / 3 の HCLK 上限は 168 / 144 / 120 MHz、over-drive 切替後は 180 / 168 MHz。flash wait state 0〜5 の上限は 30 / 60 / 90 / 120 / 150 / 180 MHz (2.7〜3.6 V)。超過は F411 と同じ unsupported halt にする。
+- ADC1 の decode 窓は 0x100 で、ADC2 (0x4001_2100) / ADC3 (0x4001_2200) は ADC1 に alias しない (未モデル)。ADC common (0x4001_2300) は従来どおり decode する。
+- DMA 要求は F411 と同じ表から DMA1 stream 7 channel 6 (F411 だけの USART2_RX) を除く (Table 28)。AF は F446 の GPIO IP data に合わせ、F411 だけの USART 経路 (PA11 / PA12 / PA15 / PB3) を除き、TIM2 の PB2 / PB8 / PB9 / PB11 を加える。
+- F446 だけの周辺 (TIM6/7/8/12〜14、USART3、UART4/5、ADC2/3、DAC、CAN、SAI、QSPI、FMC、SPDIF、CEC、FMPI2C、DCMI、OTG_HS、GPIOF/G、BKPSRAM) は silicon map に載せて未モデルとする。strict は停止、lenient は SVD 由来の reset 値を持つ副作用のない register になる。`scripts/gen_lenient_reset_values.py` は chip を引数に取り、F411 の生成物は byte 一致のまま。
+
+`board/nucleo-f446re` (`essiun-nucleo-f446re`) は F411 と同じ Nucleo-64 の配線 (UM1724: LD2 PA5、B1 PC13、VCP USART2 PA2/PA3 AF7、HSE なし) で、`board/nucleo-f411re` を chip について generic にした `Nucleo64F4<B: NucleoProfile>` の profile だけを持つ (board id `nucleo-f446re`、schema 1、RTT 窓 128 KiB)。CLI は `--board nucleo-f446re` を受け付ける。Web UI にはまだ載せない (G071 と同じ CLI-only)。E2E (`board/nucleo-f446re/tests/board_e2e.rs`) は F411 の bare-metal (hello、irq、dma、adc を f446.ld で link)、HSI → PLL 180 MHz・VOS 1・over-drive・5 WS・APB1 /4・APB2 /2 で USART2 の frame tick を検査する `pll180.s` と over-drive なしで停止する `no_overdrive.s`、stm32f4xx-hal (feature `stm32f446`) の blinky / serial、embassy-stm32 (`stm32f446re`) の blinky / usart をいずれも 180 MHz で動かす。HAL の serial は、180 MHz の APB2 timer clock では 1 kHz の TIM1 時間基準が 16 bit prescaler を超えるため 10 kHz にした。FreeRTOS は未移植で、F411 の fixture は BASEPRI の検査に F446 に無い SPI5 (IRQ 85) を使う。
+
+性能: 一般化で `Stm32f4System<C>` の単相化が chip を名指す crate (perf/icount、board、CLI) に移り、F411 の非 generic な bus helper (`access_lanes`、`read_bytes`、`poll_register`) が crate 境界を越えて inline されなくなった (アクセスごとに call と libc memcpy)。`#[inline]` を付けて戻した。また例外復帰ごとに通る `handle_exit` に fault と reset の経路が inline されて prologue が 1 回 8 Ir 増えたため、その 2 経路を `#[cold]` 関数に分けた。後者は LLVM の inline 判断に依存し、exit 処理の形が変われば見直しが要る。yohanesu の pinned container (`essiun-f446-icount`、Ryzen 7 3700X、Callgrind Ir) で、切り出し前 (main) → 一般化直後 → 現在:
+
+| workload | main | generic 化直後 | 現在 |
+|---|---|---|---|
+| F411 busy_loop `run_until` (2M tick) | 204,511,145 | 203,713,123 | 203,712,510 |
+| F411 busy_loop `step_one` (500k step) | 135,616,592 | 138,989,310 | 135,616,590 |
+| F411 freertos | 22,746,028 | 22,874,480 | 22,676,001 |
+| F411 embassy_blinky | 82,434 | 79,444 | 78,831 |
+| F411 hal_syst_delay | 261,366 | 259,417 | 254,971 |
+| F411 hal_tim_delay | 407,580 | 405,383 | 401,436 |
+
+F446 の新しい workload は busy_loop `run_until` 102.45 Ir/tick、`step_one` 274.23 Ir/step、embassy_blinky (180 MHz、TIM4 と WFE) 0.041 Ir/tick である。F446 の `step_one` が F411 (271.23) より 3 Ir 多い差のうち 2 Ir は、境界ごとの NVIC 走査が 4 word (97 slot) になる分である (Callgrind の `nvic.rs` 行が 3.0M → 4.0M Ir / 500k step)。busy_loop の ELF は F411 と byte 一致する。
+
 ## 11. CLI ツール
 
 ### 11.1 目的
