@@ -1,0 +1,274 @@
+use essiun_core::{fault::UartLineError, time::Tick};
+use essiun_st_ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, bit, reg};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Id {
+    Full,
+    Basic,
+    Lp,
+}
+impl UsartV2Instance for Id {
+    fn capabilities(self) -> UsartV2Capabilities {
+        match self {
+            Self::Full => UsartV2Capabilities::FULL,
+            Self::Basic => UsartV2Capabilities::BASIC,
+            Self::Lp => UsartV2Capabilities::LP,
+        }
+    }
+}
+fn uart(id: Id, brr: u32, cr1: u32) -> UsartV2<Id> {
+    let mut u = UsartV2::new(id);
+    u.write(reg::BRR, brr, !0, Tick(0));
+    u.write(reg::CR1, cr1, !0, Tick(0));
+    u
+}
+#[test]
+fn timing_presc_over8_and_lp() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE);
+    assert_eq!(u.frame_ticks(), Some(160));
+    u.write(reg::TDR, 0x41, !0, Tick(0));
+    assert_eq!(u.next_event(), Some(Tick(160)));
+    u.sync(Tick(160));
+    assert!(u.take_tx().is_empty()); // TE idle preamble
+    assert_eq!(u.next_event(), Some(Tick(320)));
+    u.sync(Tick(320));
+    assert_eq!(u.take_tx()[0].end, Tick(320));
+    let mut u = uart(Id::Full, 0x20, 0);
+    u.write(reg::PRESC, 2, !0, Tick(0)); // /4
+    assert_eq!(u.frame_ticks(), Some(1280));
+    u.write(reg::CR1, bit::CR1_OVER8, !0, Tick(0));
+    assert_eq!(u.frame_ticks(), Some(640));
+    let u = uart(Id::Lp, 0x300, 0);
+    assert_eq!(u.frame_ticks(), Some(30));
+    assert_eq!(uart(Id::Lp, 0x2ff, 0).frame_ticks(), None);
+}
+#[test]
+fn tx_flags_and_dma() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE | bit::CR1_TCIE);
+    assert!(!u.irq_line());
+    u.write(reg::ICR, bit::ICR_TCCF, !0, Tick(0));
+    assert!(!u.irq_line());
+    u.write(reg::CR3, bit::CR3_DMAT, !0, Tick(0));
+    u.write(reg::TDR, 0x42, !0, Tick(0));
+    assert!(!u.tx_dma_request());
+    u.sync(Tick(160));
+    assert!(u.tx_dma_request());
+    assert_eq!(u.read(reg::ISR, Tick(160)) & bit::ISR_TC, 0);
+    u.sync(Tick(320));
+    assert_ne!(u.read(reg::ISR, Tick(320)) & bit::ISR_TC, 0);
+    assert_eq!(u.take_tx()[0].data, 0x42);
+}
+#[test]
+fn rx_overrun_idle_and_dma() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_RE | bit::CR1_RXNEIE);
+    u.write(reg::CR3, bit::CR3_DMAR, !0, Tick(0));
+    assert!(u.push_rx(0x41, Tick(0)));
+    u.sync(Tick(160));
+    assert!(u.rx_dma_request() && u.irq_line());
+    assert!(u.push_rx_error(0x42, UartLineError::Framing, Tick(160)));
+    u.sync(Tick(320));
+    assert_ne!(u.read(reg::ISR, Tick(320)) & bit::ISR_ORE, 0);
+    assert_eq!(u.read(reg::RDR, Tick(320)), 0x41);
+    assert!(!u.rx_dma_request());
+    u.sync(Tick(480));
+    assert_ne!(u.read(reg::ISR, Tick(480)) & bit::ISR_IDLE, 0);
+    u.write(reg::ICR, bit::ICR_ORECF | bit::ICR_IDLECF, !0, Tick(480));
+    assert_eq!(
+        u.read(reg::ISR, Tick(480)) & (bit::ISR_ORE | bit::ISR_IDLE),
+        0
+    );
+    u.write(reg::CR3, bit::CR3_OVRDIS, !0, Tick(480));
+    u.inject_rx(1, Tick(480));
+    u.inject_rx(2, Tick(480));
+    assert_eq!(u.read(reg::ISR, Tick(480)) & bit::ISR_ORE, 0);
+    assert_eq!(u.read(reg::RDR, Tick(480)), 1);
+}
+#[test]
+fn fifo_and_basic_masks() {
+    let mut u = uart(Id::Full, 16, 0);
+    u.write(
+        reg::CR1,
+        bit::CR1_FIFOEN | bit::CR1_UE | bit::CR1_RE,
+        !0,
+        Tick(0),
+    );
+    assert_eq!(u.unsupported(), None);
+    for n in 0..8 {
+        u.inject_rx(n, Tick(0));
+    }
+    assert_ne!(u.read(reg::ISR, Tick(0)) & bit::ISR_RXFF, 0);
+    assert_eq!(u.read(reg::ISR, Tick(0)) & bit::ISR_RXFNE, bit::ISR_RXFNE);
+    assert_eq!(u.read(reg::RDR, Tick(0)), 0);
+    assert_eq!(u.read(reg::ISR, Tick(0)) & bit::ISR_RXFF, 0);
+    u.write(reg::CR1, bit::CR1_UE | bit::CR1_RE, !0, Tick(0));
+    assert_eq!(u.unsupported(), Some("FIFOEN requires UE=0"));
+    let mut basic = uart(Id::Basic, 16, 0);
+    basic.write(reg::CR1, bit::CR1_FIFOEN, !0, Tick(0));
+    basic.write(reg::PRESC, 4, !0, Tick(0));
+    assert_eq!(basic.config(reg::CR1).unwrap() & bit::CR1_FIFOEN, 0);
+    assert_eq!(basic.config(reg::PRESC), None);
+}
+#[test]
+fn unsupported_features_and_error_irq() {
+    let mut u = uart(
+        Id::Full,
+        16,
+        bit::CR1_UE | bit::CR1_RE | bit::CR1_PCE | bit::CR1_PEIE,
+    );
+    assert!(u.push_rx_error(0x22, UartLineError::Parity, Tick(0)));
+    u.sync(Tick(176));
+    assert!(u.irq_line());
+    u.write(reg::ICR, bit::ICR_PECF, !0, Tick(176));
+    assert!(!u.irq_line());
+    u.write(reg::CR2, bit::CR2_CLKEN, !0, Tick(176));
+    assert_eq!(u.unsupported(), Some("synchronous mode"));
+}
+
+#[test]
+fn back_to_back_frames_keep_tc_low_until_final_end() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE | bit::CR1_FIFOEN);
+    u.write(reg::TDR, 1, !0, Tick(0));
+    u.sync(Tick(160));
+    u.write(reg::TDR, 2, !0, Tick(160));
+    u.write(reg::TDR, 3, !0, Tick(161));
+    u.sync(Tick(320));
+    assert_eq!(u.read(reg::ISR, Tick(320)) & bit::ISR_TC, 0);
+    u.sync(Tick(480));
+    assert_eq!(u.read(reg::ISR, Tick(480)) & bit::ISR_TC, 0);
+    u.sync(Tick(640));
+    assert_ne!(u.read(reg::ISR, Tick(640)) & bit::ISR_TC, 0);
+    assert_eq!(
+        u.take_tx().iter().map(|f| f.end).collect::<Vec<_>>(),
+        vec![Tick(320), Tick(480), Tick(640)]
+    );
+}
+
+#[test]
+fn fifo_threshold_interrupts_follow_occupancy() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_RE | bit::CR1_FIFOEN);
+    u.write(
+        reg::CR3,
+        bit::CR3_RXFTIE | bit::CR3_TXFTIE | (2 << 25) | (5 << 29),
+        !0,
+        Tick(0),
+    );
+    assert_ne!(u.read(reg::ISR, Tick(0)) & bit::ISR_TXFT, 0);
+    assert!(u.irq_line());
+    for n in 0..4 {
+        u.inject_rx(n, Tick(0));
+    }
+    assert_ne!(u.read(reg::ISR, Tick(0)) & bit::ISR_RXFT, 0);
+    for _ in 0..6 {
+        u.write(reg::TDR, 0x55, !0, Tick(0));
+    }
+    assert_eq!(u.read(reg::ISR, Tick(0)) & bit::ISR_TXFT, 0);
+    u.write(
+        reg::CR3,
+        bit::CR3_RXFTIE | (2 << 25) | (5 << 29),
+        !0,
+        Tick(0),
+    );
+    for _ in 0..3 {
+        u.read(reg::RDR, Tick(0));
+    }
+    assert!(!u.irq_line());
+}
+
+#[test]
+fn divider_and_enable_changes_latch_active_frame() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE | bit::CR1_FIFOEN);
+    u.write(reg::TDR, 1, !0, Tick(0));
+    u.sync(Tick(160));
+    u.write(reg::TDR, 2, !0, Tick(160));
+    u.set_apb_divider(2, Tick(200));
+    u.write(reg::CR1, bit::CR1_TE | bit::CR1_FIFOEN, !0, Tick(210));
+    u.sync(Tick(320));
+    assert_eq!(u.take_tx()[0].end, Tick(320));
+    assert_eq!(u.read(reg::ISR, Tick(320)) & bit::ISR_TC, 0);
+    assert_eq!(u.next_event(), None);
+    u.write(
+        reg::CR1,
+        bit::CR1_UE | bit::CR1_TE | bit::CR1_FIFOEN,
+        !0,
+        Tick(320),
+    );
+    assert_eq!(u.next_event(), Some(Tick(640)));
+    u.sync(Tick(640));
+    assert_eq!(u.next_event(), Some(Tick(960)));
+    u.sync(Tick(960));
+    assert_eq!(u.take_tx()[0].end, Tick(960));
+}
+#[test]
+fn te_clear_aborts_active_frame() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_TE);
+    u.write(reg::TDR, 0x55, !0, Tick(0));
+    u.sync(Tick(160));
+    u.write(reg::CR1, bit::CR1_UE, !0, Tick(200));
+    u.sync(Tick(500));
+    assert!(u.take_tx().is_empty());
+    assert_eq!(u.read(reg::ISR, Tick(500)) & bit::ISR_TC, 0);
+}
+
+#[test]
+fn interrupt_enables_match_their_status_sources() {
+    let mut u = uart(Id::Full, 16, 0);
+    u.write(reg::CR1, bit::CR1_TXEIE, !0, Tick(0));
+    assert!(u.irq_line());
+    u.write(reg::CR1, bit::CR1_FIFOEN | bit::CR1_TXFEIE, !0, Tick(0));
+    assert!(u.irq_line());
+    u.write(
+        reg::CR1,
+        bit::CR1_FIFOEN | bit::CR1_UE | bit::CR1_RE | bit::CR1_RXFFIE,
+        !0,
+        Tick(0),
+    );
+    for n in 0..8 {
+        u.inject_rx(n, Tick(0));
+    }
+    assert!(u.irq_line());
+    u.write(reg::RQR, bit::RQR_RXFRQ, !0, Tick(0));
+    assert!(!u.irq_line());
+    u.write(
+        reg::CR1,
+        bit::CR1_FIFOEN | bit::CR1_UE | bit::CR1_RE | bit::CR1_IDLEIE,
+        !0,
+        Tick(0),
+    );
+    assert!(u.push_rx(0x21, Tick(0)));
+    u.sync(Tick(320));
+    assert!(u.irq_line());
+    u.write(reg::ICR, bit::ICR_IDLECF, !0, Tick(320));
+    assert!(!u.irq_line());
+    u.write(
+        reg::CR1,
+        bit::CR1_FIFOEN | bit::CR1_UE | bit::CR1_RE,
+        !0,
+        Tick(320),
+    );
+    u.write(reg::CR3, bit::CR3_EIE, !0, Tick(320));
+    assert!(u.push_rx_error(0x22, UartLineError::Noise, Tick(320)));
+    u.sync(Tick(480));
+    assert!(u.irq_line());
+    u.write(reg::ICR, bit::ICR_NCF, !0, Tick(480));
+    assert!(!u.irq_line());
+}
+
+#[test]
+fn byte_lanes_merge_only_selected_bytes() {
+    let mut u = UsartV2::new(Id::Full);
+    u.write(reg::BRR, 0xabcd, !0, Tick(0));
+    u.write(reg::BRR, 0x1200, 0xff00, Tick(0));
+    assert_eq!(u.config(reg::BRR), Some(0x12cd));
+    u.write(reg::PRESC, 0xff, 0xff00, Tick(0));
+    assert_eq!(u.config(reg::PRESC), Some(0));
+}
+
+#[test]
+fn invalid_format_encodings_are_diagnosed() {
+    let mut u = uart(Id::Full, 0x18, 0);
+    u.write(reg::CR1, bit::CR1_OVER8, !0, Tick(0));
+    assert_eq!(u.unsupported(), Some("OVER8 BRR bit 3"));
+    let mut u = uart(Id::Lp, 0x300, 0);
+    u.write(reg::PRESC, 12, !0, Tick(0));
+    assert_eq!(u.unsupported(), Some("reserved PRESC encoding"));
+}

@@ -20,3 +20,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
 serde = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+roxmltree = "0.21.2"

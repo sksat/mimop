@@ -1,4 +1,5 @@
 //! ST peripheral IP register models and engines shared by STM32 SoC crates.
+//! USART v1 serves F1/F4; USART v2 serves G0 USART and LPUART instances.
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
 pub mod dma;
@@ -6,6 +7,7 @@ pub mod gpio;
 pub mod serial;
 pub mod tim;
 pub mod usart;
+pub mod usart_v2;
 
 /// SoC integration: merge byte lanes with writable bits; callers supply the register's writable mask.
 pub fn merge(old: u32, value: u32, byte_mask: u32, writable: u32) -> u32 {
