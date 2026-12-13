@@ -5,6 +5,7 @@ use essiun_stm32h743::{
     usart::UsartId,
 };
 use essiun_testkit::firmware::{H743HalElfs, build_h743_hal};
+use essiun_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static H743HalElfs> {
@@ -131,15 +132,12 @@ fn serial() {
 fn vos0() {
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.vos0);
-    // Upstream does not initialize caches. Exercise the clock change with both already on.
-    b.soc_mut().cpu_write32(0xe000ed14, 0x70200).unwrap();
     run(&mut b, 20000);
     let bus = b.soc().bus();
     assert_eq!(bus.pwr().vos(), 0);
     assert_eq!(bus.rcc().clocks().sys_hz, 480_000_000);
     assert_eq!(bus.rcc().clocks().hclk_hz, 240_000_000);
     assert_ne!(bus.rcc().read(0).unwrap() & (1 << 25), 0);
-    assert_eq!(b.snapshot().scs.ccr & 0x30000, 0x30000);
 }
 
 #[test]
@@ -229,4 +227,49 @@ fn dma() {
         assert!(b.step_one());
     }
     panic!("DMA did not reach the success loop: {}", b.debug_summary());
+}
+
+#[test]
+fn cache480() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.cache480);
+    let mut last = 0;
+    let mut intervals = Vec::new();
+    for level in [true, false, true, false] {
+        if last != 0 {
+            run(&mut b, last + 480_000);
+        }
+        assert_ne!(b.leds()[0], level);
+        for _ in 0..100_000 {
+            assert!(b.step_one(), "{}", b.debug_summary());
+            if b.leds()[0] == level {
+                break;
+            }
+        }
+        assert_eq!(b.leds()[0], level, "{}", b.debug_summary());
+        let now = b.soc().current_tick().0;
+        if last != 0 {
+            assert!((480_000..480_500).contains(&(now - last)));
+            intervals.push(now - last);
+        }
+        last = now;
+    }
+    check(
+        "cache480",
+        &f.cache480,
+        &[KnownBuild {
+            fingerprint: "eb9ee0bad82cf3e6",
+            toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+            values: &[("high_1", 480062), ("low", 480056), ("high_2", 480056)],
+        }],
+        &[
+            ("high_1", intervals[0]),
+            ("low", intervals[1]),
+            ("high_2", intervals[2]),
+        ],
+    );
+    assert_eq!(b.snapshot().scs.ccr & 0x30000, 0x30000);
+    assert_eq!(b.soc().bus().pwr().vos(), 0);
+    assert_eq!(b.sys_clk_hz(), 480_000_000);
+    assert_eq!(b.drain_uart_tx(0), b"480 MHz\r\n");
 }

@@ -2040,6 +2040,7 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
 
 /// Upstream stm32h7xx-hal 0.16.0 examples for Nucleo-H743ZI2.
 pub struct H743HalElfs {
+    pub cache480: Vec<u8>,
     pub dma: Vec<u8>,
     pub fractional_pll: Vec<u8>,
     pub fractional_p: Vec<u8>,
@@ -2054,9 +2055,9 @@ pub struct H743HalElfs {
     pub reset_reason: Vec<u8>,
 }
 
-pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
+fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
     if !thumbv7em_rust_std_installed() {
-        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for H743 HAL firmware");
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for H743 firmware");
         return None;
     }
     let manifest = Path::new(manifest_dir);
@@ -2068,34 +2069,57 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
     ]
     .into_iter()
     .filter(|p| p.ends_with("nucleo-h743zi2"))
-    .map(|p| p.join("tests/firmware-hal"))
+    .map(|p| p.join("tests").join(fixture))
     .find(|p| p.join("Cargo.toml").exists())
-    .expect("missing H743 HAL fixture");
-    if !dir
-        .join("../../../../third_party/stm32h7xx-hal/examples/blinky.rs")
-        .exists()
+    .expect("missing H743 fixture");
+    if fixture == "firmware-hal"
+        && !dir
+            .join("../../../../third_party/stm32h7xx-hal/examples/blinky.rs")
+            .exists()
     {
         require_toolchain_or_skip("missing third_party/stm32h7xx-hal submodule");
         return None;
     }
     let mut cmd = Command::new("cargo");
-    cmd.args([
-        "build",
-        "-j",
-        "4",
-        "--release",
-        "--bins",
+    cmd.args(["build", "-j", "4", "--release", "--bins", "--locked"]);
+    if fixture == "firmware-hal" {
         // Upstream dma.rs denies warnings and takes references to static mut.
-        "--config",
-        r#"target.thumbv7em-none-eabihf.rustflags=["-Astatic_mut_refs"]"#,
-        "--locked",
-        "--target-dir",
-    ])
-    .arg(dir.join("target"))
-    .current_dir(&dir);
-    run_step(&mut cmd);
-    let bin = dir.join("target/thumbv7em-none-eabihf/release");
+        cmd.args([
+            "--config",
+            r#"target.thumbv7em-none-eabihf.rustflags=["-Astatic_mut_refs"]"#,
+        ]);
+    }
+    run_step(
+        cmd.arg("--target-dir")
+            .arg(dir.join("target"))
+            .current_dir(&dir),
+    );
+    Some(dir.join("target/thumbv7em-none-eabihf/release"))
+}
+
+pub struct H743EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub blinky480: Vec<u8>,
+    pub button_exti: Vec<u8>,
+    pub usart: Vec<u8>,
+    pub usart_dma: Vec<u8>,
+}
+
+pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
+    let bin = build_h743_bins(manifest_dir, "firmware-embassy")?;
+    Some(H743EmbassyElfs {
+        blinky: read_elf(&bin.join("blinky")),
+        blinky480: read_elf(&bin.join("blinky480")),
+        button_exti: read_elf(&bin.join("button_exti")),
+        usart: read_elf(&bin.join("usart")),
+        usart_dma: read_elf(&bin.join("usart_dma")),
+    })
+}
+
+pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
+    let bin = build_h743_bins(manifest_dir, "firmware-hal")?;
     Some(H743HalElfs {
+        cache480: read_elf(&bin.join("cache480")),
         dma: read_elf(&bin.join("dma")),
         fractional_pll: read_elf(&bin.join("fractional-pll")),
         fractional_p: read_elf(&bin.join("fractional-p")),

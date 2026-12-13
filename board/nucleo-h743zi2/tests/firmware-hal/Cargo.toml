@@ -82,3 +82,7 @@ path = "../../../../third_party/stm32h7xx-hal/examples/tick_timer.rs"
 [[bin]]
 name = "fractional-p"
 path = "fractional-p.rs"
+
+[[bin]]
+name = "cache480"
+path = "cache480.rs"

@@ -124,6 +124,7 @@ jobs:
             board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-f446re/tests/firmware-embassy -> target
+            board/nucleo-h743zi2/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
             board/nucleo-l476rg/tests/firmware-hal -> target
@@ -261,6 +262,7 @@ jobs:
             board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-f446re/tests/firmware-embassy -> target
+            board/nucleo-h743zi2/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
             board/nucleo-l476rg/tests/firmware-hal -> target
@@ -308,7 +310,7 @@ jobs:
       - name: STM32H743 and Nucleo-H743ZI2 equivalence and E2E (release)
         run: |
           cargo test --release --locked -p essiun-stm32h743 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p essiun-nucleo-h743zi2 --test board_e2e --test hal_examples --test freertos_e2e
+          cargo test --release --locked -p essiun-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
         run: |
@@ -358,6 +360,7 @@ jobs:
             board/nucleo-f446re/tests/firmware-hal -> target
             board/nucleo-f411re/tests/firmware-embassy -> target
             board/nucleo-f446re/tests/firmware-embassy -> target
+            board/nucleo-h743zi2/tests/firmware-embassy -> target
             board/nucleo-g071rb/tests/firmware-hal -> target
             board/nucleo-g071rb/tests/firmware-embassy -> target
             board/nucleo-l476rg/tests/firmware-hal -> target
