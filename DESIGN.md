@@ -1350,6 +1350,8 @@ Ir / tick (icount gate の container、Ryzen 7 3700X、6712358 の形 → C。�
 
 **STM32 のメモリ配置**: 0 番地に ITCM を置く H743 (§10.19) に合わせ、`soc/stm32-mainline/src/bus.rs` の `MainlineBus` に bit-band の有無 (`BIT_BAND`)、通常のメモリかどうかの判定 (`ordinary_memory` は先頭アドレス、`normal_memory` は幅を含む)、flash への store を判定する窓 (`FLASH_STORE_BASE` / `FLASH_STORE_SIZE`)、ELF segment の配置 (`load_segment`)、起動 vector の取得先 (`BOOT_VECTOR_BASE`) を持たせた。既定実装は従来の F1 / F4 の配置 (0 番地に flash の alias、SRAM は 1 窓、bit-band あり) とした。SRAM の窓の既定の判定は、L476 の SRAM2 の別名 (§10.18) を扱う `sram_offset` を通す。変更前後で F411、F446、F103 の最適化後の read / write / probe の生成コードが命令単位で一致することを確認した。
 
+**内容で検証する block (2026-12)**: Mainline の block の表現と実行 (`mainline::block` の `Block`、`BlockCache`、`execute_block`) と、fetch policy が検証用に連続した live な byte を返す `FetchPolicy::code_bytes` (既定は `None`) は `essiun-cortex-m` に置く。block を入れる命令の判定は decode cache の `InsnFlags` と同じ分類を使うので、共有 crate の中で閉じる。block を試す時期と、期限、tick の帳簿は SoC の fused loop の側に置き、今は RP2350 の single core の `run_core0_quiet` だけが使う (`CachedFetchWindow::code_bytes` が MPU / SAU で切った window の byte を返す)。STM32 の SoC は `DirectFetch` のままで block を使わない。不変条件、試行の方針、数値は §12.1 の「内容で検証する self-loop block」に書く。
+
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。先にその E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`) に置き、続いて CPU を接続し、board crate `board/nucleo-f411re` (`essiun-nucleo-f411re`) と CLI の `--board nucleo-f411re` を加えた。E2E は `board/nucleo-f411re/tests/board_e2e.rs` (firmware は同じ directory の `firmware/hello.s`、testkit の `build_m4_asm` で test 時に build する) と `cli/tests/cli_nucleo.rs` にある。
@@ -2211,9 +2213,11 @@ Callgrind の Ir / 模擬 cycle (`perf/icount`、ubuntu:24.04 の container) は
 
 **ベーシックブロックキャッシュ**: 分岐命令までのデコード済み命令列をブロック単位でキャッシュし、ブロック内で連続実行する。レジスタのローカル変数化と組み合わせることで、struct フィールドアクセスのオーバーヘッドも削減できる。RP2040 では 2026-11 に、上記 3. の後の `run_core0_quiet` の中で試した。core ごとの direct-mapped な block cache (1024 slot、8192 命令の arena、1 block 最大 32 命令、system 命令の手前と分岐の後で切る) から命令を連続実行し、slow-path 判定はメモリ命令と分岐にだけ行う実装である。ホスト命令数 / tick は blink_toggle が 65.9 → 72.1、arith_loop が 77.4 → 77.1、`b .` が 46.9 → 71.0 で速くならなかったので、採用しなかった。block の参照と二重ループの管理にかかるコストが、置き換えた命令ごとの decode cache 参照 (約 10 命令) と同程度だった。この試作のコードはリポジトリに残していないので、上の数値はここからは再現できない。block 化で狙っていた効果のうち、大半の命令で slow-path 判定を省く部分は、上記 4. の前計算で取り込んだ。
 
-**内容で検証する self-loop block (RP2350, 2026-12)**: RP2350 の fused loop は RP2040 より 1 命令あたり約 38 Ir 高く、主な内訳は毎命令の fetch (9)、decode cache の照合 (10)、flag による経路選択 (約 10) だった。RP2040 の code line bitmap は書き込み経路 (DMA、host、例外の stacking) すべてに無効化を要するので使わず、block には命令の符号化の byte 列を持たせ、入るたびに現在の fetch window の live な byte と比べる (`essiun-cortex-m` の `mainline::block`)。decode cache と同じく、どの経路の書き込みも byte の不一致として見えるので、無効化の hook は無い。block の本体は FAST で MEM / VFP / IT / EXIT でなく PC を書かないと証明できる命令 (whitelist) だけで、最後に PC 相対の直接分岐 (B、B<cond>、B.W、CBZ / CBNZ、BL) を 1 つ置ける。分岐先が 0xF000_0000 以上の分岐は入れないので、Handler mode の EXC_RETURN の検査に掛からない。本体にメモリ命令が無いので、検証から最後の命令までの間に書き込みは起きない。tick は 1 命令に 1 つ進め、`total_steps` / `cpu_steps` / `fused_ticks` / `timer_settles` / `irq_checks` を `step_one` と同じ数だけ足す。block を実行するのは、その分岐が block の先頭に戻る self-loop (`subs; bne`、`b .` など) だけで、期限 (window の終わりと、inline PIO / DMA の次の slot の早い方) の 1 tick 手前までを、検証し直さずに何周でも回す。こうすると飛ばした tail はどれも仕事を持たない。UDIV / SDIV の除算 trap は fault の tick として `quiet_step` と同じ出口に渡す。
+**内容で検証する self-loop block (RP2350, 2026-12)**: RP2350 の fused loop は RP2040 より 1 命令あたり約 38 Ir 高く、主な内訳は毎命令の fetch (9)、decode cache の照合 (10)、flag による経路選択 (約 10) だった。RP2040 の code line bitmap は書き込み経路 (DMA、host、例外の stacking) すべてに無効化を要するので使わず、block には命令の符号化の byte 列を持たせ、入るたびに現在の fetch window の live な byte と比べる (`essiun-cortex-m` の `mainline::block`)。decode cache と同じく、どの経路の書き込みも byte の不一致として見えるので、無効化の hook は無い。block の本体は FAST で MEM / VFP / IT / EXIT でなく PC を書かないと証明できる命令 (whitelist) だけで、最後に PC 相対の直接分岐 (B、B<cond>、B.W、CBZ / CBNZ、BL) を 1 つ置ける。分岐先が 0xF000_0000 以上の分岐は入れないので、Handler mode の EXC_RETURN の検査に掛からない。本体にメモリ命令が無いので、検証から最後の命令までの間に書き込みは起きない。tick は 1 命令に 1 つ進め、`total_steps` / `cpu_steps` / `fused_ticks` / `timer_settles` / `irq_checks` を `step_one` と同じ数だけ足す。block を実行するのは、その分岐が block の先頭に戻る self-loop (`subs; bne`、`b .` など) だけで、期限 (window の終わりと、inline PIO / DMA の次の slot の早い方) の 1 tick 手前までを、検証し直さずに何周でも回す。こうすると飛ばした tail はどれも仕事を持たない。UDIV / SDIV の除算 trap は fault の tick として `quiet_step` と同じ出口に渡す。設計の review では分岐を block の外に置き `quiet_step` で実行する案だったが、分岐を含めて検証し直さずに回す形にした。block の本体にメモリ命令が無く、期限の手前で止まるので、検証から最後の命令までに書き込みが入らないという不変条件は保たれる。この逸脱は外部 review (gpt-6-sol) で確かめ、反例は無かった。この議論は、新しい周辺機器や host の event も window の期限の規則に従うことに依存する。
 
-block は single core の `run_core0_quiet` だけで使い、per-tick loop の中には block のコードも状態も置かない。67 tick ごとの区切りで現在の PC に self-loop の block があるかを試し、無ければ続く 15 tick を 1 tick ずつ試す (1 回の試行で 16 命令を見るので、CPU が留まっている 16 命令以下の self-loop の先頭に必ず当たる)。見つからなければ区切りの間隔を 2n + 1 で 4351 tick まで延ばす。試した構成と Callgrind (Ir / tick、2M tick、base は block の導入前) は次のとおり。
+block は single core の `run_core0_quiet` だけで使い、per-tick loop の中には block のコードも状態も置かない。per-tick loop は「次に試すまでの tick 数」(chunk) だけ回り、試すかどうか、何 tick 後に試すかの判断はすべて out of line の `SelfLoopProbe::next_chunk_end` が行う。試行では、現在の PC から始まる block を live な byte で検証する (self-loop でない負の entry も毎回比べる。負の entry は最初に弾いた命令の byte まで比べ、fetch window の端で切れた entry は window が伸びれば作り直すので、後からその位置が分岐に書き換えられても見逃さない)。self-loop ならそのまま実行する。self-loop でなくても、終端が 64 byte 以内の後方分岐なら分岐先 h の block を検証し、それが self-loop で現在の PC がその命令境界なら、その位置から実行を始める。loop の途中に着地しても 1 回の試行で見つかるので、1c79d645 の「外れたら 15 tick を 1 tick ずつ試す」は無くした。期限で止まったときは期限の tick を per-tick loop で 1 tick 進めてすぐ試し、loop を抜けたときは次の tick から、外れたときは検証した直線部分の命令数だけ進めて、また試す (hop、最大 `SELF_LOOP_HOPS` = 4 回。間隔が初期値のときだけ)。hop でも見つからなければ間隔を 17 tick から 2n + 1 で 4351 tick まで延ばす。直前に block を実行していて期限まで `MIN_SELF_LOOP_BUDGET` = 4 tick 以下なら、試さずに期限の直後まで進める。試行の状態 (次の試行までの残り tick、間隔、hop の回数) は `Rp2350System` に持って window をまたいで引き継ぎ、block cache と同じく reset / ELF・flash の load で初期化し、snapshot には含めない。結果には影響せず、block を使うかどうかの時期だけが変わる。window に入るたびに試すと、MMIO の polling で数 tick ごとに window を出る起動処理 (freertos の XOSC の待ち) が毎回の試行と hop を払い、freertos の最初の 200k tick が 63.2M → 86.8M Ir になったためである (引き継ぐ形では 65.2M Ir)。block cache は 1024 slot × 336 B ≈ 344 KB を system ごとに 1 回だけ確保し (WASM では linear memory に載る)、reset / load は tag を消すだけで確保し直さない。
+
+block を試した構成と Callgrind (Ir / tick、2M tick、base は block の導入前、同じホストでの比較) は次のとおり。
 
 | 構成 | blink_sio | arith_loop | fp_loop | multiword_loop | freertos | pio_blink | dma_ws2812 |
 |---|---|---|---|---|---|---|---|
@@ -2222,9 +2226,46 @@ block は single core の `run_core0_quiet` だけで使い、per-tick loop の�
 | 一般の block + self-loop の継続 + 2 命令以上 | 55.73 | 120.24 | 165.89 | 167.75 | 58.03 | 247.01 | 99.45 |
 | 終端に任意の命令 (MEM 等) を許し、その命令は pre-decode して `quiet_step` で実行 | 64.28 | 150.76 | 227.25 | 199.51 | 69.28 | 306.01 | 104.40 |
 | self-loop だけ、loop head の検出を per-tick loop の中で行う | 53.08〜54.45 | 123.17〜129.87 | 161.35〜167.81 | 166.16〜171.66 | 56.37〜58.31 | 247.01〜299.01 | 89.81〜92.81 |
-| 今の形 (区切りでの試行) | 52.92 | 108.19 | 149.75 | 153.65 | 55.45 | 226.44 | 122.78 |
+| 区切りで試行、外れたら 15 tick を 1 tick ずつ試す (1c79d645) | 52.92 | 108.19 | 149.75 | 153.65 | 55.45 | 226.44 | 122.78 |
 
-一般の block は、メモリ命令の間の ALU 命令の並びが短く (arith_loop で平均 2.4 命令)、参照と検証と tick の帳簿の固定費が、省いた fetch / decode / tail を上回った。loop head を per-tick loop の中で検出する形は、flag 1 つや PC の比較 1 つでも、inline された命令本体 (execute.rs / state.rs の行) の register 割り当てが崩れ、block をほとんど実行しない workload が 10〜16 Ir / tick 遅くなった (§10.13)。今の形でも fp_loop (+1.9%)、multiword_loop (+1.1%)、dma_ws2812 (+3.4%) は per-tick loop を二重 loop の内側に移したことによる code shape の差が残る (dma_ws2812 は DMA の slot が数 tick ごとにあり、self-loop の期限が `MIN_SELF_LOOP_BUDGET` = 8 tick に届かないことが多い)。dual core の loop と `step_one` は変えていない (dualcore_compute 181.72 で同じ)。区切りの間隔、試行の回数、`MIN_SELF_LOOP_BUDGET` は Callgrind に合わせた値で、per-tick loop の形が変われば測り直す。WASM (wasm-pack の nodejs target、release、Pico 2、`run_slice` で 4000 万 tick、5 回の中央値を 2 組、負荷のある共有ホスト) では、変更前 → 後が blink_sio 128〜136 → 218〜219M tick/s、arith_loop 100〜103 → 96〜98、fp_loop 70〜82 → 74〜79、multiword_loop 68 → 57〜65、dma_ws2812 81 → 78 で、`.wasm` は 5,653,093 → 5,683,481 B (+0.5%) になった。
+一般の block は、メモリ命令の間の ALU 命令の並びが短く (arith_loop で平均 2.4 命令)、参照と検証と tick の帳簿の固定費が、省いた fetch / decode / tail を上回った。loop head を per-tick loop の中で検出する形は、flag 1 つや PC の比較 1 つでも、inline された命令本体 (execute.rs / state.rs の行) の register 割り当てが崩れ、block をほとんど実行しない workload が 10〜16 Ir / tick 遅くなった (§10.13)。1c79d645 の形では、外れた後の 15 回の試行がそのたびに直線のコードの block を作り直し (`perf_decode_cache_thrash` の 2046 個の ADDS では 4351 tick ごとに 15 回の build)、PIO の slot が 19 tick ごとにある dma_ws2812 では期限で止まった後 67 tick を per-tick loop で回していた。native の wall time では、loop の無いコードが遅くなった (Zen 4 で `perf_decode_cache_thrash` の all-hit が 2.08e8 → 1.90e8 steps/s、dma_ws2812 が −6%)。試行の判断を out of line の 1 回の呼び出しにまとめたのは、loop の外側に置いた状態 (間隔、hop の回数、結果の分岐) だけでも fp_loop が +4.8% になったためで、per-tick loop の register 割り当てを守る構造上の理由である。
+
+今の形の Callgrind (icount gate の container、Ryzen 7 3700X、2M tick) は次のとおりで、RP2350 の workload の `perf/icount-baseline.toml` を更新した。RP2040、AVR、STM32 の 58 個の workload は Ir が変わらない。
+
+| workload (`run_until`) | base | 今の形 | 差 |
+|---|---|---|---|
+| blink_sio | 88.41 | 53.61 | −39.4% |
+| blink_sio_mpu | 90.70 | 55.89 | −38.4% |
+| dma_uart_tx_loop | 98.70 | 55.00 | −44.3% |
+| freertos | 69.27 | 54.59 | −21.2% |
+| dma_ws2812 | 118.73 | 101.65 | −14.4% |
+| pio_blink | 231.01 | 226.15 | −2.1% |
+| pwm_fade | 111.87 | 110.67 | −1.1% |
+| arith_loop | 107.83 | 106.81 | −1.0% |
+| dma_memcpy_loop | 281.93 | 281.29 | −0.2% |
+| dualcore_compute / dualcore_pio / dualcore_idle | 182.24 / 342.69 / 129.01 | 181.84 / 342.29 / 129.01 | −0.2% / −0.1% / 0 |
+| fp_loop | 147.06 | 147.47 | +0.3% |
+| multiword_loop | 150.26 | 150.63 | +0.2% |
+| pio_ws2812 | 17.91 | 18.04 | +0.7% |
+| pio_uart_tx | 2.206 | 2.225 | +0.8% |
+
+`step_one` の workload は変わらない。pio_ws2812 の +0.44% は変更前から出ている (同じ container の base は 17.99)。pio_uart_tx の +0.8% は 0.019 Ir / tick で、99.9% の tick を早送りする window の中で、早送りの後に期限を過ぎた試行が polling の loop (load を含むので必ず外れる) を検証する分である。定数は次の掃引で選んだ (Ir / tick、引き継ぐ形での値。dma_uart_tx_loop、blink_sio、arith_loop、fp_loop、multiword_loop は全列で ±0.1% 以内)。
+
+| 構成 | freertos | dma_ws2812 | pio_blink | dma_memcpy_loop |
+|---|---|---|---|---|
+| CHUNK 33、HOPS 6 | 56.36 | 101.46 | 225.13 | 281.19 |
+| CHUNK 17、HOPS 6 | 55.12 | 101.42 | 226.15 | 281.41 |
+| CHUNK 67、HOPS 6 | 59.13 | 101.74 | 224.56 | 281.05 |
+| CHUNK 33、HOPS 4 | 55.84 | 101.44 | 225.13 | 281.05 |
+| CHUNK 33、HOPS 10 | 55.08 | 101.48 | 226.28 | 281.50 |
+| CHUNK 25、HOPS 4 | 55.27 | 101.33 | 225.48 | 281.12 |
+| CHUNK 17、HOPS 4 (採用) | 54.58 | 101.46 | 226.15 | 281.28 |
+
+引き継ぐ前の形で `MIN_SELF_LOOP_BUDGET` を 2 / 4 / 8 にした差は dma_ws2812 の 102.40 / 102.62 / 103.09 だけ、`SELF_LOOP_MAX_CHUNK` を 4351 → 16383 にした差はどの workload も 0.1% 未満だった。間隔が短いほど loop の多い workload は速く、loop の無い pio_blink と dma_memcpy_loop は試行の分だけ遅い。
+
+native の wall time (Zen 4 7840U、1 core に固定、100M tick、base と交互に 5 回の最良値、RTF は 150 MHz 比) は、blink_sio 1.39 → 2.11 (+52%)、blink_sio_mpu 1.36 → 2.05 (+51%)、dma_uart_tx_loop 1.31 → 1.87 (+42%)、dma_ws2812 1.06 → 1.13 (+7%)、fp_loop 0.86 → 0.88 (+3%)、multiword_loop 0.80 → 0.81 (+1%)、arith_loop 1.16 → 1.17 (+1%)、pwm_fade 1.12 → 1.10 (−2%)、pio_blink 0.59 → 0.57 (−2%)、dma_memcpy_loop 0.49 → 0.48 (−4%) である。freertos は 200k tick の起動の後の 2M tick が 8.1 → 6.2 ms (RTF 1.64 → 2.15)、起動 (200k tick) は 4.0 → 4.4 ms。手を入れていない dual core の loop も dualcore_compute −1〜−3%、dualcore_idle −1〜+1% と build ごとに動き、Ir が同じ 2 つの build の間で blink_sio が 9% 違ったので、±4% 程度は配置の差と見ている。`perf_decode_cache_thrash` (release) は all-hit が 2.01〜2.08e8 → 2.01e8 steps/s、all-miss が 4.18e7 → 4.17e7 で、1c79d645 の後退 (1.90e8、4.07e7) は無くなった。WASM (wasm-pack の nodejs target、release、Pico 2、`run_slice` で 4000 万 tick、5 回の中央値を 2 組) は blink_sio 137〜138 → 210〜212M tick/s、dma_uart_tx_loop 97〜99 → 147〜157、dma_ws2812 80〜81 → 90〜92、freertos (起動から 2M tick) 101〜105 → 113〜116、dma_memcpy_loop 36 → 37、arith_loop 101〜103 → 101、multiword_loop 67〜68 → 66〜69、fp_loop 81〜82 → 80 (−2%) で、`.wasm` は 5,652,261 → 5,683,093 B (+0.5%)、gzip -9 で 1,394,158 → 1,410,755 B (+1.2%) になった。
+
+STM32 の Mainline の SoC (F103、F411、F446、L476、G071) には配線していない。これらは `DirectFetch` (bus の `fetch16_fast` を halfword ごとに呼ぶ) で fused loop を回し、`FetchPolicy::code_bytes` は既定の `None` を返すので block を作らない。配線には、各 SoC の memory map (flash と SRAM、その alias) の上で連続した byte を返す `code_bytes` と、SoC ごとの tick の tail に合わせた期限の扱い、tick ごとの比較テストと計測が要るので、別の作業にする。共有した `mainline::block` と `FetchPolicy` の変更で STM32 の Ir は変わらず (上の 58 個に含む)、STM32F103 / F411 / F446 の test も通る。L476 を `essiun-icount` に link したときに受け入れた F411 / F446 の busy_loop の +3.9% (105.86 / 106.46 Ir / tick) は、この変更では戻らない。
 
 **遅延フラグ評価**: APSR フラグの計算を実際に読まれるまで遅延する。オペランドと演算種別を保存し、条件分岐等でフラグが参照された時点で再計算する。Cortex-M0+ の Thumb 命令は大半がフラグを常に更新するため、x86 エミュレータほどの効果は期待しにくいが、C/V フラグの再計算スキップは有効な可能性がある。
 

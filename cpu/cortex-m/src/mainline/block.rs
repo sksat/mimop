@@ -34,7 +34,11 @@ pub struct Block {
     count: u8,
     words: u8,
     self_loop: bool,
-    last_mask: u64,
+    target: u32,
+    checked_len: u8,
+    mask_shift: u8,
+    // The window ended before a terminator or a rejected encoding.
+    window_cut: bool,
     saved: [u64; MAX_BLOCK_BYTES / 8],
     entries: [BlockInsn; MAX_BLOCK_INSNS],
 }
@@ -149,7 +153,10 @@ impl Block {
         count: 0,
         words: 0,
         self_loop: false,
-        last_mask: 0,
+        target: u32::MAX,
+        checked_len: 0,
+        mask_shift: 0,
+        window_cut: false,
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
             insn: DecodedInsn::Nop,
@@ -165,12 +172,21 @@ impl Block {
             .chunks_exact(2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()));
         for entry in &mut block.entries {
-            let Some(hw) = halfwords.next() else { break };
+            let Some(hw) = halfwords.next() else {
+                block.window_cut = true;
+                break;
+            };
             let second = if is_32bit_prefix(hw) {
-                halfwords.next()
+                let second = halfwords.next();
+                block.window_cut = second.is_none();
+                second
             } else {
                 None
             };
+            // A rejected encoding can become a branch after a write, even
+            // when the admitted prefix is empty.
+            let width = if second.is_some() { 4 } else { 2 };
+            block.checked_len += width;
             let Ok(insn) = decode_for::<P>(hw, second) else {
                 break;
             };
@@ -178,21 +194,21 @@ impl Block {
             if branch.is_none() && !block_body(&insn) {
                 break;
             }
-            let width = if second.is_some() { 4 } else { 2 };
             *entry = BlockInsn { insn, width };
             block.count += 1;
-            block.len += width;
+            block.len = block.checked_len;
             if let Some(target) = branch {
+                block.target = target;
                 block.self_loop = target == pc;
                 break;
             }
         }
-        block.words = block.len.div_ceil(8);
-        block.last_mask = u64::MAX >> ((block.words * 8 - block.len) * 8);
+        block.words = block.checked_len.div_ceil(8);
+        block.mask_shift = (block.words * 8 - block.checked_len) * 8;
         for (word, bytes) in block
             .saved
             .iter_mut()
-            .zip(live[..block.len as usize].chunks(8))
+            .zip(live[..block.checked_len as usize].chunks(8))
         {
             *word = padded_word(bytes);
         }
@@ -217,14 +233,34 @@ impl Block {
         u32::from(self.words) * 8
     }
 
-    /// Ignore bytes beyond the admitted prefix, even when the window supplies them.
+    /// A nearby back edge may identify the head of a loop containing this PC.
+    pub fn loop_head_hint(&self) -> Option<u32> {
+        (self.target < self.pc && self.pc - self.target < MAX_BLOCK_BYTES as u32)
+            .then_some(self.target)
+    }
+
+    /// A branch into the second halfword of a wide instruction is a distinct stream.
+    pub fn entry_index(&self, pc: u32) -> Option<usize> {
+        let mut addr = self.pc;
+        self.instructions().iter().position(|entry| {
+            let hit = addr == pc;
+            addr = addr.wrapping_add(u32::from(entry.width));
+            hit
+        })
+    }
+
+    /// Include the first rejected encoding in negative entries, but ignore padding.
     #[inline(always)]
     pub fn matches(&self, live: &[u8]) -> bool {
+        // A grown window may complete the cut encoding or append a back edge.
+        if self.window_cut && live.len() > usize::from(self.checked_len) {
+            return false;
+        }
         if self.words == 1 {
             let Some(word) = live.first_chunk::<8>() else {
                 return self.matches_window_end(live);
             };
-            return (u64::from_le_bytes(*word) ^ self.saved[0]) & self.last_mask == 0;
+            return (u64::from_le_bytes(*word) ^ self.saved[0]) << self.mask_shift == 0;
         }
         let (words, _) = live.as_chunks::<8>();
         let n = self.words as usize;
@@ -239,13 +275,13 @@ impl Block {
             }
             i += 1;
         }
-        (u64::from_le_bytes(words[last]) ^ self.saved[last]) & self.last_mask == 0
+        (u64::from_le_bytes(words[last]) ^ self.saved[last]) << self.mask_shift == 0
     }
 
     #[cold]
     #[inline(never)]
     fn matches_window_end(&self, live: &[u8]) -> bool {
-        let Some(bytes) = live.get(..self.byte_len()) else {
+        let Some(bytes) = live.get(..self.checked_len as usize) else {
             return false;
         };
         bytes
@@ -255,6 +291,7 @@ impl Block {
     }
 }
 
+/// The caller must validate the full block and enter at the current PC’s index.
 /// The caller guarantees that every tail before the budget expires is empty
 /// and no other writer can run. Admitted instructions cannot write memory or
 /// change fetch permissions, so a branch back to the start reuses validation.
@@ -266,19 +303,20 @@ pub fn execute_block<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     ctx: &Ctx,
     ports: &mut P::Ports<'_>,
     block: &Block,
+    start: usize,
     budget: u64,
     fused: &mut FusedState<P>,
 ) -> (u64, Option<FusedOutcome>) {
     debug_assert_eq!(state.it_state, 0);
-    debug_assert_eq!(state.pc(), block.pc);
+    debug_assert_eq!(block.entry_index(state.pc()), Some(start));
     debug_assert!(state.epsr_t);
     debug_assert!(budget > 0 && block.executable());
     let body = block.instructions();
-    let count = body.len() as u64;
+    let mut pass = &body[start..];
     let mut retired = 0;
     loop {
-        let n = count.min(budget - retired);
-        for (i, entry) in body[..n as usize].iter().enumerate() {
+        let n = (pass.len() as u64).min(budget - retired);
+        for (i, entry) in pass[..n as usize].iter().enumerate() {
             #[cfg(debug_assertions)]
             let saved = IntRegisters::save(&state.reg);
             #[cfg(debug_assertions)]
@@ -302,14 +340,15 @@ pub fn execute_block<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
                     let pc = state.pc().wrapping_add(u32::from(entry.width));
                     state.set_pc(pc);
                 }
-                Ok(false) => debug_assert_eq!(i + 1, body.len()),
+                Ok(false) => debug_assert_eq!(i + 1, pass.len()),
                 Err(error) => return (retired + i as u64, Some(fused.fault(error))),
             }
         }
         retired += n;
-        if n < count || retired == budget || state.pc() != block.pc {
+        if retired == budget || state.pc() != block.pc {
             return (retired, None);
         }
+        pass = body;
     }
 }
 
@@ -343,11 +382,29 @@ impl<P: MainlineProfile> BlockCache<P> {
         (pc >> 1) as usize & (SLOTS - 1)
     }
 
+    /// Odd tags cannot match an aligned Thumb PC.
+    pub fn clear(&mut self) {
+        for block in self.slots.iter_mut() {
+            block.pc = Block::EMPTY.pc;
+        }
+    }
+
     /// Tag hit only. Call [`Block::matches`] with live executable bytes at `pc` before use.
     #[inline(always)]
     pub fn lookup(&self, pc: u32) -> Option<&Block> {
         let block = &self.slots[Self::index(pc)];
         (pc & 1 == 0 && block.pc == pc).then_some(block)
+    }
+
+    /// Both positive and negative hits require the current executable window.
+    #[inline(always)]
+    pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
+        debug_assert_eq!(pc & 1, 0);
+        let slot = &mut self.slots[Self::index(pc)];
+        if slot.pc != pc || !slot.matches(live) {
+            *slot = Block::build::<P>(pc, live);
+        }
+        slot
     }
 
     /// Build from the current executable window starting at the aligned Thumb PC.
@@ -394,8 +451,9 @@ mod tests {
             }
         }
         assert!(block.matches(&live));
-        assert!(block.matches(&live[..pos * 2]));
-        for i in 0..pos * 2 {
+        let checked = block.checked_len as usize;
+        assert!(block.matches(&live[..checked]));
+        for i in 0..checked {
             live[i] ^= 1;
             assert!(!block.matches(&live), "byte {i}");
             live[i] ^= 1;
@@ -419,6 +477,10 @@ mod tests {
             live.resize(len.next_multiple_of(8), 0xff);
             assert!(!block.matches(&live[..len - 1]));
             for end in len..=live.len() {
+                if block.window_cut && end > len {
+                    assert!(!block.matches(&live[..end]));
+                    continue;
+                }
                 assert!(block.matches(&live[..end]));
                 for i in 0..len {
                     live[i] ^= 0x80;
@@ -571,6 +633,79 @@ mod tests {
     }
 
     #[test]
+    fn window_cut_negative_entries_fail_on_a_grown_window() {
+        // ADDS, then the first halfword of MOVW cut by the window; ADDS cut before B.
+        for (cut, full) in [
+            (
+                &[0x3001u16, 0xf240][..],
+                &[0x3001u16, 0xf240, 0x0123, 0xe7fb][..],
+            ),
+            (&[0x3001], &[0x3001, 0xe7fd]),
+        ] {
+            let block = Block::build::<TestProfile>(0x1000, &bytes(cut));
+            assert!(!block.executable());
+            assert!(block.matches(&bytes(cut)));
+            assert!(!block.matches(&bytes(full)));
+            assert!(Block::build::<TestProfile>(0x1000, &bytes(full)).executable());
+        }
+        // A rejected encoding inside the window keeps its entry on a longer window.
+        let rejected = Block::build::<TestProfile>(0x1000, &bytes(&[0x3001, 0x6800]));
+        assert!(rejected.matches(&bytes(&[0x3001, 0x6800, 0xe7fc])));
+    }
+
+    #[test]
+    fn loop_head_hint_requires_a_nearby_backward_target() {
+        let hint =
+            |code: &[u16]| Block::build::<TestProfile>(0x1004, &bytes(code)).loop_head_hint();
+        assert_eq!(hint(&[0x3801, 0xd1fb]), Some(0x1000));
+        assert_eq!(hint(&[0xf240, 0x0123, 0xe7fa]), Some(0x1000));
+        for code in [
+            &[0xe000][..],
+            &[0xe7fe],
+            &[0x3801, 0x6800],
+            &[0xe7de],
+            &[0xe7dd],
+        ] {
+            assert_eq!(hint(code), None);
+        }
+    }
+
+    #[test]
+    fn execute_block_resumes_at_an_instruction_boundary() {
+        use essiun_core::bus::MockBus;
+        let live = bytes(&[0x3001, 0xf240, 0x0123, 0x3a01, 0xd1fa]);
+        let block = Block::build::<TestProfile>(0x1000, &live);
+        assert_eq!(block.entry_index(0x1004), None);
+        assert_eq!(block.entry_index(0x100a), None);
+        let start = block.entry_index(0x1006).unwrap();
+        assert_eq!(start, 2);
+        let mut bus = MockBus::new(0x1000, 16);
+        bus.load(0x1000, &live);
+        for budget in 1..=12 {
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(0x1006);
+            state.r[2] = 3;
+            let mut reference = state.clone();
+            let (n, fault) = execute_block(
+                &mut state,
+                &mut bus,
+                &(),
+                &mut (),
+                &block,
+                start,
+                budget,
+                &mut FusedState::new(),
+            );
+            assert!(fault.is_none());
+            assert_eq!(n, budget.min(10));
+            for _ in 0..n {
+                super::super::execute::execute_one(&mut reference, &mut bus, &()).unwrap();
+            }
+            assert_eq!(state.reg, reference.reg);
+        }
+    }
+
+    #[test]
     fn execute_prefix_branches_and_fault() {
         use essiun_core::bus::MockBus;
         let run = |code: &[u16], max, retired, pc| {
@@ -580,8 +715,16 @@ mod tests {
             let mut bus = MockBus::new(0xe000_ed14, 4);
             bus.load(0xe000_ed14, &16u32.to_le_bytes());
             let mut fused = FusedState::new();
-            let (n, fault) =
-                execute_block(&mut state, &mut bus, &(), &mut (), &block, max, &mut fused);
+            let (n, fault) = execute_block(
+                &mut state,
+                &mut bus,
+                &(),
+                &mut (),
+                &block,
+                0,
+                max,
+                &mut fused,
+            );
             assert_eq!(n, retired);
             assert_eq!(fault.map(FusedOutcome::is_fault), (n < max).then_some(true));
             assert_eq!(state.pc(), pc);

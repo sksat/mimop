@@ -6681,7 +6681,8 @@ fn blocks_idle_windows() {
             arm_pio(
                 &mut s.periph.pio0,
                 &[0xe081, 0xe001, 0xe000],
-                7,
+                // Keep the divider at or below MIN_SELF_LOOP_BUDGET to prevent block attempts.
+                2,
                 25,
                 Tick(0),
             );
@@ -6695,7 +6696,7 @@ fn blocks_idle_windows() {
 #[test]
 fn blocks_enter_after_fallthrough_and_resume_at_window_start() {
     let mut s = block_case(|| single(&[0x2101, 0x3401, 0xe7fd], |_| {}), 33);
-    assert_eq!(s.block_ticks(), 30);
+    assert_eq!(s.block_ticks(), 28);
     let mut reference = single(&[0x2101, 0x3401, 0xe7fd], |_| {});
     for _ in 0..65 {
         reference.step_one();
@@ -6712,7 +6713,7 @@ fn blocks_exit_into_a_second_loop() {
         || single(&[0x3801, 0xd1fd, 0x3401, 0xe7fd], |s| cpu(s, 0).r[0] = 3),
         32,
     );
-    assert_eq!(s.block_ticks(), 6);
+    assert_eq!(s.block_ticks(), 29);
     assert_eq!(reg(&mut s, 0, 4), 13);
 }
 
@@ -6726,8 +6727,60 @@ fn blocks_only_run_inner_loop_between_load_and_store() {
         },
         33,
     );
-    assert_eq!(s.block_ticks(), 4);
+    assert_eq!(s.block_ticks(), 6);
     assert_eq!(reg(&mut s, 0, 2), 0);
+}
+
+#[test]
+fn blocks_resume_after_pio_tx_dma_slots() {
+    let s = block_case(
+        || {
+            let mut s = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
+            // MULS, EORS, LSRS, EORS, SUBS, BNE. Each slot shifts the entry phase.
+            load(
+                &[0x4348, 0x4050, 0x08c3, 0x4058, 0x3c01, 0xd1f9],
+                0x2000_0000,
+                &mut s,
+            );
+            cpu(&mut s, 0).r[..5].copy_from_slice(&[7, 13, 0x12345678, 0, 1000]);
+            arm_pio(&mut s.periph.pio0, &[0x80a0], 19, 25, Tick(0));
+            s
+        },
+        380,
+    );
+    assert!(s.block_ticks() > 380 * 2 / 3, "{}", s.block_ticks());
+    assert_eq!(s.periph.pio0.sm[0].osr, 0x1234_5678);
+}
+
+#[test]
+fn blocks_run_with_lazy_pwm() {
+    let s = block_case(
+        || {
+            single(&ALU_LOOP, |s| {
+                let pwm = s.periph.pwm_mut();
+                pwm.write(4, 2 << 4);
+                pwm.write(0x10, 0xffff);
+                pwm.write(0, 1);
+            })
+        },
+        96,
+    );
+    assert_eq!(s.periph.pwm().read(8), 48);
+}
+
+#[test]
+fn blocks_revalidate_movw_second_halfword_on_resume() {
+    let make = || single(&[0xf240, 0x0101, 0x3401, 0xe7fb], |_| {});
+    // At tick 26 the PC is on the branch, after the modified instruction.
+    let rewrite = |s: &mut Rp2350System| {
+        assert_eq!(reg(s, 0, 1), 1);
+        load(&[0x0107], 0x2000_0002, s);
+    };
+    compare_block_host_action(make, rewrite, true);
+    let mut s = block_case(make, 26);
+    rewrite(&mut s);
+    s.run_until(Tick(28));
+    assert_eq!(reg(&mut s, 0, 1), 7);
 }
 
 #[test]
@@ -6747,13 +6800,15 @@ fn blocks_self_loop_pio_paced_dma() {
         // Align the rewritten loop head with a full PIO period.
         s.run_until(Tick(36));
         let before = s.block_ticks();
-        s.run_until(Tick(64));
+        // The probe countdown carried over from the short windows before tick 36
+        // expires well before tick 160, so the rewritten loop runs as a block.
+        s.run_until(Tick(160));
         let mut reference = make();
-        for _ in 0..64 {
+        for _ in 0..160 {
             reference.step_one();
         }
         assert_same(&reference, &s, "PIO-paced DMA rewrite");
-        assert_eq!(s.block_ticks() - before, 8);
+        assert!(s.block_ticks() > before);
     }
 }
 

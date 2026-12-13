@@ -43,9 +43,7 @@ use crate::cpu::execute::{
 use crate::cpu::fetch_window::{
     CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
 };
-use crate::cpu::mainline::block::{
-    Block, BlockCache, MAX_BLOCK_BYTES, MAX_BLOCK_INSNS, execute_block,
-};
+use crate::cpu::mainline::block::{Block, BlockCache, MAX_BLOCK_BYTES, execute_block};
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::cpu::{CpuState, Rp2350M33};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
@@ -138,41 +136,8 @@ where
             return Some((fused.finish(result), pc_before, it_before));
         }
     }
-    debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
-    debug_assert!(cpu_bus.inner_mut().effects.deferred.is_none());
-    debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
-    debug_assert!(!cpu_bus.regs_written_for(ctx));
-    debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
-    debug_assert_eq!(
-        crate::cpu::coproc::is_privileged(state),
-        expected.privileged
-    );
-    debug_assert_eq!(
-        mpu_negative_priority(
-            cpu_bus.mpu_for(ctx),
-            state,
-            cpu_bus.inner().local.core(ctx).scs
-        ),
-        expected.negative
-    );
-    debug_assert_eq!(crate::sysexc::icsr_mask_of(state), expected.irq_mask);
+    debug_assert_quiet::<CORE, _, _, _>(state, cpu_bus, ctx, expected);
     profile.inc_cpu_steps();
-
-    if let Some(identity) = expected.identity {
-        debug_assert_eq!(cpu_bus.inner().local.core(ctx).irq_mask, expected.irq_mask);
-        debug_assert_eq!(cpu_bus.core_id(ctx), Some(CORE));
-        cpu_bus.debug_assert_policy_for(ctx, expected.privileged, expected.negative);
-        debug_assert_eq!(cpu_bus.inner().local.core(ctx).core_id, CORE as u32);
-        debug_assert_eq!(
-            cpu_bus.inner().local.core(ctx).nvic as *const Nvic,
-            identity.0
-        );
-        debug_assert_eq!(
-            cpu_bus.inner().local.core(ctx).scs as *const Scs,
-            identity.1
-        );
-        debug_assert_eq!(cpu_bus.mpu_for(ctx) as *const Mpu, identity.2);
-    }
     None
 }
 
@@ -223,23 +188,125 @@ fn debug_assert_quiet<'a, 'm, const CORE: usize, Ctx, L, P>(
     }
 }
 
-/// Shortest span worth a block lookup and validation at a loop head.
-/// Windows with a PIO or DMA slot every few ticks stay on the fused path.
-const MIN_SELF_LOOP_BUDGET: u64 = 8;
-/// Ticks between self-loop attempts.
-const SELF_LOOP_CHUNK: u64 = 67;
-/// A boundary rarely lands on a loop head, so a failed attempt is retried on
-/// each of the next ticks: one round visits `MAX_BLOCK_INSNS` consecutive
-/// instructions and so meets the head of any self-loop the CPU stays in.
-const SELF_LOOP_PROBES: u8 = (MAX_BLOCK_INSNS - 1) as u8;
-/// A probe round that finds no self-loop doubles the chunk (2n + 1 keeps it
-/// odd) up to this bound, so loop-free code pays almost nothing for probing.
+/// Shorter spans cannot amortize validation and the reserved deadline tail.
+const MIN_SELF_LOOP_BUDGET: u64 = 4;
+/// Limit speculative work while looking past a short prologue.
+const SELF_LOOP_HOPS: usize = 4;
+/// Initial spacing between attempts outside a known loop.
+const SELF_LOOP_CHUNK: u64 = 17;
+/// Cap exponential backoff so long straight-line runs cannot starve later loops.
 const SELF_LOOP_MAX_CHUNK: u64 = 4351;
 
-/// Called only at chunk boundaries and out of line, so the per-tick fused
-/// loop keeps its register allocation (DESIGN.md §10.13): any block code or
-/// state inside that loop cost arith_loop +14..22 Ir/tick although blocks ran
-/// on under 1% of its ticks. None means no validated self-loop starts here.
+/// When to look for a self-loop block. Persisted across quiet windows so the
+/// attempt cost follows executed ticks rather than window entries, and kept
+/// behind a reference so the per-tick loop's registers are untouched
+/// (DESIGN.md §10.13, §12.1). Results never depend on it.
+#[derive(Clone, Copy)]
+struct SelfLoopProbe {
+    countdown: u64,
+    stride: u64,
+    hops: usize,
+    in_loop: bool,
+}
+
+impl SelfLoopProbe {
+    const INITIAL: Self = Self {
+        countdown: 0,
+        stride: SELF_LOOP_CHUNK,
+        hops: 0,
+        in_loop: false,
+    };
+
+    #[inline(never)]
+    fn next_chunk_end<'a, 'm, const INLINE_PIO: bool, L, P>(
+        &mut self,
+        cache: &mut BlockCache<Rp2350M33>,
+        window: &mut CachedFetchWindow,
+        state: &mut CpuState,
+        cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+        ports: &mut CoprocPorts<'_>,
+        fused: &mut FusedState,
+        expected: &QuietExpected,
+        profile: &mut ProfileCounters,
+        block_ticks: &mut u64,
+        tick: &mut Tick,
+        fused_ticks: &mut u64,
+        end: Tick,
+        next_pio: u64,
+    ) -> Result<Tick, QuietExit>
+    where
+        L: CoreBusStorage<'a, ()>,
+        P: crate::mpu::MpuPolicyStorage<'m, ()>,
+    {
+        let until = if INLINE_PIO {
+            end.0.min(next_pio)
+        } else {
+            end.0
+        };
+        debug_assert!(until > tick.0);
+        let budget = until - tick.0;
+        let chunk = if budget > MIN_SELF_LOOP_BUDGET
+            && state.it_state == 0
+            && !cpu_bus.inner().effects.gpio_dirty
+        {
+            // Reserve the deadline tick for PIO/DMA or window end.
+            match run_self_loop_block(
+                cache,
+                window,
+                state,
+                cpu_bus,
+                ports,
+                fused,
+                budget - 1,
+                expected,
+            ) {
+                Ok((retired, fault)) => {
+                    profile.add_total_steps(retired);
+                    profile.add_cpu_steps(retired);
+                    profile.add_timer_settles(retired);
+                    profile.add_irq_checks(retired);
+                    *block_ticks += retired;
+                    *fused_ticks += retired;
+                    *tick = Tick(tick.0 + retired);
+                    cpu_bus.inner_mut().tick = *tick;
+                    if let Some(outcome) = fault {
+                        profile.inc_total_steps();
+                        *fused_ticks += 1;
+                        return Err((fused.finish(outcome), state.pc(), 0));
+                    }
+                    self.in_loop = true;
+                    self.hops = 0;
+                    self.stride = SELF_LOOP_CHUNK;
+                    // Keep the deadline tail on a budget stop. On fallthrough,
+                    // a short outer loop may lead straight back to a delay.
+                    1
+                }
+                Err(hop) => {
+                    self.in_loop = false;
+                    // Hops only in the first round after entry or a loop exit:
+                    // later rounds would rebuild unseen straight-line code.
+                    if self.hops < SELF_LOOP_HOPS && self.stride == SELF_LOOP_CHUNK {
+                        self.hops += 1;
+                        hop
+                    } else {
+                        self.hops = 0;
+                        self.stride = (self.stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
+                        self.stride
+                    }
+                }
+            }
+        } else if self.in_loop && budget <= MIN_SELF_LOOP_BUDGET {
+            // A short DMA slot after PIO must not hide the next usable span.
+            budget
+        } else {
+            self.stride
+        };
+        Ok(Tick(tick.0.saturating_add(chunk)))
+    }
+}
+
+/// A suffix can identify a loop head, but only the validated head proves that
+/// the current PC is an instruction boundary in that loop.
 #[inline(never)]
 fn run_self_loop_block<'a, 'm, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
@@ -250,36 +317,38 @@ fn run_self_loop_block<'a, 'm, L, P>(
     fused: &mut FusedState,
     budget: u64,
     expected: &QuietExpected,
-) -> Option<(u64, Option<FusedOutcome>)>
+) -> Result<(u64, Option<FusedOutcome>), u64>
 where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
     let pc = state.pc();
-    let block = match cache.lookup(pc) {
-        // Stale negative hits only cost a missed optimization.
-        Some(block) if !block.executable() => return None,
-        Some(block) => match window.code_bytes(&*cpu_bus, &(), pc, block.validation_len()) {
-            Some(live) if block.matches(live) => block,
-            // Rebuilding also clips a block that a new window policy cut short.
-            Some(_) => build_block(cache, window, &*cpu_bus, pc)?,
-            None => return None,
-        },
-        None => build_block(cache, window, &*cpu_bus, pc)?,
+    let block = validated_block(cache, window, &*cpu_bus, pc).ok_or(1u64)?;
+    let (block, head, start) = if block.executable() {
+        (block, pc, 0)
+    } else {
+        // A failed redirection must still advance along the original path.
+        let hop = block.instructions().len().max(1) as u64;
+        let head = block.loop_head_hint().ok_or(hop)?;
+        let block = validated_block(cache, window, &*cpu_bus, head).ok_or(hop)?;
+        if !block.executable() {
+            return Err(hop);
+        }
+        (block, head, block.entry_index(pc).ok_or(hop)?)
     };
-    let (retired, fault) = execute_block(state, cpu_bus, &(), ports, block, budget, fused);
+    let (retired, fault) = execute_block(state, cpu_bus, &(), ports, block, start, budget, fused);
     debug_assert!(
         window
-            .code_bytes(&*cpu_bus, &(), pc, block.validation_len())
+            .code_bytes(&*cpu_bus, &(), head, block.validation_len())
             .is_some_and(|live| block.matches(live))
     );
     debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
-    Some((retired, fault))
+    Ok((retired, fault))
 }
 
-#[cold]
+/// Negative entries depend on live code just as loop heads do.
 #[inline(never)]
-fn build_block<'a, B>(
+fn validated_block<'a, B>(
     cache: &'a mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     bus: &B,
@@ -289,12 +358,7 @@ where
     CachedFetchWindow: FetchPolicy<(), B>,
 {
     let live = window.code_bytes(bus, &(), pc, MAX_BLOCK_BYTES as u32)?;
-    let block = cache.fill(pc, live);
-    if !block.executable() {
-        return None;
-    }
-    let bytes = window.code_bytes(bus, &(), pc, block.validation_len())?;
-    block.matches(bytes).then_some(block)
+    Some(cache.validated(pc, live))
 }
 
 #[derive(Default)]
@@ -1189,6 +1253,7 @@ pub struct Rp2350System {
     /// architectural state (snapshots / reset need not touch it).
     decode_cache: DecodeCache,
     block_cache: BlockCache<Rp2350M33>,
+    self_loop_probe: SelfLoopProbe,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -2079,7 +2144,7 @@ impl Rp2350System {
             )));
         }
         self.decode_cache = DecodeCache::new();
-        self.block_cache = BlockCache::default();
+        self.clear_block_cache();
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -2116,7 +2181,7 @@ impl Rp2350System {
             )));
         }
         self.decode_cache = DecodeCache::new();
-        self.block_cache = BlockCache::default();
+        self.clear_block_cache();
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -2223,6 +2288,7 @@ impl Rp2350System {
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),
+            self_loop_probe: SelfLoopProbe::INITIAL,
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -2432,7 +2498,7 @@ impl Rp2350System {
     /// its metadata — notably not from ELF `e_entry`, which pico-sdk uses
     /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-        self.block_cache = BlockCache::default();
+        self.clear_block_cache();
         if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
             let result = crate::flash_elf::load_flash_elf(&mut self.bus, elf_data)?;
             self.image_loaded = true;
@@ -2568,7 +2634,7 @@ impl Rp2350System {
         self.halt_reason = None;
         self.lockup = None;
         self.decode_cache = DecodeCache::new();
-        self.block_cache = BlockCache::default();
+        self.clear_block_cache();
         self.global_monitor = GlobalMonitor::new();
         self.rcp = Rcp::default();
         self.poll_ff_armed = false;
@@ -2602,6 +2668,11 @@ impl Rp2350System {
         }
     }
 
+    fn clear_block_cache(&mut self) {
+        self.block_cache.clear();
+        self.self_loop_probe = SelfLoopProbe::INITIAL;
+    }
+
     pub fn debug_reset(&mut self) {
         if let bootrom::BootMode::RomFlash(rom) = self.boot_mode.clone() {
             self.reset_rom_cores(&rom);
@@ -2619,7 +2690,7 @@ impl Rp2350System {
             return Err("flash load outside RP2350 XIP array".into());
         }
         self.bus.xip_mut().load(address, data);
-        self.block_cache = BlockCache::default();
+        self.clear_block_cache();
         self.image_loaded = true;
         Ok(())
     }
@@ -4814,61 +4885,34 @@ impl Rp2350System {
             // exceptions, privilege changes and lazy saves exit this loop;
             // the fact is discarded at each new loop entry.
             let mut fused = crate::cpu::execute::FusedState::new();
-            // Keep probing outside the fused loop to protect its register allocation.
-            let mut probes = 0;
-            let mut stride = SELF_LOOP_CHUNK;
+            let mut probe = self.self_loop_probe;
+            let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
-                let until = if INLINE_PIO {
-                    end.0.min(next_pio)
-                } else {
-                    end.0
-                };
-                let budget = until - tick.0;
-                let mut chunk = stride;
-                if budget > MIN_SELF_LOOP_BUDGET
-                    && state.it_state == 0
-                    && !cpu_bus.inner().effects.gpio_dirty
-                {
-                    let negative_hit =
-                        matches!(self.block_cache.lookup(state.pc()), Some(b) if !b.executable());
-                    if !negative_hit
-                        && let Some((retired, fault)) = run_self_loop_block(
-                            &mut self.block_cache,
-                            &mut window,
-                            state,
-                            &mut cpu_bus,
-                            &mut ports,
-                            &mut fused,
-                            budget - 1,
-                            &expected,
-                        )
-                    {
-                        // Reserving the deadline tick keeps every retired tail
-                        // before PIO/DMA or window end. Blocks cannot dirty GPIO.
-                        self.profile.add_total_steps(retired);
-                        self.profile.add_cpu_steps(retired);
-                        self.profile.add_timer_settles(retired);
-                        self.profile.add_irq_checks(retired);
-                        self.block_ticks += retired;
-                        fused_ticks += retired;
-                        stride = SELF_LOOP_CHUNK;
-                        tick = Tick(tick.0 + retired);
-                        cpu_bus.inner_mut().tick = tick;
-                        if let Some(outcome) = fault {
-                            self.profile.inc_total_steps();
-                            fused_ticks += 1;
-                            slow = Some((fused.finish(outcome), state.pc(), 0));
+                if tick >= chunk_end {
+                    chunk_end = match probe.next_chunk_end::<INLINE_PIO, _, _>(
+                        &mut self.block_cache,
+                        &mut window,
+                        state,
+                        &mut cpu_bus,
+                        &mut ports,
+                        &mut fused,
+                        &expected,
+                        &mut self.profile,
+                        &mut self.block_ticks,
+                        &mut tick,
+                        &mut fused_ticks,
+                        end,
+                        next_pio,
+                    ) {
+                        Ok(chunk_end) => chunk_end,
+                        Err(exit) => {
+                            slow = Some(exit);
                             break 'chunks;
                         }
-                    } else if probes < SELF_LOOP_PROBES {
-                        chunk = 1;
-                    } else {
-                        stride = (stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
-                        chunk = stride;
-                    }
+                    };
                 }
-                probes = if chunk == 1 { probes + 1 } else { 0 };
-                let chunk_end = Tick(end.0.min(tick.0.saturating_add(chunk)));
+                // Only clip execution. Short windows must not advance the probe deadline.
+                let chunk_end = chunk_end.min(end);
                 while tick < chunk_end {
                     if INLINE_PIO {
                         debug_assert_eq!(
@@ -4962,6 +5006,8 @@ impl Rp2350System {
                     }
                 }
             }
+            probe.countdown = chunk_end.0.saturating_sub(tick.0);
+            self.self_loop_probe = probe;
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks, dma_escaped)
         };
@@ -7797,7 +7843,7 @@ mod tests {
 
     #[test]
     fn block_budget_reserves_the_deadline_tail() {
-        for pio in [false, true] {
+        for (pio, spans) in [(false, 1), (true, 1), (true, 2)] {
             for budget in [MIN_SELF_LOOP_BUDGET, MIN_SELF_LOOP_BUDGET + 1] {
                 let mut sys = Rp2350System::new();
                 let pc = 0x2000_0000;
@@ -7811,15 +7857,214 @@ mod tests {
                     sys.periph.pio0.clkdiv[0].int = budget as u16;
                     sys.periph.pio0.set_ctrl(1, Tick(0));
                     assert_eq!(pio_next_due(&sys.periph), budget);
-                    assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(budget + 1)));
-                    assert_eq!(pio_next_due(&sys.periph), budget * 2);
+                    let end = if spans == 1 { budget + 1 } else { budget * 2 };
+                    assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(end)));
+                    assert_eq!(pio_next_due(&sys.periph), budget * (spans + 1));
                 } else {
                     assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(budget)));
                 }
                 let attempted = budget > MIN_SELF_LOOP_BUDGET;
                 assert_eq!(sys.block_cache.lookup(pc).is_some(), attempted);
-                assert_eq!(sys.block_ticks(), if attempted { budget - 1 } else { 0 });
+                assert_eq!(
+                    sys.block_ticks(),
+                    if attempted { spans * (budget - 1) } else { 0 }
+                );
             }
+        }
+    }
+
+    #[test]
+    fn block_hops_past_two_instruction_prologue() {
+        use crate::cpu::mainline::block::MAX_BLOCK_INSNS;
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        sys.bus
+            .sram_mut()
+            .load(pc, &[1, 0x21, 1, 0x22, 1, 0x34, 0xfd, 0xe7]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = false;
+        let end = MAX_BLOCK_INSNS as u64;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+        assert!(sys.block_cache.lookup(pc + 4).unwrap().executable());
+        assert_eq!(sys.block_ticks(), end - 4 - 1);
+    }
+
+    #[test]
+    fn block_hops_are_bounded_per_backoff_round() {
+        use crate::cpu::mainline::block::MAX_BLOCK_INSNS;
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        // One hop chain after entry, then one attempt per backoff round.
+        let mut expected: Vec<_> = (0..=SELF_LOOP_HOPS).map(|i| i * MAX_BLOCK_INSNS).collect();
+        let mut stride = SELF_LOOP_CHUNK as usize;
+        for _ in 0..3 {
+            stride = stride * 2 + 1;
+            expected.push(expected.last().unwrap() + stride);
+        }
+        let end = expected.last().unwrap() + MIN_SELF_LOOP_BUDGET as usize + 1;
+        // Each ADD has a distinct PC and cache slot, so tags count builds.
+        sys.bus
+            .sram_mut()
+            .load(pc, &[1, 0x34].repeat(end + MAX_BLOCK_INSNS));
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = false;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end as u64)));
+        assert_eq!(sys.block_ticks(), 0);
+        let builds: Vec<_> = (0..end)
+            .filter(|&i| sys.block_cache.lookup(pc + 2 * i as u32).is_some())
+            .collect();
+        assert_eq!(builds, expected);
+    }
+
+    #[test]
+    fn block_probe_counts_quiet_ticks_across_short_windows() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        sys.bus.sram_mut().load(pc, &[1, 0x34].repeat(96));
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = false;
+        // Four ticks cannot fund validation. Seven-tick windows can, but only
+        // the one starting at the deadline may build a tag; the windows after
+        // it end before the miss's hop (one 16-instruction block) is due.
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(4)));
+        assert_eq!(sys.self_loop_probe.countdown, SELF_LOOP_CHUNK - 4);
+        let mut ends: Vec<u64> = (11..SELF_LOOP_CHUNK).step_by(7).collect();
+        ends.extend([SELF_LOOP_CHUNK, SELF_LOOP_CHUNK + 7, SELF_LOOP_CHUNK + 14]);
+        for &end in &ends {
+            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+        }
+        let builds: Vec<_> = (0..SELF_LOOP_CHUNK as u32 + 14)
+            .filter(|&i| sys.block_cache.lookup(pc + 2 * i).is_some())
+            .collect();
+        assert_eq!(builds, [SELF_LOOP_CHUNK as u32]);
+    }
+
+    #[test]
+    fn block_probe_waits_for_miss_hop_across_windows() {
+        use crate::cpu::mainline::block::MAX_BLOCK_INSNS;
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        let head = pc + 0x100;
+        sys.bus
+            .sram_mut()
+            .load(pc, &[1, 0x34].repeat(MAX_BLOCK_INSNS));
+        sys.bus.sram_mut().load(head, &0xe7feu16.to_le_bytes());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = false;
+        let due = MAX_BLOCK_INSNS as u64;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(6)));
+        assert_eq!(sys.self_loop_probe.countdown, due - 6);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(head);
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due)));
+        assert!(sys.block_cache.lookup(head).is_none());
+        assert_eq!(sys.self_loop_probe.countdown, 0);
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due + 8)));
+        assert_eq!(sys.block_ticks(), 7);
+    }
+
+    #[test]
+    fn block_hops_back_to_delay_after_sram_accesses() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        // MOVW r2,#3; SUBS r2,#1; BNE delay; LDR/STR r0,[r1]; B start.
+        let code = [0xf240u16, 0x0203, 0x3a01, 0xd1fd, 0x6808, 0x6008, 0xe7f8];
+        sys.bus
+            .sram_mut()
+            .load(pc, &code.map(u16::to_le_bytes).concat());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc + 4);
+        state.reg.r[1] = pc + 0x100;
+        state.reg.r[2] = 3;
+        sys.gpio_dirty = false;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(18)));
+        // The MOVW hop covers the first lap of the second delay.
+        assert_eq!(sys.block_ticks(), 6 + 4);
+    }
+
+    #[test]
+    fn block_probe_resets_on_flash_load_and_processor_reset() {
+        let mut sys = Rp2350System::new();
+        for load in [true, false] {
+            sys.self_loop_probe = SelfLoopProbe {
+                countdown: 12,
+                stride: SELF_LOOP_MAX_CHUNK,
+                hops: 3,
+                in_loop: true,
+            };
+            if load {
+                sys.load_flash_bytes(0x1000_0000, &[0]).unwrap();
+            } else {
+                sys.apply_reset_domains(1 << 23, 0);
+            }
+            let probe = sys.self_loop_probe;
+            assert_eq!(probe.countdown, 0);
+            assert_eq!(probe.stride, SELF_LOOP_CHUNK);
+            assert_eq!(probe.hops, 0);
+            assert!(!probe.in_loop);
+        }
+    }
+
+    #[test]
+    fn block_window_resumes_from_third_instruction() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        sys.bus
+            .sram_mut()
+            .load(pc, &[1, 0x34, 1, 0x35, 1, 0x36, 1, 0x37, 0xfa, 0xe7]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc + 4);
+        sys.gpio_dirty = false;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
+        assert_eq!(sys.block_ticks(), 15);
+        assert!(sys.block_cache.lookup(pc).unwrap().executable());
+    }
+
+    #[test]
+    fn block_rebuilds_rewritten_negative_entries() {
+        for old in [0x6800u16, 0xe000] {
+            let mut sys = Rp2350System::new();
+            let pc = 0x2000_0000;
+            assert!(!sys.block_cache.fill(pc, &old.to_le_bytes()).executable());
+            sys.bus.sram_mut().load(pc, &0xe7feu16.to_le_bytes());
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.set_pc(pc);
+            sys.gpio_dirty = false;
+            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
+            assert_eq!(sys.block_ticks(), 15);
+            assert!(sys.block_cache.lookup(pc).unwrap().executable());
+        }
+    }
+
+    #[test]
+    fn block_cache_clear_invalidates_all_tags() {
+        let mut cache = BlockCache::<Rp2350M33>::default();
+        for pc in (0..2048).step_by(2) {
+            cache.fill(pc, &0xe7feu16.to_le_bytes());
+        }
+        cache.clear();
+        for pc in (0..2048).step_by(2) {
+            assert!(cache.lookup(pc).is_none());
         }
     }
 
@@ -14361,8 +14606,9 @@ impl Rp2350System {
             boot_target,
             rcp,
             global_monitor,
-            block_cache: _,  // cache: blocks are validated against live bytes
-            decode_cache: _, // cache: decode memo is keyed by raw encoding
+            self_loop_probe: _, // scheduling hint only, every block is validated against live bytes
+            block_cache: _,     // cache: blocks are validated against live bytes
+            decode_cache: _,    // cache: decode memo is keyed by raw encoding
             resolved_gpio,
             resolved_gpio_hi,
             gpio_dirty,

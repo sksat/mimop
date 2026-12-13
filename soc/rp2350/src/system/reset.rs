@@ -307,7 +307,7 @@ impl Rp2350System {
                 self.global_monitor.clear_core(1);
             }
             self.decode_cache = DecodeCache::new();
-            self.block_cache = BlockCache::default();
+            self.clear_block_cache();
         }
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
