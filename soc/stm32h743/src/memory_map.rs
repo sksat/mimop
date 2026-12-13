@@ -26,14 +26,12 @@ pub const USART6_BASE: u32 = 0x4001_1400;
 pub const UART7_BASE: u32 = 0x4000_7800;
 pub const UART8_BASE: u32 = 0x4000_7c00;
 
-pub(crate) const WINDOWS: [(u32, u32); 9] = [
+pub(crate) const WINDOWS: [(u32, u32); 7] = [
     (FLASH_BASE, FLASH_SIZE),
     (ITCM_BASE, 64 * 1024),
     (DTCM_BASE, 128 * 1024),
     (AXI_SRAM_BASE, 512 * 1024),
-    (SRAM1_BASE, 128 * 1024),
-    (SRAM2_BASE, 128 * 1024),
-    (SRAM3_BASE, 32 * 1024),
+    (SRAM1_BASE, 288 * 1024),
     (SRAM4_BASE, 64 * 1024),
     (BACKUP_SRAM_BASE, 4096),
 ];
@@ -46,11 +44,9 @@ pub(crate) fn window(address: u32, len: u32) -> Option<(usize, usize)> {
         0 => 1,
         0x2000..=0x2001 => 2,
         0x2400..=0x2407 => 3,
-        0x3000..=0x3001 => 4,
-        0x3002..=0x3003 => 5,
-        0x3004 => 6,
-        0x3800 => 7,
-        0x3880 => 8,
+        0x3000..=0x3004 => 4,
+        0x3800 => 5,
+        0x3880 => 6,
         _ => return None,
     };
     let (base, size) = WINDOWS[i];

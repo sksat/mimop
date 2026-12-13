@@ -47,7 +47,8 @@ enum Target {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
-    memory: [Box<[u8]>; 9],
+    #[serde(with = "memory_state")]
+    memory: [Box<[u8]>; m::WINDOWS.len()],
     rcc: Rcc,
     pwr: Pwr,
     cccsr: u32,
@@ -91,6 +92,12 @@ impl Stm32h743Bus {
         assert!(hz > 0);
         self.rcc.lse_hz = Some(hz);
         self
+    }
+
+    /// Side-effect-free bulk access for host memory scans.
+    pub fn memory_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
+        let (i, offset) = m::window(addr, u32::try_from(len).ok()?)?;
+        Some(&self.memory[i][offset..offset + len])
     }
 
     pub fn rcc(&self) -> &Rcc {
@@ -357,5 +364,31 @@ impl BusAccessor<()> for Stm32h743Bus {
         _: BusAccessKind,
     ) -> Result<(), BusError> {
         self.check(address, width).map(|_| ())
+    }
+}
+
+// Schema 1 stores a length for each physical D2 bank (RM0433 §2.3).
+mod memory_state {
+    use super::m;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    type Memory = [Box<[u8]>; m::WINDOWS.len()];
+    const BANK: usize = 128 * 1024;
+
+    pub fn serialize<S: Serializer>(memory: &Memory, serializer: S) -> Result<S::Ok, S::Error> {
+        let [flash, itcm, dtcm, axi, d2, d3, backup] = memory.each_ref().map(Box::as_ref);
+        let (sram1, rest) = d2.split_at(BANK);
+        let (sram2, sram3) = rest.split_at(BANK);
+        [flash, itcm, dtcm, axi, sram1, sram2, sram3, d3, backup].serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Memory, D::Error> {
+        let [flash, itcm, dtcm, axi, sram1, sram2, sram3, d3, backup] =
+            <[Box<[u8]>; 9]>::deserialize(deserializer)?;
+        if (sram1.len(), sram2.len(), sram3.len()) != (BANK, BANK, 32 * 1024) {
+            return Err(D::Error::custom("invalid STM32H743 D2 bank sizes"));
+        }
+        let d2 = [sram1, sram2, sram3].concat().into_boxed_slice();
+        Ok([flash, itcm, dtcm, axi, d2, d3, backup])
     }
 }

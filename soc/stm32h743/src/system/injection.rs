@@ -77,11 +77,9 @@ impl Stm32h743System {
             (2, "DTCM"),
             (1, "ITCM"),
             (3, "AXI SRAM"),
-            (4, "SRAM1"),
-            (5, "SRAM2"),
-            (6, "SRAM3"),
-            (7, "SRAM4"),
-            (8, "Backup SRAM"),
+            (4, "SRAM1/2/3 (D2)"),
+            (5, "SRAM4"),
+            (6, "Backup SRAM"),
         ]
         .into_iter()
         .map(|(index, name)| {

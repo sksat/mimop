@@ -1,3 +1,4 @@
+use essiun_core::state::SaveState;
 use essiun_stm32h743::{elf::ElfError, memory_map::*, system::Stm32h743System};
 fn image(base: u32) -> Vec<u8> {
     let mut elf = vec![0; 116];
@@ -67,4 +68,25 @@ fn missing_vectors_do_not_boot_erased_flash() {
     ram_only[52..56].copy_from_slice(&0u32.to_le_bytes());
     assert!(matches!(s.load_elf(&ram_only), Err(ElfError::Reset(_))));
     assert_eq!(s.cpu().pc(), AXI_SRAM_BASE);
+}
+
+#[test]
+fn one_load_segment_spans_all_d2_banks() {
+    let mut s = Stm32h743System::new(None);
+    let mut elf = image(SRAM1_BASE);
+    let size = 288u32 * 1024;
+    elf[100..104].copy_from_slice(&(size - 4).to_le_bytes());
+    elf[104..108].copy_from_slice(&size.to_le_bytes());
+    elf.resize(124 + size as usize - 4, 0xab);
+    elf[124 + (SRAM2_BASE - SRAM1_BASE) as usize] = 0xcd;
+    assert_eq!(s.load_elf(&elf).unwrap().segments_loaded, 2);
+    let saved = s.save_state().unwrap();
+    let mut restored = Stm32h743System::new(None);
+    restored.restore_state(&saved).unwrap();
+    for s in [&s, &restored] {
+        assert_eq!(s.peek(SRAM1_BASE, 2), Some(0x2005));
+        assert_eq!(s.peek(SRAM2_BASE, 4), Some(0xabababcd));
+        assert_eq!(s.peek(SRAM3_BASE + 0x7ff8, 4), Some(0xabababab));
+        assert_eq!(s.peek(SRAM3_BASE + 0x7ffc, 4), Some(0));
+    }
 }

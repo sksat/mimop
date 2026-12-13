@@ -11,9 +11,7 @@ fn separate_windows() {
         (0, 64),
         (0x20000000, 128),
         (0x24000000, 512),
-        (0x30000000, 128),
-        (0x30020000, 128),
-        (0x30040000, 32),
+        (0x30000000, 288),
         (0x38000000, 64),
         (0x38800000, 4),
     ] {
@@ -57,7 +55,7 @@ fn m7_cpu_view() {
     for a in [1, 0x08000001, 0x24000001, 0x30020001, 0x38800001] {
         cpu.probe_unaligned(&(), a, Word, Read).unwrap()
     }
-    for a in [0x3001ffff, R + 1, 0x22000000, 0x42000000] {
+    for a in [0x30047fff, R + 1, 0x22000000, 0x42000000] {
         assert!(cpu.probe_unaligned(&(), a, Word, Read).is_err())
     }
     cpu.write32(&(), 0, 42).unwrap();
@@ -65,4 +63,16 @@ fn m7_cpu_view() {
     cpu.write32(&(), 0x08000000, 0).unwrap();
     assert!(cpu.needs_boundary);
     halt(cpu.bus, "FLASH");
+}
+
+#[test]
+fn unaligned_ldr_across_d2_banks() {
+    for boundary in [0x3002_0000, 0x3004_0000] {
+        let mut s = program(&[0x6808, 0xe7fe]);
+        s.cpu_write32(boundary - 4, 0x44332211).unwrap();
+        s.cpu_write32(boundary, 0x88776655).unwrap();
+        s.cpu_mut().r[1] = boundary - 2;
+        assert!(s.step_one());
+        assert_eq!(s.cpu().r[0], 0x66554433);
+    }
 }
