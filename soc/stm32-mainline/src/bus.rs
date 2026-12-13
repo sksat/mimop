@@ -41,6 +41,11 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
     const SRAM_BASE: u32;
     /// SRAM bytes backed by storage, also bounding the bit-band window.
     const SRAM_SIZE: u32;
+    /// Translate a complete SRAM span, including any chip-specific alias.
+    fn sram_offset(address: u32, bytes: u32) -> Option<usize> {
+        let offset = address.checked_sub(Self::SRAM_BASE)?;
+        (offset < Self::SRAM_SIZE && bytes <= Self::SRAM_SIZE - offset).then_some(offset as usize)
+    }
     /// Whether a flash store can change interrupt state.
     const FLASH_STORE_MMIO: bool;
 

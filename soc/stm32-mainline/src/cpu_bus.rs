@@ -53,7 +53,7 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
     fn ordinary_memory(address: u32) -> bool {
         address < B::FLASH_SIZE
             || (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&address)
-            || (B::SRAM_BASE..B::SRAM_BASE + B::SRAM_SIZE).contains(&address)
+            || B::sram_offset(address, 1).is_some()
             || (0x2200_0000..0x2200_0000 + B::SRAM_SIZE * 32).contains(&address)
     }
     fn sync_peripheral_time(&mut self, address: u32) {
@@ -109,8 +109,7 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         end <= B::FLASH_SIZE
             || (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&address)
                 && end <= B::FLASH_BASE + B::FLASH_SIZE
-            || (B::SRAM_BASE..B::SRAM_BASE + B::SRAM_SIZE).contains(&address)
-                && end <= B::SRAM_BASE + B::SRAM_SIZE
+            || B::sram_offset(address, bytes).is_some()
             || (0x2200_0000..0x2200_0000 + B::SRAM_SIZE * 32).contains(&address)
                 && end <= 0x2200_0000 + B::SRAM_SIZE * 32
     }

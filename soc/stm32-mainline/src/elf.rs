@@ -107,10 +107,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
                 )));
             }
             bus.load_flash(addr as usize, content);
-        } else if (B::SRAM_BASE..B::SRAM_BASE + B::SRAM_SIZE).contains(&addr)
-            && end <= B::SRAM_BASE + B::SRAM_SIZE
-        {
-            let off = (addr - B::SRAM_BASE) as usize;
+        } else if let Some(off) = B::sram_offset(addr, memsz) {
             bus.load_sram(off, content);
             if memsz > filesz {
                 bus.load_sram(off + filesz as usize, &vec![0; (memsz - filesz) as usize]);

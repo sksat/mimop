@@ -1,4 +1,4 @@
-//! STM32G0 USART v2 and LPUART register and wire engine (RM0444 USART/LPUART chapters).
+//! STM32G0 and STM32L4 USART v2 and LPUART register and wire engine (RM0444 USART/LPUART chapters).
 //! One tick is one HCLK cycle. PCLK is HCLK divided by the SoC supplied APB divider;
 //! selecting another kernel source belongs to the SoC. Frame duration is latched at
 //! start and floored to whole ticks. TE enable schedules one idle frame; TE clear
@@ -190,6 +190,9 @@ pub struct UsartV2<I> {
     id: I,
     regs: [u32; 12],
     apb: u32,
+    // Derived from RCC on restore. G0's serialized integer divider stays unchanged.
+    #[serde(skip)]
+    kernel_ratio: Option<(u32, u32)>,
     clock_enabled: bool,
     now: Tick,
     tx_fifo: VecDeque<u16>,
@@ -209,6 +212,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             id,
             regs: [0, 0, 0, 0, 0, 0, 0, bit::ISR_TXE | bit::ISR_TC, 0, 0, 0, 0],
             apb: 1,
+            kernel_ratio: None,
             clock_enabled: true,
             now: Tick(0),
             tx_fifo: VecDeque::new(),
@@ -283,12 +287,16 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 bit::CR1_M0 => 9,
                 _ => 8,
             } + if stop == 2 { 2 } else { 1 };
-        let div = self.prescaler() * u64::from(self.apb);
+        let (hclk, kernel) = self.kernel_ratio.unwrap_or((self.apb, 1));
+        if kernel == 0 {
+            return None;
+        }
+        let div = self.prescaler() * u64::from(hclk);
         let ticks = if self.cap().lp {
             if brr < 0x300 {
                 return None;
             }
-            (u64::from(brr) * div * u64::from(bits)) / 256
+            u64::from(brr) * div * u64::from(bits)
         } else {
             let unit = if cr1 & bit::CR1_OVER8 != 0 {
                 ((brr >> 4) << 3) | (brr & 7)
@@ -300,7 +308,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             u64::from(unit) * div * u64::from(bits)
         };
-        Some(ticks.max(1))
+        let scale = if self.cap().lp { 256 } else { 1 };
+        Some((ticks / (scale * u64::from(kernel))).max(1))
     }
     pub fn frame_ticks(&self) -> Option<u64> {
         self.duration()
@@ -633,8 +642,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn unsupported(&self) -> Option<&'static str> {
         self.unsupported
     }
+    /// The kernel may run faster than HCLK or from an asynchronous crystal.
+    /// Zero kernel Hz suspends new frames. The SoC must rebind these clocks on restore.
+    pub fn set_kernel_ratio(&mut self, hclk: u32, kernel: u32) {
+        self.kernel_ratio = Some((hclk, kernel));
+    }
     pub fn set_apb_divider(&mut self, div: u32, now: Tick) {
         self.sync(now);
+        self.kernel_ratio = None;
         self.apb = div.max(1);
         self.start(now);
         self.start_rx(now)
@@ -733,6 +748,34 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn rx_dma_request(&self) -> bool {
         self.r(reg::CR3) & bit::CR3_DMAR != 0 && self.r(reg::ISR) & bit::ISR_RXNE != 0
     }
+    /// Additional invariants for SoCs whose serialized clock source lives in RCC.
+    pub fn valid_kernel_state(&self, now: Tick, enabled: bool) -> bool {
+        self.valid_saved_state()
+            && self.now == now
+            && self.clock_enabled == enabled
+            && self.apb == 1
+            && self.tx_fifo.len() <= self.depth()
+            && self.rx_fifo.len() <= self.depth()
+            && self.shift.is_none_or(|s| s.end > now)
+            && self.rx_shift.is_none_or(|s| s.end > now)
+            && self.idle_due.is_none_or(|t| t > now)
+            && self
+                .rx
+                .iter()
+                .zip(self.rx.iter().skip(1))
+                .all(|(a, b)| a.at <= b.at)
+            && [
+                reg::CR1,
+                reg::CR2,
+                reg::CR3,
+                reg::BRR,
+                reg::GTPR,
+                reg::RTOR,
+                reg::PRESC,
+            ]
+            .into_iter()
+            .all(|off| self.r(off) & !self.cap().mask(off) == 0)
+    }
     pub fn valid_saved_state(&self) -> bool {
         self.apb != 0
             && self.tx_fifo.len() <= 8
@@ -746,12 +789,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let rx = std::mem::take(&mut self.rx);
         let now = self.now;
         let apb = self.apb;
+        let ratio = self.kernel_ratio;
         let clock = self.clock_enabled;
         *self = Self::new(id);
         self.tx = tx;
         self.rx = rx;
         self.now = now;
         self.apb = apb;
+        self.kernel_ratio = ratio;
         self.clock_enabled = clock;
     }
 }
