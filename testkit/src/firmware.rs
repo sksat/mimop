@@ -1152,6 +1152,75 @@ pub fn build_f103_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     )
 }
 
+/// ST's GCC reset vector and SystemInit with the Cortex-M7 hard-float newlib.
+pub fn build_h743_cmsis(manifest_dir: &str) -> Option<Vec<u8>> {
+    let gcc = "arm-none-eabi-gcc";
+    if !require_tools(&[gcc]) {
+        return None;
+    }
+    let flags = [
+        "-mcpu=cortex-m7",
+        "-mthumb",
+        "-mfpu=fpv5-d16",
+        "-mfloat-abi=hard",
+    ];
+    let fixture = Path::new(manifest_dir).join("tests/firmware-cmsis");
+    let vendor = Path::new(manifest_dir).join("../../third_party");
+    let core = vendor.join("cmsis-6/CMSIS/Core/Include");
+    let device = vendor.join("cmsis-device-h7");
+    let templates = device.join("Source/Templates");
+    if !core.join("core_cm7.h").exists() || !templates.join("system_stm32h7xx.c").exists() {
+        require_toolchain_or_skip("missing CMSIS 6 or cmsis-device-h7 submodule");
+        return None;
+    }
+    for name in ["nano.specs", "libm.a", "libc_nano.a"] {
+        let Ok(query) = Command::new(gcc)
+            .args(flags)
+            .arg(format!("-print-file-name={name}"))
+            .output()
+        else {
+            require_toolchain_or_skip("cannot query ARM newlib");
+            return None;
+        };
+        if !query.status.success()
+            || !Path::new(String::from_utf8_lossy(&query.stdout).trim()).is_file()
+        {
+            require_toolchain_or_skip(&format!("missing Cortex-M7 newlib {name}"));
+            return None;
+        }
+    }
+    let out = build_scratch_dir();
+    let elf = out.join("cmsis.elf");
+    run_step(
+        Command::new(gcc)
+            .args(flags)
+            .args([
+                "-O2",
+                "-fno-math-errno",
+                "-DSTM32H743xx",
+                "--specs=nano.specs",
+                "-nostartfiles",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+            ])
+            .arg(repo_prefix_map())
+            .arg("-I")
+            .arg(core)
+            .arg("-I")
+            .arg(device.join("Include"))
+            .arg("-T")
+            .arg(fixture.join("h743.ld"))
+            .arg(templates.join("gcc/startup_stm32h743xx.s"))
+            .arg(templates.join("system_stm32h7xx.c"))
+            .arg(fixture.join("main.c"))
+            .arg("-lm")
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
+}
+
 /// ARM_CM7/r0p1 includes the r0p0/r0p1 erratum 837070 workaround.
 /// It runs unchanged on r1p1, where ST normally uses ARM_CM4F.
 pub fn build_h743_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
@@ -1971,6 +2040,13 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
 
 /// Upstream stm32h7xx-hal 0.16.0 examples for Nucleo-H743ZI2.
 pub struct H743HalElfs {
+    pub dma: Vec<u8>,
+    pub fractional_pll: Vec<u8>,
+    pub fractional_p: Vec<u8>,
+    pub tick_timer: Vec<u8>,
+    pub exti_interrupt: Vec<u8>,
+    pub blinky_timer: Vec<u8>,
+    pub vos0: Vec<u8>,
     pub blinky: Vec<u8>,
     pub serial: Vec<u8>,
     pub gpio_with_input: Vec<u8>,
@@ -2009,18 +2085,24 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
         "4",
         "--release",
         "--bins",
+        // Upstream dma.rs denies warnings and takes references to static mut.
+        "--config",
+        r#"target.thumbv7em-none-eabihf.rustflags=["-Astatic_mut_refs"]"#,
         "--locked",
         "--target-dir",
     ])
     .arg(dir.join("target"))
-    .current_dir(&dir)
-    .env_remove("CARGO_TARGET_DIR");
-    if std::env::var_os("CI").is_some() {
-        cmd.env_remove("CARGO_NET_OFFLINE");
-    }
+    .current_dir(&dir);
     run_step(&mut cmd);
     let bin = dir.join("target/thumbv7em-none-eabihf/release");
     Some(H743HalElfs {
+        dma: read_elf(&bin.join("dma")),
+        fractional_pll: read_elf(&bin.join("fractional-pll")),
+        fractional_p: read_elf(&bin.join("fractional-p")),
+        tick_timer: read_elf(&bin.join("tick_timer")),
+        exti_interrupt: read_elf(&bin.join("exti_interrupt")),
+        blinky_timer: read_elf(&bin.join("blinky_timer")),
+        vos0: read_elf(&bin.join("vos0")),
         blinky: read_elf(&bin.join("blinky")),
         serial: read_elf(&bin.join("serial")),
         gpio_with_input: read_elf(&bin.join("gpio_with_input")),

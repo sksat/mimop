@@ -2,4 +2,12 @@
 MEMORY {
     FLASH : ORIGIN = 0x08000000, LENGTH = 2M
     RAM : ORIGIN = 0x20000000, LENGTH = 128K
+    AXI : ORIGIN = 0x24000000, LENGTH = 512K
+    SRAM4 : ORIGIN = 0x38000000, LENGTH = 64K
 }
+
+/* DMA1 cannot access the default DTCM section (RM0433 §2.1). */
+SECTIONS {
+    .sram4.buffers (NOLOAD) : { *(.sram4.buffers) } > SRAM4
+    .axisram.buffers (NOLOAD) : { *(.axisram.buffers) } > AXI
+} INSERT AFTER .uninit;

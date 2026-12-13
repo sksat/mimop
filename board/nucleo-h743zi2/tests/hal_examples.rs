@@ -126,3 +126,107 @@ fn serial() {
         );
     }
 }
+
+#[test]
+fn vos0() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.vos0);
+    // Upstream does not initialize caches. Exercise the clock change with both already on.
+    b.soc_mut().cpu_write32(0xe000ed14, 0x70200).unwrap();
+    run(&mut b, 20000);
+    let bus = b.soc().bus();
+    assert_eq!(bus.pwr().vos(), 0);
+    assert_eq!(bus.rcc().clocks().sys_hz, 480_000_000);
+    assert_eq!(bus.rcc().clocks().hclk_hz, 240_000_000);
+    assert_ne!(bus.rcc().read(0).unwrap() & (1 << 25), 0);
+    assert_eq!(b.snapshot().scs.ccr & 0x30000, 0x30000);
+}
+
+#[test]
+fn tick_timer() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.tick_timer);
+    run(&mut b, 20000);
+    let a = b.soc_mut().cpu_read32(0x40000024).unwrap();
+    run(&mut b, 120000);
+    assert_eq!(b.soc_mut().cpu_read32(0x40000024).unwrap() - a, 1000);
+    assert_ne!(b.snapshot().scs.nvic_enabled[0] & (1 << 28), 0);
+}
+
+#[test]
+fn blinky_timer() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.blinky_timer);
+    run(&mut b, 20000);
+    assert!(b.leds()[1]);
+    let hz = b.sys_clk_hz();
+    run(&mut b, hz / 50);
+    assert!(b.leds()[1]);
+    run(&mut b, hz / 50 + 20000);
+    assert!(!b.leds()[1]);
+    run(&mut b, hz * 52 / 100 + 40000);
+    assert!(b.leds()[1]);
+}
+
+#[test]
+fn exti_interrupt() {
+    use essiun_core::board_io::BoardInput;
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.exti_interrupt);
+    // A jumper from B1 (PC13) to the example's second input (PC5).
+    let press = |board: &mut Board, down| {
+        board.set_button("B1", down).unwrap();
+        let level = board.soc().bus().gpio(PortId::C).external_inputs()[13];
+        board.drive_gpio(32 + 5, level).unwrap();
+    };
+    press(&mut b, false);
+    run(&mut b, 20000);
+    assert_eq!(b.soc().gpio_levels(PortId::A) & 2, 0);
+    press(&mut b, true);
+    assert_ne!(b.snapshot().scs.nvic_pending[0] & (1 << 23), 0);
+    run(&mut b, 21000);
+    assert_ne!(b.soc().gpio_levels(PortId::A) & 2, 0);
+}
+
+#[test]
+fn fractional_pll() {
+    use essiun_stm32h743::rcc::Output;
+    let Some(f) = firmware() else { return };
+    // The example programs P and FRACN before rejecting Q and R dividers >128.
+    let mut original = boot(&f.fractional_pll);
+    run(&mut original, 30000);
+    let programmed = original.soc().bus().rcc();
+    assert_ne!(programmed.read(0x3c), Some(0));
+    assert_eq!(programmed.pll_output(2, Output::P), None);
+    let mut b = boot(&f.fractional_p);
+    run(&mut b, 30000);
+    let r = b.soc().bus().rcc();
+    assert_eq!(r.clocks().sys_hz, 100_000_000);
+    let (n, d) = r.pll_output(2, Output::P).unwrap();
+    assert!((12288000..12288100).contains(&(n / d)), "{n}/{d}");
+    assert_eq!(r.read(0x3c), programmed.read(0x3c));
+    assert_eq!(
+        r.read(0x38).unwrap() & 0xffff,
+        programmed.read(0x38).unwrap() & 0xffff
+    );
+}
+
+#[test]
+fn dma() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.dma);
+    run(&mut b, 30000);
+    assert_ne!(b.soc_mut().cpu_read32(0x40020004).unwrap() & 32, 0);
+    let bus = b.soc().bus();
+    let src = bus.memory_slice(0x38000000, 80).unwrap();
+    assert_ne!(src, [0; 80]);
+    assert_eq!(src, bus.memory_slice(0x24000000, 80).unwrap());
+    // With logging off, the successful assert_eq! leads to a NOP loop.
+    for _ in 0..8 {
+        if b.soc().peek(b.snapshot().cpu.pc, 2) == Some(0xbf00) {
+            return;
+        }
+        assert!(b.step_one());
+    }
+    panic!("DMA did not reach the success loop: {}", b.debug_summary());
+}

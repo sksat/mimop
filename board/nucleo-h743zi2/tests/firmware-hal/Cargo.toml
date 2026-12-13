@@ -45,6 +45,7 @@ log-itm = []
 log-rtt = []
 log-semihost = []
 fmc = []
+rm0455 = []
 
 [profile.release]
 opt-level = "s"
@@ -53,3 +54,31 @@ strip = false
 lto = false
 codegen-units = 1
 panic = "abort"
+
+[[bin]]
+name = "vos0"
+path = "../../../../third_party/stm32h7xx-hal/examples/vos0.rs"
+
+[[bin]]
+name = "blinky_timer"
+path = "../../../../third_party/stm32h7xx-hal/examples/blinky_timer.rs"
+
+[[bin]]
+name = "exti_interrupt"
+path = "../../../../third_party/stm32h7xx-hal/examples/exti_interrupt.rs"
+
+[[bin]]
+name = "dma"
+path = "../../../../third_party/stm32h7xx-hal/examples/dma.rs"
+
+[[bin]]
+name = "fractional-pll"
+path = "../../../../third_party/stm32h7xx-hal/examples/fractional-pll.rs"
+
+[[bin]]
+name = "tick_timer"
+path = "../../../../third_party/stm32h7xx-hal/examples/tick_timer.rs"
+
+[[bin]]
+name = "fractional-p"
+path = "fractional-p.rs"
