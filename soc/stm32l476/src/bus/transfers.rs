@@ -84,10 +84,12 @@ impl Stm32l476Bus {
             _ => true,
         }
     }
+    /// Side-effect-free read of flash, SRAM or the engineering bytes.
     pub fn peek(&self, a: u32, width: usize) -> Option<u32> {
-        if let Some(v) = engineering(a, width) {
-            return Some(v);
-        }
+        self.peek_memory(a, width).or_else(|| engineering(a, width))
+    }
+    // Every fetch and load takes this path; the engineering window stays out of it.
+    fn peek_memory(&self, a: u32, width: usize) -> Option<u32> {
         let bytes = if let Some(i) = Self::flash_offset(a) {
             &self.flash[i..]
         } else {
@@ -104,7 +106,9 @@ impl Stm32l476Bus {
     pub(super) fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let len = width_bytes(width);
         if address.is_multiple_of(len)
-            && let Some(value) = self.peek(address, len as usize)
+            && let Some(value) = self
+                .peek_memory(address, len as usize)
+                .or_else(|| engineering(address, len as usize))
         {
             return Ok(value);
         }
@@ -251,6 +255,7 @@ impl Stm32l476Bus {
     }
 }
 // DS10198 electronic signature. TS_CAL2 adds 80 C at 2.5 mV/C to TS_CAL1.
+#[cold]
 fn engineering(a: u32, width: usize) -> Option<u32> {
     if !(0x1fff7590..=0x1fff75e1).contains(&a) || !(1..=4).contains(&width) {
         return None;
@@ -333,7 +338,7 @@ impl BusAccessor<()> for Stm32l476Bus {
         if address & 1 != 0 {
             return None;
         }
-        self.peek(address, 2).map(|x| x as u16)
+        self.peek_memory(address, 2).map(|x| x as u16)
     }
 
     fn probe(
