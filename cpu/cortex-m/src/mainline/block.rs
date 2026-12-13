@@ -8,6 +8,11 @@
 use super::MainlineProfile;
 use super::decode::{DecodedInsn, is_32bit_prefix};
 use super::decode_cache::{InsnFlags, decode_for};
+#[cfg(debug_assertions)]
+use super::execute::IntRegisters;
+use super::execute::{FusedOutcome, FusedState, execute_hot_body};
+use super::state::CpuState;
+use essiun_core::bus::BusAccessor;
 use std::{fmt, marker::PhantomData};
 
 pub const MAX_BLOCK_INSNS: usize = 16;
@@ -20,17 +25,22 @@ pub struct BlockInsn {
     pub width: u8,
 }
 
+// Keep the tag, loop flag and first comparison word together.
+#[repr(C)]
 #[derive(Clone)]
 pub struct Block {
     pc: u32,
     len: u8,
     count: u8,
+    words: u8,
+    self_loop: bool,
+    last_mask: u64,
     saved: [u64; MAX_BLOCK_BYTES / 8],
     entries: [BlockInsn; MAX_BLOCK_INSNS],
 }
 
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
-const _: () = assert!(size_of::<Block>() <= 328);
+const _: () = assert!(size_of::<Block>() <= 336);
 
 fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST)
@@ -109,7 +119,7 @@ pub(crate) fn block_body(insn: &DecodedInsn) -> bool {
     }
 }
 
-fn terminator(pc: u32, insn: &DecodedInsn) -> bool {
+fn terminator_target(pc: u32, insn: &DecodedInsn) -> Option<u32> {
     use DecodedInsn::*;
     let offset = match *insn {
         BranchCond { imm8, .. } => imm8,
@@ -119,11 +129,11 @@ fn terminator(pc: u32, insn: &DecodedInsn) -> bool {
         | Cbz { offset, .. }
         | Cbnz { offset, .. }
         | Bl { offset } => offset,
-        _ => return false,
+        _ => return None,
     };
     // Keep all potential Handler-mode return tokens on the checked path.
     let target = pc.wrapping_add(4).wrapping_add_signed(offset);
-    target < 0xf000_0000 && eligible(InsnFlags::of(insn))
+    (target < 0xf000_0000 && eligible(InsnFlags::of(insn))).then_some(target)
 }
 
 fn padded_word(bytes: &[u8]) -> u64 {
@@ -137,6 +147,9 @@ impl Block {
         pc: 1,
         len: 0,
         count: 0,
+        words: 0,
+        self_loop: false,
+        last_mask: 0,
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
             insn: DecodedInsn::Nop,
@@ -161,18 +174,21 @@ impl Block {
             let Ok(insn) = decode_for::<P>(hw, second) else {
                 break;
             };
-            let branch = terminator(pc.wrapping_add(block.len.into()), &insn);
-            if !branch && !block_body(&insn) {
+            let branch = terminator_target(pc.wrapping_add(block.len.into()), &insn);
+            if branch.is_none() && !block_body(&insn) {
                 break;
             }
             let width = if second.is_some() { 4 } else { 2 };
             *entry = BlockInsn { insn, width };
             block.count += 1;
             block.len += width;
-            if branch {
+            if let Some(target) = branch {
+                block.self_loop = target == pc;
                 break;
             }
         }
+        block.words = block.len.div_ceil(8);
+        block.last_mask = u64::MAX >> ((block.words * 8 - block.len) * 8);
         for (word, bytes) in block
             .saved
             .iter_mut()
@@ -191,44 +207,126 @@ impl Block {
         self.len as usize
     }
 
-    /// Compare only admitted bytes. A zero-length hit can only mean fallback.
+    #[inline(always)]
+    pub fn executable(&self) -> bool {
+        self.self_loop
+    }
+
+    #[inline(always)]
+    pub fn validation_len(&self) -> u32 {
+        u32::from(self.words) * 8
+    }
+
+    /// Ignore bytes beyond the admitted prefix, even when the window supplies them.
     #[inline(always)]
     pub fn matches(&self, live: &[u8]) -> bool {
-        let len = self.byte_len();
-        if live.len() < len {
-            return false;
+        if self.words == 1 {
+            let Some(word) = live.first_chunk::<8>() else {
+                return self.matches_window_end(live);
+            };
+            return (u64::from_le_bytes(*word) ^ self.saved[0]) & self.last_mask == 0;
         }
-        let full = len / 8;
-        let (words, tail) = live.split_at(full * 8);
-        for (bytes, saved) in words.chunks_exact(8).zip(&self.saved) {
-            if u64::from_le_bytes(bytes.try_into().unwrap()) != *saved {
+        let (words, _) = live.as_chunks::<8>();
+        let n = self.words as usize;
+        if words.len() < n || n == 0 {
+            return self.matches_window_end(live);
+        }
+        let last = n - 1;
+        let mut i = 0;
+        while i < last {
+            if u64::from_le_bytes(words[i]) != self.saved[i] {
                 return false;
             }
+            i += 1;
         }
-        let rem = len % 8;
-        if rem == 0 {
-            return true;
-        }
-        // A window can end in the middle of the last comparison word.
-        let last = match tail.first_chunk::<8>() {
-            Some(bytes) => u64::from_le_bytes(*bytes),
-            None => padded_word(tail),
+        (u64::from_le_bytes(words[last]) ^ self.saved[last]) & self.last_mask == 0
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn matches_window_end(&self, live: &[u8]) -> bool {
+        let Some(bytes) = live.get(..self.byte_len()) else {
+            return false;
         };
-        last & ((1 << (rem * 8)) - 1) == self.saved[full]
+        bytes
+            .chunks(8)
+            .zip(&self.saved)
+            .all(|(chunk, saved)| padded_word(chunk) == *saved)
+    }
+}
+
+/// The caller guarantees that every tail before the budget expires is empty
+/// and no other writer can run. Admitted instructions cannot write memory or
+/// change fetch permissions, so a branch back to the start reuses validation.
+/// A fault leaves the rollback-free body at the first unretired PC.
+#[inline(always)]
+pub fn execute_block<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    block: &Block,
+    budget: u64,
+    fused: &mut FusedState<P>,
+) -> (u64, Option<FusedOutcome>) {
+    debug_assert_eq!(state.it_state, 0);
+    debug_assert_eq!(state.pc(), block.pc);
+    debug_assert!(state.epsr_t);
+    debug_assert!(budget > 0 && block.executable());
+    let body = block.instructions();
+    let count = body.len() as u64;
+    let mut retired = 0;
+    loop {
+        let n = count.min(budget - retired);
+        for (i, entry) in body[..n as usize].iter().enumerate() {
+            #[cfg(debug_assertions)]
+            let saved = IntRegisters::save(&state.reg);
+            #[cfg(debug_assertions)]
+            let fp = (state.s, state.fpscr);
+            #[cfg(debug_assertions)]
+            let monitor = state.local_monitor;
+            let result = execute_hot_body(state, bus, ctx, ports, &entry.insn);
+            #[cfg(debug_assertions)]
+            {
+                debug_assert_eq!((state.s, state.fpscr), fp);
+                if result.is_err() {
+                    debug_assert!(IntRegisters::save(&state.reg) == saved);
+                    debug_assert_eq!(state.local_monitor, monitor);
+                } else {
+                    debug_assert_eq!(state.sp_main(), saved.sp_main());
+                    debug_assert_eq!(state.sp_process(), saved.sp_process());
+                }
+            }
+            match result {
+                Ok(true) => {
+                    let pc = state.pc().wrapping_add(u32::from(entry.width));
+                    state.set_pc(pc);
+                }
+                Ok(false) => debug_assert_eq!(i + 1, body.len()),
+                Err(error) => return (retired + i as u64, Some(fused.fault(error))),
+            }
+        }
+        retired += n;
+        if n < count || retired == budget || state.pc() != block.pc {
+            return (retired, None);
+        }
     }
 }
 
 /// Profile-specific derived data. Exclude from snapshot serialization and
 /// equality, since replacement history has no architectural significance.
 pub struct BlockCache<P: MainlineProfile> {
-    slots: Box<[Block]>,
+    slots: Box<[Block; SLOTS]>,
     profile: PhantomData<P>,
 }
 
 impl<P: MainlineProfile> Default for BlockCache<P> {
     fn default() -> Self {
         Self {
-            slots: vec![Block::EMPTY; SLOTS].into_boxed_slice(),
+            slots: vec![Block::EMPTY; SLOTS]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap_or_else(|_| unreachable!()),
             profile: PhantomData,
         }
     }
@@ -281,7 +379,7 @@ mod tests {
             let second = is_32bit_prefix(hw).then(|| code[pos + 1]);
             assert_eq!(entry.insn, decode_for::<P>(hw, second).unwrap());
             assert_eq!(entry.width, if second.is_some() { 4 } else { 2 });
-            ended = terminator(pc.wrapping_add(2 * pos as u32), &entry.insn);
+            ended = terminator_target(pc.wrapping_add(2 * pos as u32), &entry.insn).is_some();
             assert!(ended || block_body(&entry.insn));
             pos += entry.width as usize / 2;
         }
@@ -292,7 +390,7 @@ mod tests {
             let second = code.get(pos + 1).copied().filter(|_| is_32bit_prefix(hw));
             if let Ok(next) = decode_for::<P>(hw, second) {
                 assert!(!block_body(&next));
-                assert!(!terminator(pc.wrapping_add(2 * pos as u32), &next));
+                assert!(terminator_target(pc.wrapping_add(2 * pos as u32), &next).is_none());
             }
         }
         assert!(block.matches(&live));
@@ -301,6 +399,33 @@ mod tests {
             live[i] ^= 1;
             assert!(!block.matches(&live), "byte {i}");
             live[i] ^= 1;
+        }
+    }
+
+    #[test]
+    fn validation_masks_padding_and_requires_every_admitted_byte() {
+        for code in [
+            vec![0x3a01, 0xd1fd],
+            vec![0x3401; 4],
+            vec![0x3401; 5],
+            vec![0x3401; 8],
+            [0xf240, 0x1234].repeat(16),
+        ] {
+            let mut live = bytes(&code);
+            let len = live.len();
+            let block = Block::build::<TestProfile>(0, &live);
+            assert_eq!(block.byte_len(), len);
+            assert_eq!(block.validation_len() as usize, len.next_multiple_of(8));
+            live.resize(len.next_multiple_of(8), 0xff);
+            assert!(!block.matches(&live[..len - 1]));
+            for end in len..=live.len() {
+                assert!(block.matches(&live[..end]));
+                for i in 0..len {
+                    live[i] ^= 0x80;
+                    assert!(!block.matches(&live[..end]));
+                    live[i] ^= 0x80;
+                }
+            }
         }
     }
 
@@ -426,6 +551,54 @@ mod tests {
         cache.fill(alias, &bytes(&[0x6800]));
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
         assert!(cache.lookup(0).is_none());
+    }
+
+    #[test]
+    fn only_direct_branches_to_the_first_instruction_are_executable() {
+        for code in [&[0xe7fe][..], &[0xd1fe], &[0x3801, 0xd1fd]] {
+            assert!(Block::build::<TestProfile>(0x1000, &bytes(code)).executable());
+        }
+        for code in [
+            &[0x3801, 0x3801][..],
+            &[0x3801, 0xe7fe],
+            &[0x3801, 0xe7fc],
+            &[0xb100],
+            &[0xb900],
+            &[0x6800, 0xe7fd],
+        ] {
+            assert!(!Block::build::<TestProfile>(0x1000, &bytes(code)).executable());
+        }
+    }
+
+    #[test]
+    fn execute_prefix_branches_and_fault() {
+        use essiun_core::bus::MockBus;
+        let run = |code: &[u16], max, retired, pc| {
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(0x1000);
+            let block = Block::build::<TestProfile>(state.pc(), &bytes(code));
+            let mut bus = MockBus::new(0xe000_ed14, 4);
+            bus.load(0xe000_ed14, &16u32.to_le_bytes());
+            let mut fused = FusedState::new();
+            let (n, fault) =
+                execute_block(&mut state, &mut bus, &(), &mut (), &block, max, &mut fused);
+            assert_eq!(n, retired);
+            assert_eq!(fault.map(FusedOutcome::is_fault), (n < max).then_some(true));
+            assert_eq!(state.pc(), pc);
+            state
+        };
+        run(&[0xe7fe], 4096, 4096, 0x1000);
+        let taken = [0x2002, 0x3801, 0xd1fc];
+        assert_eq!(run(&taken, 2, 2, 0x1004).r[0], 1);
+        run(&taken, 3, 3, 0x1000);
+        run(&taken, 15, 15, 0x1000);
+        assert_eq!(run(&taken, 16, 16, 0x1002).r[0], 2);
+        run(&[0x2001, 0x3801, 0xd1fc], 3, 3, 0x1006);
+        assert_eq!(run(&[0x2101, 0xf7ff, 0xfffd], 2, 2, 0x1000).lr(), 0x1007);
+        assert_eq!(
+            run(&[0x2107, 0xfbb1, 0xf2f0, 0x3101, 0xe7fa], 3, 1, 0x1002).r[1],
+            7
+        );
     }
 
     proptest! {

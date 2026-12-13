@@ -3252,6 +3252,18 @@ fn state(sys: &Rp2350System) -> String {
 #[cfg(feature = "profile")]
 fn assert_profile_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
     assert_eq!(
+        reference.profile.irq_entries, candidate.profile.irq_entries,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.cpu_stalls, candidate.profile.cpu_stalls,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.dma_stalls, candidate.profile.dma_stalls,
+        "{what}"
+    );
+    assert_eq!(
         reference.profile.bus_reads, candidate.profile.bus_reads,
         "{what}"
     );
@@ -6543,4 +6555,463 @@ proptest::proptest! {
             proptest::prop_assert!(candidate.batched_ticks() > 0);
         }
     }
+}
+
+const ALU_LOOP: [u16; 13] = [
+    0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
+    0xe7f2,
+];
+
+fn block_case(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
+    let s = checked_run(make, ticks);
+    assert!(s.block_ticks() > 0);
+    s
+}
+
+fn non_block_case(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
+    let s = checked_run(make, ticks);
+    assert_eq!(s.block_ticks(), 0);
+    s
+}
+
+fn checked_run(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
+    compare_every_tick_n(&make, ticks);
+    let mut probe = make();
+    probe.run_until(Tick(ticks));
+    assert!(!probe.is_halted());
+    probe
+}
+
+#[test]
+fn blocks_mixed_alu_delay_and_control_flow() {
+    // ADD, EOR.W, MUL, LSR.W, MOVW/T, UBFX, CLZ, UMULL, B.
+    let mixed = [
+        0x3001, 0xea81, 0x0203, 0x4348, 0xfa21, 0xf203, 0xf240, 0x017b, 0xf2c0, 0x0101, 0xf3c1,
+        0x0245, 0xfab2, 0xf382, 0xfba1, 0x4502, 0xe7ee,
+    ];
+    block_case(|| single(&mixed, |_| {}), 48);
+    let mut delay = block_case(
+        || single(&[0x220a, 0x3a01, 0xd1fd, 0x3401, 0xe7fa], |_| {}),
+        64,
+    );
+    assert_eq!(reg(&mut delay, 0, 4), 2);
+    // IT EQ resets r0 every other lap. CBZ and CBNZ alternate which
+    // increment is skipped, and BL returns via a non-block BX.
+    let branches = [
+        0x3001, 0x2802, 0xbf08, 0x2000, 0x3101, 0xb100, 0x3201, 0xb900, 0x3301, 0xf000, 0xf801,
+        0xe7f3, 0x3401, 0x4770,
+    ];
+    let mut s = non_block_case(|| single(&branches, |_| {}), 64);
+    assert!(reg(&mut s, 0, 2) > 0 && reg(&mut s, 0, 3) > 0 && reg(&mut s, 0, 4) > 0);
+    compare_every_tick_n(dual_core_loop, 64);
+    let mut dual = dual_core_loop();
+    dual.run_until(Tick(64));
+    assert!(dual.fused_dual_ticks() > 0);
+    assert_eq!(dual.block_ticks(), 0);
+}
+
+fn assert_long_block_run(make: impl Fn() -> Rp2350System, ticks: u64) {
+    let mut reference = make();
+    let mut candidate = make();
+    for _ in 0..ticks {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(ticks));
+    assert_same(&reference, &candidate, "long block window");
+    assert!(candidate.block_ticks() > 0);
+}
+
+#[test]
+fn blocks_find_power_of_two_loops_from_every_phase() {
+    for len in [2, 4, 8, 16] {
+        let mut code = vec![0x3401; len];
+        code[len - 1] = 0xe7ff - len as u16;
+        for phase in 0..len {
+            assert_long_block_run(
+                || single(&code, |s| cpu(s, 0).set_pc(0x2000_0000 + phase as u32 * 2)),
+                1024,
+            );
+        }
+    }
+}
+
+#[test]
+fn blocks_self_loop_budgets() {
+    for code in [vec![0x3a01, 0xd1fd], vec![0xf240, 0x017b, 0x3a01, 0xd1fb]] {
+        let mut s = block_case(|| single(&code, |s| cpu(s, 0).r[2] = 1000), 48);
+        assert_eq!(s.block_ticks(), 46); // One quiet tail and the scheduler’s final tick.
+        assert_eq!(reg(&mut s, 0, 2), if code.len() == 2 { 976 } else { 984 });
+    }
+}
+
+#[test]
+fn blocks_reject_straight_line_and_memory_loops() {
+    let mut s = non_block_case(|| single(&[0x3401; 48], |_| {}), 48);
+    assert_eq!(reg(&mut s, 0, 4), 48);
+    for op in [0x6808, 0x6008] {
+        let mut s = non_block_case(
+            || {
+                single(&[0x3401, 0x3401, op, 0xe7fb], |s| {
+                    cpu(s, 0).r[1] = 0x2000_0100
+                })
+            },
+            48,
+        );
+        assert_eq!(reg(&mut s, 0, 4), 24);
+        assert!(s.fused_ticks() > 0);
+    }
+}
+
+#[test]
+fn blocks_idle_windows() {
+    let mut reference = parked_loop();
+    let mut s = parked_loop();
+    for end in [4096, 8192] {
+        while reference.current_tick().0 < end {
+            reference.step_one();
+        }
+        let before = s.block_ticks();
+        s.run_until(Tick(end));
+        assert_same(&reference, &s, "idle window");
+        assert_eq!(s.block_ticks() - before, 4094);
+    }
+    let s = non_block_case(
+        || {
+            let mut s = pio_loop();
+            arm_pio(
+                &mut s.periph.pio0,
+                &[0xe081, 0xe001, 0xe000],
+                7,
+                25,
+                Tick(0),
+            );
+            s
+        },
+        128,
+    );
+    assert_eq!(s.fused_ticks(), 127);
+}
+
+#[test]
+fn blocks_enter_after_fallthrough_and_resume_at_window_start() {
+    let mut s = block_case(|| single(&[0x2101, 0x3401, 0xe7fd], |_| {}), 33);
+    assert_eq!(s.block_ticks(), 30);
+    let mut reference = single(&[0x2101, 0x3401, 0xe7fd], |_| {});
+    for _ in 0..65 {
+        reference.step_one();
+    }
+    let before = s.block_ticks();
+    s.run_until(Tick(65));
+    assert_same(&reference, &s, "resume on back edge");
+    assert_eq!(s.block_ticks() - before, 30);
+}
+
+#[test]
+fn blocks_exit_into_a_second_loop() {
+    let mut s = block_case(
+        || single(&[0x3801, 0xd1fd, 0x3401, 0xe7fd], |s| cpu(s, 0).r[0] = 3),
+        32,
+    );
+    assert_eq!(s.block_ticks(), 6);
+    assert_eq!(reg(&mut s, 0, 4), 13);
+}
+
+#[test]
+fn blocks_only_run_inner_loop_between_load_and_store() {
+    let mut s = block_case(
+        || {
+            single(&[0x6808, 0x2202, 0x3a01, 0xd1fd, 0x6008, 0xe7f9], |s| {
+                cpu(s, 0).r[1] = 0x2000_0100
+            })
+        },
+        33,
+    );
+    assert_eq!(s.block_ticks(), 4);
+    assert_eq!(reg(&mut s, 0, 2), 0);
+}
+
+#[test]
+fn blocks_self_loop_pio_paced_dma() {
+    // PUSH at tick 9 releases DMA at tick 10, midway through lap three.
+    // Replacing ADD with LSLS r0,r0,#0 must affect the very next fetch.
+    for (offset, expected) in [(4, 2), (0, 3)] {
+        let make = || {
+            let mut s = dma_case(0x5020_0020, 0x2000_0000 + offset, 1, 1, 4);
+            load(&[0x3401, 0x3501, 0x3601, 0xe7fb], 0x2000_0000, &mut s);
+            arm_pio(&mut s.periph.pio0, &[0x8020], 9, 25, Tick(0));
+            s
+        };
+        let mut s = checked_run(make, 32);
+        assert_eq!(reg(&mut s, 0, if offset == 4 { 6 } else { 4 }), expected);
+        assert_eq!(reg(&mut s, 0, 5), 8);
+        // Align the rewritten loop head with a full PIO period.
+        s.run_until(Tick(36));
+        let before = s.block_ticks();
+        s.run_until(Tick(64));
+        let mut reference = make();
+        for _ in 0..64 {
+            reference.step_one();
+        }
+        assert_same(&reference, &s, "PIO-paced DMA rewrite");
+        assert_eq!(s.block_ticks() - before, 8);
+    }
+}
+
+#[test]
+fn blocks_cpu_rewrites() {
+    // STRH changes just the second half of MOV.W on reentry.
+    let mut s = non_block_case(
+        || {
+            single(&[0x3401, 0xf04f, 0x0001, 0x800b, 0xe7fa], |s| {
+                cpu(s, 0).r[1] = 0x2000_0004;
+                cpu(s, 0).r[3] = 7;
+            })
+        },
+        32,
+    );
+    assert_eq!(reg(&mut s, 0, 0), 7);
+    // The branch target has already executed when STR replaces both
+    // its ADD and the following branch.
+    let mut s = non_block_case(
+        || {
+            single(&[0x3001, 0xe7ff, 0x600b, 0xe7fb], |s| {
+                cpu(s, 0).r[1] = 0x2000_0000;
+                cpu(s, 0).r[3] = 0xe7ff_3003;
+            })
+        },
+        32,
+    );
+    assert_eq!(reg(&mut s, 0, 0), 22);
+}
+
+#[test]
+fn blocks_dma_rewrite_mid_run() {
+    for slot in [1, 4, 9, 13] {
+        let make = || {
+            let mut sys = dma_case(0x2000_0100, 0x2000_000c, slot, 1, 0x3f);
+            load(&ALU_LOOP, 0x2000_0000, &mut sys);
+            let mut source = vec![0x3401; slot as usize];
+            source[slot as usize - 1] = 0x3409;
+            load(&source, 0x2000_0100, &mut sys);
+            sys.dma.write_reg(
+                12,
+                1 | (1 << 2) | (1 << 4) | (0x3f << 17),
+                WriteKind::Normal,
+            );
+            sys
+        };
+        let mut s = checked_run(make, 39);
+        assert_long_block_run(make, 1024);
+        assert_eq!(reg(&mut s, 0, 4), if slot <= 6 { 60 } else { 52 });
+    }
+}
+
+#[test]
+fn blocks_window_edges_and_sp_limits() {
+    for mpu in [true, false] {
+        let mut s = checked_run(
+            || {
+                single(&[], |s| {
+                    let pc = if mpu {
+                        mpu_region(s, 0, 0x2000_0000, 0x2000_001f, 1, false);
+                        mpu_region(s, 1, 0x2000_0020, 0x2000_003f, 1, false);
+                        0x2000_0018
+                    } else {
+                        s.bus.sram().base() + s.bus.sram().size() as u32 - 26
+                    };
+                    load(&ALU_LOOP, pc, s);
+                    cpu(s, 0).set_pc(pc);
+                })
+            },
+            39,
+        );
+        assert_eq!(s.block_ticks() == 0, mpu);
+        assert_eq!(reg(&mut s, 0, 4), 36);
+    }
+    for process in [false, true] {
+        block_case(
+            || {
+                single(&ALU_LOOP, |s| {
+                    let c = cpu(s, 0);
+                    c.msplim = 0x2003_ff00;
+                    c.psplim = 0x2002_ff00;
+                    c.set_sp_process(0x2003_0000);
+                    c.set_control(if process { 2 } else { 0 });
+                })
+            },
+            32,
+        );
+    }
+}
+
+#[test]
+fn blocks_divide_trap_and_resume() {
+    for pos in [0, 1, 7, 13, 15] {
+        for trap in [false, true] {
+            let mut code = vec![0x3401; pos];
+            // ADDS clears Z so the back edge falls through after recovery.
+            code.extend([0xfbb1, 0xf2f0, 0x3501, 0xd0fb - pos as u16, 0xe7fe]);
+            let make = || {
+                single(&code, |s| {
+                    cpu(s, 0).r[1] = 7;
+                    cpu(s, 0).r[2] = 99;
+                    if trap {
+                        s.scs0.write(0xd14, 1 << 4);
+                    }
+                    // Count in unstacked r6 and skip UDIV via stacked PC.
+                    load(&[0x3601, 0x9806, 0x3004, 0x9006, 0x4770], 0x2000_0200, s);
+                    vector(s, 3, 0x2000_0200);
+                    vector(s, 6, 0x2000_0200);
+                })
+            };
+            // A ten-tick run allows eight block instructions. Trap at the
+            // first or last attempt, then resume through the ordinary handler.
+            if trap && matches!(pos, 0 | 7) {
+                let mut short = make();
+                short.run_until(Tick(10));
+                assert_eq!(short.block_ticks(), pos as u64);
+                assert_eq!(reg(&mut short, 0, 2), 99);
+            }
+            let mut s = checked_run(make, 40);
+            if pos <= 13 && !(trap && pos == 0) {
+                assert!(s.block_ticks() > 0);
+            }
+            assert_eq!(reg(&mut s, 0, 4), pos as u32);
+            assert_eq!(reg(&mut s, 0, 5), 1);
+            assert_eq!(reg(&mut s, 0, 6), u32::from(trap));
+            assert_eq!(reg(&mut s, 0, 2), if trap { 99 } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn blocks_sleep_and_events() {
+    for hint in [0xbf30, 0xbf20, 0xbf40] {
+        checked_run(|| single(&fused_prefix(vec![hint, 0xe7fe]), |_| {}), 32);
+    }
+}
+
+#[test]
+fn blocks_irq_deadlines_and_handler_bl() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for (systick, code) in [
+        (true, &ALU_LOOP[..]),
+        (false, &ALU_LOOP[..]),
+        (false, &[0xe7fe][..]),
+    ] {
+        let mut s = block_case(
+            || {
+                single(code, |s| {
+                    if systick {
+                        s.scs0.systick_write(SYST_RVR, 31, 0);
+                        s.scs0.systick_write(
+                            SYST_CSR,
+                            csr::ENABLE | csr::TICKINT | csr::CLKSOURCE,
+                            0,
+                        );
+                        // Preserve EXC_RETURN in r6 across BL. The subroutine
+                        // increments r7 and returns to BX r6.
+                        load(
+                            &[0x4676, 0x3501, 0xf000, 0xf801, 0x4730, 0x3701, 0x4770],
+                            0x2000_0200,
+                            s,
+                        );
+                        vector(s, 15, 0x2000_0200);
+                    } else {
+                        s.nvic0.write_reg(0x100, 1);
+                        s.periph.timer0.write(Tick(0), 0x40, 1);
+                        // The scheduler reserves the last microsecond for settling.
+                        s.periph.timer0.write(Tick(0), 0x10, 2);
+                        load(&TIMER_IRQ_HANDLER, 0x2000_0200, s);
+                        vector(s, 16, 0x2000_0200);
+                    }
+                })
+            },
+            if systick { 180 } else { 340 },
+        );
+        if systick {
+            assert!(reg(&mut s, 0, 7) > 0);
+            assert_eq!(reg(&mut s, 0, 5), reg(&mut s, 0, 7));
+        } else {
+            assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 1);
+        }
+    }
+}
+
+#[test]
+fn blocks_pio_and_host_input() {
+    for divider in [4, 64] {
+        let make = || {
+            let mut s = pio_loop();
+            if divider == 64 {
+                s.periph.pio0.set_ctrl(0, Tick(0));
+            }
+            load(&ALU_LOOP, 0x2000_0000, &mut s);
+            arm_pio(
+                &mut s.periph.pio0,
+                &[0xe081, 0xe001, 0xe000],
+                divider,
+                25,
+                Tick(0),
+            );
+            s
+        };
+        let s = checked_run(make, 48);
+        assert_eq!(s.block_ticks() > 0, divider == 64);
+        compare_block_host_action(make, |s| s.set_external_gpio_input(8), divider == 64);
+    }
+}
+
+fn compare_block_host_action(
+    make: impl Fn() -> Rp2350System,
+    action: impl Fn(&mut Rp2350System),
+    expect_blocks: bool,
+) {
+    let mut reference = make();
+    for _ in 0..26 {
+        reference.step_one();
+    }
+    action(&mut reference);
+    for tick in 27..=52 {
+        reference.step_one();
+        let mut candidate = make();
+        candidate.run_until(Tick(26));
+        action(&mut candidate);
+        let before = candidate.block_ticks();
+        candidate.run_until(Tick(tick));
+        if tick == 52 {
+            assert_eq!(candidate.block_ticks() > before, expect_blocks);
+        }
+        assert_same(&reference, &candidate, &format!("host action tick {tick}"));
+    }
+}
+
+#[test]
+fn blocks_reload_and_restore() {
+    for flash in [false, true] {
+        let install = |s: &mut Rp2350System, add| {
+            let mut code = ALU_LOOP;
+            code[6] = add;
+            if flash {
+                let bytes: Vec<_> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+                s.load_flash_bytes(0x1000_0000, &bytes).unwrap();
+                cpu(s, 0).set_pc(0x1000_0000);
+            } else {
+                load(&code, 0x2000_0000, s);
+            }
+        };
+        let make = || single(&[], |s| install(s, 0x3401));
+        block_case(make, 26);
+        compare_block_host_action(make, |s| install(s, 0x3409), true);
+    }
+    let mut saved = single(&ALU_LOOP, |_| {});
+    for _ in 0..26 {
+        saved.step_one();
+    }
+    let bytes = saved.save_state().unwrap();
+    compare_block_host_action(
+        || single(&[0x6808, 0xe7fd], |s| cpu(s, 0).r[1] = 0x2000_0100),
+        |s| s.restore_state(&bytes).unwrap(),
+        true,
+    );
 }

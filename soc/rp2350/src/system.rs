@@ -35,14 +35,19 @@ use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::bootrom;
-use crate::cpu::CpuState;
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::decode_cache::{DecodeCache, InsnFlags};
 use crate::cpu::execute::{
     FusedOutcome, FusedState, execute_one_cached, execute_one_cached_classified,
 };
-use crate::cpu::fetch_window::{DirectFetch, FetchWindow, Memory, WindowFetch};
+use crate::cpu::fetch_window::{
+    CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
+};
+use crate::cpu::mainline::block::{
+    Block, BlockCache, MAX_BLOCK_BYTES, MAX_BLOCK_INSNS, execute_block,
+};
 use crate::cpu::rcp::{Rcp, RcpPort};
+use crate::cpu::{CpuState, Rp2350M33};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
     DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
@@ -169,6 +174,127 @@ where
         debug_assert_eq!(cpu_bus.mpu_for(ctx) as *const Mpu, identity.2);
     }
     None
+}
+
+#[inline(always)]
+fn debug_assert_quiet<'a, 'm, const CORE: usize, Ctx, L, P>(
+    state: &CpuState,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    ctx: &Ctx,
+    expected: &QuietExpected,
+) where
+    L: CoreBusStorage<'a, Ctx>,
+    P: crate::mpu::MpuPolicyStorage<'m, Ctx>,
+{
+    debug_assert_eq!(state.mode(), expected.mode);
+    debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
+    debug_assert!(cpu_bus.inner_mut().effects.deferred.is_none());
+    debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
+    debug_assert!(!cpu_bus.regs_written_for(ctx));
+    debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
+    debug_assert_eq!(
+        crate::cpu::coproc::is_privileged(state),
+        expected.privileged
+    );
+    debug_assert_eq!(
+        mpu_negative_priority(
+            cpu_bus.mpu_for(ctx),
+            state,
+            cpu_bus.inner().local.core(ctx).scs
+        ),
+        expected.negative
+    );
+    debug_assert_eq!(crate::sysexc::icsr_mask_of(state), expected.irq_mask);
+
+    if let Some(identity) = expected.identity {
+        debug_assert_eq!(cpu_bus.inner().local.core(ctx).irq_mask, expected.irq_mask);
+        debug_assert_eq!(cpu_bus.core_id(ctx), Some(CORE));
+        cpu_bus.debug_assert_policy_for(ctx, expected.privileged, expected.negative);
+        debug_assert_eq!(cpu_bus.inner().local.core(ctx).core_id, CORE as u32);
+        debug_assert_eq!(
+            cpu_bus.inner().local.core(ctx).nvic as *const Nvic,
+            identity.0
+        );
+        debug_assert_eq!(
+            cpu_bus.inner().local.core(ctx).scs as *const Scs,
+            identity.1
+        );
+        debug_assert_eq!(cpu_bus.mpu_for(ctx) as *const Mpu, identity.2);
+    }
+}
+
+/// Shortest span worth a block lookup and validation at a loop head.
+/// Windows with a PIO or DMA slot every few ticks stay on the fused path.
+const MIN_SELF_LOOP_BUDGET: u64 = 8;
+/// Ticks between self-loop attempts.
+const SELF_LOOP_CHUNK: u64 = 67;
+/// A boundary rarely lands on a loop head, so a failed attempt is retried on
+/// each of the next ticks: one round visits `MAX_BLOCK_INSNS` consecutive
+/// instructions and so meets the head of any self-loop the CPU stays in.
+const SELF_LOOP_PROBES: u8 = (MAX_BLOCK_INSNS - 1) as u8;
+/// A probe round that finds no self-loop doubles the chunk (2n + 1 keeps it
+/// odd) up to this bound, so loop-free code pays almost nothing for probing.
+const SELF_LOOP_MAX_CHUNK: u64 = 4351;
+
+/// Called only at chunk boundaries and out of line, so the per-tick fused
+/// loop keeps its register allocation (DESIGN.md §10.13): any block code or
+/// state inside that loop cost arith_loop +14..22 Ir/tick although blocks ran
+/// on under 1% of its ticks. None means no validated self-loop starts here.
+#[inline(never)]
+fn run_self_loop_block<'a, 'm, L, P>(
+    cache: &mut BlockCache<Rp2350M33>,
+    window: &mut CachedFetchWindow,
+    state: &mut CpuState,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    ports: &mut CoprocPorts<'_>,
+    fused: &mut FusedState,
+    budget: u64,
+    expected: &QuietExpected,
+) -> Option<(u64, Option<FusedOutcome>)>
+where
+    L: CoreBusStorage<'a, ()>,
+    P: crate::mpu::MpuPolicyStorage<'m, ()>,
+{
+    let pc = state.pc();
+    let block = match cache.lookup(pc) {
+        // Stale negative hits only cost a missed optimization.
+        Some(block) if !block.executable() => return None,
+        Some(block) => match window.code_bytes(&*cpu_bus, &(), pc, block.validation_len()) {
+            Some(live) if block.matches(live) => block,
+            // Rebuilding also clips a block that a new window policy cut short.
+            Some(_) => build_block(cache, window, &*cpu_bus, pc)?,
+            None => return None,
+        },
+        None => build_block(cache, window, &*cpu_bus, pc)?,
+    };
+    let (retired, fault) = execute_block(state, cpu_bus, &(), ports, block, budget, fused);
+    debug_assert!(
+        window
+            .code_bytes(&*cpu_bus, &(), pc, block.validation_len())
+            .is_some_and(|live| block.matches(live))
+    );
+    debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
+    Some((retired, fault))
+}
+
+#[cold]
+#[inline(never)]
+fn build_block<'a, B>(
+    cache: &'a mut BlockCache<Rp2350M33>,
+    window: &mut CachedFetchWindow,
+    bus: &B,
+    pc: u32,
+) -> Option<&'a Block>
+where
+    CachedFetchWindow: FetchPolicy<(), B>,
+{
+    let live = window.code_bytes(bus, &(), pc, MAX_BLOCK_BYTES as u32)?;
+    let block = cache.fill(pc, live);
+    if !block.executable() {
+        return None;
+    }
+    let bytes = window.code_bytes(bus, &(), pc, block.validation_len())?;
+    block.matches(bytes).then_some(block)
 }
 
 #[derive(Default)]
@@ -1062,6 +1188,7 @@ pub struct Rp2350System {
     /// tagged by the raw encoding, so it needs no invalidation and is not
     /// architectural state (snapshots / reset need not touch it).
     decode_cache: DecodeCache,
+    block_cache: BlockCache<Rp2350M33>,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -1077,6 +1204,7 @@ pub struct Rp2350System {
     /// Number of CPU-only windows opened by `run_until` so far (diagnostic).
     batch_windows: u64,
     fused_ticks: u64,
+    block_ticks: u64,
     /// Ticks skipped in O(1) because every running core slept. Diagnostic only.
     asleep_skipped_ticks: u64,
     /// Entries into a fused awake-core loop (`run_core0_quiet` / `run_dual_quiet`).
@@ -1951,6 +2079,7 @@ impl Rp2350System {
             )));
         }
         self.decode_cache = DecodeCache::new();
+        self.block_cache = BlockCache::default();
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -1987,6 +2116,7 @@ impl Rp2350System {
             )));
         }
         self.decode_cache = DecodeCache::new();
+        self.block_cache = BlockCache::default();
         self.poll_ff_armed = false;
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
@@ -2092,6 +2222,7 @@ impl Rp2350System {
             rcp: Rcp::default(),
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
+            block_cache: BlockCache::default(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -2099,6 +2230,7 @@ impl Rp2350System {
             batched_ticks: 0,
             batch_windows: 0,
             fused_ticks: 0,
+            block_ticks: 0,
             asleep_skipped_ticks: 0,
             quiet_loop_entries: 0,
             poll_ff_ticks: 0,
@@ -2300,6 +2432,7 @@ impl Rp2350System {
     /// its metadata — notably not from ELF `e_entry`, which pico-sdk uses
     /// to re-enter the boot ROM. See [`crate::image_def`].
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+        self.block_cache = BlockCache::default();
         if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
             let result = crate::flash_elf::load_flash_elf(&mut self.bus, elf_data)?;
             self.image_loaded = true;
@@ -2435,6 +2568,7 @@ impl Rp2350System {
         self.halt_reason = None;
         self.lockup = None;
         self.decode_cache = DecodeCache::new();
+        self.block_cache = BlockCache::default();
         self.global_monitor = GlobalMonitor::new();
         self.rcp = Rcp::default();
         self.poll_ff_armed = false;
@@ -2485,6 +2619,7 @@ impl Rp2350System {
             return Err("flash load outside RP2350 XIP array".into());
         }
         self.bus.xip_mut().load(address, data);
+        self.block_cache = BlockCache::default();
         self.image_loaded = true;
         Ok(())
     }
@@ -2689,6 +2824,11 @@ impl Rp2350System {
     /// Diagnostic only.
     pub fn fused_ticks(&self) -> u64 {
         self.fused_ticks
+    }
+
+    /// Instructions retired from validated blocks in the single-core fused loop.
+    pub fn block_ticks(&self) -> u64 {
+        self.block_ticks
     }
 
     /// Ticks that run_until skipped in O(1) because every running core slept. Diagnostic only
@@ -4674,95 +4814,151 @@ impl Rp2350System {
             // exceptions, privilege changes and lazy saves exit this loop;
             // the fact is discarded at each new loop entry.
             let mut fused = crate::cpu::execute::FusedState::new();
-            while tick < end {
-                if INLINE_PIO {
-                    debug_assert_eq!(
-                        next_pio,
-                        if INLINE_DMA {
-                            pio_next_due(cpu_bus.inner().periph).min(batch_dma_next)
-                        } else {
-                            pio_next_due(cpu_bus.inner().periph)
-                        }
-                    );
-                }
-                self.profile.inc_total_steps();
-                cpu_bus.inner_mut().tick = tick;
-                let result = quiet_step::<0, _, _, _>(
-                    state,
-                    &mut cpu_bus,
-                    &(),
-                    &mut ports,
-                    &mut self.decode_cache,
-                    &mut window,
-                    &mut fused,
-                    &mut self.profile,
-                    &expected,
-                );
-                fused_ticks += 1;
-                if let Some(exit) = result {
-                    slow = Some(exit);
-                    break;
-                }
-                tick = Tick(tick.0 + 1);
-                if quiet_tick_tail::<INLINE_DMA, PWM, _>(
-                    cpu_bus.inner_mut(),
-                    tick,
-                    INLINE_PIO,
-                    &mut self.resolved_gpio,
-                    &mut self.resolved_gpio_hi,
-                    &mut self.profile,
-                    &mut next_pio,
-                    &mut quiet_gpio,
-                    &mut batch_dma_next,
-                ) {
-                    dma_escaped = true;
-                    break;
-                }
-                // settle_tick's probes; a DMA escape above counts them there.
-                self.profile.inc_timer_settles();
-                self.profile.inc_irq_checks();
-                // Polling fast-forward (DESIGN.md §12.1) lives only in
-                // PIO-only instantiations: a call site costs the loop even
-                // when no firmware polls, and DMA could change the polled
-                // FIFO. The unarmed window leaves at the first complete
-                // tick that saw a pollable PIO read. No slow exit and no
-                // settle: the post-loop write-back (gpio_dirty/effects) is
-                // the same as at `tick == end`, and `run_cpu_only_ticks`
-                // re-reads `poll_ff_armed` and re-enters with POLL_FF=true in
-                // this SAME window. Everything bound at loop entry (fetch
-                // window, FusedState, QuietGpioResolve, next_pio) is
-                // recomputed on re-entry. Both guards are compile-time
-                // false where they do not apply.
-                if !PWM
-                    && !POLL_FF
-                    && INLINE_PIO
-                    && !INLINE_DMA
-                    && cpu_bus.inner().effects.poll_hint
+            // Keep probing outside the fused loop to protect its register allocation.
+            let mut probes = 0;
+            let mut stride = SELF_LOOP_CHUNK;
+            'chunks: while tick < end {
+                let until = if INLINE_PIO {
+                    end.0.min(next_pio)
+                } else {
+                    end.0
+                };
+                let budget = until - tick.0;
+                let mut chunk = stride;
+                if budget > MIN_SELF_LOOP_BUDGET
+                    && state.it_state == 0
+                    && !cpu_bus.inner().effects.gpio_dirty
                 {
-                    break;
+                    let negative_hit =
+                        matches!(self.block_cache.lookup(state.pc()), Some(b) if !b.executable());
+                    if !negative_hit
+                        && let Some((retired, fault)) = run_self_loop_block(
+                            &mut self.block_cache,
+                            &mut window,
+                            state,
+                            &mut cpu_bus,
+                            &mut ports,
+                            &mut fused,
+                            budget - 1,
+                            &expected,
+                        )
+                    {
+                        // Reserving the deadline tick keeps every retired tail
+                        // before PIO/DMA or window end. Blocks cannot dirty GPIO.
+                        self.profile.add_total_steps(retired);
+                        self.profile.add_cpu_steps(retired);
+                        self.profile.add_timer_settles(retired);
+                        self.profile.add_irq_checks(retired);
+                        self.block_ticks += retired;
+                        fused_ticks += retired;
+                        stride = SELF_LOOP_CHUNK;
+                        tick = Tick(tick.0 + retired);
+                        cpu_bus.inner_mut().tick = tick;
+                        if let Some(outcome) = fault {
+                            self.profile.inc_total_steps();
+                            fused_ticks += 1;
+                            slow = Some((fused.finish(outcome), state.pc(), 0));
+                            break 'chunks;
+                        }
+                    } else if probes < SELF_LOOP_PROBES {
+                        chunk = 1;
+                    } else {
+                        stride = (stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
+                        chunk = stride;
+                    }
                 }
-                if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
-                    cpu_bus.inner_mut().effects.poll_hint = false;
-                    if let Some(new_tick) = poll_fast_forward(
+                probes = if chunk == 1 { probes + 1 } else { 0 };
+                let chunk_end = Tick(end.0.min(tick.0.saturating_add(chunk)));
+                while tick < chunk_end {
+                    if INLINE_PIO {
+                        debug_assert_eq!(
+                            next_pio,
+                            if INLINE_DMA {
+                                pio_next_due(cpu_bus.inner().periph).min(batch_dma_next)
+                            } else {
+                                pio_next_due(cpu_bus.inner().periph)
+                            }
+                        );
+                    }
+                    self.profile.inc_total_steps();
+                    cpu_bus.inner_mut().tick = tick;
+                    let result = quiet_step::<0, _, _, _>(
                         state,
-                        &mut self.decode_cache,
                         &mut cpu_bus,
+                        &(),
+                        &mut ports,
+                        &mut self.decode_cache,
+                        &mut window,
+                        &mut fused,
+                        &mut self.profile,
+                        &expected,
+                    );
+                    fused_ticks += 1;
+                    if let Some(exit) = result {
+                        slow = Some(exit);
+                        break 'chunks;
+                    }
+                    tick = Tick(tick.0 + 1);
+                    if quiet_tick_tail::<INLINE_DMA, PWM, _>(
+                        cpu_bus.inner_mut(),
+                        tick,
+                        INLINE_PIO,
                         &mut self.resolved_gpio,
                         &mut self.resolved_gpio_hi,
                         &mut self.profile,
                         &mut next_pio,
                         &mut quiet_gpio,
-                        tick,
-                        end,
-                        privileged,
-                        negative,
-                        &mut self.poll_ff_backoff,
-                        &mut self.poll_lap_cache,
+                        &mut batch_dma_next,
                     ) {
-                        let skipped = new_tick.0 - tick.0;
-                        fused_ticks += skipped;
-                        self.poll_ff_ticks += skipped;
-                        tick = new_tick;
+                        dma_escaped = true;
+                        break 'chunks;
+                    }
+                    // settle_tick's probes; a DMA escape above counts them there.
+                    self.profile.inc_timer_settles();
+                    self.profile.inc_irq_checks();
+                    // Polling fast-forward (DESIGN.md §12.1) lives only in
+                    // PIO-only instantiations: a call site costs the loop even
+                    // when no firmware polls, and DMA could change the polled
+                    // FIFO. The unarmed window leaves at the first complete
+                    // tick that saw a pollable PIO read. No slow exit and no
+                    // settle: the post-loop write-back (gpio_dirty/effects) is
+                    // the same as at `tick == end`, and `run_cpu_only_ticks`
+                    // re-reads `poll_ff_armed` and re-enters with POLL_FF=true in
+                    // this SAME window. Everything bound at loop entry (fetch
+                    // window, FusedState, QuietGpioResolve, next_pio) is
+                    // recomputed on re-entry. Both guards are compile-time
+                    // false where they do not apply.
+                    if !PWM
+                        && !POLL_FF
+                        && INLINE_PIO
+                        && !INLINE_DMA
+                        && cpu_bus.inner().effects.poll_hint
+                    {
+                        break 'chunks;
+                    }
+                    if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
+                        cpu_bus.inner_mut().effects.poll_hint = false;
+                        if let Some(new_tick) = poll_fast_forward(
+                            state,
+                            &mut self.decode_cache,
+                            &mut cpu_bus,
+                            &mut self.resolved_gpio,
+                            &mut self.resolved_gpio_hi,
+                            &mut self.profile,
+                            &mut next_pio,
+                            &mut quiet_gpio,
+                            tick,
+                            end,
+                            privileged,
+                            negative,
+                            &mut self.poll_ff_backoff,
+                            &mut self.poll_lap_cache,
+                        ) {
+                            let skipped = new_tick.0 - tick.0;
+                            fused_ticks += skipped;
+                            self.poll_ff_ticks += skipped;
+                            tick = new_tick;
+                        }
                     }
                 }
             }
@@ -7597,6 +7793,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn block_budget_reserves_the_deadline_tail() {
+        for pio in [false, true] {
+            for budget in [MIN_SELF_LOOP_BUDGET, MIN_SELF_LOOP_BUDGET + 1] {
+                let mut sys = Rp2350System::new();
+                let pc = 0x2000_0000;
+                sys.bus.sram_mut().load(pc, &0xe7feu16.to_le_bytes());
+                let CpuCore::Arm(state) = &mut sys.core0 else {
+                    unreachable!()
+                };
+                state.set_pc(pc);
+                sys.gpio_dirty = false;
+                if pio {
+                    sys.periph.pio0.clkdiv[0].int = budget as u16;
+                    sys.periph.pio0.set_ctrl(1, Tick(0));
+                    assert_eq!(pio_next_due(&sys.periph), budget);
+                    assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(budget + 1)));
+                    assert_eq!(pio_next_due(&sys.periph), budget * 2);
+                } else {
+                    assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(budget)));
+                }
+                let attempted = budget > MIN_SELF_LOOP_BUDGET;
+                assert_eq!(sys.block_cache.lookup(pc).is_some(), attempted);
+                assert_eq!(sys.block_ticks(), if attempted { budget - 1 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn dirty_gpio_prevents_initial_block_attempt() {
+        // Normal window selection refuses dirty GPIO. Enter directly to
+        // exercise the guard even if that outer restriction changes.
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        sys.bus.sram_mut().load(pc, &0xe7fd_3401u32.to_le_bytes());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = true;
+        assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(10)));
+        assert_eq!(sys.block_ticks(), 0);
+        assert!(sys.block_cache.lookup(pc).is_none());
+        assert!(!sys.gpio_dirty);
+        assert!(sys.block_cache.lookup(pc + 2).is_none());
     }
 
     #[test]
@@ -14118,6 +14361,7 @@ impl Rp2350System {
             boot_target,
             rcp,
             global_monitor,
+            block_cache: _,  // cache: blocks are validated against live bytes
             decode_cache: _, // cache: decode memo is keyed by raw encoding
             resolved_gpio,
             resolved_gpio_hi,
@@ -14125,6 +14369,7 @@ impl Rp2350System {
             batch_break: _,
             batched_ticks: _,        // diagnostic counter
             batch_windows: _,        // diagnostic counter
+            block_ticks: _,          // diagnostic counter
             fused_ticks: _,          // diagnostic counter
             asleep_skipped_ticks: _, // diagnostic counter
             quiet_loop_entries: _,   // diagnostic counter

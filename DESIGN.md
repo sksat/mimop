@@ -2211,6 +2211,21 @@ Callgrind の Ir / 模擬 cycle (`perf/icount`、ubuntu:24.04 の container) は
 
 **ベーシックブロックキャッシュ**: 分岐命令までのデコード済み命令列をブロック単位でキャッシュし、ブロック内で連続実行する。レジスタのローカル変数化と組み合わせることで、struct フィールドアクセスのオーバーヘッドも削減できる。RP2040 では 2026-11 に、上記 3. の後の `run_core0_quiet` の中で試した。core ごとの direct-mapped な block cache (1024 slot、8192 命令の arena、1 block 最大 32 命令、system 命令の手前と分岐の後で切る) から命令を連続実行し、slow-path 判定はメモリ命令と分岐にだけ行う実装である。ホスト命令数 / tick は blink_toggle が 65.9 → 72.1、arith_loop が 77.4 → 77.1、`b .` が 46.9 → 71.0 で速くならなかったので、採用しなかった。block の参照と二重ループの管理にかかるコストが、置き換えた命令ごとの decode cache 参照 (約 10 命令) と同程度だった。この試作のコードはリポジトリに残していないので、上の数値はここからは再現できない。block 化で狙っていた効果のうち、大半の命令で slow-path 判定を省く部分は、上記 4. の前計算で取り込んだ。
 
+**内容で検証する self-loop block (RP2350, 2026-12)**: RP2350 の fused loop は RP2040 より 1 命令あたり約 38 Ir 高く、主な内訳は毎命令の fetch (9)、decode cache の照合 (10)、flag による経路選択 (約 10) だった。RP2040 の code line bitmap は書き込み経路 (DMA、host、例外の stacking) すべてに無効化を要するので使わず、block には命令の符号化の byte 列を持たせ、入るたびに現在の fetch window の live な byte と比べる (`essiun-cortex-m` の `mainline::block`)。decode cache と同じく、どの経路の書き込みも byte の不一致として見えるので、無効化の hook は無い。block の本体は FAST で MEM / VFP / IT / EXIT でなく PC を書かないと証明できる命令 (whitelist) だけで、最後に PC 相対の直接分岐 (B、B<cond>、B.W、CBZ / CBNZ、BL) を 1 つ置ける。分岐先が 0xF000_0000 以上の分岐は入れないので、Handler mode の EXC_RETURN の検査に掛からない。本体にメモリ命令が無いので、検証から最後の命令までの間に書き込みは起きない。tick は 1 命令に 1 つ進め、`total_steps` / `cpu_steps` / `fused_ticks` / `timer_settles` / `irq_checks` を `step_one` と同じ数だけ足す。block を実行するのは、その分岐が block の先頭に戻る self-loop (`subs; bne`、`b .` など) だけで、期限 (window の終わりと、inline PIO / DMA の次の slot の早い方) の 1 tick 手前までを、検証し直さずに何周でも回す。こうすると飛ばした tail はどれも仕事を持たない。UDIV / SDIV の除算 trap は fault の tick として `quiet_step` と同じ出口に渡す。
+
+block は single core の `run_core0_quiet` だけで使い、per-tick loop の中には block のコードも状態も置かない。67 tick ごとの区切りで現在の PC に self-loop の block があるかを試し、無ければ続く 15 tick を 1 tick ずつ試す (1 回の試行で 16 命令を見るので、CPU が留まっている 16 命令以下の self-loop の先頭に必ず当たる)。見つからなければ区切りの間隔を 2n + 1 で 4351 tick まで延ばす。試した構成と Callgrind (Ir / tick、2M tick、base は block の導入前) は次のとおり。
+
+| 構成 | blink_sio | arith_loop | fp_loop | multiword_loop | freertos | pio_blink | dma_ws2812 |
+|---|---|---|---|---|---|---|---|
+| base | 88.41 | 107.83 | 146.94 | 151.91 | 69.23 | 232.01 | 118.74 |
+| 一般の block を毎 tick 参照 (self-loop なし) | 110.78 | 131.01 | 195.29 | 189.11 | 84.86 | 326.01 | 119.79 |
+| 一般の block + self-loop の継続 + 2 命令以上 | 55.73 | 120.24 | 165.89 | 167.75 | 58.03 | 247.01 | 99.45 |
+| 終端に任意の命令 (MEM 等) を許し、その命令は pre-decode して `quiet_step` で実行 | 64.28 | 150.76 | 227.25 | 199.51 | 69.28 | 306.01 | 104.40 |
+| self-loop だけ、loop head の検出を per-tick loop の中で行う | 53.08〜54.45 | 123.17〜129.87 | 161.35〜167.81 | 166.16〜171.66 | 56.37〜58.31 | 247.01〜299.01 | 89.81〜92.81 |
+| 今の形 (区切りでの試行) | 52.92 | 108.19 | 149.75 | 153.65 | 55.45 | 226.44 | 122.78 |
+
+一般の block は、メモリ命令の間の ALU 命令の並びが短く (arith_loop で平均 2.4 命令)、参照と検証と tick の帳簿の固定費が、省いた fetch / decode / tail を上回った。loop head を per-tick loop の中で検出する形は、flag 1 つや PC の比較 1 つでも、inline された命令本体 (execute.rs / state.rs の行) の register 割り当てが崩れ、block をほとんど実行しない workload が 10〜16 Ir / tick 遅くなった (§10.13)。今の形でも fp_loop (+1.9%)、multiword_loop (+1.1%)、dma_ws2812 (+3.4%) は per-tick loop を二重 loop の内側に移したことによる code shape の差が残る (dma_ws2812 は DMA の slot が数 tick ごとにあり、self-loop の期限が `MIN_SELF_LOOP_BUDGET` = 8 tick に届かないことが多い)。dual core の loop と `step_one` は変えていない (dualcore_compute 181.72 で同じ)。区切りの間隔、試行の回数、`MIN_SELF_LOOP_BUDGET` は Callgrind に合わせた値で、per-tick loop の形が変われば測り直す。WASM (wasm-pack の nodejs target、release、Pico 2、`run_slice` で 4000 万 tick、5 回の中央値を 2 組、負荷のある共有ホスト) では、変更前 → 後が blink_sio 128〜136 → 218〜219M tick/s、arith_loop 100〜103 → 96〜98、fp_loop 70〜82 → 74〜79、multiword_loop 68 → 57〜65、dma_ws2812 81 → 78 で、`.wasm` は 5,653,093 → 5,683,481 B (+0.5%) になった。
+
 **遅延フラグ評価**: APSR フラグの計算を実際に読まれるまで遅延する。オペランドと演算種別を保存し、条件分岐等でフラグが参照された時点で再計算する。Cortex-M0+ の Thumb 命令は大半がフラグを常に更新するため、x86 エミュレータほどの効果は期待しにくいが、C/V フラグの再計算スキップは有効な可能性がある。
 
 **JIT コンパイル**: ホットなベーシックブロックをネイティブコード（または WASM モジュール）にコンパイルする。ネイティブターゲットでは cranelift や dynasm-rs が利用可能。WASM ターゲットでは `WebAssembly.compile()` による動的モジュール生成が利用可能だが、コンパイルレイテンシとの兼ね合いで適用粒度の検討が必要。
