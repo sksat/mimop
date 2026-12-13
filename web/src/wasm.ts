@@ -9,7 +9,8 @@ export type Board =
   | "arduino-uno"
   | "nucleo-f411re"
   | "nucleo-f446re"
-  | "nucleo-g071rb";
+  | "nucleo-g071rb"
+  | "blue-pill";
 
 let initialized = false;
 

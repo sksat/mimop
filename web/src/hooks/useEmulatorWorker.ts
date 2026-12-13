@@ -108,6 +108,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
    */
   const [uart0Output, setUart0Output] = useState("");
   const [uart1Output, setUart1Output] = useState("");
+  const [uart2Output, setUart2Output] = useState("");
   const [uartEpoch, setUartEpoch] = useState(0);
   const [rttOutput, setRttOutput] = useState("");
   const [hasDefmt, setHasDefmt] = useState(false);
@@ -179,8 +180,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
    * re-run on every unrelated state update of the hook.
    */
   const uartOutputs = useMemo<readonly string[]>(
-    () => [uart0Output, uart1Output],
-    [uart0Output, uart1Output],
+    () => [uart0Output, uart1Output, uart2Output],
+    [uart0Output, uart1Output, uart2Output],
   );
 
   /**
@@ -200,6 +201,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
       case 1:
         setUart1Output((prev) => prev + data);
         break;
+      case 2:
+        setUart2Output((prev) => prev + data);
+        break;
       default:
         console.warn(
           `useEmulatorWorker: dropped ${data.length} B of UART output for unhandled port ${port}`,
@@ -215,6 +219,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const resetAllUartOutput = useCallback(() => {
     setUart0Output("");
     setUart1Output("");
+    setUart2Output("");
   }, []);
 
   /**

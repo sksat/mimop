@@ -24,6 +24,7 @@ import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
 import { Nucleo64Board } from "./components/board/Nucleo64Board";
+import { BluePillBoard } from "./components/board/BluePillBoard";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { PinInputList } from "./components/board/PinInputList";
 import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
@@ -77,6 +78,8 @@ function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
       return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
+    case "blue-pill":
+      return <BluePillBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":
     case "nucleo-f446re":
     case "nucleo-g071rb":
@@ -100,7 +103,7 @@ function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
 
 /**
  * WF-D: output box height for the stacked terminals. A single-UART
- * board keeps the historical 200px; two UARTs plus a possible RTT pane
+ * board keeps the historical 200px; multiple UARTs plus a possible RTT pane
  * do not fit the column at that size, so each box gives up 50px.
  */
 const UART_HEIGHT_SINGLE = 200;
@@ -441,7 +444,7 @@ function Workbench({
               output remains visible. Empty ports collapse to a row and
               unread badges identify output hidden by the user. Tabs or
               auto-switching would make a printing port easy to miss.
-              `uartHeight` limits the cost of showing both output boxes.
+              `uartHeight` limits the cost of showing multiple output boxes.
 
               UI-7: every UART pane gets the RX input (the device sees
               keystrokes as incoming bytes via `push_uart_rx`). RTT /

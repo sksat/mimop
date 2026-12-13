@@ -298,7 +298,9 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             {layout.bottom && config.bottomPins.map((p, i) => {
               const x = layout.bottom!.startX + i * layout.bottom!.spacing;
               return (
-                <g key={`b${i}`}>
+                <g key={`b${i}`} data-pin-label={p.gpio === undefined ? undefined : p.label}
+                  {...pinButtonProps(input, p.gpio, p.label)}>
+                  {pinTitle(input, p.gpio, p.label) && <title>{pinTitle(input, p.gpio, p.label)}</title>}
                   <rect
                     x={x - layout.bottom!.width / 2}
                     y={layout.bottom!.y}
@@ -320,6 +322,10 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                   >
                     {p.label}
                   </text>
+                  {pinEnabled(input, p.gpio) && (
+                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={layout.bottom!.y - 2}
+                      textAnchor="middle" fontSize={layout.bottom!.fontSize} />
+                  )}
                 </g>
               );
             })}

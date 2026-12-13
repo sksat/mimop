@@ -28,3 +28,8 @@ it("distinguishes G071 LPUART1 header pins from the USART2 VCP", () => {
   expect([37, 36, 2, 3, 45, 55, 57].map((pin) => pinLabel("nucleo-g071rb", pin)))
     .toEqual(["D0", "D1", "PA2", "PA3", "B1", undefined, "PD9"]);
 });
+
+it("uses Blue Pill header names and physical names for internal pads", () => {
+  expect([9, 13, 14, 18, 32, 45, 48, 49].map(pin => pinLabel("blue-pill", pin)))
+    .toEqual(["A9", "PA13", "PA14", "PB2", undefined, "C13", "PD0", "PD1"]);
+});

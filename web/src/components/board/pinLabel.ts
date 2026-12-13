@@ -1,7 +1,7 @@
 import type { Board } from "../../wasm";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily";
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS, XIAO_2040_PINS, XIAO_2350_PINS } from "./pinTables";
-import { nucleo64Profile } from "./nucleo64";
+import { STM32_PROFILES } from "./stm32";
 
 export function pinLabel(board: Board, pin: number): string | undefined {
   if (board === "arduino-uno") {
@@ -12,7 +12,7 @@ export function pinLabel(board: Board, pin: number): string | undefined {
     const analog = A_PINS.indexOf(pin);
     return analog >= 0 ? `A${analog}` : undefined;
   }
-  const profile = nucleo64Profile(board);
+  const profile = STM32_PROFILES[board];
   if (profile) {
     const header = [...profile.pins.leftPins, ...profile.pins.rightPins].find((p) => p.gpio === pin);
     if (header) return header.label.split("/")[0];

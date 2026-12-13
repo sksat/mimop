@@ -13,7 +13,8 @@ is React + TypeScript built with Vite.
 ## Using the web UI
 
 Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
-Arduino UNO, and the ST Nucleo-F411RE, Nucleo-F446RE, and Nucleo-G071RB.
+Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, and
+Blue Pill (STM32F103C8).
 
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
 it, Step to advance it, and Reset to restart the loaded firmware. The Output
@@ -43,11 +44,18 @@ buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
 **RUN (reset)** on the Pico boards and **RESET** on the XIAO, Arduino UNO,
-and all three Nucleo boards. This resets the chip without reloading the
+Blue Pill, and all three Nucleo boards. This resets the chip without reloading the
 firmware, and the tick keeps counting. On the Nucleo-F411RE, Nucleo-F446RE,
 and Nucleo-G071RB, hold **B1** to press the user button on PC13.
 UART0 uses the ST-LINK virtual COM port on PA2/PA3. On the G071RB,
 D0 and D1 connect to LPUART1 on PC5 and PC4.
+
+On Blue Pill, **RESET** asserts NRST. There is no user button. The PC13
+LED lights when the pin drives low. UART0 is the USART1 console on PA9 TX
+and PA10 RX, which uses an external USB-serial adapter on hardware.
+UART1 uses USART2 on PA2/PA3 and UART2 uses USART3 on PB10/PB11 (TX/RX).
+The interrupt echo sample starts silently. Send text on UART0 for an echo
+or drive A0 (PA0) low to toggle the LED.
 
 **Recorded inputs** lists every input the emulator received since the
 firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART bytes you sent.
@@ -71,6 +79,8 @@ All three Nucleo boards accept 0–3.3 V and show A0–A5 first. Expand
 **More channels** for the other ten external inputs. The Nucleo-F411RE and
 Nucleo-F446RE expose ADC1_IN0–15. The Nucleo-G071RB exposes ADC1_IN0–11
 and ADC1_IN15–18 because channels 12–14 are internal.
+Blue Pill accepts 0–3.3 V. All ten channels are on the right header, so
+the panel lists them together in ADC1 order, IN0–7 on PA0–7 and IN8–9 on PB0–1.
 Shared-link ADC values are clamped to the board's ADC reference before application.
 
 On a phone the pins on the drawing are too small to tap, so use

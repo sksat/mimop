@@ -305,6 +305,17 @@ describe("App board routing", () => {
     expect(screen.getByRole("button", { name: "B1 (user button)" })).toBeDefined();
   });
 
+  it("selects Blue Pill with three independent UART panes", () => {
+    hookState.uartOutputs = ["first", "second", "third"];
+    const { container } = render(<App />);
+    expect(screen.getByRole("option", { name: "Blue Pill (STM32F103C8)" })).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Board"), { target: { value: "blue-pill" } });
+    expect(boardArt(container)).toBe("blue-pill");
+    hookState.uartOutputs.forEach((output, port) => {
+      expect(screen.getByLabelText(`UART${port} Output (output)`)).toHaveValue(output);
+    });
+  });
+
   it("renders the Arduino UNO art for arduino-uno", () => {
     localStorage.setItem(STORAGE_KEY, "arduino-uno");
     const { container } = render(<App />);
@@ -371,6 +382,7 @@ describe("App board routing", () => {
       "nucleo-f411re": "nucleo-f411re",
       "nucleo-f446re": "nucleo-f446re",
       "nucleo-g071rb": "nucleo-g071rb",
+      "blue-pill": "blue-pill",
     };
 
     // The map keys are `Board`, the picker offers `BOARDS` — a board in
@@ -444,8 +456,8 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   function paneLabels(): string[] {
-    return screen.getAllByRole("button", { name: /^UART[01]/ })
-      .map((el) => el.textContent?.match(/^UART[01]/)?.[0] ?? "");
+    return screen.getAllByRole("button", { name: /^UART\d+/ })
+      .map((el) => el.textContent?.match(/^UART\d+/)?.[0] ?? "");
   }
 
   it("mounts one always-visible pane per UART the board has", () => {

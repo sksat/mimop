@@ -54,6 +54,7 @@ export function AnalogInputPanel({ board, input }: { board: Board; input?: Board
   const channels = adcChannels(input.caps);
   if (channels.length === 0) return null;
   const count = channels.filter((channel) => input.analog?.has(channel)).length;
+  // Blue Pill exposes every external ADC channel on the header, in one contiguous bank.
   const arduino = nucleo64Profile(board)?.arduinoAdcChannels;
   const headerChannels = arduino ? arduino.filter((channel) => channels.includes(channel)) : channels;
   const moreChannels = arduino ? channels.filter((channel) => !arduino.includes(channel)) : [];

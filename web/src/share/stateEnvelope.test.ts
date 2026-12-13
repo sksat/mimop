@@ -12,6 +12,7 @@ describe("peekStateEnvelope", () => {
     ["nucleo-f411re", "nucleo-f411re"],
     ["nucleo-f446re", "nucleo-f446re"],
     ["nucleo-g071rb", "nucleo-g071rb"],
+    ["blue-pill", "blue-pill"],
     ["future", null],
   ])("maps %s", (id, board) => {
     expect(peekStateEnvelope(stateEnvelope(id))).toMatchObject({ stateId: id, board, codec: 1, fingerprint: "ab".repeat(32), storedLen: 1, decompressedLen: 1 });

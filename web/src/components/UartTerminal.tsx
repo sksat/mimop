@@ -42,7 +42,7 @@ interface UartTerminalProps {
   /**
    * WF-D: output box height in CSS pixels. The workbench stacks one
    * pane per UART plus an optional RTT pane in a single column, so a
-   * two-UART board shrinks each box (200 → 150) to keep the stack on
+   * multi-UART board shrinks each box (200 → 150) to keep the stack on
    * screen without scrolling. Kept a prop rather than a CSS rule so the
    * caller that knows the port count owns the decision.
    */

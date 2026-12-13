@@ -128,3 +128,12 @@ it("groups the G071 external channels by Arduino header membership", () => {
     "ADC1_IN10 (PB2) voltage", "ADC1_IN11 (PB10) voltage", "ADC1_IN17 (PC4) voltage", "ADC1_IN18 (PC5) voltage",
   ]);
 });
+
+it("shows all ten Blue Pill header channels in ADC order", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(),
+    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0x3ff } };
+  open(render(<AnalogInputPanel board="blue-pill" input={input} />).container);
+  expect(screen.getAllByRole("slider").map(s => s.getAttribute("aria-label")))
+    .toEqual(["PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "PB0", "PB1"]
+      .map((pin, i) => `ADC1_IN${i} (${pin}) voltage`));
+});

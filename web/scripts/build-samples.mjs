@@ -20,6 +20,8 @@ const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
 const g071 = "board/nucleo-g071rb/tests/firmware/";
 const g071Freertos = "board/nucleo-g071rb/tests/firmware-freertos/";
+const f103 = "board/blue-pill/tests/firmware/";
+const f103Freertos = "board/blue-pill/tests/firmware-freertos/";
 const freertos = "board/nucleo-f411re/tests/firmware-freertos/";
 const kernel = "third_party/freertos-kernel/";
 const avr = "soc/atmega328p/tests/firmware/";
@@ -62,6 +64,21 @@ function f4Samples(board, prefix, script) {
     },
   ];
 }
+
+const freertosTargets = {
+  "f4-freertos": {
+    flags: ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"],
+    required: "v7e-m+fp/hard", port: "ARM_CM4F", dir: freertos,
+  },
+  "g071-freertos": {
+    flags: ["-mcpu=cortex-m0plus", "-mthumb"],
+    required: "v6-m/nofp", port: "ARM_CM0", dir: g071Freertos,
+  },
+  "f103-freertos": {
+    flags: ["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"],
+    required: "v7-m/nofp", port: "ARM_CM3", dir: f103Freertos,
+  },
+};
 
 const catalog = [
   {
@@ -149,6 +166,35 @@ const catalog = [
       ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM0/port.c", "portable/GCC/ARM_CM0/portasm.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
     ],
     recipe: "g071-freertos",
+    license: "MPL-2.0 AND MIT",
+  },
+  {
+    id: "bluepill-blink",
+    boards: ["blue-pill"],
+    title: "Blue Pill PC13 blink and hello",
+    description: "Prints hello, blue pill on UART0 (USART1), then toggles the active-low PC13 LED every 250 ms.",
+    source: [f103 + "hello.s", f103 + "f103.ld", f103 + "common.inc"],
+    recipe: "f103-asm",
+    assemblerArgs: ["--defsym", "RELOAD=1999999"],
+  },
+  {
+    id: "bluepill-uart-irq",
+    boards: ["blue-pill"],
+    title: "Blue Pill interrupt UART echo",
+    description: "Starts silently. Send text on UART0 for a USART1 interrupt echo. Drive A0 (PA0) low to toggle the PC13 LED via EXTI0. Release A0 to let the pull-up restore it.",
+    source: [f103 + "irq_demo.s", f103 + "f103.ld", f103 + "common.inc"],
+    recipe: "f103-asm",
+  },
+  {
+    id: "bluepill-freertos",
+    boards: ["blue-pill"],
+    title: "Blue Pill FreeRTOS demo",
+    description: "Prints task and queue events starting with A 1, Q 1 and B 1 on UART0. Send three bytes (for example, ok!) to see RX lines, counters and DONE.",
+    source: [
+      ...["startup.s", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => f103Freertos + name),
+      ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM3/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
+    ],
+    recipe: "f103-freertos",
     license: "MPL-2.0 AND MIT",
   },
   // Firmware paired with the scenario examples; listed last so the
@@ -242,10 +288,11 @@ try {
   const samples = [];
   for (const item of catalog) {
     const { id, boards, title, description, source, recipe } = item;
+    const target = freertosTargets[recipe];
     const elf = path.join(temp, `${id}.elf`);
     const src = source.map((file) => path.join(root, file));
     const obj = path.join(temp, `${id}.o`);
-    if (recipe === "f4-freertos" || recipe === "g071-freertos") {
+    if (target) {
       try { await access(path.join(root, kernel, "tasks.c")); }
       catch { throw Error("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel"); }
     }
@@ -280,16 +327,13 @@ try {
         obj,
       ]);
       run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
-    } else if (recipe === "f4-freertos" || recipe === "g071-freertos") {
-      const cm0 = recipe === "g071-freertos";
-      const flags = cm0 ? ["-mcpu=cortex-m0plus", "-mthumb"]
-        : ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"];
+    } else if (target) {
+      const { flags, required, dir } = target;
       const multilib = run("arm-none-eabi-gcc", [...flags, "-print-multi-directory"]).trim();
-      const required = cm0 ? "v6-m/nofp" : "v7e-m+fp/hard";
       if (!multilib.endsWith(required)) throw Error(`missing ARM ${required} multilib`);
       // F446 shares the F411 sources but needs its own spare_irq.h first.
-      const includes = cm0 ? [g071Freertos] : [item.fixture, freertos];
-      const port = path.join(root, kernel, "portable/GCC", cm0 ? "ARM_CM0" : "ARM_CM4F");
+      const includes = target.port === "ARM_CM0" ? [dir] : [item.fixture ?? dir, dir];
+      const port = path.join(root, kernel, "portable/GCC", target.port);
       const sources = src.filter((file) => /\.[cSs]$/.test(file));
       const objects = sources.map((_, index) => path.join(temp, `${id}-${index}.o`));
       for (const [index, file] of sources.entries()) {
@@ -302,9 +346,10 @@ try {
         "rp2350-asm": "cortex-m33",
         "f4-asm": "cortex-m4",
         "g071-asm": "cortex-m0plus",
+        "f103-asm": "cortex-m3",
       }[recipe];
       const args = [`-mcpu=${cpu}`, "-mthumb", ...(item.assemblerArgs ?? [])];
-      if (recipe === "rp2350-asm") args.push("-I", path.dirname(src[0]));
+      if (recipe === "rp2350-asm" || recipe === "f103-asm") args.push("-I", path.dirname(src[0]));
       run("arm-none-eabi-as", [...args, src[0], "-o", obj]);
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     }

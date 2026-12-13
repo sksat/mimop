@@ -26,6 +26,7 @@ const cases = [
   ['irq_demo', { name: 'nucleo-f411re sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-f411re', '42', undefined],
   ['f446_irq', { name: 'nucleo-f446re sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-f446re', '42', undefined],
   ['g071_hello', { name: 'nucleo-g071rb sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-g071rb', '42', undefined],
+  ['f103_hello', { name: 'blue-pill sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'blue-pill', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
   ['s1', { name: 'timeout', source: 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("ready"), { within: "1s" });\n  await s.wait(s.gpio(25).rise(), { within: "10us" });\n}\n' }, 'pico', '3', undefined],
@@ -55,10 +56,11 @@ function checked(bin, args) {
 function available(bin) {
   return command(bin, ['--version']).status === 0;
 }
-const nucleoFirmware = new Map([
+const stm32Firmware = new Map([
   ['irq_demo', ['nucleo-f411re', 'irq_demo.s', 'f411.ld', 'cortex-m4']],
   ['f446_irq', ['nucleo-f446re', 'irq_demo.s', 'f446.ld', 'cortex-m4']],
   ['g071_hello', ['nucleo-g071rb', 'hello.s', 'g071.ld', 'cortex-m0plus']],
+  ['f103_hello', ['blue-pill', 'hello.s', 'f103.ld', 'cortex-m3']],
 ]);
 
 function firmware(name) {
@@ -68,12 +70,12 @@ function firmware(name) {
     const probe = spawnSync('clang', ['--target=avr', '-mmcu=atmega328p', '-x', 'assembler', '-c', '-', '-o', '/dev/null'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
     if (probe.status !== 0) return null;
     checked('clang', ['--target=avr', '-mmcu=atmega328p', '-nostdlib', '-Wl,-e,__start', join(fixture, 'uno.S'), '-o', elf]);
-  } else if (nucleoFirmware.has(name)) {
+  } else if (stm32Firmware.has(name)) {
     if (['arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;
     const obj = join(temp, `${name}.o`);
-    const [board, source, script, cpu] = nucleoFirmware.get(name);
+    const [board, source, script, cpu] = stm32Firmware.get(name);
     const dir = join(root, 'board', board, 'tests/firmware');
-    checked('arm-none-eabi-as', [`-mcpu=${cpu}`, '-mthumb', join(dir, source), '-o', obj]);
+    checked('arm-none-eabi-as', [`-mcpu=${cpu}`, '-mthumb', '-I', dir, join(dir, source), '-o', obj]);
     checked('arm-none-eabi-ld', ['-T', join(dir, script), obj, '-o', elf]);
   } else {
     if (['arm-none-eabi-gcc', 'arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;

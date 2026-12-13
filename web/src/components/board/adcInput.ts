@@ -2,7 +2,7 @@ import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";
 import { pinLabel } from "./pinLabel";
 import { A_PINS } from "./pinTables";
-import { nucleo64Profile } from "./nucleo64";
+import { STM32_PROFILES } from "./stm32";
 
 export function adcChannels(caps: InputCapabilities): number[] {
   return Array.from({ length: 32 }, (_, channel) => channel)
@@ -13,7 +13,7 @@ export function adcChannelGpio(board: Board, channel: number): number | undefine
   if (!Number.isInteger(channel) || channel < 0) return undefined;
   if (board === "arduino-uno") return A_PINS[channel];
   if (board === "pico" || board === "pico2" || board === "xiao-rp2040" || board === "xiao-rp2350") return channel < 4 ? 26 + channel : undefined;
-  return nucleo64Profile(board)?.adcChannelGpio[channel];
+  return STM32_PROFILES[board]?.adcChannelGpio[channel];
 }
 
 export function analogByPin(board: Board, caps: InputCapabilities | undefined, analog: Map<number, number>): Map<number, number> {
@@ -30,10 +30,10 @@ export function analogByPin(board: Board, caps: InputCapabilities | undefined, a
 export function adcChannelLabel(board: Board, channel: number): string {
   const gpio = adcChannelGpio(board, channel);
   if (board === "arduino-uno") return gpio === undefined ? `ADC${channel}` : pinLabel(board, gpio) ?? `ADC${channel}`;
-  const profile = nucleo64Profile(board);
+  const profile = STM32_PROFILES[board];
   if (profile) {
     if (gpio === undefined) return `ADC1_IN${channel}`;
-    const arduino = profile.arduinoAdcChannels.indexOf(channel);
+    const arduino = profile.arduinoAdcChannels?.indexOf(channel) ?? -1;
     const physical = `P${"ABCD"[gpio >>> 4]}${gpio & 15}`;
     return arduino >= 0 ? `A${arduino} (${physical})` : `ADC1_IN${channel} (${physical})`;
   }

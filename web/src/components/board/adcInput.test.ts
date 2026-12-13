@@ -60,3 +60,9 @@ it("uses board-specific ADC1 labels for header and other pins", () => {
   expect(adcChannelLabel("nucleo-g071rb", 17)).toBe("ADC1_IN17 (PC4)");
   expect(adcChannelGpio("nucleo-g071rb", 14)).toBeUndefined();
 });
+
+it("maps Blue Pill ADC1 channels across the A/B boundary", () => {
+  expect(Array.from({ length: 11 }, (_, i) => adcChannelGpio("blue-pill", i)))
+    .toEqual([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, undefined]);
+  expect(adcFullScaleMillivolts("blue-pill")).toBe(3300);
+});

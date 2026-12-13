@@ -1,4 +1,5 @@
 import { NUCLEO64_PROFILES } from "./components/board/nucleo64";
+import { BLUE_PILL } from "./components/board/bluePill";
 import type { Board } from "./wasm";
 
 export interface BoardInfo {
@@ -15,6 +16,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
   { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
   { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
+  { id: "blue-pill", displayName: BLUE_PILL.boardName },
 ];
 
 export function getBoardInfo(id: Board): BoardInfo {
@@ -27,11 +29,11 @@ export function getBoardInfo(id: Board): BoardInfo {
  * `useEmulatorWorker` holds one discrete `useState` per port rather than
  * a `Record<number, string>`, so the port count is baked into the hook.
  * `boards.test.ts` asserts every `BOARD_UART_PORTS` entry stays below
- * this bound, which is what stops a third UART from being drained by the
+ * this bound, which is what stops an extra UART from being drained by the
  * worker and then dropped on the floor by a hook that has nowhere to put
  * it.
  */
-export const MAX_UART_PORTS = 2;
+export const MAX_UART_PORTS = 3;
 
 /**
  * Buttons the board drawing renders itself, with the GPIO each is wired to
@@ -72,6 +74,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "nucleo-f411re": [0],
   "nucleo-f446re": [0],
   "nucleo-g071rb": [0],
+  "blue-pill": [0, 1, 2],
 };
 
 /**

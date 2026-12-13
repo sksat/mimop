@@ -666,11 +666,21 @@ describe("useEmulatorWorker", () => {
     // The hook's discrete `useState` slots are the physical realisation
     // of MAX_UART_PORTS, and boards.test.ts validates BOARD_UART_PORTS
     // against that same constant. Without this assertion, raising the
-    // constant to admit a third UART would let boards.test.ts bless a
+    // constant to admit another UART would let boards.test.ts bless a
     // port the hook has nowhere to store — output drained by the worker
     // and then silently dropped.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     expect(result.current.uartOutputs).toHaveLength(MAX_UART_PORTS);
+  });
+
+  it("isolates Blue Pill USART3 and clears it on reload", () => {
+    const { result } = renderHook(() => useEmulatorWorker("blue-pill"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 8_000_000, inputs: emptyInputs });
+    simulateEvent({ type: "uart", port: 2, data: "three", epoch: 0 });
+    expect(result.current.uartOutputs).toEqual(["", "", "three"]);
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    expect(result.current.uartOutputs).toEqual(["", "", ""]);
   });
 
   it("accumulates UART1 output in its own slot", () => {

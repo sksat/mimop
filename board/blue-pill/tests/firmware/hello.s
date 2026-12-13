@@ -1,11 +1,17 @@
 .include "common.inc"
+@ A local default keeps the fixture symbol table unchanged.
+.ifndef RELOAD
+.equ .Lreload, 4095
+.else
+.equ .Lreload, RELOAD
+.endif
 .text
 .global reset
 .thumb_func
 reset:
     setup 69, 0x2008
     print_line
-    systick 4095, 5
+    systick .Lreload, 5
     ldr r5, =GPIOC
     mov r2, #PC13
     movs r3, #16

@@ -81,6 +81,7 @@ for (const board of [
   "nucleo-f411re",
   "nucleo-f446re",
   "nucleo-g071rb",
+  "blue-pill",
 ]) {
   for (const sample of samples.filter((entry) =>
     entry.boards.includes(board),
@@ -130,6 +131,19 @@ for (const board of [
         } else {
           await expect(status).toHaveText("Running");
         }
+      } else if (sample.id === "bluepill-uart-irq") {
+        const led = page.locator(".led-status-text");
+        await expect(led).toContainText("PC13: ON");
+        await page.getByRole("button", { name: /^UART0/ }).click();
+        const input = page.getByRole("textbox", { name: "Send to UART0" });
+        await input.fill("echo");
+        await input.press("Enter");
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/^echo/);
+        const a0 = page.locator('[data-pin-label="A0"]');
+        await a0.click();
+        await expect(a0).toHaveAttribute("aria-label", /driven high/);
+        await a0.click();
+        await expect(led).toContainText("PC13: OFF");
       } else if (sample.id === "g071-freertos") {
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
       } else if (sample.id === "g071-uart-exti") {
@@ -137,7 +151,8 @@ for (const board of [
         await page.getByRole("button", { name: "B1 (user button)" }).click();
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("10", { timeout: 15000 });
       } else {
-        const expected = sample.id.endsWith("-freertos") ? /A 1/
+        const expected = sample.id === "bluepill-freertos" ? /^A 1\nQ 1\nB 1\nA 2\n/
+          : sample.id.endsWith("-freertos") ? /A 1/
           : sample.id.endsWith("-uart-irq") ? /IRQ ready/
           : sample.id === "rp2040-uart-echo"
           ? /port0 ready/

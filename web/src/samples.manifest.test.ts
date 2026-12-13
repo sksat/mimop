@@ -21,6 +21,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-f411re"],
     ["nucleo-f446re"],
     ["nucleo-g071rb"],
+    ["blue-pill"],
   ];
   for (const sample of manifest.samples) {
     const bytes = readFileSync(`public/firmware/${sample.file}`);
@@ -41,7 +42,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }
-  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos", "f446-freertos", "g071-freertos", "f446-uart-irq", "g071-uart-exti"]) {
+  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos", "f446-freertos", "g071-freertos", "f446-uart-irq", "g071-uart-exti", "bluepill-blink", "bluepill-uart-irq", "bluepill-freertos"]) {
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });

@@ -76,12 +76,16 @@ describe("v3 boot settings links", () => {
     await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
     await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
   });
-  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"])("rejects a ROM link for %s", async (board) => {
+  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "blue-pill"])("rejects a ROM link for %s", async (board) => {
     await expect(decodeShareFragment(`#v=3&board=${board}&boot=rom&rom=${rom}`)).rejects.toThrow(/RP board/);
   });
 });
 
 describe("share fragment", () => {
+  it("round trips Blue Pill PB1 voltage and firmware", async () => {
+    const link = { v: 1 as const, board: "blue-pill" as const, sample: "bluepill-blink", adc: [{ channel: 9, millivolts: 1650 }] };
+    expect(await decodeShareFragment(await encodeShareFragment(link))).toMatchObject(link);
+  });
   it("round trips sorted analog inputs and accepts old links", async () => {
     const hash = await encodeShareFragment({ v: 1, board: "pico", adc: [{ channel: 2, millivolts: 3300 }, { channel: 0, millivolts: 1650 }] });
     expect(hash).toContain("adc=0%3A1650%2C2%3A3300");

@@ -51,6 +51,7 @@ describe("BOARDS registry", () => {
       "nucleo-f411re": true,
       "nucleo-f446re": true,
       "nucleo-g071rb": true,
+      "blue-pill": true,
     };
     expect(BOARDS.map((b) => b.id).sort()).toEqual(
       Object.keys(everyBoard).sort(),
@@ -73,6 +74,7 @@ describe("BOARD_UART_PORTS", () => {
       "nucleo-f411re": [0],
       "nucleo-f446re": [0],
       "nucleo-g071rb": [0],
+      "blue-pill": [0, 1, 2],
     });
   });
 
@@ -99,7 +101,7 @@ describe("BOARD_UART_PORTS", () => {
     // MAX_UART_PORTS. A board listing a port at or beyond that bound
     // would be drained by the worker and then dropped by the hook,
     // which is the silent-output-loss failure this whole table exists
-    // to avoid. Adding a third UART means adding a slot first.
+    // to avoid. Adding another UART means adding a slot first.
     for (const [board, ports] of Object.entries(BOARD_UART_PORTS)) {
       expect(ports.length, `${board} port count`).toBeGreaterThan(0);
       for (const port of ports) {

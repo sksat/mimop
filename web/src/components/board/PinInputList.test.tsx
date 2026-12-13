@@ -51,3 +51,10 @@ it("shows one reason and disables every pin when inputs are locked", () => {
   expect(screen.getByRole("button", { name: /GP2:/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /GP3:/ })).toBeDisabled();
 });
+
+it("keeps Blue Pill B1, C13 and crystal pads available", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), caps: { gpioDriveLo: -1, gpioDriveHi: 0x3e000, buttons: [], adcChannels: 0x3ff, uartPorts: 7, reset: true } };
+  openList(render(<PinInputList board="blue-pill" input={input} />).container);
+  expect(screen.getAllByRole("button")).toHaveLength(37);
+  expect(screen.getAllByRole("button", { name: /^(B1|C13|PD1):/ })).toHaveLength(3);
+});
