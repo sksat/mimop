@@ -402,12 +402,26 @@ commit `84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
 changes to pins, clocks, DMA channels, and interrupts. These excerpts use
 the MIT terms reproduced below.
 
+## cmsis_device_h7 and CMSIS_6 (Apache-2.0)
+
+The Nucleo-H743ZI2 CMSIS test firmware uses the following git submodules.
+Their code is used only to build test firmware and is not distributed in
+essiun binaries or published crates.
+
+- STMicroelectronics [cmsis_device_h7](https://github.com/STMicroelectronics/cmsis_device_h7)
+  v1.10.8 provides the device headers, GCC startup and SystemInit.
+  See `third_party/cmsis-device-h7/LICENSE.md`.
+- Arm [CMSIS_6](https://github.com/ARM-software/CMSIS_6) v6.4.0 provides
+  the Cortex-M7 core headers and cache routines.
+  See `third_party/cmsis-6/LICENSE`.
+
 ## stm32h7xx-hal (0BSD)
 
 `third_party/stm32h7xx-hal/` is a git submodule of
 <https://github.com/stm32-rs/stm32h7xx-hal> pinned to tag `v0.16.0`
 (commit `6c76647ed912a8606b18adcbaa6d90a854b088c2`). The Nucleo-H743ZI2
-tests build `blinky`, `serial`, `gpio_with_input`, `rcc` and `reset_reason`
+tests build `blinky`, `serial`, `gpio_with_input`, `rcc`, `reset_reason`,
+`vos0`, `blinky_timer`, `tick_timer`, `exti_interrupt`, `dma` and `fractional-pll`
 directly from the submodule as test firmware only. The examples are not
 included in any published crate. The upstream license is in
 `third_party/stm32h7xx-hal/LICENSE-0BSD.txt`.

@@ -92,7 +92,33 @@ fn register_contracts() {
         if n == "SYSCFG" {
             w(&mut b, R + 0xf4, 2);
         }
-        if n.starts_with("TIM") {
+        if matches!(n, "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG") {
+            assert_eq!(Stm32Policy::decode(a), None);
+            w(&mut b, R + 0xd8, 3);
+            w(&mut b, R + 0xd4, 4096);
+            w(&mut b, R + 0xdc, 64);
+            for irq in x.children().filter(|c| c.has_tag_name("interrupt")) {
+                let name = field(irq, "name").unwrap();
+                let i = number(irq, "value") as usize;
+                if let Some((prefix, s)) = name.split_once("_STR") {
+                    // The family SVD lists DMA_STR2..6 under DMA2.
+                    let d = if prefix == "DMA2" {
+                        0x40020400
+                    } else {
+                        0x40020000
+                    };
+                    let cr = d + 16 + 24 * s.parse::<u32>().unwrap();
+                    let mut test = bus();
+                    w(&mut test, R + 0xd8, 3);
+                    w(&mut test, cr + 4, 1);
+                    w(&mut test, cr, 0x85);
+                    assert!(test.irq_line(i), "{name}");
+                } else if n == "DMAMUX1" {
+                    assert_eq!(i, 102);
+                    assert!(!b.irq_line(i));
+                }
+            }
+        } else if n.starts_with("TIM") {
             w(&mut b, R + 0xe8, 0x1ff);
             w(&mut b, R + 0xf0, 0x70003);
         } else if n.starts_with("GPIO") {
@@ -173,7 +199,7 @@ fn register_contracts() {
             let o = number(reg, "addressOffset");
             if matches!(
                 (n, o),
-                ("RCC", 8 | 0x60..=0x6c | 0xa0 | 0xa8) | ("PWR", 32..)
+                ("RCC", 8 | 0x64..=0x6c | 0xa0 | 0xa8) | ("PWR", 32..)
             ) || n == "SYSCFG" && !matches!(o, 8..=20 | 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
             {
@@ -228,5 +254,5 @@ fn register_contracts() {
     assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(count, 647);
+    assert_eq!(count, 647 + 104 + 28 + 24 + 3 + 1);
 }

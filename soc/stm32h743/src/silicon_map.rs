@@ -149,7 +149,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     // A plain register must never shadow a real register or an unsupported operation.
     match b.name {
         "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
-        "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
+        "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash"
+        | "PWR" | "DBGMCU" => None,
         n if n.starts_with("TIM")
             || n.starts_with("GPIO")
             || n.starts_with("USART")
@@ -172,16 +173,18 @@ fn feature(address: u32) -> Option<(&'static str, u32)> {
         0x1ff0_0000..=0x1fff_ffff => Some(("System memory, OTP or option bytes", 0x1ff0_0000)),
         0xe000_ed90..=0xe000_edbb => Some(("Cortex-M7 MPU", 0xe000_ed90)),
         0xe000_0000..=0xe003_ffff => Some(("Cortex-M7 PPB", 0xe000_0000)),
-        _ => block(address).map(|b| (b.name, b.base)),
+        _ => crate::memory_map::fmc_external(address)
+            .map(|base| ("FMC external memory", base))
+            .or_else(|| block(address).map(|b| (b.name, b.base))),
     }
 }
 
-/// RM0433 DMA_SxCR.EN, BDMA_CCRx.EN and MDMA_CxCR.EN / SWRQ.
+/// RM0433 BDMA_CCRx.EN, DMAMUX2 SE/GE and MDMA_CxCR.EN / SWRQ.
 pub(crate) fn dma_control(address: u32) -> Option<(&'static str, u32, u32)> {
     let (first, stride, count, kind, triggers) = match address {
-        0x4002_0000..=0x4002_03ff => (0x4002_0010, 0x18, 8, "stream", 1),
-        0x4002_0400..=0x4002_07ff => (0x4002_0410, 0x18, 8, "stream", 1),
         0x5802_5400..=0x5802_57ff => (0x5802_5408, 0x14, 8, "channel", 1),
+        0x5802_5800..=0x5802_581f => (0x5802_5800, 4, 8, "channel", 1 << 16),
+        0x5802_5900..=0x5802_591f => (0x5802_5900, 4, 8, "generator", 1 << 16),
         0x5200_0000..=0x5200_0fff => (0x5200_004c, 0x40, 16, "channel", 1 | (1 << 16)),
         _ => return None,
     };

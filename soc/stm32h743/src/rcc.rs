@@ -136,6 +136,9 @@ impl Rcc {
         let offset = canonical(offset);
         let m = mask(offset).expect("decoded RCC register");
         let mut value = essiun_st_ip::merge(self.reg(offset), v, lanes, m);
+        if offset == CIER && value != 0 {
+            return Err("RCC_CIER clock interrupts");
+        }
         if offset == BDCR {
             if !dbp {
                 return Ok(());
@@ -502,5 +505,29 @@ impl Rcc {
             2
         };
         u64::from(ahb(self.reg(D1CFGR)) * (ppre / multiplier).max(1))
+    }
+}
+
+impl Rcc {
+    pub(crate) fn dma_clocks(&self) -> u32 {
+        self.reg(AHB1ENR) & !self.reg(AHB1RSTR) & 3
+    }
+    pub(crate) fn mux_enabled(&self, offset: u32) -> bool {
+        self.dma_clocks() != 0 && (offset >= 0x40 || !self.dma_reset(offset as usize / 32))
+    }
+    pub(crate) fn dma_reset(&self, i: usize) -> bool {
+        self.reg(AHB1RSTR) & (1 << i) != 0
+    }
+    pub(crate) fn fmc_enabled(&self) -> bool {
+        self.reg(AHB3ENR) & !self.reg(AHB3RSTR) & (1 << 12) != 0
+    }
+    pub(crate) fn fmc_reset(&self) -> bool {
+        self.reg(AHB3RSTR) & (1 << 12) != 0
+    }
+    pub(crate) fn rng_enabled(&self) -> bool {
+        self.reg(AHB2ENR) & !self.reg(AHB2RSTR) & 64 != 0
+    }
+    pub(crate) fn rng_reset(&self) -> bool {
+        self.reg(AHB2RSTR) & 64 != 0
     }
 }

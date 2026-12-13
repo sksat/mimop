@@ -54,3 +54,16 @@ pub(crate) fn window(address: u32, len: u32) -> Option<(usize, usize)> {
     let off = address - base;
     (off < size && len <= size - off).then_some((i, off as usize))
 }
+pub const DMA1_BASE: u32 = 0x4002_0000;
+pub const DMA2_BASE: u32 = 0x4002_0400;
+pub const DMAMUX1_BASE: u32 = 0x4002_0800;
+pub const FMC_BASE: u32 = 0x5200_4000;
+pub const RNG_BASE: u32 = 0x4802_1800;
+
+pub(crate) fn fmc_external(address: u32) -> Option<u32> {
+    match address {
+        0x6000_0000..=0x8fff_ffff => Some(0x6000_0000),
+        0xc000_0000..=0xdfff_ffff => Some(0xc000_0000),
+        _ => None,
+    }
+}

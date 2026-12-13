@@ -18,6 +18,7 @@ pub const D1CCIPR: u32 = 0x4c;
 pub const D2CCIP1R: u32 = 0x50;
 pub const D2CCIP2R: u32 = 0x54;
 pub const D3CCIPR: u32 = 0x58;
+pub const CIER: u32 = 0x60;
 pub const BDCR: u32 = 0x70;
 pub const CSR: u32 = 0x74;
 pub const AHB3RSTR: u32 = 0x7c;
@@ -73,6 +74,7 @@ pub(super) fn mask(offset: u32) -> Option<u32> {
         D2CCIP1R => 0xb137_71c7,
         D2CCIP2R => 0x70f0_333f,
         D3CCIPR => 0x77e3_ff07,
+        CIER => 0x3ff,
         AHB3RSTR => 0x8001_5031,
         AHB1RSTR => 0x0a00_8023,
         AHB2RSTR => 0x271,

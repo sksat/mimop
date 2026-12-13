@@ -23,6 +23,10 @@ impl Stm32h743Bus {
         self.pwr.system_reset();
         self.cccsr = 0;
         self.exticr = [0; 4];
+        self.dma = Default::default();
+        self.mux = Default::default();
+        self.fmc = Default::default();
+        self.rng = Default::default();
         self.exti = Exti::default();
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
@@ -83,6 +87,7 @@ impl Stm32h743Bus {
                 .iter()
                 .zip(TimId::ALL)
                 .any(|(t, id)| !t.valid_saved_state(id))
+            || !self.valid_dma()
             || !self.rcc.valid_saved_state()
             || (self.pwr.oden && self.pwr.read(24) != Some(0xe000))
             || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))

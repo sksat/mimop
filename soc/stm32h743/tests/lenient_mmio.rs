@@ -10,8 +10,7 @@ fn strict_and_lenient() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     for a in [
-        0x40002400, 0x40017400, 0x40020000, 0x40020400, 0x40020800, 0x58025400, 0x58025800,
-        0x52000000, 0x58000404, 0x58026400,
+        0x40002400, 0x40017400, 0x58025400, 0x58025800, 0x52000000, 0x58000404, 0x58026400,
     ] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
@@ -20,6 +19,10 @@ fn strict_and_lenient() {
     }
     for a in [
         0x42000000,
+        0x40020000,
+        0x40020400,
+        0x40020800,
+        0x52004000,
         0x22000000,
         R,
         R + 0x70,
@@ -75,8 +78,6 @@ fn firmware_spi2_access() {
 fn dma_configuration_is_lenient_but_transfers_halt() {
     use essiun_core::board::MmioPolicy;
     for (name, first, stride, count, dest, start) in [
-        ("DMA1 stream", 0x4002_0010, 0x18, 8, 0x2400_0000, 1),
-        ("DMA2 stream", 0x4002_0410, 0x18, 8, 0x2400_0000, 1),
         ("BDMA channel", 0x5802_5408, 0x14, 8, 0x3800_0000, 1),
         ("MDMA channel", 0x5200_004c, 0x40, 16, 0x2400_0000, 1),
         ("MDMA channel", 0x5200_004c, 0x40, 16, 0x2400_0000, 1 << 16),

@@ -74,11 +74,7 @@ fn apb2_and_rdr_side_effect() {
 }
 #[test]
 fn unsupported_usart_features() {
-    for (o, v, msg) in [
-        (8, 1 << 7, "DMA"),
-        (4, 1 << 11, "synchronous"),
-        (44, 12, "PRESC"),
-    ] {
+    for (o, v, msg) in [(4, 1 << 11, "synchronous"), (44, 12, "PRESC")] {
         let mut b = bus();
         w(&mut b, R + 0xe8, 1 << 18);
         w(&mut b, U + o, v);

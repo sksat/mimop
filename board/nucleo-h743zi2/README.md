@@ -18,8 +18,21 @@ starts on the 64 MHz HSI and supports PLL1 up to 480 MHz at VOS0.
 B1 supports polling and EXTI13 via EXTI15_10. GPIO edges can also wake WFE.
 PLL1–3 support fractional N. TIM1–8 and TIM12–17 support update interrupts.
 Timers with channels support capture, compare and PWM on GPIO alternate
-functions. LPTIM, HRTIM and DMA remain unmodelled. MPU accesses
+functions. LPTIM, HRTIM and timer DMA remain unmodelled. MPU accesses
 halt execution. FPv5-D16 runs bit-exact double-precision arithmetic.
 Cache maintenance validates set/way operands and adds no timing cost.
 The stm32h7xx-hal `serial` test uses USART3 on PC10/PC11, so its output is
 visible at the peripheral but does not reach the virtual COM port.
+
+DMA1 and DMA2 each have eight streams for memory copies and DMAMUX1
+pass-through USART requests. USART3 uses request 45 for RX and 46 for TX.
+Place buffers in AXI SRAM or SRAM1–4. Flash is readable. Either TCM causes
+a transfer error. Coherent memory can hide missing cache maintenance.
+FMC registers allow ST's SystemInit to disable bank 1. External memory
+accesses and bank enables halt execution.
+
+The CMSIS test builds ST's GCC startup and SystemInit with CMSIS 6,
+arm-none-eabi-gcc and newlib nano/libm. The HAL DMA example uses deterministic
+RNG test data. The EXTI test connects B1 to PC5 with a simulated jumper.
+The upstream fractional PLL example requests out-of-range Q/R dividers on
+rev V, so a companion fixture checks PLL2P with those outputs omitted.

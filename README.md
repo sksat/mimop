@@ -228,12 +228,17 @@ silicon yet (hardware-in-the-loop testing is planned).
 - GPIO A–K, USART1/2/3/6, UART4/5/7/8, SysTick and the NVIC are modelled.
   GPIO EXTI lines can trigger interrupts and wake WFE. TIM1–8 and TIM12–17
   support update interrupts, with compare and PWM on channel-equipped timers.
-  Tests run bare-metal firmware, five stm32h7xx-hal 0.16.0 examples and
-  FreeRTOS with the ARM_CM7/r0p1 port.
+  Tests cover ST's GCC startup and SystemInit, CMSIS 6 cache operations,
+  newlib double math, stm32h7xx-hal 0.16.0 and FreeRTOS (ARM_CM7/r0p1).
+- DMA1 and DMA2 support memory copies and USART RX/TX through DMAMUX1.
+  Use AXI SRAM or SRAM1–4 for buffers. ITCM and DTCM cause transfer errors.
+  FMC registers support startup configuration. External memory accesses halt.
+  The polling RNG returns deterministic test data.
 - FPv5-D16 executes single-precision instructions and bit-exact
   double-precision arithmetic. MPU accesses halt. Memory is always
-  coherent, so missing cache maintenance can go undetected. LPTIM, HRTIM
-  and DMA are unmodelled and halt on access in strict mode.
+  coherent, so missing DMA buffer cache maintenance can go undetected.
+  Timer DMA, DMAMUX synchronization and request generators, BDMA, MDMA,
+  DMAMUX2, LPTIM and HRTIM remain unsupported.
 
 **STM32G071RB / Nucleo-G071RB**
 

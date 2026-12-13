@@ -20,6 +20,10 @@
 .ifdef B1_IRQ
 .word exti_irq
 .endif
+.ifdef DMA_IRQ
+.space 16*4
+.word dma_irq
+.endif
 .weak systick, usart_irq, tim_irq
 
 .macro vcp brr, cr1=13

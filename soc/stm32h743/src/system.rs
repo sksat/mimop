@@ -370,6 +370,9 @@ impl Stm32h743System {
             self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
         }
         if self.bus.take_line_change() {
+            for (i, irq) in crate::bus::dma::IRQS.into_iter().enumerate() {
+                self.scs.nvic.set_line(irq, self.bus.dma_line(i));
+            }
             self.sleep.event |= self.bus.take_exti_event();
             for irq in crate::exti::IRQS {
                 self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));

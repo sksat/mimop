@@ -1,5 +1,9 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
+pub(crate) mod dma;
+pub mod fmc;
+pub mod rng;
+use essiun_st_ip::{dma::Dma, dmamux::Dmamux};
 mod lifecycle;
 mod mainline;
 mod timers;
@@ -39,6 +43,10 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 
 enum Target {
     Memory(usize, usize),
+    Dma(usize),
+    Mux,
+    Fmc,
+    Rng,
     Rcc,
     Pwr,
     Flash,
@@ -54,6 +62,10 @@ enum Target {
 pub struct Stm32h743Bus {
     #[serde(with = "memory_state")]
     memory: [Box<[u8]>; m::WINDOWS.len()],
+    pub(crate) dma: [Dma; 2],
+    pub(crate) mux: Dmamux<16, 8>,
+    pub(crate) fmc: fmc::Fmc,
+    pub(crate) rng: rng::Rng,
     rcc: Rcc,
     pwr: Pwr,
     cccsr: u32,
@@ -84,6 +96,10 @@ impl Stm32h743Bus {
             memory: m::WINDOWS.map(|(base, n)| {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             }),
+            dma: Default::default(),
+            mux: Default::default(),
+            fmc: Default::default(),
+            rng: Default::default(),
             rcc: Rcc::new(hse_hz, bypass),
             pwr: Pwr::default(),
             cccsr: 0,
@@ -178,15 +194,25 @@ impl Stm32h743Bus {
     pub fn sync(&mut self, now: Tick) {
         assert!(now >= self.now);
         self.deadline.set(None);
-        // A bulk sync must retain intermediate PWM edges even when the final level is unchanged.
-        while let Some(due) = self.output_due().filter(|&t| t < now) {
+        // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
+        // before the following frame. Without DMA the USART can batch its frames.
+        let dma = self.rcc.dma_clocks() != 0;
+        loop {
+            let mut due = self.output_due().unwrap_or(now).min(now);
+            if dma && let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
+                due = due.min(t);
+            }
             self.now = due;
             self.sync_timers(due);
-        }
-        self.now = now;
-        self.sync_timers(now);
-        for u in &mut self.usart {
-            u.sync(now)
+            if dma || due == now {
+                for u in &mut self.usart {
+                    u.sync(due);
+                }
+                self.service_dma();
+            }
+            if due == now {
+                break;
+            }
         }
         // Routing at frame completion makes the transcript independent of host drain cadence.
         if self.pd8_tx.is_some() {
@@ -202,6 +228,10 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         self.exti.irq(irq)
             || self.tim_irq(irq)
+            || dma::IRQS
+                .iter()
+                .position(|&i| i == irq)
+                .is_some_and(|i| self.dma_line(i))
             || UsartId::ALL
                 .into_iter()
                 .any(|id| id.irq() == irq && self.usart_irq(id))
@@ -226,6 +256,14 @@ impl Stm32h743Bus {
         let base = address & !0x3ff;
         let offset = address & 0x3fc;
         Ok(match base {
+            m::DMA1_BASE | m::DMA2_BASE if offset <= essiun_st_ip::dma::reg::STREAM_LAST => {
+                Target::Dma(usize::from(base == m::DMA2_BASE))
+            }
+            m::DMAMUX1_BASE if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
+                Target::Mux
+            }
+            m::FMC_BASE if self.fmc.read(offset).is_some() => Target::Fmc,
+            m::RNG_BASE if offset <= 8 => Target::Rng,
             m::RCC_BASE if self.rcc.read(offset).is_some() => Target::Rcc,
             m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
             m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
@@ -268,6 +306,10 @@ impl Stm32h743Bus {
                 }
                 v
             }
+            Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => self.dma[i].read(offset),
+            Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
+            Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
+            Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => self.pwr.read(offset).unwrap(),
             Target::Flash => self.flash_if.read(offset).unwrap(),
@@ -310,6 +352,20 @@ impl Stm32h743Bus {
             Target::Tim(id) if self.rcc.timer_gate(id).0 => {
                 self.write_timer(id, offset, shifted, lanes)
             }
+            Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
+                self.write_dma(i, offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Mux if self.rcc.mux_enabled(offset) => {
+                if let Some(msg) = self.mux.write(offset, shifted, lanes) {
+                    Err(msg)
+                } else {
+                    self.service_dma();
+                    Ok(())
+                }
+            }
+            Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
+            Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Rcc => self
                 .rcc
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
@@ -355,13 +411,12 @@ impl Stm32h743Bus {
                 self.deadline.set(None);
                 let u = &mut self.usart[id as usize];
                 u.write(offset, shifted, lanes, self.now);
-                if offset == usart::reg::CR3
-                    && shifted & lanes & (usart::bit::CR3_DMAR | usart::bit::CR3_DMAT) != 0
-                {
-                    Err("USART_CR3 DMA request")
-                } else if let Some(msg) = u.unsupported() {
+                if let Some(msg) = u.unsupported() {
                     Err(msg)
                 } else {
+                    if matches!(offset, usart::reg::CR1 | usart::reg::CR3 | usart::reg::RQR) {
+                        self.service_dma();
+                    }
                     Ok(())
                 }
             }
@@ -382,6 +437,23 @@ impl Stm32h743Bus {
 
     fn refresh(&mut self) -> Result<(), &'static str> {
         self.deadline.set(None);
+        for i in 0..2 {
+            if self.rcc.dma_reset(i) {
+                self.dma[i] = Dma::new();
+                for channel in i * 8..i * 8 + 8 {
+                    self.mux.write(channel as u32 * 4, 0, u32::MAX);
+                }
+            }
+        }
+        if self.rcc.dma_reset(0) && self.rcc.dma_reset(1) {
+            self.mux = Default::default();
+        }
+        if self.rcc.fmc_reset() {
+            self.fmc = Default::default();
+        }
+        if self.rcc.rng_reset() {
+            self.rng = Default::default();
+        }
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
             self.cccsr = 0;
@@ -413,6 +485,7 @@ impl Stm32h743Bus {
             }
             u.set_clock_enabled(ratio.is_some(), self.now);
         }
+        self.service_dma();
         Ok(())
     }
 }
