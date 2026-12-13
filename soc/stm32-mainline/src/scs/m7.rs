@@ -1,0 +1,98 @@
+use super::*;
+use essiun_cortex_m::mainline::CortexM7;
+
+/// STM32H743 Cortex-M7 r1p1 (PM0253).
+///
+/// Stage 1 keeps memory coherent regardless of CCR.IC/DC, with no cache timing.
+/// ITCM, DTCM and the AHB peripheral port stay enabled. The chip must set
+/// `MPU_RAZ_WI = false` so MPU accesses reach the unmodelled-silicon halt.
+/// CubeH7 `MPU_Config` requires the stage 2 PMSAv7 MPU (16 regions).
+///
+/// 要確認 against the Arm Cortex-M7 TRM r1p1 / PM0253: CLIDR 0x0900_0003,
+/// CTR 0x8303_c003, CCR 0x0004_0200 (BP assumed RAO/WI), ITCMCR 0x39,
+/// DTCMCR 0x41, AHBPCR 0x0b (including SZ), CACR/AHBSCR/ABFSR zero.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CortexM7r1p1Scs {
+    fp: FpRegisters,
+    actlr: u32,
+    csselr: u32,
+    itcm_options: u32,
+    dtcm_options: u32,
+    cacr: u32,
+    ahbscr: u32,
+}
+
+impl FpCore for CortexM7r1p1Scs {
+    fn fp(&self) -> &FpRegisters {
+        &self.fp
+    }
+    fn fp_mut(&mut self) -> &mut FpRegisters {
+        &mut self.fp
+    }
+}
+
+impl CoreScs for CortexM7r1p1Scs {
+    type Profile = CortexM7;
+    const CCR_RESET: u32 = 0x0004_0200;
+    fp_context!();
+
+    fn extra_ccr_bits(value: u32) -> u32 {
+        (1 << 18) | (value & 0x0003_0000)
+    }
+
+    fn unsupported_write(offset: u32, value: u32) -> Option<&'static str> {
+        if value & 1 != 0 {
+            return None;
+        }
+        match offset {
+            0xf90 => Some("unsupported: ITCMCR.EN=0"),
+            0xf94 => Some("unsupported: DTCMCR.EN=0"),
+            0xf98 => Some("unsupported: AHBPCR.EN=0"),
+            _ => None,
+        }
+    }
+
+    fn read(&self, offset: u32) -> Option<u32> {
+        Some(match offset {
+            0x008 => self.actlr,
+            0xd00 => 0x411f_c271,
+            0xd78 => 0x0900_0003,
+            0xd7c => 0x8303_c003,
+            // Retain absent level selections without advertising a phantom cache.
+            0xd80 => match self.csselr {
+                0 => 0xf00f_e019,
+                1 => 0xf01f_e009,
+                _ => 0,
+            },
+            0xd84 => self.csselr,
+            0xf40 => 0x1011_0221,
+            0xf44 => 0x1200_0011,
+            0xf48 => 0x0000_0040,
+            // PM0253 §4.8. Coherent memory and decode keys containing the
+            // fetched halfwords make maintenance unnecessary. RAZ also
+            // accepts writes through the shared read-only register fallback.
+            0xf50 | 0xf58 | 0xf5c | 0xf60 | 0xf64 | 0xf68 | 0xf6c | 0xf70 | 0xf74 | 0xf78 => 0,
+            0xf90 => 0x39 | self.itcm_options,
+            0xf94 => 0x41 | self.dtcm_options,
+            0xf98 => 0x0b,
+            0xf9c => self.cacr,
+            0xfa0 => self.ahbscr,
+            0xfa8 => 0, // No asynchronous bus faults to clear.
+            _ => return self.fp.read(offset),
+        })
+    }
+
+    fn write(&mut self, offset: u32, value: u32) -> bool {
+        match offset {
+            // Stored only, no pipeline model. DISDI and DISISSCH1 each span five bits.
+            0x008 => self.actlr = value & 0x1fff_fc04,
+            0xd84 => self.csselr = value & 0xf,
+            0xf90 => self.itcm_options = value & 6,
+            0xf94 => self.dtcm_options = value & 6,
+            0xf9c => self.cacr = value & 7,
+            0xfa0 => self.ahbscr = value & 0xffff,
+            _ => return self.fp.write(offset, value),
+        }
+        true
+    }
+}

@@ -1,4 +1,4 @@
-//! Cortex-M3 r1p1 and Cortex-M4 r0p1 system control registers (DDI 0403E B3.2, PM0056, PM0214).
+//! ARMv7-M system control registers (DDI 0403E B3.2, PM0056, PM0214, PM0253).
 //! MPU and most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
 use crate::{
     MainlineChip,
@@ -23,6 +23,14 @@ pub trait CoreScs:
 {
     type Profile: MainlineProfile;
     const CCR_RESET: u32;
+    /// Revision-specific CCR bits outside the common ARMv7-M mask.
+    fn extra_ccr_bits(_value: u32) -> u32 {
+        0
+    }
+    /// Reject changes to fixed hardware configuration before updating storage.
+    fn unsupported_write(_offset: u32, _value: u32) -> Option<&'static str> {
+        None
+    }
     const REQUIRES_STKALIGN: bool;
     /// Whether the core can enter lazy FP state preservation (and therefore
     /// `CpuAccessMode::LazyFp`).
@@ -129,15 +137,28 @@ impl CoreScs for CortexM3r1p1Scs {
 }
 
 /// Cortex-M4 r0p1 (PM0214).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct CortexM4r0p1Scs {
+    fp: FpRegisters,
+}
+
+#[doc(hidden)]
+pub trait FpCore: CoreScs {
+    fn fp(&self) -> &FpRegisters;
+    fn fp_mut(&mut self) -> &mut FpRegisters;
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FpRegisters {
     cpacr: u32,
     fpccr: u32,
     fpcar: u32,
     fpdscr: u32,
 }
 
-impl Default for CortexM4r0p1Scs {
+impl Default for FpRegisters {
     fn default() -> Self {
         Self {
             cpacr: 0,
@@ -148,82 +169,10 @@ impl Default for CortexM4r0p1Scs {
     }
 }
 
-impl CoreScs for CortexM4r0p1Scs {
-    type Profile = CortexM4F;
-    const CCR_RESET: u32 = 0x200;
-    const REQUIRES_STKALIGN: bool = true;
-    const LAZY_FP: bool = true;
-    fn direct_sysreg(address: u32) -> bool {
-        matches!(
-            address,
-            0xe000_ed14 | 0xe000_ed88 | 0xe000_ef34 | 0xe000_ef38 | 0xe000_ef3c
-        )
-    }
-
-    type Capture = Option<u32>;
-    fn prepare_entry<C: MainlineChip<Core = Self>>(
-        cpu: &CpuState<C::Profile>,
-        scs: &Scs<C>,
-        exec: i16,
-    ) -> (bool, Self::Capture) {
-        let lazy = scs.fpccr() & (1 << 30) != 0;
-        let fp_active = cpu.control() & 4 != 0;
-        let mut capture = 0;
-        if cpu.mode() == ExecMode::Thread {
-            capture |= 1 << 3;
-        }
-        if cpu.mode() == ExecMode::Thread && cpu.control() & 1 != 0 {
-            capture |= 1 << 1;
-        }
-        if exec > -1 {
-            capture |= 1 << 4;
-        }
-        if scs.fault_enabled(5) && exec > scs.group_priority(scs.priority(5)) {
-            capture |= 1 << 6;
-        }
-        if scs.fault_enabled(4) && exec > scs.group_priority(scs.priority(4)) {
-            capture |= 1 << 5;
-        }
-
-        (lazy, (lazy && fp_active).then_some(capture))
-    }
-    fn finish_entry<C: MainlineChip<Core = Self>>(
-        scs: &mut Scs<C>,
-        capture: Self::Capture,
-        fpcar: Option<u32>,
-    ) {
-        if let (Some(bits), Some(address)) = (capture, fpcar) {
-            scs.record_lazy_fp(address, bits);
-        }
-    }
-    type Pop = LazyFlag;
-    fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> LazyFlag {
-        LazyFlag(scs.fpccr() & 1 != 0)
-    }
-    fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: LazyFlag) {
-        scs.set_lspact_local(context.0);
-    }
-
+impl FpRegisters {
     fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
-            0xd00 => 0x410f_c241,
             0xd88 => self.cpacr,
-            0xd40 => 0x0000_0030,
-            0xd44 => 0x0000_0200,
-            0xd48 => 0x0010_0000,
-            0xd4c => 0,
-            0xd50 => 0x0010_0030,
-            0xd54 => 0,
-            0xd58 => 0x0100_0000,
-            0xd5c => 0,
-            0xd60 => 0x0110_1110,
-            0xd64 => 0x0211_2000,
-            0xd68 => 0x2123_2231,
-            0xd6c => 0x0111_1131,
-            0xd70 => 0x0131_0132,
-            0xf40 => 0x1011_0021,
-            0xf44 => 0x1100_0011,
-            0x008 => 0, // ACTLR
             0xf34 => self.fpccr,
             0xf38 => self.fpcar,
             0xf3c => self.fpdscr,
@@ -242,6 +191,108 @@ impl CoreScs for CortexM4r0p1Scs {
         true
     }
 }
+
+macro_rules! fp_context {
+    () => {
+        const REQUIRES_STKALIGN: bool = true;
+        const LAZY_FP: bool = true;
+        fn direct_sysreg(address: u32) -> bool {
+            matches!(
+                address,
+                0xe000_ed14 | 0xe000_ed88 | 0xe000_ef34 | 0xe000_ef38 | 0xe000_ef3c
+            )
+        }
+
+        type Capture = Option<u32>;
+        fn prepare_entry<C: MainlineChip<Core = Self>>(
+            cpu: &CpuState<C::Profile>,
+            scs: &Scs<C>,
+            exec: i16,
+        ) -> (bool, Self::Capture) {
+            let lazy = scs.fpccr() & (1 << 30) != 0;
+            let fp_active = cpu.control() & 4 != 0;
+            let mut capture = 0;
+            if cpu.mode() == ExecMode::Thread {
+                capture |= 1 << 3;
+            }
+            if cpu.mode() == ExecMode::Thread && cpu.control() & 1 != 0 {
+                capture |= 1 << 1;
+            }
+            if exec > -1 {
+                capture |= 1 << 4;
+            }
+            if scs.fault_enabled(5) && exec > scs.group_priority(scs.priority(5)) {
+                capture |= 1 << 6;
+            }
+            if scs.fault_enabled(4) && exec > scs.group_priority(scs.priority(4)) {
+                capture |= 1 << 5;
+            }
+
+            (lazy, (lazy && fp_active).then_some(capture))
+        }
+        fn finish_entry<C: MainlineChip<Core = Self>>(
+            scs: &mut Scs<C>,
+            capture: Self::Capture,
+            fpcar: Option<u32>,
+        ) {
+            if let (Some(bits), Some(address)) = (capture, fpcar) {
+                scs.record_lazy_fp(address, bits);
+            }
+        }
+        type Pop = LazyFlag;
+        fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> LazyFlag {
+            LazyFlag(scs.fpccr() & 1 != 0)
+        }
+        fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: LazyFlag) {
+            scs.set_lspact_local(context.0);
+        }
+    };
+}
+
+impl FpCore for CortexM4r0p1Scs {
+    fn fp(&self) -> &FpRegisters {
+        &self.fp
+    }
+    fn fp_mut(&mut self) -> &mut FpRegisters {
+        &mut self.fp
+    }
+}
+
+impl CoreScs for CortexM4r0p1Scs {
+    type Profile = CortexM4F;
+    const CCR_RESET: u32 = 0x200;
+    fp_context!();
+
+    fn read(&self, offset: u32) -> Option<u32> {
+        Some(match offset {
+            0xd00 => 0x410f_c241,
+            0xd40 => 0x0000_0030,
+            0xd44 => 0x0000_0200,
+            0xd48 => 0x0010_0000,
+            0xd4c => 0,
+            0xd50 => 0x0010_0030,
+            0xd54 => 0,
+            0xd58 => 0x0100_0000,
+            0xd5c => 0,
+            0xd60 => 0x0110_1110,
+            0xd64 => 0x0211_2000,
+            0xd68 => 0x2123_2231,
+            0xd6c => 0x0111_1131,
+            0xd70 => 0x0131_0132,
+            0xf40 => 0x1011_0021,
+            0xf44 => 0x1100_0011,
+            0x008 => 0, // ACTLR
+            _ => return self.fp.read(offset),
+        })
+    }
+
+    fn write(&mut self, offset: u32, value: u32) -> bool {
+        self.fp.write(offset, value)
+    }
+}
+
+mod m7;
+pub use m7::CortexM7r1p1Scs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
@@ -729,6 +780,10 @@ impl<C: MainlineChip> Scs<C> {
     /// Write a word system register.
     pub fn write(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         let offset = address.wrapping_sub(BASE);
+        if let Some(reason) = C::Core::unsupported_write(offset, value) {
+            self.unsupported = Some(reason);
+            return Ok(());
+        }
         match offset {
             0xdfc => self.demcr = value & (1 << 24),
             0xd04 => {
@@ -767,7 +822,7 @@ impl<C: MainlineChip> Scs<C> {
                 if value & (1 << 8) != 0 {
                     self.unsupported = Some("unsupported: CCR.BFHFNMIGN=1");
                 }
-                self.ccr = value & 0x31b;
+                self.ccr = (value & 0x31b) | C::Core::extra_ccr_bits(value);
             }
             0xd18..=0xd20 if offset & 3 == 0 => {
                 self.shpr[((offset - 0xd18) / 4) as usize] = value
@@ -838,31 +893,31 @@ impl<C: MainlineChip> Scs<C> {
     }
 }
 
-impl<C: MainlineChip<Core = CortexM4r0p1Scs>> Scs<C> {
+impl<C: MainlineChip<Core: FpCore>> Scs<C> {
     /// Supply lazy FP stacking configuration to the core.
     #[doc(hidden)]
     pub fn fpccr(&self) -> u32 {
-        self.core.fpccr
+        self.core.fp().fpccr
     }
     /// Keep lazy FP state synchronized after exception return.
     #[doc(hidden)]
     pub fn set_lspact_local(&mut self, active: bool) {
-        self.core.fpccr = (self.core.fpccr & !1) | u32::from(active);
+        self.core.fp_mut().fpccr = (self.core.fp().fpccr & !1) | u32::from(active);
     }
     /// Preserve ARMv7-M lazy FP capture state.
     #[doc(hidden)]
     pub fn record_lazy_fp(&mut self, address: u32, bits: u32) {
-        self.core.fpcar = address;
-        self.core.fpccr = (self.core.fpccr & !0x0000_017b) | (bits & 0x0000_017a) | 1;
+        self.core.fp_mut().fpcar = address;
+        self.core.fp_mut().fpccr = (self.core.fp().fpccr & !0x0000_017b) | (bits & 0x0000_017a) | 1;
     }
 }
 
-impl<C: MainlineChip<Core = CortexM4r0p1Scs>> LazyFpContext for Scs<C> {
+impl<C: MainlineChip<Core: FpCore>> LazyFpContext for Scs<C> {
     fn lspact(&self) -> bool {
-        self.core.fpccr & 1 != 0
+        self.core.fp().fpccr & 1 != 0
     }
     fn set_lspact(&mut self, active: bool) {
-        self.core.fpccr = (self.core.fpccr & !1) | u32::from(active);
+        self.set_lspact_local(active);
     }
 }
 
@@ -1053,3 +1108,6 @@ pub(crate) mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod m7_tests;

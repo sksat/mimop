@@ -1,0 +1,173 @@
+use super::{tests::TestChip, *};
+use essiun_core::bus::MockBus;
+use essiun_cortex_m::mainline::{CortexM7, execute::execute_one};
+
+type M7 = Scs<TestChip<CortexM7r1p1Scs>>;
+const CCR: u32 = BASE + 0xd14;
+const CCSIDR: u32 = BASE + 0xd80;
+const CSSELR: u32 = BASE + 0xd84;
+
+#[test]
+fn reset_and_read_only_registers() {
+    let mut scs = M7::new();
+    for (offset, reset) in [
+        (0x008, 0),
+        (0xd14, 0x0004_0200),
+        (0xd28, 0),
+        (0xd2c, 0),
+        (0xd34, 0),
+        (0xd38, 0),
+        (0xd84, 0),
+        (0xd88, 0),
+        (0xf34, 0xc000_0000),
+        (0xf38, 0),
+        (0xf3c, 0),
+        (0xf90, 0x39),
+        (0xf94, 0x41),
+        (0xf98, 0xb),
+        (0xf9c, 0),
+        (0xfa0, 0),
+    ] {
+        assert_eq!(scs.read(BASE + offset), Ok(reset), "{offset:#x}");
+    }
+    for (offset, reset) in [
+        (0xd00, 0x411f_c271),
+        (0xd3c, 0),
+        (0xd78, 0x0900_0003),
+        (0xd7c, 0x8303_c003),
+        (0xd80, 0xf00f_e019),
+        (0xf40, 0x1011_0221),
+        (0xf44, 0x1200_0011),
+        (0xf48, 0x40),
+        (0xfa8, 0),
+    ] {
+        assert_eq!(scs.read(BASE + offset), Ok(reset));
+        scs.write(BASE + offset, !reset).unwrap();
+        assert_eq!(scs.read(BASE + offset), Ok(reset));
+    }
+    assert_eq!(scs.take_unsupported(), None);
+}
+
+#[test]
+fn cmsis_cache_enable_uses_reported_geometry() {
+    let mut scs = M7::new();
+    let mut cpu = CpuState::<CortexM7>::default();
+    let mut code = MockBus::new(0, 4);
+    code.load(0, &[0xbf, 0xf3, 0x4f, 0x8f]); // DSB SY
+    for selector in 2..16 {
+        scs.write(CSSELR, 0xffff_fff0 | selector).unwrap();
+        assert_eq!(scs.read(CSSELR), Ok(selector));
+        assert_eq!(scs.read(CCSIDR), Ok(0));
+    }
+    for (selector, id, sets, ways) in [(0, 0xf00f_e019, 128, 4), (1, 0xf01f_e009, 256, 2)] {
+        scs.write(CSSELR, selector).unwrap();
+        cpu.set_pc(0);
+        execute_one(&mut cpu, &mut code, &()).unwrap();
+        let cache = scs.read(CCSIDR).unwrap();
+        assert_eq!(cache, id);
+        let last_set = (cache >> 13) & 0x7fff;
+        let last_way = (cache >> 3) & 0x3ff;
+        assert_eq!(
+            (last_set + 1, last_way + 1, 16 << (cache & 7)),
+            (sets, ways, 32)
+        );
+        if selector == 0 {
+            for set in (0..=last_set).rev() {
+                for way in (0..=last_way).rev() {
+                    scs.write(BASE + 0xf60, (set << 5) | (way << 30)).unwrap();
+                }
+            }
+        } else {
+            scs.write(BASE + 0xf50, 0).unwrap();
+        }
+        scs.write(CCR, scs.ccr() | (1 << (16 + selector))).unwrap();
+        assert_eq!(
+            scs.read(CCR),
+            Ok(if selector == 0 { 0x50200 } else { 0x70200 })
+        );
+    }
+    scs.write(CCR, 0x21b).unwrap();
+    assert_eq!(scs.read(CCR), Ok(0x4021b));
+    assert_eq!(scs.take_unsupported(), None);
+    scs.write(CCR, 0x300).unwrap();
+    assert_eq!(scs.take_unsupported(), Some("unsupported: CCR.BFHFNMIGN=1"));
+    scs.write(CCR, 0).unwrap();
+    assert_eq!(scs.take_unsupported(), Some("unsupported: CCR.STKALIGN=0"));
+}
+
+#[test]
+fn maintenance_preserves_fp_cache_and_interrupt_state() {
+    let mut scs = M7::new();
+    scs.write(CSSELR, 1).unwrap();
+    scs.write(CCR, 0x70200).unwrap();
+    scs.write(BASE + 0xf3c, u32::MAX).unwrap();
+    scs.nvic.write(BASE + 0xf00, 3).unwrap();
+    for offset in [
+        0xf50, 0xf58, 0xf5c, 0xf60, 0xf64, 0xf68, 0xf6c, 0xf70, 0xf74, 0xf78,
+    ] {
+        assert_eq!(scs.read(BASE + offset), Ok(0));
+        scs.write(BASE + offset, u32::MAX).unwrap();
+        assert_eq!(scs.read(BASE + offset), Ok(0));
+    }
+    assert!(scs.nvic.is_pending(3));
+    assert_eq!(scs.read(CCSIDR), Ok(0xf01f_e009));
+    assert_eq!(scs.ccr(), 0x70200);
+    assert_eq!(scs.read(BASE + 0xf3c), Ok(0x07c0_0000));
+    assert_eq!(scs.take_unsupported(), None);
+}
+
+#[test]
+fn control_masks_and_unsupported_disable() {
+    let mut scs = M7::new();
+    for (offset, expected) in [
+        (0x008, 0x1fff_fc04),
+        (0xf90, 0x3f),
+        (0xf94, 0x47),
+        (0xf98, 0xb),
+        (0xf9c, 7),
+        (0xfa0, 0xffff),
+    ] {
+        scs.write(BASE + offset, u32::MAX).unwrap();
+        assert_eq!(scs.read(BASE + offset), Ok(expected));
+    }
+    assert_eq!(scs.take_unsupported(), None);
+    for (offset, fixed) in [(0xf90, 0x39), (0xf94, 0x41), (0xf98, 0xb)] {
+        scs.write(BASE + offset, 1).unwrap();
+        assert_eq!(scs.read(BASE + offset), Ok(fixed));
+        assert_eq!(scs.take_unsupported(), None);
+    }
+    for (offset, name) in [(0xf90, "ITCMCR"), (0xf94, "DTCMCR"), (0xf98, "AHBPCR")] {
+        scs.write(BASE + offset, 0).unwrap();
+        assert!(scs.has_control_request());
+        assert!(scs.take_unsupported().unwrap().contains(name));
+        assert_eq!(scs.read(BASE + offset).unwrap() & 1, 1);
+    }
+}
+
+#[test]
+fn mpu_access_reaches_unmodelled_silicon_path() {
+    let mut scs = M7::new();
+    for address in (BASE + 0xd90..=BASE + 0xdb8).step_by(4) {
+        assert_eq!(scs.read(address), Err(BusError::Unmapped { address }));
+        assert_eq!(scs.write(address, 0), Err(BusError::Unmapped { address }));
+    }
+}
+
+#[test]
+fn lazy_fp_entry_and_pop() {
+    let mut scs = M7::new();
+    let mut cpu = CpuState::<CortexM7>::default();
+    scs.write(BASE + 0xd88, u32::MAX).unwrap();
+    assert_eq!(scs.read(BASE + 0xd88), Ok(0x00f0_0000));
+    cpu.set_control(4);
+    let (lazy, capture) = CortexM7r1p1Scs::prepare_entry(&cpu, &scs, 256);
+    assert!(lazy);
+    CortexM7r1p1Scs::finish_entry(&mut scs, capture, Some(0x2000_0100));
+    assert_eq!(scs.read(BASE + 0xf38), Ok(0x2000_0100));
+    assert_eq!(scs.fpccr(), 0xc000_0019);
+    let mut pop = CortexM7r1p1Scs::begin_pop(&scs);
+    assert!(pop.lspact());
+    pop.set_lspact(false);
+    CortexM7r1p1Scs::finish_pop(&mut scs, pop);
+    assert_eq!(scs.fpccr(), 0xc000_0018);
+}
