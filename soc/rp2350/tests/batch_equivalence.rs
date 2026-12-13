@@ -2953,20 +2953,6 @@ fn paced_uart_tx(port: usize, poll: bool) -> Rp2350System {
     if !poll {
         uart.write(0, b'Y' as u32);
     }
-    if poll {
-        let base = if port == 0 {
-            0x4007_0000u32
-        } else {
-            0x4007_8000u32
-        };
-        let code = [0x4802u16, 0x6981, 0x2201, 0x4211, 0xD1FB, 0xBE00];
-        let mut bytes = Vec::new();
-        for halfword in code {
-            bytes.extend_from_slice(&halfword.to_le_bytes());
-        }
-        bytes.extend_from_slice(&base.to_le_bytes());
-        sys.bus.sram_mut().load(0x2000_0000, &bytes);
-    }
     sys
 }
 
@@ -2986,19 +2972,191 @@ fn uart_tx_wire_deadline_interrupts_quiet_window_on_both_ports() {
 
 #[test]
 fn uart_tx_busy_poll_observes_frame_completion_on_both_ports() {
-    for port in 0..2 {
-        let a = paced_uart_tx(port, true);
-        compare(a, paced_uart_tx(port, true));
-        let mut polled = paced_uart_tx(port, true);
-        polled.run_until(Tick(3000));
-        assert!(polled.is_halted());
-        let fr = if port == 0 {
-            polled.periph.uart0.read(0x18)
-        } else {
-            polled.periph.uart1.read(0x18)
+    for (port, base) in [0x4007_0000, 0x4007_8000].into_iter().enumerate() {
+        // LDR / LDRB / LDRH r1,[r0]; TST r1,r2; BNE loop; BKPT
+        for (ldr, alias, mask) in [(0x6801, 0, 1), (0x7801, 0, 32), (0x8801, 0x2000, 32)] {
+            let make = || {
+                let mut sys = paced_uart_tx(port, true);
+                let uart = if port == 0 {
+                    &mut sys.periph.uart0
+                } else {
+                    &mut sys.periph.uart1
+                };
+                uart.commit_due_tx(0);
+                if mask == 32 {
+                    // Keep TXFF high until X leaves the shift register.
+                    uart.write(0, b'Y' as u32);
+                }
+                assert_ne!(uart.read(0x18) & mask, 0);
+                load(&[ldr, 0x4211, 0xD1FC, 0xBE00], 0x2000_0000, &mut sys);
+                cpu(&mut sys, 0).reg.r[0] = base + alias + 0x18;
+                cpu(&mut sys, 0).reg.r[2] = mask;
+                sys
+            };
+            compare(make(), make());
+            compare_every_tick_n(make, 510);
+            let mut sys = make();
+            sys.run_until(Tick(510));
+            assert!(sys.is_halted());
+            assert_eq!(reg(&mut sys, 0, 1) & mask, 0);
+            assert_ne!(reg(&mut sys, 0, 1) & (1 << 7), 0);
+            assert!(sys.fused_ticks() > 480);
+            assert!(sys.batch_exits() <= 1, "exits {}", sys.batch_exits());
+        }
+    }
+}
+
+#[test]
+fn uart_clock_refresh_breaks_poll_window_once() {
+    let make = || {
+        let mut sys = parked_loop();
+        for (addr, value) in [(0x4004_800c, 1), (0x4004_8000, 0x00fa_baa0)] {
+            essiun_rp2350::sysctrl::write(&mut sys.periph, addr, value, WriteKind::Normal, 0);
+        }
+        assert_eq!(sys.periph.sysctrl.xosc.stable_at(), Some(3200));
+        for _ in 0..3180 {
+            sys.step_one();
+        }
+        load(&[0x6801, 0xE7FD], 0x2000_0400, &mut sys);
+        cpu(&mut sys, 0).reg.set_pc(0x2000_0400);
+        cpu(&mut sys, 0).reg.r[0] = 0x4007_0018;
+        sys
+    };
+    check(make, 40);
+    let mut sys = make();
+    sys.run_until(Tick(3220));
+    assert_eq!(sys.batch_exits(), 1);
+}
+
+#[test]
+fn destructive_reads_exit_poll_window() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for addr in [0x4007_0000, 0xe000_e010, 0xd000_0058] {
+        let make = || {
+            let mut sys = Rp2350System::new();
+            match addr {
+                0x4007_0000 => {
+                    sys.periph.uart0.inject_rx(42);
+                }
+                0xe000_e010 => {
+                    sys.scs0.systick_write(SYST_RVR, 9, 0);
+                    sys.scs0
+                        .systick_write(SYST_CSR, csr::ENABLE | csr::CLKSOURCE, 0);
+                }
+                _ => {
+                    // ROM-flash permits a settled, masked FIFO IRQ inside a window.
+                    sys.set_boot_mode(BootMode::RomFlash(rom_flash_pwm_rom(false)))
+                        .unwrap();
+                    cpu(&mut sys, 1).reg.set_pc(0x180);
+                    sys.dispatch_sio_fifo_write_for_test(1, 42);
+                }
+            }
+            load(&fused_prefix(vec![0x6801, 0xE7FE]), 0x2000_0000, &mut sys);
+            cpu(&mut sys, 0).reg.set_pc(0x2000_0000);
+            cpu(&mut sys, 0).reg.r[0] = addr;
+            sys
         };
-        assert_eq!(fr & 1, 0);
-        assert_ne!(fr & (1 << 7), 0);
+        check(make, 18);
+        let mut sys = make();
+        sys.run_until(Tick(18));
+        assert_eq!(sys.batch_exits(), 1, "{addr:#x}");
+        let value = reg(&mut sys, 0, 1);
+        match addr {
+            0xe000_e010 => {
+                assert_ne!(value & csr::COUNTFLAG, 0);
+                assert_eq!(sys.scs0.systick_read(SYST_CSR, 18) & csr::COUNTFLAG, 0);
+            }
+            0x4007_0000 => {
+                assert_eq!(value, 42);
+                assert_ne!(sys.periph.uart0.read(0x18) & (1 << 4), 0);
+            }
+            _ => {
+                assert_eq!(value, 42);
+                assert_eq!(sys.periph.sio.read(0, 0x50) & 1, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn timer_raw_poll_stays_in_window_across_alarm() {
+    for (base, irq) in [
+        (0x400b_0000, false),
+        (0x400b_8000, false),
+        (0x400b_0000, true),
+    ] {
+        let make = || {
+            // LDR r1,[r0]; CMP r1,#4; BLO loop; BKPT
+            let mut sys = single(&[0x6801, 0x2904, 0xD3FC, 0xBE00], |s| {
+                cpu(s, 0).reg.r[0] = base + 0x28;
+            });
+            if irq {
+                sys.nvic0.write_reg(0x100, 1);
+                sys.periph.timer0.write(Tick(0), 0x40, 1);
+                sys.periph.timer0.write(Tick(0), 0x10, 2);
+                load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+                vector(&mut sys, 16, 0x2000_0200);
+            }
+            sys
+        };
+        compare_every_tick_n(make, 610);
+        let mut sys = make();
+        sys.run_until(Tick(610));
+        assert!(sys.is_halted());
+        assert_eq!(reg(&mut sys, 0, 1), 4);
+        assert_eq!(sys.bus.sram().read32(PROBES[0]), Some(u32::from(irq)));
+        assert!(sys.batch_exits() < 6, "exits {}", sys.batch_exits());
+        assert!(sys.fused_ticks() > 400);
+    }
+}
+
+#[test]
+fn timer_latched_poll_stays_in_window_across_wrap() {
+    let make = || {
+        // TIMELR at tick 149, TIMEHR at 150 must still see the old high word.
+        let mut code = vec![0xbf00; 149];
+        code.extend([0x68c1, 0x6882, 0x2a01, 0xd1fb, 0xbe00]);
+        single(&code, |s| {
+            cpu(s, 0).reg.r[0] = 0x400b_2000;
+            s.periph.timer0.write(Tick(0), 0x04, u32::MAX);
+        })
+    };
+    compare_every_tick_n(make, 160);
+    let mut sys = make();
+    sys.run_until(Tick(152));
+    assert_eq!(reg(&mut sys, 0, 1), u32::MAX);
+    assert_eq!(reg(&mut sys, 0, 2), 0);
+    assert_eq!(sys.batch_exits(), 0);
+    sys.run_until(Tick(160));
+    assert!(sys.is_halted());
+    assert_eq!(reg(&mut sys, 0, 2), 1);
+}
+
+#[test]
+fn fifo_status_poll_stays_in_window_until_peer_push() {
+    // LDR r2,[r0,#0x50]; LSRS r2,#1; BCC loop; BKPT
+    let poll = [0x6d02, 0x0852, 0xd3fc, 0xbe00];
+    for peer in [false, true] {
+        let make = || {
+            let mut sys = if peer {
+                let mut push = vec![0xbf00; 120];
+                push.extend([0x6541, 0xe7fe]);
+                dual(&poll, &push, |s| {
+                    cpu(s, 1).reg.r[0] = 0xd000_0000;
+                    cpu(s, 1).reg.r[1] = 42;
+                })
+            } else {
+                single(&poll, |_| {})
+            };
+            cpu(&mut sys, 0).reg.r[0] = 0xd000_0000;
+            sys
+        };
+        check(make, 130);
+        let mut sys = make();
+        sys.run_until(Tick(130));
+        assert_eq!(sys.is_halted(), peer);
+        assert_eq!(sys.batch_exits(), u64::from(peer));
+        assert!(sys.fused_ticks() + sys.fused_dual_ticks() >= 118);
     }
 }
 
@@ -4974,7 +5132,7 @@ fn halting_cpu_error_inside_batch() {
 }
 
 /// `run_until` backs off from windows on firmware that touches MMIO on two
-/// of every three ticks (each core polls TIMER0 TIMERAWL: `ldr r1,[r5];
+/// of every three ticks (each core polls TIMER0 INTR: `ldr r1,[r5];
 /// adds r2,#1; b <ldr>`, core 1 one tick behind), where a batch skips at
 /// most one settle, but keeps batching when only core 0 polls (two quiet
 /// ticks per batch). Both stay equivalent to `step_one`.
@@ -4988,7 +5146,7 @@ fn short_batches_back_off() {
         let make = || {
             dual(&POLL, if both_poll { &LATE_POLL } else { &[0xE7FE] }, |s| {
                 for core in 0..2 {
-                    cpu(s, core).reg.r[5] = 0x400B_0028;
+                    cpu(s, core).reg.r[5] = 0x400B_003C;
                 }
             })
         };

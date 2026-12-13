@@ -218,13 +218,17 @@ impl SysCtrl {
         uart0.set_ref_clk_hz(hz);
         uart1.set_ref_clk_hz(hz);
     }
+    pub(crate) fn uart_clock_refresh_due(&self, now: u64) -> bool {
+        self.uart_clock_refresh_at.is_some_and(|tick| now >= tick)
+    }
+
     pub fn refresh_uart_clock_if_due(
         &mut self,
         uart0: &mut crate::uart::Uart,
         uart1: &mut crate::uart::Uart,
         now: u64,
     ) {
-        if self.uart_clock_refresh_at.is_some_and(|tick| now >= tick) {
+        if self.uart_clock_refresh_due(now) {
             self.update_uart_clock(uart0, uart1, now);
         }
     }

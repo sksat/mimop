@@ -950,6 +950,25 @@ impl Peripherals {
         }
     }
 
+    // The bus has the instruction's tick. Wire events bound the window, and
+    // FIFO changes (including ROM replies) require an escaping access, so
+    // these reads see step_one's state. Settle ignores TIMELR's high latch.
+    // A due clock refresh can move the wire deadline computed at entry.
+    fn window_local_read(&self, region: &MmioRegion, tick: Tick) -> bool {
+        use crate::timer::{REG_TIMEHR, REG_TIMELR, REG_TIMERAWH, REG_TIMERAWL};
+        match region {
+            MmioRegion::Uart { offset, .. } => {
+                *offset != 0 && !self.sysctrl.uart_clock_refresh_due(tick.0)
+            }
+            MmioRegion::Timer {
+                offset: REG_TIMEHR | REG_TIMELR | REG_TIMERAWH | REG_TIMERAWL,
+                ..
+            }
+            | MmioRegion::Sio { offset: 0x050 } => true,
+            _ => false,
+        }
+    }
+
     fn refresh_uart_clock_if_due(&mut self, now: u64) {
         self.sysctrl
             .refresh_uart_clock_if_due(&mut self.uart0, &mut self.uart1, now);
@@ -5098,13 +5117,13 @@ impl Rp2350System {
     /// - `limit`;
     /// - each timer's alarm `next_due`, rounded down by one microsecond
     ///   (`next_due` reports whole microseconds);
-    /// - each UART's next paced RX deadline;
+    /// - each UART's next wire event (TX, RX or RX timeout);
     /// - each running core's SysTick `next_fire`;
     /// - each routed PIO IRQ deadline, when routing exists.
     ///
     /// There is deliberately no length cap: every other state that could
     /// change what a settle does either is one of those deadlines or ends
-    /// the window by a `batch_break` (CPU MMIO, including PPB, faults and
+    /// the window by a `batch_break` (non-local CPU MMIO, faults and
     /// errors, exception entry/return, and DMA escape). WFE / WFI / SEV do
     /// not end the window: window entry excludes pending/asserted IRQs and
     /// every deadline that could raise one, so nothing inside the window
@@ -6252,7 +6271,9 @@ struct BusEffects {
     /// and must be woken from any WFE waiting on a `multicore_fifo_push_blocking`-
     /// style spin. Consumed by step_core.
     fifo_drained: bool,
-    /// Any access to a peripheral or control register ends a CPU-only run.
+    /// Any peripheral or control register access that is not window-local
+    /// (`Peripherals::window_local_read`, PIO locality) ends a CPU-only run.
+    /// Sticky across an instruction's accesses.
     mmio_accessed: bool,
     /// A pollable PIO status register was read; arms the fast-forward on the
     /// next quiet window.
@@ -6333,7 +6354,7 @@ impl<'a, L> SystemBus<'a, L> {
             return Some(pio.cpu_read(offset));
         }
         let region = decode_mmio(address);
-        self.effects.mmio_accessed = true;
+        self.effects.mmio_accessed |= !self.periph.window_local_read(&region, self.tick);
         match region {
             MmioRegion::Sio { offset } => {
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
@@ -8248,6 +8269,42 @@ mod tests {
                 write_kind: WriteKind::Normal,
             }
         ));
+    }
+
+    #[test]
+    fn window_local_read_classification() {
+        let mut sys = Rp2350System::new();
+        let local = |addr| sys.periph.window_local_read(&decode_mmio(addr), Tick(0));
+        for alias in [0, 0x1000, 0x2000, 0x3000] {
+            for base in [UART0_BASE, UART1_BASE] {
+                for offset in [0, 1, 4, 0x18, 0x19, 0x40, 0xffc] {
+                    assert_eq!(local(base + alias + offset), offset != 0);
+                }
+            }
+            for base in [TIMER0_BASE, TIMER1_BASE] {
+                for offset in 0..=0x48 {
+                    assert_eq!(
+                        local(base + alias + offset),
+                        matches!(offset, 8 | 12 | 0x24 | 0x28)
+                    );
+                }
+            }
+        }
+        for offset in [0, 4, 0x50, 0x51, 0x52, 0x54, 0x58, 0x100] {
+            assert_eq!(local(SIO_BASE + offset), offset == 0x50);
+        }
+        assert!(!local(0xe000_e010));
+        // Sub-word routes classify the containing word, including UARTDR lanes.
+        for addr in [UART0_BASE + 1, TIMER0_BASE + 0x29, SIO_BASE + 0x52] {
+            assert_eq!(local(addr & !3), addr != UART0_BASE + 1);
+        }
+
+        sysbus_write32(&mut sys, 0x4004_800c, 1);
+        sysbus_write32(&mut sys, 0x4004_8000, 0x00fa_baa0);
+        let fr = decode_mmio(UART1_BASE + 0x18);
+        assert!(sys.periph.window_local_read(&fr, Tick(3199)));
+        assert!(!sys.periph.window_local_read(&fr, Tick(3200)));
+        assert!(!sys.periph.window_local_read(&fr, Tick(3201)));
     }
 
     #[test]
