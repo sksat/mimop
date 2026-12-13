@@ -18,6 +18,8 @@ use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
 use essiun_nucleo_f411re::NucleoF411reSystem;
+use essiun_nucleo_f446re::NucleoF446reSystem;
+use essiun_nucleo_g071rb::NucleoG071rbSystem;
 use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -50,6 +52,8 @@ web_fingerprint!(
     XiaoRp2350System,
     ArduinoUnoSystem,
     NucleoF411reSystem,
+    NucleoF446reSystem,
+    NucleoG071rbSystem,
     BluePillSystem
 );
 
@@ -80,6 +84,16 @@ impl WebBootState for ArduinoUnoSystem {
     }
 }
 impl WebBootState for NucleoF411reSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoF446reSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoG071rbSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -270,10 +284,12 @@ impl WebSystem {
             }
             "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
             "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
+            "nucleo-f446re" => Box::new(NucleoF446reSystem::new()),
+            "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"blue-pill\""
                 ));
             }
         };
@@ -1153,6 +1169,8 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
             "blue-pill",
         ] {
             let mut source = WebSystem::new(name).unwrap();
@@ -1160,6 +1178,8 @@ mod tests {
                 "pico" | "xiao-rp2040" => BLINK_ELF.as_ref(),
                 "blue-pill" => BLUE_PILL_HELLO_ELF.as_ref(),
                 "nucleo-f411re" => NUCLEO_HELLO_ELF.as_ref(),
+                "nucleo-f446re" => F446_HELLO_ELF.as_ref(),
+                "nucleo-g071rb" => G071_HELLO_ELF.as_ref(),
                 _ => None,
             };
             if let Some(image) = firmware {
@@ -1313,6 +1333,8 @@ mod tests {
             ("xiao-rp2350", (1u64 << 30) - 1, false),
             ("arduino-uno", (1u64 << 23) - 1, true),
             ("nucleo-f411re", u64::MAX, true),
+            ("nucleo-f446re", u64::MAX, true),
+            ("nucleo-g071rb", u64::MAX, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -1321,7 +1343,7 @@ mod tests {
             assert_eq!(caps["gpioDriveLo"], mask as u32, "{name}");
             assert_eq!(caps["gpioDriveHi"], (mask >> 32) as u32, "{name}");
             assert_eq!(caps["reset"], reset, "{name}");
-            if name == "nucleo-f411re" {
+            if name.starts_with("nucleo-") {
                 assert_eq!(caps["buttons"], serde_json::json!(["B1"]));
                 assert_eq!(caps["uartPorts"], 1);
             }
@@ -1352,36 +1374,41 @@ mod tests {
 
     #[test]
     fn adc_inputs_obey_capabilities_and_round_trip_millivolts() {
-        for (name, channels) in [
-            ("pico", 4),
-            ("xiao-rp2040", 4),
-            ("arduino-uno", 6),
-            ("pico2", 4),
-            ("xiao-rp2350", 3),
-            ("nucleo-f411re", 16),
-            ("blue-pill", 10),
+        for (name, mask, max_mv) in [
+            ("pico", 0b1111u32, 5000),
+            ("xiao-rp2040", 0b1111, 5000),
+            ("arduino-uno", 0b11_1111, 5000),
+            ("pico2", 0b1111, 5000),
+            ("xiao-rp2350", 0b111, 5000),
+            ("nucleo-f411re", 0xffff, 3300),
+            ("nucleo-f446re", 0xffff, 3300),
+            ("nucleo-g071rb", 0x7_8fff, 3300),
+            ("blue-pill", 0x03ff, 3300),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
-            for channel in 0..channels {
+            let caps: serde_json::Value =
+                serde_json::from_str(&sys.input_capabilities_json()).unwrap();
+            assert_eq!(caps["adcChannels"], mask, "{name}");
+            for channel in 0..32 {
+                if mask & (1 << channel) == 0 {
+                    assert!(
+                        sys.set_adc_millivolts(channel, 1).is_err(),
+                        "{name} ADC{channel}"
+                    );
+                    continue;
+                }
                 for mv in [0, 1, 1650, 3300, 5000] {
-                    #[cfg(feature = "scenario")]
-                    let expected = if matches!(name, "nucleo-f411re" | "blue-pill") {
-                        mv.min(3300)
-                    } else {
-                        mv
-                    };
                     assert!(
                         sys.set_adc_millivolts(channel, mv).is_ok(),
                         "{name} ADC{channel}"
                     );
-                    #[cfg(feature = "scenario")]
                     assert_eq!(
-                        sys.scenario_board_ref().host_adc_millivolts(channel),
-                        Some(expected)
+                        sys.board.host_adc_millivolts(channel),
+                        Some(mv.min(max_mv)),
+                        "{name} ADC{channel}"
                     );
                 }
             }
-            assert!(sys.set_adc_millivolts(channels, 1).is_err(), "{name}");
             assert!(sys.set_adc_millivolts(32, 1).is_err(), "{name}");
         }
     }
@@ -1413,19 +1440,26 @@ mod tests {
 
     #[test]
     fn reset_and_button_follow_board_contracts() {
-        for name in ["pico", "arduino-uno", "nucleo-f411re", "blue-pill"] {
+        for name in [
+            "pico",
+            "arduino-uno",
+            "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
+            "blue-pill",
+        ] {
             assert!(
                 WebSystem::new(name).unwrap().board_reset().is_ok(),
                 "{name}"
             );
         }
         assert!(WebSystem::new("pico2").unwrap().board_reset().is_err());
-        assert!(
-            WebSystem::new("nucleo-f411re")
-                .unwrap()
-                .set_button("B1", true)
-                .is_ok()
-        );
+        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+            let mut sys = WebSystem::new(name).unwrap();
+            assert_eq!(sys.board.pin_by_name("B1"), Some(32 + 13), "{name}");
+            sys.set_button("B1", true).unwrap();
+            sys.set_button("B1", false).unwrap();
+        }
         assert!(
             WebSystem::new("pico")
                 .unwrap()
@@ -1793,6 +1827,8 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -1826,6 +1862,19 @@ mod tests {
         )
     });
 
+    static F446_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+        firmware::build_f446_asm(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f446re"),
+            "hello",
+        )
+    });
+    static G071_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+        firmware::build_m0plus_asm(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-g071rb"),
+            "hello",
+        )
+    });
+
     macro_rules! require_elf {
         ($elf:expr) => {
             match $elf.as_ref() {
@@ -1838,6 +1887,45 @@ mod tests {
                 }
             }
         };
+    }
+
+    fn check_nucleo_hello(name: &str, elf: &[u8], banner: &[u8]) {
+        let mut sys = WebSystem::new(name).unwrap();
+        sys.load_elf(elf).unwrap();
+        let mut edges = 0;
+        let mut previous = sys.led_on().unwrap();
+        for _ in 0..100 {
+            sys.run_slice(1000);
+            let on = sys.led_on().unwrap();
+            if on != previous {
+                edges += 1;
+                previous = on;
+            }
+        }
+        assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+        assert_eq!(sys.drain_uart_tx(0), banner);
+        for port in 1..=3 {
+            assert!(sys.drain_uart_tx(port).is_empty());
+        }
+        assert!(edges >= 2, "{name}: {edges} LED edges");
+    }
+
+    #[test]
+    fn nucleo_f446re_hello_uart_and_ld2() {
+        check_nucleo_hello(
+            "nucleo-f446re",
+            require_elf!(F446_HELLO_ELF),
+            b"Hello, Nucleo!\r\n",
+        );
+    }
+
+    #[test]
+    fn nucleo_g071rb_hello_uart_and_ld4() {
+        check_nucleo_hello(
+            "nucleo-g071rb",
+            require_elf!(G071_HELLO_ELF),
+            b"Hello from G071\r\n",
+        );
     }
 
     #[test]
@@ -2048,12 +2136,14 @@ mod tests {
     }
 
     #[test]
-    fn gpio_snapshot_json_nucleo_f411re_has_hi_and_lo_keys() {
-        let sys = WebSystem::new("nucleo-f411re").unwrap();
-        assert_eq!(
-            sys.gpio_snapshot_json(),
-            r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
-        );
+    fn gpio_snapshot_json_nucleo_has_hi_and_lo_keys() {
+        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+            let sys = WebSystem::new(name).unwrap();
+            assert_eq!(
+                sys.gpio_snapshot_json(),
+                r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
+            );
+        }
     }
 
     #[test]
@@ -2079,6 +2169,8 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
             "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
@@ -2138,6 +2230,8 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2247,6 +2341,8 @@ mod tests {
             "xiao-rp2350",
             "arduino-uno",
             "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();

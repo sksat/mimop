@@ -109,7 +109,8 @@ impl EmulatorBridge {
     /// Create a new emulator for the given board.
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
-    /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"blue-pill"`.
+    /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"nucleo-f446re"`,
+    /// `"nucleo-g071rb"`, `"blue-pill"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -864,10 +865,12 @@ mod tests {
     }
 
     #[test]
-    fn drain_uart_tx_string_nucleo_f411re_port1_is_empty() {
-        let mut bridge = EmulatorBridge::new("nucleo-f411re").unwrap();
-        assert_eq!(bridge.drain_uart_tx_string(0), "");
-        assert_eq!(bridge.drain_uart_tx_string(1), "");
+    fn drain_uart_tx_string_nucleo_port1_is_empty() {
+        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+            let mut bridge = EmulatorBridge::new(name).unwrap();
+            assert_eq!(bridge.drain_uart_tx_string(0), "");
+            assert_eq!(bridge.drain_uart_tx_string(1), "");
+        }
     }
 
     #[test]
