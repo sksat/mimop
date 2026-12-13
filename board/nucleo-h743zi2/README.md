@@ -36,3 +36,15 @@ arm-none-eabi-gcc and newlib nano/libm. The HAL DMA example uses deterministic
 RNG test data. The EXTI test connects B1 to PC5 with a simulated jumper.
 The upstream fractional PLL example requests out-of-range Q/R dividers on
 rev V, so a companion fixture checks PLL2P with those outputs omitted.
+
+The local HAL `cache480` fixture enables both caches through cortex-m,
+selects VOS0 at 480 MHz, prints on the VCP and blinks LD1 with SysTick.
+The `firmware-embassy` workspace uses embassy-stm32 0.6.0 and AXI SRAM.
+`blinky` and `blinky480` use TIM2 for 10 ms delays at 64 and 480 MHz.
+`button_exti` toggles LD1 on each B1 press. `usart` and `usart_dma` send
+`hello` and echo incoming bytes at 115200 baud. The DMA example uses
+DMA1 streams 0 (TX) and 1 (RX). Tests check defmt timestamps over RTT,
+VCP frame times, LD1 transitions and WFE fast-forwarding.
+
+The icount workload `stm32h743/fp64_loop/run_until` runs 2,000,000 ticks
+of exact double-precision arithmetic and signed integer conversions.

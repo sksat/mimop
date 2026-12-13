@@ -230,12 +230,17 @@ silicon yet (hardware-in-the-loop testing is planned).
   support update interrupts, with compare and PWM on channel-equipped timers.
   Tests cover ST's GCC startup and SystemInit, CMSIS 6 cache operations,
   newlib double math, stm32h7xx-hal 0.16.0 and FreeRTOS (ARM_CM7/r0p1).
+- Embassy STM32 0.6.0 examples blink LD1 using TIM2 at both CPU speeds
+  (64 and 480 MHz), await B1 rising edges and echo VCP bytes with blocking
+  or DMA I/O. Tests decode defmt over RTT and check WFE fast-forwarding.
+  The HAL `cache480` example enables both caches before switching to 480 MHz.
 - DMA1 and DMA2 support memory copies and USART RX/TX through DMAMUX1.
   Use AXI SRAM or SRAM1–4 for buffers. ITCM and DTCM cause transfer errors.
   FMC registers support startup configuration. External memory accesses halt.
   The polling RNG returns deterministic test data.
 - FPv5-D16 executes single-precision instructions and bit-exact
-  double-precision arithmetic. MPU accesses halt. Memory is always
+  double-precision arithmetic. The `stm32h743/fp64_loop/run_until` icount
+  workload exercises double arithmetic and integer conversions. MPU accesses halt. Memory is always
   coherent, so missing DMA buffer cache maintenance can go undetected.
   Timer DMA, DMAMUX synchronization and request generators, BDMA, MDMA,
   DMAMUX2, LPTIM and HRTIM remain unsupported.
