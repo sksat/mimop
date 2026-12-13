@@ -100,6 +100,12 @@ impl Stm32h743Bus {
         Some(&self.memory[i][offset..offset + len])
     }
 
+    pub(crate) fn flash_word(&self, address: u32) -> Option<u32> {
+        let offset = address.wrapping_sub(m::FLASH_BASE) as usize;
+        let bytes = self.memory[0].get(offset..)?.first_chunk::<4>()?;
+        Some(u32::from_le_bytes(*bytes))
+    }
+
     pub fn rcc(&self) -> &Rcc {
         &self.rcc
     }

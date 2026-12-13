@@ -276,7 +276,7 @@ impl Stm32h743System {
                         &(),
                         &mut (),
                         &mut self.cache,
-                        &mut DirectFetch,
+                        &mut crate::cpu_bus::FlashFetch,
                         &mut fused,
                     );
                     self.tick = Tick(self.tick.0 + 1);
