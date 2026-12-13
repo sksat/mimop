@@ -1649,7 +1649,7 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 **周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6 と UART4 / 5 / 7 / 8、その割り込みを扱う。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。
 
-EXTI、SYSCFG の EXTICR、TIM / LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA、MDMA、DMA2D、LPUART1、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、FMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+EXTI、SYSCFG の EXTICR、TIM / LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA、MDMA、DMA2D、LPUART1、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、FMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。ただし DMA1 / 2 の stream または BDMA / MDMA の channel の EN、あるいは MDMA の SWRQ を立てる書き込みは lenient でも DMA の種類と stream / channel 番号を示して停止する。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
 **基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。共通の LED 表示は LD1、`leds()` は 3 個をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling で読む。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB のみを走査する。Web UI にはまだ載せない。
 

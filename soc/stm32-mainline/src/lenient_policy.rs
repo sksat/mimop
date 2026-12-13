@@ -17,6 +17,11 @@ pub trait SiliconMap {
     /// Match the CPU bus when resolving diagnostics outside CPU execution.
     const BIT_BAND: bool = true;
 
+    /// Keep unsupported operations on the original unmapped-access halt path.
+    fn reject_write(_address: u32, _width: u8, _value: u32) -> bool {
+        false
+    }
+
     /// The unmodelled device block containing `target`, if any.
     fn unmodelled_block(target: u32) -> Option<PeripheralBlock>;
     /// Whether `target` lies in an unmodelled device slave.
@@ -104,6 +109,9 @@ impl<M: SiliconMap> LenientPolicy for Stm32Policy<M> {
         tick: u64,
         pc: u32,
     ) -> bool {
+        if M::reject_write(address, width, value) {
+            return false;
+        }
         let Some(target) =
             Self::record(store, address, width, tick, pc, MmioAccessDirection::Write)
         else {

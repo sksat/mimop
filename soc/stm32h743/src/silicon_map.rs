@@ -170,9 +170,28 @@ fn feature(address: u32) -> Option<(&'static str, u32)> {
     }
 }
 
-/// Diagnostic for the strict system halt after BusError::Unmapped.
+/// RM0433 DMA_SxCR.EN, BDMA_CCRx.EN and MDMA_CxCR.EN / SWRQ.
+pub(crate) fn dma_control(address: u32) -> Option<(&'static str, u32, u32)> {
+    let (first, stride, count, kind, triggers) = match address {
+        0x4002_0000..=0x4002_03ff => (0x4002_0010, 0x18, 8, "stream", 1),
+        0x4002_0400..=0x4002_07ff => (0x4002_0410, 0x18, 8, "stream", 1),
+        0x5802_5400..=0x5802_57ff => (0x5802_5408, 0x14, 8, "channel", 1),
+        0x5200_0000..=0x5200_0fff => (0x5200_004c, 0x40, 16, "channel", 1 | (1 << 16)),
+        _ => return None,
+    };
+    let offset = (address & !3).checked_sub(first)?;
+    let index = offset / stride;
+    (index < count && offset.is_multiple_of(stride)).then_some((kind, index, triggers))
+}
+
+/// Diagnostic for a system halt after BusError::Unmapped.
 pub fn unmodelled_reason(address: u32) -> Option<String> {
     let (name, base) = feature(address)?;
+    if let Some((kind, index, _)) = dma_control(address) {
+        return Some(format!(
+            "unmodelled silicon {name} {kind} {index} control (DMA transfers unsupported) at {address:#010x}"
+        ));
+    }
     Some(format!(
         "unmodelled silicon {name}+{:#x} at {address:#010x}",
         address - base

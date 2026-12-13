@@ -67,3 +67,66 @@ fn firmware_spi2_access() {
     assert_eq!(lenient.cpu().r[2], 42);
     assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
 }
+
+#[test]
+fn dma_configuration_is_lenient_but_transfers_halt() {
+    use essiun_core::board::MmioPolicy;
+    for (name, first, stride, count, dest, start) in [
+        ("DMA1 stream", 0x4002_0010, 0x18, 8, 0x2400_0000, 1),
+        ("DMA2 stream", 0x4002_0410, 0x18, 8, 0x2400_0000, 1),
+        ("BDMA channel", 0x5802_5408, 0x14, 8, 0x3800_0000, 1),
+        ("MDMA channel", 0x5200_004c, 0x40, 16, 0x2400_0000, 1),
+        ("MDMA channel", 0x5200_004c, 0x40, 16, 0x2400_0000, 1 << 16),
+    ] {
+        for index in 0..count {
+            let cr = first + stride * index;
+            let mut s = program(&[0x6008, 0x680a, 0x600b, 0x2401]);
+            s.cpu_mut().r[0] = 0x40;
+            s.cpu_mut().r[1] = cr;
+            s.cpu_mut().r[3] = start;
+            s.cpu_write32(dest, 0xfeed_beef).unwrap();
+            if index == 0 {
+                let mut strict = s.fork().unwrap();
+                assert!(!strict.step_one());
+                assert!(strict.halt_reason().unwrap().contains(name));
+                assert_eq!(strict.cpu_read32(dest), Ok(0xfeed_beef));
+            }
+            s.set_mmio_policy(MmioPolicy::Lenient);
+            let count_reg = if stride == 0x40 { cr + 8 } else { cr + 4 };
+            for (addr, value) in [
+                (count_reg, 4),
+                (count_reg + 4, dest + 16),
+                (count_reg + 8, dest),
+            ] {
+                s.cpu_write32(addr, value).unwrap();
+                assert_eq!(s.cpu_read32(addr), Ok(value));
+            }
+            assert!(s.step_one() && s.step_one());
+            assert_eq!(s.cpu().r[2], 0x40);
+            assert!(!s.step_one(), "{name} {index}");
+            let reason = s.halt_reason().unwrap();
+            assert!(
+                reason.contains(&format!("{name} {index}")) && reason.contains("transfer"),
+                "{reason}"
+            );
+            assert_eq!(s.cpu().r[4], 0);
+            assert_eq!(s.cpu_read32(dest), Ok(0xfeed_beef));
+            assert_eq!(s.cpu_read32(cr), Ok(0x40));
+        }
+    }
+}
+
+#[test]
+fn mdma_swrq_respects_byte_and_halfword_lanes() {
+    use essiun_core::board::MmioPolicy;
+    for store in [0x7008, 0x8008] {
+        let mut s = program(&[store, store, 0x2401]);
+        s.set_mmio_policy(MmioPolicy::Lenient);
+        s.cpu_mut().r[0] = 1;
+        s.cpu_mut().r[1] = 0x5200_004c + if store == 0x7008 { 1 } else { 4 };
+        assert!(s.step_one());
+        s.cpu_mut().r[1] = 0x5200_004e;
+        assert!(!s.step_one());
+        assert!(s.halt_reason().unwrap().contains("MDMA channel 0"));
+    }
+}
