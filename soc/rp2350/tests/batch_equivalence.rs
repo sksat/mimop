@@ -1026,36 +1026,7 @@ fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
         );
         assert_apb_same(&reference, &candidate);
         #[cfg(feature = "profile")]
-        {
-            assert_eq!(
-                reference.profile.bus_reads, candidate.profile.bus_reads,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.bus_writes, candidate.profile.bus_writes,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.gpio_resolves, candidate.profile.gpio_resolves,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.total_steps, candidate.profile.total_steps,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.cpu_steps, candidate.profile.cpu_steps,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.irq_checks, candidate.profile.irq_checks,
-                "tick {tick}"
-            );
-            assert_eq!(
-                reference.profile.timer_settles, candidate.profile.timer_settles,
-                "tick {tick}"
-            );
-        }
+        assert_profile_same(&reference, &candidate, &format!("tick {tick}"));
         for (left, right) in [
             (&reference.periph.pio0, &candidate.periph.pio0),
             (&reference.periph.pio1, &candidate.periph.pio1),
@@ -3007,6 +2978,52 @@ fn uart_tx_busy_poll_observes_frame_completion_on_both_ports() {
 }
 
 #[test]
+fn uart_rx_poll_observes_arrival_and_timeout_on_both_ports() {
+    // 8N1 at 10 Mbaud gives 15 ticks per bit. Both deadlines coincide
+    // with a load on the three-instruction poll loop.
+    const ARRIVAL: u64 = 10 * 15;
+    const TIMEOUT: u64 = ARRIVAL + 32 * 15;
+    const RXFE: u32 = 1 << 4;
+    const RT: u32 = 1 << 6;
+    for (port, base) in [0x4007_0000, 0x4007_8000].into_iter().enumerate() {
+        for (offset, mask, branch, expected, due) in [
+            (0x18, RXFE, 0xd1fc, 0, ARRIVAL),
+            (0x3c, RT, 0xd0fc, RT, TIMEOUT),
+            (0x40, RT, 0xd0fc, RT, TIMEOUT),
+        ] {
+            let make = || {
+                let mut sys = single(&[0x6801, 0x4211, branch, 0xbe00], |s| {
+                    cpu(s, 0).reg.r[0] = base + offset;
+                    cpu(s, 0).reg.r[2] = mask;
+                });
+                let uart = if port == 0 {
+                    &mut sys.periph.uart0
+                } else {
+                    &mut sys.periph.uart1
+                };
+                uart.write(0x24, 1);
+                uart.write(0x2c, 0x70);
+                uart.write(0x30, 0x201);
+                if offset == 0x40 {
+                    uart.write(0x38, RT);
+                }
+                assert_ne!(uart.read(offset) & mask, expected);
+                sys.set_uart_rx_baud_override(port as u8, Some(10_000_000));
+                assert!(sys.push_uart_rx_paced(port as u8, b'X').is_accepted());
+                sys
+            };
+            compare_every_tick_n(make, due + 8);
+            let mut sys = make();
+            sys.run_until(Tick(due + 8));
+            assert!(sys.is_halted());
+            assert_eq!(reg(&mut sys, 0, 1) & mask, expected);
+            assert!(sys.batch_exits() <= 1, "exits {}", sys.batch_exits());
+            assert!(sys.fused_ticks() > due * 9 / 10);
+        }
+    }
+}
+
+#[test]
 fn uart_clock_refresh_breaks_poll_window_once() {
     let make = || {
         let mut sys = parked_loop();
@@ -3031,12 +3048,18 @@ fn uart_clock_refresh_breaks_poll_window_once() {
 #[test]
 fn destructive_reads_exit_poll_window() {
     use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
-    for addr in [0x4007_0000, 0xe000_e010, 0xd000_0058] {
+    for (addr, ldr) in [
+        (0x4007_0000, 0x6801),
+        (0x4007_0001, 0x7801),
+        (0xe000_e010, 0x6801),
+        (0xd000_0058, 0x6801),
+    ] {
         let make = || {
             let mut sys = Rp2350System::new();
             match addr {
-                0x4007_0000 => {
+                0x4007_0000 | 0x4007_0001 => {
                     sys.periph.uart0.inject_rx(42);
+                    assert_eq!(sys.periph.uart0.read(0x18) & (1 << 4), 0);
                 }
                 0xe000_e010 => {
                     sys.scs0.systick_write(SYST_RVR, 9, 0);
@@ -3051,7 +3074,7 @@ fn destructive_reads_exit_poll_window() {
                     sys.dispatch_sio_fifo_write_for_test(1, 42);
                 }
             }
-            load(&fused_prefix(vec![0x6801, 0xE7FE]), 0x2000_0000, &mut sys);
+            load(&fused_prefix(vec![ldr, 0xE7FE]), 0x2000_0000, &mut sys);
             cpu(&mut sys, 0).reg.set_pc(0x2000_0000);
             cpu(&mut sys, 0).reg.r[0] = addr;
             sys
@@ -3066,8 +3089,9 @@ fn destructive_reads_exit_poll_window() {
                 assert_ne!(value & csr::COUNTFLAG, 0);
                 assert_eq!(sys.scs0.systick_read(SYST_CSR, 18) & csr::COUNTFLAG, 0);
             }
-            0x4007_0000 => {
-                assert_eq!(value, 42);
+            0x4007_0000 | 0x4007_0001 => {
+                // UARTDR lane 1 has no error flags for a clean byte.
+                assert_eq!(value, if addr == 0x4007_0000 { 42 } else { 0 });
                 assert_ne!(sys.periph.uart0.read(0x18) & (1 << 4), 0);
             }
             _ => {
@@ -3081,21 +3105,30 @@ fn destructive_reads_exit_poll_window() {
 #[test]
 fn timer_raw_poll_stays_in_window_across_alarm() {
     for (base, irq) in [
-        (0x400b_0000, false),
-        (0x400b_8000, false),
-        (0x400b_0000, true),
+        (0x400b_0000, None),
+        (0x400b_8000, None),
+        (0x400b_0000, Some(0)),
+        (0x400b_8000, Some(4)),
     ] {
         let make = || {
             // LDR r1,[r0]; CMP r1,#4; BLO loop; BKPT
             let mut sys = single(&[0x6801, 0x2904, 0xD3FC, 0xBE00], |s| {
                 cpu(s, 0).reg.r[0] = base + 0x28;
             });
-            if irq {
-                sys.nvic0.write_reg(0x100, 1);
-                sys.periph.timer0.write(Tick(0), 0x40, 1);
-                sys.periph.timer0.write(Tick(0), 0x10, 2);
-                load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
-                vector(&mut sys, 16, 0x2000_0200);
+            if let Some(irq) = irq {
+                sys.nvic0.write_reg(0x100, 1 << irq);
+                let timer = if irq == 0 {
+                    &mut sys.periph.timer0
+                } else {
+                    &mut sys.periph.timer1
+                };
+                timer.write(Tick(0), 0x40, 1);
+                timer.write(Tick(0), 0x10, 2);
+                let mut handler = TIMER_IRQ_HANDLER;
+                // The W1C literal must target the timer that raised the IRQ.
+                handler[8] = (base + 0x3c) as u16;
+                load(&handler, 0x2000_0200, &mut sys);
+                vector(&mut sys, 16 + irq, 0x2000_0200);
             }
             sys
         };
@@ -3104,7 +3137,10 @@ fn timer_raw_poll_stays_in_window_across_alarm() {
         sys.run_until(Tick(610));
         assert!(sys.is_halted());
         assert_eq!(reg(&mut sys, 0, 1), 4);
-        assert_eq!(sys.bus.sram().read32(PROBES[0]), Some(u32::from(irq)));
+        assert_eq!(
+            sys.bus.sram().read32(PROBES[0]),
+            Some(u32::from(irq.is_some()))
+        );
         assert!(sys.batch_exits() < 6, "exits {}", sys.batch_exits());
         assert!(sys.fused_ticks() > 400);
     }
@@ -3213,9 +3249,43 @@ fn state(sys: &Rp2350System) -> String {
     s
 }
 
+#[cfg(feature = "profile")]
+fn assert_profile_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
+    assert_eq!(
+        reference.profile.bus_reads, candidate.profile.bus_reads,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.bus_writes, candidate.profile.bus_writes,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.gpio_resolves, candidate.profile.gpio_resolves,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.total_steps, candidate.profile.total_steps,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.cpu_steps, candidate.profile.cpu_steps,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.irq_checks, candidate.profile.irq_checks,
+        "{what}"
+    );
+    assert_eq!(
+        reference.profile.timer_settles, candidate.profile.timer_settles,
+        "{what}"
+    );
+}
+
 fn assert_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
     assert_eq!(reference.current_tick(), candidate.current_tick(), "{what}");
     assert_apb_same(reference, candidate);
+    #[cfg(feature = "profile")]
+    assert_profile_same(reference, candidate, what);
     assert_eq!(state(reference), state(candidate), "{what}");
     let a = reference.bus.sram();
     let b = candidate.bus.sram();

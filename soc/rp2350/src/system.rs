@@ -958,7 +958,7 @@ impl Peripherals {
         use crate::timer::{REG_TIMEHR, REG_TIMELR, REG_TIMERAWH, REG_TIMERAWL};
         match region {
             MmioRegion::Uart { offset, .. } => {
-                *offset != 0 && !self.sysctrl.uart_clock_refresh_due(tick.0)
+                *offset & !3 != 0 && !self.sysctrl.uart_clock_refresh_due(tick.0)
             }
             MmioRegion::Timer {
                 offset: REG_TIMEHR | REG_TIMELR | REG_TIMERAWH | REG_TIMERAWL,
@@ -8277,8 +8277,11 @@ mod tests {
         let local = |addr| sys.periph.window_local_read(&decode_mmio(addr), Tick(0));
         for alias in [0, 0x1000, 0x2000, 0x3000] {
             for base in [UART0_BASE, UART1_BASE] {
-                for offset in [0, 1, 4, 0x18, 0x19, 0x40, 0xffc] {
-                    assert_eq!(local(base + alias + offset), offset != 0);
+                for offset in 0..4 {
+                    assert!(!local(base + alias + offset));
+                }
+                for offset in [4, 0x18, 0x19, 0x40, 0xffc] {
+                    assert!(local(base + alias + offset));
                 }
             }
             for base in [TIMER0_BASE, TIMER1_BASE] {
@@ -8294,10 +8297,6 @@ mod tests {
             assert_eq!(local(SIO_BASE + offset), offset == 0x50);
         }
         assert!(!local(0xe000_e010));
-        // Sub-word routes classify the containing word, including UARTDR lanes.
-        for addr in [UART0_BASE + 1, TIMER0_BASE + 0x29, SIO_BASE + 0x52] {
-            assert_eq!(local(addr & !3), addr != UART0_BASE + 1);
-        }
 
         sysbus_write32(&mut sys, 0x4004_800c, 1);
         sysbus_write32(&mut sys, 0x4004_8000, 0x00fa_baa0);
