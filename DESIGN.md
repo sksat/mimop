@@ -1632,11 +1632,11 @@ stage 1 では MPU を実装しない。`MPU_RAZ_WI = false` とし、MPU regist
 
 **電源と flash** (RM0433 §§6.8.4、6.8.6、§4): PWR_CR3 の初期値は 0x46 で、最初の書き込みで LDOEN / BYPASS を固定し SCUEN を落とす。外部電源の bypass と無効な組合せは停止する。LDO の設定を受け付けると CSR1.ACTVOSRDY が立つ。これと D3CR.VOS の書き込みで立つ D3CR.VOSRDY は別の待ち条件で、いずれも書き込み時に確定する。VOS0 には VOS1 にしてから RCC_APB4ENR.SYSCFGEN を立て、SYSCFG_PWRCR.ODEN を立てて入る。ODEN 中は D3CR.VOS を VOS1 に保ち、ODEN の解除や SYSCFG の reset で VOS1 の上限を再検査する。
 
-CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上限を検査し、超過で停止する。下表はモデルの値 (MHz、DS12110、RM0433 Rev 8 Table 17、要確認)。右列は LATENCY = 0 から順に並べ、末尾以降は最後の値を使う。例えば VOS1 の CPU 400 MHz、HCLK 200 MHz には LATENCY が 2 以上要る。ACR の reset 値は 0x37 (LATENCY = 7) で、WRHIGHFREQ は読み戻しだけである。
+CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上限を検査し、超過で停止する。下表はモデルの値 (MHz、DS12110、RM0433 Table 17)。右列は stm32h7xx-hal の RM0433 Rev 7 Table 17 実装と照合した。VOS0 の LATENCY = 2 は WRHIGHFREQ = 1、2 の両範囲を含む。右列は LATENCY = 0 から順に並べ、末尾以降は最後の値を使う。例えば VOS1 の CPU 400 MHz、HCLK 200 MHz には LATENCY が 2 以上要る。ACR の reset 値は 0x37 (LATENCY = 7) で、WRHIGHFREQ は読み戻しだけである。
 
 | scale | CPU 上限 | HCLK 上限 | LATENCY ごとの HCLK 上限 |
 |---|---|---|---|
-| VOS0 | 480 | 240 | 70、140、185、225、240 |
+| VOS0 | 480 | 240 | 70、140、210、225、240 |
 | VOS1 | 400 | 200 | 70、140、210 |
 | VOS2 | 300 | 150 | 55、110、165、225 |
 | VOS3 | 200 | 100 | 45、90、135、180、225 |
@@ -1664,7 +1664,7 @@ bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1
 - Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
 - rev V の ICTR.ITLINESNUM = 4、SVD に無い SYST_CALIB = 60000 (480 MHz / 8 の 1 ms 分、SKEW = NOREF = 0)、reset 時の VTOR が起動先の 0x0800_0000 に従うこと、LQFP144 の SYSCFG_PKGR = 2。
 - RCC_CSICFGR の reset 値 0x2000_0000 と trim 幅 6 bit、PLL1P の 1 分周の例外と rev V の wide VCO 範囲 (RM0433 Rev 8)。
-- VOS0 で ACTVOS が VOS1 の符号を保つこと、上表の VOS 別 CPU / HCLK 上限 (DS12110 rev V) と LATENCY 別 AXI 上限 (RM0433 Rev 8 Table 17)、FLASH_CR1 の reset 値 0x31 (CR2 と同じとした)。
+- VOS0 で ACTVOS が VOS1 の符号を保つこと、上表の VOS 別 CPU / HCLK 上限 (DS12110 rev V) と RM0433 Rev 8 Table 17 での変更の有無、FLASH_CR1 の reset 値 0x31 (CR2 と同じとした)。
 
 **stage 2 以降**:
 

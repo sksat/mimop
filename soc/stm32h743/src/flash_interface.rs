@@ -3,10 +3,10 @@
 //! Programming and erase are outside the read-only flash model.
 use essiun_st_ip::merge;
 
-/// 要確認 RM0433 Rev 8 Table 17 AXI limits in MHz, indexed by VOS then latency.
+/// RM0433 Table 17. LATENCY=2 spans two ranges because WRHIGHFREQ is readback-only.
 pub fn limit_hz(vos: usize, latency: usize) -> u32 {
     const LIMITS: [&[u32]; 4] = [
-        &[70, 140, 185, 225, 240],
+        &[70, 140, 210, 225, 240],
         &[70, 140, 210],
         &[55, 110, 165, 225],
         &[45, 90, 135, 180, 225],
@@ -61,5 +61,28 @@ impl FlashInterface {
             _ => return Err("FLASH option, status or CRC register write"),
         }
         Ok(())
+    }
+}
+
+#[test]
+fn inclusive_latency_limits() {
+    // Some flash limits exceed the independent VOS clock ceiling.
+    for (vos, row) in [
+        &[70, 140, 210, 225, 240][..],
+        &[70, 140, 210],
+        &[55, 110, 165, 225],
+        &[45, 90, 135, 180, 225],
+    ]
+    .iter()
+    .enumerate()
+    {
+        for latency in 0..16 {
+            let hz = row[latency.min(row.len() - 1)] * 1_000_000;
+            let flash = FlashInterface {
+                acr: latency as u32,
+            };
+            assert_eq!(flash.check(vos, hz), Ok(()), "VOS{vos} WS{latency}");
+            assert!(flash.check(vos, hz + 1).is_err(), "VOS{vos} WS{latency}");
+        }
     }
 }

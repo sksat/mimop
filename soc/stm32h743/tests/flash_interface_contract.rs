@@ -18,20 +18,17 @@ fn clock_change_and_acr_write() {
     }
 }
 #[test]
-fn limits() {
-    for (vos, limits) in [
-        (1, &[70, 140, 210][..]),
-        (2, &[55, 110, 165, 225]),
-        (3, &[45, 90, 135, 180, 225]),
-        (0, &[70, 140, 185, 225, 240]),
-    ] {
-        for (ws, &mhz) in limits.iter().enumerate() {
-            assert_eq!(
-                essiun_stm32h743::flash_interface::limit_hz(vos, ws),
-                mhz * 1000000
-            );
-        }
-    }
+fn vos0_runs_at_200_mhz_with_two_wait_states() {
+    let mut b = bus();
+    pll(&mut b);
+    w(&mut b, R + 0xf4, 2);
+    w(&mut b, 0x5800_042c, 1);
+    assert_eq!(b.pwr().vos(), 0);
+    w(&mut b, F, 0x22);
+    w(&mut b, R, 0x1050001);
+    w(&mut b, R + 16, 3);
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(b.rcc().clocks().hclk_hz, 200_000_000);
 }
 #[test]
 fn programming() {

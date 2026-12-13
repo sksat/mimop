@@ -45,3 +45,22 @@ fn overdrive_requires_vos1_and_retains_its_encoding() {
     w(&mut b, P + 24, 0x4000);
     halt(&mut b, "ODEN");
 }
+
+#[test]
+fn poll_actvosrdy_after_ldo_selection() {
+    let mut b = bus();
+    assert_eq!(r(&mut b, P + 4) & (1 << 13), 0);
+    w(&mut b, P + 12, 2);
+    assert!((0..16).any(|_| r(&mut b, P + 4) & (1 << 13) != 0));
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn poll_vosrdy_after_voltage_selection() {
+    let mut b = bus();
+    w(&mut b, P + 12, 2);
+    assert_eq!(r(&mut b, P + 24) & (1 << 13), 0);
+    w(&mut b, P + 24, 0xc000);
+    assert!((0..16).any(|_| r(&mut b, P + 24) & (1 << 13) != 0));
+    assert_eq!(b.take_unsupported(), None);
+}
