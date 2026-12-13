@@ -11,6 +11,7 @@ fn tiny_native_runs() {
             || e.contains("missing third_party/stm32f4xx-hal submodule")
             || e.contains("missing third_party/stm32g0xx-hal submodule")
             || e.contains("missing third_party/stm32l4xx-hal submodule")
+            || e.contains("missing third_party/stm32h7xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -44,6 +45,9 @@ fn tiny_native_runs() {
                 | "stm32l476/hal_serial/run_until"
                 | "stm32l476/hello_sleep/run_until"
                 | "stm32l476/stop2_wake/run_until"
+                | "stm32h743/clock400_systick/run_until"
+                | "stm32h743/freertos/run_until"
+                | "stm32h743/hal_blinky/run_until"
                 | "stm32g071/hello_sleep/run_until"
                 | "stm32g071/freertos/run_until"
                 | "stm32g071/hal_blinky_timer/run_until"
@@ -95,6 +99,11 @@ fn stm32_workload_contract() {
         "stm32f411/hal_syst_delay/run_until",
         "stm32f411/embassy_blinky/run_until",
         "stm32f446/embassy_blinky/run_until",
+        "stm32h743/busy_loop/run_until",
+        "stm32h743/busy_loop/step_one",
+        "stm32h743/clock400_systick/run_until",
+        "stm32h743/freertos/run_until",
+        "stm32h743/hal_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
@@ -105,6 +114,7 @@ fn stm32_workload_contract() {
             || e.contains("missing third_party/stm32f4xx-hal submodule")
             || e.contains("missing third_party/stm32g0xx-hal submodule")
             || e.contains("missing third_party/stm32l4xx-hal submodule")
+            || e.contains("missing third_party/stm32h7xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -151,6 +161,19 @@ fn stm32_workload_contract() {
             "stm32f446/embassy_blinky/run_until",
             "sleep_ff_ticks/ticks",
             95.0,
+        ),
+        ("stm32h743/busy_loop/run_until", "batched_ticks/ticks", 90.0),
+        ("stm32h743/busy_loop/step_one", "batched_ticks/ticks", 0.0),
+        (
+            "stm32h743/clock400_systick/run_until",
+            "sleep_ff_ticks/ticks",
+            95.0,
+        ),
+        ("stm32h743/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
+        (
+            "stm32h743/hal_blinky/run_until",
+            "poll_ff_ticks/ticks",
+            90.0,
         ),
     ] {
         let result = essiun_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();

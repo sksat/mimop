@@ -9,6 +9,7 @@ use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f411::system::Stm32f411System;
 use essiun_stm32f446::system::Stm32f446System;
 use essiun_stm32g071::system::Stm32g071System;
+use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32l476::gpio::PortId;
 use essiun_stm32l476::system::Stm32l476System;
 use essiun_testkit::elf_fingerprint as fingerprint;
@@ -607,6 +608,44 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m3_asm",
         Path::SleepFastForward(75.0),
     ),
+    // Nucleo-H743ZI2 flash ALU loop through both Cortex-M7 drivers.
+    (
+        "stm32h743",
+        "busy_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32h743",
+        "busy_loop",
+        "step_one",
+        "m7_asm",
+        Path::StepOne,
+    ),
+    // PLL1 at 400 MHz, with SysTick waking WFI every millisecond.
+    (
+        "stm32h743",
+        "clock400_systick",
+        "run_until",
+        "m7_asm",
+        Path::SleepFastForward(95.0),
+    ),
+    (
+        "stm32h743",
+        "freertos",
+        "run_until",
+        "m7_freertos",
+        Path::SleepFastForward(80.0),
+    ),
+    // stm32h7xx-hal blinky polls SysTick COUNTFLAG during its delay.
+    (
+        "stm32h743",
+        "hal_blinky",
+        "run_until",
+        "h743_hal",
+        Path::PollFastForward(90.0),
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",
@@ -666,7 +705,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         }
         if matches!(
             kind,
-            "m33_freertos" | "m4_freertos" | "m3_freertos" | "m0_freertos"
+            "m33_freertos" | "m7_freertos" | "m4_freertos" | "m3_freertos" | "m0_freertos"
         ) && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../third_party/freertos-kernel/tasks.c")
             .exists()
@@ -702,6 +741,15 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing third_party/stm32g0xx-hal submodule for {soc}/{name}"
             ));
         }
+        if kind == "h743_hal"
+            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/stm32h7xx-hal/examples/blinky.rs")
+                .exists()
+        {
+            return Err(format!(
+                "missing third_party/stm32h7xx-hal submodule for {soc}/{name}"
+            ));
+        }
         let path = out.join(soc).join(format!("{name}.elf"));
         let manifest = env!("CARGO_MANIFEST_DIR");
         let elf = std::panic::catch_unwind(|| match kind {
@@ -729,6 +777,9 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                     _ => name,
                 },
             ),
+            "m7_asm" => firmware::build_h743_asm(manifest, name),
+            "m7_freertos" => firmware::build_h743_freertos(manifest),
+            "h743_hal" => firmware::build_h743_hal(manifest).map(|elves| elves.blinky),
             "m0plus_asm" => firmware::build_m0plus_asm(
                 manifest,
                 if name == "hello_sleep" { "hello" } else { name },
@@ -774,6 +825,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                         | "f446_embassy"
                         | "l476_hal"
                         | "l476_embassy"
+                        | "h743_hal"
                 ) {
                     "thumbv7em-none-eabihf rust-std"
                 } else {
@@ -811,6 +863,7 @@ enum System {
     Stm32f103(Box<Stm32f103System>),
     Stm32f411(Box<Stm32f411System>),
     Stm32f446(Box<Stm32f446System>),
+    Stm32h743(Box<Stm32h743System>),
     Stm32g071(Box<Stm32g071System>),
     Stm32l476(Box<Stm32l476System>),
     Avr(Box<Atmega328pSystem>),
@@ -873,6 +926,13 @@ impl WorkloadState {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
             (System::Stm32f446(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
+            (System::Stm32h743(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32h743(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
+            (System::Stm32h743(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
                 s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),
@@ -892,6 +952,7 @@ impl WorkloadState {
             System::Stm32f103(s) => s.current_tick().0,
             System::Stm32f411(s) => s.current_tick().0,
             System::Stm32f446(s) => s.current_tick().0,
+            System::Stm32h743(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
             System::Stm32l476(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
@@ -904,6 +965,7 @@ impl WorkloadState {
             System::Stm32f103(s) => s.halt_reason().is_some(),
             System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Stm32f446(s) => s.halt_reason().is_some(),
+            System::Stm32h743(s) => s.halt_reason().is_some(),
             System::Stm32g071(s) => s.is_halted(),
             System::Stm32l476(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
@@ -921,6 +983,7 @@ impl WorkloadState {
                 System::Stm32f103(_) => 8_000,
                 System::Stm32f411(_) => 16_000,
                 System::Stm32f446(_) => 16_000,
+                System::Stm32h743(_) => 64_000,
                 System::Stm32g071(_) => 16_000,
                 System::Stm32l476(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
                 System::Stm32l476(_) => 4_000,
@@ -933,6 +996,7 @@ impl WorkloadState {
                 System::Stm32f103(s) => s.run_until(Tick(next)),
                 System::Stm32f411(s) => s.run_until(Tick(next)),
                 System::Stm32f446(s) => s.run_until(Tick(next)),
+                System::Stm32h743(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Stm32l476(s) => {
                     s.run_until(Tick(next));
@@ -957,6 +1021,7 @@ impl WorkloadState {
                     System::Stm32f103(_) => unreachable!(),
                     System::Stm32f411(_) => unreachable!(),
                     System::Stm32f446(_) => unreachable!(),
+                    System::Stm32h743(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
                     System::Stm32l476(_) => unreachable!(),
                 }
@@ -1017,6 +1082,14 @@ impl WorkloadState {
                 }
             }
             System::Stm32f446(s) => {
+                for _ in 0..count {
+                    if s.halt_reason().is_some() {
+                        break;
+                    }
+                    s.step_one();
+                }
+            }
+            System::Stm32h743(s) => {
                 for _ in 0..count {
                     if s.halt_reason().is_some() {
                         break;
@@ -1097,6 +1170,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32f446System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Stm32f446(Box::new(s))
+        }
+        "stm32h743" => {
+            let mut s = Stm32h743System::with_oscillators(Some(8_000_000), true, 32_768);
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            System::Stm32h743(Box::new(s))
         }
         _ => {
             let mut s = Atmega328pSystem::new();

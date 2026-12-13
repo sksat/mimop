@@ -56,7 +56,9 @@
     and r0, #0x38
     cmp r0, #24
     bne 1b
+.ifndef SYSTICK_ONLY
     vcp ((MHz*250000+57600)/115200)
+.endif
     ldr r4, =0x20000000
     movs r0, #0
     str r0, [r4]
@@ -66,6 +68,7 @@
     str r0, [r1, #8]
     movs r0, #7
     str r0, [r1]
+.ifndef SYSTICK_ONLY
     ldr r0, =banner
     bl puts
 1:  wfi
@@ -74,6 +77,7 @@
     blo 1b
     adds r0, #'0'
     bl putc
+.endif
     idle
 
 .thumb_func

@@ -1663,6 +1663,8 @@ EXTI、SYSCFG の EXTICR、TIM / LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA�
 
 bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1 400 / 480 MHz への切替、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、FPv5 単精度と倍精度の停止、strict / lenient、保存再開を通す。stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` を使う。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使う task で PendSV の lazy stacking を観測し、VCP の出力、`step_one` と `run_until` の snapshot と保存結果を照合する。
 
+**性能** (2026-12-13、icount gate の container、Callgrind): H743 の workload は busy_loop の `run_until` 114.84 Ir/tick、`step_one` 238.82 Ir/step、PLL1 400 MHz で SysTick が 1 ms ごとに WFI を起こす clock400_systick 0.054 Ir/tick、ARM_CM7 r0p1 の freertos 1.05 Ir/tick、stm32h7xx-hal の blinky 0.041 Ir/tick である。busy_loop の `run_until` は F446 (102.45) より 12% 多い。stage 1 では速度の改善を行っておらず、原因の切り分けは stage 2 で行う。Cortex-M7 profile、`MainlineBus` の配置の hook、M7 の SCS を入れても、既存の全 workload (RP2040、RP2350、STM32F103 / F411 / F446 / G071、ATmega328P) の Ir/tick は同じ container で main と小数第 2 位まで一致した。RP2350 blink_sio の 20M step の命令数 (perf_event の user-space INSTRUCTIONS、out-of-tree の harness、thin LTO) も main と同じ 421.47 insn/step だった。stm32h7xx-hal の blinky の ELF は、F411 や G071 の Rust firmware と同様に build 環境で bytes が変わりうる (`FirmwareChanged`)。
+
 **要確認** (以下は実装で仮定した値):
 
 - Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
@@ -1677,7 +1679,7 @@ bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1
 - DMA1 / 2 は F4 の stream engine を再利用し、CHSEL は持たせず、DMAMUX1 の channel 0〜7 を DMA1、8〜15 を DMA2 に接続する。DMA1 / 2 から ITCM / DTCM へは届かず、転送を試みたら transfer error にする。
 - BDMA と DMAMUX2 (到達できる RAM は SRAM4 と backup SRAM のみ)、TCM にも届く MDMA。
 - PLL2 / 3 と fractional PLL、flash の書き込み・消去、RTC。
-- Web UI への対応、rev Y の別 silicon profile、H743 用 icount workload と baseline の追加、性能の計測と改善。
+- Web UI への対応、rev Y の別 silicon profile、性能の改善 (busy_loop の `run_until` を F4 並みにすること)。
 
 ## 11. CLI ツール
 

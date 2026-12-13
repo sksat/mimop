@@ -1133,6 +1133,7 @@ dependencies = [
  "essiun-stm32f411",
  "essiun-stm32f446",
  "essiun-stm32g071",
+ "essiun-stm32h743",
  "essiun-stm32l476",
  "essiun-testkit",
  "serde",

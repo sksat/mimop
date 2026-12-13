@@ -369,6 +369,31 @@ ticks = 2000000
 ir = 1672852
 firmware = "6ea492d71b0f6d6a"
 
+[workloads."stm32h743/busy_loop/run_until"]
+ticks = 2000000
+ir = 229673892
+firmware = "4d274e1ae1e618da"
+
+[workloads."stm32h743/busy_loop/step_one"]
+ticks = 500000
+ir = 119411632
+firmware = "4d274e1ae1e618da"
+
+[workloads."stm32h743/clock400_systick/run_until"]
+ticks = 2000000
+ir = 107006
+firmware = "8ca531009ce43729"
+
+[workloads."stm32h743/freertos/run_until"]
+ticks = 2000000
+ir = 2105287
+firmware = "1e461caaa6dd3f3c"
+
+[workloads."stm32h743/hal_blinky/run_until"]
+ticks = 2000000
+ir = 81812
+firmware = "85954a9e406c1b37"
+
 [workloads."stm32l476/busy_loop/run_until"]
 ticks = 2000000
 ir = 184758543
