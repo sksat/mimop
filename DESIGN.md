@@ -1622,7 +1622,7 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や保持条件はモデル化しない。system reset では backup SRAM を含む RAM を 0 で埋める。
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
 **時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 

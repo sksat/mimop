@@ -23,7 +23,11 @@ impl Stm32h743Bus {
         self.pwr = Pwr::default();
         self.cccsr = 0;
         self.unsupported = None;
-        for ram in &mut self.memory[1..] {
+        // RM0433 §§2.4, 6: system reset leaves the backup domain powered.
+        for (ram, (base, _)) in self.memory.iter_mut().zip(m::WINDOWS) {
+            if matches!(base, m::FLASH_BASE | m::BACKUP_SRAM_BASE) {
+                continue;
+            }
             ram.fill(0);
         }
         for id in PortId::ALL {

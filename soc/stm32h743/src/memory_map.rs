@@ -1,6 +1,6 @@
 //! DS12110, RM0433 §2.3. Power-up contents of TCM and AXI SRAM are
 //! undefined on silicon. Zero fill makes replay deterministic without ECC.
-//! Backup SRAM is plain RAM until stage 2 models retention and DBP.
+//! Backup SRAM power-loss retention and DBP protection are deferred to stage 2.
 pub const ITCM_BASE: u32 = 0;
 pub const FLASH_BASE: u32 = 0x0800_0000;
 pub const FLASH_SIZE: u32 = 2 * 1024 * 1024;
