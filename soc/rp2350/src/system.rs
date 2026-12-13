@@ -7309,6 +7309,52 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         Some(self.local.core(ctx).core_id as usize)
     }
+    fn read_words_fast(&mut self, _ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+        // Only nibble 2 selects SRAM. ROM and XIP may require QMI handling.
+        if addr >> 28 != 2 {
+            return false;
+        }
+        let memory = self.bus.sram();
+        let offset = addr.wrapping_sub(memory.base()) as usize;
+        let len = 4 * out.len();
+        let Some(bytes) = memory.as_slice().get(offset..offset.saturating_add(len)) else {
+            return false;
+        };
+        for (word, src) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *word = u32::from_le_bytes(*src);
+        }
+        true
+    }
+
+    fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+        // Only nibble 2 selects SRAM. ROM and XIP may require QMI handling.
+        if addr >> 28 != 2 {
+            return false;
+        }
+        let memory = self.bus.sram_mut();
+        let offset = addr.wrapping_sub(memory.base()) as usize;
+        let len = 4 * words.len();
+        if memory.is_read_only() {
+            return false;
+        }
+        let Some(bytes) = memory
+            .as_mut_slice()
+            .get_mut(offset..offset.saturating_add(len))
+        else {
+            return false;
+        };
+        for (dst, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *dst = word.to_le_bytes();
+        }
+        // Contiguous writes touch exactly the granules in this span, with
+        // the same writer exempt from clearing throughout.
+        self.monitor
+            .observe_write(Master::Core(self.local.core(ctx).core_id), addr, len as u32);
+        true
+    }
+
     #[inline(always)]
     fn probe_words(
         &self,
@@ -7734,6 +7780,96 @@ mod tests {
             compare_access!(read8, read8_slow, write8, write8_slow, 0xab);
             compare_access!(read16, read16_slow, write16, write16_slow, 0xcdef);
             compare_access!(read32, read32_slow, write32, write32_slow, 0x87654321);
+        }
+    }
+
+    #[test]
+    fn fast_words_match_sram_and_monitor() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let mut bus = test_bus(&mut sys, &mut effects);
+        let base = bus.bus.sram().base();
+        let end = base + bus.bus.sram().size() as u32;
+        let words: [u32; 16] = std::array::from_fn(|i| 0x12345600 + i as u32);
+        let replacement = words.map(|word| !word);
+        for n in 1..=16 {
+            for addr in [base + 12, end - 4 * n as u32] {
+                for offset in [0, 16, 32, 48, 64, 80] {
+                    bus.monitor.exclusive_read(0, addr, 4);
+                    bus.monitor.exclusive_read(1, base + offset, 4);
+                    let before = bus.monitor.clone();
+                    bus.probe_words(&(), addr, n as u32, BusAccessKind::Write)
+                        .unwrap();
+                    for (i, &word) in words[..n].iter().enumerate() {
+                        bus.write32(&(), addr + 4 * i as u32, word).unwrap();
+                    }
+                    let expected = bus.monitor.clone();
+                    *bus.monitor = before;
+                    let mut out = [0; 16];
+                    bus.probe_words(&(), addr, n as u32, BusAccessKind::Read)
+                        .unwrap();
+                    assert!(bus.read_words_fast(&(), addr, &mut out[..n]));
+                    assert_eq!(out[..n], words[..n]);
+                    assert!(bus.write_words_fast(&(), addr, &replacement[..n]));
+                    assert_eq!(*bus.monitor, expected);
+                    for (i, &word) in replacement[..n].iter().enumerate() {
+                        assert_eq!(bus.read32(&(), addr + 4 * i as u32), Ok(word));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_words_decline_without_partial_effects() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
+        let mut bus = test_bus(&mut sys, &mut effects);
+        let end = bus.bus.sram().base() + bus.bus.sram().size() as u32;
+        bus.monitor.exclusive_read(1, end - 4, 4);
+        let before = bus.monitor.clone();
+        for addr in [
+            end - 4,
+            bus.bus.rom().base(),
+            bus.bus.xip().base(),
+            0x1800_0000,
+            0xd000_0000,
+            0xe000_ed90,
+        ] {
+            let mut out = [7; 2];
+            assert!(!bus.read_words_fast(&(), addr, &mut out));
+            assert_eq!(out, [7; 2]);
+            assert!(!bus.write_words_fast(&(), addr, &[1, 2]));
+        }
+        assert_eq!(bus.read32(&(), end - 4), Ok(0));
+        assert_eq!(*bus.monitor, before);
+        for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+            assert_eq!(
+                bus.probe_words(&(), end - 4, 2, kind),
+                bus.probe(&(), end, AccessWidth::Word, kind)
+            );
+        }
+    }
+
+    #[test]
+    fn fast_words_require_mpu_bypass() {
+        use essiun_core::bus::CpuAccessMode;
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        for enabled in [false, true] {
+            let mut mpu = Mpu::new();
+            mpu.write(4, u32::from(enabled));
+            let inner = test_bus(&mut sys, &mut effects);
+            let addr = inner.bus.sram().base();
+            let mut bus = MpuCheckedBus::new(inner, &mut mpu, true, false);
+            assert_eq!(bus.write_words_fast(&(), addr, &[1, 2]), !enabled);
+            assert_eq!(bus.read_words_fast(&(), addr, &mut [0; 2]), !enabled);
+            if enabled {
+                assert!(bus.probe_words(&(), addr, 2, BusAccessKind::Read).is_err());
+            }
+            bus.set_access_mode(CpuAccessMode::VectorTable);
+            assert!(bus.read_words_fast(&(), addr, &mut [0; 2]));
         }
     }
 

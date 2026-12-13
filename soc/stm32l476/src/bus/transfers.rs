@@ -281,6 +281,9 @@ impl MainlineBus for Stm32l476Bus {
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;
     const SRAM_SIZE: u32 = m::SRAM_SIZE;
+    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.sram)
+    }
     const FLASH_STORE_MMIO: bool = false;
     fn sram_offset(a: u32, len: u32) -> Option<usize> {
         let i = a.wrapping_sub(m::SRAM2_BASE);
@@ -357,4 +360,27 @@ impl BusAccessor<()> for Stm32l476Bus {
         }
         self.check(address, width).map(|_| ())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn multiword_sram2_respects_both_cpu_windows() {
+    use crate::{cpu_bus::CpuBus, scs::Scs};
+
+    let mut bus = Stm32l476Bus::new(false);
+    let mut scs = Scs::new();
+    let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
+    let words = [0x1122_3344, 0xaabb_ccdd];
+    let mut out = [0; 2];
+    assert!(cpu.write_words_fast(&(), m::SRAM2_ALIAS_BASE - 4, &words));
+    assert_eq!(cpu.read32(&(), m::SRAM2_BASE), Ok(words[1]));
+    cpu.write32(&(), m::SRAM2_BASE, words[0]).unwrap();
+    assert!(cpu.read_words_fast(&(), m::SRAM2_ALIAS_BASE - 4, &mut out));
+    assert_eq!(out, [words[0]; 2]);
+
+    // The lower mapping lies inside the default flash-store window.
+    assert!(!cpu.read_words_fast(&(), m::SRAM2_BASE, &mut out));
+    assert_eq!(out, [words[0]; 2]);
+    assert!(!cpu.write_words_fast(&(), m::SRAM2_BASE, &words));
+    assert_eq!(cpu.read32(&(), m::SRAM2_ALIAS_BASE + 4), Ok(0));
 }

@@ -59,7 +59,10 @@ use super::profile::MainlineProfile;
 use essiun_core::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
-use super::execute::{CpuError, check_sp_limit, eval_condition, preflight_words};
+use super::execute::{
+    CpuError, check_sp_limit, eval_condition, load_words_slow, preflight_words, store_words,
+    try_load_words,
+};
 use super::softfp::{self, Rounding};
 use super::state::CpuState;
 
@@ -469,30 +472,21 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             if wback && rn == 13 {
                 check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
             }
-            let kind = if load {
-                BusAccessKind::Read
-            } else {
-                BusAccessKind::Write
-            };
-            preflight_words(bus, ctx, start, count as u32, kind)?;
             if load && count == 1 {
-                // A single word: the register write follows the only
-                // fallible access, so no buffer is needed (the common
-                // post-indexed single-register VLDM).
-                state.s[sd as usize] = bus.read32(ctx, start)?;
-            } else if load {
-                // The probe can succeed while a later real read fails. Keep
-                // all S registers untouched until every word has arrived.
-                let mut words = [0u32; 32];
-                for (i, word) in words[..count as usize].iter_mut().enumerate() {
-                    *word = bus.read32(ctx, start.wrapping_add(4 * i as u32))?;
+                // The only fallible read precedes the register write.
+                let reg = &mut state.s[sd as usize];
+                if !try_load_words(bus, ctx, start, std::slice::from_mut(reg)) {
+                    preflight_words(bus, ctx, start, 1, BusAccessKind::Read)?;
+                    *reg = bus.read32(ctx, start)?;
                 }
-                state.s[sd as usize..sd as usize + count as usize]
-                    .copy_from_slice(&words[..count as usize]);
             } else {
-                for i in 0..count as usize {
-                    let addr = start.wrapping_add(4 * i as u32);
-                    bus.write32(ctx, addr, state.s[sd as usize + i])?;
+                let regs = &mut state.s[sd as usize..sd as usize + count as usize];
+                if load {
+                    if !try_load_words(bus, ctx, start, regs) {
+                        load_fp_words_slow(bus, ctx, start, regs)?;
+                    }
+                } else {
+                    store_words(bus, ctx, start, regs)?;
                 }
             }
             if wback {
@@ -597,4 +591,19 @@ fn base<P: MainlineProfile>(state: &CpuState<P>, rn: u8) -> u32 {
     } else {
         state.read_reg(rn)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn load_fp_words_slow<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    regs: &mut [u32],
+) -> Result<(), essiun_core::bus::BusError> {
+    // Even after a successful probe a later real read may fail.
+    let mut words = [0; 32];
+    load_words_slow(bus, ctx, addr, &mut words[..regs.len()])?;
+    regs.copy_from_slice(&words[..regs.len()]);
+    Ok(())
 }

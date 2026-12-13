@@ -125,6 +125,24 @@ pub trait BusAccessor<Ctx> {
         Ok(())
     }
 
+    /// Callers guarantee a word-aligned address and 1..=16 words.
+    /// Return true only after the entire transfer has exactly the effects of
+    /// a successful `probe_words(addr, n, kind)` followed by n successful
+    /// ascending `read32` or `write32` calls, including access policy and MPU
+    /// checks, write side effects and monitor clearing. Never access MMIO.
+    /// Return false with no observable effects (including changes to the
+    /// output buffer) otherwise. Declining is always correct.
+    fn read_words_fast(&mut self, _ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+        false
+    }
+
+    /// Store under the same all-or-nothing contract as [`Self::read_words_fast`].
+    fn write_words_fast(&mut self, _ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+        false
+    }
+
     fn probe_words(
         &self,
         ctx: &Ctx,

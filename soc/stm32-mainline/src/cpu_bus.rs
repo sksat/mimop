@@ -50,6 +50,31 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
             poll_paused: false,
         }
     }
+    fn sram_words(&mut self, addr: u32, count: usize) -> Option<&mut [[u8; 4]]> {
+        if !addr.is_multiple_of(4) || !(1..=16).contains(&count) {
+            return None;
+        }
+        let len = 4 * count as u32;
+        let offset = B::sram_offset(addr, len)?;
+        let end = addr.checked_add(len)?;
+        // Privilege and access mode only affect PPB. Exclude CPU overlays
+        // even when a chip translates an SRAM alias into the same bytes.
+        if (addr < 0xe004_0000 && end > 0xe000_0000)
+            || (B::BIT_BAND
+                && ((addr < 0x2400_0000 && end > 0x2200_0000)
+                    || (addr < 0x4400_0000 && end > 0x4200_0000)))
+            || (addr < B::FLASH_STORE_BASE.saturating_add(B::FLASH_STORE_SIZE)
+                && end > B::FLASH_STORE_BASE)
+        {
+            return None;
+        }
+        let bytes = self
+            .bus
+            .sram_bytes_mut()?
+            .get_mut(offset..)?
+            .get_mut(..len as usize)?;
+        Some(bytes.as_chunks_mut::<4>().0)
+    }
     fn sync_peripheral_time(&mut self, address: u32) {
         if !B::ordinary_memory(address) {
             self.touched_mmio = true;
@@ -239,6 +264,24 @@ impl<B: MainlineBus> BusAccessor<()> for CpuBus<'_, B> {
     }
     fn write32(&mut self, _: &(), a: u32, v: u32) -> Result<(), BusError> {
         self.write(a, AccessWidth::Word, v)
+    }
+    fn read_words_fast(&mut self, _: &(), addr: u32, out: &mut [u32]) -> bool {
+        let Some(src) = self.sram_words(addr, out.len()) else {
+            return false;
+        };
+        for (word, bytes) in out.iter_mut().zip(src) {
+            *word = u32::from_le_bytes(*bytes);
+        }
+        true
+    }
+    fn write_words_fast(&mut self, _: &(), addr: u32, words: &[u32]) -> bool {
+        let Some(dst) = self.sram_words(addr, words.len()) else {
+            return false;
+        };
+        for (bytes, word) in dst.iter_mut().zip(words) {
+            *bytes = word.to_le_bytes();
+        }
+        true
     }
     fn read_sysreg32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
         if <B::Chip as MainlineChip>::Core::direct_sysreg(a) {

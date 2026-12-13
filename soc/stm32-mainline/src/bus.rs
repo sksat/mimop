@@ -46,6 +46,11 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
         let offset = address.checked_sub(Self::SRAM_BASE)?;
         (offset < Self::SRAM_SIZE && bytes <= Self::SRAM_SIZE - offset).then_some(offset as usize)
     }
+    /// Opt in only where every translated span is ordinary memory and aligned
+    /// probes, reads and writes have no effects beyond little-endian byte access.
+    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
     /// Whether a flash store can change interrupt state.
     const FLASH_STORE_MMIO: bool;
 
@@ -117,9 +122,22 @@ mod tests {
         cpu_bus::CpuBus,
         scs::{CortexM4r0p1Scs, Scs, tests::TestChip},
     };
-    use essiun_core::bus::{BusAccessKind, BusError};
+    use essiun_core::bus::{BusAccessKind, BusError, CpuAccessMode};
 
-    struct Bus<const BAND: bool>;
+    struct Bus<const BAND: bool> {
+        ram: Vec<u8>,
+        fast: bool,
+        hits: usize,
+    }
+    impl<const BAND: bool> Bus<BAND> {
+        fn new(fast: bool) -> Self {
+            Self {
+                ram: vec![0; Self::SRAM_SIZE as usize],
+                fast,
+                hits: 0,
+            }
+        }
+    }
     impl<const BAND: bool> MainlineBus for Bus<BAND> {
         const BIT_BAND: bool = BAND;
         const FLASH_BASE: u32 = 0x0800_0000;
@@ -127,6 +145,13 @@ mod tests {
         const SRAM_BASE: u32 = 0x2000_0000;
         const SRAM_SIZE: u32 = 20 * 1024;
         const FLASH_STORE_MMIO: bool = true;
+        fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+            if !self.fast {
+                return None;
+            }
+            self.hits += 1;
+            Some(&mut self.ram)
+        }
         type ReadMark = ();
         fn set_now(&mut self, _: Tick) {}
         fn read_mark(&self) {}
@@ -153,10 +178,14 @@ mod tests {
         fn read8(&mut self, _: &(), _: u32) -> Result<u8, BusError> {
             unreachable!()
         }
-        fn read16(&mut self, _: &(), _: u32) -> Result<u16, BusError> {
-            unreachable!()
+        fn read16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
+            let i = Self::sram_offset(a, 2).unwrap();
+            Ok(u16::from_le_bytes(self.ram[i..i + 2].try_into().unwrap()))
         }
         fn read32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
+            if let Some(i) = Self::sram_offset(a, 4) {
+                return Ok(u32::from_le_bytes(self.ram[i..i + 4].try_into().unwrap()));
+            }
             Ok(a)
         }
         fn write8(&mut self, _: &(), _: u32, _: u8) -> Result<(), BusError> {
@@ -165,12 +194,115 @@ mod tests {
         fn write16(&mut self, _: &(), _: u32, _: u16) -> Result<(), BusError> {
             unreachable!()
         }
-        fn write32(&mut self, _: &(), a: u32, _: u32) -> Result<(), BusError> {
+        fn write32(&mut self, _: &(), a: u32, v: u32) -> Result<(), BusError> {
+            if let Some(i) = Self::sram_offset(a, 4) {
+                self.ram[i..i + 4].copy_from_slice(&v.to_le_bytes());
+                return Ok(());
+            }
             Err(BusError::Unmapped { address: a })
         }
         fn probe(&self, _: &(), a: u32, _: AccessWidth, _: BusAccessKind) -> Result<(), BusError> {
+            if Self::sram_offset(a, 4).is_some() {
+                return Ok(());
+            }
             Err(BusError::Unmapped { address: a })
         }
+    }
+
+    #[test]
+    fn sram_words_match_probed_transfers() {
+        type B = Bus<true>;
+        let end = B::SRAM_BASE + B::SRAM_SIZE;
+        let mut bus = B::new(true);
+        let mut scs = Scs::new();
+        for mode in [
+            CpuAccessMode::Current,
+            CpuAccessMode::Unprivileged,
+            CpuAccessMode::LazyFp {
+                privileged: false,
+                negative_priority: true,
+            },
+            CpuAccessMode::LazyFp {
+                privileged: true,
+                negative_priority: false,
+            },
+        ] {
+            let mut cpu = CpuBus::new(&mut bus, &mut scs, false);
+            cpu.set_access_mode(mode);
+            cpu.poll_hint_ends_batch = true;
+            cpu.poll_paused = true;
+            for n in 1..=16 {
+                let a = end - 4 * n;
+                let words: Vec<_> = (0..n).map(|i| 0x12345678 ^ i).collect();
+                cpu.bus.ram.fill(0);
+                cpu.probe_words(&(), a, n, BusAccessKind::Write).unwrap();
+                for (i, &v) in words.iter().enumerate() {
+                    cpu.write32(&(), a + 4 * i as u32, v).unwrap();
+                }
+                let expected = cpu.bus.ram.clone();
+                let mut out = vec![0; n as usize];
+                assert!(cpu.read_words_fast(&(), a, &mut out));
+                assert_eq!(out, words);
+                cpu.bus.ram.fill(0);
+                assert!(cpu.write_words_fast(&(), a, &words));
+                assert_eq!(cpu.bus.ram, expected);
+                cpu.probe_words(&(), a, n, BusAccessKind::Read).unwrap();
+                for (i, &v) in words.iter().enumerate() {
+                    assert_eq!(cpu.read32(&(), a + 4 * i as u32), Ok(v));
+                }
+            }
+            let before = cpu.bus.ram.clone();
+            for a in [
+                end - 4,
+                0x2200_0000,
+                0x4200_0000,
+                B::FLASH_BASE,
+                0x1000_0000,
+                0xe000_ed00,
+                0xffff_fffc,
+            ] {
+                let mut out = [17; 2];
+                assert!(!cpu.read_words_fast(&(), a, &mut out));
+                assert_eq!(out, [17; 2]);
+                assert!(!cpu.write_words_fast(&(), a, &[5, 6]));
+                assert_eq!(cpu.bus.ram, before);
+            }
+            assert!(
+                !cpu.touched_mmio && !cpu.needs_boundary && !cpu.touched_scs && cpu.poll_paused
+            );
+        }
+    }
+
+    #[test]
+    fn m4f_register_transfers_match_with_and_without_sram_access() {
+        use essiun_cortex_m::mainline::{CortexM4F, execute::execute_one, state::CpuState};
+        type B = Bus<true>;
+        let run = |fast| {
+            let mut bus = B::new(fast);
+            // PUSH r0-r1, POP r2-r3, STM r4!, LDM r5!, VPUSH s0-s3, VPOP s4-s7.
+            let code = [
+                0xb403u16, 0xbc0c, 0xc40c, 0xcd03, 0xed2d, 0x0a04, 0xecbd, 0x2a04,
+            ];
+            for (i, hw) in code.iter().enumerate() {
+                bus.ram[2 * i..2 * i + 2].copy_from_slice(&hw.to_le_bytes());
+            }
+            let mut scs = Scs::new();
+            scs.write(0xe000_ed88, 0x00f0_0000).unwrap();
+            let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
+            let mut state = CpuState::<CortexM4F>::default();
+            state.set_pc(B::SRAM_BASE);
+            state.set_sp_main(B::SRAM_BASE + B::SRAM_SIZE);
+            state.set_control_bits(4);
+            state.r[..2].copy_from_slice(&[11, 22]);
+            state.r[4..6].fill(B::SRAM_BASE + 128);
+            state.s[..4].copy_from_slice(&[1, 2, 3, 4]);
+            for _ in 0..6 {
+                execute_one(&mut state, &mut cpu, &()).unwrap();
+            }
+            assert_eq!(bus.hits, if fast { 6 } else { 0 });
+            (state, bus.ram)
+        };
+        assert_eq!(run(false), run(true));
     }
 
     #[test]
@@ -214,7 +346,7 @@ mod tests {
     #[test]
     fn disabled_bit_band_forwards_original_addresses() {
         type B = Bus<false>;
-        let mut bus = Bus::<false>;
+        let mut bus = Bus::<false>::new(false);
         let mut scs = Scs::new();
         let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
         for a in [0x2200_0000, 0x23ff_fffc, 0x4200_0000, 0x43ff_fffc] {

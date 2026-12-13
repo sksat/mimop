@@ -53,6 +53,9 @@ impl MainlineBus for Stm32h743Bus {
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::DTCM_BASE;
     const SRAM_SIZE: u32 = 128 * 1024;
+    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.memory[2])
+    }
     const FLASH_STORE_BASE: u32 = m::FLASH_BASE;
     const FLASH_STORE_SIZE: u32 = m::FLASH_SIZE;
     const FLASH_STORE_MMIO: bool = true;

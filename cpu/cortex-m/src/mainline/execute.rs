@@ -193,6 +193,176 @@ pub fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
     bus.probe_words(ctx, addr, count, kind)
 }
 
+#[inline(always)]
+pub(super) fn try_load_words<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    out: &mut [u32],
+) -> bool {
+    addr.is_multiple_of(4) && (1..=16).contains(&out.len()) && bus.read_words_fast(ctx, addr, out)
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn load_words_slow<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    out: &mut [u32],
+) -> Result<(), BusError> {
+    preflight_words(bus, ctx, addr, out.len() as u32, BusAccessKind::Read)?;
+    for (i, word) in out.iter_mut().enumerate() {
+        *word = bus.read32(ctx, addr.wrapping_add(4 * i as u32))?;
+    }
+    Ok(())
+}
+
+#[inline(always)]
+pub(super) fn store_words<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    words: &[u32],
+) -> Result<(), BusError> {
+    if addr.is_multiple_of(4)
+        && (1..=16).contains(&words.len())
+        && bus.write_words_fast(ctx, addr, words)
+    {
+        return Ok(());
+    }
+    store_words_slow(bus, ctx, addr, words)
+}
+
+#[cold]
+#[inline(never)]
+fn store_words_slow<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    words: &[u32],
+) -> Result<(), BusError> {
+    preflight_words(bus, ctx, addr, words.len() as u32, BusAccessKind::Write)?;
+    for (i, &word) in words.iter().enumerate() {
+        bus.write32(ctx, addr.wrapping_add(4 * i as u32), word)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    let (load, rn, list, wback, decrement_before) = match *insn {
+        DecodedInsn::Ldm { rn, register_list } => {
+            // A loaded Rn wins over writeback in the narrow encoding.
+            (
+                true,
+                rn,
+                u16::from(register_list),
+                register_list & (1 << rn) == 0,
+                false,
+            )
+        }
+        DecodedInsn::Stm { rn, register_list } => {
+            (false, rn, u16::from(register_list), true, false)
+        }
+        DecodedInsn::Push { register_list, lr } => (
+            false,
+            13,
+            u16::from(register_list) | (u16::from(lr) << 14),
+            true,
+            true,
+        ),
+        DecodedInsn::Pop { register_list, pc } => (
+            true,
+            13,
+            u16::from(register_list) | (u16::from(pc) << 15),
+            true,
+            false,
+        ),
+        DecodedInsn::LdmW {
+            rn,
+            register_list,
+            wback,
+            decrement_before,
+        } => (true, rn, register_list, wback, decrement_before),
+        DecodedInsn::StmW {
+            rn,
+            register_list,
+            wback,
+            decrement_before,
+        } => (false, rn, register_list, wback, decrement_before),
+        _ => unreachable!("expected a multiple register transfer"),
+    };
+    let mut list = u32::from(list);
+    let count = list.count_ones();
+    let base = state.read_reg(rn);
+    let new_base = if decrement_before {
+        base.wrapping_sub(count * 4)
+    } else {
+        base.wrapping_add(count * 4)
+    };
+    let addr = if decrement_before { new_base } else { base };
+    if wback {
+        check_sp_writeback(state, bus, ctx, rn, new_base)?;
+    }
+    let count = count as usize;
+    let mut pc = None;
+    if load {
+        let mut buffer = [0; 16];
+        let words = &mut buffer[..count];
+        if !try_load_words(bus, ctx, addr, words) {
+            load_words_slow(bus, ctx, addr, words)?;
+        }
+        // PC is always last. INVSTATE must leave all registers and SP intact.
+        let values = if list & 0x8000 != 0 {
+            let (&target, values) = words.split_last().unwrap();
+            check_interworking_target(state, target)?;
+            pc = Some(target);
+            values
+        } else {
+            &*words
+        };
+        let mut i = 0;
+        while i < values.len() {
+            state.write_reg(list.trailing_zeros() as u8, values[i]);
+            list &= list - 1;
+            i += 1;
+        }
+    } else {
+        let first = list.trailing_zeros() as usize;
+        let end = (u32::BITS - list.leading_zeros()) as usize;
+        let mut buffer;
+        let words = if end == first + count {
+            &state.r[first..end]
+        } else {
+            buffer = [0; 16];
+            let words = &mut buffer[..count];
+            let mut i = 0;
+            while i < words.len() {
+                words[i] = state.read_reg(list.trailing_zeros() as u8);
+                list &= list - 1;
+                i += 1;
+            }
+            &*words
+        };
+        store_words(bus, ctx, addr, words)?;
+    }
+    if wback {
+        state.write_reg(rn, new_base);
+    }
+    if let Some(target) = pc {
+        bx_write_pc(state, target)?;
+        Ok(false)
+    } else {
+        Ok(true)
+    }
+}
+
 /// Unaligned MemU access of `bytes` bytes at `addr` (LDR / STR / LDRH /
 /// STRH / LDRSH / TBH): with CCR.UNALIGN_TRP = 1 it is a UsageFault
 /// UNALIGNED (`BusError::Alignment`); otherwise the bus preflights the
@@ -2132,6 +2302,31 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         DecodedInsn::MulW { .. } | DecodedInsn::LoadStoreDual { .. } => {
             super::execute_int::execute_hot(state, bus, ctx, insn)
         }
+        _ => execute_warm_body(state, bus, ctx, ports, insn),
+    }
+}
+
+/// Multiple-register transfers are frequent (calls, block copies) but too
+/// large for the inlined fused arms, and adding arms there perturbs the fused
+/// loop's register allocation (DESIGN.md §10.13). This small dispatcher keeps
+/// them out of the big cold body's prologue and match. Both arms stay calls so
+/// the dispatcher needs no frame of its own and every other cold instruction
+/// only pays a tail jump.
+#[inline(never)]
+fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    match *insn {
+        DecodedInsn::Ldm { .. }
+        | DecodedInsn::Stm { .. }
+        | DecodedInsn::Push { .. }
+        | DecodedInsn::Pop { .. }
+        | DecodedInsn::LdmW { .. }
+        | DecodedInsn::StmW { .. } => transfer_registers(state, bus, ctx, insn),
         _ => execute_cold_body(state, bus, ctx, ports, insn),
     }
 }
@@ -2224,116 +2419,6 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             let value = state.sp().wrapping_sub((imm7 as u32) * 4);
             state.set_sp(value);
             Ok(true)
-        }
-
-        // --- Load/Store Multiple ---
-        DecodedInsn::Ldm { rn, register_list } => {
-            let mut addr = state.read_reg(rn);
-            preflight_words(
-                bus,
-                ctx,
-                addr,
-                register_list.count_ones(),
-                BusAccessKind::Read,
-            )?;
-            let mut values = [0u32; 8];
-            for (i, slot) in values.iter_mut().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    *slot = bus.read32(ctx, addr)?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            for (i, &value) in values.iter().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    state.write_reg(i as u8, value);
-                }
-            }
-            // Writeback: update Rn unless it was in the loaded register list
-            // (in which case the loaded value wins).
-            if register_list & (1 << rn) == 0 {
-                state.write_reg(rn, addr);
-            }
-            Ok(true)
-        }
-
-        DecodedInsn::Stm { rn, register_list } => {
-            let mut addr = state.read_reg(rn);
-            preflight_words(
-                bus,
-                ctx,
-                addr,
-                register_list.count_ones(),
-                BusAccessKind::Write,
-            )?;
-            for i in 0..8u8 {
-                if register_list & (1 << i) != 0 {
-                    bus.write32(ctx, addr, state.read_reg(i))?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            state.write_reg(rn, addr);
-            Ok(true)
-        }
-
-        // --- Push / Pop ---
-        DecodedInsn::Push { register_list, lr } => {
-            let count = register_list.count_ones() + lr as u32;
-            let mut addr = state.sp().wrapping_sub(count * 4);
-            check_sp_writeback(state, bus, ctx, 13, addr)?;
-            preflight_words(bus, ctx, addr, count, BusAccessKind::Write)?;
-            let new_sp = addr;
-            for i in 0..8u8 {
-                if register_list & (1 << i) != 0 {
-                    bus.write32(ctx, addr, state.read_reg(i))?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            if lr {
-                bus.write32(ctx, addr, state.lr())?;
-            }
-            state.set_sp(new_sp);
-            Ok(true)
-        }
-
-        DecodedInsn::Pop { register_list, pc } => {
-            // Load every word first and validate the PC target (LoadWritePC
-            // = BXWritePC: bit 0 = 0 is INVSTATE) before committing any
-            // register or SP, so a faulting POP does not retire. A new SP
-            // below the stack limit (SP was already below it) is a STKOF
-            // raised before any read.
-            let mut addr = state.sp();
-            let count = register_list.count_ones() + pc as u32;
-            check_sp_writeback(state, bus, ctx, 13, addr.wrapping_add(4 * count))?;
-            preflight_words(bus, ctx, addr, count, BusAccessKind::Read)?;
-            let mut values = [0u32; 8];
-            for (i, slot) in values.iter_mut().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    *slot = bus.read32(ctx, addr)?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            let new_pc = if pc {
-                let value = bus.read32(ctx, addr)?;
-                check_interworking_target(state, value)?;
-                addr = addr.wrapping_add(4);
-                Some(value)
-            } else {
-                None
-            };
-            for (i, &value) in values.iter().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    state.write_reg(i as u8, value);
-                }
-            }
-            state.set_sp(addr);
-            match new_pc {
-                // If PC was popped, the instruction set PC directly.
-                Some(value) => {
-                    bx_write_pc(state, value)?;
-                    Ok(false)
-                }
-                None => Ok(true),
-            }
         }
 
         // --- Supervisor / breakpoint ---
@@ -2520,8 +2605,6 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::ExtendW { .. }
         | DecodedInsn::ReverseW { .. }
         | DecodedInsn::LongMul { .. }
-        | DecodedInsn::LdmW { .. }
-        | DecodedInsn::StmW { .. }
         | DecodedInsn::LdrdLiteral { .. }
         | DecodedInsn::LoadExclusive { .. }
         | DecodedInsn::StoreExclusive { .. }
@@ -3419,6 +3502,195 @@ mod tests {
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
 
+    struct FastBus {
+        inner: FpSweepBus,
+        hit: bool,
+    }
+
+    impl BusAccessor<()> for FastBus {
+        fn probe(
+            &self,
+            ctx: &(),
+            addr: u32,
+            width: AccessWidth,
+            kind: BusAccessKind,
+        ) -> Result<(), BusError> {
+            self.inner.probe(ctx, addr, width, kind)
+        }
+        fn read_sysreg32(&mut self, ctx: &(), addr: u32) -> Result<u32, BusError> {
+            self.inner.read_sysreg32(ctx, addr)
+        }
+        fn read8(&mut self, ctx: &(), addr: u32) -> Result<u8, BusError> {
+            self.inner.read8(ctx, addr)
+        }
+        fn read16(&mut self, ctx: &(), addr: u32) -> Result<u16, BusError> {
+            self.inner.read16(ctx, addr)
+        }
+        fn read32(&mut self, ctx: &(), addr: u32) -> Result<u32, BusError> {
+            self.inner.read32(ctx, addr)
+        }
+        fn write8(&mut self, ctx: &(), addr: u32, v: u8) -> Result<(), BusError> {
+            self.inner.write8(ctx, addr, v)
+        }
+        fn write16(&mut self, ctx: &(), addr: u32, v: u16) -> Result<(), BusError> {
+            self.inner.write16(ctx, addr, v)
+        }
+        fn write32(&mut self, ctx: &(), addr: u32, v: u32) -> Result<(), BusError> {
+            self.inner.write32(ctx, addr, v)
+        }
+
+        fn read_words_fast(&mut self, ctx: &(), addr: u32, out: &mut [u32]) -> bool {
+            assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+            if self
+                .inner
+                .probe_words(ctx, addr, out.len() as u32, BusAccessKind::Read)
+                .is_err()
+            {
+                return false;
+            }
+            self.hit = true;
+            for (i, w) in out.iter_mut().enumerate() {
+                *w = self.inner.read32(ctx, addr + 4 * i as u32).unwrap();
+            }
+            true
+        }
+        fn write_words_fast(&mut self, ctx: &(), addr: u32, words: &[u32]) -> bool {
+            assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+            if self
+                .inner
+                .probe_words(ctx, addr, words.len() as u32, BusAccessKind::Write)
+                .is_err()
+            {
+                return false;
+            }
+            self.hit = true;
+            for (i, &w) in words.iter().enumerate() {
+                self.inner.write32(ctx, addr + 4 * i as u32, w).unwrap();
+            }
+            true
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn multiword_matches_mock(
+            mask in 1u16..=255, seed: u32, count in 1u16..=16,
+            wb: bool, db: bool, extra: bool,
+        ) {
+            check_multiword(mask, seed, count, wb, db, extra);
+        }
+    }
+
+    fn check_multiword(mask: u16, seed: u32, count: u16, wb: bool, db: bool, extra: bool) {
+        let wide = (mask & !2) | 0x101;
+        let mode = if db { 0xe901 } else { 0xe881 } | (u16::from(wb) << 5);
+        let opt = u16::from(extra) << 8;
+        for (hw1, hw2) in [
+            (0xc900 | mask, 0),
+            (0xc100 | mask, 0),
+            (0xb400 | opt | mask, 0),
+            (0xbc00 | opt | mask, 0),
+            (mode, wide),
+            (mode | 0x10, wide | (u16::from(extra) << 15)),
+            (0xe92d, wide | 0x4000),
+            (0xe8bd, wide | 0x8000),
+            (0xecb1, 0x0a01),
+            (0xeca1, 0x0a00 | count),
+            (0xecb1, 0x0a00 | count),
+            (0xed2d, 0x0a00 | count),
+            (0xecbd, 0x0a00 | count),
+            (0xecb1, 0x0a20),
+        ] {
+            let fp = hw1 >= 0xec00;
+            for case in 0..5 {
+                let base = BUS_BASE
+                    + match case {
+                        2 => 0xffc,
+                        3 => 0x101,
+                        _ => 0x200,
+                    };
+                let mut state = CpuState::default();
+                state.set_pc(BUS_BASE);
+                state.set_sp_main(base);
+                state.set_control_bits(CONTROL_FPCA);
+                if case == 4 {
+                    state.msplim = base;
+                }
+                for (i, r) in state.r[..13].iter_mut().enumerate() {
+                    *r = seed.wrapping_add(i as u32);
+                }
+                state.r[1] = base;
+                state.s = std::array::from_fn(|i| (!seed).wrapping_add(i as u32));
+                state.fpscr = seed;
+                let before = state.clone();
+                let mut actual = state.clone();
+                let make_bus = || {
+                    let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
+                    bus.load(BUS_BASE, &hw1.to_le_bytes());
+                    bus.load(BUS_BASE + 2, &hw2.to_le_bytes());
+                    let start = base.wrapping_sub(128) & !3;
+                    let end = (base + 128).min(BUS_BASE + BUS_SIZE as u32);
+                    for addr in (start..end).step_by(4) {
+                        let value = (seed ^ addr) & !1 | u32::from(case != 1);
+                        bus.load(addr, &value.to_le_bytes());
+                    }
+                    FpSweepBus(bus, false.into(), 0.into())
+                };
+                let mut slow = make_bus();
+                let mut fast = FastBus {
+                    inner: make_bus(),
+                    hit: false,
+                };
+                // Bare MockBus has no CPACR. FpSweepBus grants CP10 access.
+                let expected = if fp {
+                    execute_one(&mut state, &mut slow, &())
+                } else {
+                    execute_one(&mut state, &mut slow.0, &())
+                };
+                let result = execute_one(&mut actual, &mut fast, &());
+                assert_eq!(result, expected, "{hw1:x} {hw2:x} case {case}");
+                assert_eq!(actual, state);
+                assert_eq!(
+                    fast.inner.0.peek(BUS_BASE, BUS_SIZE),
+                    slow.0.peek(BUS_BASE, BUS_SIZE)
+                );
+                // Fast halfword fetches bypass the MockBus log.
+                let data = |a: &&essiun_core::bus::BusAccess| a.width == AccessWidth::Word;
+                assert!(
+                    fast.inner.0.access_log().iter().filter(data).eq(slow
+                        .0
+                        .access_log()
+                        .iter()
+                        .filter(data))
+                );
+                if case == 1 && (hw1 & 0xff00 == 0xbd00 || hw2 & 0x8000 != 0) {
+                    assert!(matches!(result, Err(CpuError::InvalidState { .. })));
+                    assert!(fast.hit);
+                }
+                if case == 0 {
+                    assert!(result.is_ok(), "{hw1:x} {hw2:x} {result:?}");
+                    assert_eq!(fast.hit, hw2 != 0x0a20, "{hw1:x} {hw2:x}");
+                }
+                if result.is_err() {
+                    assert_eq!(actual.r, before.r);
+                    assert_eq!(actual.s, before.s);
+                    assert_eq!(actual.fpscr, before.fpscr);
+                    assert!(
+                        fast.inner
+                            .0
+                            .access_log()
+                            .iter()
+                            .all(|a| a.kind != BusAccessKind::Write)
+                    );
+                }
+                if case == 4 && matches!(hw1, 0xb400..=0xb5ff | 0xe92d | 0xed2d) {
+                    assert!(matches!(result, Err(CpuError::StackLimit { .. })));
+                    assert!(!fast.hit);
+                }
+            }
+        }
+    }
+
     struct FpSweepBus(MockBus, std::cell::Cell<bool>, std::cell::Cell<u32>);
 
     #[derive(Default)]
@@ -3575,12 +3847,13 @@ mod tests {
     #[test]
     fn fp_ready_multiword_access_fault_matches_reference() {
         for (name, code) in [
+            ("vldm_single", [0xecb1, 0x0a01]),
             ("vldm", [0xecb1, 0x0a03]), // VLDMIA R1!, {S0-S2}
             ("vstm", [0xeca1, 0x0a03]), // VSTMIA R1!, {S0-S2}
         ] {
             let insn = decode::decode(code[0], Some(code[1])).unwrap();
             assert!(InsnFlags::of(&insn).fp_ready_commit(), "{name}");
-            for nth in 1..=3 {
+            for nth in 1..=usize::from(code[1] & 0xff) {
                 let mut state = CpuState {
                     reg: {
                         let mut reg = Registers {
@@ -3635,7 +3908,8 @@ mod tests {
         // Exercise every word, then every probe, against the snapshot path.
         let cases = [
             ("ldm", [0xc9fc, 0], 6),
-            ("stm_rn_in_list", [0xc906, 0], 2),
+            ("ldm_rn_in_list", [0xc906, 0], 2),
+            ("stm_rn_in_list", [0xc106, 0], 2),
             ("push", [0xb5f0, 0], 5),
             ("pop_pc", [0xbdf0, 0], 5),
             ("ldm_w_pc", [0xe8bd, 0x81f0], 6),

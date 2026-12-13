@@ -159,6 +159,16 @@ impl<Ctx, B: BusAccessor<Ctx>, P: LenientPolicy> BusAccessor<Ctx> for LenientBus
             result => result,
         }
     }
+    fn read_words_fast(&mut self, ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+        self.inner.read_words_fast(ctx, addr, out)
+    }
+
+    fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+        self.inner.write_words_fast(ctx, addr, words)
+    }
+
     fn probe_words(
         &self,
         ctx: &Ctx,
@@ -345,6 +355,14 @@ mod bus_tests {
         }
     }
     impl BusAccessor<()> for Inner {
+        fn read_words_fast(&mut self, _: &(), _: u32, _: &mut [u32]) -> bool {
+            self.mark("read_words_fast");
+            false
+        }
+        fn write_words_fast(&mut self, _: &(), _: u32, _: &[u32]) -> bool {
+            self.mark("write_words_fast");
+            false
+        }
         fn core_id(&self, _: &()) -> Option<usize> {
             self.mark("core_id");
             Some(7)
@@ -471,6 +489,8 @@ mod bus_tests {
             bus.probe_words(&(), 0x4000, 2, BusAccessKind::Read),
             Err(BusError::Unmapped { address: 0x4004 })
         );
+        assert!(!bus.read_words_fast(&(), 0, &mut [0]));
+        assert!(!bus.write_words_fast(&(), 0, &[1]));
         assert_eq!(bus.fetch16(&(), 0), Ok(0));
         assert_eq!(bus.fetch16_fast(&(), 0), Some(0));
         assert!(bus.has_access_policy());
@@ -501,6 +521,8 @@ mod bus_tests {
             "probe",
             "probe_unaligned",
             "probe_words",
+            "read_words_fast",
+            "write_words_fast",
             "fetch16",
             "fetch16_fast",
             "has_access_policy",

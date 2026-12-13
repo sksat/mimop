@@ -608,6 +608,12 @@ impl MpuPolicy<'_> {
         }
     }
 
+    fn can_forward_words(&self, addr: u32, count: u32) -> bool {
+        let end = u64::from(addr) + 4 * u64::from(count);
+        (!self.enabled || self.mode == CpuAccessMode::VectorTable)
+            && (end <= u64::from(MPU_BASE) || (addr >= MPU_END && end <= 1u64 << 32))
+    }
+
     /// Policy check of a data access (MPU registers excluded).
     #[inline(always)]
     fn check_data(&self, address: u32, bytes: u32, access: Access) -> Result<(), BusError> {
@@ -975,6 +981,22 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         inner
     }
 
+    fn read_words_fast(&mut self, ctx: &Ctx, addr: u32, out: &mut [u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+        self.policy
+            .policy(ctx)
+            .can_forward_words(addr, out.len() as u32)
+            && self.inner.read_words_fast(ctx, addr, out)
+    }
+
+    fn write_words_fast(&mut self, ctx: &Ctx, addr: u32, words: &[u32]) -> bool {
+        debug_assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+        self.policy
+            .policy(ctx)
+            .can_forward_words(addr, words.len() as u32)
+            && self.inner.write_words_fast(ctx, addr, words)
+    }
+
     #[inline(always)]
     fn probe_words(
         &self,
@@ -983,13 +1005,8 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         count: u32,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        if !self.policy.policy(ctx).enabled
-            || self.policy.policy(ctx).mode == CpuAccessMode::VectorTable
-        {
-            let end = u64::from(addr) + 4 * u64::from(count);
-            if end <= u64::from(MPU_BASE) || (addr >= MPU_END && end <= 1u64 << 32) {
-                return self.inner.probe_words(ctx, addr, count, kind);
-            }
+        if self.policy.policy(ctx).can_forward_words(addr, count) {
+            return self.inner.probe_words(ctx, addr, count, kind);
         }
         self.probe_words_slow(ctx, addr, count, kind)
     }
@@ -1124,6 +1141,37 @@ mod tests {
         mpu.write(reg::MAIR0, MAIR0_NORMAL_DEVICE);
         mpu.write(reg::CTRL, ctrl::ENABLE | ctrl_bits);
         mpu
+    }
+
+    #[test]
+    fn fast_words_exclude_mpu_registers_and_wraparound() {
+        let mut mpu = Mpu::new();
+        let policy = MpuPolicy::new(&mut mpu, true, false);
+        assert!(policy.can_forward_words(MPU_BASE - 8, 2));
+        assert!(!policy.can_forward_words(MPU_BASE - 4, 2));
+        assert!(!policy.can_forward_words(MPU_END - 4, 2));
+        assert!(policy.can_forward_words(MPU_END, 2));
+        assert!(!policy.can_forward_words(u32::MAX - 3, 2));
+    }
+
+    #[test]
+    fn fast_words_leave_guard_fault_to_preflight() {
+        let mut mpu = guarded_mpu();
+        let mut bus = MpuCheckedBus::new(MockBus::new(RAM, 0x1000), &mut mpu, false, false);
+        let addr = RAM + 0xfc;
+        let mut out = [7; 2];
+        assert!(!bus.read_words_fast(&(), addr, &mut out));
+        assert_eq!(out, [7; 2]);
+        assert!(!bus.write_words_fast(&(), addr, &[1, 2]));
+        for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+            assert_eq!(
+                bus.probe_words(&(), addr, 2, kind),
+                Err(BusError::AccessViolation {
+                    address: RAM + 0x100
+                })
+            );
+        }
+        assert!(bus.inner().access_log().is_empty());
     }
 
     #[test]

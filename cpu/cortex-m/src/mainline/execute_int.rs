@@ -19,8 +19,7 @@ use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
 use super::execute::{
-    CpuError, apply_shift_c, bx_write_pc, check_interworking_target, check_sp_limit, eval_hint,
-    preflight_words, read16_any, ror_c,
+    CpuError, apply_shift_c, check_sp_limit, eval_hint, preflight_words, read16_any, ror_c,
 };
 use super::state::{CpuState, ExclusiveTag};
 
@@ -173,106 +172,6 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             };
             state.write_reg(rdlo, result as u32);
             state.write_reg(rdhi, (result >> 32) as u32);
-            Ok(true)
-        }
-
-        DecodedInsn::LdmW {
-            rn,
-            register_list,
-            wback,
-            decrement_before,
-        } => {
-            let base = state.read_reg(rn);
-            let span = 4 * register_list.count_ones();
-            let (mut addr, new_base) = if decrement_before {
-                (base.wrapping_sub(span), base.wrapping_sub(span))
-            } else {
-                (base, base.wrapping_add(span))
-            };
-            // Preflight every word (alignment + bus), then load every word
-            // and validate the PC target before committing anything: an
-            // INVSTATE (PC bit 0 = 0), UNALIGNED or bus fault leaves the
-            // registers and the base untouched and consumes no read side
-            // effect (the LDM does not retire). An SP writeback below the
-            // stack limit is a STKOF raised before any read.
-            if wback && rn == 13 {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
-            }
-            preflight_words(
-                bus,
-                ctx,
-                addr,
-                register_list.count_ones(),
-                BusAccessKind::Read,
-            )?;
-            let mut values = [0u32; 15];
-            for (i, slot) in values.iter_mut().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    *slot = bus.read32(ctx, addr)?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            let new_pc = if register_list & 0x8000 != 0 {
-                let value = bus.read32(ctx, addr)?;
-                check_interworking_target(state, value)?;
-                Some(value)
-            } else {
-                None
-            };
-            for (i, &value) in values.iter().enumerate() {
-                if register_list & (1 << i) != 0 {
-                    state.write_reg(i as u8, value);
-                }
-            }
-            // The decoder refuses writeback with Rn in the list, so the
-            // writeback never clobbers a loaded value.
-            if wback {
-                state.write_reg(rn, new_base);
-            }
-            match new_pc {
-                Some(value) => {
-                    bx_write_pc(state, value)?;
-                    Ok(false)
-                }
-                None => Ok(true),
-            }
-        }
-
-        DecodedInsn::StmW {
-            rn,
-            register_list,
-            wback,
-            decrement_before,
-        } => {
-            let base = state.read_reg(rn);
-            let span = 4 * register_list.count_ones();
-            let (mut addr, new_base) = if decrement_before {
-                (base.wrapping_sub(span), base.wrapping_sub(span))
-            } else {
-                (base, base.wrapping_add(span))
-            };
-            // PUSH.W / STMDB SP!: a new SP below the stack limit stores
-            // nothing (STKOF); then every word is preflighted so a later
-            // bus fault leaves no partial store.
-            if wback && rn == 13 {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
-            }
-            preflight_words(
-                bus,
-                ctx,
-                addr,
-                register_list.count_ones(),
-                BusAccessKind::Write,
-            )?;
-            for i in 0..15u8 {
-                if register_list & (1 << i) != 0 {
-                    bus.write32(ctx, addr, state.read_reg(i))?;
-                    addr = addr.wrapping_add(4);
-                }
-            }
-            if wback {
-                state.write_reg(rn, new_base);
-            }
             Ok(true)
         }
 
