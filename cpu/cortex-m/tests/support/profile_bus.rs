@@ -8,6 +8,9 @@ pub const BASE: u32 = 0x2000_0000;
 
 pub struct TestBus {
     pub ram: MockBus,
+    pub fpcar: u32,
+    pub fpccr: u32,
+    pub fpdscr: u32,
     cpacr: u32,
 }
 
@@ -28,13 +31,19 @@ impl<Ctx> BusAccessor<Ctx> for TestBus {
         self.ram.write16(ctx, address, value)
     }
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
+        if address == 0xE000_EF34 {
+            self.fpccr = value;
+            return Ok(());
+        }
         self.ram.write32(ctx, address, value)
     }
     fn read_sysreg32(&mut self, _ctx: &Ctx, address: u32) -> Result<u32, BusError> {
-        Ok(if address == 0xE000_ED88 {
-            self.cpacr
-        } else {
-            0
+        Ok(match address {
+            0xE000_ED88 => self.cpacr,
+            0xE000_EF38 => self.fpcar,
+            0xE000_EF34 => self.fpccr,
+            0xE000_EF3C => self.fpdscr,
+            _ => 0,
         })
     }
 }
@@ -72,6 +81,12 @@ pub fn with_bus<P: MainlineProfile>(words: &[u16], cpacr: u32) -> (CpuState<P>, 
     let (state, ram) = setup::<P>(words);
     (
         state,
-        TestBus { ram, cpacr },
+        TestBus {
+            ram,
+            cpacr,
+            fpcar: 0,
+            fpccr: 0,
+            fpdscr: 0,
+        },
     )
 }

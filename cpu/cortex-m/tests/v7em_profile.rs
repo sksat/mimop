@@ -1,7 +1,7 @@
 use essiun_cortex_m::mainline::decode::{DecodedInsn, decode};
 use essiun_cortex_m::mainline::decode_cache::{DecodeCache, decode_for};
 use essiun_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
-use essiun_cortex_m::mainline::{CortexM3, CortexM4F, CortexM33, MainlineProfile};
+use essiun_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, CortexM33, MainlineProfile};
 
 #[path = "support/profile_bus.rs"]
 mod profile_bus;
@@ -37,6 +37,11 @@ fn profile_admission_fixture() {
             other => panic!("{name}: invalid expectation {other}"),
         };
         assert_eq!(decode_for::<CortexM33>(hw1, hw2).unwrap(), m33, "{name}");
+        check_admission::<CortexM7>(name, &words, neutral, case["m7"].as_str().unwrap());
+        if case["class"].as_str() == Some("fpv5-dp") {
+            assert_eq!(neutral, DecodedInsn::Undefined { halfword: hw1 }, "{name}");
+            check_admission::<CortexM33>(name, &words, neutral, "undefined");
+        }
         check_admission::<CortexM4F>(name, &words, neutral, case["m4f"].as_str().unwrap());
         check_admission::<CortexM3>(name, &words, neutral, case["m3"].as_str().unwrap());
     }
@@ -51,6 +56,13 @@ fn check_admission<P: MainlineProfile>(
     let halfword = words[0];
     let decoded = decode_for::<P>(halfword, words.get(1).copied()).unwrap();
     let (expected, fault) = match expectation {
+        "accept-fp64" => {
+            assert!(
+                matches!(decoded, DecodedInsn::Fp64(_)),
+                "{name}: {decoded:?}"
+            );
+            return;
+        }
         "accept" => {
             assert_eq!(decoded, neutral, "{name}: {:?}", P::default());
             return;

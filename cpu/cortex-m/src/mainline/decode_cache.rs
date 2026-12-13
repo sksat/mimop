@@ -52,6 +52,11 @@ pub fn decode_for<P: MainlineProfile>(
             rt2: None,
         });
     }
+    if P::FPU.has_double()
+        && let Some(insn) = hw2.and_then(|hw| super::fp64::decode(hw1, hw))
+    {
+        return Ok(insn);
+    }
     let insn = decode::decode(hw1, hw2)?;
     if (P::ARCH.is_v7()
         && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
@@ -447,6 +452,7 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::Vmsr { .. }
         | DecodedInsn::VrintF32 { .. }
         | DecodedInsn::VselF32 { .. }
+        | DecodedInsn::Fp64(_)
         | DecodedInsn::Vstm { .. }
         | DecodedInsn::Vstr { .. }
         | DecodedInsn::Vstr64 { .. }
@@ -651,7 +657,8 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
         | DecodedInsn::VcvtHalf { .. }
         | DecodedInsn::VselF32 { .. }
         | DecodedInsn::VmaxnmF32 { .. }
-        | DecodedInsn::VminnmF32 { .. } => InstructionClass::Mem,
+        | DecodedInsn::VminnmF32 { .. }
+        | DecodedInsn::Fp64(_) => InstructionClass::Mem,
         DecodedInsn::Svc { .. }
         | DecodedInsn::Bkpt { .. }
         | DecodedInsn::Wfe
@@ -948,6 +955,17 @@ mod tests {
     use crate::mainline::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
     use proptest::prelude::*;
+
+    #[test]
+    fn double_precision_uses_generic_fp_path() {
+        let insn = decode_for::<crate::mainline::CortexM7>(0xee31, Some(0x0b02)).unwrap();
+        assert_eq!(insn.kind(), decode::InsnKind::Fp64);
+        assert_eq!(insn.width(), 4);
+        let flags = InsnFlags::of(&insn);
+        assert!(flags.has(InsnFlags::MEM));
+        assert!(flags.has(InsnFlags::VFP));
+        assert!(!flags.has(InsnFlags::FAST_VFP | InsnFlags::FAST));
+    }
 
     /// `movs r0, #1` / `movs r0, #2` (16-bit).
     const MOVS_R0_1: u16 = 0x2001;

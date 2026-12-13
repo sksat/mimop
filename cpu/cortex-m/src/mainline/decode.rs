@@ -1186,6 +1186,9 @@ pub enum DecodedInsn {
         sm: u8,
     },
 
+    /// FPv5-D16 data processing admitted only by double-precision profiles.
+    Fp64(super::fp64::Fp64Insn),
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -1377,6 +1380,7 @@ pub enum InsnKind {
     VselF32,
     VmaxnmF32,
     VminnmF32,
+    Fp64,
     Undefined,
 }
 
@@ -1560,6 +1564,7 @@ impl DecodedInsn {
             DecodedInsn::VselF32 { .. } => InsnKind::VselF32,
             DecodedInsn::VmaxnmF32 { .. } => InsnKind::VmaxnmF32,
             DecodedInsn::VminnmF32 { .. } => InsnKind::VminnmF32,
+            DecodedInsn::Fp64(_) => InsnKind::Fp64,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1822,7 +1827,8 @@ impl DecodedInsn {
             | DecodedInsn::Sg
             | DecodedInsn::VselF32 { .. }
             | DecodedInsn::VmaxnmF32 { .. }
-            | DecodedInsn::VminnmF32 { .. } => 4,
+            | DecodedInsn::VminnmF32 { .. }
+            | DecodedInsn::Fp64(_) => 4,
             _ => 2,
         }
     }

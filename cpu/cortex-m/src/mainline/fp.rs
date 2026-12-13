@@ -82,7 +82,7 @@ pub enum FpRounding {
 }
 
 /// The concrete rounding for `rmode`, reading FPSCR.RMode for `Fpscr`.
-fn resolve<P: MainlineProfile>(rmode: FpRounding, state: &CpuState<P>) -> Rounding {
+pub(super) fn resolve<P: MainlineProfile>(rmode: FpRounding, state: &CpuState<P>) -> Rounding {
     match rmode {
         FpRounding::TiesEven => Rounding::TiesEven,
         FpRounding::TiesAway => Rounding::TiesAway,

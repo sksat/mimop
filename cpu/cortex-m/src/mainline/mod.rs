@@ -7,6 +7,7 @@ pub mod coproc_access;
 pub mod cortex_m3;
 pub mod cortex_m33;
 pub mod cortex_m4f;
+pub mod cortex_m7;
 pub mod decode;
 pub mod decode_cache;
 mod decode_int;
@@ -17,6 +18,7 @@ pub mod execute;
 mod execute_int;
 pub mod fetch_policy;
 pub mod fp;
+pub mod fp64;
 pub mod fp_regs;
 pub mod fused;
 pub mod profile;
@@ -27,6 +29,7 @@ pub mod unmodelled;
 
 pub use cortex_m3::CortexM3;
 pub use cortex_m4f::CortexM4F;
+pub use cortex_m7::CortexM7;
 pub use cortex_m33::CortexM33;
 pub use profile::MainlineProfile;
 
@@ -45,13 +48,21 @@ impl MainlineArch {
     }
 }
 
-/// Single-precision FP instruction set selection (Arm FP architecture
+/// FP instruction set selection (Arm FP architecture
 /// DDI 0403 for FPv4-SP-D16; DDI 0553 for FPv5-SP-D16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FpExtension {
     None,
     FPv4Sp,
     FPv5Sp,
+    /// FPv5-D16 with double precision (Cortex-M7 DP FPU).
+    FPv5Dp,
+}
+
+impl FpExtension {
+    pub const fn has_double(self) -> bool {
+        matches!(self, Self::FPv5Dp)
+    }
 }
 
 #[cfg(test)]

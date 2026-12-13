@@ -384,13 +384,14 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)
 }
 
-/// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
+/// Whether an instruction belongs to the VFP subset that is gated by
 /// CPACR. Kept narrow so the enforcement branch never runs for ordinary
 /// (non-coprocessor) instructions.
 pub fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
-        DecodedInsn::VmovSingleReg { .. }
+        DecodedInsn::Fp64(_)
+            | DecodedInsn::VmovSingleReg { .. }
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
             | DecodedInsn::VaddF32 { .. }
@@ -2536,6 +2537,8 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         // --- DSP extension (Phase R-4) ---
         DecodedInsn::Dsp(ref dsp) => Ok(super::dsp::execute(state, dsp)),
 
+        DecodedInsn::Fp64(ref insn) => Ok(super::fp64::execute(state, insn)),
+
         // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
         // CPACR enforcement already happened above. S registers are raw
         // u32 (bit-exact); only VADD converts through f32.
@@ -3819,8 +3822,10 @@ mod tests {
         ($($kind:ident => [$($word:expr),+]),+ $(,)?) => {
             const SWEEP_KINDS: &[decode::InsnKind] = &[$(decode::InsnKind::$kind),+];
             fn seeds_for(kind: decode::InsnKind) -> &'static [u32] {
-                // Exhaustive by design. Every current kind is reachable.
-                match kind { $(decode::InsnKind::$kind => &[$($word),+]),+ }
+                match kind {
+                    decode::InsnKind::Fp64 => unreachable!("profile-only kind in neutral sweep"),
+                    $(decode::InsnKind::$kind => &[$($word),+]),+
+                }
             }
         };
     }
