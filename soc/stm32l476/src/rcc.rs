@@ -104,6 +104,8 @@ pub mod bit {
     pub const LSIRDYF: u32 = 1;
     pub const LSERDYF: u32 = 1 << 1;
     pub const PLLRDYF: u32 = 1 << 5;
+    pub const PLLSAI1RDYF: u32 = 1 << 6;
+    pub const PLLSAI2RDYF: u32 = 1 << 7;
     pub const RMVF: u32 = 1 << 23;
 
     pub const SW: u32 = 3;
@@ -132,12 +134,14 @@ fn field(word: u32, mask: u32) -> u32 {
     (word & mask) >> mask.trailing_zeros()
 }
 const RESET_TO_ENABLE: u32 = AHB1ENR - AHB1RSTR;
-const SOURCES: [(u32, u32, u64); 5] = [
+const SOURCES: [(u32, u32, u64); 7] = [
     (CR, MSIRDY, 4),
     (CR, HSIRDY, 8),
     (CSR, LSIRDY, 8),
     (BDCR, LSERDY, 64),
     (CR, PLLRDY, 32),
+    (CR, PLLSAI1RDY, 32),
+    (CR, PLLSAI2RDY, 32),
 ];
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -146,7 +150,7 @@ pub struct Rcc {
     regs: [u32; 38],
     pub(crate) lse_present: bool,
     now: Tick,
-    due: [Option<Tick>; 5],
+    due: [Option<Tick>; 7],
     #[serde(skip)]
     unsupported: Option<&'static str>,
 }
@@ -163,7 +167,7 @@ impl Rcc {
             regs,
             lse_present,
             now: Tick(0),
-            due: [None; 5],
+            due: [None; 7],
             unsupported: None,
         }
     }
@@ -190,7 +194,7 @@ impl Rcc {
     pub fn msi_hz(&self) -> u32 {
         MSI.get(self.range()).copied().unwrap_or(0)
     }
-    fn vco(&self) -> Option<u32> {
+    fn vco(&self, off: u32) -> Option<(u64, u64)> {
         let cfg = self.read(PLLCFGR);
         let input = match cfg & PLLSRC {
             1 => self.msi_hz(),
@@ -198,26 +202,62 @@ impl Rcc {
             _ => return None,
         };
         let m = field(cfg, PLLM) + 1;
-        let n = field(cfg, PLLN);
-        if !(8..=86).contains(&n) || !(2_660_000 * m..=16_000_000 * m).contains(&input) {
+        let n = field(self.read(off), PLLN);
+        let min_input = if off == PLLCFGR { 2_660_000 } else { 4_000_000 };
+        if !(8..=86).contains(&n) || !(min_input * m..=16_000_000 * m).contains(&input) {
             return None;
         }
-        let v = input as u64 * n as u64 / m as u64;
-        (64_000_000..=344_000_000).contains(&v).then_some(v as u32)
+        let numerator = u64::from(input) * u64::from(n);
+        let m = u64::from(m);
+        (64_000_000 * m..=344_000_000 * m)
+            .contains(&numerator)
+            .then_some((numerator, m))
+    }
+    pub(crate) fn adc_source(&self) -> Option<(u64, u64)> {
+        match self.read(CCIPR) >> 28 & 3 {
+            1 if self.read(CR) & PLLSAI1RDY != 0 => self.output_ratio(PLLSAI1CFGR, PLLREN),
+            2 if self.read(CR) & PLLSAI2RDY != 0 => self.output_ratio(PLLSAI2CFGR, PLLREN),
+            3 => Some((u64::from(self.sysclk_hz()), 1)),
+            _ => None,
+        }
     }
     pub fn pll_hz(&self) -> Option<u32> {
-        self.output(PLLREN)
+        self.output(PLLCFGR, PLLREN)
     }
     pub fn pll_q_hz(&self) -> Option<u32> {
-        self.output(PLLQEN)
+        self.output(PLLCFGR, PLLQEN)
     }
     pub fn pll_p_hz(&self) -> Option<u32> {
-        self.output(PLLPEN)
+        self.output(PLLCFGR, PLLPEN)
     }
-    fn output(&self, enable: u32) -> Option<u32> {
-        let cfg = self.read(PLLCFGR);
+    pub fn pllsai1_hz(&self) -> Option<u32> {
+        self.output(PLLSAI1CFGR, PLLREN)
+    }
+    pub fn pllsai2_hz(&self) -> Option<u32> {
+        self.output(PLLSAI2CFGR, PLLREN)
+    }
+    pub fn pllsai1_p_hz(&self) -> Option<u32> {
+        self.output(PLLSAI1CFGR, PLLPEN)
+    }
+    pub fn pllsai2_p_hz(&self) -> Option<u32> {
+        self.output(PLLSAI2CFGR, PLLPEN)
+    }
+    pub fn pllsai1_q_hz(&self) -> Option<u32> {
+        self.output(PLLSAI1CFGR, PLLQEN)
+    }
+    fn output(&self, off: u32, enable: u32) -> Option<u32> {
+        self.output_ratio(off, enable)
+            .map(|(num, den)| (num / den) as u32)
+    }
+    fn output_ratio(&self, off: u32, enable: u32) -> Option<(u64, u64)> {
+        let cfg = self.read(off);
         let div = if enable == PLLPEN {
-            match field(cfg, PLLPDIV) {
+            let pdiv = if off == PLLCFGR {
+                field(cfg, PLLPDIV)
+            } else {
+                0
+            };
+            match pdiv {
                 0 if cfg & PLLP == 0 => 7,
                 0 => 17,
                 1 => return None,
@@ -226,7 +266,8 @@ impl Rcc {
         } else {
             2 * (field(cfg, if enable == PLLQEN { PLLQ } else { PLLR }) + 1)
         };
-        (cfg & enable != 0).then_some(self.vco()? / div)
+        let (num, den) = self.vco(off)?;
+        (cfg & enable != 0).then_some((num, den * u64::from(div)))
     }
     pub fn sysclk_hz(&self) -> u32 {
         match field(self.read(CFGR), SWS) {
@@ -338,18 +379,14 @@ impl Rcc {
                     self.unsupported = Some("STM32L476 MSIRANGE change before MSIRDY");
                     return;
                 }
-                if active == 0 || old & PLLON != 0 && cfg & PLLSRC == 1 {
+                if active == 0 || old & (PLLON | PLLSAI1ON | PLLSAI2ON) != 0 && cfg & PLLSRC == 1 {
                     next |= MSION;
                 }
-                if active == 1 || old & PLLON != 0 && cfg & PLLSRC == 2 {
+                if active == 1 || old & (PLLON | PLLSAI1ON | PLLSAI2ON) != 0 && cfg & PLLSRC == 2 {
                     next |= HSION;
                 }
                 if active == 3 {
                     next |= PLLON;
-                }
-                if next & (PLLSAI1ON | PLLSAI2ON) != 0 {
-                    self.unsupported = Some("unsupported STM32L476 PLLSAI1/PLLSAI2");
-                    return;
                 }
                 if next & MSIPLLEN != 0 && self.read(BDCR) & LSERDY == 0 {
                     self.unsupported = Some("STM32L476 MSIPLLEN requires LSERDY");
@@ -363,6 +400,20 @@ impl Rcc {
                 if active == 3 {
                     next |= PLLREN;
                 }
+            }
+            PLLCFGR if self.read(CR) & (PLLSAI1ON | PLLSAI2ON) != 0 => {
+                next = merge(next, old, !0, PLLSRC | PLLM)
+            }
+            PLLSAI1CFGR | PLLSAI2CFGR
+                if self.read(CR)
+                    & (if off == PLLSAI1CFGR {
+                        PLLSAI1ON
+                    } else {
+                        PLLSAI2ON
+                    })
+                    != 0 =>
+            {
+                next = merge(old, next, !0, PLLPEN | PLLQEN | PLLREN);
             }
             CSR if !(4..=7).contains(&field(next, MSISRANGE)) => {
                 self.unsupported = Some("STM32L476 MSISRANGE must be 4..=7");
@@ -378,14 +429,39 @@ impl Rcc {
         *self.word(off) = next;
         if self.range() >= MSI.len() {
             self.unsupported = Some("STM32L476 reserved MSI range");
-        } else if self.read(CR) & PLLON != 0 && self.vco().is_none() && cfg & PLLSRC != 3 {
+        } else if self.read(CR) & PLLON != 0 && self.vco(PLLCFGR).is_none() && cfg & PLLSRC != 3 {
             self.unsupported = Some("STM32L476 invalid PLL source, divider or VCO frequency");
+        }
+        if let Some(error) = self.sai_error() {
+            self.unsupported = Some(error);
         }
         if self.unsupported.is_some() {
             *self.word(off) = old;
             return;
         }
         self.update();
+    }
+    fn sai_error(&self) -> Option<&'static str> {
+        [
+            (
+                PLLSAI1ON,
+                PLLSAI1CFGR,
+                "STM32L476 invalid PLLSAI1 input or VCO",
+            ),
+            (
+                PLLSAI2ON,
+                PLLSAI2CFGR,
+                "STM32L476 invalid PLLSAI2 input or VCO",
+            ),
+        ]
+        .into_iter()
+        .find_map(|(on, off, msg)| {
+            (self.read(CR) & on != 0 && self.vco(off).is_none()).then_some(msg)
+        })
+    }
+    pub(crate) fn stop_sai(&mut self) {
+        *self.word(CR) &= !(PLLSAI1ON | PLLSAI1RDY | PLLSAI2ON | PLLSAI2RDY);
+        self.due[5..].fill(None);
     }
     fn source_ready(&self, source: u32) -> bool {
         match source {
@@ -403,7 +479,7 @@ impl Rcc {
             2 => self.read(CSR) & LSION != 0,
             3 => self.lse_present && self.read(BDCR) & LSEON != 0,
             _ => {
-                cr & PLLON != 0
+                cr & [PLLON, PLLSAI1ON, PLLSAI2ON][index - 4] != 0
                     && match self.read(PLLCFGR) & PLLSRC {
                         1 => cr & MSIRDY != 0,
                         2 => cr & HSIRDY != 0,
@@ -439,7 +515,15 @@ impl Rcc {
                 if self.due[i] == Some(t) {
                     self.due[i] = None;
                     *self.word(off) |= flag;
-                    *self.word(CIFR) |= [MSIRDYF, HSIRDYF, LSIRDYF, LSERDYF, PLLRDYF][i];
+                    *self.word(CIFR) |= [
+                        MSIRDYF,
+                        HSIRDYF,
+                        LSIRDYF,
+                        LSERDYF,
+                        PLLRDYF,
+                        PLLSAI1RDYF,
+                        PLLSAI2RDYF,
+                    ][i];
                 }
             }
             self.update();
@@ -453,11 +537,13 @@ impl Rcc {
             && self.regs.iter().enumerate().all(|(i, &word)| {
                 let off = i as u32 * 4;
                 let hardware = match off {
-                    CR => MSIRDY | HSIRDY | PLLRDY,
+                    CR => MSIRDY | HSIRDY | PLLRDY | PLLSAI1RDY | PLLSAI2RDY,
                     CFGR => SWS,
                     BDCR => LSERDY,
                     CSR => 0xff00_0000 | LSIRDY,
-                    CIFR => MSIRDYF | HSIRDYF | LSIRDYF | LSERDYF | PLLRDYF,
+                    CIFR => {
+                        MSIRDYF | HSIRDYF | LSIRDYF | LSERDYF | PLLRDYF | PLLSAI1RDYF | PLLSAI2RDYF
+                    }
                     CICR => return word == 0,
                     _ => 0,
                 };
@@ -465,11 +551,12 @@ impl Rcc {
             })
             && self.source_ready(field(self.read(CFGR), SWS))
             && (cr & MSIPLLEN == 0 || self.read(BDCR) & LSERDY != 0)
-            && (cr & PLLON == 0 || self.read(PLLCFGR) & PLLSRC == 3 || self.vco().is_some())
+            && (cr & PLLON == 0 || self.read(PLLCFGR) & PLLSRC == 3 || self.vco(PLLCFGR).is_some())
             && (4..=7).contains(&field(self.read(CSR), MSISRANGE))
             && self.range() < 12
             && self.hclk_hz() > 0
-            && self.read(CR) & (PLLSAI1ON | PLLSAI2ON | HSERDY) == 0
+            && cr & HSERDY == 0
+            && self.sai_error().is_none()
             && SOURCES.iter().enumerate().all(|(i, &(o, f, _))| {
                 let ready = self.read(o) & f != 0;
                 self.due[i].is_none_or(|t| t > now && !ready && t.0 - now.0 <= SOURCES[i].2)

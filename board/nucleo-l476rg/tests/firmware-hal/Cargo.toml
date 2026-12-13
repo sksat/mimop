@@ -41,3 +41,13 @@ strip = false
 lto = false
 codegen-units = 1
 panic = "abort"
+
+[[bin]]
+name = "adc"
+path = "../../../../third_party/stm32l4xx-hal/examples/adc.rs"
+
+[dependencies.rtt-target]
+version = "=0.6.2"
+
+[dependencies.panic-rtt-target]
+version = "=0.2.0"

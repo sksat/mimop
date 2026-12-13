@@ -30,6 +30,14 @@ impl Stm32l476Bus {
     }
     pub(super) fn write_dma(&mut self, d: usize, off: u32, v: u32, lanes: u32) {
         self.dirty.dma = true;
+        if off >= CHANNEL_BASE
+            && (off - CHANNEL_BASE).is_multiple_of(CHANNEL_STRIDE)
+            && lanes & EN != 0
+            && v & EN == 0
+            && self.dma[d].read(off) & (MEM2MEM | EN) == EN
+        {
+            self.transfer_complete(d, ((off - CHANNEL_BASE) / CHANNEL_STRIDE) as usize);
+        }
         if off == OFFSET {
             self.cselr[d].write(v, lanes);
             for ch in 0..7 {
@@ -55,6 +63,9 @@ impl Stm32l476Bus {
         // A mismatched peripheral access cannot acknowledge a level request.
         // Timer pulses are independent of CPAR and can drive e.g. GPIO writes.
         let (addr, dir) = match self.selection(d, ch) {
+            Some(Adc1) => (m::ADC1_BASE + 64, 0),
+            Some(Adc2) => (m::ADC2_BASE + 64, 0),
+            Some(Adc3) => (m::ADC3_BASE + 64, 0),
             Some(Tx(id)) => (id.base() + TDR, DIR),
             Some(Rx(id)) => (id.base() + RDR, 0),
             _ => return,
@@ -107,7 +118,12 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
             Some(Tx(id)) => self.usart(id).tx_enabled() && self.usart(id).tx_dma_request(),
             Some(Rx(id)) => self.usart(id).rx_enabled() && self.usart(id).rx_dma_request(),
             Some(Timer(id, mask)) => self.timer_requests[id.index()] & mask != 0,
-            Some(Adc1) | None => false,
+            req => {
+                self.adc_enabled()
+                    && req
+                        .and_then(dma_map::Request::adc_index)
+                        .is_some_and(|i| self.adc.request(i))
+            }
         }
     }
     fn read(&mut self, address: u32, n: usize) -> Result<u32, DmaPortError> {
@@ -119,7 +135,13 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
     fn dma_irq_dirty(&mut self) {
         self.dirty.dma = true;
     }
-    fn transfer_complete(&mut self, _: usize, _: usize) {}
+    fn transfer_complete(&mut self, d: usize, ch: usize) {
+        if self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE) & MEM2MEM == 0
+            && let Some(i) = self.selection(d, ch).and_then(dma_map::Request::adc_index)
+        {
+            self.adc.dma_done(i);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ impl Stm32l476Bus {
             _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
         };
         self.sync(self.now);
+        self.rcc.stop_sai();
         self.power = PowerState::Stop { mode };
         self.refresh_serial();
         self.deadline.set(None);
@@ -90,6 +91,7 @@ impl Stm32l476Bus {
             self.dirty.rcc = true;
         }
         let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);
+        self.adc.freeze(now.0 - self.now.0);
         self.pwr.skip_stop(now.0 - self.now.0);
         for t in &mut self.tim {
             t.resume_clock(now);

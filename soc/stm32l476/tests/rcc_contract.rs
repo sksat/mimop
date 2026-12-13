@@ -170,3 +170,49 @@ fn standby_range_is_restricted_even_when_cr_selects_range() {
         }
     }
 }
+
+#[test]
+fn sai_plls_lock_independently_and_share_input() {
+    let mut r = Rcc::new(false);
+    r.write(PLLCFGR, 1, !0);
+    for off in [PLLSAI1CFGR, PLLSAI2CFGR] {
+        r.write(off, 0x01001400, !0);
+    }
+    r.write(CR, 0x14000063, !0);
+    assert_eq!(r.unsupported(), None);
+    r.write(PLLCFGR, 2, !0);
+    r.write(PLLSAI1CFGR, 0, !0);
+    assert_eq!(r.read(PLLCFGR) & 3, 1);
+    assert_eq!(r.read(PLLSAI1CFGR), 0x1400);
+    r.sync(Tick(31));
+    assert_eq!(r.read(CIFR) & 192, 0);
+    r.sync(Tick(32));
+    assert_eq!(r.read(CIFR) & 192, 192);
+    r.write(CR, 0x10000063, !0);
+    assert_eq!(r.read(CR) & 0x3c000000, 0x30000000);
+}
+
+#[test]
+fn sai_output_dividers_and_limits() {
+    let mut r = Rcc::new(false);
+    r.write(PLLCFGR, 1, !0);
+    r.write(
+        PLLSAI1CFGR,
+        28 << 8 | 1 << 16 | 1 << 20 | 2 << 21 | 1 << 24 | 3 << 25,
+        !0,
+    );
+    r.write(PLLSAI2CFGR, 34 << 8 | 3 << 16 | 1 << 24, !0);
+    r.write(CR, 0x14000063, !0);
+    assert_eq!(r.pllsai1_p_hz(), Some(16_000_000));
+    assert_eq!(r.pllsai1_q_hz(), Some(18_666_666));
+    assert_eq!(r.pllsai1_hz(), Some(14_000_000));
+    assert_eq!(r.pllsai2_p_hz(), Some(8_000_000));
+    assert_eq!(r.pllsai2_hz(), Some(68_000_000));
+    for (src, n) in [(1, 7), (1, 15), (1, 87), (2, 22), (2 | 4 << 4, 30)] {
+        let mut r = Rcc::new(false);
+        r.write(PLLCFGR, src, !0);
+        r.write(PLLSAI1CFGR, n << 8, !0);
+        r.write(CR, 0x04000163, !0);
+        assert!(r.unsupported().unwrap().contains("PLLSAI1"));
+    }
+}

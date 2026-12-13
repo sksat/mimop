@@ -3,9 +3,21 @@ use crate::{tim::TimId, usart::UsartId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Adc1,
+    Adc2,
+    Adc3,
     Tx(UsartId),
     Rx(UsartId),
     Timer(TimId, u8),
+}
+impl Request {
+    pub(crate) fn adc_index(self) -> Option<usize> {
+        match self {
+            Self::Adc1 => Some(0),
+            Self::Adc2 => Some(1),
+            Self::Adc3 => Some(2),
+            _ => None,
+        }
+    }
 }
 pub const UP: u8 = 1;
 const CC1: u8 = 1 << 1;
@@ -18,6 +30,8 @@ pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Reque
     use {Request::*, TimId::*, UsartId::*};
     Some(match (controller + 1, channel + 1, selection) {
         (1, 1, 0) | (2, 3, 0) => Adc1,
+        (1, 2, 0) | (2, 4, 0) => Adc2,
+        (1, 3, 0) | (2, 5, 0) => Adc3,
         (1, 2, 2) => Tx(Usart3),
         (1, 3, 2) => Rx(Usart3),
         (1, 4, 2) | (2, 6, 2) => Tx(Usart1),

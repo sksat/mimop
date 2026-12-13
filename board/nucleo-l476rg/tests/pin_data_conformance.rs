@@ -253,3 +253,33 @@ fn timer_and_serial_muxes_match_package() {
     signals.sort();
     assert_eq!(mapped, signals);
 }
+
+#[test]
+fn adc_inputs_match_package() {
+    let Some(xml) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let mut actual = BTreeMap::new();
+    for pin in doc.descendants().filter(|n| n.has_tag_name("Pin")) {
+        for signal in pin.children().filter_map(|n| n.attribute("Name")) {
+            if let Some((adc, ch)) = signal.strip_prefix("ADC").and_then(|s| s.split_once("_IN")) {
+                for id in adc.chars() {
+                    actual.insert(
+                        (id.to_digit(10).unwrap() as usize, ch.parse::<u8>().unwrap()),
+                        gpio_name(pin.attribute("Name").unwrap()).unwrap(),
+                    );
+                }
+            }
+        }
+    }
+    let mut expected = BTreeMap::new();
+    for id in 1..=3 {
+        for ch in 0..=18 {
+            if let Some((port, pin)) = essiun_stm32l476::adc::pad(id, ch) {
+                expected.insert((id, ch), format!("P{port:?}{pin}"));
+            }
+        }
+    }
+    assert_eq!(actual, expected);
+}

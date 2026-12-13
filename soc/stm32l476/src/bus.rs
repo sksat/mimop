@@ -33,6 +33,7 @@ pub struct Stm32l476Bus {
     pub(crate) sram: Vec<u8>,
     now: Tick,
     rcc: Rcc,
+    adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
     dbg: [u32; 4],
@@ -104,6 +105,7 @@ impl Stm32l476Bus {
             syscfg: Syscfg::default(),
             exti: Exti::default(),
             power: PowerState::Run,
+            adc: Default::default(),
             tim: TimId::ALL.map(Tim::new),
             timer_requests: [0; TimId::ALL.len()],
             dma: std::array::from_fn(|_| ChannelDma::new()),
@@ -120,6 +122,7 @@ impl Stm32l476Bus {
     }
     pub(crate) fn rebuilt_for_reset(&mut self, lse_present: bool, now: Tick) -> Self {
         let mut bus = Self::new(lse_present);
+        bus.adc.inputs = self.adc.inputs;
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
         bus.pin_tx = std::mem::take(&mut self.pin_tx);
@@ -134,6 +137,14 @@ impl Stm32l476Bus {
             u.inherit_wire_input(old);
         }
         bus
+    }
+    pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
+        if let 1..=16 = channel {
+            self.adc.inputs[channel as usize - 1] = millivolts.map(|mv| mv.min(3300));
+        }
+    }
+    fn adc_enabled(&self) -> bool {
+        self.rcc.gate(AHB2ENR, 13)
     }
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
         self.flash[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -194,6 +205,7 @@ impl Stm32l476Bus {
             .next_event()
             .into_iter()
             .chain(self.pwr.next_event())
+            .chain(self.adc.next_event().filter(|_| self.adc_enabled()))
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
             .chain(self.usart.iter().filter_map(Usart::next_event))
@@ -215,6 +227,13 @@ impl Stm32l476Bus {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
             serviced = true;
             let dma_due = self.dma_deadline() == Some(t);
+            if !self.adc_enabled() {
+                self.adc.freeze(t.0 - self.now.0);
+            } else if self.adc.next_event() == Some(t) {
+                self.adc.sync(t);
+                self.dirty.adc = true;
+                self.deadline.set(None);
+            }
             self.now = t;
             self.sync_timers();
             self.route_timers();
@@ -237,6 +256,9 @@ impl Stm32l476Bus {
                     self.check_limits();
                 }
             }
+        }
+        if !self.adc_enabled() {
+            self.adc.freeze(now.0 - self.now.0);
         }
         self.now = now;
         serviced
@@ -280,6 +302,7 @@ impl Stm32l476Bus {
         self.rcc.sync(self.now);
         let clocks = self.clocks();
         self.dirty.rcc = true;
+        self.dirty.adc |= matches!(off, AHB2ENR | AHB2RSTR);
         self.dirty.dma |= matches!(off, AHB1ENR | AHB1RSTR);
         self.rcc.write(off, v, lanes);
         if let Some(reason) = self.rcc.take_error() {
@@ -297,6 +320,9 @@ impl Stm32l476Bus {
                 }
             }
             AHB2RSTR => {
+                if reset & 8192 != 0 {
+                    self.adc.reset();
+                }
                 for id in PortId::ALL {
                     if reset & (1 << id.index()) != 0 {
                         self.gpio[id.index()].reset_registers(id);
@@ -354,6 +380,7 @@ impl RestoreState for Stm32l476Bus {
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
+            || !self.adc.valid(self.now)
             || self.acr & !0x6707 != 0
             || self
                 .dbg

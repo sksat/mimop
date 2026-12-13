@@ -1705,6 +1705,7 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
 
 /// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    pub adc: Vec<u8>,
     /// External interrupt on the user button.
     pub irq_button: Vec<u8>,
     /// Serial loopback.
@@ -1721,6 +1722,7 @@ pub struct L476HalElfs {
 pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     let dir = build_l476_bins(manifest_dir, "firmware-hal", false)?;
     Some(L476HalElfs {
+        adc: read_elf(&dir.join("adc")),
         irq_button: read_elf(&dir.join("irq_button")),
         serial: read_elf(&dir.join("serial")),
         serial_dma_us2: read_elf(&dir.join("serial_dma_us2")),
@@ -1730,6 +1732,7 @@ pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
 }
 
 pub struct L476EmbassyElfs {
+    pub adc: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky_pll: Vec<u8>,
     pub button_exti: Vec<u8>,
@@ -1741,6 +1744,7 @@ pub fn build_l476_embassy(manifest_dir: &str) -> Option<L476EmbassyElfs> {
     let dir = build_l476_bins(manifest_dir, "firmware-embassy", false)?;
     let pll = build_l476_bins(manifest_dir, "firmware-embassy", true)?;
     Some(L476EmbassyElfs {
+        adc: read_elf(&dir.join("adc")),
         blinky: read_elf(&dir.join("blinky")),
         blinky_pll: read_elf(&pll.join("blinky")),
         button_exti: read_elf(&dir.join("button_exti")),

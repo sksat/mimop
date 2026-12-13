@@ -110,6 +110,8 @@ fn svd_mask(reg: Node<'_, '_>) -> u32 {
 
 fn expected_reset(block: &str, name: &str, reset: u32) -> u32 {
     match (block, name) {
+        // RM0351 ADC powers up in deep-power-down despite the SVD zero reset.
+        ("ADC1" | "ADC2" | "ADC3", "CR") => 1 << 29,
         // RM0351 GPIO resets ordinary pins to analog and retains the debug alternate functions.
         ("GPIOA", "MODER") => 0xabff_ffff,
         ("GPIOB", "MODER") => 0xffff_febf,
@@ -165,7 +167,7 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
     let mut reset_bus = Stm32l476Bus::new(true);
     if block != "RCC" {
         for (off, v) in [
-            (AHB2ENR, 255),
+            (AHB2ENR, 255 | 1 << 13),
             (APB1ENR1, 0x1006_0000),
             (APB1ENR2, 1),
             (APB2ENR, 0x4001),
@@ -185,7 +187,14 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
         let Some(expected) = expected_mask(block, name, svd_mask(reg)) else {
             continue;
         };
-        let actual = if let Some(id) = UsartId::ALL.into_iter().find(|id| id.base() == base) {
+        let actual = if block.starts_with("ADC") {
+            // Command bits, W1C flags and calibration trims depend on power state.
+            essiun_stm32l476::adc::writable(if base == ADC_COMMON_BASE {
+                0x300 + off
+            } else {
+                off
+            })
+        } else if let Some(id) = UsartId::ALL.into_iter().find(|id| id.base() == base) {
             // USART requests, data and enable bits can change the device state.
             reset_bus.usart(id).writable_mask(off)
         } else if block.starts_with("GPIO") && matches!(name, "BSRR" | "BRR" | "LCKR") {
@@ -413,4 +422,56 @@ fn apb2_timer_masks() {
             );
         }
     }
+}
+
+#[test]
+fn adc_registers_match_svd() {
+    let doc = document();
+    for (name, base) in [
+        ("ADC1", ADC1_BASE),
+        ("ADC2", ADC2_BASE),
+        ("ADC3", ADC3_BASE),
+    ] {
+        check_registers(
+            &doc,
+            name,
+            base,
+            &[
+                ("ISR", 0),
+                ("IER", 4),
+                ("CR", 8),
+                ("CFGR", 12),
+                ("CFGR2", 16),
+                ("SMPR1", 20),
+                ("SMPR2", 24),
+                ("TR1", 32),
+                ("TR2", 36),
+                ("TR3", 40),
+                ("SQR1", 48),
+                ("SQR2", 52),
+                ("SQR3", 56),
+                ("SQR4", 60),
+                ("DR", 64),
+                ("JSQR", 76),
+                ("OFR1", 96),
+                ("OFR2", 100),
+                ("OFR3", 104),
+                ("OFR4", 108),
+                ("JDR1", 128),
+                ("JDR2", 132),
+                ("JDR3", 136),
+                ("JDR4", 140),
+                ("AWD2CR", 160),
+                ("AWD3CR", 164),
+                ("DIFSEL", 176),
+                ("CALFACT", 180),
+            ],
+        );
+    }
+    check_registers(
+        &doc,
+        "ADC_Common",
+        ADC_COMMON_BASE,
+        &[("CSR", 0), ("CCR", 8), ("CDR", 12)],
+    );
 }

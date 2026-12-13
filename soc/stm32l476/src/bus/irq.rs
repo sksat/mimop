@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Dirty {
     pub(super) exti: bool,
     pub(super) rcc: bool,
+    pub(super) adc: bool,
     pub(super) dma: bool,
     pub(super) serial: [bool; 4],
     pub(super) tim: [bool; TimId::ALL.len()],
@@ -15,6 +16,7 @@ impl Dirty {
         Self {
             exti: true,
             rcc: true,
+            adc: true,
             dma: true,
             serial: [true; 4],
             tim: [true; TimId::ALL.len()],
@@ -59,6 +61,13 @@ impl Stm32l476Bus {
                 );
             }
             nvic.set_line(up + 2, enabled && t.compare_irq());
+        }
+        if dirty.adc {
+            nvic.set_line(
+                18,
+                self.adc_enabled() && (self.adc.irq(0) || self.adc.irq(1)),
+            );
+            nvic.set_line(47, self.adc_enabled() && self.adc.irq(2));
         }
         if dirty.dma {
             self.sample_dma(nvic);

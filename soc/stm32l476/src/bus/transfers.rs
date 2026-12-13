@@ -16,6 +16,7 @@ use essiun_stm32_mainline::bus::MainlineBus;
 
 #[derive(Clone, Copy)]
 enum Target {
+    Adc,
     Rcc,
     Pwr,
     Acr,
@@ -40,6 +41,7 @@ impl Stm32l476Bus {
     fn decode(a: u32) -> Option<Target> {
         let off = a & 0x3fc;
         Some(match a & !1023 {
+            m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
             m::DMA2_BASE => Target::Dma(1),
             m::RCC_BASE => Target::Rcc,
@@ -69,6 +71,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Adc => self.adc_enabled(),
             Target::Tim(id) => self.timer_enabled(id),
             Target::Dma(d) => self.rcc.gate(AHB1ENR, d as u8),
             Target::Gpio(p) => self.rcc.gate(AHB2ENR, p as u8),
@@ -82,6 +85,9 @@ impl Stm32l476Bus {
         }
     }
     pub fn peek(&self, a: u32, width: usize) -> Option<u32> {
+        if let Some(v) = engineering(a, width) {
+            return Some(v);
+        }
         let bytes = if let Some(i) = Self::flash_offset(a) {
             &self.flash[i..]
         } else {
@@ -113,6 +119,13 @@ impl Stm32l476Bus {
         let off = address & 0x3fc;
         let (shift, lanes) = lane(address, width);
         let word = match target {
+            Target::Adc => {
+                if off & 255 == 0x40 {
+                    self.dirty.adc = true;
+                    self.deadline.set(None);
+                }
+                self.adc.read(off)
+            }
             Target::Tim(id) => {
                 let (value, changed) = self.tim[id.index()].read_with_change(off, self.now);
                 if changed {
@@ -157,7 +170,9 @@ impl Stm32l476Bus {
                 }
                 return Ok(());
             }
-            if Self::flash_offset(address).is_some() {
+            if Self::flash_offset(address).is_some()
+                || engineering(address, width_bytes(width) as usize).is_some()
+            {
                 return Err(BusError::ReadOnly { address });
             }
         }
@@ -173,6 +188,12 @@ impl Stm32l476Bus {
         let (shift, lanes) = lane(address, width);
         let v = value << shift;
         match target {
+            Target::Adc => {
+                self.dirty.adc = true;
+                if let Err(reason) = self.adc.write(off, v, lanes, self.now, &self.rcc) {
+                    self.unsupported = Some(format!("STM32L476 {reason}"));
+                }
+            }
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
@@ -229,6 +250,23 @@ impl Stm32l476Bus {
         Ok(())
     }
 }
+// DS10198 electronic signature. TS_CAL2 adds 80 C at 2.5 mV/C to TS_CAL1.
+fn engineering(a: u32, width: usize) -> Option<u32> {
+    if !(0x1fff7590..=0x1fff75e1).contains(&a) || !(1..=4).contains(&width) {
+        return None;
+    }
+    let (word, len): (u32, usize) = match a & !3 {
+        0x1fff7590 => (0x00120034, 4),
+        0x1fff7594 => (0x35375108, 4),
+        0x1fff7598 => (0x31343732, 4),
+        0x1fff75a8 => (crate::adc::TS_CAL1 | 1654 << 16, 4),
+        0x1fff75c8 if a >= 0x1fff75ca => (1308 << 16, 4),
+        0x1fff75e0 => (1024, 2),
+        _ => return None,
+    };
+    let pos = (a & 3) as usize;
+    (pos + width <= len).then(|| word >> (8 * pos) & (u32::MAX >> (32 - 8 * width)))
+}
 fn lane(a: u32, width: AccessWidth) -> (u32, u32) {
     let shift = (a & 3) * 8;
     (shift, (!0u32 >> (32 - width_bytes(width) * 8)) << shift)
@@ -256,7 +294,8 @@ impl MainlineBus for Stm32l476Bus {
     fn read_needs_boundary(&self, _: (), a: u32) -> bool {
         let target = crate::cpu_bus::CpuBus::alias(a).map_or(a, |(t, _)| t);
         use crate::tim::reg::{CCR1, CCR4};
-        UsartId::ALL.iter().any(|id| target & !3 == id.base() + RDR)
+        (target & 255 == 0x40 && matches!(Self::decode(target), Some(Target::Adc)))
+            || UsartId::ALL.iter().any(|id| target & !3 == id.base() + RDR)
             || ((CCR1..=CCR4).contains(&(target & 0x3fc))
                 && matches!(Self::decode(target), Some(Target::Tim(_))))
     }
@@ -305,7 +344,9 @@ impl BusAccessor<()> for Stm32l476Bus {
         _: BusAccessKind,
     ) -> Result<(), BusError> {
         if address.is_multiple_of(width_bytes(width))
-            && (Self::sram_offset(address, 1).is_some() || Self::flash_offset(address).is_some())
+            && (Self::sram_offset(address, 1).is_some()
+                || Self::flash_offset(address).is_some()
+                || engineering(address, width_bytes(width) as usize).is_some())
         {
             return Ok(());
         }

@@ -46,7 +46,16 @@ model omits analog regulator and oscillator restart timing.
 Schema 1 saves the machine, pending events, host inputs and transcripts.
 The firmware fingerprint covers the complete flash image.
 
-ADC, UART4/5 and other unimplemented device blocks halt
+ADC1–3 support software-triggered regular sequences, continuous mode and
+DMA on either controller. PLLSAI1R and PLLSAI2R share PLLSRC and PLLM
+with the main PLL. The ADC latches its clock ratio at command start.
+Stop 0/1/2 disable the auxiliary PLLs and freeze regulator, calibration,
+enable and conversion deadlines until wake. Unset analog inputs read zero.
+The nominal die temperature is 30 °C, VDDA and VBAT are 3.3 V, and VREFINT
+is 1.212 V. Injected, differential, dual, watchdog, oversampling, delayed
+and discontinuous conversions halt on use.
+
+UART4/5 and other unimplemented device blocks halt
 in strict mode. Lenient MMIO supplies SVD reset values and records access
-warnings. Flash programming, auxiliary PLLs, memory remapping and
+warnings. Flash programming, SAI and CLK48 consumers, memory remapping and
 Standby/Shutdown are outside this stage.

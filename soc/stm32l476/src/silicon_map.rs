@@ -90,7 +90,11 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         || crate::tim::TimId::decode(address).is_some()
         || matches!(
             base,
-            m::RCC_BASE
+            m::ADC1_BASE
+                | m::ADC2_BASE
+                | m::ADC3_BASE
+                | m::ADC_COMMON_BASE
+                | m::RCC_BASE
                 | m::DMA1_BASE
                 | m::DMA2_BASE
                 | m::PWR_BASE

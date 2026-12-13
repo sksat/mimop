@@ -10,3 +10,18 @@ Use `essiun run firmware.elf --board nucleo-l476rg`. UART 0 is the VCP.
 GPIO numbers span PA0 = 0 through PD15 = 63. Only A, B, C and PD2
 are bonded in this window. PH0/PH1 lie outside the 64-bit snapshot.
 RTT scans the contiguous 128 KiB SRAM window at 0x20000000.
+
+### Analog inputs
+
+Host ADC channels 1–16 take voltages from 0 to 3.3 V. Unset inputs read
+zero. The model drives the analog node directly and ignores GPIO ASCR.
+ADC1 and ADC2 share all sixteen inputs. ADC3 shares channels 1–4.
+
+| Arduino header (UM1724) | Pad | ADC channel |
+|---|---|---|
+| A0 | PA0 | 5 |
+| A1 | PA1 | 6 |
+| A2 | PA4 | 9 |
+| A3 | PB0 | 15 |
+| A4 | PC1 | 2 |
+| A5 | PC0 | 1 |

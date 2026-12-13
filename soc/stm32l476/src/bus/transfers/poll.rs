@@ -14,6 +14,7 @@ impl Stm32l476Bus {
         let t = self.check(address, width).ok()?;
         let off = address & 0x3fc;
         let allowed = match t {
+            Target::Adc => matches!(off, 0 | 8 | 0x100 | 0x108 | 0x200 | 0x208 | 0x300),
             Target::Usart(_) => off == ISR,
             Target::Tim(_) => matches!(off, SR | CNT),
             Target::Rcc => matches!(off, CR | CFGR | CSR | BDCR),
@@ -67,6 +68,7 @@ impl PollBus for Stm32l476Bus {
                 }
                 value
             }
+            Target::Adc => self.adc.peek(off),
             Target::Rcc => self.rcc.read(off),
             Target::Pwr => self.pwr.read(off),
             Target::Acr => self.acr,

@@ -272,3 +272,42 @@ fn stop_freezes_debug_cycle_counter() {
     s.run_until(Tick(2003));
     assert_eq!(s.cpu_read32(0xe000_1004), Ok(4));
 }
+
+#[test]
+fn stop_suspends_adc_pipeline_and_discards_sai_locks() {
+    for mode in 0..=2 {
+        let mut s = deep(0xbf30, mode);
+        s.cpu_mut().set_pc(FLASH_BASE + 0x1a4);
+        for (a, v) in [
+            (RCC_BASE + 0x4c, 8196),
+            (RCC_BASE + 12, 1),
+            (RCC_BASE + 16, 0x01001400),
+            (RCC_BASE + 20, 0x01001400),
+            (RCC_BASE, 0x14000063),
+            (ADC_COMMON_BASE + 8, 1 << 16),
+            (ADC1_BASE + 48, 64),
+            (ADC1_BASE + 8, 1 << 28),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(80));
+        s.cpu_write32(ADC1_BASE + 8, 1 << 28 | 1).unwrap();
+        s.run_until(Tick(84));
+        s.cpu_write32(ADC1_BASE + 8, 1 << 28 | 5).unwrap();
+        s.cpu_write32(ADC2_BASE + 8, 1 << 28).unwrap();
+        s.cpu_mut().set_pc(FLASH_BASE + 0x1a0);
+        s.run_until(Tick(1085));
+        assert!(s.is_sleeping());
+        assert_eq!(s.cpu_read32(RCC_BASE).unwrap() & 0x3c000000, 0);
+        let mut b = s.fork().unwrap();
+        for x in [&mut s, &mut b] {
+            edge(x);
+            x.run_until(Tick(1098));
+            assert_eq!(x.cpu_read32(ADC1_BASE), Ok(3));
+            x.run_until(Tick(1099));
+            assert_eq!(x.cpu_read32(ADC1_BASE), Ok(15));
+            assert_eq!(x.bus().next_event(), Some(Tick(1164)));
+        }
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
+    }
+}

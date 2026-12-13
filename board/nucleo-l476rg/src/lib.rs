@@ -30,6 +30,7 @@ const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 pub struct NucleoL476rgSystem {
     system: Stm32l476System,
     host_drive: GpioDrive,
+    host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
@@ -42,6 +43,7 @@ impl NucleoL476rgSystem {
         let mut board = Self {
             system: Stm32l476System::new(true),
             host_drive: GpioDrive::default(),
+            host_adc: [None; 16],
             button_pressed: false,
             next_rx_start: 0,
             firmware_fingerprint: None,
@@ -76,6 +78,9 @@ impl NucleoL476rgSystem {
         self.firmware_fingerprint = value;
     }
     fn apply_inputs(&mut self) {
+        for (i, mv) in self.host_adc.into_iter().enumerate() {
+            self.system.bus_mut().set_analog_input(i as u8 + 1, mv);
+        }
         for (index, port) in PORTS.into_iter().enumerate() {
             for pin in 0..16 {
                 let linear = index * 16 + pin;
@@ -307,7 +312,7 @@ impl BoardInput for NucleoL476rgSystem {
         InputCapabilities {
             gpio_drive_mask: PADS,
             buttons: vec!["B1".into()],
-            adc_channels: 0,
+            adc_channels: 0x1_fffe,
             paced_uart_ports: 1,
             reset: true,
         }
@@ -342,6 +347,17 @@ impl BoardInput for NucleoL476rgSystem {
         self.apply_inputs();
         Ok(())
     }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if !(1..=16).contains(&channel) || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts.clamp(0.0, 3.3) * 1000.).round() as u32;
+        self.host_adc[channel as usize - 1] = Some(mv);
+        self.system.bus_mut().set_analog_input(channel, Some(mv));
+        Ok(())
+    }
     fn reset(&mut self) -> Result<(), InputError> {
         self.system.reset().map_err(InputError::InvalidArgument)?;
         self.next_rx_start = 0;
@@ -350,6 +366,12 @@ impl BoardInput for NucleoL476rgSystem {
     }
 }
 impl BoardSignals for NucleoL476rgSystem {
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc
+            .get(channel.checked_sub(1)? as usize)
+            .copied()
+            .flatten()
+    }
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

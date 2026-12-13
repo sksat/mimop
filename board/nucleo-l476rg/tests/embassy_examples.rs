@@ -105,3 +105,15 @@ fn dma_writes_resume_after_completion() {
     let log = logs(&mut b, &f.usart_dma);
     assert!(log.matches("wrote DMA").count() >= 3, "{log}");
 }
+
+#[test]
+fn adc_regular_dma_samples_both_pads() {
+    let Some(fw) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&fw.adc).unwrap();
+    b.set_adc_voltage(1, 1.65).unwrap();
+    b.set_adc_voltage(2, 3.3).unwrap();
+    run(&mut b, 120_000);
+    let log = logs(&mut b, &fw.adc);
+    assert!(log.contains("ADC DMA 2048 4095"), "{log}");
+}

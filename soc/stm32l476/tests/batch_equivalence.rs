@@ -226,3 +226,61 @@ fn apb2_timer_irq_delivery() {
         assert_eq!(b.cpu().r[7], 3);
     }
 }
+
+#[test]
+fn adc_poll_and_irq_deadlines() {
+    for (index, irq) in [(0, 18), (1, 18), (2, 47)] {
+        let a = ADC1_BASE + 256 * index;
+        let mut s = common::program(&[0xe7fe, 0x6801, 0x0749, 0xd5fc, 0x6842, 0xe7fe]);
+        s.cpu_mut().r[0] = a;
+        for (addr, v) in [
+            (RCC_BASE + 0x4c, 8192),
+            (ADC_COMMON_BASE + 8, 1 << 16),
+            (a + 8, 1 << 28),
+            (a + 48, 64),
+            (a + 20, 7 << 3),
+            (a + 4, 4),
+        ] {
+            s.cpu_write32(addr, v).unwrap();
+        }
+        let mut b = s.fork().unwrap();
+        for (end, cmd) in [
+            (80, 0),
+            (196, 1 << 31),
+            (200, 1),
+            (852, 5),
+            (854, 0),
+            (910, 0),
+        ] {
+            if cmd != 0 {
+                for x in [&mut s, &mut b] {
+                    x.cpu_write32(a + 8, 1 << 28 | cmd).unwrap();
+                    if cmd == 5 {
+                        x.cpu_mut().set_pc(FLASH_BASE + 0x1a2);
+                    }
+                }
+            }
+            while s.current_tick() < Tick(end) {
+                assert!(s.step_one(), "{:?}", s.halt_reason());
+            }
+            b.run_until(Tick(end));
+            assert!(
+                s.save_state().unwrap() == b.save_state().unwrap(),
+                "tick {end}"
+            );
+            let pending = b.cpu_read32(0xe000e200 + 4 * (irq / 32)).unwrap() & (1 << (irq % 32));
+            assert_eq!(pending != 0, end >= 853);
+        }
+        assert!(b.poll_ff_ticks() > 0);
+        assert_eq!(b.cpu().r[2], 4);
+        // A destructive DR read must lower the sampled level before ICPR.
+        b.cpu_read32(a + 64).unwrap();
+        b.cpu_write32(0xe000e280 + 4 * (irq / 32), 1 << (irq % 32))
+            .unwrap();
+        b.run_until(Tick(920));
+        assert_eq!(
+            b.cpu_read32(0xe000e200 + 4 * (irq / 32)).unwrap() & (1 << (irq % 32)),
+            0
+        );
+    }
+}

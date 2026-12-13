@@ -150,3 +150,22 @@ fn pwm_step_prefix_matches_batch() {
         stepped.current_tick()
     );
 }
+
+#[test]
+fn adc_pc0_reports_host_voltage() {
+    use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
+    let Some(mut b) = boot(|f| &f.adc) else {
+        return;
+    };
+    b.set_adc_voltage(1, 1.65).unwrap();
+    run(&mut b, 100_000);
+    let range = b.rtt_capability().unwrap().scan_range;
+    let mut poller = RttPoller::with_config(RttPollerConfig {
+        symbol_addr: None,
+        sram_base: range.sram_base,
+        sram_size: range.sram_size,
+    });
+    let (bytes, _) = poller.poll(b.rtt_capability().unwrap().memory).unwrap();
+    let log = String::from_utf8(bytes).unwrap();
+    assert!(log.contains("Value: 2048"), "{log}");
+}

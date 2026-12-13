@@ -110,3 +110,60 @@ fn peripherals_continue_across_restore() {
         assert!(reference.snapshot() == resumed.snapshot(), "{name} state");
     }
 }
+
+#[test]
+fn analog_inputs_and_inflight_adc_survive_restore() {
+    use essiun_stm32l476::memory_map::*;
+    let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello") else {
+        return;
+    };
+    let mut b = NucleoL476rgSystem::new();
+    b.load_elf(&elf).unwrap();
+    for ch in [0, 17, 18, 19, 255] {
+        assert!(b.set_adc_voltage(ch, 1.).is_err());
+    }
+    assert_eq!(b.input_capabilities().adc_channels, 0x1_fffe);
+    b.set_adc_voltage(1, 1.65).unwrap();
+    b.set_adc_voltage(16, 3.9).unwrap();
+    b.reset().unwrap();
+    assert_eq!(b.host_adc_millivolts(16), Some(3300));
+    b.run_until(Tick(100));
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 8197),
+        (RCC_BASE + 12, 1),
+        (RCC_BASE + 16, 17 << 8 | 1 << 24),
+        (RCC_BASE, 0x04000063),
+        (RCC_BASE + 0x88, 1 << 28),
+        (ADC_COMMON_BASE + 8, 7 << 18),
+        (ADC1_BASE + 48, 1 | 16 << 6 | 1 << 12),
+        (ADC1_BASE + 12, 1 << 12),
+        (ADC1_BASE + 8, 1 << 28),
+    ] {
+        b.soc_mut().cpu_write32(a, v).unwrap();
+    }
+    // PLLSAI1R / 16 gives 32/17 HCLK ticks per ADC cycle. The last
+    // two ranks share their fractional remainder across the restore.
+    for (end, cmd) in [
+        (132, 0),
+        (180, 0),
+        (399, 1 << 31),
+        (407, 1),
+        (436, 5),
+        (439, 0),
+        (464, 0),
+    ] {
+        if cmd != 0 {
+            b.soc_mut()
+                .cpu_write32(ADC1_BASE + 8, 1 << 28 | cmd)
+                .unwrap();
+        }
+        b.run_until(Tick(end - 2));
+        let mut copy = b.fork().unwrap();
+        b.run_until(Tick(end));
+        copy.run_until(Tick(end));
+        assert!(b.save_state().unwrap() == copy.save_state().unwrap());
+        b = copy;
+    }
+    assert_eq!(b.host_adc_millivolts(1), Some(1650));
+    assert_eq!(b.soc_mut().cpu_read32(ADC1_BASE + 64), Ok(2048));
+}

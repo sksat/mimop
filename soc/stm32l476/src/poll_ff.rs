@@ -16,7 +16,7 @@ mod tests {
         let mut scs = Scs::new();
         for (off, v) in [
             (0x48, 3),
-            (0x4c, 1),
+            (0x4c, 1 | 1 << 13),
             (0x58, 0x1006003f),
             (0x5c, 1),
             (0x60, 1 << 14),
@@ -34,6 +34,11 @@ mod tests {
             GPIOA_BASE + 16,
             GPIOA_BASE + 20,
         ];
+        regs.push(ADC_COMMON_BASE);
+        for base in [ADC1_BASE, ADC2_BASE, ADC3_BASE] {
+            regs.extend([base, base + 8]);
+            assert!(poll_value(&bus, &scs, base + 64, Word, Tick(0)).is_none());
+        }
         for base in [USART1_BASE, USART2_BASE, USART3_BASE, LPUART1_BASE] {
             regs.push(base + 0x1c);
             assert!(poll_value(&bus, &scs, base + 0x24, Word, Tick(0)).is_none());

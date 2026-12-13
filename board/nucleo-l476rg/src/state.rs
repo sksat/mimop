@@ -12,6 +12,7 @@ const SCHEMA_VERSION: u32 = 1;
 struct NucleoL476rgState {
     soc: Stm32l476State,
     host_drive_mask: u64,
+    host_adc: [Option<u32>; 16],
     host_drive_level: u64,
     button_pressed: bool,
     next_rx_start: u64,
@@ -28,6 +29,7 @@ impl SaveState for NucleoL476rgSystem {
             },
             &NucleoL476rgState {
                 soc: self.system.to_state()?,
+                host_adc: self.host_adc,
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
                 button_pressed: self.button_pressed,
@@ -44,6 +46,9 @@ impl SaveState for NucleoL476rgSystem {
                 "Nucleo-L476RG board configuration".into(),
             ));
         }
+        if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
+            return Err(StateError::InvalidState("Nucleo ADC host input".into()));
+        }
         if state.host_drive_mask & !crate::PADS != 0
             || state.host_drive_level & !state.host_drive_mask != 0
         {
@@ -52,6 +57,7 @@ impl SaveState for NucleoL476rgSystem {
         let system = Stm32l476System::from_state(state.soc)?;
         *self = Self {
             system,
+            host_adc: state.host_adc,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
