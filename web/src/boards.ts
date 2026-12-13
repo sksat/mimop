@@ -1,3 +1,4 @@
+import { NUCLEO64_PROFILES } from "./components/board/nucleo64";
 import type { Board } from "./wasm";
 
 export interface BoardInfo {
@@ -11,7 +12,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
   { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
-  { id: "nucleo-f411re", displayName: "ST Nucleo-F411RE" },
+  { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
 ];
 
 export function getBoardInfo(id: Board): BoardInfo {
@@ -37,9 +38,9 @@ export const MAX_UART_PORTS = 2;
  * (a held panel button or a GPIO drive on the same pin) would keep the pin
  * asserted after the drawing's button is released.
  */
-export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = {
-  "nucleo-f411re": { B1: 45 },
-};
+export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = Object.fromEntries(
+  Object.entries(NUCLEO64_PROFILES).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
+);
 
 /**
  * WF-D: the UART ports the workbench surfaces for each board.
