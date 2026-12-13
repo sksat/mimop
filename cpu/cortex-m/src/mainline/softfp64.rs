@@ -7,7 +7,8 @@ use super::softfp::{AHP, DN, DZC, FZ, IDC, IOC, IXC, OFC, RMODE_MASK, Rounding, 
 pub const DEFAULT_NAN: u64 = 0x7ff8_0000_0000_0000;
 const QUIET: u64 = 1 << 51;
 const SIGN: u64 = 1 << 63;
-const SLOW_CONTROLS: u32 = RMODE_MASK | FZ | DN;
+// Fast paths admit no NaN operands or NaN-producing operations, so DN is irrelevant.
+const SLOW_CONTROLS: u32 = RMODE_MASK | FZ;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fmt {

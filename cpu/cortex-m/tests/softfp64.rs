@@ -56,15 +56,15 @@ macro_rules! check {
     }}
 }
 
-// DN forces the integer path without changing any non-NaN result.
+// DN must preserve both the host result and the cumulative flags.
 macro_rules! host {
     ($initial:expr, $result:expr, $op:ident, $($arg:expr),+) => {{
-        let (mut fast, mut slow) = ($initial, $initial | DN);
-        let bits = fp::$op(&mut fast, $($arg),+);
+        let (mut plain, mut dn) = ($initial, $initial | DN);
+        let bits = fp::$op(&mut plain, $($arg),+);
         prop_assert_eq!(bits, ($result).to_bits(), "{}", stringify!($op));
         prop_assert_eq!(
-            (bits, fast | DN),
-            (fp::$op(&mut slow, $($arg),+), slow),
+            (bits, plain | DN),
+            (fp::$op(&mut dn, $($arg),+), dn),
             "{}", stringify!($op)
         );
     }}
@@ -134,7 +134,10 @@ proptest! {
     }
 
     #[test]
-    fn host_rn(a in MIN..INF, b in MIN..INF, c in MIN..INF, signs in 0u64..8) {
+    fn host_rn_dn_invariance(
+        a in prop_oneof![1 => Just(0), 8 => MIN..INF], b in MIN..INF,
+        c in prop_oneof![1 => Just(0), 8 => MIN..INF], signs in 0u64..8,
+    ) {
         let (a, b, c) = (a | (signs << 63), b | ((signs & 2) << 62), c | ((signs & 4) << 61));
         let (x, y, z) = (f64::from_bits(a), f64::from_bits(b), f64::from_bits(c));
         host!(0, x + y, add, a, b);
@@ -221,4 +224,21 @@ fn conversion_boundaries() {
     vector!(DN, f32_to_f64(0xff80_0001), fp::DEFAULT_NAN, IOC);
     vector!(AHP | DN, f64_to_f16(SIGN | fp::DEFAULT_NAN), 0x8000, IOC);
     vector!(AHP, f16_to_f64(0x7c00), 1039 << 52, 0);
+}
+
+#[test]
+fn smallest_subnormal_times_predecessor_of_one_rounds_up() {
+    // 2^-1074 * (1 - 2^-53) is tiny and inexact. RP rounds back to 2^-1074.
+    let rp = 1 << 22;
+    let b = 0x3fef_ffff_ffff_ffff;
+    let mut f = rp;
+    assert_eq!((fp_ref::mul_64(&mut f, 1, b), f), (1, rp | UFC | IXC));
+    vector!(rp, add(1, b), ONE, IXC);
+    vector!(rp, sub(1, b), SIGN | (b - 1), IXC);
+    vector!(rp, mul(1, b), 1, UFC | IXC);
+    vector!(rp, div(1, b), 2, UFC | IXC);
+    vector!(rp, sqrt(1), 486 << 52, 0);
+    vector!(rp, compare(1, b, false), 0b1000, 0);
+    vector!(rp, max_min_num(1, b, false), b, 0);
+    vector!(rp, mul_add(0, 1, b), 1, UFC | IXC);
 }
