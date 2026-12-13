@@ -47,7 +47,7 @@ jobs:
           git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
-      # the tests read only the F411, F446, F103, G071 and L476 files.
+      # the tests read only the F411, F446, F103, G071, L476 and H743 files.
       - name: Fetch cmsis-svd-stm32 (sparse)
         run: |
           p=third_party/cmsis-svd-stm32
@@ -55,7 +55,7 @@ jobs:
           url=$(git config -f .gitmodules "submodule.$p.url")
           git -C "$p" init -q
           git -C "$p" remote add origin "$url"
-          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f4/STM32F446.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /stm32l4/STM32L476.svd /LICENSE.md /README.md
+          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f4/STM32F446.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /stm32l4/STM32L476.svd /stm32h7/STM32H743.svd /LICENSE.md /README.md
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C "$p" checkout -q FETCH_HEAD
       # Pin-data tests need a few packages, GPIO IP tables and board configurations, not the archive.

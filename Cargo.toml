@@ -20,6 +20,7 @@ members = [
     "soc/stm32g071",
     "soc/stm32f103",
     "soc/stm32l476",
+    "soc/stm32h743",
     "board/rp-pico",
     "board/rp-pico2",
     "board/xiao-rp2040",

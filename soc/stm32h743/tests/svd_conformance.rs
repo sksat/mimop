@@ -1,0 +1,147 @@
+mod common;
+use common::*;
+use essiun_stm32h743::{silicon_map::PERIPHERAL_BASES, usart::UsartId};
+use roxmltree::Node;
+fn field<'a>(node: Node<'a, '_>, key: &str) -> Option<&'a str> {
+    node.children().find(|n| n.has_tag_name(key))?.text()
+}
+
+fn number(node: Node<'_, '_>, key: &str) -> u32 {
+    let s = field(node, key).unwrap();
+    s.strip_prefix("0x").map_or_else(
+        || s.parse().unwrap(),
+        |hex| u32::from_str_radix(hex, 16).unwrap(),
+    )
+}
+
+// RM0433 Rev 8 exceptions to the family SVD.
+fn exception(block: &str, name: &str, reset: u32) -> u32 {
+    match (block, name) {
+        // §8.7 oscillator and domain status sampled after immediate stabilization.
+        // ICSCR shares HSICFGR's offset in the SVD. Rev V separates CSICFGR at +0x0c.
+        ("RCC", "CR") => 0xc1a7,
+        // §6.8 Rev V reserved bit 6 reads high.
+        ("PWR", "CR3") => 0x46,
+        // §4 both banks power up locked, with the same programming parallelism.
+        ("Flash", "CR1") => 0x31,
+        // The SVD describes an earlier die.
+        ("DBGMCU", "IDC") => 0x20036450,
+        // Package straps and §2.6 factory boot address, not blank user options.
+        // ODEN is bit 0 only despite the SVD's four-bit field.
+        ("SYSCFG", "PKGR") => 2,
+        ("SYSCFG", "UR2") => 0x08000000,
+        // §11.4 SWJ pins and analog defaults. All SVD ports inherit A.
+        // IDR samples the SWJ bias resistors on undriven pads.
+        ("GPIOA", "IDR") => 0xa000,
+        ("GPIOB", "IDR") => 0x10,
+        ("GPIOA", "PUPDR") => 0x64000000,
+        ("GPIOB", "MODER") => 0xfffffebf,
+        ("GPIOB", "OSPEEDR") => 0xc0,
+        ("GPIOB", "PUPDR") => 0x100,
+        (n, "MODER") if n.starts_with("GPIO") && n != "GPIOA" => u32::MAX,
+        (n, "OSPEEDR" | "PUPDR") if n.starts_with("GPIO") && n != "GPIOA" => 0,
+        _ => reset,
+    }
+}
+#[test]
+fn register_contracts() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/cmsis-svd-stm32/stm32h7/STM32H743.svd"
+    );
+    if !std::path::Path::new(path).exists()
+        && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1")
+    {
+        return;
+    }
+    let xml = std::fs::read_to_string(path).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let peripherals = || doc.descendants().filter(|n| n.has_tag_name("peripheral"));
+    assert_eq!(peripherals().count(), PERIPHERAL_BASES.len());
+    let mut b = bus();
+    let mut count = 0;
+    let mut reset = bus();
+    let mut irq_words = [0u32; 5];
+    use essiun_stm32_mainline::nvic::NvicGeometry;
+    use essiun_stm32h743::{
+        chip::Stm32h743, lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES,
+    };
+    for x in peripherals() {
+        let n = field(x, "name").unwrap();
+        let a = number(x, "baseAddress");
+        assert!(PERIPHERAL_BASES.contains(&(a, n)), "{n}");
+        for irq in x.children().filter(|child| child.has_tag_name("interrupt")) {
+            let i = number(irq, "value") as usize;
+            irq_words[i / 32] |= 1 << (i % 32);
+        }
+        if n.starts_with("GPIO") {
+            w(&mut b, R + 0xe0, 0x7ff)
+        } else if let Some(id) = UsartId::ALL.into_iter().find(|i| i.base() == a) {
+            assert_eq!(
+                id.irq(),
+                number(
+                    x.descendants()
+                        .find(|d| d.has_tag_name("interrupt"))
+                        .unwrap(),
+                    "value"
+                ) as usize
+            );
+            w(&mut b, R + 0xe8, 0xc01e0000);
+            w(&mut b, R + 0xf0, 48);
+        } else if !matches!(n, "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU") {
+            assert_eq!(Stm32Policy::decode(a), Some((n, a, a)));
+            continue;
+        }
+        let source = x.attribute("derivedFrom").map_or(x, |s| {
+            peripherals()
+                .find(|p| field(*p, "name") == Some(s))
+                .unwrap()
+        });
+        for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
+            let k = field(reg, "name").unwrap();
+            let o = number(reg, "addressOffset");
+            if matches!(
+                (n, o),
+                ("RCC", 8 | 0x60..=0x74 | 0xa0 | 0xa8) | ("PWR", 32..)
+            ) || n == "SYSCFG" && !matches!(o, 44 | 0x124 | 0x308)
+                || k == "ICSCR"
+            {
+                continue;
+            }
+            let actual = if n == "RCC" {
+                r(&mut reset, a + o)
+            } else {
+                r(&mut b, a + o)
+            };
+            assert_eq!(
+                actual,
+                exception(n, k, number(reg, "resetValue")),
+                "{n}.{k}"
+            );
+            if n == "RCC" && matches!(o,0x7c..=0x9c|0xd4..=0x11c|0x134..=0x17c)
+                || n == "DBGMCU" && o != 0
+            {
+                let mask = reg
+                    .descendants()
+                    .filter(|f| f.has_tag_name("field"))
+                    .fold(0, |v, f| {
+                        v | (u32::MAX >> (32 - number(f, "bitWidth"))) << number(f, "bitOffset")
+                    });
+                // CPURST deliberately stops execution.
+                let bits = if k == "AHB3RSTR" {
+                    0x7fff_ffff
+                } else {
+                    u32::MAX
+                };
+                w(&mut reset, a + o, bits);
+                assert_eq!(r(&mut reset, a + o), mask & bits, "{n}.{k}");
+                w(&mut reset, a + o, 0);
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
+    assert_eq!(reset.take_unsupported(), None);
+    assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    assert_eq!(count, 332);
+}

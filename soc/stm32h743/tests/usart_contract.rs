@@ -1,0 +1,87 @@
+mod common;
+use common::*;
+use essiun_core::time::Tick;
+use essiun_stm32_mainline::bus::PollBus;
+use essiun_stm32h743::usart::UsartId::Usart3;
+#[test]
+fn vcp() {
+    let mut b = bus();
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 556);
+    w(&mut b, U, (1 << 29) | 73);
+    w(&mut b, U + 40, 65);
+    w(&mut b, U + 40, 66);
+    assert!(!b.irq_line(39));
+    assert_eq!(b.next_event(), Some(Tick(5560)));
+    // TE emits an idle frame before the first data frame.
+    b.sync(Tick(16680));
+    assert!(b.irq_line(39));
+    let frames = b.usart_mut(Usart3).take_tx();
+    assert_eq!(
+        frames.iter().map(|f| (f.data, f.end.0)).collect::<Vec<_>>(),
+        [(65, 11120), (66, 16680)]
+    );
+    w(&mut b, U + 32, 64);
+    assert!(!b.irq_line(39));
+    assert_eq!(b.take_unsupported(), None);
+}
+#[test]
+fn independent_kernel() {
+    let mut b = bus();
+    pll(&mut b);
+    w(&mut b, R, 0x1050081);
+    w(&mut b, R + 16, 3);
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 556);
+    for (mux, t) in [(0, 22240), (3, 34750), (4, 556000)] {
+        w(&mut b, R + 0x54, mux);
+        assert_eq!(b.usart(Usart3).frame_ticks(), Some(t));
+    }
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn apb_ratio_is_exact_even_when_hz_is_fractional() {
+    let mut b = bus();
+    w(&mut b, R + 24, 15);
+    w(&mut b, R + 28, 7 << 4);
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 556);
+    assert_eq!(b.usart(Usart3).frame_ticks(), Some(5560 * 512 * 16));
+}
+#[test]
+fn apb2_and_rdr_side_effect() {
+    use essiun_core::bus::AccessWidth::Word;
+    use essiun_stm32h743::usart::UsartId::Usart6;
+    let mut b = bus();
+    let a = Usart6.base();
+    w(&mut b, R, 0x81);
+    w(&mut b, R + 0x54, 4 << 3);
+    w(&mut b, R + 0xf0, 32);
+    w(&mut b, a + 12, 100);
+    w(&mut b, a + 44, 1);
+    w(&mut b, a, 37);
+    assert_eq!(b.usart(Usart6).frame_ticks(), Some(32000));
+    b.usart_mut(Usart6).inject_rx(0x55, Tick(0));
+    assert!(b.irq_line(71));
+    assert_eq!(b.poll_value(a + 36, Word, Tick(0)), None);
+    assert_eq!(b.read8(&(), a + 36).unwrap(), 0x55);
+    assert!(!b.irq_line(71));
+    w(&mut b, R + 0x98, 32);
+    w(&mut b, R + 0x98, 0);
+    assert_eq!(r(&mut b, a + 12), 0);
+    assert_eq!(b.take_unsupported(), None);
+}
+#[test]
+fn unsupported_usart_features() {
+    for (o, v, msg) in [
+        (8, 1 << 7, "DMA"),
+        (4, 1 << 11, "synchronous"),
+        (44, 12, "PRESC"),
+    ] {
+        let mut b = bus();
+        w(&mut b, R + 0xe8, 1 << 18);
+        w(&mut b, U + o, v);
+        halt(&mut b, msg);
+    }
+}

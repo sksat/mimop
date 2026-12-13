@@ -1,7 +1,8 @@
-//! STM32G0 and STM32L4 USART v2 and LPUART register and wire engine (RM0444 USART/LPUART chapters).
-//! One tick is one HCLK cycle. PCLK is HCLK divided by the SoC supplied APB divider;
-//! selecting another kernel source belongs to the SoC. Frame duration is latched at
-//! start and floored to whole ticks. TE enable schedules one idle frame; TE clear
+//! STM32G0, STM32L4 and STM32H7 USART v2 and LPUART register and wire engine (RM0444 USART/LPUART chapters).
+//! By default one tick is one HCLK cycle and PCLK uses the SoC APB divider. Selecting
+//! another kernel source belongs to the SoC, as an HCLK:kernel ratio or through the
+//! instance conversion. Frame duration is latched at start and floored to whole ticks
+//! unless the instance conversion rounds. TE enable schedules one idle frame. TE clear
 //! aborts the current frame, whereas UE clear lets it finish (RM0444 transmitter
 //! enable/disable and USART enable sequences). The RCC gate likewise lets an active
 //! frame finish, but prevents the next start. Incoming frames occupy the wire even
@@ -175,6 +176,18 @@ pub trait UsartV2Instance:
     fn stop_wakeup(self) -> bool {
         false
     }
+
+    /// Independent kernel clocks may have a fractional ratio to the CPU.
+    /// The default APB divider already yields CPU ticks.
+    #[inline(always)]
+    fn cpu_ticks(self, ticks: u64) -> u64 {
+        ticks
+    }
+}
+
+/// Opt-in clock state stays in the SoC-owned instance, preserving APB-only snapshots.
+pub trait KernelClock: UsartV2Instance {
+    fn set_ratio(&mut self, cpu_cycles: u64, kernel_cycles: u64);
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Shift {
@@ -323,7 +336,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             u64::from(unit) * div * u64::from(bits)
         };
         let scale = if self.cap().lp { 256 } else { 1 };
-        Some((ticks / (scale * u64::from(kernel))).max(1))
+        Some(
+            self.id
+                .cpu_ticks(ticks / (scale * u64::from(kernel)))
+                .max(1),
+        )
     }
     pub fn frame_ticks(&self) -> Option<u64> {
         self.duration()
@@ -716,6 +733,19 @@ impl<I: UsartV2Instance> UsartV2<I> {
     /// Zero kernel Hz suspends new frames. The SoC must rebind these clocks on restore.
     pub fn set_kernel_ratio(&mut self, hclk: u32, kernel: u32) {
         self.kernel_ratio = Some((hclk, kernel));
+    }
+    /// Like APB divider changes, the new instance-held ratio applies to frames
+    /// starting after the change. A frame already on the wire keeps its deadline.
+    pub fn set_kernel_clock(&mut self, cpu_cycles: u64, kernel_cycles: u64, now: Tick)
+    where
+        I: KernelClock,
+    {
+        self.sync(now);
+        self.kernel_ratio = None;
+        self.apb = 1;
+        self.id.set_ratio(cpu_cycles, kernel_cycles);
+        self.start(now);
+        self.start_rx(now);
     }
     pub fn set_apb_divider(&mut self, div: u32, now: Tick) {
         self.sync(now);

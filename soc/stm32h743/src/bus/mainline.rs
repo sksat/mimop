@@ -1,0 +1,101 @@
+use super::*;
+use essiun_stm32_mainline::{
+    bus::MainlineBus,
+    elf::{ElfError, ElfTarget},
+};
+
+impl PollBus for Stm32h743Bus {
+    type Chip = crate::chip::Stm32h743;
+    fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        if !(1..=4).contains(&width) {
+            return None;
+        }
+        let (i, index) = m::window(address, width as u32)?;
+        Some(read_bytes(&self.memory[i], index, width))
+    }
+
+    // RCC ready bits change only on writes. USART ISR may change at the
+    // next scheduled frame event. Consuming data registers are never probed.
+    fn is_poll_register(&self, address: u32, _: AccessWidth) -> bool {
+        matches!(
+            address & !3,
+            m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
+        ) || UsartId::ALL
+            .into_iter()
+            .any(|id| address & !3 == id.base() + usart::reg::ISR)
+    }
+
+    fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
+        if !self.is_poll_register(address, width) {
+            return None;
+        }
+        let (_, lanes) = access_lanes(address, width);
+        let offset = address & 0x3fc;
+        let (word, end) = match self.check(address, width).ok()? {
+            Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
+            Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
+            Target::Usart(id) if self.rcc.usart_enabled(id) => {
+                let u = self.usart(id);
+                (u.peek(offset)?, u.next_event().unwrap_or(Tick(u64::MAX)))
+            }
+            _ => return None,
+        };
+        (now < end).then_some(((word & lanes) >> ((address & 3) * 8), end))
+    }
+
+    fn next_event(&self) -> Option<Tick> {
+        self.usart.iter().filter_map(Usart::next_event).min()
+    }
+}
+
+impl MainlineBus for Stm32h743Bus {
+    const FLASH_BASE: u32 = m::FLASH_BASE;
+    const FLASH_SIZE: u32 = m::FLASH_SIZE;
+    const SRAM_BASE: u32 = m::DTCM_BASE;
+    const SRAM_SIZE: u32 = 128 * 1024;
+    const FLASH_STORE_BASE: u32 = m::FLASH_BASE;
+    const FLASH_STORE_SIZE: u32 = m::FLASH_SIZE;
+    const FLASH_STORE_MMIO: bool = true;
+    const BIT_BAND: bool = false;
+    const BOOT_VECTOR_BASE: u32 = m::FLASH_BASE;
+    fn ordinary_memory(address: u32) -> bool {
+        m::window(address, 1).is_some()
+    }
+
+    fn normal_memory(address: u32, n: u32) -> bool {
+        m::window(address, n).is_some()
+    }
+
+    fn set_now(&mut self, now: Tick) {
+        self.now = now
+    }
+    type ReadMark = ();
+    fn read_mark(&self) {}
+    fn read_needs_boundary(&self, _: (), address: u32) -> bool {
+        address & 0x3fc == usart::reg::RDR
+    }
+
+    fn load_segment(&mut self, address: u32, end: u32, content: &[u8]) -> Result<(), ElfError> {
+        let invalid = || ElfError::Segment(format!("H743 load span {address:#x}..{end:#x}"));
+        let n = end.checked_sub(address).ok_or_else(invalid)?;
+        let (i, index) = m::window(address, n).ok_or_else(invalid)?;
+        let n = n as usize;
+        if content.len() > n || i == 0 && content.len() != n {
+            return Err(invalid());
+        }
+        let data = &mut self.memory[i][index..index + n];
+        data[..content.len()].copy_from_slice(content);
+        data[content.len()..].fill(0);
+        Ok(())
+    }
+}
+
+impl ElfTarget for Stm32h743Bus {
+    fn load_flash(&mut self, offset: usize, b: &[u8]) {
+        self.memory[0][offset..offset + b.len()].copy_from_slice(b)
+    }
+
+    fn load_sram(&mut self, offset: usize, b: &[u8]) {
+        self.memory[2][offset..offset + b.len()].copy_from_slice(b)
+    }
+}

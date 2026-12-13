@@ -1,0 +1,83 @@
+//! RM0433 §6.8. Supply acceptance and voltage scaling are independent
+//! polling conditions. Both settle on the initiating write in virtual time.
+use essiun_st_ip::merge;
+
+#[derive(Debug, Clone)]
+pub struct Pwr {
+    cr1: u32,
+    cr2: u32,
+    cr3: u32,
+    cpucr: u32,
+    d3cr: u32,
+    latched: bool,
+}
+
+impl Default for Pwr {
+    fn default() -> Self {
+        Self {
+            cr1: 0xf000_c000,
+            cr2: 0,
+            cr3: 0x46,
+            cpucr: 0,
+            d3cr: 0x4000,
+            latched: false,
+        }
+    }
+}
+
+impl Pwr {
+    pub fn vos(&self) -> usize {
+        4 - (self.d3cr >> 14) as usize
+    }
+
+    pub fn read(&self, offset: u32) -> Option<u32> {
+        Some(match offset {
+            0 => self.cr1,
+            4 => {
+                (self.d3cr & 0xc000)
+                    | if self.latched && self.cr3 & 3 == 2 {
+                        1 << 13
+                    } else {
+                        0
+                    }
+            }
+            8 => self.cr2,
+            12 => self.cr3,
+            16 => self.cpucr,
+            24 => self.d3cr,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+    ) -> Result<(), &'static str> {
+        match offset {
+            0 => self.cr1 = merge(self.cr1, value, lanes, 0x7c3f1),
+            8 => self.cr2 = merge(self.cr2, value, lanes, 0x11),
+            12 => {
+                let mask = if self.latched { 0 } else { 3 };
+                self.cr3 = merge(self.cr3, value, lanes, 0x0300_0300 | mask) & !4;
+                self.latched = true;
+                match self.cr3 & 3 {
+                    2 => (),
+                    1 => return Err("PWR_CR3.BYPASS external supply"),
+                    _ => return Err("PWR_CR3 invalid LDOEN/BYPASS combination"),
+                }
+            }
+            16 => self.cpucr = merge(self.cpucr, value, lanes, 0x807),
+            24 if lanes & 0xc000 != 0 => {
+                let scale = value & 0xc000;
+                if scale == 0 {
+                    return Err("PWR_D3CR.VOS reserved scale");
+                }
+                self.d3cr = scale | 0x2000;
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}

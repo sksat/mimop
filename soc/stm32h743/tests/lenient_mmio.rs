@@ -1,0 +1,44 @@
+mod common;
+use common::*;
+use essiun_core::lenient_mmio::{LenientMmio, LenientPolicy};
+use essiun_stm32h743::{
+    lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES, silicon_map::*,
+};
+#[test]
+fn strict_and_lenient() {
+    let mut b = bus();
+    let p = Stm32Policy::new();
+    let mut m = LenientMmio::with_reset_values(RESET_VALUES);
+    for a in [
+        0x40000000, 0x40020000, 0x40020400, 0x40020800, 0x58025400, 0x58025800, 0x52000000,
+        0x58000000, 0x58000408, 0x58026400,
+    ] {
+        assert!(b.read32(&(), a).is_err());
+        assert!(unmodelled_silicon(a));
+        assert!(p.write(&mut m, a, 4, 123, 0, 0));
+        assert_eq!(p.read(&mut m, a, 4, 1, 0), Some(123));
+    }
+    for a in [0x42000000, 0x22000000, R, P, U, F, 0x1ff00000] {
+        assert!(!p.claims(a));
+    }
+    assert!(unmodelled_silicon(0x1ff00000));
+    assert!(!unmodelled_silicon(0x42000000));
+}
+
+#[test]
+fn named_strict_diagnostics_and_reset_lanes() {
+    let p = Stm32Policy::new();
+    let mut m = LenientMmio::with_reset_values(RESET_VALUES);
+    let spi = 0x40003808;
+    assert_eq!(p.read(&mut m, spi, 4, 0, 0), Some(0x70007));
+    assert!(p.write(&mut m, spi + 1, 1, 0xab, 1, 0));
+    assert_eq!(p.read(&mut m, spi, 4, 2, 0), Some(0x7ab07));
+    for (a, name) in [
+        (spi, "SPI2"),
+        (0x58000408, "SYSCFG"),
+        (0x1ff00000, "System memory"),
+        (R + 0x70, "RCC"),
+    ] {
+        assert!(unmodelled_reason(a).unwrap().contains(name));
+    }
+}

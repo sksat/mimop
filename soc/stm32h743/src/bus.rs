@@ -1,0 +1,305 @@
+//! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
+//! view can split unaligned accesses only inside one Normal window.
+mod mainline;
+use crate::{
+    dbgmcu::Dbgmcu,
+    flash_interface::FlashInterface,
+    gpio::{GpioPort, PortId},
+    memory_map as m,
+    pwr::Pwr,
+    rcc::Rcc,
+    syscfg,
+    usart::{self, Usart, UsartId},
+};
+use essiun_core::{
+    bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    time::Tick,
+};
+use essiun_stm32_mainline::bus::PollBus;
+
+fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
+    let byte_count = match width {
+        AccessWidth::Byte => 1,
+        AccessWidth::HalfWord => 2,
+        AccessWidth::Word => 4,
+    };
+    let low_mask = u32::MAX >> (32 - byte_count * 8);
+    (byte_count, low_mask << ((address & 3) * 8))
+}
+
+fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
+    let mut word = [0; 4];
+    word[..count].copy_from_slice(&bytes[offset..offset + count]);
+    u32::from_le_bytes(word)
+}
+
+enum Target {
+    Memory(usize, usize),
+    Rcc,
+    Pwr,
+    Flash,
+    Dbg,
+    Syscfg,
+    Gpio(usize),
+    Usart(UsartId),
+}
+
+#[derive(Debug, Clone)]
+pub struct Stm32h743Bus {
+    memory: [Box<[u8]>; 9],
+    rcc: Rcc,
+    pwr: Pwr,
+    flash_if: FlashInterface,
+    dbg: Dbgmcu,
+    gpio: [GpioPort; 11],
+    usart: [Usart; 8],
+    now: Tick,
+    unsupported: Option<String>,
+}
+
+impl Stm32h743Bus {
+    /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
+    pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
+        Self {
+            memory: m::WINDOWS.map(|(base, n)| {
+                vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
+            }),
+            rcc: Rcc::new(hse_hz, bypass),
+            pwr: Pwr::default(),
+            flash_if: FlashInterface::default(),
+            dbg: Dbgmcu::default(),
+            gpio: PortId::ALL.map(GpioPort::new),
+            usart: UsartId::ALL.map(|id| {
+                let mut u = Usart::new(id.instance());
+                u.set_clock_enabled(false, Tick(0));
+                u
+            }),
+            now: Tick(0),
+            unsupported: None,
+        }
+    }
+
+    pub fn rcc(&self) -> &Rcc {
+        &self.rcc
+    }
+
+    pub fn pwr(&self) -> &Pwr {
+        &self.pwr
+    }
+
+    pub fn flash_interface(&self) -> &FlashInterface {
+        &self.flash_if
+    }
+
+    pub fn gpio(&self, id: PortId) -> &GpioPort {
+        &self.gpio[id as usize]
+    }
+
+    pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
+        &mut self.gpio[id as usize]
+    }
+
+    pub fn usart(&self, id: UsartId) -> &Usart {
+        &self.usart[id as usize]
+    }
+
+    pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        &mut self.usart[id as usize]
+    }
+
+    pub fn now(&self) -> Tick {
+        self.now
+    }
+
+    pub fn sync(&mut self, now: Tick) {
+        assert!(now >= self.now);
+        self.now = now;
+        for u in &mut self.usart {
+            u.sync(now)
+        }
+    }
+
+    pub fn irq_line(&self, irq: usize) -> bool {
+        UsartId::ALL
+            .into_iter()
+            .any(|id| id.irq() == irq && self.rcc.usart_enabled(id) && self.usart(id).irq_line())
+    }
+
+    pub fn take_unsupported(&mut self) -> Option<String> {
+        self.unsupported.take()
+    }
+
+    fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
+        let len = access_lanes(address, width).0 as u32;
+        if !address.is_multiple_of(len) {
+            return Err(BusError::Alignment { address, width });
+        }
+        if let Some((i, index)) = m::window(address, len) {
+            return Ok(Target::Memory(i, index));
+        }
+        let base = address & !0x3ff;
+        let offset = address & 0x3fc;
+        Ok(match base {
+            m::RCC_BASE if self.rcc.read(offset).is_some() => Target::Rcc,
+            m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
+            m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
+            m::DBGMCU_BASE if self.dbg.read(offset).is_some() => Target::Dbg,
+            m::SYSCFG_BASE if syscfg::implemented(offset) => Target::Syscfg,
+            b if b.wrapping_sub(m::GPIOA_BASE) < 11 * 1024 && offset <= 0x24 => {
+                Target::Gpio(((b - m::GPIOA_BASE) >> 10) as usize)
+            }
+            _ => {
+                let id = UsartId::ALL
+                    .into_iter()
+                    .find(|id| id.base() == base && offset <= usart::reg::PRESC)
+                    .ok_or(BusError::Unmapped { address })?;
+                Target::Usart(id)
+            }
+        })
+    }
+
+    fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let t = self.check(address, width)?;
+        let (n, lanes) = access_lanes(address, width);
+        let offset = address & 0x3fc;
+        let word = match t {
+            Target::Memory(i, index) => return Ok(read_bytes(&self.memory[i], index, n)),
+            Target::Rcc => self.rcc.read(offset).unwrap(),
+            Target::Pwr => self.pwr.read(offset).unwrap(),
+            Target::Flash => self.flash_if.read(offset).unwrap(),
+            Target::Dbg => self.dbg.read(offset).unwrap(),
+            Target::Syscfg => syscfg::read(offset).unwrap(),
+            Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
+            Target::Usart(id) if self.rcc.usart_enabled(id) => {
+                self.usart[id as usize].read(offset, self.now)
+            }
+            _ => 0,
+        };
+        Ok((word & lanes) >> ((address & 3) * 8))
+    }
+
+    fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        let t = self.check(address, width)?;
+        let (n, lanes) = access_lanes(address, width);
+        let offset = address & 0x3fc;
+        let shifted = value << ((address & 3) * 8);
+        let result = match t {
+            Target::Memory(0, _) => Err("FLASH memory programming"),
+            Target::Memory(i, index) => {
+                self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
+                Ok(())
+            }
+            Target::Rcc => self
+                .rcc
+                .write(offset, shifted, lanes)
+                .and_then(|_| self.refresh())
+                .and_then(|_| self.check_limits()),
+            Target::Pwr => self
+                .pwr
+                .write(offset, shifted, lanes)
+                .and_then(|_| self.check_limits()),
+            Target::Flash => self
+                .flash_if
+                .write(offset, shifted, lanes)
+                .and_then(|_| self.check_limits()),
+            Target::Dbg => {
+                self.dbg.write(offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Syscfg => syscfg::write(offset, shifted, lanes),
+            Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
+                self.gpio[i].write(offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Usart(id) if self.rcc.usart_enabled(id) => {
+                let u = &mut self.usart[id as usize];
+                u.write(offset, shifted, lanes, self.now);
+                if offset == usart::reg::CR3
+                    && shifted & lanes & (usart::bit::CR3_DMAR | usart::bit::CR3_DMAT) != 0
+                {
+                    Err("USART_CR3 DMA request")
+                } else if let Some(msg) = u.unsupported() {
+                    Err(msg)
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
+        };
+        if let Err(reason) = result {
+            self.unsupported
+                .get_or_insert_with(|| format!("unsupported: {reason} at {address:#010x}"));
+        }
+        Ok(())
+    }
+
+    fn check_limits(&self) -> Result<(), &'static str> {
+        let scale = self.pwr.vos();
+        self.rcc.check(scale)?;
+        self.flash_if.check(scale, self.rcc.clocks().hclk_hz)
+    }
+
+    fn refresh(&mut self) -> Result<(), &'static str> {
+        for (i, port) in self.gpio.iter_mut().enumerate() {
+            if self.rcc.gpio_reset(i) {
+                port.reset_registers(PortId::ALL[i])
+            }
+        }
+        for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
+            if self.rcc.usart_reset(id) {
+                u.reset()
+            }
+            let ratio = self.rcc.usart_ratio(id)?;
+            if let Some((cpu, kernel)) = ratio {
+                u.set_kernel_clock(cpu, kernel, self.now);
+            }
+            u.set_clock_enabled(ratio.is_some(), self.now);
+        }
+        Ok(())
+    }
+}
+
+impl BusAccessor<()> for Stm32h743Bus {
+    fn read8(&mut self, _: &(), address: u32) -> Result<u8, BusError> {
+        self.read(address, AccessWidth::Byte)
+            .map(|value| value as u8)
+    }
+
+    fn read16(&mut self, _: &(), address: u32) -> Result<u16, BusError> {
+        self.read(address, AccessWidth::HalfWord)
+            .map(|value| value as u16)
+    }
+
+    fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
+        self.read(address, AccessWidth::Word)
+    }
+
+    fn write8(&mut self, _: &(), address: u32, value: u8) -> Result<(), BusError> {
+        self.write(address, AccessWidth::Byte, value as u32)
+    }
+
+    fn write16(&mut self, _: &(), address: u32, value: u16) -> Result<(), BusError> {
+        self.write(address, AccessWidth::HalfWord, value as u32)
+    }
+
+    fn write32(&mut self, _: &(), address: u32, value: u32) -> Result<(), BusError> {
+        self.write(address, AccessWidth::Word, value)
+    }
+
+    fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
+        if address & 1 != 0 {
+            return None;
+        }
+        self.peek(address, 2).map(|x| x as u16)
+    }
+
+    fn probe(
+        &self,
+        _: &(),
+        address: u32,
+        width: AccessWidth,
+        _: BusAccessKind,
+    ) -> Result<(), BusError> {
+        self.check(address, width).map(|_| ())
+    }
+}
