@@ -118,3 +118,36 @@ fn fitted_lse_crystal() {
     s.cpu_write32(0x5802_4470, 1).unwrap();
     assert_eq!(s.cpu_read32(0x5802_4470), Ok(3));
 }
+
+#[test]
+fn rtt_prefers_dtcm_then_scans_axi_and_updates_the_ring() {
+    use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
+    for dtcm in [false, true] {
+        let mut b = NucleoH743zi2System::new();
+        let cap = b.rtt_capability().unwrap();
+        let mut poller = RttPoller::with_config(RttPollerConfig {
+            symbol_addr: None,
+            sram_base: cap.scan_range.sram_base,
+            sram_size: cap.scan_range.sram_size,
+        });
+        for (cb, data) in [(0x2407_ff00, b'A'), (0x2000_0000, b'D')] {
+            if data == b'D' && !dtcm {
+                continue;
+            }
+            let ring: u32 = cb + 64;
+            let mut header = essiun_core::rtt::RTT_ID.to_vec();
+            for word in [1, 0, 0, ring, 8, 1, 0, 0] {
+                header.extend(word.to_le_bytes());
+            }
+            assert_eq!(cap.memory.write_memory(cb, &header), 48);
+            assert_eq!(cap.memory.write_memory(ring, &[data]), 1);
+        }
+        assert_eq!(cap.memory.write_memory(0x2002_0000, b"x"), 0);
+        assert_eq!(cap.memory.write_memory(0x2407_ffff, b"xx"), 1);
+        assert_eq!(
+            poller.poll(cap.memory),
+            Some((vec![if dtcm { b'D' } else { b'A' }], false))
+        );
+        assert_eq!(poller.poll(cap.memory), None);
+    }
+}

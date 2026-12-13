@@ -283,29 +283,36 @@ impl BoardSystem for NucleoH743zi2System {
     }
 }
 
+const AXI_SRAM: RttScanRange = RttScanRange {
+    sram_base: essiun_stm32h743::memory_map::AXI_SRAM_BASE,
+    sram_size: 512 * 1024,
+};
+
+fn rtt_span(addr: u32, len: usize) -> usize {
+    [RttScanRange::stm32h743zi(), AXI_SRAM]
+        .into_iter()
+        .find_map(|range| {
+            let offset = addr.checked_sub(range.sram_base)?;
+            Some(len.min(range.sram_size.checked_sub(offset)? as usize))
+        })
+        .unwrap_or(0)
+}
+
 impl RttMemory for NucleoH743zi2System {
+    fn additional_scan_ranges(&self) -> &[RttScanRange] {
+        &[AXI_SRAM]
+    }
+
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        let range = RttScanRange::stm32h743zi();
-        let Some(offset) = addr.checked_sub(range.sram_base) else {
-            return 0;
-        };
-        let count = buf
-            .len()
-            .min(range.sram_size.saturating_sub(offset) as usize);
-        for (index, byte) in buf[..count].iter_mut().enumerate() {
-            *byte = self.system.peek(addr + index as u32, 1).unwrap() as u8;
+        let count = rtt_span(addr, buf.len());
+        if count != 0 {
+            buf[..count].copy_from_slice(self.system.bus().memory_slice(addr, count).unwrap());
         }
         count
     }
 
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        let range = RttScanRange::stm32h743zi();
-        let Some(offset) = addr.checked_sub(range.sram_base) else {
-            return 0;
-        };
-        let count = data
-            .len()
-            .min(range.sram_size.saturating_sub(offset) as usize);
+        let count = rtt_span(addr, data.len());
         use essiun_core::bus::BusAccessor;
         let bus = self.system.bus_mut();
         for (i, byte) in data[..count].iter().enumerate() {

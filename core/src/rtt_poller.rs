@@ -18,6 +18,11 @@ use crate::rtt;
 /// Same signatures as `DebugTarget::read_memory`/`write_memory`.
 /// A blanket impl is provided for all `DebugTarget` implementors.
 pub trait RttMemory {
+    /// Disjoint SRAM windows in discovery order after the primary scan range.
+    fn additional_scan_ranges(&self) -> &[RttScanRange] {
+        &[]
+    }
+
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize;
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize;
 }
@@ -85,8 +90,7 @@ pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
 pub struct RttPollerConfig {
     /// Optional `_SEGGER_RTT` symbol address. `None` falls back to a scan.
     pub symbol_addr: Option<u32>,
-    /// Inclusive lower bound of the SoC's SRAM (RTT control block + ring
-    /// buffer must live in `[sram_base, sram_base + sram_size)`).
+    /// Inclusive lower bound of the primary SRAM window.
     pub sram_base: u32,
     /// Length of the SRAM window in bytes.
     pub sram_size: u32,
@@ -137,7 +141,8 @@ pub struct RttScanRange {
 }
 
 impl RttScanRange {
-    /// STM32H743ZI DTCM (RM0433 §2.3). RTT scans one contiguous window.
+    /// STM32H743ZI DTCM (RM0433 §2.3). The board also exposes AXI SRAM
+    /// through [`RttMemory::additional_scan_ranges`].
     pub fn stm32h743zi() -> Self {
         Self {
             sram_base: 0x2000_0000,
@@ -235,12 +240,7 @@ pub struct RttPoller {
     symbol_addr: Option<u32>,
     /// Cached channel 0 state.
     channel: Option<CachedChannel>,
-    /// Inclusive lower bound of the SRAM scan/validation window.
-    sram_base: u32,
-    /// Exclusive upper bound (`sram_base + sram_size`, pre-computed at construction).
-    sram_end: u32,
-    /// SRAM window length in bytes (kept for the scan-buffer alloc).
-    sram_size: u32,
+    primary: RttScanRange,
 }
 
 impl RttPoller {
@@ -261,14 +261,14 @@ impl RttPoller {
     /// config from `BoardSystem::rtt_capability` so symbol-driven discovery
     /// and the SRAM scan both honor the SoC's full SRAM window.
     pub fn with_config(config: RttPollerConfig) -> Self {
-        let sram_end = config.sram_base.saturating_add(config.sram_size);
         RttPoller {
             cb_addr: None,
             symbol_addr: config.symbol_addr,
             channel: None,
-            sram_base: config.sram_base,
-            sram_end,
-            sram_size: config.sram_size,
+            primary: RttScanRange {
+                sram_base: config.sram_base,
+                sram_size: config.sram_size,
+            },
         }
     }
 
@@ -343,6 +343,10 @@ impl RttPoller {
         }
     }
 
+    fn windows<'a>(&self, mem: &'a dyn RttMemory) -> impl Iterator<Item = RttScanRange> + 'a {
+        std::iter::once(self.primary).chain(mem.additional_scan_ranges().iter().copied())
+    }
+
     /// Discover the RTT control block address.
     fn discover_control_block(&mut self, mem: &dyn RttMemory) {
         if let Some(sym_addr) = self.symbol_addr {
@@ -351,11 +355,12 @@ impl RttPoller {
                 self.cb_addr = Some(sym_addr);
             }
         } else {
-            let mut sram = vec![0u8; self.sram_size as usize];
-            mem.read_memory(self.sram_base, &mut sram);
-            if let Some(offset) = rtt::scan_for_rtt(&sram) {
-                self.cb_addr = Some(self.sram_base + offset as u32);
-            }
+            self.cb_addr = self.windows(mem).find_map(|range| {
+                let mut sram = vec![0; range.sram_size as usize];
+                let n = mem.read_memory(range.sram_base, &mut sram);
+                let offset = rtt::scan_for_rtt(&sram[..n])?;
+                range.sram_base.checked_add(offset as u32)
+            });
         }
     }
 
@@ -381,20 +386,16 @@ impl RttPoller {
         if mem.read_memory(cb_addr + 24, &mut ch_buf) < 24 {
             return;
         }
-        // Buffer must fit entirely inside the configured SRAM window:
-        // `buffer_ptr + buffer_size <= sram_end`. The checked_add guards
-        // against u32 overflow when the firmware advertises a wild
-        // pointer/size combination — a silent reject is the only safe
-        // response, since the poller would otherwise read garbage.
-        let sram_base = self.sram_base;
-        let sram_end = self.sram_end;
+        // A ring may be separate from its descriptor but cannot span a hole.
         if let Some(ch) = rtt::RttChannel::parse_32(&ch_buf)
             && ch.is_active()
             && ch.buffer_size > 0
             && ch.buffer_size <= 64 * 1024
-            && ch.buffer_ptr >= sram_base
             && let Some(buffer_end) = ch.buffer_ptr.checked_add(ch.buffer_size)
-            && buffer_end <= sram_end
+            && self.windows(mem).any(|range| {
+                ch.buffer_ptr >= range.sram_base
+                    && buffer_end <= range.sram_base.saturating_add(range.sram_size)
+            })
             && ch.read_offset < ch.buffer_size
             && ch.write_offset < ch.buffer_size
         {
