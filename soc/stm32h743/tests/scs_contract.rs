@@ -19,12 +19,16 @@ fn m7_ids() {
         (0, 0x411fc271),
         (0x78, 0x09000003),
         (0x7c, 0x8303c003),
-        (0x80, 0xf00fe019),
+        (0x240, 0x1011_0221),
+        (0x244, 0x1200_0011),
+        (0x248, 0x0000_0040),
     ] {
         assert_eq!(s.cpu_read32(0xe000ed00 + offset), Ok(id));
     }
-    s.cpu_write32(0xe000ed84, 1).unwrap();
-    assert_eq!(s.cpu_read32(0xe000ed80), Ok(0xf01fe009));
+    for (selector, ccsidr) in [(0, 0xf00f_e019), (1, 0xf01f_e009), (2, 0)] {
+        s.cpu_write32(0xe000ed84, selector).unwrap();
+        assert_eq!(s.cpu_read32(0xe000ed80), Ok(ccsidr));
+    }
 }
 #[test]
 fn unsupported_operations_stop_before_next_instruction() {

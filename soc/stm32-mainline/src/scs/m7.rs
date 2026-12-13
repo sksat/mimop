@@ -55,7 +55,7 @@ impl CoreScs for CortexM7r1p1Scs {
     fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
             0x008 => self.actlr,
-            0xd00 => 0x411f_c271,
+            0xd00 => CortexM7::CPUID,
             0xd78 => 0x0900_0003,
             0xd7c => 0x8303_c003,
             // Retain absent level selections without advertising a phantom cache.
@@ -65,9 +65,9 @@ impl CoreScs for CortexM7r1p1Scs {
                 _ => 0,
             },
             0xd84 => self.csselr,
-            0xf40 => 0x1011_0221,
-            0xf44 => 0x1200_0011,
-            0xf48 => 0x0000_0040,
+            0xf40 => CortexM7::MVFR0,
+            0xf44 => CortexM7::MVFR1,
+            0xf48 => CortexM7::MVFR2,
             // PM0253 §4.8. Coherent memory and decode keys containing the
             // fetched halfwords make maintenance unnecessary. RAZ also
             // accepts writes through the shared read-only register fallback.
