@@ -33,3 +33,25 @@ fn backup_sram_round_trips_through_snapshot() {
     s.restore_state(&saved).unwrap();
     assert_eq!(s.cpu_read32(last), Ok(0xabcdef01));
 }
+
+#[test]
+fn supply_latch_survives_system_resets_and_restore() {
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(P + 12, 0x302).unwrap();
+    for software in [true, false] {
+        s.cpu_write32(P + 24, 0xc000).unwrap();
+        if software {
+            s.cpu_write32(0xe000_ed0c, 0x05fa_0004).unwrap();
+            assert!(s.step_one());
+        } else {
+            s.reset().unwrap();
+        }
+        assert_eq!(s.cpu_read32(P + 12), Ok(0x342));
+        assert_eq!(s.cpu_read32(P + 24), Ok(0x4000));
+        let saved = s.save_state().unwrap();
+        s.restore_state(&saved).unwrap();
+        s.cpu_write32(P + 12, 0x301).unwrap();
+        assert_eq!(s.cpu_read32(P + 12), Ok(0x342));
+        assert_eq!(s.cpu_read32(P + 4), Ok(0x6000));
+    }
+}

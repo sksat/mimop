@@ -27,6 +27,15 @@ pub struct Rcc {
     cpu_rate: (u64, u64),
 }
 
+// RM0433 §8. At 2 MHz the range encoding still constrains VCO selection.
+fn pll_vco_limits(medium: bool, rge: u32) -> Option<(u64, u64)> {
+    match (medium, rge) {
+        (true, 0) => Some((150, 420)),
+        (false, 1..=3) => Some((192, 960)),
+        _ => None,
+    }
+}
+
 const HSION: u32 = 1;
 const CSION: u32 = 1 << 7;
 const RC48ON: u32 = 1 << 12;
@@ -197,7 +206,8 @@ impl Rcc {
         if input == 0 {
             return Ok((0, 1));
         }
-        let low = (m * 1_000_000) << ((cfg >> 2) & 3);
+        let rge = (cfg >> 2) & 3;
+        let low = (m * 1_000_000) << rge;
         if !(low..=low * 2).contains(&input) {
             return Err("RCC_PLLCFGR.PLL1RGE reference out of range");
         }
@@ -208,7 +218,8 @@ impl Rcc {
             return Err("RCC_PLL1DIVR.DIVP1 requires P=1 or even");
         }
         let vco = input * n;
-        let (lo, hi) = if cfg & 2 == 0 { (192, 960) } else { (150, 420) };
+        let (lo, hi) = pll_vco_limits(cfg & 2 != 0, rge)
+            .ok_or("RCC_PLLCFGR.PLL1VCOSEL requires PLL1RGE=0 for medium, 1..3 for wide")?;
         if !(lo * m * 1_000_000..=hi * m * 1_000_000).contains(&vco) {
             return Err("RCC_PLLCFGR.PLL1VCOSEL VCO out of range");
         }

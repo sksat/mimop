@@ -20,7 +20,7 @@ impl Stm32h743Bus {
         self.rcc.system_reset(software);
         self.flash_if = FlashInterface::default();
         self.dbg = Dbgmcu::default();
-        self.pwr = Pwr::default();
+        self.pwr.system_reset();
         self.cccsr = 0;
         self.unsupported = None;
         // RM0433 §§2.4, 6: system reset leaves the backup domain powered.

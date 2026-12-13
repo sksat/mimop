@@ -207,3 +207,20 @@ fn lse_security_and_rtc_are_outside_the_clock_model() {
     w(&mut b, R + 0x70, 0x8121);
     halt(&mut b, "RCC_BDCR.LSECSSON");
 }
+
+#[test]
+fn pll_range_selects_vco_at_shared_endpoint() {
+    // 2 MHz reference and 400 MHz VCO are in both numeric ranges.
+    for cfg in [0, 2, 4, 6] {
+        let mut b = bus();
+        pll(&mut b);
+        w(&mut b, R + 0x30, 199 | (1 << 9));
+        w(&mut b, R + 0x2c, 0x70000 | cfg);
+        w(&mut b, R, 0x1050001);
+        if matches!(cfg, 2 | 4) {
+            assert_eq!(b.take_unsupported(), None);
+        } else {
+            halt(&mut b, "VCOSEL");
+        }
+    }
+}

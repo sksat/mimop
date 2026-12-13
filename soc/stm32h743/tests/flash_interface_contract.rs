@@ -64,3 +64,17 @@ fn inclusive_hclk_boundaries() {
         }
     }
 }
+
+#[test]
+fn locked_factory_options() {
+    let mut b = bus();
+    for bank in [F, F + 0x100] {
+        assert_eq!(r(&mut b, bank + 0x18), 1);
+        for o in [0x1c, 0x20] {
+            assert_eq!(r(&mut b, bank + o), 0x0006_aad0);
+        }
+        for o in (0x24..=0x44).step_by(4) {
+            assert_eq!(r(&mut b, bank + o), 0);
+        }
+    }
+}

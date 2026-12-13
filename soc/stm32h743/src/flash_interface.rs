@@ -34,7 +34,11 @@ impl FlashInterface {
         Some(match offset & 0xff {
             0 => self.acr,
             12 => 0x31,
-            4..=0x44 | 0x50..=0x60 => 0,
+            // RM0433 §4.9. Locked options, RDP level 0, software IWDG,
+            // watchdog active and no D1 reset in Stop or Standby.
+            0x18 => 1,
+            0x1c | 0x20 => 0x0006_aad0,
+            4..=0x14 | 0x24..=0x44 | 0x50..=0x60 => 0,
             _ => return None,
         })
     }

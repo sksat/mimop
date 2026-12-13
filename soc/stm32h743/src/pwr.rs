@@ -28,6 +28,15 @@ impl Default for Pwr {
 }
 
 impl Pwr {
+    // RM0433 §6.8.4. Only POR reopens the supply selection latch.
+    pub(crate) fn system_reset(&mut self) {
+        *self = Self {
+            cr3: self.cr3,
+            latched: self.latched,
+            ..Self::default()
+        };
+    }
+
     /// RM0433 §6.8.6. VOSRDY settles within the ODEN write.
     /// 要確認 ACTVOS retains the VOS1 encoding because VOS0 has no distinct code.
     pub fn vos(&self) -> usize {
@@ -70,8 +79,13 @@ impl Pwr {
             0 => self.cr1 = merge(self.cr1, value, lanes, 0x7c3f1),
             8 => self.cr2 = merge(self.cr2, value, lanes, 0x11),
             12 => {
-                let mask = if self.latched { 0 } else { 3 };
-                self.cr3 = merge(self.cr3, value, lanes, 0x0300_0300 | mask) & !4;
+                let select = !self.latched && lanes & 0xff != 0;
+                let mask = 0x0300_0300 | if select { 3 } else { 0 };
+                self.cr3 = merge(self.cr3, value, lanes, mask);
+                if !select {
+                    return Ok(());
+                }
+                self.cr3 &= !4;
                 self.latched = true;
                 match self.cr3 & 3 {
                     2 => (),

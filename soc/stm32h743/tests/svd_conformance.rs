@@ -26,6 +26,9 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         ("PWR", "CR3") => 0x46,
         // §4 both banks power up locked, with the same programming parallelism.
         ("Flash", "CR1") => 0x31,
+        // RM0433 §4.9. SVD zeros omit OPTLOCK and factory options loaded at POR.
+        ("Flash", "OPTCR" | "OPTCR_") => 1,
+        ("Flash", "OPTSR_CUR" | "OPTSR_PRG" | "OPTSR_CUR_" | "OPTSR_PRG_") => 0x0006_aad0,
         // The SVD describes an earlier die.
         ("DBGMCU", "IDC") => 0x20036450,
         // Rev V uses Cortex-M7 r1p1. The family SVD lists r0p1.

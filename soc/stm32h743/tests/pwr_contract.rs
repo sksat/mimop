@@ -64,3 +64,16 @@ fn poll_vosrdy_after_voltage_selection() {
     assert!((0..16).any(|_| r(&mut b, P + 24) & (1 << 13) != 0));
     assert_eq!(b.take_unsupported(), None);
 }
+
+#[test]
+fn upper_lanes_do_not_consume_supply_selection() {
+    let mut b = bus();
+    b.write8(&(), P + 13, 3).unwrap();
+    assert_eq!(r(&mut b, P + 12), 0x346);
+    assert_eq!(r(&mut b, P + 4), 0x4000);
+    b.write8(&(), P + 12, 1).unwrap();
+    halt(&mut b, "BYPASS");
+    b.write8(&(), P + 13, 2).unwrap();
+    assert_eq!(r(&mut b, P + 12), 0x241);
+    assert_eq!(b.take_unsupported(), None);
+}
