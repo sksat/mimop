@@ -35,9 +35,13 @@ jobs:
     steps:
       # The workspace test build no longer fits in the runner's free disk
       # (rustc failed with ENOSPC); drop preinstalled SDKs this job never uses.
+      # Each Rust firmware fixture is its own workspace with its own target/,
+      # so every new HAL/Embassy board adds a full release dependency build.
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune --all --force >/dev/null || true
           df -h /
       - uses: actions/checkout@v6.0.2
       # Test inputs pinned as submodules. FreeRTOS-Kernel's own nested
@@ -182,6 +186,10 @@ jobs:
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - run: cargo test --workspace
         env:
+          # Full debug info made the test build the largest user of runner
+          # disk; line tables keep panic backtraces readable.
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
           ESSIUN_REQUIRE_FIRMWARE: "1"
           ESSIUN_REQUIRE_SVD: "1"
           ESSIUN_REQUIRE_PIN_DATA: "1"
