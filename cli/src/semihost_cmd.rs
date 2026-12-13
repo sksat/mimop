@@ -229,6 +229,7 @@ fn execute(
         Board::ArduinoUno
             | Board::NucleoF411re
             | Board::NucleoF446re
+            | Board::NucleoH743zi2
             | Board::NucleoG071rb
             | Board::NucleoL476rg
             | Board::BluePill
@@ -273,6 +274,7 @@ fn execute(
         Board::ArduinoUno
         | Board::NucleoF411re
         | Board::NucleoF446re
+        | Board::NucleoH743zi2
         | Board::NucleoG071rb
         | Board::NucleoL476rg
         | Board::BluePill => {

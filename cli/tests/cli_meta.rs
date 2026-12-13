@@ -36,6 +36,8 @@ fn help_names_every_supported_soc() {
         "STM32F103",
         "STM32F411",
         "STM32F446",
+        "STM32G071",
+        "STM32H743",
     ] {
         assert!(
             stdout.contains(soc),

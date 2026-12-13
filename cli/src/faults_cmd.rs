@@ -20,6 +20,9 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::ArduinoUno => essiun_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
         Board::NucleoF411re => essiun_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
         Board::NucleoF446re => essiun_nucleo_f446re::NucleoF446reSystem::new().fault_capabilities(),
+        Board::NucleoH743zi2 => {
+            essiun_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
+        }
         Board::NucleoG071rb => essiun_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
         Board::NucleoL476rg => essiun_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
         Board::BluePill => essiun_blue_pill::BluePillSystem::new().fault_capabilities(),

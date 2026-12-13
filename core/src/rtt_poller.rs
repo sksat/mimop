@@ -137,6 +137,13 @@ pub struct RttScanRange {
 }
 
 impl RttScanRange {
+    /// STM32H743ZI DTCM (RM0433 §2.3). RTT scans one contiguous window.
+    pub fn stm32h743zi() -> Self {
+        Self {
+            sram_base: 0x2000_0000,
+            sram_size: 128 * 1024,
+        }
+    }
     /// STM32G071RB SRAM window (RM0444, 36 KiB at 0x2000_0000).
     pub fn stm32g071rb() -> Self {
         Self {

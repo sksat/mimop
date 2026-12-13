@@ -1,7 +1,7 @@
 declare module "essiun-scenario" {
   export type Duration = `${number}${"s"|"ms"|"us"|"ns"|"ps"|"fs"}`;
-  export type BoardName = "arduino-uno" | "blue-pill" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-l476rg" | "pico" | "pico2" |
-      "xiao-rp2040" | "xiao-rp2350";
+  export type BoardName = "arduino-uno" | "blue-pill" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" | "nucleo-l476rg" | "pico" |
+      "pico2" | "xiao-rp2040" | "xiao-rp2350";
   export interface PinMap {
     "arduino-uno": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
       "D8" | "D9" | "D10" | "D11" | "D12" | "D13" | "A0" | "A1" |
@@ -68,6 +68,22 @@ declare module "essiun-scenario" {
       "PC7" | "PC8" | "PC9" | "PC10" | "PC11" | "PC12" | "PC13" | "PC14" |
       "PC15" | "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" |
       "PD8" | "PD9";
+    "nucleo-h743zi2": "gpio0" | "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" |
+      "gpio8" | "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" |
+      "gpio16" | "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" |
+      "gpio24" | "gpio25" | "gpio26" | "gpio27" | "gpio28" | "gpio29" | "gpio30" | "gpio31" |
+      "gpio32" | "gpio33" | "gpio34" | "gpio35" | "gpio36" | "gpio37" | "gpio38" | "gpio39" |
+      "gpio40" | "gpio41" | "gpio42" | "gpio43" | "gpio44" | "gpio45" | "gpio46" | "gpio47" |
+      "gpio48" | "gpio49" | "gpio50" | "gpio51" | "gpio52" | "gpio53" | "gpio54" | "gpio55" |
+      "gpio56" | "gpio57" | "gpio58" | "gpio59" | "gpio60" | "gpio61" | "gpio62" | "gpio63" |
+      "PA0" | "PA1" | "PA2" | "PA3" | "PA4" | "PA5" | "PA6" | "PA7" |
+      "PA8" | "PA9" | "PA10" | "PA11" | "PA12" | "PA13" | "PA14" | "PA15" |
+      "PB0" | "PB1" | "PB2" | "PB3" | "PB4" | "PB5" | "PB6" | "PB7" |
+      "PB8" | "PB9" | "PB10" | "PB11" | "PB12" | "PB13" | "PB14" | "PB15" |
+      "PC0" | "PC1" | "PC2" | "PC3" | "PC4" | "PC5" | "PC6" | "PC7" |
+      "PC8" | "PC9" | "PC10" | "PC11" | "PC12" | "PC13" | "PC14" | "PC15" |
+      "PD0" | "PD1" | "PD2" | "PD3" | "PD4" | "PD5" | "PD6" | "PD7" |
+      "PD8" | "PD9" | "PD10" | "PD11" | "PD12" | "PD13" | "PD14" | "PD15";
     "nucleo-l476rg": "gpio0" | "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" |
       "gpio8" | "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" |
       "gpio16" | "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" |
@@ -124,6 +140,7 @@ declare module "essiun-scenario" {
     "nucleo-f411re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-f446re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-g071rb": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 15 | 16 | 17 | 18;
+    "nucleo-h743zi2": never;
     "nucleo-l476rg": 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
     "pico": 0 | 1 | 2 | 3;
     "pico2": 0 | 1 | 2 | 3;
@@ -136,6 +153,7 @@ declare module "essiun-scenario" {
     "nucleo-f411re": 0;
     "nucleo-f446re": 0;
     "nucleo-g071rb": 0;
+    "nucleo-h743zi2": 0;
     "nucleo-l476rg": 0;
     "pico": 0 | 1;
     "pico2": 0 | 1;
@@ -148,6 +166,7 @@ declare module "essiun-scenario" {
     "nucleo-f411re": "B1";
     "nucleo-f446re": "B1";
     "nucleo-g071rb": "B1";
+    "nucleo-h743zi2": "B1";
     "nucleo-l476rg": "B1";
     "pico": never;
     "pico2": never;
@@ -216,6 +235,20 @@ declare module "essiun-scenario" {
       uartRxError(port: 0, data: string | Uint8Array | number[], error: "framing" | "noise" | "parity"): void;
     };
     "nucleo-g071rb": {
+      /** Flips SRAM bits at the next input boundary, once. */
+      sramXor(addr: number, xor: number): void;
+      /** Flips architectural register bits at the next input boundary, once. */
+      regXor(core: 0, reg: "lr" | "pc" | "r0" | "r1" | "r10" | "r11" | "r12" | "r2" |
+      "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "sp" |
+      "xpsr", xor: number): void;
+      /** Flips one persistent flash array byte at the next input boundary, once. */
+      flashXor(addr: number, xor: number): void;
+      /** Injects a one-shot break frame with no payload at the next input boundary. */
+      uartRxError(port: 0, error: "break"): void;
+      /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
+      uartRxError(port: 0, data: string | Uint8Array | number[], error: "framing" | "noise" | "parity"): void;
+    };
+    "nucleo-h743zi2": {
       /** Flips SRAM bits at the next input boundary, once. */
       sramXor(addr: number, xor: number): void;
       /** Flips architectural register bits at the next input boundary, once. */

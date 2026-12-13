@@ -254,6 +254,10 @@ fn all_boards_register_and_flash_contract() {
         essiun_nucleo_f411re::NucleoF411reSystem::new(),
         essiun_nucleo_f411re::NucleoF411reSystem::new(),
     );
+    board_register_flash_contract(
+        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+    );
 }
 
 #[test]
@@ -322,6 +326,13 @@ fn all_boards_accept_only_declared_sram() {
         0x2000_0000,
         0x20000,
         &[0, 0x0800_0000, 0x4000_0000, 0x2002_0000],
+    );
+    board_sram_contract(
+        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+        0x2000_0000,
+        0x20000,
+        &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
 }
 

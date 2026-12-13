@@ -611,6 +611,12 @@ fn other_boards_export_observed_execution() {
             "hello",
             "reset",
         ),
+        (
+            "nucleo-h743zi2",
+            essiun_testkit::firmware::build_h743_asm,
+            "hello",
+            "reset",
+        ),
     ];
     for (board, build, name, symbol) in cases {
         let Some(firmware) = build(root, name) else {

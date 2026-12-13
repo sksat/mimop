@@ -18,6 +18,7 @@ use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use essiun_nucleo_h743zi2::NucleoH743zi2System;
 use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -61,6 +62,9 @@ pub enum Board {
     /// ST Nucleo-F446RE (STM32F446RE)
     #[value(name = "nucleo-f446re")]
     NucleoF446re,
+    /// ST Nucleo-H743ZI2 (STM32H743ZI)
+    #[value(name = "nucleo-h743zi2")]
+    NucleoH743zi2,
     /// ST Nucleo-G071RB (STM32G071RB)
     #[value(name = "nucleo-g071rb")]
     NucleoG071rb,
@@ -81,6 +85,7 @@ fn board_id(board: Board) -> &'static str {
         Board::ArduinoUno => "arduino-uno",
         Board::NucleoF411re => "nucleo-f411re",
         Board::NucleoF446re => "nucleo-f446re",
+        Board::NucleoH743zi2 => "nucleo-h743zi2",
         Board::NucleoG071rb => "nucleo-g071rb",
         Board::NucleoL476rg => "nucleo-l476rg",
         Board::BluePill => "blue-pill",
@@ -795,6 +800,7 @@ macro_rules! stm32_cli_board {
 }
 stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE");
 stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE");
+stm32_cli_board!(NucleoH743zi2System, "Nucleo-H743ZI2");
 stm32_cli_board!(BluePillSystem, "Blue Pill");
 stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG");
 
@@ -840,6 +846,7 @@ pub(crate) fn create_board(
             Board::ArduinoUno
             | Board::NucleoF411re
             | Board::NucleoF446re
+            | Board::NucleoH743zi2
             | Board::NucleoG071rb
             | Board::NucleoL476rg
             | Board::BluePill => {
@@ -851,6 +858,7 @@ pub(crate) fn create_board(
             Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
             Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
             Board::NucleoF446re => Box::new(NucleoF446reSystem::new()),
+            Board::NucleoH743zi2 => Box::new(NucleoH743zi2System::new()),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
             Board::NucleoL476rg => Box::new(NucleoL476rgSystem::new()),
             Board::BluePill => Box::new(BluePillSystem::new()),
