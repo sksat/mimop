@@ -102,11 +102,11 @@ fn fpv5_c_firmware_matches_host_reference() {
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
-#[path = "support/fp_ref.rs"]
+#[path = "../../../cpu/cortex-m/tests/support/fp_ref.rs"]
 mod fp_ref;
 
 /// The `out[]` words `fpscr_c.c` must produce. Directed-rounding results
-/// come from the independent pseudocode reference (`support/fp_ref.rs`).
+/// come from the independent pseudocode reference (`cpu/cortex-m/tests/support/fp_ref.rs`).
 fn fpscr_expected() -> Vec<u32> {
     use fp_ref::*;
     let mut e = Vec::new();

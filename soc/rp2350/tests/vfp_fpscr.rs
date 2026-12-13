@@ -5,7 +5,7 @@
 //!
 //! 1. `softfp_*` proptests: the emulator's soft-float
 //!    (`essiun_rp2350::cpu::softfp`) against the independent exact-rational
-//!    transcription of the Armv8-M pseudocode in `support/fp_ref.rs`, over
+//!    transcription of the Armv8-M pseudocode in `cpu/cortex-m/tests/support/fp_ref.rs`, over
 //!    random operands (biased towards specials, denormals, the
 //!    overflow/underflow boundaries and short significands that produce
 //!    exact results and ties) and random FPSCR values (every RMode, FZ, DN,
@@ -19,7 +19,7 @@
 //!    fixed-point sizes, half selection) is pinned too.
 //! 3. Hand-computed flag vectors that do not depend on the reference.
 
-#[path = "support/fp_ref.rs"]
+#[path = "../../../cpu/cortex-m/tests/support/fp_ref.rs"]
 mod fp_ref;
 
 use essiun_rp2350::cpu::CpuState;
