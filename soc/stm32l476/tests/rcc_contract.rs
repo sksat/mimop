@@ -1,0 +1,104 @@
+use essiun_core::time::Tick;
+use essiun_stm32l476::{
+    rcc::{Rcc, reg::*},
+    usart::UsartId::*,
+};
+#[test]
+fn msi_source_and_range() {
+    let mut r = Rcc::new(true);
+    assert_eq!(r.read(CR), 0x63);
+    r.write(CR, 0xb1, !0);
+    assert_eq!(r.hclk_hz(), 4_000_000);
+    for (i, khz) in [
+        100, 200, 400, 800, 1000, 2000, 4000, 8000, 16000, 24000, 32000, 48000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        r.write(CR, (i as u32) << 4 | 9, !0);
+        assert_eq!(r.hclk_hz(), khz * 1000);
+    }
+    r.write(CR, 0xc9, !0);
+    assert!(r.unsupported().unwrap().contains("MSI"));
+}
+#[test]
+fn ready_and_kernel_clocks() {
+    let mut r = Rcc::new(true);
+    r.write(CR, 0x163, !0);
+    r.write(CFGR, 1 | 8 << 4 | 5 << 8 | 4 << 11, !0);
+    assert_eq!(r.sysclk_hz(), 4_000_000);
+    r.sync(Tick(100));
+    assert_eq!(r.read(CFGR) & 15, 5);
+    assert_eq!(r.hclk_hz(), 8_000_000);
+    assert_eq!(r.kernel_hz(Usart1), 4_000_000);
+    assert_eq!(r.kernel_hz(Usart2), 2_000_000);
+    r.write(BDCR, 1, !0);
+    r.sync(Tick(200));
+    r.write(CCIPR, 1 | 2 << 2 | 3 << 10, !0);
+    assert_eq!(r.kernel_hz(Usart1), 16_000_000);
+    assert_eq!(r.kernel_hz(Usart2), 16_000_000);
+    assert_eq!(r.kernel_hz(Lpuart1), 32768);
+    r.write(CR, 0x167, !0);
+    assert_eq!(r.read(CR) & 4, 4);
+    r.write(BDCR, 0, !0);
+    assert_eq!(r.read(CR) & 4, 0);
+}
+#[test]
+fn absent_crystals_and_bad_pll() {
+    let mut r = Rcc::new(false);
+    r.write(BDCR, 1, !0);
+    r.write(CR, 0x10063, !0);
+    r.sync(Tick(1000));
+    assert_eq!(r.read(BDCR) & 2 | r.read(CR) & 0x20000, 0);
+    r.write(PLLCFGR, 1 | 7 << 8 | 1 << 24, !0);
+    r.write(CR, 0x1000063, !0);
+    assert!(r.unsupported().unwrap().contains("PLL"));
+}
+
+#[test]
+fn pll_outputs_and_input_limits() {
+    let mut r = Rcc::new(true);
+    r.write(CR, 0x163, !0);
+    r.write(
+        PLLCFGR,
+        2 | 1 << 4 | 24 << 8 | 1 << 16 | 1 << 20 | 1 << 21 | 1 << 24 | 2 << 25 | 8 << 27,
+        !0,
+    );
+    r.write(CR, 0x01000163, !0);
+    r.write(CFGR, 3, !0);
+    r.sync(Tick(100));
+    assert_eq!(r.pll_p_hz(), Some(24_000_000));
+    assert_eq!(r.pll_q_hz(), Some(48_000_000));
+    assert_eq!(r.pll_hz(), Some(32_000_000));
+    assert_eq!(r.sysclk_hz(), 32_000_000);
+    for cfg in [1 | 1 << 4 | 80 << 8, 1 | 8 << 8, 2 | 30 << 8, 1 | 87 << 8] {
+        let mut bad = Rcc::new(false);
+        bad.write(PLLCFGR, cfg | 1 << 24, !0);
+        assert!(bad.unsupported().is_none());
+        bad.write(CR, 0x01000163, !0);
+        assert!(bad.unsupported().unwrap().contains("PLL"));
+    }
+}
+#[test]
+fn unavailable_features_are_explicit() {
+    for (bit, label) in [(2, "LSERDY"), (26, "PLLSAI1"), (28, "PLLSAI2")] {
+        let mut r = Rcc::new(false);
+        r.write(CR, 0x63 | 1 << bit, !0);
+        assert!(r.unsupported().unwrap().contains(label));
+    }
+}
+#[test]
+fn kernel_only_hsi_and_lsi_have_independent_gates() {
+    let mut r = Rcc::new(false);
+    r.write(CR, 0xa63, !0);
+    r.write(CCIPR, 2 << 4, !0);
+    r.write(CSR, 0x701, !0);
+    assert_eq!(r.msi_hz(), 8_000_000);
+    assert_eq!(r.kernel_hz(Usart3), 0);
+    assert_eq!(r.read(CSR) & 2, 0);
+    r.sync(Tick(10));
+    assert_eq!(r.kernel_hz(Usart3), 16_000_000);
+    assert_eq!(r.read(CSR) & 2, 2);
+    r.write(CR, 0x63, !0);
+    assert_eq!(r.kernel_hz(Usart3), 0);
+}

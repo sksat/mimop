@@ -1355,6 +1355,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-stm32l476"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-cortex-m",
+ "essiun-st-ip",
+ "essiun-stm32-mainline",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
 name = "essiun-testkit"
 version = "0.1.0"
 dependencies = [

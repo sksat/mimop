@@ -1,0 +1,29 @@
+# essiun-stm32l476
+
+STM32L476RG Cortex-M4F emulator for essiun. The model follows RM0351 Rev 9,
+DS10198 and the repository's STM32L476 SVD. It uses the LQFP64 pad map.
+
+Create a `Stm32l476System` with `new(true)` for a board with a 32.768 kHz
+LSE crystal, or `new(false)` without one. HSE never becomes ready. Flash
+boots at zero and the two SRAM2 windows share storage. ELF segments can
+target either window.
+
+One retired instruction costs one HCLK tick. Sleep and proven polling loops
+can advance directly to peripheral or SysTick deadlines. The reset clock
+is 4 MHz MSI. SysTick uses HCLK or HCLK/8 and models TENMS as 4999.
+Oscillator startup and regulator settling use fixed virtual delays.
+Clock transitions enforce the voltage and flash limits in RM0351 §3.3.3
+Table 12. MSI calibration requires a ready LSE and leaves nominal rates
+unchanged.
+
+Stage 1 includes RCC, PWR, FLASH_ACR, GPIOA–H, GPIO EXTI, SYSCFG,
+USART1–3 and LPUART1. Serial frames use the selected kernel clock and
+the alternate function on the physical pin. Use `push_rx_on_pin` to
+queue input and `bus_mut().take_tx_on_pin` to drain completed frames.
+Schema 1 saves the machine, pending events, host inputs and transcripts.
+The firmware fingerprint covers the complete flash image.
+
+DMA, timers, ADC, UART4/5 and other unimplemented device blocks halt
+in strict mode. Lenient MMIO supplies SVD reset values and records access
+warnings. Flash programming, auxiliary PLLs, memory remapping and deep
+sleep are outside this stage.

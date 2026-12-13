@@ -1,0 +1,25 @@
+use essiun_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use essiun_stm32l476::system::Stm32l476System;
+
+#[test]
+fn default_payload_hash() {
+    assert_eq!(essiun_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 1);
+    let bytes = Stm32l476System::new(true).save_state().unwrap();
+    let payload = state_payload_bytes(&bytes).unwrap();
+    let hash = firmware_fingerprint(&payload)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        hash, "323a2a68354a257ae8454fad5c38c6184d4d270d2a90f682aaee5d8d2907e028",
+        "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32L476_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
+    );
+}
+
+#[test]
+fn rejected_restore_is_atomic() {
+    let mut s = Stm32l476System::new(false);
+    let before = s.save_state().unwrap();
+    assert!(s.restore_state(&before[..before.len() - 1]).is_err());
+    assert!(before == s.save_state().unwrap());
+}

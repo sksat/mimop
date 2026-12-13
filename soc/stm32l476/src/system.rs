@@ -1,0 +1,491 @@
+//! Single-core Cortex-M4F machine.
+mod host;
+mod observe;
+mod save;
+use crate::{
+    bus::Stm32l476Bus,
+    cpu::{CpuState, DecodeCache},
+    cpu_bus::CpuBus,
+    elf::{ElfError, ElfLoadResult},
+    exception,
+    poll_ff::{self, Backoff},
+    scs::Scs,
+    sleep::{SleepKind, SleepState},
+};
+use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
+use essiun_core::{
+    board::{FaultPolicy, MmioPolicy},
+    bus::{BusAccessor, BusError},
+    time::Tick,
+};
+use essiun_cortex_m::mainline::{
+    decode_cache::InsnFlags,
+    execute::{CpuError, FusedState},
+    fetch_policy::DirectFetch,
+    state::ExecMode,
+};
+use essiun_stm32_mainline::{
+    path_counters::PathCounters,
+    system::{self, Exit},
+};
+
+/// Single-core STM32L476 machine.
+pub struct Stm32l476System {
+    cpu: CpuState,
+    cache: DecodeCache,
+    bus: Stm32l476Bus,
+    lenient_mmio: Option<Box<LenientMmio>>,
+    scs: Scs,
+    tick: Tick,
+    halt: Option<String>,
+    executed: u64,
+    path_counters: PathCounters,
+    lse_present: bool,
+    fault_policy: FaultPolicy,
+    sleep: SleepState,
+    boundary_dirty: bool,
+    poll_ff_backoff: Backoff,
+}
+impl Stm32l476System {
+    /// Create a machine with the board LSE presence flag.
+    pub fn new(lse_present: bool) -> Self {
+        Self {
+            cpu: fresh_cpu(),
+            cache: DecodeCache::new(),
+            bus: Stm32l476Bus::new(lse_present),
+            lenient_mmio: None,
+            scs: Scs::new(),
+            tick: Tick(0),
+            halt: None,
+            executed: 0,
+            path_counters: PathCounters::default(),
+            lse_present,
+            fault_policy: FaultPolicy::Deliver,
+            sleep: SleepState::default(),
+            boundary_dirty: true,
+            poll_ff_backoff: Backoff::default(),
+        }
+    }
+    /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
+    pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
+        let mmio_policy = self.mmio_policy();
+        let mut staged = Stm32l476Bus::new(self.lse_present);
+        let result = crate::elf::load_elf(&mut staged, bytes)?;
+        self.bus = staged;
+        self.set_mmio_policy(mmio_policy);
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_all();
+        }
+        self.tick = Tick(0);
+        self.executed = 0;
+        self.path_counters = PathCounters::default();
+        self.reset_core();
+        self.boot_vectors().map_err(ElfError::Reset)?;
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        Ok(result)
+    }
+    /// Reset hardware and restart from flash vectors without rewinding virtual time.
+    pub fn reset(&mut self) -> Result<(), String> {
+        self.reset_hardware();
+        self.reset_core();
+        self.boot_vectors()?;
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        Ok(())
+    }
+    fn reset_hardware(&mut self) {
+        self.bus = self.bus.rebuilt_for_reset(self.lse_present, self.tick);
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
+        }
+    }
+    fn reset_core(&mut self) {
+        self.scs.reset_at(self.tick.0);
+        self.cpu = fresh_cpu();
+        self.cache = DecodeCache::new();
+        self.halt = None;
+        self.sleep = SleepState::default();
+        self.boundary_dirty = true;
+        self.poll_ff_backoff = Backoff::default();
+    }
+    fn boot_vectors(&mut self) -> Result<(), String> {
+        let sp = self.bus.peek(0, 4).ok_or("missing initial SP vector")?;
+        let vector = self.bus.peek(4, 4).ok_or("missing reset vector")?;
+        if vector & 1 == 0 {
+            return Err(format!("reset vector {vector:#010x} has Thumb bit clear"));
+        }
+        self.cpu.set_sp_main(sp & !3);
+        self.cpu.set_pc(vector & !1);
+        Ok(())
+    }
+    /// Execute one instruction and service due peripheral events.
+    pub fn step_one(&mut self) -> bool {
+        self.execute::<false>()
+    }
+    fn execute<const FUSED: bool>(&mut self) -> bool {
+        if self.halt.is_some() {
+            self.bus.set_now(self.tick);
+            return false;
+        }
+        if self.boundary_dirty || self.sleep.kind.is_some() {
+            self.service_boundary();
+        }
+        if self.halt.is_some() {
+            return false;
+        }
+        if self.sleep.kind.is_some() {
+            self.tick = Tick(self.tick.0 + 1);
+            self.service_boundary();
+            return self.halt.is_none();
+        }
+        let pc = self.cpu.pc();
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        wrapper.tick = self.tick;
+        let mut fused = FusedState::new();
+        let outcome = crate::cpu::execute::execute_one_cached_classified::<FUSED, _, _, _>(
+            &mut self.cpu,
+            &mut wrapper,
+            &(),
+            &mut (),
+            &mut self.cache,
+            &mut DirectFetch,
+            &mut fused,
+        );
+        let result = fused.finish(outcome);
+        let touched = wrapper.touched_mmio || wrapper.touched_scs;
+        let control_exit = wrapper.touched_scs
+            || self.scs.has_control_request()
+            || self.cpu.wfi_requested
+            || self.cpu.wfe_requested
+            || self.cpu.sev_requested
+            || (self.cpu.mode() == ExecMode::Handler
+                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+        self.tick = Tick(self.tick.0 + 1);
+        self.executed += 1;
+        let exit = result.is_err() || control_exit;
+        if exit {
+            self.handle_exit(result, pc);
+        }
+        let systick_due = self.scs.systick_deadline() <= self.tick.0;
+        if systick_due {
+            self.scs.consume_systick(self.tick.0);
+        }
+        let event_due = self.bus.advance_to(self.tick);
+        if touched || event_due {
+            self.sample_irq_lines();
+        }
+        if touched || event_due || systick_due {
+            self.sleep.observe_pending(&self.scs);
+        }
+        if touched || event_due || systick_due || exit {
+            self.boundary_dirty |= self.scs.any_pending();
+        }
+        self.halt.is_none()
+    }
+    /// Execute instructions through a shared CPU bus until the limit or a halt.
+    pub fn run_until(&mut self, limit: Tick) {
+        if self.lenient_mmio.is_some() {
+            return self.run_until_lenient(limit);
+        }
+        // Host writes can leave a request pending without a guest SCS store.
+        if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
+            return;
+        }
+        self.run_until_impl(limit);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_until_lenient(&mut self, limit: Tick) {
+        while self.tick < limit && self.step_one() {}
+    }
+
+    fn run_until_impl(&mut self, limit: Tick) {
+        if self.halt.is_some() {
+            self.bus.set_now(self.tick);
+            return;
+        }
+        self.bus.set_now(self.tick);
+        let mut resumed = false;
+        while self.tick < limit && self.halt.is_none() {
+            if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
+                self.service_boundary();
+                if self.halt.is_some() {
+                    break;
+                }
+            }
+            if self.sleep.kind.is_some() {
+                let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
+                let before = self.tick.0;
+                self.tick = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
+                self.path_counters.record_sleep(self.tick.0 - before);
+                self.service_boundary();
+                continue;
+            }
+            let before = self.executed;
+            let mut fused = FusedState::new();
+            let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+            let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
+            let try_poll = self.poll_ff_backoff.try_batch();
+            if !try_poll {
+                batch_end = Tick(
+                    batch_end.0.min(
+                        self.tick
+                            .0
+                            .saturating_add(self.poll_ff_backoff.suppressed_batch_span()),
+                    ),
+                );
+            }
+            let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+            let exit_flags = if self.cpu.mode() == ExecMode::Handler {
+                InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
+            } else {
+                InsnFlags::EXIT
+            };
+            let (cold, paused) = {
+                let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+                wrapper.poll_hint_ends_batch = try_poll;
+                let cold = loop {
+                    let pc = self.cpu.pc();
+                    wrapper.tick = self.tick;
+                    let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
+                        &mut self.cpu,
+                        &mut wrapper,
+                        &(),
+                        &mut (),
+                        &mut self.cache,
+                        &mut DirectFetch,
+                        &mut fused,
+                    );
+                    self.tick = Tick(self.tick.0 + 1);
+                    self.executed += 1;
+                    if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs
+                    {
+                        break Some((pc, fused.finish(outcome)));
+                    }
+                    if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
+                        break None;
+                    }
+                    if self.tick >= batch_end {
+                        break None;
+                    }
+                };
+                (cold, wrapper.poll_paused)
+            };
+            let ran = self.executed - before;
+            if cold.is_none() && paused && self.tick < batch_end {
+                self.poll_pause(batch_end);
+                // The paused read changed no boundary-visible state and a
+                // proof only advances CPU state and tick inside the window,
+                // so execution resumes without the tail or the boundary
+                // service; the pause is not a batch exit.
+                if self.tick < batch_end {
+                    self.path_counters.batched_ticks += ran;
+                    resumed = true;
+                    continue;
+                }
+            }
+            self.path_counters.record_batch(ran);
+            if let Some((pc, result)) = cold {
+                self.handle_exit(result, pc);
+            }
+            self.scs.consume_systick(self.tick.0);
+            self.bus.set_now(self.tick);
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+            self.boundary_dirty |= self.scs.any_pending();
+        }
+    }
+
+    /// Prove and skip polling laps after a batch paused at a pollable read.
+    #[cold]
+    #[inline(never)]
+    fn poll_pause(&mut self, batch_end: Tick) {
+        let pc = self.cpu.pc();
+        let skipped = poll_ff::fast_forward(
+            &self.cpu,
+            &mut self.cache,
+            &self.bus,
+            &self.scs,
+            self.tick,
+            batch_end,
+            &mut self.poll_ff_backoff,
+            &mut self.path_counters.poll_proof_attempts,
+        );
+        // A window too short for one lap says nothing about provability.
+        if batch_end.0.saturating_sub(self.tick.0) >= 16 {
+            self.poll_ff_backoff.finish_batch(skipped != 0, pc);
+        }
+        self.tick = Tick(self.tick.0 + skipped);
+        self.executed += skipped;
+        self.path_counters.poll_ff_ticks += skipped;
+        self.path_counters.batched_ticks += skipped;
+    }
+
+    fn service_boundary(&mut self) {
+        // Tails consume deadlines through the current tick. A masked pending
+        // exception still needs arbitration after a register-only CPSIE.
+        self.bus.set_now(self.tick);
+        if self.scs.systick_deadline() <= self.tick.0 {
+            self.scs.consume_systick(self.tick.0);
+        }
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        self.boundary_dirty = self.scs.any_pending();
+        if !self.sleep.wake(&self.cpu, &self.scs) || !self.boundary_dirty {
+            return;
+        }
+        if let Some(n) = exception::choose(&self.cpu, &self.scs) {
+            if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
+                self.halt = Some(reason);
+            } else {
+                self.sleep.event = true;
+                self.sleep.observe_pending(&self.scs);
+                self.boundary_dirty = self.scs.any_pending();
+            }
+        }
+    }
+
+    fn sample_irq_lines(&mut self) {
+        self.sleep.event |= self.bus.take_exti_event();
+        self.bus.sample_io_lines(&mut self.scs.nvic);
+        self.scs.nvic.repend_held();
+        if let Some(reason) = self.bus.take_unsupported() {
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn retry_unmapped_step(
+        &mut self,
+        pc: u32,
+    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        inner.tick = Tick(self.tick.0 - 1);
+        let mut wrapper = LenientBus::new(
+            inner,
+            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
+            pc,
+            self.tick.0 - 1,
+            crate::lenient_policy::Stm32Policy::new(),
+        );
+        let mut fused = FusedState::new();
+        let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
+            &mut self.cpu,
+            &mut wrapper,
+            &(),
+            &mut (),
+            &mut self.cache,
+            &mut DirectFetch,
+            &mut fused,
+        );
+        fused.finish(outcome)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn retry_unmapped_error(
+        &mut self,
+        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        pc: u32,
+    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+        if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
+            && self.lenient_mmio.is_some()
+        {
+            self.retry_unmapped_step(pc)
+        } else {
+            Err(error)
+        }
+    }
+
+    #[cold]
+    fn handle_exit(
+        &mut self,
+        result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>>,
+        pc: u32,
+    ) {
+        if let Err(error) = result
+            && let Err(error) = self.retry_unmapped_error(error, pc)
+        {
+            if let CpuError::BusError(BusError::Unmapped { address }) = &error
+                && let Some((name, _, _)) = crate::lenient_policy::Stm32Policy::decode(*address)
+            {
+                let kind = if name == "FLASH" {
+                    "register"
+                } else {
+                    "peripheral"
+                };
+                self.halt = Some(format!(
+                    "unimplemented STM32L476 {kind} {name} at {address:#010x} PC {pc:#010x}"
+                ));
+                return;
+            }
+            // As on F411, unimplemented PPB registers (including the MPU)
+            // are silicon gaps, never eligible for lenient peripheral storage.
+            if let Some(reason) = system::silicon_halt(&error, pc, |address| {
+                (0xe000_0000..0xe004_0000).contains(&address)
+            }) {
+                self.halt = Some(reason);
+                return;
+            }
+            if self.fault_policy == FaultPolicy::Deliver
+                && let Some((n, bits, bfar)) = exception::classify(&error)
+            {
+                if let Err(reason) =
+                    exception::fault(&mut self.cpu, &mut self.bus, &mut self.scs, n, bits, bfar)
+                {
+                    self.halt = Some(reason);
+                } else {
+                    self.sleep.event = true;
+                }
+                return;
+            }
+            self.halt = Some(system::cpu_halt(&error, pc));
+            return;
+        }
+        if self.cpu.mode() == ExecMode::Handler
+            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+        {
+            if let Err(reason) =
+                exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
+            {
+                self.halt = Some(reason);
+                return;
+            }
+            self.sleep.event = true;
+            if let Some(reason) =
+                system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
+            {
+                self.halt = Some(reason);
+            }
+        }
+        if self.scs.scr() & 4 != 0 && (self.cpu.wfi_requested || self.cpu.wfe_requested) {
+            self.halt = Some(format!("unsupported STM32L476 Stop mode at PC {pc:#010x}"));
+            return;
+        }
+        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+            None => {}
+            Some(Exit::Halt(reason)) => self.halt = Some(reason),
+            Some(Exit::Reset) => {
+                if let Err(error) = self.reset() {
+                    self.halt = Some(error);
+                }
+            }
+        }
+    }
+}
+fn fresh_cpu() -> CpuState {
+    CpuState {
+        reg: Default::default(),
+        wfe_requested: false,
+        wfi_requested: false,
+        sev_requested: false,
+        coproc: (),
+        local_monitor: None,
+        observe: Default::default(),
+    }
+}

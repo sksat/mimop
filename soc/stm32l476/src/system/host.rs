@@ -1,0 +1,186 @@
+use super::*;
+
+impl Stm32l476System {
+    /// Capture a side-effect-free state view at the current virtual tick.
+    pub fn snapshot(&self) -> crate::snapshot::Stm32l476Snapshot {
+        crate::snapshot::Stm32l476Snapshot::capture(self)
+    }
+    pub fn is_halted(&self) -> bool {
+        self.halt.is_some()
+    }
+    pub fn is_sleeping(&self) -> bool {
+        self.sleep.kind.is_some()
+    }
+    pub fn sleep_kind(&self) -> Option<SleepKind> {
+        self.sleep.kind
+    }
+    pub fn event_register(&self) -> bool {
+        self.sleep.event
+    }
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.halt.as_deref()
+    }
+    /// Read elapsed HCLK instruction ticks.
+    pub fn current_tick(&self) -> Tick {
+        self.tick
+    }
+    /// Count executed instructions since construction or the last ELF load.
+    pub fn executed_instructions(&self) -> u64 {
+        self.executed
+    }
+    /// Instructions executed through multi-instruction `run_until` batches.
+    pub fn batched_ticks(&self) -> u64 {
+        self.path_counters.batched_ticks
+    }
+    /// Instruction ticks skipped by proven polling laps inside batches.
+    pub fn poll_ff_ticks(&self) -> u64 {
+        self.path_counters.poll_ff_ticks
+    }
+
+    /// Diagnostic count of polling-lap proof attempts.
+    pub fn poll_proof_attempts(&self) -> u64 {
+        self.path_counters.poll_proof_attempts
+    }
+    /// Number of `run_until` instruction batches completed.
+    pub fn batch_exits(&self) -> u64 {
+        self.path_counters.batch_exits
+    }
+    /// Virtual ticks skipped while sleeping inside `run_until`.
+    pub fn sleep_ff_ticks(&self) -> u64 {
+        self.path_counters.sleep_ff_ticks
+    }
+    pub fn cpu(&self) -> &CpuState {
+        &self.cpu
+    }
+    pub fn cpu_mut(&mut self) -> &mut CpuState {
+        &mut self.cpu
+    }
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+    /// Select whether synchronous faults halt before delivery.
+    pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
+        self.fault_policy = policy;
+    }
+    /// Select whether unmodelled device peripherals fault or act as plain registers.
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        match policy {
+            MmioPolicy::Strict => self.lenient_mmio = None,
+            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                )))
+            }
+            MmioPolicy::Lenient => {}
+        }
+    }
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        if self.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
+    }
+    /// Return first-access diagnostics recorded by lenient MMIO mode.
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.lenient_mmio
+            .as_deref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
+    }
+    pub fn bus(&self) -> &Stm32l476Bus {
+        &self.bus
+    }
+    pub fn bus_mut(&mut self) -> &mut Stm32l476Bus {
+        self.boundary_dirty = true;
+        &mut self.bus
+    }
+    /// Inject a host byte at a routed RX pad and latch its interrupt level.
+    pub fn inject_rx_on_pin(&mut self, port: crate::gpio::PortId, pin: usize, data: u16) -> bool {
+        self.boundary_dirty = true;
+        let accepted = self.bus.inject_rx_on_pin(port, pin, data, self.tick);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
+    }
+    /// Queue a host wire frame at a routed RX pad.
+    pub fn push_rx_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        at: Tick,
+    ) -> bool {
+        self.boundary_dirty = true;
+        let accepted = self.bus.push_rx_on_pin(port, pin, data, at);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
+    }
+    pub fn push_rx_error_on_pin(
+        &mut self,
+        port: crate::gpio::PortId,
+        pin: usize,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        self.boundary_dirty = true;
+        let accepted = self.bus.push_rx_error_on_pin(port, pin, data, error, at);
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        accepted
+    }
+    pub fn scs(&self) -> &Scs {
+        &self.scs
+    }
+    pub fn scs_mut(&mut self) -> &mut Scs {
+        self.boundary_dirty = true;
+        &mut self.scs
+    }
+    /// Read current HCLK; firmware SYSCLK switches change this value.
+    pub fn sys_clk_hz(&self) -> u32 {
+        self.bus.rcc().hclk_hz()
+    }
+    /// Inspect memory without bus side effects.
+    pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        self.bus.peek(address, width)
+    }
+    pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
+        self.boundary_dirty = true;
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy::new(),
+                )
+                .read32(&(), address)
+            })
+        } else {
+            wrapper.read32(&(), address)
+        }
+    }
+    pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.boundary_dirty = true;
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy::new(),
+                )
+                .write32(&(), address, value)
+            })
+        } else {
+            wrapper.write32(&(), address, value)
+        }
+    }
+}
