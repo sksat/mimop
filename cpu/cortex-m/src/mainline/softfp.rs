@@ -726,7 +726,7 @@ fn compare_slow(fpscr: &mut u32, a: u32, b: u32, quiet_nan_exc: bool) -> u32 {
 }
 
 #[inline]
-fn comparison_nzcv(order: core::cmp::Ordering) -> u32 {
+pub(super) fn comparison_nzcv(order: core::cmp::Ordering) -> u32 {
     match order {
         core::cmp::Ordering::Less => 0b1000,
         core::cmp::Ordering::Equal => 0b0110,
@@ -790,10 +790,58 @@ fn round_to_int(sign: bool, sig: u32, exp: i32, rnd: Rounding) -> (i128, bool) {
     (int_result + round_up as i128, frac != Frac::Zero)
 }
 
+// Both input formats and all 32-bit integer bounds are exact in f64.
+// Saturation takes priority over IXC, even for a fractional input.
+#[inline]
+pub(super) fn to_int32(fpscr: &mut u32, x: f64, unsigned: bool, rnd: Rounding) -> Option<u32> {
+    let t = match rnd {
+        Rounding::Zero => x.trunc(),
+        Rounding::TiesEven => x.round_ties_even(),
+        _ => return None,
+    };
+    let bits = if unsigned {
+        if !(0.0..=u32::MAX as f64).contains(&t) {
+            return None;
+        }
+        t as u64 as u32
+    } else {
+        if !(i32::MIN as f64..=i32::MAX as f64).contains(&t) {
+            return None;
+        }
+        t as i64 as i32 as u32
+    };
+    if t != x {
+        *fpscr |= IXC;
+    }
+    Some(bits)
+}
+
 /// FPToFixed(op, M = `size`, `fbits`, `unsigned`, `rnd`) with the result
 /// zero-/sign-extended to 32 bits as VCVT writes it. NaN → 0 (IOC),
 /// out-of-range → saturated (IOC, no IXC), otherwise IXC when inexact.
+#[inline(never)]
 pub fn to_fixed(
+    fpscr: &mut u32,
+    bits: u32,
+    fbits: u8,
+    size: u8,
+    unsigned: bool,
+    rnd: Rounding,
+) -> u32 {
+    let x = f32::from_bits(bits);
+    if fbits == 0
+        && size == 32
+        && x.is_finite()
+        && (*fpscr & FZ == 0 || !x.is_subnormal())
+        && let Some(result) = to_int32(fpscr, x as f64, unsigned, rnd)
+    {
+        return result;
+    }
+    to_fixed_slow(fpscr, bits, fbits, size, unsigned, rnd)
+}
+
+#[inline(never)]
+fn to_fixed_slow(
     fpscr: &mut u32,
     bits: u32,
     fbits: u8,
@@ -834,7 +882,32 @@ pub fn to_fixed(
 }
 
 /// FixedToFP(operand<size-1:0>, 32, `fbits`, `unsigned`, `rnd`).
+#[inline(never)]
 pub fn fixed_to_fp(
+    fpscr: &mut u32,
+    bits: u32,
+    fbits: u8,
+    size: u8,
+    unsigned: bool,
+    rnd: Rounding,
+) -> u32 {
+    if fbits == 0 && size == 32 && rnd == Rounding::TiesEven {
+        let v = if unsigned {
+            bits as i64
+        } else {
+            bits as i32 as i64
+        };
+        let r = v as f32;
+        if r as f64 != v as f64 {
+            *fpscr |= IXC;
+        }
+        return r.to_bits();
+    }
+    fixed_to_fp_slow(fpscr, bits, fbits, size, unsigned, rnd)
+}
+
+#[inline(never)]
+fn fixed_to_fp_slow(
     fpscr: &mut u32,
     bits: u32,
     fbits: u8,
@@ -992,7 +1065,7 @@ pub fn max_min_num(fpscr: &mut u32, a: u32, b: u32, min: bool) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use proptest::prelude::*;
@@ -1008,13 +1081,91 @@ mod tests {
         ]
     }
 
-    fn initial_fpscr() -> impl Iterator<Item = u32> {
+    pub fn initial_fpscr() -> impl Iterator<Item = u32> {
         [0, FZ, DN, 1 << 22, 2 << 22, RMODE_MASK]
             .into_iter()
             .flat_map(|control| {
                 [0, IXC, 0xa000_0000 | AHP | DZC, FPSCR_MASK & !SLOW_CONTROLS]
                     .map(|flags| control | flags)
             })
+    }
+
+    pub fn check_conversion<I: Copy + core::fmt::LowerHex, O: Eq + core::fmt::Debug>(
+        bits: I,
+        fast: fn(&mut u32, I, u8, u8, bool, Rounding) -> O,
+        slow: fn(&mut u32, I, u8, u8, bool, Rounding) -> O,
+    ) {
+        for initial in initial_fpscr() {
+            for unsigned in [false, true] {
+                for rnd in [
+                    Rounding::Zero,
+                    Rounding::TiesEven,
+                    Rounding::from_fpscr(initial),
+                    Rounding::TiesAway,
+                ] {
+                    let (mut actual, mut expected) = (initial, initial);
+                    assert_eq!(
+                        (fast(&mut actual, bits, 0, 32, unsigned, rnd), actual),
+                        (slow(&mut expected, bits, 0, 32, unsigned, rnd), expected),
+                        "{bits:x}, unsigned={unsigned}, {rnd:?}, FPSCR={initial:08x}"
+                    );
+                }
+            }
+        }
+    }
+
+    pub const INT_CASES: [u32; 8] = [
+        0,
+        1,
+        u32::MAX,
+        i32::MIN as u32,
+        i32::MAX as u32,
+        (1 << 24) + 1,
+        (1 << 24) + 3,
+        (-(1 << 24) - 1i32) as u32,
+    ];
+
+    pub const FLOAT_CASES: [f64; 13] = [
+        i32::MIN as f64 - 0.5,
+        i32::MIN as f64,
+        i32::MAX as f64,
+        i32::MAX as f64 + 0.5,
+        2147483648.0,
+        u32::MAX as f64,
+        4294967296.0,
+        -1.0,
+        -0.5,
+        -0.0,
+        0.5,
+        1.5,
+        2.5,
+    ];
+
+    #[test]
+    fn conversions_at_integer_boundaries() {
+        for bits in INT_CASES {
+            check_conversion(bits, fixed_to_fp, fixed_to_fp_slow);
+        }
+        for x in FLOAT_CASES.map(|v| v as f32).into_iter().chain([
+            f32::MIN_POSITIVE,
+            f32::MAX,
+            f32::MIN,
+            f32::NAN,
+            f32::from_bits(0x7f80_0001),
+        ]) {
+            for v in [x.next_down(), x, x.next_up()] {
+                check_conversion(v.to_bits(), to_fixed, to_fixed_slow);
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+        #[test]
+        fn conversions_match_integer_model(x in any::<u32>(), i in any::<u32>()) {
+            check_conversion(x, to_fixed, to_fixed_slow);
+            check_conversion(i, fixed_to_fp, fixed_to_fp_slow);
+        }
     }
 
     fn check_mul_add(c: u32, a: u32, b: u32) {

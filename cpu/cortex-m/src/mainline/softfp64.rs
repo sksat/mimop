@@ -2,7 +2,9 @@
 //! The integer path keeps exact dyadics or a lower bound plus a sticky bit.
 //! FPSCR controls and cumulative flags are shared with single precision.
 
-use super::softfp::{AHP, DN, DZC, FZ, IDC, IOC, IXC, OFC, RMODE_MASK, Rounding, UFC};
+use super::softfp::{
+    AHP, DN, DZC, FZ, IDC, IOC, IXC, OFC, RMODE_MASK, Rounding, UFC, comparison_nzcv, to_int32,
+};
 
 pub const DEFAULT_NAN: u64 = 0x7ff8_0000_0000_0000;
 const QUIET: u64 = 1 << 51;
@@ -508,23 +510,59 @@ fn sqrt_slow(fpscr: &mut u32, a: u64) -> u64 {
     }
 }
 
+/// Exact sig * 2^exp for normals, including the implicit bit.
+#[inline]
+fn normal(bits: u64) -> Option<(u128, i32)> {
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    let sig = (bits & ((1 << 52) - 1)) | (1 << 52);
+    (1..=2046)
+        .contains(&exp)
+        .then_some((sig as u128, exp - 1023 - 52))
+}
+
 /// FPMulAdd(addend, op1, op2) = addend + op1 * op2 with a single rounding
 /// (double precision, FPSCR-controlled).
 #[inline]
 pub fn mul_add(fpscr: &mut u32, addend: u64, a: u64, b: u64) -> u64 {
-    // With IXC already set, a normal result from zero/normal operands can
-    // raise nothing new: take the host's fused multiply-add.
-    if *fpscr & (SLOW_CONTROLS | IXC) == IXC && fast_in(addend) && fast_in(a) && fast_in(b) {
-        let r = f64::from_bits(a)
-            .mul_add(f64::from_bits(b), f64::from_bits(addend))
-            .to_bits();
-        if fast_out(r) {
-            return r;
+    if *fpscr & (SLOW_CONTROLS | DN) == 0
+        && let Some((c, ec)) = normal(addend)
+        && let Some((x, ex)) = normal(a)
+        && let Some((y, ey)) = normal(b)
+        && let Some((sign, sig, exp, sticky)) = add_core(
+            addend & SIGN != 0,
+            c,
+            ec,
+            (a ^ b) & SIGN != 0,
+            x * y,
+            ex + ey,
+        )
+    {
+        // add_core keeps any sticky tail below the guard even after cancellation.
+        let shift = sig.leading_zeros();
+        let normalized = sig << shift;
+        let mut biased = exp + 127 - shift as i32 + 1023;
+        let mut mant = (normalized >> (128 - 53)) as u64;
+        let rem = normalized << 53;
+        let half = 1u128 << 127;
+        if rem > half || (rem == half && (sticky || mant & 1 != 0)) {
+            mant += 1;
+            if mant == 1 << 53 {
+                mant >>= 1;
+                biased += 1;
+            }
+        }
+        // A rounded minimum normal may have been tiny before rounding.
+        if (2..=2046).contains(&biased) {
+            if sticky || rem != 0 {
+                *fpscr |= IXC;
+            }
+            return ((sign as u64) << 63) | ((biased as u64) << 52) | (mant & ((1 << 52) - 1));
         }
     }
     mul_add_slow(fpscr, addend, a, b)
 }
 
+#[inline(never)]
 fn mul_add_slow(fpscr: &mut u32, addend: u64, a: u64, b: u64) -> u64 {
     let uc = unpack(fpscr, addend);
     let ua = unpack(fpscr, a);
@@ -574,7 +612,19 @@ fn mul_add_slow(fpscr: &mut u32, addend: u64, a: u64, b: u64) -> u64 {
 /// FPCompare: the NZCV nibble (`0b1000` less, `0b0110` equal, `0b0010`
 /// greater, `0b0011` unordered). IOC on a signalling NaN, or on any NaN
 /// when `quiet_nan_exc` (VCMPE).
+#[inline]
 pub fn compare(fpscr: &mut u32, a: u64, b: u64, quiet_nan_exc: bool) -> u32 {
+    let (x, y) = (f64::from_bits(a), f64::from_bits(b));
+    if (*fpscr & FZ == 0 || !(x.is_subnormal() || y.is_subnormal()))
+        && let Some(order) = x.partial_cmp(&y)
+    {
+        return comparison_nzcv(order);
+    }
+    compare_slow(fpscr, a, b, quiet_nan_exc)
+}
+
+#[inline(never)]
+fn compare_slow(fpscr: &mut u32, a: u64, b: u64, quiet_nan_exc: bool) -> u32 {
     let ua = unpack(fpscr, a);
     let ub = unpack(fpscr, b);
     if ua.is_nan() || ub.is_nan() {
@@ -583,11 +633,7 @@ pub fn compare(fpscr: &mut u32, a: u64, b: u64, quiet_nan_exc: bool) -> u32 {
         }
         return 0b0011;
     }
-    match cmp_values(&ua, &ub) {
-        core::cmp::Ordering::Less => 0b1000,
-        core::cmp::Ordering::Equal => 0b0110,
-        core::cmp::Ordering::Greater => 0b0010,
-    }
+    comparison_nzcv(cmp_values(&ua, &ub))
 }
 
 /// Magnitudes are monotone in the IEEE encoding, with both zeros equal.
@@ -640,7 +686,29 @@ fn round_to_int(sign: bool, sig: u64, exp: i32, rnd: Rounding) -> (i128, bool) {
 /// FPToFixed(op, M = `size`, `fbits`, `unsigned`, `rnd`) with the result
 /// zero-/sign-extended to 32 bits as VCVT writes it. NaN → 0 (IOC),
 /// out-of-range → saturated (IOC, no IXC), otherwise IXC when inexact.
+#[inline]
 pub fn to_fixed(
+    fpscr: &mut u32,
+    bits: u64,
+    fbits: u8,
+    size: u8,
+    unsigned: bool,
+    rnd: Rounding,
+) -> u32 {
+    let x = f64::from_bits(bits);
+    if fbits == 0
+        && size == 32
+        && x.is_finite()
+        && (*fpscr & FZ == 0 || !x.is_subnormal())
+        && let Some(result) = to_int32(fpscr, x, unsigned, rnd)
+    {
+        return result;
+    }
+    to_fixed_slow(fpscr, bits, fbits, size, unsigned, rnd)
+}
+
+#[inline(never)]
+fn to_fixed_slow(
     fpscr: &mut u32,
     bits: u64,
     fbits: u8,
@@ -681,7 +749,28 @@ pub fn to_fixed(
 }
 
 /// FixedToFP(operand<size-1:0>, 64, `fbits`, `unsigned`, `rnd`).
+#[inline]
 pub fn fixed_to_fp(
+    fpscr: &mut u32,
+    bits: u32,
+    fbits: u8,
+    size: u8,
+    unsigned: bool,
+    rnd: Rounding,
+) -> u64 {
+    if fbits == 0 && size == 32 {
+        let v = if unsigned {
+            bits as i64
+        } else {
+            bits as i32 as i64
+        };
+        return (v as f64).to_bits();
+    }
+    fixed_to_fp_slow(fpscr, bits, fbits, size, unsigned, rnd)
+}
+
+#[inline(never)]
+fn fixed_to_fp_slow(
     fpscr: &mut u32,
     bits: u32,
     fbits: u8,
@@ -841,5 +930,159 @@ pub fn max_min_num(fpscr: &mut u32, a: u64, b: u64, min: bool) -> u64 {
         // Infinities and (unflushed) finite values are returned as is:
         // FPRound of an exactly representable value is exact.
         _ => w,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mainline::softfp::tests::{FLOAT_CASES, INT_CASES, check_conversion, initial_fpscr};
+    use proptest::prelude::*;
+
+    fn check_mul_add(c: u64, a: u64, b: u64) {
+        for initial in initial_fpscr() {
+            let (mut actual, mut expected) = (initial, initial);
+            assert_eq!(
+                (mul_add(&mut actual, c, a, b), actual),
+                (mul_add_slow(&mut expected, c, a, b), expected),
+                "{c:016x} + {a:016x} * {b:016x}, FPSCR={initial:08x}"
+            );
+        }
+    }
+
+    fn check_compare(a: u64, b: u64) {
+        for initial in initial_fpscr() {
+            for signaling in [false, true] {
+                let (mut actual, mut expected) = (initial, initial);
+                assert_eq!(
+                    (compare(&mut actual, a, b, signaling), actual),
+                    (compare_slow(&mut expected, a, b, signaling), expected),
+                    "{a:016x}, {b:016x}, signaling={signaling}, FPSCR={initial:08x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conversions_at_integer_boundaries() {
+        for bits in INT_CASES {
+            check_conversion(bits, fixed_to_fp, fixed_to_fp_slow);
+        }
+        for x in FLOAT_CASES.into_iter().chain([
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::MIN,
+            f64::NAN,
+            f64::from_bits(0x7ff0_0000_0000_0001),
+        ]) {
+            for v in [x.next_down(), x, x.next_up()] {
+                check_conversion(v.to_bits(), to_fixed, to_fixed_slow);
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+        #[test]
+        fn conversions_match_integer_model(x in any::<u64>(), i in any::<u32>()) {
+            check_conversion(x, to_fixed, to_fixed_slow);
+            check_conversion(i, fixed_to_fp, fixed_to_fp_slow);
+        }
+    }
+
+    fn operand() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            any::<u64>(),
+            (
+                any::<u64>(),
+                prop::sample::select(vec![0u64, 1, 2, 1022, 1023, 1024, 2045, 2046, 2047])
+            )
+                .prop_map(|(bits, exp)| (bits & 0x800f_ffff_ffff_ffff) | (exp << 52)),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+        #[test]
+        fn arithmetic_matches_integer_model(c in operand(), a in operand(), b in operand()) {
+            check_mul_add(c, a, b);
+            check_compare(a, b);
+            let cancel = -(f64::from_bits(a) * f64::from_bits(b));
+            if cancel.is_normal() {
+                for x in [cancel.next_down(), cancel, cancel.next_up()] {
+                    check_mul_add(x.to_bits(), a, b);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mul_add_at_midpoints() {
+        let one = 1.0f64.to_bits();
+        let half = (f64::EPSILON / 2.0).to_bits();
+        for (c, h) in [
+            (one, half),
+            (one + 1, half),
+            (2.0f64.to_bits() - 1, half),
+            (f64::MAX.to_bits(), (1023 + 970u64) << 52),
+        ] {
+            for sign in [0, SIGN] {
+                for b in [one - 1, one, one + 1] {
+                    check_mul_add(c | sign, h | sign, b);
+                }
+            }
+        }
+        // At an exact product midpoint the far addend alone decides the tie.
+        for a in [one + 1, one + 3] {
+            for sign in [0, SIGN] {
+                check_mul_add(sign | (1 << 52), a, 1.5f64.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn mul_add_at_range_and_precision_boundaries() {
+        let one = 1.0f64.to_bits();
+        check_mul_add(4.0f64.to_bits(), 2.0f64.to_bits(), 4.0f64.to_bits());
+        check_mul_add(one | SIGN, one, one);
+        check_mul_add(one | SIGN, one + 1, one - 2);
+        let min = f64::MIN_POSITIVE.to_bits();
+        check_mul_add(min, min | SIGN, (f64::EPSILON / 2.0).to_bits());
+        for gap in [53, 54, 106, 107, 110, 127, 128, 1022] {
+            let small = (1023u64 - gap) << 52;
+            for sign in [0, SIGN] {
+                check_mul_add(small | sign, one, one);
+                check_mul_add(one | sign, small, one);
+                check_mul_add(one | sign, small + 1, one + 1);
+            }
+        }
+        for exp in [1u64, 2, 1022, 1023, 1024, 2045, 2046] {
+            let x = exp << 52;
+            for c in [x - 1, x, x + 1, f64::MAX.to_bits()] {
+                check_mul_add(c | SIGN, x, one);
+                check_mul_add(c, x, one - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn compare_special_operands() {
+        let values = [
+            0,
+            1,
+            (1 << 52) - 1,
+            1 << 52,
+            1.0f64.to_bits(),
+            f64::INFINITY.to_bits(),
+            DEFAULT_NAN,
+            0x7ff0_0000_0000_0001,
+        ]
+        .into_iter()
+        .flat_map(|x| [x, x | SIGN]);
+        for a in values.clone() {
+            for b in values.clone() {
+                check_compare(a, b);
+            }
+        }
     }
 }
