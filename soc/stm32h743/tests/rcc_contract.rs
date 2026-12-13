@@ -280,7 +280,12 @@ fn protected_pll_fields() {
         w(&mut b, R, 0x1050001);
         let v = r(&mut b, R + offset);
         w(&mut b, R + offset, v ^ bit);
-        halt(&mut b, "running");
+        if offset == 40 {
+            assert_eq!(b.take_unsupported(), None);
+            assert_eq!(r(&mut b, R + offset), v);
+        } else {
+            halt(&mut b, "running");
+        }
     }
 }
 
@@ -374,4 +379,20 @@ fn saved_pll_distinguishes_latched_and_staged_fraction() {
         restored.bus().rcc().pll_output(3, Output::P),
         Some((200250000, 1))
     );
+}
+
+#[test]
+fn pllckselr_protects_only_live_fields() {
+    let mut b = bus();
+    pll(&mut b);
+    let sel = R + 0x28;
+    let active = r(&mut b, sel) & 0x3f3;
+    w(&mut b, sel, active | (3 << 12) | (4 << 20));
+    w(&mut b, R, 0x1050001);
+    // Embassy 0.6 disable_pll writes the entire register for an unused PLL.
+    w(&mut b, sel, 0);
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(r(&mut b, sel), active);
+    w(&mut b, R + 16, 3);
+    assert_eq!(b.rcc().clocks().sys_hz, 400_000_000);
 }

@@ -155,7 +155,12 @@ impl Rcc {
         for (i, &div) in DIVR.iter().enumerate() {
             if self.reg(CR) & (PLL1ON << (2 * i)) != 0 {
                 let locked = match offset {
-                    PLLCKSELR => 3 | (63 << (4 + 8 * i)),
+                    // RM0433 §8.7: PLLSRC is shared, but each DIVMx has its own write protection.
+                    PLLCKSELR => {
+                        let protected = 3 | (63 << (4 + 8 * i));
+                        value = (value & !protected) | (self.reg(offset) & protected);
+                        continue;
+                    }
                     PLLCFGR => (14 << (4 * i)) | (7 << (16 + 3 * i)),
                     _ if offset == div => u32::MAX,
                     _ => 0,
