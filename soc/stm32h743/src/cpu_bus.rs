@@ -18,3 +18,22 @@ impl essiun_cortex_m::mainline::fetch_policy::FetchPolicy<(), CpuBus<'_>> for Fl
         bus.fetch16_fast(ctx, addr)
     }
 }
+
+#[cfg(test)]
+#[path = "../../stm32-mainline/tests/support/sram.rs"]
+mod sram;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory_map as m;
+    use crate::scs::Scs;
+
+    #[test]
+    fn multiword_sram_matches_scalar_transfers() {
+        let mut bus = Stm32h743Bus::new(None, false);
+        let mut scs = Scs::new();
+        let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
+        sram::check(&mut cpu, m::DTCM_BASE, 128 * 1024);
+    }
+}

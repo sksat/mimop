@@ -4,8 +4,13 @@ use crate::bus::Stm32f103Bus;
 pub type CpuBus<'a> = essiun_stm32_mainline::cpu_bus::CpuBus<'a, Stm32f103Bus>;
 
 #[cfg(test)]
+#[path = "../../stm32-mainline/tests/support/sram.rs"]
+mod sram;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory_map as m;
     use crate::scs::Scs;
     use essiun_core::{bus::BusAccessor, time::Tick};
 
@@ -18,5 +23,13 @@ mod tests {
         assert_eq!(cpu_bus.read_sysreg32(&(), 0xe000_ed14), Ok(0));
         assert!(!cpu_bus.touched_scs);
         assert!(!cpu_bus.touched_mmio);
+    }
+
+    #[test]
+    fn multiword_sram_matches_scalar_transfers() {
+        let mut bus = Stm32f103Bus::new(None);
+        let mut scs = Scs::new();
+        let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
+        sram::check(&mut cpu, m::SRAM_BASE, m::SRAM_SIZE);
     }
 }

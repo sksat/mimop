@@ -50,3 +50,24 @@ pub mod pwr {
 pub mod af {
     pub use essiun_stm32f411::af::Signal;
 }
+
+#[cfg(test)]
+#[path = "../../stm32-mainline/tests/support/sram.rs"]
+mod sram;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chip::F4Chip;
+    use crate::memory_map as m;
+    use crate::scs::Scs;
+    use essiun_stm32_mainline::cpu_bus::CpuBus;
+
+    #[test]
+    fn multiword_sram_matches_scalar_transfers() {
+        let mut bus = Stm32f446Bus::new(None);
+        let mut scs = Scs::new();
+        let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
+        sram::check(&mut cpu, m::SRAM_BASE, Stm32f446::SRAM_SIZE);
+    }
+}
