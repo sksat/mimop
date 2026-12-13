@@ -429,13 +429,24 @@ impl<I: UsartV2Instance> UsartV2<I> {
         {
             end.0 = end.0.saturating_add(dt);
         }
+        self.discard_missed_starts(now);
+        self.now = now;
+    }
+    fn discard_missed_starts(&mut self, now: Tick) {
         while self.rx.front().is_some_and(|r| r.at <= now) {
             self.rx.pop_front();
         }
-        self.now = now;
     }
     fn start_rx(&mut self, at: Tick) {
-        if self.rx_shift.is_some() || self.rx.front().is_none_or(|r| r.at > at) {
+        if self.rx.front().is_none_or(|r| r.at > at) {
+            return;
+        }
+        // Host input and wake can share a tick with no intervening gated interval.
+        if !self.clock_enabled || matches!(self.kernel_ratio, Some((_, 0))) {
+            self.discard_missed_starts(at);
+            return;
+        }
+        if self.rx_shift.is_some() {
             return;
         }
         let Some(d) = self.duration() else { return };

@@ -185,11 +185,19 @@ fn pclk_frames_suspend_and_gated_receiver_misses_starts() {
         s.cpu_write32(a, v).unwrap();
     }
     s.run_until(Tick(100));
+    // A missed start must leave no queued input or suspended shift, even
+    // if the host takes a checkpoint on this same tick.
+    let before = s.save_state().unwrap();
     assert!(s.push_rx_on_pin(PortId::A, 3, 42, Tick(100)));
+    assert!(s.save_state().unwrap() == before);
     assert!(s.inject_rx_on_pin(PortId::A, 3, 43));
     s.run_until(Tick(1000));
     assert_eq!(s.cpu_read32(USART2_BASE + 28).unwrap() & 32, 0);
     edge(&mut s);
+    s.run_until(Tick(1010));
+    assert!(s.push_rx_on_pin(PortId::A, 3, 44, Tick(1010)));
+    s.run_until(Tick(1170));
+    assert_eq!(s.cpu_read32(USART2_BASE + 36), Ok(44));
     s.run_until(Tick(1319));
     assert_eq!(s.cpu_read32(USART2_BASE + 28).unwrap() & 32, 0);
     assert_eq!(s.bus_mut().take_tx_on_pin(PortId::A, 2)[0].end, Tick(1319));

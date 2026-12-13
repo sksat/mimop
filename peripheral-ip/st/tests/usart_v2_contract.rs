@@ -319,3 +319,32 @@ fn stop_wus_selects_start_or_rxne_and_wucf_acknowledges() {
         assert!(!u.wake_irq());
     }
 }
+
+#[test]
+fn gated_start_is_lost_but_a_pre_stop_shift_resumes() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_RE);
+    u.set_clock_enabled(false, Tick(0));
+    assert!(u.push_rx(42, Tick(0)));
+    assert!(u.push_rx_error(42, UartLineError::Framing, Tick(0)));
+    assert_eq!(u.next_event(), None);
+    u.skip_gated_interval(Tick(100));
+    u.set_clock_enabled(true, Tick(100));
+    assert!(u.push_rx(43, Tick(100)));
+    u.set_clock_enabled(false, Tick(150));
+    u.skip_gated_interval(Tick(250));
+    u.set_clock_enabled(true, Tick(250));
+    assert_eq!(u.next_event(), Some(Tick(360)));
+    assert_eq!(u.read(reg::RDR, Tick(360)), 43);
+}
+
+#[test]
+fn zero_kernel_rate_does_not_replay_a_start_on_same_tick_wake() {
+    let mut u = uart(Id::Full, 16, bit::CR1_UE | bit::CR1_RE);
+    u.set_kernel_ratio(4_000_000, 0);
+    assert!(u.push_rx_error(42, UartLineError::Framing, Tick(0)));
+    assert!(u.push_rx(43, Tick(1)));
+    u.set_kernel_ratio(4_000_000, 4_000_000);
+    u.sync(Tick(0));
+    assert_eq!(u.next_event(), Some(Tick(1)));
+    assert_eq!(u.read(reg::RDR, Tick(161)), 43);
+}
