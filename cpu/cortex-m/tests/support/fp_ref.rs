@@ -1,7 +1,7 @@
-//! Independent reference model of the Armv8-M single-precision FP
+//! Independent reference model of the Armv8-M single- and double-precision FP
 //! pseudocode (DDI0553, "Floating-point pseudocode"): FPUnpack, FPRound,
 //! FPProcessNaN(s), FPAdd/FPSub/FPMul/FPDiv/FPSqrt/FPMulAdd, FPCompare,
-//! FPToFixed/FixedToFP, FPRoundInt, FPConvert (single <-> half, incl. AHP)
+//! FPToFixed/FixedToFP, FPRoundInt, FPConvert (half, single, double, incl. AHP)
 //! and FPMaxNum/FPMinNum — including FPSCR.RMode / FZ / DN / AHP and the
 //! cumulative exception flags (M-profile: no trap enables, so
 //! FPProcessException just sets the flag).
@@ -265,183 +265,535 @@ fn exc(fpscr: &mut u32, flag: u32) {
     *fpscr |= flag;
 }
 
-/// FPUnpack, N = 32.
-pub fn unpack32(fpscr: &mut u32, x: u32) -> (Ty, bool, Real) {
-    let sign = x >> 31 == 1;
-    let exp = (x >> 23) & 0xFF;
-    let frac = x & 0x7F_FFFF;
-    let (ty, v) = if exp == 0 {
-        if frac == 0 || *fpscr & FZ != 0 {
-            if frac != 0 {
-                exc(fpscr, IDC);
-            }
-            (Ty::Zero, Real::zero())
-        } else {
-            (Ty::Nonzero, Real::dyadic(false, frac as u64, -149))
-        }
-    } else if exp == 0xFF {
-        if frac == 0 {
-            (Ty::Infinity, Real::zero())
-        } else if frac & 0x40_0000 != 0 {
-            (Ty::QNaN, Real::zero())
-        } else {
-            (Ty::SNaN, Real::zero())
-        }
-    } else {
-        (
-            Ty::Nonzero,
-            Real::dyadic(false, (frac | 0x80_0000) as u64, exp as i32 - 150),
-        )
-    };
-    let v = if sign { v.neg() } else { v };
-    (ty, sign, v)
+#[derive(Clone, Copy)]
+struct Format {
+    e: u32,
+    f: u32,
 }
-
-/// FPUnpack, N = 16 (FZ does not apply; AHP reinterprets exp = 31).
-pub fn unpack16(fpscr: &mut u32, x: u16) -> (Ty, bool, Real) {
-    let sign = x >> 15 == 1;
-    let exp = ((x >> 10) & 0x1F) as i32;
-    let frac = (x & 0x3FF) as u64;
-    let (ty, v) = if exp == 0 {
-        if frac == 0 {
-            (Ty::Zero, Real::zero())
-        } else {
-            (Ty::Nonzero, Real::dyadic(false, frac, -24))
-        }
-    } else if exp == 31 && *fpscr & AHP == 0 {
-        if frac == 0 {
-            (Ty::Infinity, Real::zero())
-        } else if frac & 0x200 != 0 {
-            (Ty::QNaN, Real::zero())
-        } else {
-            (Ty::SNaN, Real::zero())
-        }
-    } else {
-        (Ty::Nonzero, Real::dyadic(false, frac | 0x400, exp - 25))
-    };
-    let v = if sign { v.neg() } else { v };
-    (ty, sign, v)
-}
+const HALF: Format = Format { e: 5, f: 10 };
+const SINGLE: Format = Format { e: 8, f: 23 };
+const DOUBLE: Format = Format { e: 11, f: 52 };
 
 fn is_nan(t: Ty) -> bool {
     matches!(t, Ty::QNaN | Ty::SNaN)
 }
 
-/// FPProcessNaN, N = 32.
-pub fn process_nan(fpscr: &mut u32, ty: Ty, op: u32) -> u32 {
-    let mut r = op;
-    if ty == Ty::SNaN {
-        r |= 0x40_0000;
-        exc(fpscr, IOC);
+impl Format {
+    fn width(self) -> u32 {
+        1 + self.e + self.f
     }
-    if *fpscr & DN != 0 { DEFAULT_NAN } else { r }
-}
 
-fn process_nans(fpscr: &mut u32, t1: Ty, t2: Ty, op1: u32, op2: u32) -> Option<u32> {
-    if t1 == Ty::SNaN {
-        Some(process_nan(fpscr, t1, op1))
-    } else if t2 == Ty::SNaN {
-        Some(process_nan(fpscr, t2, op2))
-    } else if t1 == Ty::QNaN {
-        Some(process_nan(fpscr, t1, op1))
-    } else if t2 == Ty::QNaN {
-        Some(process_nan(fpscr, t2, op2))
-    } else {
+    fn min_exp(self) -> i32 {
+        2 - (1 << (self.e - 1))
+    }
+
+    fn zero(self, neg: bool) -> u64 {
+        (neg as u64) << (self.width() - 1)
+    }
+
+    fn inf(self, neg: bool) -> u64 {
+        self.zero(neg) | (((1 << self.e) - 1) << self.f)
+    }
+
+    fn quiet(self) -> u64 {
+        1 << (self.f - 1)
+    }
+
+    fn default_nan(self) -> u64 {
+        self.inf(false) | self.quiet()
+    }
+
+    fn unpack(self, fpscr: &mut u32, x: u64) -> (Ty, bool, Real) {
+        let sign = x >> (self.width() - 1) != 0;
+        let max = (1 << self.e) - 1;
+        let exp = (x >> self.f) & max;
+        let hidden = 1 << self.f;
+        let frac = x & (hidden - 1);
+        let scale = self.min_exp() - self.f as i32;
+        if exp == 0 {
+            if frac == 0 || (self.width() != 16 && *fpscr & FZ != 0) {
+                if frac != 0 {
+                    exc(fpscr, IDC);
+                }
+                (Ty::Zero, sign, Real::zero())
+            } else {
+                (Ty::Nonzero, sign, Real::dyadic(sign, frac, scale))
+            }
+        } else if exp == max && (self.width() != 16 || *fpscr & AHP == 0) {
+            let ty = if frac == 0 {
+                Ty::Infinity
+            } else if frac & self.quiet() != 0 {
+                Ty::QNaN
+            } else {
+                Ty::SNaN
+            };
+            (ty, sign, Real::zero())
+        } else {
+            (
+                Ty::Nonzero,
+                sign,
+                Real::dyadic(sign, hidden | frac, scale + exp as i32 - 1),
+            )
+        }
+    }
+
+    fn process_nan(self, fpscr: &mut u32, ty: Ty, op: u64) -> u64 {
+        let mut r = op;
+        if ty == Ty::SNaN {
+            r |= self.quiet();
+            exc(fpscr, IOC);
+        }
+        if *fpscr & DN != 0 {
+            self.default_nan()
+        } else {
+            r
+        }
+    }
+
+    fn process_nans(self, fpscr: &mut u32, t1: Ty, t2: Ty, op1: u64, op2: u64) -> Option<u64> {
+        if t1 == Ty::SNaN {
+            Some(self.process_nan(fpscr, t1, op1))
+        } else if t2 == Ty::SNaN {
+            Some(self.process_nan(fpscr, t2, op2))
+        } else if t1 == Ty::QNaN {
+            Some(self.process_nan(fpscr, t1, op1))
+        } else if t2 == Ty::QNaN {
+            Some(self.process_nan(fpscr, t2, op2))
+        } else {
+            None
+        }
+    }
+
+    fn process_nans3(self, fpscr: &mut u32, t: [Ty; 3], op: [u64; 3]) -> Option<u64> {
+        for kind in [Ty::SNaN, Ty::QNaN] {
+            for i in 0..3 {
+                if t[i] == kind {
+                    return Some(self.process_nan(fpscr, t[i], op[i]));
+                }
+            }
+        }
         None
     }
-}
 
-fn process_nans3(fpscr: &mut u32, t: [Ty; 3], op: [u32; 3]) -> Option<u32> {
-    for kind in [Ty::SNaN, Ty::QNaN] {
-        for i in 0..3 {
-            if t[i] == kind {
-                return Some(process_nan(fpscr, t[i], op[i]));
+    // ---------------------------------------------------------------------------
+    // FPRound
+    // ---------------------------------------------------------------------------
+
+    fn round(self, fpscr: &mut u32, value: &Real, neg: bool, rnd: Rnd) -> u64 {
+        assert!(!value.is_zero());
+        let (min_exp, e_bits, f_bits, n) = (self.min_exp() as i64, self.e, self.f, self.width());
+        let sign = neg as u64;
+        let exponent = value.floor_log2();
+        if *fpscr & FZ != 0 && n != 16 && exponent < min_exp {
+            exc(fpscr, UFC);
+            return sign << (n - 1);
+        }
+        let mut biased_exp = (exponent - min_exp + 1).max(0);
+        // mantissa * 2^F where mantissa = |value| / 2^max(exponent, min_exp).
+        let k = f_bits as i64 - exponent.max(min_exp);
+        let (int_mant, error) = value.scaled(k);
+        let mut int_mant: u64 = int_mant.try_into().expect("mantissa fits");
+        if biased_exp == 0 && error != Err::Zero {
+            exc(fpscr, UFC);
+        }
+        let odd = int_mant & 1 == 1;
+        let (round_up, overflow_to_inf) = match rnd {
+            Rnd::TieEven => (error == Err::Gt || (error == Err::Half && odd), true),
+            Rnd::TieAway => (matches!(error, Err::Gt | Err::Half), true),
+            Rnd::PosInf => (error != Err::Zero && !neg, !neg),
+            Rnd::NegInf => (error != Err::Zero && neg, neg),
+            Rnd::Zero => (false, false),
+        };
+        let mut inexact = error != Err::Zero;
+        if round_up {
+            int_mant += 1;
+            if int_mant == 1 << f_bits {
+                biased_exp = 1;
+            }
+            if int_mant == 1 << (f_bits + 1) {
+                biased_exp += 1;
+                int_mant >>= 1;
+            }
+        }
+        let result;
+        if n != 16 || *fpscr & AHP == 0 {
+            if biased_exp >= (1 << e_bits) - 1 {
+                let inf = ((1u64 << e_bits) - 1) << f_bits;
+                result = (sign << (n - 1)) | if overflow_to_inf { inf } else { inf - 1 };
+                exc(fpscr, OFC);
+                inexact = true;
+            } else {
+                result = (sign << (n - 1))
+                    | ((biased_exp as u64) << f_bits)
+                    | (int_mant & ((1 << f_bits) - 1));
+            }
+        } else if biased_exp >= 1 << e_bits {
+            result = (sign << (n - 1)) | ((1 << (n - 1)) - 1);
+            exc(fpscr, IOC);
+            inexact = false;
+        } else {
+            result = (sign << (n - 1))
+                | ((biased_exp as u64) << f_bits)
+                | (int_mant & ((1 << f_bits) - 1));
+        }
+        if inexact {
+            exc(fpscr, IXC);
+        }
+        result
+    }
+
+    fn round_fpscr(self, fpscr: &mut u32, value: &Real) -> u64 {
+        let r = fpscr_rnd(*fpscr);
+        self.round(fpscr, value, value.is_neg(), r)
+    }
+
+    fn addsub(self, fpscr: &mut u32, op1: u64, op2: u64, sub: bool) -> u64 {
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        if let Some(r) = self.process_nans(fpscr, t1, t2, op1, op2) {
+            return r;
+        }
+        // FPSub == FPAdd with op2's sign inverted (for everything but NaNs).
+        let s2 = s2 ^ sub;
+        let v2 = if sub { v2.neg() } else { v2 };
+        let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
+        let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
+        if inf1 && inf2 && s1 != s2 {
+            exc(fpscr, IOC);
+            self.default_nan()
+        } else if (inf1 && !s1) || (inf2 && !s2) {
+            self.inf(false)
+        } else if (inf1 && s1) || (inf2 && s2) {
+            self.inf(true)
+        } else if zero1 && zero2 && s1 == s2 {
+            self.zero(s1)
+        } else {
+            let r = v1.add(&v2);
+            if r.is_zero() {
+                self.zero(exact_zero_sign(*fpscr))
+            } else {
+                self.round_fpscr(fpscr, &r)
             }
         }
     }
-    None
-}
 
-// ---------------------------------------------------------------------------
-// FPRound
-// ---------------------------------------------------------------------------
-
-/// FPRound(value, N, fpscr_val) with `rnd` as fpscr_val.RMode, N ∈ {16, 32}.
-pub fn round(fpscr: &mut u32, value: &Real, neg: bool, n: u32, rnd: Rnd) -> u32 {
-    assert!(!value.is_zero());
-    let (min_exp, e_bits, f_bits): (i64, u32, u32) =
-        if n == 16 { (-14, 5, 10) } else { (-126, 8, 23) };
-    let sign = neg as u32;
-    let exponent = value.floor_log2();
-    if *fpscr & FZ != 0 && n != 16 && exponent < min_exp {
-        exc(fpscr, UFC);
-        return sign << (n - 1);
-    }
-    let mut biased_exp = (exponent - min_exp + 1).max(0);
-    // mantissa * 2^F where mantissa = |value| / 2^max(exponent, min_exp).
-    let k = f_bits as i64 - exponent.max(min_exp);
-    let (int_mant, error) = value.scaled(k);
-    let mut int_mant: u64 = int_mant.try_into().expect("mantissa fits");
-    if biased_exp == 0 && error != Err::Zero {
-        exc(fpscr, UFC);
-    }
-    let odd = int_mant & 1 == 1;
-    let (round_up, overflow_to_inf) = match rnd {
-        Rnd::TieEven => (error == Err::Gt || (error == Err::Half && odd), true),
-        Rnd::TieAway => (matches!(error, Err::Gt | Err::Half), true),
-        Rnd::PosInf => (error != Err::Zero && !neg, !neg),
-        Rnd::NegInf => (error != Err::Zero && neg, neg),
-        Rnd::Zero => (false, false),
-    };
-    let mut inexact = error != Err::Zero;
-    if round_up {
-        int_mant += 1;
-        if int_mant == 1 << f_bits {
-            biased_exp = 1;
+    fn mul(self, fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        if let Some(r) = self.process_nans(fpscr, t1, t2, op1, op2) {
+            return r;
         }
-        if int_mant == 1 << (f_bits + 1) {
-            biased_exp += 1;
-            int_mant >>= 1;
-        }
-    }
-    let result;
-    if n != 16 || *fpscr & AHP == 0 {
-        if biased_exp >= (1 << e_bits) - 1 {
-            let inf = ((1u32 << e_bits) - 1) << f_bits;
-            result = (sign << (n - 1)) | if overflow_to_inf { inf } else { inf - 1 };
-            exc(fpscr, OFC);
-            inexact = true;
+        let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
+        let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
+        if (inf1 && zero2) || (zero1 && inf2) {
+            exc(fpscr, IOC);
+            self.default_nan()
+        } else if inf1 || inf2 {
+            self.inf(s1 ^ s2)
+        } else if zero1 || zero2 {
+            self.zero(s1 ^ s2)
         } else {
-            result = (sign << (n - 1))
-                | ((biased_exp as u32) << f_bits)
-                | (int_mant as u32 & ((1 << f_bits) - 1));
+            self.round_fpscr(fpscr, &v1.mul(&v2))
         }
-    } else if biased_exp >= 1 << e_bits {
-        result = (sign << (n - 1)) | ((1 << (n - 1)) - 1);
-        exc(fpscr, IOC);
-        inexact = false;
-    } else {
-        result = (sign << (n - 1))
-            | ((biased_exp as u32) << f_bits)
-            | (int_mant as u32 & ((1 << f_bits) - 1));
     }
-    if inexact {
-        exc(fpscr, IXC);
+
+    fn div(self, fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        if let Some(r) = self.process_nans(fpscr, t1, t2, op1, op2) {
+            return r;
+        }
+        let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
+        let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
+        if (inf1 && inf2) || (zero1 && zero2) {
+            exc(fpscr, IOC);
+            self.default_nan()
+        } else if inf1 || zero2 {
+            if !inf1 {
+                exc(fpscr, DZC);
+            }
+            self.inf(s1 ^ s2)
+        } else if zero1 || inf2 {
+            self.zero(s1 ^ s2)
+        } else {
+            self.round_fpscr(fpscr, &v1.div(&v2))
+        }
     }
-    result
+
+    fn sqrt(self, fpscr: &mut u32, op: u64) -> u64 {
+        let (t, s, v) = self.unpack(fpscr, op);
+        if is_nan(t) {
+            self.process_nan(fpscr, t, op)
+        } else if t == Ty::Zero {
+            self.zero(s)
+        } else if t == Ty::Infinity && !s {
+            self.inf(false)
+        } else if s {
+            exc(fpscr, IOC);
+            self.default_nan()
+        } else {
+            let r = fpscr_rnd(*fpscr);
+            self.round(fpscr, &v.sqrt(), false, r)
+        }
+    }
+
+    /// FPMulAdd(addend, op1, op2) = addend + op1 * op2, one rounding.
+    fn mul_add(self, fpscr: &mut u32, addend: u64, op1: u64, op2: u64) -> u64 {
+        let (ta, sa, va) = self.unpack(fpscr, addend);
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
+        let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
+        let nan = self.process_nans3(fpscr, [ta, t1, t2], [addend, op1, op2]);
+        if ta == Ty::QNaN && ((inf1 && zero2) || (zero1 && inf2)) {
+            exc(fpscr, IOC);
+            return self.default_nan();
+        }
+        if let Some(r) = nan {
+            return r;
+        }
+        let (infa, zeroa) = (ta == Ty::Infinity, ta == Ty::Zero);
+        let sp = s1 ^ s2;
+        let infp = inf1 || inf2;
+        let zerop = zero1 || zero2;
+        if (inf1 && zero2) || (zero1 && inf2) || (infa && infp && sa != sp) {
+            exc(fpscr, IOC);
+            self.default_nan()
+        } else if (infa && !sa) || (infp && !sp) {
+            self.inf(false)
+        } else if (infa && sa) || (infp && sp) {
+            self.inf(true)
+        } else if zeroa && zerop && sa == sp {
+            self.zero(sa)
+        } else {
+            let r = va.add(&v1.mul(&v2));
+            if r.is_zero() {
+                self.zero(exact_zero_sign(*fpscr))
+            } else {
+                self.round_fpscr(fpscr, &r)
+            }
+        }
+    }
+
+    /// FPCompare → NZCV nibble.
+    fn compare(self, fpscr: &mut u32, op1: u64, op2: u64, quiet_nan_exc: bool) -> u32 {
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        if is_nan(t1) || is_nan(t2) {
+            if t1 == Ty::SNaN || t2 == Ty::SNaN || quiet_nan_exc {
+                exc(fpscr, IOC);
+            }
+            return 0b0011;
+        }
+        // Infinities: FPUnpack value is +-2^1000000; compare by sign then.
+        let key = |t: Ty, s: bool, v: &Real| -> (i8, Real) {
+            if t == Ty::Infinity {
+                (if s { -1 } else { 1 }, Real::zero())
+            } else {
+                (0, v.clone())
+            }
+        };
+        let (k1, r1) = key(t1, s1, &v1);
+        let (k2, r2) = key(t2, s2, &v2);
+        let ord = k1.cmp(&k2).then_with(|| r1.cmp(&r2));
+        match ord {
+            Ordering::Equal => 0b0110,
+            Ordering::Less => 0b1000,
+            Ordering::Greater => 0b0010,
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    // Conversions
+    // ---------------------------------------------------------------------------
+
+    /// FPToFixed(op, M = size, fbits, unsigned, rounding), then extended to 32
+    /// bits the way VCVT writes it (zero- or sign-extension of the M-bit
+    /// result).
+    fn to_fixed(
+        self,
+        fpscr: &mut u32,
+        op: u64,
+        fbits: u32,
+        size: u32,
+        unsigned: bool,
+        rnd: Rnd,
+    ) -> u32 {
+        let (t, s, v) = self.unpack(fpscr, op);
+        if is_nan(t) {
+            exc(fpscr, IOC);
+        }
+        let value = if t == Ty::Infinity {
+            // 2^1000000 stands in for infinity: any huge value saturates.
+            Real::dyadic(s, 1, 200)
+        } else {
+            v
+        };
+        let scaled = value.mul(&Real::dyadic(false, 1, fbits as i32));
+        let (int_result, inexact) = round_to_int(&scaled, rnd);
+        let (lo, hi): (i128, i128) = if unsigned {
+            (0, (1i128 << size) - 1)
+        } else {
+            (-(1i128 << (size - 1)), (1i128 << (size - 1)) - 1)
+        };
+        let (sat, overflow) = if int_result < BigInt::from(lo) {
+            (lo, true)
+        } else if int_result > BigInt::from(hi) {
+            (hi, true)
+        } else {
+            (i128::try_from(int_result).unwrap(), false)
+        };
+        if overflow {
+            exc(fpscr, IOC);
+        } else if inexact {
+            exc(fpscr, IXC);
+        }
+        sat as i32 as u32
+    }
+
+    /// FixedToFP(operand<size-1:0>, N, fbits, unsigned, rounding).
+    fn fixed_to_fp(
+        self,
+        fpscr: &mut u32,
+        operand: u32,
+        fbits: u32,
+        size: u32,
+        unsigned: bool,
+        rnd: Rnd,
+    ) -> u64 {
+        let raw = if size == 32 {
+            operand
+        } else {
+            operand & 0xFFFF
+        };
+        let int: i128 = match (size, unsigned) {
+            (16, true) => raw as u16 as i128,
+            (16, false) => raw as u16 as i16 as i128,
+            (_, true) => raw as i128,
+            (_, false) => raw as i32 as i128,
+        };
+        let v = Real::int(int).mul(&Real::dyadic(false, 1, -(fbits as i32)));
+        if v.is_zero() {
+            return 0;
+        }
+        self.round(fpscr, &v, v.is_neg(), rnd)
+    }
+
+    /// FPRoundInt(op, rounding, exact).
+    fn round_int(self, fpscr: &mut u32, op: u64, rnd: Rnd, exact: bool) -> u64 {
+        let (t, s, v) = self.unpack(fpscr, op);
+        match t {
+            Ty::QNaN | Ty::SNaN => self.process_nan(fpscr, t, op),
+            Ty::Infinity => self.inf(s),
+            Ty::Zero => self.zero(s),
+            Ty::Nonzero => {
+                let (int_result, inexact) = round_to_int(&v, rnd);
+                let result = if int_result.sign() == Sign::NoSign {
+                    self.zero(s)
+                } else {
+                    let r = Real::Rat(int_result, BigUint::from(1u8));
+                    let rm = fpscr_rnd(*fpscr);
+                    self.round(fpscr, &r, s, rm)
+                };
+                if inexact && exact {
+                    exc(fpscr, IXC);
+                }
+                result
+            }
+        }
+    }
+
+    /// FPMax / FPMin.
+    fn max_min(self, fpscr: &mut u32, op1: u64, op2: u64, min: bool) -> u64 {
+        let (t1, s1, v1) = self.unpack(fpscr, op1);
+        let (t2, s2, v2) = self.unpack(fpscr, op2);
+        if let Some(r) = self.process_nans(fpscr, t1, t2, op1, op2) {
+            return r;
+        }
+        let key = |t: Ty, s: bool, v: &Real| -> (i8, Real) {
+            if t == Ty::Infinity {
+                (if s { -1 } else { 1 }, Real::zero())
+            } else {
+                (0, v.clone())
+            }
+        };
+        let (k1, r1) = key(t1, s1, &v1);
+        let (k2, r2) = key(t2, s2, &v2);
+        let gt = k1.cmp(&k2).then_with(|| r1.cmp(&r2)) == Ordering::Greater;
+        let lt = k1.cmp(&k2).then_with(|| r1.cmp(&r2)) == Ordering::Less;
+        let pick1 = if min { lt } else { gt };
+        let (t, s, v) = if pick1 { (t1, s1, v1) } else { (t2, s2, v2) };
+        match t {
+            Ty::Infinity => self.inf(s),
+            Ty::Zero => {
+                let s = if min { s1 || s2 } else { s1 && s2 };
+                self.zero(s)
+            }
+            _ => {
+                let r = fpscr_rnd(*fpscr);
+                self.round(fpscr, &v, s, r)
+            }
+        }
+    }
+
+    /// FPMaxNum / FPMinNum: a lone quiet NaN is replaced by the infinity that
+    /// loses the comparison.
+    fn max_min_num(self, fpscr: &mut u32, op1: u64, op2: u64, min: bool) -> u64 {
+        let qnan = |x: u64| x & (self.zero(true) - 1) >= self.default_nan();
+        let loser = if min { self.inf(false) } else { self.inf(true) };
+        let (mut a, mut b) = (op1, op2);
+        if qnan(a) && !qnan(b) {
+            a = loser;
+        } else if !qnan(a) && qnan(b) {
+            b = loser;
+        }
+        self.max_min(fpscr, a, b, min)
+    }
+
+    fn convert(self, fpscr: &mut u32, op: u64, dst: Format) -> u64 {
+        let (ty, sign, v) = self.unpack(fpscr, op);
+        let ahp = dst.width() == 16 && *fpscr & AHP != 0;
+        match ty {
+            Ty::SNaN | Ty::QNaN => {
+                if ty == Ty::SNaN || ahp {
+                    exc(fpscr, IOC);
+                }
+                if ahp {
+                    dst.zero(sign)
+                } else if *fpscr & DN != 0 {
+                    dst.default_nan()
+                } else {
+                    // FPConvertNaN aligns the payload at the high end of the fraction.
+                    let payload = (op & (self.quiet() - 1)) << (52 - self.f);
+                    dst.inf(sign) | dst.quiet() | (payload >> (52 - dst.f))
+                }
+            }
+            Ty::Infinity if ahp => {
+                exc(fpscr, IOC);
+                dst.zero(sign) | 0x7fff
+            }
+            Ty::Infinity => dst.inf(sign),
+            Ty::Zero => dst.zero(sign),
+            Ty::Nonzero => dst.round(fpscr, &v, sign, fpscr_rnd(*fpscr)),
+        }
+    }
 }
 
-fn round_fpscr(fpscr: &mut u32, value: &Real) -> u32 {
-    let r = fpscr_rnd(*fpscr);
-    round(fpscr, value, value.is_neg(), 32, r)
+pub fn unpack32(fpscr: &mut u32, x: u32) -> (Ty, bool, Real) {
+    SINGLE.unpack(fpscr, x.into())
 }
 
-fn zero(neg: bool) -> u32 {
-    (neg as u32) << 31
+pub fn unpack16(fpscr: &mut u32, x: u16) -> (Ty, bool, Real) {
+    HALF.unpack(fpscr, x.into())
 }
 
-fn inf(neg: bool) -> u32 {
-    zero(neg) | 0x7F80_0000
+pub fn process_nan(fpscr: &mut u32, ty: Ty, op: u32) -> u32 {
+    SINGLE.process_nan(fpscr, ty, op.into()) as u32
+}
+
+pub fn round(fpscr: &mut u32, value: &Real, neg: bool, n: u32, rnd: Rnd) -> u32 {
+    let fmt = if n == 16 { HALF } else { SINGLE };
+    fmt.round(fpscr, value, neg, rnd) as u32
 }
 
 /// Sign of an exact-zero sum: '1' only in round towards minus infinity.
@@ -460,174 +812,6 @@ pub fn neg(x: u32) -> u32 {
 pub fn abs(x: u32) -> u32 {
     x & 0x7FFF_FFFF
 }
-
-pub fn add(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
-    addsub(fpscr, op1, op2, false)
-}
-
-pub fn sub(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
-    addsub(fpscr, op1, op2, true)
-}
-
-fn addsub(fpscr: &mut u32, op1: u32, op2: u32, sub: bool) -> u32 {
-    let (t1, s1, v1) = unpack32(fpscr, op1);
-    let (t2, s2, v2) = unpack32(fpscr, op2);
-    if let Some(r) = process_nans(fpscr, t1, t2, op1, op2) {
-        return r;
-    }
-    // FPSub == FPAdd with op2's sign inverted (for everything but NaNs).
-    let s2 = s2 ^ sub;
-    let v2 = if sub { v2.neg() } else { v2 };
-    let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
-    let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
-    if inf1 && inf2 && s1 != s2 {
-        exc(fpscr, IOC);
-        DEFAULT_NAN
-    } else if (inf1 && !s1) || (inf2 && !s2) {
-        inf(false)
-    } else if (inf1 && s1) || (inf2 && s2) {
-        inf(true)
-    } else if zero1 && zero2 && s1 == s2 {
-        zero(s1)
-    } else {
-        let r = v1.add(&v2);
-        if r.is_zero() {
-            zero(exact_zero_sign(*fpscr))
-        } else {
-            round_fpscr(fpscr, &r)
-        }
-    }
-}
-
-pub fn mul(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
-    let (t1, s1, v1) = unpack32(fpscr, op1);
-    let (t2, s2, v2) = unpack32(fpscr, op2);
-    if let Some(r) = process_nans(fpscr, t1, t2, op1, op2) {
-        return r;
-    }
-    let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
-    let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
-    if (inf1 && zero2) || (zero1 && inf2) {
-        exc(fpscr, IOC);
-        DEFAULT_NAN
-    } else if inf1 || inf2 {
-        inf(s1 ^ s2)
-    } else if zero1 || zero2 {
-        zero(s1 ^ s2)
-    } else {
-        round_fpscr(fpscr, &v1.mul(&v2))
-    }
-}
-
-pub fn div(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
-    let (t1, s1, v1) = unpack32(fpscr, op1);
-    let (t2, s2, v2) = unpack32(fpscr, op2);
-    if let Some(r) = process_nans(fpscr, t1, t2, op1, op2) {
-        return r;
-    }
-    let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
-    let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
-    if (inf1 && inf2) || (zero1 && zero2) {
-        exc(fpscr, IOC);
-        DEFAULT_NAN
-    } else if inf1 || zero2 {
-        if !inf1 {
-            exc(fpscr, DZC);
-        }
-        inf(s1 ^ s2)
-    } else if zero1 || inf2 {
-        zero(s1 ^ s2)
-    } else {
-        round_fpscr(fpscr, &v1.div(&v2))
-    }
-}
-
-pub fn sqrt(fpscr: &mut u32, op: u32) -> u32 {
-    let (t, s, v) = unpack32(fpscr, op);
-    if is_nan(t) {
-        process_nan(fpscr, t, op)
-    } else if t == Ty::Zero {
-        zero(s)
-    } else if t == Ty::Infinity && !s {
-        inf(false)
-    } else if s {
-        exc(fpscr, IOC);
-        DEFAULT_NAN
-    } else {
-        let r = fpscr_rnd(*fpscr);
-        round(fpscr, &v.sqrt(), false, 32, r)
-    }
-}
-
-/// FPMulAdd(addend, op1, op2) = addend + op1 * op2, one rounding.
-pub fn mul_add(fpscr: &mut u32, addend: u32, op1: u32, op2: u32) -> u32 {
-    let (ta, sa, va) = unpack32(fpscr, addend);
-    let (t1, s1, v1) = unpack32(fpscr, op1);
-    let (t2, s2, v2) = unpack32(fpscr, op2);
-    let (inf1, inf2) = (t1 == Ty::Infinity, t2 == Ty::Infinity);
-    let (zero1, zero2) = (t1 == Ty::Zero, t2 == Ty::Zero);
-    let nan = process_nans3(fpscr, [ta, t1, t2], [addend, op1, op2]);
-    if ta == Ty::QNaN && ((inf1 && zero2) || (zero1 && inf2)) {
-        exc(fpscr, IOC);
-        return DEFAULT_NAN;
-    }
-    if let Some(r) = nan {
-        return r;
-    }
-    let (infa, zeroa) = (ta == Ty::Infinity, ta == Ty::Zero);
-    let sp = s1 ^ s2;
-    let infp = inf1 || inf2;
-    let zerop = zero1 || zero2;
-    if (inf1 && zero2) || (zero1 && inf2) || (infa && infp && sa != sp) {
-        exc(fpscr, IOC);
-        DEFAULT_NAN
-    } else if (infa && !sa) || (infp && !sp) {
-        inf(false)
-    } else if (infa && sa) || (infp && sp) {
-        inf(true)
-    } else if zeroa && zerop && sa == sp {
-        zero(sa)
-    } else {
-        let r = va.add(&v1.mul(&v2));
-        if r.is_zero() {
-            zero(exact_zero_sign(*fpscr))
-        } else {
-            round_fpscr(fpscr, &r)
-        }
-    }
-}
-
-/// FPCompare → NZCV nibble.
-pub fn compare(fpscr: &mut u32, op1: u32, op2: u32, quiet_nan_exc: bool) -> u32 {
-    let (t1, _, v1) = unpack32(fpscr, op1);
-    let (t2, _, v2) = unpack32(fpscr, op2);
-    if is_nan(t1) || is_nan(t2) {
-        if t1 == Ty::SNaN || t2 == Ty::SNaN || quiet_nan_exc {
-            exc(fpscr, IOC);
-        }
-        return 0b0011;
-    }
-    // Infinities: FPUnpack value is +-2^1000000; compare by sign then.
-    let key = |t: Ty, s: bool, v: &Real| -> (i8, Real) {
-        if t == Ty::Infinity {
-            (if s { -1 } else { 1 }, Real::zero())
-        } else {
-            (0, v.clone())
-        }
-    };
-    let (k1, r1) = key(t1, op1 >> 31 == 1, &v1);
-    let (k2, r2) = key(t2, op2 >> 31 == 1, &v2);
-    let ord = k1.cmp(&k2).then_with(|| r1.cmp(&r2));
-    match ord {
-        Ordering::Equal => 0b0110,
-        Ordering::Less => 0b1000,
-        Ordering::Greater => 0b0010,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Conversions
-// ---------------------------------------------------------------------------
 
 /// Integer rounding step shared by FPToFixed / FPRoundInt:
 /// `(RoundDown(value), error)` then the `round_up` decision.
@@ -662,43 +846,38 @@ fn round_to_int(value: &Real, rnd: Rnd) -> (BigInt, bool) {
     )
 }
 
-/// FPToFixed(op, M = size, fbits, unsigned, rounding), then extended to 32
-/// bits the way VCVT writes it (zero- or sign-extension of the M-bit
-/// result).
-pub fn to_fixed(fpscr: &mut u32, op: u32, fbits: u32, size: u32, unsigned: bool, rnd: Rnd) -> u32 {
-    let (t, s, v) = unpack32(fpscr, op);
-    if is_nan(t) {
-        exc(fpscr, IOC);
-    }
-    let value = if t == Ty::Infinity {
-        // 2^1000000 stands in for infinity: any huge value saturates.
-        Real::dyadic(s, 1, 200)
-    } else {
-        v
-    };
-    let scaled = value.mul(&Real::dyadic(false, 1, fbits as i32));
-    let (int_result, inexact) = round_to_int(&scaled, rnd);
-    let (lo, hi): (i128, i128) = if unsigned {
-        (0, (1i128 << size) - 1)
-    } else {
-        (-(1i128 << (size - 1)), (1i128 << (size - 1)) - 1)
-    };
-    let (sat, overflow) = if int_result < BigInt::from(lo) {
-        (lo, true)
-    } else if int_result > BigInt::from(hi) {
-        (hi, true)
-    } else {
-        (i128::try_from(int_result).unwrap(), false)
-    };
-    if overflow {
-        exc(fpscr, IOC);
-    } else if inexact {
-        exc(fpscr, IXC);
-    }
-    sat as i32 as u32
+pub fn add(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
+    SINGLE.addsub(fpscr, op1.into(), op2.into(), false) as u32
 }
 
-/// FixedToFP(operand<size-1:0>, 32, fbits, unsigned, rounding).
+pub fn sub(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
+    SINGLE.addsub(fpscr, op1.into(), op2.into(), true) as u32
+}
+
+pub fn mul(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
+    SINGLE.mul(fpscr, op1.into(), op2.into()) as u32
+}
+
+pub fn div(fpscr: &mut u32, op1: u32, op2: u32) -> u32 {
+    SINGLE.div(fpscr, op1.into(), op2.into()) as u32
+}
+
+pub fn sqrt(fpscr: &mut u32, op: u32) -> u32 {
+    SINGLE.sqrt(fpscr, op.into()) as u32
+}
+
+pub fn mul_add(fpscr: &mut u32, addend: u32, op1: u32, op2: u32) -> u32 {
+    SINGLE.mul_add(fpscr, addend.into(), op1.into(), op2.into()) as u32
+}
+
+pub fn compare(fpscr: &mut u32, op1: u32, op2: u32, quiet_nan_exc: bool) -> u32 {
+    SINGLE.compare(fpscr, op1.into(), op2.into(), quiet_nan_exc)
+}
+
+pub fn to_fixed(fpscr: &mut u32, op: u32, fbits: u32, size: u32, unsigned: bool, rnd: Rnd) -> u32 {
+    SINGLE.to_fixed(fpscr, op.into(), fbits, size, unsigned, rnd)
+}
+
 pub fn fixed_to_fp(
     fpscr: &mut u32,
     operand: u32,
@@ -707,149 +886,95 @@ pub fn fixed_to_fp(
     unsigned: bool,
     rnd: Rnd,
 ) -> u32 {
-    let raw = if size == 32 {
-        operand
-    } else {
-        operand & 0xFFFF
-    };
-    let int: i128 = match (size, unsigned) {
-        (16, true) => raw as u16 as i128,
-        (16, false) => raw as u16 as i16 as i128,
-        (_, true) => raw as i128,
-        (_, false) => raw as i32 as i128,
-    };
-    let v = Real::int(int).mul(&Real::dyadic(false, 1, -(fbits as i32)));
-    if v.is_zero() {
-        return 0;
-    }
-    round(fpscr, &v, v.is_neg(), 32, rnd)
+    SINGLE.fixed_to_fp(fpscr, operand, fbits, size, unsigned, rnd) as u32
 }
 
-/// FPRoundInt(op, rounding, exact).
 pub fn round_int(fpscr: &mut u32, op: u32, rnd: Rnd, exact: bool) -> u32 {
-    let (t, s, v) = unpack32(fpscr, op);
-    match t {
-        Ty::QNaN | Ty::SNaN => process_nan(fpscr, t, op),
-        Ty::Infinity => inf(s),
-        Ty::Zero => zero(s),
-        Ty::Nonzero => {
-            let (int_result, inexact) = round_to_int(&v, rnd);
-            let result = if int_result.sign() == Sign::NoSign {
-                zero(s)
-            } else {
-                let r = Real::Rat(int_result, BigUint::from(1u8));
-                let rm = fpscr_rnd(*fpscr);
-                round(fpscr, &r, s, 32, rm)
-            };
-            if inexact && exact {
-                exc(fpscr, IXC);
-            }
-            result
-        }
-    }
+    SINGLE.round_int(fpscr, op.into(), rnd, exact) as u32
 }
 
-/// FPConvert single → half (VCVTB/VCVTT .F16.F32).
-pub fn f32_to_f16(fpscr: &mut u32, op: u32) -> u16 {
-    let (t, s, v) = unpack32(fpscr, op);
-    let ahp = *fpscr & AHP != 0;
-    let sign = (s as u16) << 15;
-    match t {
-        Ty::QNaN | Ty::SNaN => {
-            let r = if ahp {
-                sign
-            } else if *fpscr & DN != 0 {
-                0x7E00
-            } else {
-                sign | 0x7E00 | ((op >> 13) & 0x1FF) as u16
-            };
-            if t == Ty::SNaN || ahp {
-                exc(fpscr, IOC);
-            }
-            r
-        }
-        Ty::Infinity => {
-            if ahp {
-                exc(fpscr, IOC);
-                sign | 0x7FFF
-            } else {
-                sign | 0x7C00
-            }
-        }
-        Ty::Zero => sign,
-        Ty::Nonzero => {
-            let r = fpscr_rnd(*fpscr);
-            round(fpscr, &v, s, 16, r) as u16
-        }
-    }
-}
-
-/// FPConvert half → single (VCVTB/VCVTT .F32.F16).
-pub fn f16_to_f32(fpscr: &mut u32, op: u16) -> u32 {
-    let (t, s, v) = unpack16(fpscr, op);
-    match t {
-        Ty::QNaN | Ty::SNaN => {
-            if t == Ty::SNaN {
-                exc(fpscr, IOC);
-            }
-            if *fpscr & DN != 0 {
-                DEFAULT_NAN
-            } else {
-                zero(s) | 0x7FC0_0000 | (((op & 0x1FF) as u32) << 13)
-            }
-        }
-        Ty::Infinity => inf(s),
-        Ty::Zero => zero(s),
-        Ty::Nonzero => {
-            let r = fpscr_rnd(*fpscr);
-            round(fpscr, &v, s, 32, r)
-        }
-    }
-}
-
-/// FPMax / FPMin.
-fn max_min(fpscr: &mut u32, op1: u32, op2: u32, min: bool) -> u32 {
-    let (t1, s1, v1) = unpack32(fpscr, op1);
-    let (t2, s2, v2) = unpack32(fpscr, op2);
-    if let Some(r) = process_nans(fpscr, t1, t2, op1, op2) {
-        return r;
-    }
-    let key = |t: Ty, s: bool, v: &Real| -> (i8, Real) {
-        if t == Ty::Infinity {
-            (if s { -1 } else { 1 }, Real::zero())
-        } else {
-            (0, v.clone())
-        }
-    };
-    let (k1, r1) = key(t1, s1, &v1);
-    let (k2, r2) = key(t2, s2, &v2);
-    let gt = k1.cmp(&k2).then_with(|| r1.cmp(&r2)) == Ordering::Greater;
-    let lt = k1.cmp(&k2).then_with(|| r1.cmp(&r2)) == Ordering::Less;
-    let pick1 = if min { lt } else { gt };
-    let (t, s, v) = if pick1 { (t1, s1, v1) } else { (t2, s2, v2) };
-    match t {
-        Ty::Infinity => inf(s),
-        Ty::Zero => {
-            let s = if min { s1 || s2 } else { s1 && s2 };
-            zero(s)
-        }
-        _ => {
-            let r = fpscr_rnd(*fpscr);
-            round(fpscr, &v, s, 32, r)
-        }
-    }
-}
-
-/// FPMaxNum / FPMinNum: a lone quiet NaN is replaced by the infinity that
-/// loses the comparison.
 pub fn max_min_num(fpscr: &mut u32, op1: u32, op2: u32, min: bool) -> u32 {
-    let qnan = |x: u32| x & 0x7FFF_FFFF > 0x7F80_0000 && x & 0x40_0000 != 0;
-    let loser = if min { inf(false) } else { inf(true) };
-    let (mut a, mut b) = (op1, op2);
-    if qnan(a) && !qnan(b) {
-        a = loser;
-    } else if !qnan(a) && qnan(b) {
-        b = loser;
-    }
-    max_min(fpscr, a, b, min)
+    SINGLE.max_min_num(fpscr, op1.into(), op2.into(), min) as u32
+}
+
+pub fn add_64(fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+    DOUBLE.addsub(fpscr, op1, op2, false)
+}
+
+pub fn sub_64(fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+    DOUBLE.addsub(fpscr, op1, op2, true)
+}
+
+pub fn mul_64(fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+    DOUBLE.mul(fpscr, op1, op2)
+}
+
+pub fn div_64(fpscr: &mut u32, op1: u64, op2: u64) -> u64 {
+    DOUBLE.div(fpscr, op1, op2)
+}
+
+pub fn sqrt_64(fpscr: &mut u32, op: u64) -> u64 {
+    DOUBLE.sqrt(fpscr, op)
+}
+
+pub fn mul_add_64(fpscr: &mut u32, addend: u64, op1: u64, op2: u64) -> u64 {
+    DOUBLE.mul_add(fpscr, addend, op1, op2)
+}
+
+pub fn compare_64(fpscr: &mut u32, op1: u64, op2: u64, quiet_nan_exc: bool) -> u32 {
+    DOUBLE.compare(fpscr, op1, op2, quiet_nan_exc)
+}
+
+pub fn to_fixed_64(
+    fpscr: &mut u32,
+    op: u64,
+    fbits: u32,
+    size: u32,
+    unsigned: bool,
+    rnd: Rnd,
+) -> u32 {
+    DOUBLE.to_fixed(fpscr, op, fbits, size, unsigned, rnd)
+}
+
+pub fn fixed_to_fp_64(
+    fpscr: &mut u32,
+    operand: u32,
+    fbits: u32,
+    size: u32,
+    unsigned: bool,
+    rnd: Rnd,
+) -> u64 {
+    DOUBLE.fixed_to_fp(fpscr, operand, fbits, size, unsigned, rnd)
+}
+
+pub fn round_int_64(fpscr: &mut u32, op: u64, rnd: Rnd, exact: bool) -> u64 {
+    DOUBLE.round_int(fpscr, op, rnd, exact)
+}
+
+pub fn max_min_num_64(fpscr: &mut u32, op1: u64, op2: u64, min: bool) -> u64 {
+    DOUBLE.max_min_num(fpscr, op1, op2, min)
+}
+
+pub fn f16_to_f32(fpscr: &mut u32, op: u16) -> u32 {
+    HALF.convert(fpscr, op.into(), SINGLE) as u32
+}
+
+pub fn f16_to_f64(fpscr: &mut u32, op: u16) -> u64 {
+    HALF.convert(fpscr, op.into(), DOUBLE)
+}
+
+pub fn f32_to_f16(fpscr: &mut u32, op: u32) -> u16 {
+    SINGLE.convert(fpscr, op.into(), HALF) as u16
+}
+
+pub fn f32_to_f64(fpscr: &mut u32, op: u32) -> u64 {
+    SINGLE.convert(fpscr, op.into(), DOUBLE)
+}
+
+pub fn f64_to_f16(fpscr: &mut u32, op: u64) -> u16 {
+    DOUBLE.convert(fpscr, op, HALF) as u16
+}
+
+pub fn f64_to_f32(fpscr: &mut u32, op: u64) -> u32 {
+    DOUBLE.convert(fpscr, op, SINGLE) as u32
 }

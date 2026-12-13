@@ -26,6 +26,7 @@ essiun-core = { path = "../../core", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]
+num-bigint = "0.5"
 essiun-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 toml = { workspace = true }

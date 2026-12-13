@@ -21,6 +21,7 @@ pub mod fp_regs;
 pub mod fused;
 pub mod profile;
 pub mod softfp;
+pub mod softfp64;
 pub mod state;
 pub mod unmodelled;
 
