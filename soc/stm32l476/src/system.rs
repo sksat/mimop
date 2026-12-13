@@ -483,7 +483,7 @@ impl Stm32l476System {
             if let CpuError::BusError(BusError::Unmapped { address }) = &error
                 && let Some((name, _, _)) = crate::lenient_policy::Stm32Policy::decode(*address)
             {
-                let kind = if name == "FLASH" {
+                let kind = if name == "FLASH" || name.starts_with("TIM") {
                     "register"
                 } else {
                     "peripheral"

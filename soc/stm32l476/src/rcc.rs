@@ -253,6 +253,9 @@ impl Rcc {
     pub(crate) fn timer_divider(&self) -> u64 {
         1 << field(self.read(CFGR), PPRE1).saturating_sub(4)
     }
+    pub(crate) fn apb2_timer_divider(&self) -> u64 {
+        1 << field(self.read(CFGR), PPRE2).saturating_sub(4)
+    }
     pub(crate) fn stop_kernel(&self, id: UsartId) -> u32 {
         match field(self.read(CCIPR), USARTSEL[id.index()]) {
             2 => 16_000_000,

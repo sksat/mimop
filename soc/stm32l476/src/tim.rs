@@ -1,4 +1,8 @@
-//! RM0351 general-purpose and basic timers on APB1.
+//! RM0351 APB1 and APB2 timers.
+use crate::{
+    memory_map as m,
+    rcc::reg::{APB1ENR1, APB2ENR},
+};
 pub use essiun_st_ip::tim::{TimCapabilities, TimInstance, reg};
 pub type Tim = essiun_st_ip::tim::Tim<TimId>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -9,24 +13,67 @@ pub enum TimId {
     Five,
     Six,
     Seven,
+    One,
+    Eight,
+    Fifteen,
+    Sixteen,
+    Seventeen,
 }
 impl TimId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 11] = [
         Self::Two,
         Self::Three,
         Self::Four,
         Self::Five,
         Self::Six,
         Self::Seven,
+        Self::One,
+        Self::Eight,
+        Self::Fifteen,
+        Self::Sixteen,
+        Self::Seventeen,
     ];
     pub const fn index(self) -> usize {
         self as usize
     }
     pub const fn base(self) -> u32 {
-        crate::memory_map::TIM2_BASE + self as u32 * 1024
+        match self {
+            Self::One => m::TIM1_BASE,
+            Self::Eight => m::TIM8_BASE,
+            Self::Fifteen => m::TIM15_BASE,
+            Self::Sixteen => m::TIM16_BASE,
+            Self::Seventeen => m::TIM17_BASE,
+            _ => m::TIM2_BASE + self as u32 * 1024,
+        }
     }
+    pub const fn number(self) -> u8 {
+        [2, 3, 4, 5, 6, 7, 1, 8, 15, 16, 17][self.index()]
+    }
+    pub(crate) const fn gate(self) -> (u32, u8) {
+        match self {
+            Self::One => (APB2ENR, 11),
+            Self::Eight => (APB2ENR, 13),
+            Self::Fifteen => (APB2ENR, 16),
+            Self::Sixteen => (APB2ENR, 17),
+            Self::Seventeen => (APB2ENR, 18),
+            _ => (APB1ENR1, self as u8),
+        }
+    }
+    // The engine stores OR1 at OR. CCMR3, CCR5/6 and OR2/3 require the
+    // unmodelled-register path so strict firmware cannot silently use them.
+    pub(crate) fn decode(address: u32) -> Option<Self> {
+        let base = address & !1023;
+        let id = Self::ALL.into_iter().find(|id| id.base() == base)?;
+        match (id, address & 0x3fc) {
+            (Self::One | Self::Eight, 0x54..=0x64) | (Self::Sixteen | Self::Seventeen, 0x60) => {
+                None
+            }
+            _ => Some(id),
+        }
+    }
+    /// Update vector for timers with split interrupts.
     pub const fn irq(self) -> usize {
-        [28, 29, 30, 50, 54, 55][self.index()]
+        [28, 29, 30, 50, 54, 55, 25, 44, 24, 25, 26][self.index()]
     }
 }
 impl TimInstance for TimId {
@@ -55,7 +102,50 @@ impl TimInstance for TimId {
             or: 0,
             ti_remap: None,
         };
+        const SINGLE: TimCapabilities = TimCapabilities {
+            advanced: true,
+            channels: 1,
+            cr1: 0xb8f,
+            cr2: 0x30d,
+            smcr: 0,
+            dier: 0x63e3,
+            sr: 0x2e3,
+            egr: 0xe3,
+            ccmr1: 0x100ff,
+            ccmr2: 0,
+            ccer: 0xf,
+            rcr: 0xff,
+            bdtr: 0xfffff,
+            or: 3,
+            ..GENERAL
+        };
         match self {
+            Self::One | Self::Eight => TimCapabilities {
+                advanced: true,
+                cr2: 0x7ffd,
+                dier: 0x7fff,
+                sr: 0x1eff,
+                egr: 0xff,
+                ccer: 0x3fff,
+                // RM0351 TIM1/TIM8 REP extends beyond the SVD's low byte.
+                rcr: 0xffff,
+                bdtr: 0xffff,
+                or: 0x1f,
+                ..GENERAL
+            },
+            // The pinned TIM15 SVD omits CH2, bonded on PA3 and PB15.
+            Self::Fifteen => TimCapabilities {
+                channels: 2,
+                cr2: 0x70d,
+                dier: 0x67e7,
+                sr: 0x6e7,
+                egr: 0xe7,
+                ccmr1: 0x101ffff,
+                ccer: 0xbf,
+                or: 0,
+                ..SINGLE
+            },
+            Self::Sixteen | Self::Seventeen => SINGLE,
             Self::Two | Self::Five => TimCapabilities {
                 counter_bits: 32,
                 or: if self == Self::Two { 0x1f } else { 0x3 },

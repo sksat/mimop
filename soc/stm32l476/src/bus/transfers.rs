@@ -42,9 +42,6 @@ impl Stm32l476Bus {
         Some(match a & !1023 {
             m::DMA1_BASE => Target::Dma(0),
             m::DMA2_BASE => Target::Dma(1),
-            base @ m::TIM2_BASE..=m::TIM7_BASE => {
-                Target::Tim(TimId::ALL[((base - m::TIM2_BASE) / 1024) as usize])
-            }
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
             m::DBGMCU_BASE if off <= 16 => Target::Dbg((off / 4) as usize),
@@ -54,7 +51,14 @@ impl Stm32l476Bus {
             }
             m::SYSCFG_BASE if off <= 0x24 => Target::Syscfg,
             m::EXTI_BASE => Target::Exti,
-            base => Target::Usart(UsartId::ALL.into_iter().find(|id| id.base() == base)?),
+            base => {
+                return TimId::decode(a).map(Target::Tim).or_else(|| {
+                    UsartId::ALL
+                        .into_iter()
+                        .find(|id| id.base() == base)
+                        .map(Target::Usart)
+                });
+            }
         })
     }
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
@@ -65,7 +69,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
-            Target::Tim(id) => self.rcc.gate(APB1ENR1, id as u8),
+            Target::Tim(id) => self.timer_enabled(id),
             Target::Dma(d) => self.rcc.gate(AHB1ENR, d as u8),
             Target::Gpio(p) => self.rcc.gate(AHB2ENR, p as u8),
             Target::Syscfg => self.rcc.gate(APB2ENR, SYSCFGEN),

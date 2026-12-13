@@ -123,7 +123,7 @@ fn routed_alternate_signals_exist_on_package_pads() {
     }
     for &(port, pin, _, id, ch) in af::TIMERS {
         let pad = format!("P{}{pin}", port.letter());
-        let signal = format!("TIM{}_CH{}", id.index() + 2, ch + 1);
+        let signal = format!("TIM{}_CH{}", id.number(), ch + 1);
         assert!(signals[&pad].contains(&signal), "{pad} lacks {signal}");
     }
 }
@@ -197,8 +197,18 @@ fn timer_and_serial_muxes_match_package() {
         for signal in pin.children().filter(|n| n.has_tag_name("Signal")) {
             let name = signal.attribute("Name").unwrap();
             if let Some((id, role)) = name.split_once('_')
-                && (matches!(id, "TIM2" | "TIM3" | "TIM4" | "TIM5")
-                    && matches!(role, "CH1" | "CH2" | "CH3" | "CH4")
+                && (matches!(
+                    id,
+                    "TIM1"
+                        | "TIM2"
+                        | "TIM3"
+                        | "TIM4"
+                        | "TIM5"
+                        | "TIM8"
+                        | "TIM15"
+                        | "TIM16"
+                        | "TIM17"
+                ) && matches!(role, "CH1" | "CH2" | "CH3" | "CH4")
                     || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
                         && matches!(role, "TX" | "RX"))
             {
@@ -206,14 +216,34 @@ fn timer_and_serial_muxes_match_package() {
             }
         }
     }
+    let version = doc
+        .descendants()
+        .find(|n| n.has_tag_name("IP") && n.attribute("Name") == Some("GPIO"))
+        .unwrap()
+        .attribute("Version")
+        .unwrap();
+    let modes = source(&format!("mcu/IP/GPIO-{version}_Modes.xml")).unwrap();
+    let gpio = Document::parse(&modes).unwrap();
     let mut mapped = vec![];
-    for &(p, pin, _, id, ch) in TIMERS {
-        mapped.push(format!(
-            "P{}{pin} TIM{}_CH{}",
-            p.letter(),
-            id.index() + 2,
-            ch + 1
-        ));
+    for &(p, pin, af, id, ch) in TIMERS {
+        let pad = format!("P{}{pin}", p.letter());
+        let signal = format!("TIM{}_CH{}", id.number(), ch + 1);
+        let expected = format!("GPIO_AF{af}_TIM{}", id.number());
+        let pin_node = gpio
+            .descendants()
+            .find(|n| {
+                n.has_tag_name("GPIO_Pin")
+                    && n.attribute("Name").and_then(gpio_name).as_ref() == Some(&pad)
+            })
+            .unwrap();
+        assert!(
+            pin_node.children().any(|n| n.has_tag_name("PinSignal")
+                && n.attribute("Name") == Some(&signal)
+                && n.descendants()
+                    .any(|v| v.has_tag_name("PossibleValue") && v.text() == Some(&expected))),
+            "{pad} {signal} {expected}"
+        );
+        mapped.push(format!("{pad} {signal}"));
     }
     for (id, p, tx, rx, _) in SERIAL {
         mapped.push(format!("P{}{tx} {}_TX", p.letter(), id.name()));

@@ -87,7 +87,7 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     };
     if address - base >= size
         || (m::GPIOA_BASE..=m::GPIOH_BASE).contains(&base)
-        || (m::TIM2_BASE..=m::TIM7_BASE).contains(&base)
+        || crate::tim::TimId::decode(address).is_some()
         || matches!(
             base,
             m::RCC_BASE

@@ -52,13 +52,15 @@ fn channel_selector_and_counter_widths() {
     let mut b = Stm32l476Bus::new(true);
     b.write32(&(), RCC_BASE + 0x48, 3).unwrap();
     b.write32(&(), RCC_BASE + 0x58, 63).unwrap();
+    b.write32(&(), RCC_BASE + APB2ENR, 0x72800).unwrap();
     for d in [DMA1_BASE, DMA2_BASE] {
         b.write32(&(), d + 0xa8, !0).unwrap();
         assert_eq!(b.read32(&(), d + 0xa8), Ok(0x0fff_ffff));
     }
     // SVD derivedFrom TIM2 also covers the narrower TIM3 and TIM4.
     for t in [
-        TIM2_BASE, TIM3_BASE, TIM4_BASE, TIM5_BASE, TIM6_BASE, TIM7_BASE,
+        TIM2_BASE, TIM3_BASE, TIM4_BASE, TIM5_BASE, TIM6_BASE, TIM7_BASE, TIM1_BASE, TIM8_BASE,
+        TIM15_BASE, TIM16_BASE, TIM17_BASE,
     ] {
         b.write32(&(), t + 0x2c, !0).unwrap();
         assert_eq!(
@@ -364,5 +366,51 @@ fn serial_registers_match_svd() {
             registers![CR1, CR2, CR3, BRR, GTPR, RTOR, RQR, ISR, ICR, RDR, TDR]
         };
         check_registers(&doc, id.name(), id.base(), layout);
+    }
+}
+
+#[test]
+fn apb2_timer_masks() {
+    use essiun_stm32l476::tim::{TimId, reg::*};
+    let doc = document();
+    let bus = Stm32l476Bus::new(true);
+    for base in [TIM1_BASE, TIM8_BASE, TIM15_BASE, TIM16_BASE, TIM17_BASE] {
+        let id = TimId::ALL.into_iter().find(|id| id.base() == base).unwrap();
+        let source = if base == TIM17_BASE { TIM16_BASE } else { base };
+        let p = doc
+            .descendants()
+            .find(|n| n.has_tag_name("peripheral") && hex(*n, "baseAddress") == source)
+            .unwrap();
+        let mut masks = [0; 21];
+        for r in p.descendants().filter(|n| n.has_tag_name("register")) {
+            let off = hex(r, "addressOffset");
+            if off <= OR {
+                masks[off as usize / 4] |= svd_mask(r);
+            }
+        }
+        // RM0351 specifies a full REP field and a second TIM15 channel missing in the SVD.
+        if matches!(base, TIM1_BASE | TIM8_BASE) {
+            masks[RCR as usize / 4] = 0xffff;
+        }
+        if base == TIM15_BASE {
+            for (off, bits) in [
+                (CR2, 1 << 10),
+                (DIER, 0x404),
+                (SR, 0x404),
+                (EGR, 4),
+                (CCMR1, 0x100ff00),
+                (CCER, 0xb0),
+                (CCR2, 0xffff),
+            ] {
+                masks[off as usize / 4] |= bits;
+            }
+        }
+        for (i, mask) in masks.into_iter().enumerate() {
+            assert_eq!(
+                bus.tim(id).writable_mask(i as u32 * 4),
+                mask,
+                "{id:?} word {i}"
+            );
+        }
     }
 }

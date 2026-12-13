@@ -41,8 +41,8 @@ pub struct Stm32l476Bus {
     pub(crate) syscfg: Syscfg,
     exti: Exti,
     pub(crate) power: PowerState,
-    tim: [Tim; 6],
-    timer_requests: [u8; 6],
+    tim: [Tim; TimId::ALL.len()],
+    timer_requests: [u8; TimId::ALL.len()],
     dma: [ChannelDma<7>; 2],
     cselr: [DmaCselr; 2],
     usart: [Usart; 4],
@@ -105,7 +105,7 @@ impl Stm32l476Bus {
             exti: Exti::default(),
             power: PowerState::Run,
             tim: TimId::ALL.map(Tim::new),
-            timer_requests: [0; 6],
+            timer_requests: [0; TimId::ALL.len()],
             dma: std::array::from_fn(|_| ChannelDma::new()),
             cselr: [DmaCselr::new(); 2],
             usart: UsartId::ALL.map(Usart::new),
@@ -227,7 +227,7 @@ impl Stm32l476Bus {
                 u.sync(t);
             }
             self.route_tx();
-            if dma_due || self.timer_requests != [0; 6] {
+            if dma_due || self.timer_requests != [0; TimId::ALL.len()] {
                 self.service_dma();
             }
             if clock_event {
@@ -315,9 +315,10 @@ impl Stm32l476Bus {
             }
             _ => {}
         }
-        if off == APB1RSTR1 {
+        if matches!(off, APB1RSTR1 | APB2RSTR) {
             for id in TimId::ALL {
-                if reset & (1 << id.index()) != 0 {
+                let (en, bit) = id.gate();
+                if off + (AHB1ENR - AHB1RSTR) == en && reset & (1 << bit) != 0 {
                     self.tim[id.index()].reset(self.now);
                     self.timer_requests[id.index()] = 0;
                 }

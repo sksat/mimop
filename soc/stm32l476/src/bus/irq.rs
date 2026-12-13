@@ -8,7 +8,7 @@ pub(super) struct Dirty {
     pub(super) rcc: bool,
     pub(super) dma: bool,
     pub(super) serial: [bool; 4],
-    pub(super) tim: [bool; 6],
+    pub(super) tim: [bool; TimId::ALL.len()],
 }
 impl Dirty {
     pub(super) fn all() -> Self {
@@ -17,7 +17,7 @@ impl Dirty {
             rcc: true,
             dma: true,
             serial: [true; 4],
-            tim: [true; 6],
+            tim: [true; TimId::ALL.len()],
         }
     }
 }
@@ -32,14 +32,33 @@ impl Stm32l476Bus {
                 nvic.set_line(irq, self.exti_irq(irq));
             }
         }
-        for id in TimId::ALL {
-            if !dirty.tim[id.index()] {
+        use TimId::*;
+        let changed = |id: TimId| dirty.tim[id.index()];
+        let pending = |id| self.timer_enabled(id) && self.tim(id).irq();
+        for id in [Two, Three, Four, Five, Six, Seven] {
+            if changed(id) {
+                nvic.set_line(id.irq(), pending(id));
+            }
+        }
+        // RM0351 interrupt vector table. Either source can keep a shared line high.
+        for id in [One, Eight] {
+            let shared = [Fifteen, Sixteen, Seventeen];
+            if !(changed(id) || id == One && shared.into_iter().any(changed)) {
                 continue;
             }
-            nvic.set_line(
-                id.irq(),
-                self.rcc.gate(APB1ENR1, id as u8) && self.tim(id).irq(),
-            );
+            let t = self.tim(id);
+            let enabled = self.timer_enabled(id);
+            let up = id.irq();
+            for (i, active) in [t.break_irq(), t.update_irq(), t.trigger_commutation_irq()]
+                .into_iter()
+                .enumerate()
+            {
+                nvic.set_line(
+                    up - 1 + i,
+                    (enabled && active) || (id == One && pending(shared[i])),
+                );
+            }
+            nvic.set_line(up + 2, enabled && t.compare_irq());
         }
         if dirty.dma {
             self.sample_dma(nvic);

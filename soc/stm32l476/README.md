@@ -22,10 +22,18 @@ the alternate function on the physical pin. Use `push_rx_on_pin` to
 queue input and `bus_mut().take_tx_on_pin` to drain completed frames.
 
 DMA1 and DMA2 each have seven channels and an independent CSELR. The
-request map connects USART1–3, LPUART1 and TIM2–7. Each eligible channel
+request map connects USART1–3, LPUART1, TIM1–8 and TIM15–17. Each eligible channel
 can move one item per HCLK. Timer update and capture/compare requests are
 pulses, independent of sticky status flags. TIM2 and TIM5 count to 32 bits.
-TIM2–5 support alternate-function outputs and input capture.
+TIM1–5, TIM8 and TIM15–17 support alternate-function outputs and input
+capture. APB2 timers support repetition counts and require BDTR.MOE for
+output. TIM1 and TIM8 have separate break, update, trigger/commutation and
+capture/compare vectors. TIM15–17 share the first three TIM1 vectors.
+
+The timer engine stores OR1 on TIM1, TIM8, TIM16 and TIM17. Accesses to
+CCMR3, CCR5, CCR6, OR2 and OR3 where present halt in strict mode. The
+engine rejects complementary outputs, break enable, commutation preload
+and trigger or commutation DMA requests.
 
 Stop 0/1/2 retain the pre-Stop HCLK rate as the virtual time unit. SysTick,
 APB timers, DMA and gated serial frames resume without counting stopped
@@ -38,7 +46,7 @@ model omits analog regulator and oscillator restart timing.
 Schema 1 saves the machine, pending events, host inputs and transcripts.
 The firmware fingerprint covers the complete flash image.
 
-TIM1/8/15/16/17, ADC, UART4/5 and other unimplemented device blocks halt
+ADC, UART4/5 and other unimplemented device blocks halt
 in strict mode. Lenient MMIO supplies SVD reset values and records access
 warnings. Flash programming, auxiliary PLLs, memory remapping and
 Standby/Shutdown are outside this stage.

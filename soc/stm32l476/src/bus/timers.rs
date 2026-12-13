@@ -27,11 +27,15 @@ fn pulses(t: &Tim, flags: u32) -> u8 {
     (mask & requests(t)) as u8
 }
 impl Stm32l476Bus {
+    pub(super) fn timer_enabled(&self, id: TimId) -> bool {
+        let (en, bit) = id.gate();
+        self.rcc.gate(en, bit)
+    }
     pub fn tim(&self, id: TimId) -> &Tim {
         &self.tim[id.index()]
     }
     pub(super) fn timer_deadline(&self) -> Option<Tick> {
-        let mut routes = [[false; 4]; 6];
+        let mut routes = [[false; 4]; TimId::ALL.len()];
         for &(port, pin, af, id, ch) in TIMERS {
             if self.alternate(port, pin, af) {
                 routes[id.index()][ch] = true;
@@ -72,8 +76,12 @@ impl Stm32l476Bus {
         for id in TimId::ALL {
             let i = id.index();
             self.tim[i].set_clock(
-                self.rcc.gate(APB1ENR1, i as u8),
-                self.rcc.timer_divider(),
+                self.timer_enabled(id),
+                if id.gate().0 == APB2ENR {
+                    self.rcc.apb2_timer_divider()
+                } else {
+                    self.rcc.timer_divider()
+                },
                 self.now,
             );
         }
@@ -84,7 +92,7 @@ impl Stm32l476Bus {
         let t = &mut self.tim[i];
         self.dirty.tim[i] = true;
         if let Some(reason) = t.write(off, v, lanes, self.now) {
-            self.unsupported = Some(format!("STM32L476 TIM{} {reason}", i + 2));
+            self.unsupported = Some(format!("STM32L476 TIM{} {reason}", id.number()));
         }
         if off == EGR {
             const UDIS: u32 = 1 << 1;
@@ -108,7 +116,7 @@ impl Stm32l476Bus {
             self.gpio[p.index()].set_af_output(pin, None);
         }
         for &(p, pin, af, id, ch) in TIMERS {
-            if self.alternate(p, pin, af) && self.rcc.gate(APB1ENR1, id as u8) {
+            if self.alternate(p, pin, af) && self.timer_enabled(id) {
                 let level = self.tim(id).output(ch);
                 self.gpio[p.index()].set_af_output(pin, level);
             }
@@ -118,7 +126,7 @@ impl Stm32l476Bus {
     }
     fn sample_timer_inputs(&mut self) {
         // A TI may feed two capture channels. Sample each source once.
-        let mut levels = [[false; 4]; 6];
+        let mut levels = [[false; 4]; TimId::ALL.len()];
         for &(p, pin, af, id, ch) in TIMERS {
             if self.tim(id).uses_input(ch) && self.alternate(p, pin, af) {
                 levels[id.index()][ch] |= self.gpio(p).pad_levels() & (1 << pin) != 0;

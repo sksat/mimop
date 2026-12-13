@@ -100,13 +100,24 @@ fn memory_pacing_half_and_complete_survive_restore() {
 }
 #[test]
 fn timer_dma_repeats_with_sticky_flags() {
-    for (tim, ch, sel, dier) in [(TIM6_BASE, 3, 6, 1 << 8), (TIM2_BASE, 5, 4, 1 << 9)] {
+    for (tim, dma, ch, sel, dier) in [
+        (TIM1_BASE, DMA1_BASE, 6, 7, 1 << 8),
+        (TIM8_BASE, DMA2_BASE, 1, 7, 1 << 8),
+        (TIM15_BASE, DMA1_BASE, 5, 7, 1 << 8),
+        (TIM16_BASE, DMA1_BASE, 3, 4, 1 << 8),
+        (TIM16_BASE, DMA1_BASE, 6, 4, 1 << 8),
+        (TIM17_BASE, DMA1_BASE, 1, 5, 1 << 8),
+        (TIM17_BASE, DMA1_BASE, 7, 5, 1 << 8),
+        (TIM6_BASE, DMA1_BASE, 3, 6, 1 << 8),
+        (TIM2_BASE, DMA1_BASE, 5, 4, 1 << 9),
+    ] {
         let mut s = common::program(&[0xe7fe]);
-        let c = setup(&mut s, DMA1_BASE, ch, sel, GPIOA_BASE + 0x14, 3);
+        let c = setup(&mut s, dma, ch, sel, GPIOA_BASE + 0x14, 3);
         s.bus_mut().load_sram(0, &[1, 2, 3]);
         for (a, v) in [
             (RCC_BASE + 0x4c, 1),
             (RCC_BASE + 0x58, 0x11),
+            (RCC_BASE + 0x60, 0x72800),
             (tim + 44, 3),
             (tim + 12, dier),
             (c, EN | DIR | MINC),

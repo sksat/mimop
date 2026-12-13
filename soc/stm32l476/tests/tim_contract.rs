@@ -73,3 +73,142 @@ fn late_pad_mux_uses_current_counter_phase() {
     assert_eq!(s.bus().gpio(PortId::A).pad_levels() & 32, 0);
     assert_eq!(s.bus().next_event(), Some(Tick(110)));
 }
+
+#[test]
+fn apb2_pwm_requires_moe_and_uses_ppre2() {
+    for (base, bit, pin, af, ppre, scale) in [
+        (TIM1_BASE, 11, 8, 1, 0, 1),
+        (TIM1_BASE, 11, 8, 1, 4, 1),
+        (TIM1_BASE, 11, 8, 1, 5, 2),
+        (TIM15_BASE, 16, 2, 14, 0, 1),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        for (a, v) in [
+            (RCC_BASE + 8, (7 << 8) | (ppre << 11)),
+            (RCC_BASE + 0x4c, 1),
+            (GPIOA_BASE, 2 << (pin * 2)),
+            (GPIOA_BASE + 32 + 4 * (pin / 8), af << (4 * (pin % 8))),
+            (RCC_BASE + 0x60, 1 << bit),
+            (base + 44, 9),
+            (base + 52, 4),
+            (base + 24, 6 << 4),
+            (base + 32, 1),
+            (base, 1),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        assert_eq!(s.bus().gpio(PortId::A).pad_levels() & (1 << pin), 0);
+        s.cpu_write32(base + 68, 1 << 15).unwrap();
+        for (t, high) in [(3, true), (4, false), (9, false), (10, true)] {
+            s.run_until(Tick(t * scale));
+            assert_eq!(s.bus().gpio(PortId::A).pad_levels() & (1 << pin) != 0, high);
+        }
+        s.cpu_write32(RCC_BASE + 0x40, 1 << bit).unwrap();
+        s.cpu_write32(RCC_BASE + 0x40, 0).unwrap();
+        assert_eq!(s.cpu_read32(base + 68), Ok(0));
+    }
+}
+
+#[test]
+fn tim8_pc6_capture_clears_cc_irq_on_read() {
+    let mut s = common::program(&[0xe7fe]);
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 4),
+        (GPIOC_BASE, 2 << 12),
+        (GPIOC_BASE + 32, 3 << 24),
+        (RCC_BASE + 0x60, 1 << 13),
+        (TIM8_BASE + 44, 99),
+        (TIM8_BASE + 24, 1),
+        (TIM8_BASE + 32, 1),
+        (TIM8_BASE + 12, 2),
+        (TIM8_BASE, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(42));
+    s.bus_mut().set_external(PortId::C, 6, Some(true));
+    s.run_until(Tick(43));
+    assert_ne!(s.snapshot().scs.nvic_line[1] & (1 << 14), 0);
+    assert_eq!(s.cpu_read32(TIM8_BASE + 52), Ok(42));
+    s.run_until(Tick(44));
+    assert_eq!(s.snapshot().scs.nvic_line[1] & (1 << 14), 0);
+}
+
+#[test]
+fn shared_irq_stays_high_until_both_sources_clear() {
+    for (other, bit, irq, flag) in [
+        (TIM15_BASE, 16, 24, 128),
+        (TIM16_BASE, 17, 25, 1),
+        (TIM17_BASE, 18, 26, 32),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x60, (1 << 11) | (1 << bit))
+            .unwrap();
+        s.cpu_write32(TIM1_BASE + 12, flag).unwrap();
+        s.cpu_write32(other + 12, 1).unwrap();
+        for (addr, value, high) in [
+            (other + 20, 1, true),
+            (TIM1_BASE + 20, flag, true),
+            (other + 16, 0, true),
+            (TIM1_BASE + 16, 0, false),
+        ] {
+            s.cpu_write32(addr, value).unwrap();
+            assert!(s.step_one());
+            assert_eq!(s.snapshot().scs.nvic_line[0] & (1 << irq) != 0, high);
+        }
+    }
+}
+
+#[test]
+fn tim16_update_and_tim1_compare_count_handlers() {
+    for (base, bit, irq, ie) in [(TIM16_BASE, 17, 25, 1), (TIM1_BASE, 11, 27, 2)] {
+        let mut s = common::timer_irq(base, bit, irq, ie);
+        s.run_until(Tick(330));
+        assert_eq!(s.cpu().r[7], 3);
+    }
+}
+
+#[test]
+fn advanced_events_assert_only_their_own_vector() {
+    for (base, bit, first) in [(TIM1_BASE, 11, 24), (TIM8_BASE, 13, 43)] {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x60, 1 << bit).unwrap();
+        s.cpu_write32(base + 12, 0xff).unwrap();
+        for (event, vector) in [(128, 0), (1, 1), (32, 2), (64, 2), (16, 3)] {
+            s.cpu_write32(base + 16, 0).unwrap();
+            s.cpu_write32(base + 20, event).unwrap();
+            assert!(s.step_one());
+            let word = s.snapshot().scs.nvic_line[first / 32];
+            assert_eq!((word >> (first % 32)) & 15, 1 << vector);
+        }
+    }
+}
+
+#[test]
+fn repetition_counter_controls_update_deadline() {
+    for (base, bit, due) in [
+        (TIM1_BASE, 11, 514),
+        (TIM8_BASE, 13, 514),
+        (TIM15_BASE, 16, 2),
+        (TIM16_BASE, 17, 2),
+        (TIM17_BASE, 18, 2),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        for (a, v) in [
+            (RCC_BASE + 0x60, 1 << bit),
+            (base + 44, 1),
+            (base + 48, 256),
+            (base + 20, 1),
+            (base + 16, 0),
+            (base + 12, 1),
+            (base, 1),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        assert_eq!(s.bus().next_event(), Some(Tick(due)));
+        s.run_until(Tick(due - 1));
+        assert_eq!(s.cpu_read32(base + 16).unwrap() & 1, 0);
+        s.run_until(Tick(due));
+        assert_eq!(s.cpu_read32(base + 16).unwrap() & 1, 1);
+    }
+}

@@ -34,6 +34,9 @@ fn stop2_freezes_systick_timer_and_dma() {
         (TIM6_BASE + 44, 4),
         (TIM6_BASE + 12, 1),
         (TIM6_BASE, 1),
+        (RCC_BASE + 0x60, 1 | (1 << 18)),
+        (TIM17_BASE + 44, 4),
+        (TIM17_BASE, 1),
         (RCC_BASE + 0x48, 1),
         (DMA1_BASE + 12, 4),
         (DMA1_BASE + 16, SRAM_BASE),
@@ -49,6 +52,7 @@ fn stop2_freezes_systick_timer_and_dma() {
     assert_eq!(s.sleep_ff_ticks(), 9999);
     assert_eq!(s.snapshot().scs.systick_cvr, cvr);
     assert_eq!(s.cpu_read32(TIM6_BASE + 36), Ok(1));
+    assert_eq!(s.cpu_read32(TIM17_BASE + 36), Ok(1));
     assert_eq!(s.cpu_read32(DMA1_BASE + 12), Ok(3));
     let mut b = Stm32l476System::new(false);
     b.restore_state(&s.save_state().unwrap()).unwrap();
@@ -60,6 +64,7 @@ fn stop2_freezes_systick_timer_and_dma() {
         assert_eq!(x.cpu_read32(TIM6_BASE + 16), Ok(0));
         x.run_until(Tick(10004));
         assert_eq!(x.cpu_read32(TIM6_BASE + 16), Ok(1));
+        assert_eq!(x.cpu_read32(TIM17_BASE + 36), Ok(0));
     }
     assert!(s.save_state().unwrap() == b.save_state().unwrap());
 }

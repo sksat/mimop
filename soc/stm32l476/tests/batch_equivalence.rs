@@ -207,3 +207,22 @@ fn usart_isr_laps_stop_for_rxne_and_rdr_clears_the_line() {
     assert_eq!(b.cpu().r[2], 0x5a);
     assert!(b.poll_ff_ticks() > 300);
 }
+
+#[test]
+fn apb2_timer_irq_delivery() {
+    for (base, bit, irq, ie) in [(TIM16_BASE, 17, 25, 1), (TIM1_BASE, 11, 27, 2)] {
+        let mut s = common::timer_irq(base, bit, irq, ie);
+        let mut b = s.fork().unwrap();
+        for end in [89, 90, 100, 205, 330] {
+            while s.current_tick() < Tick(end) {
+                assert!(s.step_one());
+            }
+            b.run_until(Tick(end));
+            assert!(
+                s.save_state().unwrap() == b.save_state().unwrap(),
+                "tick {end}"
+            );
+        }
+        assert_eq!(b.cpu().r[7], 3);
+    }
+}
