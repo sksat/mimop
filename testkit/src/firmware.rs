@@ -1152,6 +1152,23 @@ pub fn build_f103_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     )
 }
 
+/// ARM_CM7/r0p1 includes the r0p0/r0p1 erratum 837070 workaround.
+/// It runs unchanged on r1p1, where ST normally uses ARM_CM4F.
+pub fn build_h743_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_stm32_freertos(
+        manifest_dir,
+        "nucleo-h743zi2",
+        "ARM_CM7/r0p1",
+        "v7e-m+dp/hard",
+        &[
+            "-mcpu=cortex-m7",
+            "-mthumb",
+            "-mfpu=fpv5-d16",
+            "-mfloat-abi=hard",
+        ],
+    )
+}
+
 fn build_stm32_freertos(
     manifest_dir: &str,
     board: &str,
@@ -1949,6 +1966,66 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
         pwm: read_elf(&elves.join("pwm")),
         adc: read_elf(&elves.join("adc")),
         input_capture: read_elf(&elves.join("input_capture")),
+    })
+}
+
+/// Upstream stm32h7xx-hal 0.16.0 examples for Nucleo-H743ZI2.
+pub struct H743HalElfs {
+    pub blinky: Vec<u8>,
+    pub serial: Vec<u8>,
+    pub gpio_with_input: Vec<u8>,
+    pub rcc: Vec<u8>,
+    pub reset_reason: Vec<u8>,
+}
+
+pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for H743 HAL firmware");
+        return None;
+    }
+    let manifest = Path::new(manifest_dir);
+    let board = "board/nucleo-h743zi2";
+    let dir = [
+        manifest.to_path_buf(),
+        manifest.join("../..").join(board),
+        manifest.join("..").join(board),
+    ]
+    .into_iter()
+    .filter(|p| p.ends_with("nucleo-h743zi2"))
+    .map(|p| p.join("tests/firmware-hal"))
+    .find(|p| p.join("Cargo.toml").exists())
+    .expect("missing H743 HAL fixture");
+    if !dir
+        .join("../../../../third_party/stm32h7xx-hal/examples/blinky.rs")
+        .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32h7xx-hal submodule");
+        return None;
+    }
+    let mut cmd = Command::new("cargo");
+    cmd.args([
+        "build",
+        "-j",
+        "4",
+        "--release",
+        "--bins",
+        "--locked",
+        "--target-dir",
+    ])
+    .arg(dir.join("target"))
+    .current_dir(&dir)
+    .env_remove("CARGO_TARGET_DIR");
+    if std::env::var_os("CI").is_some() {
+        cmd.env_remove("CARGO_NET_OFFLINE");
+    }
+    run_step(&mut cmd);
+    let bin = dir.join("target/thumbv7em-none-eabihf/release");
+    Some(H743HalElfs {
+        blinky: read_elf(&bin.join("blinky")),
+        serial: read_elf(&bin.join("serial")),
+        gpio_with_input: read_elf(&bin.join("gpio_with_input")),
+        rcc: read_elf(&bin.join("rcc")),
+        reset_reason: read_elf(&bin.join("reset_reason")),
     })
 }
 

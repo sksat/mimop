@@ -1,0 +1,55 @@
+[package]
+name = "essiun-test-fw-h743-hal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "blinky"
+path = "../../../../third_party/stm32h7xx-hal/examples/blinky.rs"
+
+[[bin]]
+name = "serial"
+path = "../../../../third_party/stm32h7xx-hal/examples/serial.rs"
+
+[[bin]]
+name = "gpio_with_input"
+path = "../../../../third_party/stm32h7xx-hal/examples/gpio_with_input.rs"
+
+[[bin]]
+name = "rcc"
+path = "../../../../third_party/stm32h7xx-hal/examples/rcc.rs"
+
+[[bin]]
+name = "reset_reason"
+path = "../../../../third_party/stm32h7xx-hal/examples/reset_reason.rs"
+
+[dependencies]
+stm32h7xx-hal = { version = "=0.16.0", features = ["stm32h743v", "rt"] }
+cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.5"
+panic-halt = "=0.2.0"
+cfg-if = "1"
+log = "0.4"
+nb = "1"
+
+# Upstream examples test these cfgs under #![deny(warnings)]; none is enabled,
+# so logging is a no-op and power uses the LDO default.
+[features]
+smps = []
+example-smps = []
+example-ldo = []
+log-itm = []
+log-rtt = []
+log-semihost = []
+fmc = []
+
+[profile.release]
+opt-level = "s"
+debug = true
+strip = false
+lto = false
+codegen-units = 1
+panic = "abort"

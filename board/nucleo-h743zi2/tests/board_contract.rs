@@ -109,3 +109,12 @@ fn fault_capabilities_cover_the_same_ram_windows_as_injection() {
         assert_eq!(b.soc().peek(addr as u32, 1), Some(1));
     }
 }
+
+#[test]
+fn fitted_lse_crystal() {
+    let mut b = NucleoH743zi2System::new();
+    let s = b.soc_mut();
+    s.cpu_write32(0x5802_4800, 1 << 8).unwrap();
+    s.cpu_write32(0x5802_4470, 1).unwrap();
+    assert_eq!(s.cpu_read32(0x5802_4470), Ok(3));
+}

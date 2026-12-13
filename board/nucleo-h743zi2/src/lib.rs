@@ -15,6 +15,7 @@ use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
+pub const LSE_HZ: u32 = 32_768;
 pub const HSE_HZ: u32 = 8_000_000;
 pub const BUTTON_PIN: u8 = 45;
 pub const LED_PIN: u8 = 16;
@@ -46,7 +47,7 @@ impl NucleoH743zi2System {
     }
     pub fn new() -> Self {
         let mut board = Self {
-            system: Stm32h743System::with_hse(Some(HSE_HZ), true),
+            system: Stm32h743System::with_oscillators(Some(HSE_HZ), true, LSE_HZ),
             host_drive: GpioDrive::default(),
             button_pressed: false,
             next_rx_start: 0,
