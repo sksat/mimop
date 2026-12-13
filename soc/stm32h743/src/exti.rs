@@ -98,6 +98,9 @@ impl Exti {
             let line = edges.trailing_zeros() as usize;
             let bit = 1 << line;
             if (mux[line / 4] >> (4 * (line % 4))) & 15 == port as u32 {
+                // RM0433 §20.3: CPUPR is the per-CPU pending latch behind the
+                // CPUIMR gate (RM0399 has a separate C2PR behind C2IMR), unlike
+                // the F4 EXTI where PR latches regardless of IMR.
                 b.pending |= bit & b.imr;
                 self.event |= bit & b.emr != 0;
             }
