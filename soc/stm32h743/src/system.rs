@@ -438,13 +438,6 @@ impl Stm32h743System {
                 self.halt = Some(format!("{reason} at PC {pc:#010x}"));
                 return;
             }
-            if matches!(error, CpuError::UnmodelledInstruction { .. }) {
-                self.halt = Some(format!(
-                    "unsupported: FPv5 double-precision arithmetic, {}",
-                    system::cpu_halt(&error, pc)
-                ));
-                return;
-            }
             if self.fault_policy == FaultPolicy::Deliver
                 && let Some((n, bits, bfar)) = exception::classify(&error)
             {

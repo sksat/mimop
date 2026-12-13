@@ -3,7 +3,7 @@ use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
 use essiun_testkit::firmware::build_h743_freertos;
 
 #[test]
-fn queue_and_fp_context() {
+fn queue_and_callee_saved_d_registers() {
     let Some(elf) = build_h743_freertos(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };

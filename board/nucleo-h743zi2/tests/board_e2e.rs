@@ -110,11 +110,10 @@ fn cache_and_fp() {
     }
 }
 #[test]
-fn double_precision_stops_at_vadd() {
+fn double_precision_vcp_transcript() {
     let Some(mut b) = boot("fpu_dp") else { return };
-    b.run_until(Tick(100));
-    assert!(b.halt_reason().unwrap().contains("UnmodelledInstruction"));
-    assert_eq!(b.soc().peek(b.soc().cpu().pc(), 4), Some(0x2b01ee30));
+    run(&mut b, 250_000);
+    transcript(&mut b, b"400AAAAA AAAAAAAB 3FFD363D 1848DCBF\r\n", 5560);
 }
 #[test]
 fn tim2_policy() {
