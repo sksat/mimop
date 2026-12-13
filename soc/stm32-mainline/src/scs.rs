@@ -23,6 +23,8 @@ pub trait CoreScs:
 {
     type Profile: MainlineProfile;
     const CCR_RESET: u32;
+    // PM0056 §4.4.4 and STM32F103.svd include TBLBASE in bits 29:9.
+    const VTOR_MASK: u32 = 0x3fff_fe00;
     /// Revision-specific CCR bits outside the common ARMv7-M mask.
     fn extra_ccr_bits(_value: u32) -> u32 {
         0
@@ -803,8 +805,7 @@ impl<C: MainlineChip> Scs<C> {
                     self.nmi_pending = true;
                 }
             }
-            // PM0056 §4.4.4 and STM32F103.svd include TBLBASE in bits 29:9.
-            0xd08 => self.vtor = value & 0x3fff_fe00,
+            0xd08 => self.vtor = value & C::Core::VTOR_MASK,
             0xd0c => {
                 if value >> 16 == 0x05fa {
                     if value & 3 != 0 {

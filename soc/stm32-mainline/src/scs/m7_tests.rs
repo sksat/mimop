@@ -74,7 +74,9 @@ fn cmsis_cache_enable_uses_reported_geometry() {
         if selector == 0 {
             for set in (0..=last_set).rev() {
                 for way in (0..=last_way).rev() {
-                    scs.write(BASE + 0xf60, (set << 5) | (way << 30)).unwrap();
+                    for offset in [0xf60, 0xf6c, 0xf74] {
+                        scs.write(BASE + offset, (set << 5) | (way << 30)).unwrap();
+                    }
                 }
             }
         } else {
@@ -106,7 +108,12 @@ fn maintenance_preserves_fp_cache_and_interrupt_state() {
         0xf50, 0xf58, 0xf5c, 0xf60, 0xf64, 0xf68, 0xf6c, 0xf70, 0xf74, 0xf78,
     ] {
         assert_eq!(scs.read(BASE + offset), Ok(0));
-        scs.write(BASE + offset, u32::MAX).unwrap();
+        let value = if matches!(offset, 0xf60 | 0xf6c | 0xf74) {
+            0xc000_0fe0
+        } else {
+            u32::MAX
+        };
+        scs.write(BASE + offset, value).unwrap();
         assert_eq!(scs.read(BASE + offset), Ok(0));
     }
     assert!(scs.nvic.is_pending(3));
@@ -170,4 +177,31 @@ fn lazy_fp_entry_and_pop() {
     pop.set_lspact(false);
     CortexM7r1p1Scs::finish_pop(&mut scs, pop);
     assert_eq!(scs.fpccr(), 0xc000_0018);
+}
+
+#[test]
+fn vtor_mask_depends_on_core() {
+    let mut m7 = M7::new();
+    let mut m4 = Scs::<TestChip<CortexM4r0p1Scs>>::new();
+    for value in [0x2400_0080, u32::MAX] {
+        m7.write(BASE + 0xd08, value).unwrap();
+        m4.write(BASE + 0xd08, value).unwrap();
+        assert_eq!(m7.read(BASE + 0xd08), Ok(value & 0xffff_ff80));
+        assert_eq!(m4.read(BASE + 0xd08), Ok(value & 0x3fff_fe00));
+    }
+}
+
+#[test]
+fn set_way_rejects_non_l1_and_reserved_bits() {
+    let mut scs = M7::new();
+    for offset in [0xf60, 0xf6c, 0xf74] {
+        for value in [2, 4, 8, 1, 16, 1 << 12, 1 << 29] {
+            scs.write(BASE + offset, value).unwrap();
+            assert!(
+                scs.take_unsupported()
+                    .unwrap()
+                    .contains(if value & 14 != 0 { "level" } else { "reserved" })
+            );
+        }
+    }
 }

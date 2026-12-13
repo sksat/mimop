@@ -34,6 +34,7 @@ impl FpCore for CortexM7r1p1Scs {
 impl CoreScs for CortexM7r1p1Scs {
     type Profile = CortexM7;
     const CCR_RESET: u32 = 0x0004_0200;
+    const VTOR_MASK: u32 = 0xffff_ff80; // PM0253 TBLOFF[31:7]
     fp_context!();
 
     fn extra_ccr_bits(value: u32) -> u32 {
@@ -41,6 +42,16 @@ impl CoreScs for CortexM7r1p1Scs {
     }
 
     fn unsupported_write(offset: u32, value: u32) -> Option<&'static str> {
+        // PM0253 §4.8. L1 D-cache has 4 ways [31:30] and 128 sets [11:5].
+        if matches!(offset, 0xf60 | 0xf6c | 0xf74) {
+            return if value & 0xe != 0 {
+                Some("unpredictable: cache set/way level must be 0 (L1)")
+            } else if value & !0xc000_0fe0 != 0 {
+                Some("unpredictable: cache set/way reserved bits must be zero")
+            } else {
+                None
+            };
+        }
         if value & 1 != 0 {
             return None;
         }
@@ -56,6 +67,9 @@ impl CoreScs for CortexM7r1p1Scs {
         Some(match offset {
             0x008 => self.actlr,
             0xd00 => CortexM7::CPUID,
+            0xd40..=0xd70 if offset & 3 == 0 => {
+                CortexM7::FEATURE_IDS[((offset - 0xd40) / 4) as usize]
+            }
             0xd78 => 0x0900_0003,
             0xd7c => 0x8303_c003,
             // Retain absent level selections without advertising a phantom cache.

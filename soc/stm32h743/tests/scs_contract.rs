@@ -76,3 +76,41 @@ fn cmsis_cache_enable() {
     assert_eq!(s.cpu().r[3], 42);
     assert_eq!(s.cpu_read32(0xe000ed14), Ok(0x70200));
 }
+
+#[test]
+fn feature_registers_are_read_only() {
+    let mut s = common::program(&[0xe7fe]);
+    for (i, expected) in [
+        0x30, 0x200, 0x00100000, 0, 0x00100030, 0, 0x01000000, 0, 0x01101110, 0x02112000,
+        0x20232231, 0x01111131, 0x01310132,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let addr = 0xe000_ed40 + i as u32 * 4;
+        assert_eq!(s.cpu_read32(addr), Ok(expected));
+        s.cpu_write32(addr, !expected).unwrap();
+        assert_eq!(s.cpu_read32(addr), Ok(expected));
+    }
+}
+
+#[test]
+fn m7_vtor_retains_tbloff() {
+    let mut m7 = common::program(&[0xe7fe]);
+    for value in [0x2400_0080, u32::MAX] {
+        m7.cpu_write32(0xe000_ed08, value).unwrap();
+        assert_eq!(m7.cpu_read32(0xe000_ed08), Ok(value & 0xffff_ff80));
+    }
+}
+
+#[test]
+fn invalid_set_way_halts() {
+    for offset in [0xf60, 0xf6c, 0xf74] {
+        for value in [2, 1, 16, 1 << 12, 1 << 29] {
+            let mut s = common::program(&[0x6008, 0xe7fe]);
+            s.cpu_mut().r[..2].copy_from_slice(&[value, 0xe000_e000 + offset]);
+            s.run_until(essiun_core::time::Tick(2));
+            assert!(s.halt_reason().is_some_and(|r| r.contains("set/way")));
+        }
+    }
+}

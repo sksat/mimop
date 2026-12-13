@@ -15,6 +15,22 @@ impl CortexM7 {
     /// Cortex-M7 TRM (Arm DDI 0489), CPUID register. The SoC chooses the
     /// revision-specific value. STM32H743 rev V ships with r1p1.
     pub const CPUID: u32 = 0x411F_C271;
+    /// Cortex-M7 TRM r1p1, ID_PFR0 through ID_ISAR4 in DDI0403E B4.1 order.
+    pub const FEATURE_IDS: [u32; 13] = [
+        0x0000_0030,
+        0x0000_0200,
+        0x0010_0000,
+        0,
+        0x0010_0030,
+        0,
+        0x0100_0000,
+        0,
+        0x0110_1110,
+        0x0211_2000,
+        0x2023_2231,
+        0x0111_1131,
+        0x0131_0132,
+    ];
     /// Cortex-M7 TRM (Arm DDI 0489), FPU feature register MVFR0 for FPv5-D16.
     pub const MVFR0: u32 = 0x1011_0221;
     /// Cortex-M7 TRM (Arm DDI 0489), FPU feature register MVFR1 for FPv5-D16.
