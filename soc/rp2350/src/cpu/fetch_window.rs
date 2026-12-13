@@ -74,11 +74,47 @@ impl CachedFetchWindow {
         memory_base: 0,
         word_starts: 0,
     };
+
+    /// Kept separate from `halfword`, whose inlined refill shapes the dual
+    /// quiet loop's codegen (sharing this helper cost dualcore_idle +1.5% Ir).
+    #[inline(always)]
+    fn ensure_window<Ctx, B: WindowFetch<Ctx>>(&mut self, bus: &B, ctx: &Ctx, addr: u32) -> bool {
+        if !self.window.contains(addr) {
+            self.window = bus.fetch_window(ctx, addr);
+            self.word_starts = self.window.len.saturating_sub(3);
+            if self.window.len == 0 {
+                return false;
+            }
+            self.memory_base = bus.fetch_memory(self.window.memory).base();
+        }
+        true
+    }
 }
 
 pub use super::mainline::fetch_policy::{DirectFetch, FetchPolicy};
 
 impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetchWindow {
+    #[inline(always)]
+    fn code_bytes<'b>(
+        &mut self,
+        bus: &'b B,
+        ctx: &Ctx,
+        addr: u32,
+        max_len: u32,
+    ) -> Option<&'b [u8]> {
+        if addr & 1 != 0 || !self.ensure_window(bus, ctx, addr) {
+            return None;
+        }
+        let len = max_len.min(self.window.len - (addr - self.window.lo)) as usize;
+        let off = (addr - self.memory_base) as usize;
+        let bytes = &bus.fetch_memory(self.window.memory).as_slice()[off..off + len];
+        debug_assert!(bytes.chunks_exact(2).enumerate().all(|(i, hw)| {
+            bus.fetch16_fast(ctx, addr + 2 * i as u32)
+                == Some(u16::from_le_bytes(hw.try_into().unwrap()))
+        }));
+        Some(bytes)
+    }
+
     #[inline(always)]
     fn word(&mut self, bus: &B, _: &Ctx, addr: u32) -> Option<u32> {
         if addr & 1 != 0 || addr.wrapping_sub(self.window.lo) >= self.word_starts {

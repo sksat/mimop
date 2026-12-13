@@ -24,6 +24,18 @@ fn park_xip_for_test(sys: &mut Rp2350System) {
 }
 
 #[test]
+fn fetch_window_does_not_expose_parked_flash() {
+    use crate::cpu::fetch_window::{CachedFetchWindow, FetchPolicy};
+
+    let mut sys = Rp2350System::new();
+    park_xip_for_test(&mut sys);
+    let mut effects = BusEffects::default();
+    let bus = test_bus(&mut sys, &mut effects);
+    let mut window = CachedFetchWindow::EMPTY;
+    assert_eq!(window.code_bytes(&bus, &(), 0x1000_0010, 64), None);
+}
+
+#[test]
 fn parked_xip_strict_reads_keep_plain_alignment_faults() {
     let mut plain = Rp2350System::new();
     let mut parked = Rp2350System::new();

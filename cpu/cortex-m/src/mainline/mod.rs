@@ -3,6 +3,7 @@
 //! The fused-loop entry lives in [`fused`]; SoC tick, bus, and run loops stay
 //! in their respective crates.
 
+pub mod block;
 pub mod coproc_access;
 pub mod cortex_m3;
 pub mod cortex_m33;

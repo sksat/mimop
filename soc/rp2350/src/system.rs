@@ -13203,6 +13203,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fetch_window_code_bytes_are_live_and_clipped_to_memory() {
+        use crate::cpu::fetch_window::{CachedFetchWindow, FetchPolicy};
+
+        let mut sys = Rp2350System::new();
+        let ends = [sys.bus.rom(), sys.bus.xip(), sys.bus.sram()]
+            .map(|mem| mem.base() + mem.size() as u32);
+        let mut effects = BusEffects::default();
+        let mut bus = test_bus(&mut sys, &mut effects);
+        let mut window = CachedFetchWindow::EMPTY;
+        for end in ends {
+            let expected = bus.fetch16_fast(&(), end - 2).unwrap().to_le_bytes();
+            assert_eq!(
+                window.code_bytes(&bus, &(), end - 2, 64),
+                Some(&expected[..])
+            );
+            assert_eq!(window.code_bytes(&bus, &(), end, 64), None);
+        }
+        let addr = 0x2000_0000;
+        bus.write32(&(), addr, 0x1234_5678).unwrap();
+        assert_eq!(
+            window.code_bytes(&bus, &(), addr, 3),
+            Some(&[0x78, 0x56, 0x34][..])
+        );
+        bus.write16(&(), addr + 2, 0xabcd).unwrap();
+        assert_eq!(
+            window.code_bytes(&bus, &(), addr, 4),
+            Some(&[0x78, 0x56, 0xcd, 0xab][..])
+        );
+        assert_eq!(window.code_bytes(&bus, &(), addr + 1, 4), None);
+        assert_eq!(window.code_bytes(&bus, &(), 0x4000_0000, 4), None);
+    }
+
+    #[test]
+    fn fetch_window_code_bytes_stop_at_mpu_boundary() {
+        use crate::cpu::fetch_window::{CachedFetchWindow, FetchPolicy};
+
+        let mut sys = Rp2350System::new();
+        let mut mpu = Mpu::new();
+        mpu.write(crate::mpu::reg::MAIR0, 0x44);
+        mpu.write(crate::mpu::reg::RBAR, 0x2000_0002);
+        mpu.write(crate::mpu::reg::RLAR, 0x2000_0001);
+        mpu.write(crate::mpu::reg::CTRL, crate::mpu::ctrl::ENABLE);
+        let mut effects = BusEffects::default();
+        let bus = MpuCheckedBus::new(test_bus(&mut sys, &mut effects), &mut mpu, true, false);
+        let mut window = CachedFetchWindow::EMPTY;
+        assert_eq!(
+            window.code_bytes(&bus, &(), 0x2000_0006, 64).unwrap().len(),
+            26
+        );
+        assert_eq!(
+            window.code_bytes(&bus, &(), 0x2000_001e, 64).unwrap().len(),
+            2
+        );
+        assert_eq!(window.code_bytes(&bus, &(), 0x2000_0020, 64), None);
+    }
+
     /// The executor's optional halfword path must agree with the checked
     /// fetch at each halfword, including an MPU boundary and SRAM's end.
     #[test]
