@@ -140,7 +140,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   configurations; Non-secure execution, OTP programming and SAU /
   ACCESSCTRL access enforcement (RomFlash runs Secure Arm images);
   HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
-  and `--rtt` (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Blue Pill only).
+  and `--rtt` (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -158,7 +158,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   (USART0 is observed directly); the ADC auto-trigger supports Free Running
   mode only (the timer, comparator and INT0 trigger sources are not
   modelled); the CLI's `--gdb` and `--bmp` debug options are RP2040 only,
-  and `--rtt` is RP2040 / Nucleo-F411RE / Nucleo-F446RE / Blue Pill only.
+  and `--rtt` is RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only.
 
 **STM32F411RE / Nucleo-F411RE**
 
@@ -252,8 +252,9 @@ silicon yet (hardware-in-the-loop testing is planned).
 - LD2 uses PA5, B1 uses PC13, and the ST-LINK VCP uses USART2 on PA2/PA3.
   The 32.768 kHz LSE can clock LPUART1 during Stop2. GPIO EXTI can wake
   Stop0, Stop1 and Stop2.
-- The [SoC model](soc/stm32l476/) includes USART1–3, LPUART1, TIM2–7
-  and DMA1/2 with CSELR. ADC, watchdogs, Standby and Shutdown are unsupported.
+- The [SoC model](soc/stm32l476/) includes USART1–3, LPUART1, TIM1–8,
+  TIM15–17, DMA1/2 with CSELR, PLLSAI1/2 and ADC1–3. Host voltages drive
+  ADC channels 1–16. Watchdogs, Standby and Shutdown are unsupported.
 
 **STM32F103C8 / Blue Pill**
 
@@ -407,6 +408,7 @@ essiun run firmware.elf --mmio lenient
 essiun run firmware.elf --board arduino-uno
 essiun run firmware.elf --board nucleo-f411re
 essiun run firmware.elf --board nucleo-f446re
+essiun run firmware.elf --board nucleo-l476rg
 essiun run firmware.elf --board blue-pill
 
 # Save at a tick boundary, then resume from the board recorded in the state file
@@ -419,7 +421,7 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Blue Pill only)
+# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only)
 essiun run firmware.elf --gdb 1234
 essiun run firmware.elf --rtt
 

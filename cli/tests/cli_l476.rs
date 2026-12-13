@@ -28,6 +28,35 @@ fn runs_nucleo_l476_hello() {
     assert_eq!(output.stdout, b"Hello from L476\r\n");
 }
 
+// The unmodified stm32l4xx-hal `adc` example logs over RTT. An undriven PC0 reads zero.
+#[test]
+fn rtt_streams_l476_hal_adc_log() {
+    let Some(fw) = essiun_testkit::firmware::build_l476_hal(env!("CARGO_MANIFEST_DIR")) else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-l476-rtt-adc");
+    let path = scratch.join("adc.elf");
+    std::fs::write(&path, fw.adc).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args([
+            "run",
+            path.to_str().unwrap(),
+            "--board",
+            "nucleo-l476rg",
+            "--rtt",
+            "--timeout",
+            "400000",
+        ])
+        .output()
+        .unwrap();
+    // The CLI writes RTT text to stderr.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Initializing... done.\nValue: 0\n"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn l476_fault_capabilities() {
     let output = Command::new(env!("CARGO_BIN_EXE_essiun"))

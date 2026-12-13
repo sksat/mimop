@@ -303,8 +303,8 @@ jobs:
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
         run: |
-          cargo test --release --locked -p essiun-stm32l476 --test batch_equivalence
-          cargo test --release --locked -p essiun-nucleo-l476rg --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
+          cargo test --release --locked -p essiun-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
+          cargo test --release --locked -p essiun-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
 
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind

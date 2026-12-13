@@ -1514,11 +1514,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         && sys.as_rp2040().is_none()
         && !matches!(
             board,
-            Board::NucleoF411re | Board::NucleoF446re | Board::BluePill
+            Board::NucleoF411re | Board::NucleoF446re | Board::NucleoL476rg | Board::BluePill
         )
     {
         return Err(
-            "--rtt is only supported for RP2040 boards, Nucleo-F411RE, Nucleo-F446RE and Blue Pill"
+            "--rtt is only supported for RP2040 boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG and Blue Pill"
                 .to_string(),
         );
     }

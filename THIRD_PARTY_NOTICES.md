@@ -287,10 +287,15 @@ Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `README.md` lists its STM32F4 files as ST's SVD package v2.0),
 `stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd`,
-`stm32g0/STM32G071.svd` and `stm32l4/STM32L476.svd` are read.
-The corresponding SoC tests and `scripts/gen_lenient_reset_values.py` read
-these files. Shared ST IP tests (`peripheral-ip/st/tests/`) also use SVD
-data. The tests check the models'
+`stm32g0/STM32G071.svd` and `stm32l4/STM32L476.svd` are read. The STM32F411 peripheral tests
+(`soc/stm32f411/tests/`) read the first; the STM32F446 tests
+(`soc/stm32f446/tests/`) and `scripts/gen_lenient_reset_values.py` read the
+F446 file; the
+STM32F103 tests (`soc/stm32f103/tests/`) and the shared ST IP tests
+(`peripheral-ip/st/tests/`) read the second; the STM32G071 tests
+(`soc/stm32g071/tests/`) and the shared ST IP tests read the third; the
+STM32L476 tests (`soc/stm32l476/tests/`) and
+`scripts/gen_lenient_reset_values.py` read the L476 file. The tests check the models'
 register offsets, reset values and writable masks against them. The
 submodule is not part of any crate or build artifact.
 
@@ -374,14 +379,14 @@ reproduced in the Embassy notice below.
 `third_party/stm32l4xx-hal/` is a git submodule pinned to tag `v0.7.1`
 (commit `26e0917e782402251e3eeaef53f1adb4fad22a42`). The Nucleo-L476RG
 fixture compiles the unmodified `irq_button`, `serial`, `serial_dma_us2`,
-`pll_config`, and `pwm` examples against the matching crates.io release.
+`pll_config`, `pwm`, and `adc` examples against the matching crates.io release.
 The upstream Cargo.toml and README.md specify MIT OR Apache-2.0.
 essiun uses the MIT terms reproduced in the Embassy notice below.
 
 ## Embassy STM32L4 examples (MIT OR Apache-2.0)
 
 `board/nucleo-l476rg/tests/firmware-embassy/src/bin/` contains `blinky`,
-`button_exti`, `usart`, and `usart_dma` from `examples/stm32l4` at Embassy
+`button_exti`, `usart`, `usart_dma`, `adc`, and `adc_dma` from `examples/stm32l4` at Embassy
 commit `84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
 `embassy-stm32-v0.6.0`). Each file records its original SHA-256 and any
 changes to pins, clocks, DMA channels, and interrupts. These excerpts use
