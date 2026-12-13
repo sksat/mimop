@@ -11,6 +11,8 @@ impl NucleoL476rgSystem {
         } else {
             brr & 0xffff
         };
+        // No prescaler term: STM32L476 USARTs have no PRESC register (RM0351,
+        // STM32L476.svd), unlike G0/L4+ where the G071 board applies it.
         let rcc = self.system.bus().rcc();
         let kernel = rcc.kernel_hz(id);
         if bit == 0 || kernel == 0 {
