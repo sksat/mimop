@@ -223,12 +223,13 @@ silicon yet (hardware-in-the-loop testing is planned).
   bypass mode. Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
 - LD1, LD2 and LD3 use PB0, PE1 and PB14. B1 drives PC13 high when pressed.
   UART 0 is the ST-LINK virtual COM port on USART3 (PD8/PD9 AF7).
-  `--rtt` scans only the 128 KiB DTCM window at `0x20000000`.
+  `--rtt` scans 128 KiB of DTCM at `0x20000000`, then 512 KiB of AXI SRAM
+  at `0x24000000`.
 - GPIO A–K, USART1/2/3/6, UART4/5/7/8, SysTick and the NVIC are modelled.
   Tests run bare-metal firmware, five stm32h7xx-hal 0.16.0 examples and
   FreeRTOS with the ARM_CM7/r0p1 port.
-- FPv5 single-precision instructions and double-precision register transfers
-  run. Double-precision arithmetic and MPU accesses halt. Memory is always
+- FPv5-D16 executes single-precision instructions and bit-exact
+  double-precision arithmetic. MPU accesses halt. Memory is always
   coherent, so missing cache maintenance can go undetected. EXTI, timers
   and DMA are unmodelled and halt on access in strict mode.
 

@@ -31,7 +31,19 @@ into test firmware to exercise scheduling, exceptions, and deterministic
 virtual time: the RP2040 single-core (`GCC/ARM_CM0` port) and dual-core SMP
 (`ThirdParty/GCC/RP2040` port) and RP2350 (`GCC/ARM_CM33_NTZ/non_secure` port)
 end-to-end tests, and the RP2350 `freertos` workload of the instruction-count
-gate (`perf/icount`), which reuses the RP2350 test firmware. The sources in
+gate (`perf/icount`), which reuses the RP2350 test firmware.
+
+The STM32 board tests and instruction-count workloads also share firmware.
+
+| Test firmware directory | FreeRTOS port | Workload |
+|---|---|---|
+| `board/blue-pill/tests/firmware-freertos` | `GCC/ARM_CM3` | `stm32f103/freertos` |
+| `board/nucleo-f411re/tests/firmware-freertos` | `GCC/ARM_CM4F` | `stm32f411/freertos` |
+| `board/nucleo-f446re/tests/firmware-freertos` | `GCC/ARM_CM4F` | `stm32f446/freertos` |
+| `board/nucleo-g071rb/tests/firmware-freertos` | `GCC/ARM_CM0` | `stm32g071/freertos` |
+| `board/nucleo-h743zi2/tests/firmware-freertos` | `GCC/ARM_CM7/r0p1` | `stm32h743/freertos` |
+
+The sources in these board directories and in
 `soc/rp2040/tests/firmware-freertos/`,
 `soc/rp2040/tests/firmware-freertos-smp/` and
 `soc/rp2350/tests/firmware-freertos/` are written for essiun under MPL-2.0;
