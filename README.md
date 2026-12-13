@@ -35,12 +35,13 @@ builds firmware you can load there.
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
 | STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`, CLI only) |
 | STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
+| STM32H743ZI | Cortex-M7 | Nucleo-H743ZI2 (`nucleo-h743zi2`, CLI only) |
 | STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
 | STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`, CLI only) |
 
 ### Support matrix
 
-The summary below is condensed from DESIGN.md (§6, §10.7–10.9, §14). "Not
+The summary below is condensed from DESIGN.md (§6, §10.7–10.9, §10.13–10.19, §14). "Not
 HIL-verified" means the behaviour follows the datasheet / architecture
 reference and is pinned by tests, but has not been compared against real
 silicon yet (hardware-in-the-loop testing is planned).
@@ -140,7 +141,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   configurations; Non-secure execution, OTP programming and SAU /
   ACCESSCTRL access enforcement (RomFlash runs Secure Arm images);
   HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
-  and `--rtt` (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only).
+  and `--rtt` (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-G071RB /
+  Nucleo-L476RG / Nucleo-H743ZI2 / Blue Pill only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -158,7 +160,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   (USART0 is observed directly); the ADC auto-trigger supports Free Running
   mode only (the timer, comparator and INT0 trigger sources are not
   modelled); the CLI's `--gdb` and `--bmp` debug options are RP2040 only,
-  and `--rtt` is RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only.
+  and `--rtt` is RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-G071RB /
+  Nucleo-L476RG / Nucleo-H743ZI2 / Blue Pill only.
 
 **STM32F411RE / Nucleo-F411RE**
 
@@ -212,6 +215,22 @@ silicon yet (hardware-in-the-loop testing is planned).
   UART4/5, TIM6/7/8/12–14, ADC2/3, GPIOF/G, CAN, SAI, QSPI and FMC, are not
   modelled: an access halts in the default strict mode, and `--mmio lenient`
   turns them into plain registers with their SVD reset values.
+
+**STM32H743ZI / Nucleo-H743ZI2**
+
+- The CLI models rev V silicon and runs Cortex-M7 ELF firmware. The board starts
+  on the 64 MHz HSI and supplies an 8 MHz HSE from the ST-LINK MCO in
+  bypass mode. Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
+- LD1, LD2 and LD3 use PB0, PE1 and PB14. B1 drives PC13 high when pressed.
+  UART 0 is the ST-LINK virtual COM port on USART3 (PD8/PD9 AF7).
+  `--rtt` scans only the 128 KiB DTCM window at `0x20000000`.
+- GPIO A–K, USART1/2/3/6, UART4/5/7/8, SysTick and the NVIC are modelled.
+  Tests run bare-metal firmware, five stm32h7xx-hal 0.16.0 examples and
+  FreeRTOS with the ARM_CM7/r0p1 port.
+- FPv5 single-precision instructions and double-precision register transfers
+  run. Double-precision arithmetic and MPU accesses halt. Memory is always
+  coherent, so missing cache maintenance can go undetected. EXTI, timers
+  and DMA are unmodelled and halt on access in strict mode.
 
 **STM32G071RB / Nucleo-G071RB**
 
@@ -409,6 +428,7 @@ essiun run firmware.elf --board arduino-uno
 essiun run firmware.elf --board nucleo-f411re
 essiun run firmware.elf --board nucleo-f446re
 essiun run firmware.elf --board nucleo-l476rg
+essiun run firmware.elf --board nucleo-h743zi2
 essiun run firmware.elf --board blue-pill
 
 # Save at a tick boundary, then resume from the board recorded in the state file
@@ -421,8 +441,11 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB (RP2040 boards only), or read RTT / defmt logs (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-L476RG / Blue Pill only)
+# Debug with GDB / LLDB (RP2040 boards only)
 essiun run firmware.elf --gdb 1234
+
+# Read RTT / defmt logs on RP2040, Blue Pill, Nucleo-F411RE,
+# Nucleo-F446RE, Nucleo-G071RB, Nucleo-L476RG or Nucleo-H743ZI2
 essiun run firmware.elf --rtt
 
 # CI assertion check
@@ -662,15 +685,17 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
-| [`essiun-stm32-mainline`](https://crates.io/crates/essiun-stm32-mainline) | Shared STM32 Mainline (Cortex-M3/M4) SoC glue: NVIC, SCS, exception delivery, CPU bus view |
+| [`essiun-stm32-mainline`](https://crates.io/crates/essiun-stm32-mainline) | Shared STM32 Mainline (Cortex-M3/M4/M7) SoC glue: NVIC, SCS, exception delivery, CPU bus view |
 | [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
 | [`essiun-stm32f446`](https://crates.io/crates/essiun-stm32f446) | STM32F446 Cortex-M4F SoC emulator |
+| [`essiun-stm32h743`](https://crates.io/crates/essiun-stm32h743) | STM32H743 Cortex-M7 SoC emulator |
 | [`essiun-stm32f103`](https://crates.io/crates/essiun-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
 | [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
 | [`essiun-stm32l476`](https://crates.io/crates/essiun-stm32l476) | STM32L476 Cortex-M4F SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
 | [`essiun-nucleo-f446re`](https://crates.io/crates/essiun-nucleo-f446re) | Nucleo-F446RE board profile |
+| [`essiun-nucleo-h743zi2`](https://crates.io/crates/essiun-nucleo-h743zi2) | Nucleo-H743ZI2 board profile |
 | [`essiun-blue-pill`](https://crates.io/crates/essiun-blue-pill) | Blue Pill board profile |
 | [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
 | [`essiun-nucleo-l476rg`](https://crates.io/crates/essiun-nucleo-l476rg) | Nucleo-L476RG board profile |

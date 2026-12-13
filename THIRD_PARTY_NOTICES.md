@@ -286,18 +286,13 @@ its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `README.md` lists its STM32F4 files as ST's SVD package v2.0),
-`stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd`,
-`stm32g0/STM32G071.svd` and `stm32l4/STM32L476.svd` are read. The STM32F411 peripheral tests
-(`soc/stm32f411/tests/`) read the first; the STM32F446 tests
-(`soc/stm32f446/tests/`) and `scripts/gen_lenient_reset_values.py` read the
-F446 file; the
-STM32F103 tests (`soc/stm32f103/tests/`) and the shared ST IP tests
-(`peripheral-ip/st/tests/`) read the second; the STM32G071 tests
-(`soc/stm32g071/tests/`) and the shared ST IP tests read the third; the
-STM32L476 tests (`soc/stm32l476/tests/`) and
-`scripts/gen_lenient_reset_values.py` read the L476 file. The tests check the models'
-register offsets, reset values and writable masks against them. The
-submodule is not part of any crate or build artifact.
+`stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd`, `stm32g0/STM32G071.svd`,
+`stm32l4/STM32L476.svd` and `stm32h7/STM32H743.svd` are read. Each SoC's tests
+read the corresponding file to check register offsets, reset values and other
+register properties. The shared ST IP tests (`peripheral-ip/st/tests/`) also
+read the F103 and G071 files. `scripts/gen_lenient_reset_values.py` reads the
+F446, L476 and H743 files, among others, to generate reset values for lenient
+MMIO. The submodule is not part of any crate or build artifact.
 
 ## STM32_open_pin_data (BSD-3-Clause)
 
@@ -315,6 +310,9 @@ the modelled alternate functions and the board wiring.
 The Nucleo-L476RG tests read `mcu/STM32L476R(C-E-G)Tx.xml` and
 `boards/B40_Nucleo_NUCLEO-L476RG_STM32L476RG_Board_AllConfig.ioc` for
 the LQFP64 pins, alternate signals and board wiring.
+The Nucleo-H743ZI2 tests read `mcu/STM32H743ZITx.xml` and
+`boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc`
+to verify the LQFP144 pin positions and the board wiring.
 The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
 not part of any published crate or build artifact.
 
@@ -391,6 +389,16 @@ commit `84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
 `embassy-stm32-v0.6.0`). Each file records its original SHA-256 and any
 changes to pins, clocks, DMA channels, and interrupts. These excerpts use
 the MIT terms reproduced below.
+
+## stm32h7xx-hal (0BSD)
+
+`third_party/stm32h7xx-hal/` is a git submodule of
+<https://github.com/stm32-rs/stm32h7xx-hal> pinned to tag `v0.16.0`
+(commit `6c76647ed912a8606b18adcbaa6d90a854b088c2`). The Nucleo-H743ZI2
+tests build `blinky`, `serial`, `gpio_with_input`, `rcc` and `reset_reason`
+directly from the submodule as test firmware only. The examples are not
+included in any published crate. The upstream license is in
+`third_party/stm32h7xx-hal/LICENSE-0BSD.txt`.
 
 ## Embassy STM32G0 examples (MIT OR Apache-2.0)
 

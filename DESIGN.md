@@ -1346,6 +1346,14 @@ Ir / tick (icount gate の container、Ryzen 7 3700X、6712358 の形 → C。�
 
 したがって、整数の loop の Ir を戻すという目標は達していない。C を入れれば gate の Ir は戻るが (e586581 から +1.1% のままの rp2350 freertos と、後退する stm32f411 embassy_blinky を除く)、実時間の利得は示せず、Zen 4 では遅くなることがあり、`.wasm` は +4.2% になる。6712358 の形のままにすれば、67da391 で受け入れた Ir の後退 (+1.3〜2.8%) が残る。どちらを選ぶかはユーザーの判断を待ち、それまでは main を 6712358 の形のままにする。§10.13 の他の 2 つの構造的な候補、loop に inline する命令ごとの本体を小さくすること (計画の 2.) と、decode 時の表現で分岐を減らすこと (`Reg` 型など) は、まだ試していない。どちらも fused loop の本体のレジスタ割り当ての感度そのものを下げる変更で、C のような instance の切り替えを要らなくする候補である。試すときは、Ir に加えて両方の CPU の実時間で判断する。
 
+**Cortex-M7 profile (2026-12-13)**: `cpu/cortex-m/src/mainline/cortex_m7.rs` の `CortexM7` は `MainlineArch::V7EM` と `FpExtension::FPv5Dp` の組である。M4F と同じく Armv8-M の命令群 (SG、BXNS / BLXNS、TT、acquire / release、Non-secure の特殊 register) を退け、FPv5 の単精度の追加命令 (VSEL、VMAXNM / VMINNM、VRINT 系、VCVT{A,N,P,M}) は通す。D register の転送も実行する。
+
+倍精度は設計レビューの案 2 を採った。演算結果、丸め、FPSCR の例外 flag を検証するには倍精度用の fixture と sweep が別に要るため、演算の実装は stage 2 に回す。stage 1 でも、定義済みの FPv5-D16 倍精度データ処理命令を予約符号と区別する。decoder が `Undefined` を返す符号のうち、`is_unmodelled_defined_for::<CortexM7>` が該当すると判定したものは、IT 条件が偽なら読み飛ばし、CPACR が CP10 / CP11 の使用を許さなければ NOCP、実行する場合に限って PC と理由を示して `UnmodelledInstruction` で停止する。CP11 の予約符号は UNDEFINSTR、CP9 を含む未搭載の coprocessor への命令は NOCP のままである。
+
+`cpu/cortex-m/tests/fixtures/profile/mainline_admission.toml` に m7 列と `arm-none-eabi-as` で照合した倍精度の例を加えた。`soc/rp2350/tests/decoder_match_full.rs` の `exhaustive_profile_admission_oracle` は Thumb-16 / Thumb-32 の全符号について、M4F の期待値から FPv5 単精度の追加分だけを戻して M7 の decode と比較する。`exhaustive_fpv5_d16_data_processing` は CP10 / CP11 のデータ処理領域を走査し、単精度から倍精度への変換も含め、停止対象の判定を独立の mask 表と突き合わせる。これは命令の採否の検査で、演算結果の検査は含まない。
+
+**STM32 のメモリ配置**: 0 番地に ITCM を置く H743 (§10.19) に合わせ、`soc/stm32-mainline/src/bus.rs` の `MainlineBus` に bit-band の有無 (`BIT_BAND`)、通常のメモリかどうかの判定 (`ordinary_memory` は先頭アドレス、`normal_memory` は幅を含む)、flash への store を判定する窓 (`FLASH_STORE_BASE` / `FLASH_STORE_SIZE`)、ELF segment の配置 (`load_segment`)、起動 vector の取得先 (`BOOT_VECTOR_BASE`) を持たせた。既定実装は従来の F1 / F4 の配置 (0 番地に flash の alias、SRAM は 1 窓、bit-band あり) とした。SRAM の窓の既定の判定は、L476 の SRAM2 の別名 (§10.18) を扱う `sram_offset` を通す。変更前後で F411、F446、F103 の最適化後の read / write / probe の生成コードが命令単位で一致することを確認した。
+
 ### 10.14 STM32F411 SoC 仕様と Nucleo-F411RE
 
 STM32F411 (Nucleo-F411RE) の最初の E2E は、HSI 16 MHz のまま PA5 を点滅させ、USART2 (PA2 / PA3、AF7) で送信する最小の bare-metal firmware とする (2026-12-05 の設計レビューで合意)。先にその E2E に要る周辺と MMIO バスを `soc/stm32f411` (`essiun-stm32f411`) に置き、続いて CPU を接続し、board crate `board/nucleo-f411re` (`essiun-nucleo-f411re`) と CLI の `--board nucleo-f411re` を加えた。E2E は `board/nucleo-f411re/tests/board_e2e.rs` (firmware は同じ directory の `firmware/hello.s`、testkit の `build_m4_asm` で test 時に build する) と `cli/tests/cli_nucleo.rs` にある。
@@ -1603,6 +1611,73 @@ APB2 タイマと ADC を加えた直後は busy_loop `run_until` 131.24、`step
 `perf/icount-baseline.toml` には C / asm のファームウェアを使う busy_loop、call_loop、hello_sleep、stop2_wake、freertos を pinned container で加えた。embassy_blinky と hal_serial は Rust のファームウェアで、手元の container で作ると CI と fingerprint が一致しない (既存の F411 / G071 の Rust workload も同じ環境では FirmwareChanged になる)。この 2 つは CI の `icount-report` から基準値を取る。
 
 L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run_until` で +3.9% (101.86 → 105.86、102.45 → 106.46)、`step_one` で +1.7% 増える。共有 crate の変更だけを含む commit (`essiun-icount` に L476 を加える前) では値は変わらず、増分は F411 の `run_slices` に inline された `decode_cache.rs` (+4.8M Ir) と `bool.rs` (+3.2M Ir) に出る。Mainline の generic code の instance が増えて LLVM の inline 判断が変わった codegen の副作用で、emulator の処理量は変わっていない。F411 / F446 の freertos も +0.4% / +0.8% (11.39 → 11.43、11.44 → 11.54) 増える。局所的な inline 指定では直さず、F411 系の fused loop を構造的に見直す際に扱う。これらの値と、同じ測定で下がった F103 の値で基準値を更新した。
+
+### 10.19 STM32H743 SoC 仕様と Nucleo-H743ZI2
+
+`essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。
+
+**メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
+
+| 領域 | 先頭アドレス | 容量 |
+|---|---|---|
+| ITCM | 0x0000_0000 | 64 KiB |
+| flash | 0x0800_0000 | 2 MiB |
+| DTCM | 0x2000_0000 | 128 KiB |
+| AXI SRAM | 0x2400_0000 | 512 KiB |
+| SRAM1 / 2 / 3 (D2) | 0x3000_0000 / 0x3002_0000 / 0x3004_0000 | 128 / 128 / 32 KiB |
+| SRAM4 (D3) | 0x3800_0000 | 64 KiB |
+| backup SRAM | 0x3880_0000 | 4 KiB |
+
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や保持条件はモデル化しない。system reset では backup SRAM を含む RAM を 0 で埋める。
+
+**時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
+
+SCS は FPv5-D16 の MVFR0〜2 (0x1011_0221、0x1200_0011、0x0000_0040) と L1 cache の構成を返す。I / D とも 16 KiB、line は 32 byte で、CSSELR に従い CCSIDR を D (4-way、0xF00F_E019) と I (2-way、0xF01F_E009) で切り替える。CCR.IC / DC は読み書きできるが cache 自体はモデル化せず、メモリは常に coherent とする。set / way または MVA を指定する保守操作 (PM0253 §4.8) は no-op である。emulator の decode cache は毎回 fetch した halfword を照合するので、自己書き換え後の命令も直ちに見える。したがって自己書き換えコードや、今後 DMA を通したときの DMA buffer で clean / invalidate を忘れた firmware が、実機では古い内容を読むのにここでは動くことがある。MPU 属性と CPU / DMA の書き込み、保守操作を追う整合性検査は将来の診断機能の候補とする。
+
+stage 1 では MPU を実装しない。`MPU_RAZ_WI = false` とし、MPU register のアクセスは lenient でも PC と理由を示して停止する。CubeH7 の `MPU_Config` を使う firmware は対象外である。
+
+**電源と flash** (RM0433 §§6.8.4、6.8.6、§4): PWR_CR3 の初期値は 0x46 で、最初の書き込みで LDOEN / BYPASS を固定し SCUEN を落とす。外部電源の bypass と無効な組合せは停止する。LDO の設定を受け付けると CSR1.ACTVOSRDY が立つ。これと D3CR.VOS の書き込みで立つ D3CR.VOSRDY は別の待ち条件で、いずれも書き込み時に確定する。VOS0 には VOS1 にしてから RCC_APB4ENR.SYSCFGEN を立て、SYSCFG_PWRCR.ODEN を立てて入る。ODEN 中は D3CR.VOS を VOS1 に保ち、ODEN の解除や SYSCFG の reset で VOS1 の上限を再検査する。
+
+CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上限を検査し、超過で停止する。下表はモデルの値 (MHz、DS12110、RM0433 Rev 8 Table 17、要確認)。右列は LATENCY = 0 から順に並べ、末尾以降は最後の値を使う。例えば VOS1 の CPU 400 MHz、HCLK 200 MHz には LATENCY が 2 以上要る。ACR の reset 値は 0x37 (LATENCY = 7) で、WRHIGHFREQ は読み戻しだけである。
+
+| scale | CPU 上限 | HCLK 上限 | LATENCY ごとの HCLK 上限 |
+|---|---|---|---|
+| VOS0 | 480 | 240 | 70、140、185、225、240 |
+| VOS1 | 400 | 200 | 70、140、210 |
+| VOS2 | 300 | 150 | 55、110、165、225 |
+| VOS3 | 200 | 100 | 45、90、135、180、225 |
+
+**RCC** (RM0433 §8): reset 時は HSI 64 MHz で、HSIDIV、CSI、基板からの HSE、整数 PLL1 と D1 / D2 / D3 の分周器、周辺の clock gate と reset を扱う。発振と lock は即時とし、HSE が無いか HSEBYP が配線と違えば ready にならず、切替要求 SW に対して SWS は元のままとなる。PLL1 は入力源と DIVM1 ≠ 0、PLL1RGE に対応する基準周波数 (1〜2、2〜4、4〜8、8〜16 MHz)、VCO (wide 192〜960 MHz、medium 150〜420 MHz)、P = DIVP1 + 1 が 1 または偶数であることを検査する。PLL2 / 3 の起動と、FRACN1 が非 0 の fractional PLL1 の有効化で停止する。
+
+USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578SEL (残り 6 個) で選ぶ。前者は PCLK2、後者は PCLK1 が既定で、ほかに HSI、CSI を選べる。未対応の選択で使用すると停止する。分周後の Hz を丸めてから割ると frame ごとの誤差が累積するため、CPU clock との比は有理数で渡す。
+
+LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き込みには PWR_CR1.DBP を要し、基板に水晶があれば LSEON で直ちに LSERDY が立つ。LSE bypass では ready にならず、LSECSS の有効化では停止する。RTCSEL は最初の非 0 の選択を backup domain reset まで固定する。system reset では BDCR を保つ。RCC_RSR は電源投入時に POR / BOR / PIN / D1 / D2 / CPU の flag が立ち、system reset で PIN / CPU、software reset ならさらに SFT を加え、RMVF で一括 clear する。
+
+**周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6 と UART4 / 5 / 7 / 8、その割り込みを扱う。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。
+
+EXTI、SYSCFG の EXTICR、TIM / LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA、MDMA、DMA2D、LPUART1、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、FMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+
+**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。共通の LED 表示は LD1、`leds()` は 3 個をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling で読む。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB のみを走査する。Web UI にはまだ載せない。
+
+**検証**: SoC の契約テストはメモリ窓、ELF、SCS、NVIC、SysTick、例外、各周辺、sleep と IRQ、早送り、一括実行と step の等価性、保存形式と復元を検査する。`soc/stm32h743/tests/svd_conformance.rs` は STM32H743.svd と周辺の base、IRQ の実装位置、優先度 bit 数、register の reset 値などを照合する。family SVD との差は同ファイルの `exception` 表に集めた。例えば SVD のコアは r0p1 で、ここでは r1p1 を使う。ほかに rev V の DBGMCU_IDC、PWR_CR3、安定後の RCC_CR、電源投入時の RSR、FLASH_CR1、SYSCFG の package / boot と ODEN、GPIO の SWJ と端子の bias による差がある。基板の `pin_data_conformance.rs` は STM32_open_pin_data の STM32H743ZITx.xml と NUCLEO-H743ZI2 の .ioc で端子位置と配線を照合する。
+
+bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1 400 / 480 MHz への切替、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、FPv5 単精度と倍精度の停止、strict / lenient、保存再開を通す。stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` を使う。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使う task で PendSV の lazy stacking を観測し、VCP の出力、`step_one` と `run_until` の snapshot と保存結果を照合する。
+
+**要確認** (以下は実装で仮定した値):
+
+- Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
+- rev V の ICTR.ITLINESNUM = 4、SVD に無い SYST_CALIB = 60000 (480 MHz / 8 の 1 ms 分、SKEW = NOREF = 0)、reset 時の VTOR が起動先の 0x0800_0000 に従うこと、LQFP144 の SYSCFG_PKGR = 2。
+- RCC_CSICFGR の reset 値 0x2000_0000 と trim 幅 6 bit、PLL1P の 1 分周の例外と rev V の wide VCO 範囲 (RM0433 Rev 8)。
+- VOS0 で ACTVOS が VOS1 の符号を保つこと、上表の VOS 別 CPU / HCLK 上限 (DS12110 rev V) と LATENCY 別 AXI 上限 (RM0433 Rev 8 Table 17)、FLASH_CR1 の reset 値 0x31 (CR2 と同じとした)。
+
+**stage 2 以降**:
+
+- FPv5-D16 の倍精度演算と fixture、sweep。PMSAv7 MPU (16 region) の命令 fetch・データアクセスの権限検査と MemManage fault。
+- EXTI と SYSCFG EXTICR による B1 割り込み。TIM は embassy-stm32 の time driver に要るため、Embassy の例も stage 2 に回す。
+- DMA1 / 2 は F4 の stream engine を再利用し、CHSEL は持たせず、DMAMUX1 の channel 0〜7 を DMA1、8〜15 を DMA2 に接続する。DMA1 / 2 から ITCM / DTCM へは届かず、転送を試みたら transfer error にする。
+- BDMA と DMAMUX2 (到達できる RAM は SRAM4 と backup SRAM のみ)、TCM にも届く MDMA。
+- PLL2 / 3 と fractional PLL、flash の書き込み・消去、RTC。
+- Web UI への対応、rev Y の別 silicon profile、H743 用 icount workload と baseline の追加、性能の計測と改善。
 
 ## 11. CLI ツール
 
