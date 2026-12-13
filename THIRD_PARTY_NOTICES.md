@@ -286,14 +286,11 @@ its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `README.md` lists its STM32F4 files as ST's SVD package v2.0),
-`stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd` and
-`stm32g0/STM32G071.svd` are read. The STM32F411 peripheral tests
-(`soc/stm32f411/tests/`) read the first; the STM32F446 tests
-(`soc/stm32f446/tests/`) and `scripts/gen_lenient_reset_values.py` read the
-F446 file; the
-STM32F103 tests (`soc/stm32f103/tests/`) and the shared ST IP tests
-(`peripheral-ip/st/tests/`) read the second; the STM32G071 tests
-(`soc/stm32g071/tests/`) and the shared ST IP tests read the third. The tests check the models'
+`stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd`,
+`stm32g0/STM32G071.svd` and `stm32l4/STM32L476.svd` are read.
+The corresponding SoC tests and `scripts/gen_lenient_reset_values.py` read
+these files. Shared ST IP tests (`peripheral-ip/st/tests/`) also use SVD
+data. The tests check the models'
 register offsets, reset values and writable masks against them. The
 submodule is not part of any crate or build artifact.
 
@@ -310,6 +307,9 @@ pins and signals; the Nucleo-F446RE tests read only
 `mcu/STM32F446R(C-E)Tx.xml`, `mcu/IP/GPIO-STM32F446_gpio_v1_0_Modes.xml` and
 `boards/A42_Nucleo_NUCLEO-F446RE_STM32F446RE_Board_AllConfig.ioc` to verify
 the modelled alternate functions and the board wiring.
+The Nucleo-L476RG tests read `mcu/STM32L476R(C-E-G)Tx.xml` and
+`boards/B40_Nucleo_NUCLEO-L476RG_STM32L476RG_Board_AllConfig.ioc` for
+the LQFP64 pins, alternate signals and board wiring.
 The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
 not part of any published crate or build artifact.
 

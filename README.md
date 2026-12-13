@@ -36,6 +36,7 @@ builds firmware you can load there.
 | STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`, CLI only) |
 | STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
 | STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
+| STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`, CLI only) |
 
 ### Support matrix
 
@@ -242,6 +243,17 @@ silicon yet (hardware-in-the-loop testing is planned).
   generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the
   USART synchronous/smartcard/IrDA/LIN/RS485/auto-baud modes halt as
   unsupported.
+
+**STM32L476RG / Nucleo-L476RG**
+
+- The Cortex-M4F boots from 4 MHz MSI and supports PLL operation up to
+  80 MHz with voltage and flash latency checks. The board has 1 MiB flash,
+  96 KiB SRAM1 and 32 KiB SRAM2.
+- LD2 uses PA5, B1 uses PC13, and the ST-LINK VCP uses USART2 on PA2/PA3.
+  The 32.768 kHz LSE can clock LPUART1 during Stop2. GPIO EXTI can wake
+  Stop0, Stop1 and Stop2.
+- The [SoC model](soc/stm32l476/) includes USART1–3, LPUART1, TIM2–7
+  and DMA1/2 with CSELR. ADC, watchdogs, Standby and Shutdown are unsupported.
 
 **STM32F103C8 / Blue Pill**
 
@@ -653,11 +665,13 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-stm32f446`](https://crates.io/crates/essiun-stm32f446) | STM32F446 Cortex-M4F SoC emulator |
 | [`essiun-stm32f103`](https://crates.io/crates/essiun-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
 | [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
+| [`essiun-stm32l476`](https://crates.io/crates/essiun-stm32l476) | STM32L476 Cortex-M4F SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
 | [`essiun-nucleo-f446re`](https://crates.io/crates/essiun-nucleo-f446re) | Nucleo-F446RE board profile |
 | [`essiun-blue-pill`](https://crates.io/crates/essiun-blue-pill) | Blue Pill board profile |
 | [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
+| [`essiun-nucleo-l476rg`](https://crates.io/crates/essiun-nucleo-l476rg) | Nucleo-L476RG board profile |
 | [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
 | `essiun-testkit` | Shared test helpers and fixtures (not published) |
 | [`essiun-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |

@@ -604,6 +604,8 @@ essiun/
   nucleo-f411re/  # ST Nucleo-F411RE ボードプロファイル
   stm32g071/      # STM32G071 SoC エミュレーション (Cortex-M0+、G0 周辺)
   nucleo-g071rb/  # ST Nucleo-G071RB ボードプロファイル
+  stm32l476/      # STM32L476 SoC エミュレーション (Cortex-M4F、L4 周辺、Stop0〜2)
+  nucleo-l476rg/  # ST Nucleo-L476RG ボードプロファイル
   circuit/        # SoC 非依存の外部回路モデル
   wave/           # 入力の適用と VCD 記録
   scenario/       # 決定的なシナリオ実行 (essiun-scenario)
@@ -615,7 +617,7 @@ essiun/
   web/src/        # React フロントエンド
 ```
 
-依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← stm32f411/ ← nucleo-f411re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `circuit/` は SoC 非依存。
+依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← stm32f411/ ← nucleo-f411re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `core/ ← stm32l476/ ← nucleo-l476rg/`, `circuit/` は SoC 非依存。
 
 ### 10.3 BoardSystem trait (観測 API) と DebugTarget trait (デバッグ制御 API)
 
@@ -1372,7 +1374,7 @@ E2E firmware は USART2 の TC を待ってから割り込みなしの SysTick �
 
 周辺と MMIO バスの仕様:
 
-ST の周辺 IP のうち複数の STM32 で使い回す engine は `essiun-st-ip` (`peripheral-ip/st`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`usart_v2` (ISR / ICR / RDR / TDR 型)、`gpio` (MODER 型)、`gpio_f1` (CRL / CRH 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller)、`dma_channel` (channel 型 controller)、`dmamux` と byte lane の `merge` である。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
+ST の周辺 IP のうち複数の STM32 で使い回す engine は `essiun-st-ip` (`peripheral-ip/st`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`usart_v2` (ISR / ICR / RDR / TDR 型)、`gpio` (MODER 型)、`gpio_f1` (CRL / CRH 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller)、`dma_channel` (channel 型 controller)、`dma_cselr`、`dmamux` と byte lane の `merge` である。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
 
 instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の集合と配列順 (`ALL` / `index`)、base address、RCC の識別子、APB の選択 (`TimId::apb2`)、instance ごとの能力表 (`TimInstance` / `GpioPortInstance` の実装: 実装されたレジスタ bit、OR による TI の remap、GPIO の power-on 値と bond された pad) である。engine は `Tim<I: TimInstance>` / `GpioPort<P: GpioPortInstance>` のように instance 型で generic にし、instance の variant を名指ししない。状態は従来どおり instance の id を保存するので、F411 の state のバイト列は変わらない。`essiun_stm32f411::{usart, gpio, tim, dma}` は `essiun_st_ip` の同名 module を re-export し、`Tim = Tim<TimId>` と `GpioPort = GpioPort<PortId>` の alias で公開 path と `TimId::base` などの method を保つ。SoC glue が使う engine の口 (`DmaPort`、`validate_start`、`service`、各 `valid_saved_state` など) は文書化した公開 API とし、DMA stream の cursor のような engine 内部の状態は公開しない。RCC、PWR、FLASH interface、ADC、EXTI、SYSCFG / AFIO、IRQ と DMA request の配線、clock、bus decode は family ごとに SoC crate で実装する。切り出し前後の icount gate を同じ container で比べると、F411 の hal_tim_delay は TIM の register mask を能力表から引くようになって 1.3% 減り、freertos は +0.003%、他の workload は同一だった (数値は commit message に記録)。
 
@@ -1384,7 +1386,7 @@ instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の�
 | F446 | `gpio` (GPIOA〜H) | `usart` (v1、USART3 / UART4 / 5 を追加) | `tim` + F446 の能力表 (TIM6 / 7 の基本 timer、TIM8、TIM12〜14 を追加) | `dma` (stream) | F4 共通の EXTI、RCC は SoC |
 | G071 | `gpio` (reset 値・AF 数は能力表) | `usart_v2` (ISR / ICR / RDR / TDR、FIFO、LPUART も同じ型で能力差を持つ)。共有するのは frame の時刻計算と host transcript | `tim` + G0 の能力表 (TIM6 / 7、TIM14〜17 を追加) | `dma_channel` + `dmamux` (別 block) | G0 型 EXTI (RPR / FPR、EXTICR) と RCC は SoC |
 | F103 | `gpio_f1` (実装済み)。AFIO は SoC 側 (`soc/stm32f103/src/afio.rs`) | `usart` (実装済み、OVER8 / ONEBIT は SoC 側で RAZ/WI) | `tim` + F1 の能力表 (TIM1〜4 実装済み) | `dma_channel` (DMA1 の 7 channel 実装済み、固定の request 表、DMAMUX なし) | F4 と同じ register 配置の EXTI (選択は AFIO_EXTICR)、RCC は SoC |
-| L4 | `gpio` (BRR / ASCR は能力表) | `usart_v2` + LPUART | `tim` + L4 の能力表、LPTIM は新規 | `dma_channel` (CSELR で request 選択、L4+ は `dmamux`) | 2 bank の EXTI、低電力 mode を含む RCC / PWR は SoC |
+| L476 | `gpio` (ASCR は SoC 側) | `usart_v2` (USART1〜3 / LPUART1、FIFO と PRESC なし) | `tim` + L4 の能力表 (TIM2〜7) | `dma_channel` + `dma_cselr`、要求表は SoC | 2 bank の EXTI、RCC / PWR と Stop0〜2 は SoC |
 | H7 | `gpio` | `usart_v2` (FIFO・prescaler 付き) + LPUART | `tim` + H7 の能力表、LPTIM | DMA1 / 2 は `dma` (stream) を DMAMUX1 経由で使う。BDMA は `dma_channel` + DMAMUX2 を候補とし、MDMA は新規 | CPU ごとの mask と D1〜D3 domain を持つ EXTI / RCC は SoC。CPU は Cortex-M7 |
 
 DMA は `dma.rs` が register bank、開始時の検査と level-driven の転送 engine を持ち、bus の機能 (controller の clock gate、request の level、1 item の転送、IRQ の dirty) は `DmaPort` trait 越しに使う。F411 固有の request 対応表 (RM0383 Table 27 / 28) は SoC glue の `dma_map.rs` に置き、bus が `DmaPort` を実装する。PWR は F411 の電源制御 block なので `soc/stm32f411` に残す。
@@ -1545,6 +1547,30 @@ F446 の値 (RM0390、`third_party/cmsis-svd-stm32/stm32f4/STM32F446.svd`、STM3
 | F411 hal_tim_delay | 407,580 | 405,383 | 401,436 |
 
 F446 の新しい workload は busy_loop `run_until` 102.45 Ir/tick、`step_one` 274.23 Ir/step、embassy_blinky (180 MHz、TIM4 と WFE) 0.041 Ir/tick、freertos 11.44 Ir/tick (F411 は 11.34) である。F446 の `step_one` が F411 (271.23) より 3 Ir 多い差のうち 2 Ir は、境界ごとの NVIC 走査が 4 word (97 slot) になる分である (Callgrind の `nvic.rs` 行が 3.0M → 4.0M Ir / 500k step)。busy_loop の ELF は F411 と byte 一致する。
+
+### 10.18 STM32L476 SoC 仕様と Nucleo-L476RG
+
+`essiun-stm32l476` (`soc/stm32l476`) は RM0351 Rev 9、DS10198 と STM32L476.svd に基づいて STM32L476RG を模擬する。CPU は `essiun-cortex-m` の Cortex-M4F で、SCS / NVIC、例外配送、実行ループと ELF 読み込みには `essiun-stm32-mainline` を使う。BASEPRI、優先度のグループ分け、浮動小数点コンテキストの扱いが異なるため、G071 の v6-M 用の接続処理は共有しない。1 命令を HCLK の 1 tick とする。
+
+- メモリは flash 1 MiB (0x0800_0000、起動時に 0 番地にも見える)、SRAM1 96 KiB (0x2000_0000)、SRAM2 32 KiB である。SRAM2 の 0x1000_0000 と 0x2001_8000 は同一の記憶領域を指す。ELF、CPU、DMA、fault injection は両方の窓で同じ内容を観測する。RTT は SRAM1 から連続する 128 KiB を走査する。
+- RCC は reset 時に MSI 4 MHz を選ぶ。CR.MSIRGSEL が 0 なら CSR.MSISRANGE、1 なら CR.MSIRANGE で周波数を決める。発振器の起動と電圧の安定には固定の仮想時間を使う。MSI の自動校正には LSE ready が必要で、周波数は公称値を使う。
+- クロックの切り替えや分周比の変更が有効になる時点、PWR / FLASH の設定変更時と Stop 復帰時に上限を検査する。SYSCLK の上限は VOS range 1 で 80 MHz、range 2 で 26 MHz、LPR 時は 2 MHz である。FLASH_ACR.LATENCY は HPRE 適用後の HCLK で判定する (RM0351 §3.3.3 Table 12)。80 MHz には range 1 と 4 wait states が必要である。違反時は停止し、命令の実行時間には wait state を加算しない。
+- `essiun-st-ip` の `gpio`、`usart_v2`、`tim` を共有する。既存 SoC の保存バイト列を変えないため、GPIO の ASCR は L476 の bus が保持する。EXTI は 2 bank のマスク、SYSCFG_EXTICR、GPIO の PR1 と直結の serial wake line を扱うため SoC 内に置く。USART1〜3 と LPUART1 は RCC_CCIPR で選んだクロックと pad の AF に従う。TIM2〜7 のうち TIM2 / 5 は 32 bit、TIM6 / 7 は基本タイマである。
+- DMA1 / 2 は各 7 channel で、`essiun-st-ip` の `dma_channel` と `dma_cselr` を使う。CSELR の 4 bit ごとの選択値を周辺の要求線に対応付ける表は SoC の `dma_map` に置く (RM0351 §11)。C_S=0 も有効な選択値なので、未接続の組み合わせと区別する。USART2 の RX / TX は DMA1 の channel 6 / 7 で、いずれも C_S=2 を使う。
+
+**低消費電力モード**　SCR.SLEEPDEEP を設定して WFI / WFE で眠るとき、PWR_CR1.LPMS に応じて SoC の電源状態を Stop0 / 1 / 2 にする。仮想時間の単位は移行直前の HCLK 周期に保つ。`run_until` は次の有効なイベントまたは指定時刻まで進む。SysTick、APB タイマ、DMA、クロックが止まったシリアル転送は進めず、復帰時刻を起点に残り時間から再開する。停止中の経過分をまとめて実行することはない。
+
+GPIO EXTI の割り込みやイベントに加え、UESM を設定した受信器は LSE または HSI16 の要求で動作し、WUS で start bit または RXNE を選べる。Stop0 / 1 は USART1〜3 と LPUART1、Stop2 は LPUART1 のみがシリアル復帰に対応する。復帰時は RCC_CFGR.STOPWUCK に従って従前の range の MSI または HSI16 を選び、PLL は停止する。発振器と電源の再起動時間は 0 とする。LPR 中の Stop2、Standby、Shutdown は未対応として停止する。
+
+ADC、TIM1 / 8 / 15〜17、LPTIM、UART4 / 5、I2C、SPI、RTC、watchdog など未実装の周辺は strict で停止する。lenient では SVD の reset 値から始め、初回アクセスを警告する。flash の書き換え、補助 PLL、メモリの remap も未対応である。
+
+**ボードと保存状態**　`essiun-nucleo-l476rg` (`board/nucleo-l476rg`) は UM1724 の MB1136 に従う。LD2 は PA5 の active high、B1 は外部 pull-up 付き PC13 の active low、ST-LINK VCP は USART2 の PA2 TX / PA3 RX (AF7) である。PC14 / PC15 に X2 (LSE 32.768 kHz) があり、ST-LINK MCO は solder bridge に依存するため HSE は無しとする。GPIO snapshot は PA0 = 0 … PD15 = 63 の u64 で、実装端子は PA、PB、PC の全端子と PD2 のみである。PH0 / PH1 は範囲外で、`pin_by_name` もこの窓内で bond された端子だけを返す。
+
+SoC (`essiun-stm32l476`) と board (`nucleo-l476rg`) はそれぞれ schema 1 を使う。CPU、メモリ、電源状態、周辺のイベント、lenient MMIO と通信履歴に加え、board は外部 GPIO 駆動、B1、次の RX 開始時刻を保存する。fingerprint の対象は SoC 単体では flash 全体、board では読み込んだ ELF である。ARM register、flash、SRAM1 / 2 の XOR と USART2 RX の framing / parity / noise / break に対応し、watchdog reset と DMA fault は未対応である。
+
+CLI の `--board nucleo-l476rg` は ELF、run / check、faults、scenario、`--save-state` / `--load-state`、`--mmio lenient` に対応する。Web UI には未接続である。bare-metal E2E は `hello` (MSI と USART2 の frame 時刻)、`pll80` と `low_latency` (80 MHz と待ち時間不足)、`irq` (SysTick / TIM6 と LD2 の edge)、`dma` (TX 完了 IRQ と RX echo)、`exti` (B1 と EXTI15_10)、`stop2` (SysTick の停止と B1 復帰時の MSI)、`lpuart` (PC1 TX / PC0 RX、AF8、LSE 9600 baud と Stop2 からの RX 復帰) を検査する。
+
+icount は busy_loop、call_loop、hello_sleep、40,000 tick ごとにホストが B1 を押す stop2_wake を使う。性能値は pinned container で計測して追記する。
 
 ## 11. CLI ツール
 
