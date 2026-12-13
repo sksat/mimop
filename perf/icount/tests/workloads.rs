@@ -10,6 +10,7 @@ fn tiny_native_runs() {
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
             || e.contains("missing third_party/stm32g0xx-hal submodule")
+            || e.contains("missing third_party/stm32l4xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -38,6 +39,9 @@ fn tiny_native_runs() {
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
                 | "stm32f446/embassy_blinky/run_until"
+                | "stm32l476/freertos/run_until"
+                | "stm32l476/embassy_blinky/run_until"
+                | "stm32l476/hal_serial/run_until"
                 | "stm32l476/hello_sleep/run_until"
                 | "stm32l476/stop2_wake/run_until"
                 | "stm32g071/hello_sleep/run_until"
@@ -100,6 +104,7 @@ fn stm32_workload_contract() {
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
             || e.contains("missing third_party/stm32g0xx-hal submodule")
+            || e.contains("missing third_party/stm32l4xx-hal submodule")
         {
             essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
@@ -187,10 +192,19 @@ fn l476_workload_contract() {
         ("call_loop", "call_loop", "run_until"),
         ("hello_sleep", "hello", "run_until"),
         ("stop2_wake", "stop2", "run_until"),
+        ("freertos", "freertos", "run_until"),
+        ("embassy_blinky", "blinky", "run_until"),
+        ("hal_serial", "serial", "run_until"),
     ] {
-        let Some(elf) =
-            essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), source)
-        else {
+        use essiun_testkit::firmware;
+        let manifest = env!("CARGO_MANIFEST_DIR");
+        let elf = match source {
+            "freertos" => firmware::build_l476_freertos(manifest),
+            "blinky" => firmware::build_l476_embassy(manifest).map(|f| f.blinky),
+            "serial" => firmware::build_l476_hal(manifest).map(|f| f.serial),
+            _ => firmware::build_l476_asm(manifest, source),
+        };
+        let Some(elf) = elf else {
             return;
         };
         std::fs::write(dir.join(format!("{name}.elf")), elf).unwrap();

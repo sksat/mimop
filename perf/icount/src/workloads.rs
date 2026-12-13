@@ -441,6 +441,27 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::SleepFastForward(95.0),
     ),
     (
+        "stm32l476",
+        "freertos",
+        "run_until",
+        "m4_freertos",
+        Path::SleepFastForward(80.0),
+    ),
+    (
+        "stm32l476",
+        "embassy_blinky",
+        "run_until",
+        "l476_embassy",
+        Path::SleepFastForward(95.0),
+    ),
+    (
+        "stm32l476",
+        "hal_serial",
+        "run_until",
+        "l476_hal",
+        Path::Any,
+    ),
+    (
         "stm32g071",
         "busy_loop",
         "run_until",
@@ -663,6 +684,15 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing third_party/stm32f4xx-hal submodule for {soc}/{name}: run `git submodule update --init third_party/stm32f4xx-hal`"
             ));
         }
+        if kind == "l476_hal"
+            && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/stm32l4xx-hal/examples/serial.rs")
+                .exists()
+        {
+            return Err(format!(
+                "missing third_party/stm32l4xx-hal submodule for {soc}/{name}: run `git submodule update --init third_party/stm32l4xx-hal`"
+            ));
+        }
         if kind == "g071_hal"
             && !FilePath::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../third_party/stm32g0xx-hal/examples/blinky_timer.rs")
@@ -704,6 +734,9 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 if name == "hello_sleep" { "hello" } else { name },
             ),
             "m3_freertos" => firmware::build_f103_freertos(manifest),
+            "m4_freertos" if soc == "stm32l476" => firmware::build_l476_freertos(manifest),
+            "l476_hal" => firmware::build_l476_hal(manifest).map(|elves| elves.serial),
+            "l476_embassy" => firmware::build_l476_embassy(manifest).map(|elves| elves.blinky),
             "m4_freertos" if soc == "stm32f446" => firmware::build_f446_freertos(manifest),
             "m4_freertos" => firmware::build_f411_freertos(manifest),
             "m0_freertos" => firmware::build_g071_freertos(manifest),
@@ -735,7 +768,12 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                     "arm-none-eabi GCC, assembler and linker for Cortex-M3"
                 } else if matches!(
                     kind,
-                    "f411_hal" | "f411_hal_syst" | "f411_embassy" | "f446_embassy"
+                    "f411_hal"
+                        | "f411_hal_syst"
+                        | "f411_embassy"
+                        | "f446_embassy"
+                        | "l476_hal"
+                        | "l476_embassy"
                 ) {
                     "thumbv7em-none-eabihf rust-std"
                 } else {

@@ -369,6 +369,24 @@ examples are compiled directly as G071 test firmware. The upstream license
 files are `LICENSE-MIT` and `LICENSE-APACHE`; essiun uses the MIT terms
 reproduced in the Embassy notice below.
 
+## stm32l4xx-hal (MIT OR Apache-2.0)
+
+`third_party/stm32l4xx-hal/` is a git submodule pinned to tag `v0.7.1`
+(commit `26e0917e782402251e3eeaef53f1adb4fad22a42`). The Nucleo-L476RG
+fixture compiles the unmodified `irq_button`, `serial`, `serial_dma_us2`,
+`pll_config`, and `pwm` examples against the matching crates.io release.
+The upstream Cargo.toml and README.md specify MIT OR Apache-2.0.
+essiun uses the MIT terms reproduced in the Embassy notice below.
+
+## Embassy STM32L4 examples (MIT OR Apache-2.0)
+
+`board/nucleo-l476rg/tests/firmware-embassy/src/bin/` contains `blinky`,
+`button_exti`, `usart`, and `usart_dma` from `examples/stm32l4` at Embassy
+commit `84444a19eb57d978e3c09fcdc8e60cdd7278eb03` (tag
+`embassy-stm32-v0.6.0`). Each file records its original SHA-256 and any
+changes to pins, clocks, DMA channels, and interrupts. These excerpts use
+the MIT terms reproduced below.
+
 ## Embassy STM32G0 examples (MIT OR Apache-2.0)
 
 `board/nucleo-g071rb/tests/firmware-embassy/src/bin/` contains copies of

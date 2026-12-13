@@ -1566,11 +1566,23 @@ ADC、TIM1 / 8 / 15〜17、LPTIM、UART4 / 5、I2C、SPI、RTC、watchdog など
 
 **ボードと保存状態**　`essiun-nucleo-l476rg` (`board/nucleo-l476rg`) は UM1724 の MB1136 に従う。LD2 は PA5 の active high、B1 は外部 pull-up 付き PC13 の active low、ST-LINK VCP は USART2 の PA2 TX / PA3 RX (AF7) である。PC14 / PC15 に X2 (LSE 32.768 kHz) があり、ST-LINK MCO は solder bridge に依存するため HSE は無しとする。GPIO snapshot は PA0 = 0 … PD15 = 63 の u64 で、実装端子は PA、PB、PC の全端子と PD2 のみである。PH0 / PH1 は範囲外で、`pin_by_name` もこの窓内で bond された端子だけを返す。
 
-SoC (`essiun-stm32l476`) と board (`nucleo-l476rg`) はそれぞれ schema 1 を使う。CPU、メモリ、電源状態、周辺のイベント、lenient MMIO と通信履歴に加え、board は外部 GPIO 駆動、B1、次の RX 開始時刻を保存する。fingerprint の対象は SoC 単体では flash 全体、board では読み込んだ ELF である。ARM register、flash、SRAM1 / 2 の XOR と USART2 RX の framing / parity / noise / break に対応し、watchdog reset と DMA fault は未対応である。
+SoC (`essiun-stm32l476`) と board (`nucleo-l476rg`) はそれぞれ schema 1 を使う。保存内容には DBGMCU のレジスタも含む。CPU、メモリ、電源状態、周辺のイベント、lenient MMIO と通信履歴に加え、board は外部 GPIO 駆動、B1、次の RX 開始時刻を保存する。fingerprint の対象は SoC 単体では flash 全体、board では読み込んだ ELF である。ARM register、flash、SRAM1 / 2 の XOR と USART2 RX の framing / parity / noise / break に対応し、watchdog reset と DMA fault は未対応である。
 
 CLI の `--board nucleo-l476rg` は ELF、run / check、faults、scenario、`--save-state` / `--load-state`、`--mmio lenient` に対応する。Web UI には未接続である。bare-metal E2E は `hello` (MSI と USART2 の frame 時刻)、`pll80` と `low_latency` (80 MHz と待ち時間不足)、`irq` (SysTick / TIM6 と LD2 の edge)、`dma` (TX 完了 IRQ と RX echo)、`exti` (B1 と EXTI15_10)、`stop2` (SysTick の停止と B1 復帰時の MSI)、`lpuart` (PC1 TX / PC0 RX、AF8、LSE 9600 baud と Stop2 からの RX 復帰) を検査する。
 
-icount は busy_loop、call_loop、hello_sleep、40,000 tick ごとにホストが B1 を押す stop2_wake を使う。性能値は pinned container で計測して追記する。
+**第 3 段階の E2E**　`tests/firmware-hal` は `third_party/stm32l4xx-hal` (v0.7.1) の example を変更せずにビルドする。ライブラリをパス依存にすると rustc 1.90 の `invalid_reference_casting` でエラーになるため、同じ 0.7.1 を crates.io から使う。起動時に ARM semihosting で出力する `blinky` と `timer` は、essiun の STM32 ボードが semihosting に未対応のため除外した。
+
+- `irq_button` は 80 MHz で B1 の立ち下がりごとに EXTI15_10 に入り、EXTI13 の保留ビットを消す。上流の例は LD2 を操作しない。
+- `serial` (USART2、PA2 / PA3) と `pll_config` (USART1、PA9 / PA10) は 80 MHz、9600 baud で送った X をホストが RX に戻す。フレームの時刻と、受信値の照合に成功したときの BKPT を検査する。`serial_dma_us2` は循環バッファを 1 回読み、1 フレームの転送時間より早く BKPT に達する。DMA1 channel 6 が有効になった時点で受信済みの 1 byte を与え、SRAM と残数を検査する。
+- `pwm` は PA0〜PA3 を TIM2 に割り当て、CH4 だけを有効にする。ARR = 4000 なので周期は 4001 tick で、2 番目の設定では PA3 が 3630 tick だけ high になる。
+
+`tests/firmware-embassy` は Embassy の `examples/stm32l4` (embassy-stm32 0.6.0) を移植した。TIM2 を時刻源とし、RTT の defmt ログも照合する。`blinky` は PB14 を LD2 (PA5) に変え、既定の MSI 4 MHz と MSI から PLL で作る 80 MHz の両方で約 300 ms ごとの反転を検査する。`button_exti` は PC13 / EXTI13 と内部 Pull::Down を維持する。基板の外部 pull-up で解放時は high になり、押下と解放を順に検出できる。`usart` と `usart_dma` は UART4 から VCP の USART2 に移し、DMA1 の TX を channel 7、RX を channel 6 に割り当て、割り込みも合わせた。前者は挨拶と echo、後者は連番の送信と DMA 完了後の再開を検査する。
+
+RCC_PLLCFGR は PLL 動作中も出力ごとの有効ビットを書き換えられる。SYSCLK が PLL を使う間は PLLREN を保持する。DBGMCU は IDCODE と、CR および APB1 / APB2 の停止制御レジスタの読み書きを扱う。デバッガ停止中の時間経過やトレース出力は模擬しない。USART は Stop でカーネルクロックが止まる前に開始した送受信だけを再開する。停止中の現在 tick に届いた開始ビットも取りこぼすため、復帰後の受信を妨げない。
+
+**第 4 段階の E2E**　FreeRTOS-Kernel の `portable/GCC/ARM_CM4F` と F411 のタスク群を使う。HSI16、1 kHz SysTick、USART2 と SRAM2 の別名領域に置く検査用データを L476 用に設定した。周辺から割り込みが来ない I2C3_EV / I2C3_ER (IRQ 72 / 73) をソフトウェアで保留にし、BASEPRI による実行順を調べる。キュー、通知、ソフトウェアタイマ、浮動小数点レジスタの保存と遅延スタック、LD2、UART の出力、受信割り込み中の保存と復元も検査する。
+
+icount は busy_loop、call_loop、hello_sleep、40,000 tick ごとにホストが B1 を押す stop2_wake に加え、freertos、embassy_blinky、受信をポーリングする hal_serial の run_until を使う。性能値は pinned container で計測して追記する。
 
 ## 11. CLI ツール
 
