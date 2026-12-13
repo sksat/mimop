@@ -348,7 +348,14 @@ impl Rcc {
                     return;
                 }
             }
-            PLLCFGR if self.read(CR) & PLLON != 0 => return,
+            PLLCFGR if self.read(CR) & PLLON != 0 => {
+                // RM0351 RCC_PLLCFGR locks the dividers, but firmware may gate
+                // individual outputs after lock. SYSCLK must retain its source.
+                next = merge(old, value, lanes, PLLPEN | PLLQEN | PLLREN);
+                if active == 3 {
+                    next |= PLLREN;
+                }
+            }
             CSR if value & lanes & RMVF != 0 => next &= RMVF - 1,
             CICR => {
                 *self.word(CIFR) &= !(value & lanes);

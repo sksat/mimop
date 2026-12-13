@@ -122,3 +122,21 @@ fn independent_ccipr_muxes() {
         }
     }
 }
+
+#[test]
+fn pll_output_gates_are_writable_after_lock() {
+    let mut r = Rcc::new(true);
+    let cfg = 1 | 40 << 8;
+    r.write(PLLCFGR, cfg, !0);
+    r.write(CR, 0x0100_0063, !0);
+    r.sync(Tick(100));
+    assert_ne!(r.read(CR) & (1 << 25), 0);
+    assert_eq!(r.pll_hz(), None);
+    r.write(PLLCFGR, !0, !0);
+    assert_eq!(r.read(PLLCFGR), cfg | 0x0111_0000);
+    r.write(CFGR, 3, !0);
+    r.sync(Tick(200));
+    assert_eq!(r.sysclk_hz(), 80_000_000);
+    r.write(PLLCFGR, 0, !0);
+    assert_eq!(r.read(PLLCFGR), cfg | 1 << 24);
+}

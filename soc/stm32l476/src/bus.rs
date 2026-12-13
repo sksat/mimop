@@ -22,6 +22,9 @@ use essiun_core::{
 use essiun_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr};
 use std::cell::Cell;
 
+// STM32L476.svd CR, APB1_FZR1/2, APB2_FZR. No debugger advances virtual time while halted.
+const DBG_MASKS: [u32; 4] = [0xe7, 0x82e0_1c3f, 0x20, 0x72800];
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stm32l476Bus {
     pub(crate) flash: Vec<u8>,
@@ -30,6 +33,7 @@ pub struct Stm32l476Bus {
     rcc: Rcc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
+    dbg: [u32; 4],
     gpio: [GpioPort; 8],
     pub(crate) ascr: [u16; 8],
     pub(crate) syscfg: Syscfg,
@@ -90,6 +94,7 @@ impl Stm32l476Bus {
             rcc: Rcc::new(lse_present),
             pwr: Pwr::default(),
             acr: 0x600,
+            dbg: [0; 4],
             gpio: PortId::ALL.map(GpioPort::new),
             ascr: [0; 8],
             syscfg: Syscfg::default(),
@@ -356,6 +361,11 @@ impl RestoreState for Stm32l476Bus {
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
             || self.acr & !0x6707 != 0
+            || self
+                .dbg
+                .into_iter()
+                .zip(DBG_MASKS)
+                .any(|(v, m)| v & !m != 0)
             || !self.pwr.valid(self.now)
             || !self.exti.valid(
                 self.syscfg

@@ -19,6 +19,7 @@ enum Target {
     Rcc,
     Pwr,
     Acr,
+    Dbg(usize),
     Gpio(PortId),
     Syscfg,
     Exti,
@@ -47,6 +48,7 @@ impl Stm32l476Bus {
             }
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
+            m::DBGMCU_BASE if off <= 16 => Target::Dbg((off / 4) as usize),
             m::FLASH_INTERFACE_BASE if off == 0 => Target::Acr,
             m::GPIOA_BASE..=m::GPIOH_BASE => {
                 Target::Gpio(PortId::ALL[((a - m::GPIOA_BASE) / 1024) as usize])
@@ -106,6 +108,8 @@ impl Stm32l476Bus {
             Target::Dma(d) => self.read_dma(d, off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
+            Target::Dbg(0) => 0x1000_6415,
+            Target::Dbg(i) => self.dbg[i - 1],
             Target::Pwr => self.pwr.read(off),
             Target::Exti => self.exti.read(off),
             Target::Syscfg => self.syscfg.read(off),
@@ -141,6 +145,8 @@ impl Stm32l476Bus {
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
+            Target::Dbg(0) => {}
+            Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),
             Target::Acr => {
                 let old = self.acr;
                 self.acr = merge(old, v, lanes, 0x6707);

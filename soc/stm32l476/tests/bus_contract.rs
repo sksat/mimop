@@ -191,3 +191,26 @@ fn flash_boot_and_non_flash_remap() {
     assert!(!s.step_one());
     assert!(s.halt_reason().unwrap().contains("MEMRMP"));
 }
+
+#[test]
+fn dbgmcu_control_and_freeze_masks_survive_restore() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(DBGMCU_BASE, 0).unwrap();
+    assert_eq!(s.cpu_read32(DBGMCU_BASE).unwrap() & 0xfff, 0x415);
+    // STM32L476.svd DBGMCU_CR, APB1_FZR1/2 and APB2_FZR.
+    let masks = [0xe7, 0x82e0_1c3f, 0x20, 0x72800];
+    for i in 1..=4 {
+        let a = DBGMCU_BASE + 4 * i;
+        assert_eq!(s.cpu_read32(a), Ok(0));
+        s.cpu_write32(a, !0).unwrap();
+    }
+    let bytes = s.save_state().unwrap();
+    let mut restored = common::program(&[0xe7fe]);
+    restored.restore_state(&bytes).unwrap();
+    for (i, mask) in masks.into_iter().enumerate() {
+        assert_eq!(
+            restored.cpu_read32(DBGMCU_BASE + 4 * (i as u32 + 1)),
+            Ok(mask)
+        );
+    }
+}
