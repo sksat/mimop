@@ -2,7 +2,7 @@
 //! polling conditions. Both settle on the initiating write in virtual time.
 use essiun_st_ip::merge;
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Pwr {
     cr1: u32,
     cr2: u32,

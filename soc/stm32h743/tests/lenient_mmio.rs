@@ -42,3 +42,17 @@ fn named_strict_diagnostics_and_reset_lanes() {
         assert!(unmodelled_reason(a).unwrap().contains(name));
     }
 }
+#[test]
+fn firmware_spi2_access() {
+    use essiun_core::board::MmioPolicy;
+    let mut s = common::program(&[0x6008, 0x680a]);
+    s.cpu_mut().r[1] = 0x40003800;
+    s.cpu_mut().r[0] = 42;
+    let mut lenient = s.fork().unwrap();
+    assert!(!s.step_one());
+    assert!(s.halt_reason().unwrap().contains("SPI2"));
+    lenient.set_mmio_policy(MmioPolicy::Lenient);
+    assert!(lenient.step_one() && lenient.step_one());
+    assert_eq!(lenient.cpu().r[2], 42);
+    assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
+}

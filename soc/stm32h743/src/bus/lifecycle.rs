@@ -1,0 +1,80 @@
+use super::*;
+use essiun_core::state::StateError;
+
+impl Stm32h743Bus {
+    pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
+        self.memory[0][offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+
+    pub(crate) fn fresh(&self) -> Self {
+        let (hz, bypass) = self.rcc.input();
+        Self::new(hz, bypass)
+    }
+
+    // Reset discards in-flight frames but cannot retract completed output,
+    // queued host input or externally driven GPIO levels.
+    pub(crate) fn reset_at(&mut self, now: Tick) {
+        self.sync(now);
+        let (hz, bypass) = self.rcc.input();
+        self.rcc = Rcc::new(hz, bypass);
+        self.flash_if = FlashInterface::default();
+        self.dbg = Dbgmcu::default();
+        self.pwr = Pwr::default();
+        self.unsupported = None;
+        for ram in &mut self.memory[1..] {
+            ram.fill(0);
+        }
+        for id in PortId::ALL {
+            self.gpio_mut(id).reset_registers(id);
+        }
+        for u in &mut self.usart {
+            u.reset();
+            u.set_kernel_clock(1, 1, now);
+            u.set_clock_enabled(false, now);
+        }
+    }
+
+    /// Between USART mutations the minimum is stable, including an empty queue.
+    pub fn next_event(&self) -> Option<Tick> {
+        if let Some(t) = self.deadline.get() {
+            return t;
+        }
+        let t = self.usart.iter().filter_map(Usart::next_event).min();
+        self.deadline.set(Some(t));
+        t
+    }
+
+    pub(crate) fn advance_to(&mut self, now: Tick) -> bool {
+        if self.next_event().is_some_and(|t| t <= now) {
+            self.sync(now);
+            true
+        } else {
+            self.now = now;
+            false
+        }
+    }
+
+    pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
+        if self.now != tick
+            || self
+                .memory
+                .iter()
+                .zip(m::WINDOWS)
+                .any(|(b, (_, size))| b.len() != size as usize)
+            || !self.rcc.valid_saved_state()
+            || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))
+            || PortId::ALL
+                .into_iter()
+                .any(|id| !self.gpio(id).valid_saved_state(id))
+            || UsartId::ALL.into_iter().any(|id| {
+                let u = self.usart(id);
+                !u.valid_saved_state() || !u.id().valid(id)
+            })
+        {
+            return Err(StateError::InvalidState(
+                "STM32H743 memory, clock or peripheral state".into(),
+            ));
+        }
+        Ok(())
+    }
+}

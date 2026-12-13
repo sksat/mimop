@@ -26,6 +26,8 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         ("Flash", "CR1") => 0x31,
         // The SVD describes an earlier die.
         ("DBGMCU", "IDC") => 0x20036450,
+        // Rev V uses Cortex-M7 r1p1. The family SVD lists r0p1.
+        ("CPU", "CPUID") => 0x411fc271,
         // Package straps and §2.6 factory boot address, not blank user options.
         // ODEN is bit 0 only despite the SVD's four-bit field.
         ("SYSCFG", "PKGR") => 2,
@@ -66,6 +68,13 @@ fn register_contracts() {
     use essiun_stm32h743::{
         chip::Stm32h743, lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES,
     };
+    let cpu = doc.descendants().find(|n| n.has_tag_name("cpu")).unwrap();
+    assert_eq!(number(cpu, "nvicPrioBits"), Stm32h743::PRIORITY_BITS);
+    assert_eq!(field(cpu, "revision"), Some("r0p1"));
+    assert_eq!(
+        program(&[0xe7fe]).cpu_read32(0xe000ed00),
+        Ok(exception("CPU", "CPUID", 0x410fc271))
+    );
     for x in peripherals() {
         let n = field(x, "name").unwrap();
         let a = number(x, "baseAddress");

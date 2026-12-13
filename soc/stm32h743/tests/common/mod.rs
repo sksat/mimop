@@ -28,3 +28,26 @@ pub fn pll(b: &mut Bus) {
     w(b, R + 24, 8);
     w(b, R + 28, 0x440);
 }
+use essiun_stm32h743::system::Stm32h743System;
+
+pub fn program(words: &[u16]) -> Stm32h743System {
+    let mut s = Stm32h743System::new(None);
+    let bus = s.bus_mut();
+    bus.load_flash(0, &0x2000_5000u32.to_le_bytes());
+    bus.load_flash(4, &0x0800_0101u32.to_le_bytes());
+    for n in 2..59 {
+        bus.load_flash(4 * n, &0x0800_0201u32.to_le_bytes());
+    }
+    for (i, w) in words.iter().enumerate() {
+        bus.load_flash(0x100 + i * 2, &w.to_le_bytes());
+    }
+    bus.load_flash(0x200, &[0x00, 0xbf, 0x70, 0x47]); // nop; bx lr
+    s.reset().unwrap();
+    s
+}
+
+pub fn serial(s: &mut Stm32h743System, cr1: u32) {
+    s.cpu_write32(R + 0xe8, 1 << 18).unwrap();
+    s.cpu_write32(U + 12, 100).unwrap();
+    s.cpu_write32(U, cr1).unwrap();
+}

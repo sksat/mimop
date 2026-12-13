@@ -8,13 +8,15 @@ impl MainlineChip for Stm32h743 {
     type Core = essiun_stm32_mainline::scs::CortexM7r1p1Scs;
     type Irqs = Self;
     const MPU_RAZ_WI: bool = false;
-    /// 要確認 PM0253 external SysTick divider and calibration before CPU integration.
+    /// RM0433 §8. The reference is sys_d1cpre_ck divided by eight.
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
-    const SYSTICK_CALIB: u32 = 0;
+    /// 要確認 PM0253 SYST_CALIB is absent from the SVD. Assume ST’s 1 ms
+    /// calibration convention at the rev V maximum of 480 MHz, with SKEW=NOREF=0.
+    const SYSTICK_CALIB: u32 = 60_000;
 }
 
-/// STM32H743.svd interrupt positions through WAKEUP_PIN. 要確認 reserved
-/// positions against the RM0433 vector table before exception delivery.
+/// STM32H743.svd interrupt positions through WKUP. Five 32-line groups imply
+/// ICTR.ITLINESNUM = 4 (要確認 on rev V). Reserved slots stay inert.
 impl NvicGeometry for Stm32h743 {
     type Words = [u32; 5];
     type Priorities = [u8; 150];

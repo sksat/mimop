@@ -15,7 +15,7 @@ pub fn limit_hz(vos: usize, latency: usize) -> u32 {
     row[latency.min(row.len() - 1)] * 1_000_000
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct FlashInterface {
     acr: u32,
 }

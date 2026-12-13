@@ -1,0 +1,192 @@
+use super::*;
+impl Stm32h743System {
+    /// Capture a side-effect-free state view at the current virtual tick.
+    pub fn snapshot(&self) -> crate::snapshot::Stm32h743Snapshot {
+        crate::snapshot::Stm32h743Snapshot::capture(self)
+    }
+    /// Report whether execution has stopped.
+    pub fn is_halted(&self) -> bool {
+        self.halt.is_some()
+    }
+    /// Report whether the core is waiting for an event or exception.
+    pub fn is_sleeping(&self) -> bool {
+        self.sleep.kind.is_some()
+    }
+    /// Capture the architected sleep kind.
+    pub fn sleep_kind(&self) -> Option<SleepKind> {
+        self.sleep.kind
+    }
+    /// Capture the architected event register.
+    pub fn event_register(&self) -> bool {
+        self.sleep.event
+    }
+    /// Describe the current halt.
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.halt.as_deref()
+    }
+    /// Read elapsed CPU clock instruction ticks.
+    pub fn current_tick(&self) -> Tick {
+        self.tick
+    }
+    /// Count executed instructions since construction or the last ELF load.
+    pub fn executed_instructions(&self) -> u64 {
+        self.executed
+    }
+    /// Instructions executed through multi-instruction `run_until` batches.
+    pub fn batched_ticks(&self) -> u64 {
+        self.path_counters.batched_ticks
+    }
+    /// Instruction ticks skipped by proven polling laps inside batches.
+    pub fn poll_ff_ticks(&self) -> u64 {
+        self.path_counters.poll_ff_ticks
+    }
+
+    /// Diagnostic count of polling-lap proof attempts.
+    pub fn poll_proof_attempts(&self) -> u64 {
+        self.path_counters.poll_proof_attempts
+    }
+    /// Number of `run_until` instruction batches completed.
+    pub fn batch_exits(&self) -> u64 {
+        self.path_counters.batch_exits
+    }
+    /// Virtual ticks skipped while sleeping inside `run_until`.
+    pub fn sleep_ff_ticks(&self) -> u64 {
+        self.path_counters.sleep_ff_ticks
+    }
+    /// Inspect CPU state.
+    pub fn cpu(&self) -> &CpuState {
+        &self.cpu
+    }
+    /// Modify CPU state for debugging or setup.
+    pub fn cpu_mut(&mut self) -> &mut CpuState {
+        &mut self.cpu
+    }
+    /// Expose synchronous fault delivery policy for snapshots.
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+    /// Select whether synchronous faults halt before delivery.
+    pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
+        self.fault_policy = policy;
+    }
+    /// Select whether unmodelled device peripherals fault or act as plain registers.
+    pub fn set_mmio_policy(&mut self, policy: MmioPolicy) {
+        match policy {
+            MmioPolicy::Strict => self.lenient_mmio = None,
+            MmioPolicy::Lenient if self.lenient_mmio.is_none() => {
+                self.lenient_mmio = Some(Box::new(LenientMmio::with_reset_values(
+                    crate::lenient_reset_values::RESET_VALUES,
+                )))
+            }
+            MmioPolicy::Lenient => {}
+        }
+    }
+    /// Report the active unmodelled-MMIO policy.
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        if self.lenient_mmio.is_some() {
+            MmioPolicy::Lenient
+        } else {
+            MmioPolicy::Strict
+        }
+    }
+    /// Return first-access diagnostics recorded by lenient MMIO mode.
+    pub fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.lenient_mmio
+            .as_deref()
+            .map_or_else(Vec::new, LenientMmio::warning_lines)
+    }
+    /// Inspect memory and peripherals.
+    pub fn bus(&self) -> &Stm32h743Bus {
+        &self.bus
+    }
+    /// Modify memory and peripherals for setup.
+    pub fn bus_mut(&mut self) -> &mut Stm32h743Bus {
+        self.boundary_dirty = true;
+        &mut self.bus
+    }
+    pub fn take_tx(&mut self, id: UsartId) -> Vec<TxFrame> {
+        self.bus.usart_mut(id).take_tx()
+    }
+    pub fn gpio_levels(&self, port: crate::gpio::PortId) -> u16 {
+        self.bus.gpio(port).pad_levels()
+    }
+    pub fn inject_rx(&mut self, id: UsartId, data: u16) -> bool {
+        if !self.bus.usart(id).rx_enabled() {
+            return false;
+        }
+        self.bus.usart_mut(id).inject_rx(data, self.tick);
+        self.boundary_dirty = true;
+        self.sample_irq_lines(self.cpu.pc());
+        self.sleep.observe_pending(&self.scs);
+        true
+    }
+    pub fn push_rx(&mut self, id: UsartId, data: u16, at: Tick) -> bool {
+        self.bus_mut().usart_mut(id).push_rx(data, at)
+    }
+    pub fn push_rx_error(
+        &mut self,
+        id: UsartId,
+        data: u16,
+        error: essiun_core::fault::UartLineError,
+        at: Tick,
+    ) -> bool {
+        self.bus_mut().usart_mut(id).push_rx_error(data, error, at)
+    }
+    /// Inspect system control state.
+    pub fn scs(&self) -> &Scs {
+        &self.scs
+    }
+    /// Allow host setup of system control state before execution.
+    pub fn scs_mut(&mut self) -> &mut Scs {
+        self.boundary_dirty = true;
+        &mut self.scs
+    }
+    /// Virtual tick frequency after D1CPRE, before the AHB prescaler.
+    pub fn sys_clk_hz(&self) -> u32 {
+        self.bus.rcc().clocks().cpu_hz
+    }
+    /// Inspect memory without bus side effects.
+    pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        self.bus.peek(address, width)
+    }
+    /// Read a word through the CPU memory view.
+    pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
+        self.boundary_dirty = true;
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy::new(),
+                )
+                .read32(&(), address)
+            })
+        } else {
+            wrapper.read32(&(), address)
+        }
+    }
+    /// Write a word through the CPU memory view.
+    pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.boundary_dirty = true;
+        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        wrapper.tick = self.tick;
+        if let Some(store) = self.lenient_mmio.as_mut() {
+            store.without_warning_records(|store| {
+                LenientBus::new(
+                    wrapper,
+                    store,
+                    self.cpu.pc(),
+                    self.tick.0,
+                    crate::lenient_policy::Stm32Policy::new(),
+                )
+                .write32(&(), address, value)
+            })
+        } else {
+            wrapper.write32(&(), address, value)
+        }
+    }
+}

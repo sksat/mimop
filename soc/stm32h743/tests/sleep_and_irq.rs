@@ -1,0 +1,176 @@
+use essiun_core::time::Tick;
+
+use essiun_stm32h743::system::Stm32h743System;
+
+fn machine(program: &[u16]) -> Stm32h743System {
+    let mut s = Stm32h743System::new(None);
+    let mut image = [0xff; 0x120];
+    image[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    image[15 * 4..15 * 4 + 4].copy_from_slice(&0x0800_0081u32.to_le_bytes());
+    image[(16 + 38) * 4..(16 + 38) * 4 + 4].copy_from_slice(&0x0800_00a1u32.to_le_bytes());
+    for (i, insn) in program.iter().enumerate() {
+        image[0x40 + i * 2..0x42 + i * 2].copy_from_slice(&insn.to_le_bytes());
+    }
+    image[0x80..0x82].copy_from_slice(&0x2205u16.to_le_bytes());
+    image[0x82..0x84].copy_from_slice(&0x4770u16.to_le_bytes());
+    image[0xa0..0xa2].copy_from_slice(&0x4770u16.to_le_bytes());
+    s.bus_mut().load_flash(0, &image);
+    s.reset().unwrap();
+    s
+}
+
+#[test]
+fn wfi_systick_fast_forward_matches_steps() {
+    let setup = || {
+        let mut s = machine(&[0xbf30, 0x2001, 0xe7fe]);
+        s.cpu_write32(0xe000_e014, 7).unwrap();
+        s.cpu_write32(0xe000_e010, 7).unwrap();
+        s
+    };
+    let mut stepped = setup();
+    for _ in 0..20 {
+        assert!(stepped.step_one());
+    }
+    assert!(stepped.executed_instructions() < 15);
+    for chunk in [1, 2, 7, 100] {
+        let mut s = setup();
+        while s.current_tick() < Tick(20) {
+            s.run_until(Tick((s.current_tick().0 + chunk).min(20)));
+        }
+        assert_eq!(s.snapshot(), stepped.snapshot(), "chunk={chunk}");
+    }
+}
+
+#[test]
+fn wfi_primask_wakes_without_taking_and_basepri_holds_sleep() {
+    let mut masked = machine(&[0xbf30, 0x2001, 0xe7fe]);
+    masked.cpu_mut().primask = true;
+    masked.cpu_write32(0xe000_e014, 3).unwrap();
+    masked.cpu_write32(0xe000_e010, 7).unwrap();
+    assert!(masked.step_one());
+    masked.run_until(Tick(5));
+    assert!(!masked.is_sleeping());
+    assert_eq!(masked.snapshot().scs.icsr & 0x1ff, 0);
+    masked.cpu_mut().primask = false;
+    assert!(masked.step_one());
+    assert_eq!(masked.snapshot().scs.icsr & 0x1ff, 15);
+
+    let mut basepri = machine(&[0xbf30, 0x2001, 0xe7fe]);
+    basepri.cpu_mut().basepri = 0x80;
+    basepri.cpu_write32(0xe000_ed20, 0x8000_0000).unwrap();
+    basepri.cpu_write32(0xe000_e014, 3).unwrap();
+    basepri.cpu_write32(0xe000_e010, 7).unwrap();
+    assert!(basepri.step_one());
+    basepri.run_until(Tick(50));
+    assert!(basepri.is_sleeping());
+    assert_eq!(basepri.executed_instructions(), 1);
+}
+
+#[test]
+fn wfe_sev_and_sevonpend_disabled_irq() {
+    let mut s = machine(&[0xbf40, 0xbf20, 0xbf20, 0x2001]);
+    assert!(s.step_one());
+    assert!(s.snapshot().event_register);
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.snapshot().event_register);
+    assert!(s.step_one());
+    assert!(s.is_sleeping());
+    s.cpu_write32(0xe000_ed10, 1 << 4).unwrap();
+    s.cpu_write32(0xe000_e204, 1 << 6).unwrap();
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert_eq!(s.snapshot().scs.nvic_pending[1] & (1 << 6), 1 << 6);
+}
+
+#[test]
+fn wfe_primask_requires_sevonpend_event_for_masked_irq() {
+    for sevonpend in [false, true] {
+        let mut s = machine(&[0xbf20, 0x2001]);
+        s.cpu_mut().primask = true;
+        s.cpu_write32(0xe000_e104, 1 << 6).unwrap();
+        if sevonpend {
+            s.cpu_write32(0xe000_ed10, 1 << 4).unwrap();
+        }
+        assert!(s.step_one());
+        assert!(s.is_sleeping());
+        s.cpu_write32(0xe000_e204, 1 << 6).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.is_sleeping(), !sevonpend);
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+    }
+}
+
+#[test]
+fn sleeponexit_with_sleepdeep_halts() {
+    let mut s = machine(&[0xe7fe]);
+    s.cpu_write32(0xe000_ed10, (1 << 1) | (1 << 2)).unwrap();
+    s.cpu_write32(0xe000_e014, 3).unwrap();
+    s.cpu_write32(0xe000_e010, 7).unwrap();
+    for _ in 0..8 {
+        if !s.step_one() {
+            break;
+        }
+    }
+    assert!(
+        s.halt_reason()
+            .unwrap()
+            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
+    );
+}
+
+#[test]
+fn exception_entry_and_return_set_wfe_event_register() {
+    let mut s = machine(&[0xdf00, 0xbf20, 0xbf20]);
+    s.bus_mut()
+        .load_flash(11 * 4, &0x0800_0081u32.to_le_bytes());
+    s.bus_mut().load_flash(0x80, &0x4770u16.to_le_bytes());
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
+    assert!(s.step_one());
+    assert!(s.is_sleeping());
+}
+
+#[test]
+fn sleeponexit_and_sleepdeep() {
+    let mut s = machine(&[0xbf30, 0x2001]);
+    s.cpu_write32(0xe000_ed10, 1 << 1).unwrap();
+    s.cpu_write32(0xe000_e014, 3).unwrap();
+    s.cpu_write32(0xe000_e010, 7).unwrap();
+    s.step_one();
+    while s.current_tick() < Tick(6) {
+        s.step_one();
+    }
+    assert!(s.is_sleeping());
+    let mut deep = machine(&[0xbf30]);
+    deep.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
+    assert!(!deep.step_one());
+    assert!(
+        deep.halt_reason()
+            .unwrap()
+            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
+    );
+}
+
+#[test]
+fn pending_irq_survives_quiet_steps_until_cpsie() {
+    // PM0253 §2.1.3: clearing PRIMASK makes an already pending IRQ eligible.
+    let mut s = machine(&[0xbf00, 0xbf00, 0xb662, 0xe7fe]);
+    s.bus_mut()
+        .load_flash(22 * 4, &0x0800_0081u32.to_le_bytes());
+    s.cpu_mut().primask = true;
+    s.cpu_write32(0xe000_e100, 1 << 6).unwrap();
+    s.cpu_write32(0xe000_e200, 1 << 6).unwrap();
+    for _ in 0..3 {
+        assert!(s.step_one());
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 0);
+    }
+    assert!(s.step_one());
+    assert_eq!(s.snapshot().scs.icsr & 0x1ff, 22);
+}

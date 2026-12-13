@@ -44,7 +44,7 @@ impl PollBus for Stm32h743Bus {
     }
 
     fn next_event(&self) -> Option<Tick> {
-        self.usart.iter().filter_map(Usart::next_event).min()
+        self.next_event()
     }
 }
 
@@ -67,7 +67,7 @@ impl MainlineBus for Stm32h743Bus {
     }
 
     fn set_now(&mut self, now: Tick) {
-        self.now = now
+        self.advance_to(now);
     }
     type ReadMark = ();
     fn read_mark(&self) {}
@@ -92,7 +92,7 @@ impl MainlineBus for Stm32h743Bus {
 
 impl ElfTarget for Stm32h743Bus {
     fn load_flash(&mut self, offset: usize, b: &[u8]) {
-        self.memory[0][offset..offset + b.len()].copy_from_slice(b)
+        self.load_flash(offset, b)
     }
 
     fn load_sram(&mut self, offset: usize, b: &[u8]) {

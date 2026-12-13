@@ -1,5 +1,6 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
+mod lifecycle;
 mod mainline;
 use crate::{
     dbgmcu::Dbgmcu,
@@ -44,7 +45,7 @@ enum Target {
     Usart(UsartId),
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
     memory: [Box<[u8]>; 9],
     rcc: Rcc,
@@ -55,6 +56,8 @@ pub struct Stm32h743Bus {
     usart: [Usart; 8],
     now: Tick,
     unsupported: Option<String>,
+    #[serde(skip)]
+    deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
 
 impl Stm32h743Bus {
@@ -76,6 +79,7 @@ impl Stm32h743Bus {
             }),
             now: Tick(0),
             unsupported: None,
+            deadline: Default::default(),
         }
     }
 
@@ -104,6 +108,7 @@ impl Stm32h743Bus {
     }
 
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        self.deadline.set(None);
         &mut self.usart[id as usize]
     }
 
@@ -113,6 +118,7 @@ impl Stm32h743Bus {
 
     pub fn sync(&mut self, now: Tick) {
         assert!(now >= self.now);
+        self.deadline.set(None);
         self.now = now;
         for u in &mut self.usart {
             u.sync(now)
@@ -122,7 +128,11 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         UsartId::ALL
             .into_iter()
-            .any(|id| id.irq() == irq && self.rcc.usart_enabled(id) && self.usart(id).irq_line())
+            .any(|id| id.irq() == irq && self.usart_irq(id))
+    }
+
+    pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
+        self.rcc.usart_enabled(id) && self.usart(id).irq_line()
     }
 
     pub fn take_unsupported(&mut self) -> Option<String> {
@@ -171,6 +181,7 @@ impl Stm32h743Bus {
             Target::Syscfg => syscfg::read(offset).unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
+                self.deadline.set(None);
                 self.usart[id as usize].read(offset, self.now)
             }
             _ => 0,
@@ -212,6 +223,7 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
+                self.deadline.set(None);
                 let u = &mut self.usart[id as usize];
                 u.write(offset, shifted, lanes, self.now);
                 if offset == usart::reg::CR3
@@ -240,6 +252,7 @@ impl Stm32h743Bus {
     }
 
     fn refresh(&mut self) -> Result<(), &'static str> {
+        self.deadline.set(None);
         for (i, port) in self.gpio.iter_mut().enumerate() {
             if self.rcc.gpio_reset(i) {
                 port.reset_registers(PortId::ALL[i])

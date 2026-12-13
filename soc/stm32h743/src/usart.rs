@@ -101,3 +101,8 @@ impl KernelClock for Instance {
         self.kernel = kernel_cycles.max(1);
     }
 }
+impl Instance {
+    pub(crate) fn valid(self, id: UsartId) -> bool {
+        self.id == id && self.kernel != 0 && self.cpu != 0
+    }
+}

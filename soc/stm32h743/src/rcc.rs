@@ -5,7 +5,7 @@ pub mod registers;
 use crate::usart::UsartId;
 use registers::*;
 
-#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub struct Clocks {
     pub sys_hz: u32,
     pub cpu_hz: u32,
@@ -16,8 +16,9 @@ pub struct Clocks {
     pub pclk4_hz: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Rcc {
+    #[serde(with = "essiun_core::state::array")]
     regs: [u32; 72],
     hse: Option<u32>,
     bypass: bool,
@@ -295,5 +296,12 @@ impl Rcc {
     pub(crate) fn usart_reset(&self, id: UsartId) -> bool {
         let (_, rst, bit) = id.gate();
         self.reg(rst) & bit != 0
+    }
+
+    pub(crate) fn input(&self) -> (Option<u32>, bool) {
+        (self.hse, self.bypass)
+    }
+    pub(crate) fn valid_saved_state(&self) -> bool {
+        (self.reg(CFGR) >> 3 & 7) <= 3 && self.cpu_rate.1 != 0
     }
 }

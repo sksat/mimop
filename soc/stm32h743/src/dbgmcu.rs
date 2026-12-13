@@ -1,5 +1,5 @@
 //! Freeze selections are inert until debug halt and the frozen peripherals exist.
-#[derive(Debug, Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
 pub struct Dbgmcu([u32; 5]);
 impl Dbgmcu {
     fn slot(offset: u32) -> Option<(usize, u32)> {
