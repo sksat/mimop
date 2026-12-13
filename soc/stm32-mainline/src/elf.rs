@@ -91,32 +91,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
                 "filesz exceeds memsz in {addr:#010x}..{end:#010x}"
             )));
         }
-        if (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&addr)
-            && end <= B::FLASH_BASE + B::FLASH_SIZE
-        {
-            if filesz != memsz {
-                return Err(ElfError::Segment(format!(
-                    "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
-                )));
-            }
-            bus.load_flash((addr - B::FLASH_BASE) as usize, content);
-        } else if addr < B::FLASH_SIZE && end <= B::FLASH_SIZE {
-            if filesz != memsz {
-                return Err(ElfError::Segment(format!(
-                    "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
-                )));
-            }
-            bus.load_flash(addr as usize, content);
-        } else if let Some(off) = B::sram_offset(addr, memsz) {
-            bus.load_sram(off, content);
-            if memsz > filesz {
-                bus.load_sram(off + filesz as usize, &vec![0; (memsz - filesz) as usize]);
-            }
-        } else {
-            return Err(ElfError::Segment(format!(
-                "segment {addr:#010x}..{end:#010x} outside memory"
-            )));
-        }
+        bus.load_segment(addr, end, content)?;
         count += 1;
         bytes += filesz as usize;
     }
@@ -124,10 +99,10 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
         return Err(ElfError::NoSegments);
     }
     let sp = bus
-        .peek(0, 4)
+        .peek(B::BOOT_VECTOR_BASE, 4)
         .ok_or_else(|| ElfError::Reset("initial SP vector unavailable".into()))?;
     let reset = bus
-        .peek(4, 4)
+        .peek(B::BOOT_VECTOR_BASE + 4, 4)
         .ok_or_else(|| ElfError::Reset("reset vector unavailable".into()))?;
     if reset & 1 == 0 {
         return Err(ElfError::Reset(format!(
@@ -140,4 +115,41 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
         segments_loaded: count,
         bytes_loaded: bytes,
     })
+}
+
+pub(crate) fn load_default_segment<B: ElfTarget>(
+    bus: &mut B,
+    addr: u32,
+    end: u32,
+    content: &[u8],
+) -> Result<(), ElfError> {
+    let memsz = end - addr;
+    let filesz = content.len() as u32;
+    if (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&addr)
+        && end <= B::FLASH_BASE + B::FLASH_SIZE
+    {
+        if filesz != memsz {
+            return Err(ElfError::Segment(format!(
+                "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
+            )));
+        }
+        bus.load_flash((addr - B::FLASH_BASE) as usize, content);
+    } else if addr < B::FLASH_SIZE && end <= B::FLASH_SIZE {
+        if filesz != memsz {
+            return Err(ElfError::Segment(format!(
+                "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
+            )));
+        }
+        bus.load_flash(addr as usize, content);
+    } else if let Some(off) = B::sram_offset(addr, memsz) {
+        bus.load_sram(off, content);
+        if memsz > filesz {
+            bus.load_sram(off + filesz as usize, &vec![0; (memsz - filesz) as usize]);
+        }
+    } else {
+        return Err(ElfError::Segment(format!(
+            "segment {addr:#010x}..{end:#010x} outside memory"
+        )));
+    }
+    Ok(())
 }

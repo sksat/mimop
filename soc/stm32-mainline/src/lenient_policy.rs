@@ -14,6 +14,9 @@ pub struct PeripheralBlock {
 
 /// The SoC distinguishes unmodelled peripheral slaves from bus holes.
 pub trait SiliconMap {
+    /// Match the CPU bus when resolving diagnostics outside CPU execution.
+    const BIT_BAND: bool = true;
+
     /// The unmodelled device block containing `target`, if any.
     fn unmodelled_block(target: u32) -> Option<PeripheralBlock>;
     /// Whether `target` lies in an unmodelled device slave.
@@ -38,7 +41,11 @@ impl<M> Default for Stm32Policy<M> {
 
 impl<M: SiliconMap> Stm32Policy<M> {
     /// Only the peripheral bit-band region can alias an unmodelled block.
+    #[inline(always)]
     pub fn alias(address: u32) -> Option<(u32, u32)> {
+        if !M::BIT_BAND {
+            return None;
+        }
         let offset = address.checked_sub(0x4200_0000)?;
         (offset < 0x0200_0000).then_some((0x4000_0000 + (offset >> 5), (offset >> 2) & 7))
     }

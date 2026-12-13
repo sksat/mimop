@@ -50,14 +50,8 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
             poll_paused: false,
         }
     }
-    fn ordinary_memory(address: u32) -> bool {
-        address < B::FLASH_SIZE
-            || (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&address)
-            || B::sram_offset(address, 1).is_some()
-            || (0x2200_0000..0x2200_0000 + B::SRAM_SIZE * 32).contains(&address)
-    }
     fn sync_peripheral_time(&mut self, address: u32) {
-        if !Self::ordinary_memory(address) {
+        if !B::ordinary_memory(address) {
             self.touched_mmio = true;
             // Inside a run_until batch tick < batch_end <= next_event, so this
             // only advances lazy counters and never services a due event; that
@@ -89,6 +83,9 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
     }
     /// Bit-band target byte and bit within that byte.
     pub fn alias(address: u32) -> Option<(u32, u32)> {
+        if !B::BIT_BAND {
+            return None;
+        }
         let (base, target) = if (0x2200_0000..0x2400_0000).contains(&address) {
             (0x2200_0000, 0x2000_0000)
         } else if (0x4200_0000..0x4400_0000).contains(&address) {
@@ -103,15 +100,6 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         let bytes = essiun_core::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
         (aligned, 1 << ((target - aligned) * 8 + bit))
-    }
-    fn normal_memory(address: u32, bytes: u32) -> bool {
-        let end = address.saturating_add(bytes);
-        end <= B::FLASH_SIZE
-            || (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&address)
-                && end <= B::FLASH_BASE + B::FLASH_SIZE
-            || B::sram_offset(address, bytes).is_some()
-            || (0x2200_0000..0x2200_0000 + B::SRAM_SIZE * 32).contains(&address)
-                && end <= 0x2200_0000 + B::SRAM_SIZE * 32
     }
     fn read_alias(&mut self, target: u32, bit: u32, width: AccessWidth) -> Result<u32, BusError> {
         let (aligned, mask) = Self::alias_lane(target, bit, width);
@@ -143,7 +131,7 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
-        if Self::ordinary_memory(address) {
+        if B::ordinary_memory(address) {
             return self.read_inner(address, width);
         }
         let mark = self.bus.read_mark();
@@ -191,7 +179,10 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
-        if !Self::ordinary_memory(address) || (B::FLASH_STORE_MMIO && address < B::SRAM_BASE) {
+        if !B::ordinary_memory(address)
+            || (B::FLASH_STORE_MMIO
+                && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE)
+        {
             if B::FLASH_STORE_MMIO {
                 self.touched_mmio = true;
             }
@@ -264,7 +255,7 @@ impl<B: MainlineBus> BusAccessor<()> for CpuBus<'_, B> {
     }
     fn probe(&self, _: &(), a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
         let bytes = essiun_core::bus::width_bytes(w);
-        if !a.is_multiple_of(bytes) && !Self::normal_memory(a, bytes) {
+        if !a.is_multiple_of(bytes) && !B::normal_memory(a, bytes) {
             return Err(BusError::Alignment {
                 address: a,
                 width: w,

@@ -867,10 +867,10 @@ impl<C: MainlineChip<Core = CortexM4r0p1Scs>> LazyFpContext for Scs<C> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    struct TestChip<T>(std::marker::PhantomData<T>);
+    pub(crate) struct TestChip<T>(std::marker::PhantomData<T>);
     impl<T: CoreScs + 'static> MainlineChip for TestChip<T> {
         type Profile = T::Profile;
         type Core = T;

@@ -1,5 +1,5 @@
 //! Conservative single-core polling-lap proof for run_until.
-use crate::{MainlineChip, bus::PollBus, scs::Scs};
+use crate::{MainlineChip, bus::MainlineBus, scs::Scs};
 use essiun_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -13,7 +13,7 @@ use essiun_cortex_m::mainline::{
 };
 
 /// Exclusive deadline: a real read at any earlier tick returns this value.
-pub fn poll_value<B: PollBus>(
+pub fn poll_value<B: MainlineBus>(
     bus: &B,
     scs: &Scs<B::Chip>,
     address: u32,
@@ -29,7 +29,7 @@ pub fn poll_value<B: PollBus>(
         }
         return Some((value, Tick(view.next_fire())));
     }
-    if (0x4200_0000..0x4400_0000).contains(&address) {
+    if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
         let alias = address - 0x4200_0000;
         let target = 0x4000_0000 + (alias >> 5);
         let bytes = essiun_core::bus::width_bytes(width);
@@ -42,11 +42,11 @@ pub fn poll_value<B: PollBus>(
 }
 
 /// Address-only hint. COUNTFLAG and peripheral deadlines are checked during the proof.
-pub fn is_poll_register<B: PollBus>(bus: &B, address: u32, width: AccessWidth) -> bool {
+pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidth) -> bool {
     if address == 0xe000_e010 && width == AccessWidth::Word {
         return true;
     }
-    if (0x4200_0000..0x4400_0000).contains(&address) {
+    if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
         let alias = address - 0x4200_0000;
         let target = 0x4000_0000 + (alias >> 5);
         let bytes = essiun_core::bus::width_bytes(width);
@@ -122,20 +122,20 @@ impl Backoff {
     }
 }
 
-struct Probe<'a, B: PollBus> {
+struct Probe<'a, B: MainlineBus> {
     bus: &'a B,
     scs: &'a Scs<B::Chip>,
     now: Tick,
     read: Option<(u32, AccessWidth, u32, Tick)>,
     violation: bool,
 }
-impl<B: PollBus> Probe<'_, B> {
+impl<B: MainlineBus> Probe<'_, B> {
     fn read(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
         let size = essiun_core::bus::width_bytes(w) as usize;
         if let Some(value) = self.bus.peek(a, size) {
             return Ok(value);
         }
-        if (0x2200_0000..0x2400_0000).contains(&a) {
+        if B::BIT_BAND && (0x2200_0000..0x2400_0000).contains(&a) {
             let offset = a - 0x2200_0000;
             let target = 0x2000_0000 + (offset >> 5);
             let bit = (offset >> 2) & 7;
@@ -157,7 +157,7 @@ impl<B: PollBus> Probe<'_, B> {
         BusError::Unmapped { address: a }
     }
 }
-impl<B: PollBus> BusAccessor<()> for Probe<'_, B> {
+impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
     }
@@ -186,7 +186,8 @@ impl<B: PollBus> BusAccessor<()> for Probe<'_, B> {
         Err(self.reject(a))
     }
     fn probe(&self, _: &(), a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
-        let sram_alias = (0x2200_0000..0x2400_0000).contains(&a)
+        let sram_alias = B::BIT_BAND
+            && (0x2200_0000..0x2400_0000).contains(&a)
             && self
                 .bus
                 .peek(0x2000_0000 + ((a - 0x2200_0000) >> 5), 1)
@@ -221,7 +222,7 @@ impl<B: PollBus> BusAccessor<()> for Probe<'_, B> {
 /// Return the number of instruction ticks that can be skipped.
 #[cold]
 #[inline(never)]
-pub fn fast_forward<C: MainlineChip, B: PollBus<Chip = C>>(
+pub fn fast_forward<C: MainlineChip, B: MainlineBus<Chip = C>>(
     cpu: &CpuState<C::Profile>,
     cache: &mut DecodeCache<C::Profile>,
     bus: &B,
