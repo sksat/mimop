@@ -371,33 +371,32 @@ firmware = "6ea492d71b0f6d6a"
 
 [workloads."stm32h743/busy_loop/run_until"]
 ticks = 2000000
-ir = 229673892
+ir = 182544692
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/busy_loop/step_one"]
 ticks = 500000
-ir = 119411632
+ir = 121411632
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/clock400_systick/run_until"]
 ticks = 2000000
-ir = 107006
+ir = 110618
 firmware = "8ca531009ce43729"
 
-# Placeholder until the pinned container measures Callgrind Ir.
 [workloads."stm32h743/fp64_loop/run_until"]
 ticks = 2000000
-ir = 0
+ir = 830023335
 firmware = "649a17eb665752ed"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 2217929
+ir = 2245953
 firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
 ticks = 2000000
-ir = 81812
+ir = 82366
 firmware = "85954a9e406c1b37"
 
 [workloads."stm32l476/busy_loop/run_until"]
