@@ -2,7 +2,7 @@
 use crate::{
     gpio::{PortId, reg as gpio_reg},
     system::Stm32l476System,
-    usart::UsartId,
+    usart::{UsartId, reg::*},
 };
 use essiun_core::board::FaultPolicy;
 use essiun_core::time::Tick;
@@ -196,7 +196,7 @@ impl Stm32l476Snapshot {
                 let id = UsartId::ALL[index];
                 let u = sys.bus().usart(id);
                 let [cr1, cr2, cr3, brr, sr] =
-                    [0, 4, 8, 12, 28].map(|off| u.peek(off).unwrap_or(0));
+                    [CR1, CR2, CR3, BRR, ISR].map(|off| u.peek(off).unwrap_or(0));
                 UsartSnapshot {
                     id,
                     sr,

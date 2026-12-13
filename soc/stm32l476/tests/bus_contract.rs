@@ -42,7 +42,7 @@ fn gpio_reset_and_ascr() {
 #[test]
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
-        (DMA1_BASE, "peripheral DMA1"),
+        (TIM1_BASE, "peripheral TIM1"),
         (FLASH_INTERFACE_BASE + 8, "register FLASH"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
@@ -59,19 +59,6 @@ fn named_halts_and_lenient_storage() {
         assert!(l.step_one());
         assert_eq!(l.cpu_read32(addr), Ok(42));
         assert_eq!(l.lenient_mmio_warnings().len(), 1);
-    }
-}
-#[test]
-fn deep_sleep_is_explicit() {
-    for hint in [0xbf20, 0xbf30] {
-        let mut s = common::program(&[hint]);
-        s.cpu_write32(0xe000ed10, 4).unwrap();
-        s.step_one();
-        assert!(
-            s.halt_reason()
-                .unwrap()
-                .contains("unsupported STM32L476 Stop mode")
-        );
     }
 }
 const INITIAL_SP: u32 = 0x20020000;
@@ -173,11 +160,11 @@ fn lenient_resets_warnings_and_bit_band_survive_restore() {
     s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x14;
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 0xc0000000);
-    s.cpu_write32(0x4200_0000 + 32 * (DMA2_BASE - 0x4000_0000) + 4, 1)
+    s.cpu_write32(0x4200_0000 + 32 * (TIM8_BASE - 0x4000_0000) + 4, 1)
         .unwrap();
     let mut b = common::program(&[0xe7fe]);
     b.restore_state(&s.save_state().unwrap()).unwrap();
-    assert_eq!(b.cpu_read32(DMA2_BASE), Ok(2));
+    assert_eq!(b.cpu_read32(TIM8_BASE), Ok(2));
     assert_eq!(b.lenient_mmio_warnings().len(), 1);
     assert_eq!(b.lenient_mmio_warnings(), s.lenient_mmio_warnings());
 }

@@ -1,5 +1,8 @@
 //! RM0351 Rev 9 §2 bus fabric. All SRAM paths use the same physical offset.
+mod dma;
+mod power;
 mod serial;
+mod timers;
 mod transfers;
 use crate::{
     exti::{Exti, Syscfg},
@@ -8,12 +11,15 @@ use crate::{
     nvic::Nvic,
     pwr::Pwr,
     rcc::{Rcc, reg::*},
+    sleep::PowerState,
+    tim::{Tim, TimId},
     usart::{TxFrame, Usart, UsartId},
 };
 use essiun_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
+use essiun_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr};
 use std::cell::Cell;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -28,6 +34,11 @@ pub struct Stm32l476Bus {
     pub(crate) ascr: [u16; 8],
     pub(crate) syscfg: Syscfg,
     exti: Exti,
+    pub(crate) power: PowerState,
+    tim: [Tim; 6],
+    timer_requests: [u8; 6],
+    dma: [ChannelDma<7>; 2],
+    cselr: [DmaCselr; 2],
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     unsupported: Option<String>,
@@ -38,6 +49,7 @@ pub struct Stm32l476Bus {
 pub struct GpioMut<'a> {
     bus: &'a mut Stm32l476Bus,
     index: usize,
+    before: u16,
 }
 impl std::ops::Deref for GpioMut<'_> {
     type Target = GpioPort;
@@ -52,7 +64,21 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
-        self.bus.sample_exti(false);
+        // DS10198 WKUP1/2/4/5. WKUP3 (PE6) is unbonded on LQFP64.
+        let levels = self.bus.gpio[self.index].pad_levels();
+        for (line, port, pin) in [
+            (0, PortId::A, 0),
+            (1, PortId::C, 13),
+            (3, PortId::A, 2),
+            (4, PortId::C, 5),
+        ] {
+            if self.index == port.index() && (levels ^ self.before) & (1 << pin) != 0 {
+                self.bus.pwr.wake_pin(line, levels & (1 << pin) != 0);
+            }
+        }
+        // A new AF may expose an output whose transitions were previously unobserved.
+        self.bus.sync_timers();
+        self.bus.route_timers();
     }
 }
 impl Stm32l476Bus {
@@ -68,6 +94,11 @@ impl Stm32l476Bus {
             ascr: [0; 8],
             syscfg: Syscfg::default(),
             exti: Exti::default(),
+            power: PowerState::Run,
+            tim: TimId::ALL.map(Tim::new),
+            timer_requests: [0; 6],
+            dma: std::array::from_fn(|_| ChannelDma::new()),
+            cselr: [DmaCselr::new(); 2],
             usart: UsartId::ALL.map(Usart::new),
             pin_tx: Default::default(),
             unsupported: None,
@@ -108,6 +139,7 @@ impl Stm32l476Bus {
     }
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         GpioMut {
+            before: self.gpio(id).pad_levels(),
             bus: self,
             index: id.index(),
         }
@@ -143,11 +175,16 @@ impl Stm32l476Bus {
         if let Some(deadline) = self.deadline.get() {
             return deadline;
         }
+        if self.power.stopped() {
+            return self.stop_deadline();
+        }
         let deadline = self
             .rcc
             .next_event()
             .into_iter()
             .chain(self.pwr.next_event())
+            .chain(self.dma_deadline())
+            .chain(self.timer_deadline())
             .chain(self.usart.iter().filter_map(Usart::next_event))
             .min();
         self.deadline.set(Some(deadline));
@@ -160,11 +197,16 @@ impl Stm32l476Bus {
         if now < self.now {
             return false;
         }
+        if self.power.stopped() {
+            return self.advance_stop(now);
+        }
         let mut serviced = false;
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
             serviced = true;
+            let dma_due = self.dma_deadline() == Some(t);
             self.now = t;
-            self.deadline.set(None);
+            self.sync_timers();
+            self.route_timers();
             let clocks = self.clocks();
             let clock_event = self.rcc.next_event() == Some(t);
             self.rcc.sync(t);
@@ -173,6 +215,9 @@ impl Stm32l476Bus {
                 u.sync(t);
             }
             self.route_tx();
+            if dma_due || self.timer_requests != [0; 6] {
+                self.service_dma();
+            }
             if clock_event {
                 self.refresh_serial();
                 if self.clocks() != clocks {
@@ -185,6 +230,10 @@ impl Stm32l476Bus {
     }
     pub fn sync(&mut self, now: Tick) {
         self.set_now(now);
+        if self.power.stopped() {
+            return;
+        }
+        self.sync_timers();
         self.rcc.sync(self.now);
         for u in &mut self.usart {
             u.sync(self.now);
@@ -203,19 +252,24 @@ impl Stm32l476Bus {
         for irq in [6, 7, 8, 9, 10, 23, 40] {
             nvic.set_line(irq, self.exti_irq(irq));
         }
+        for id in TimId::ALL {
+            nvic.set_line(
+                id.irq(),
+                self.rcc.gate(APB1ENR1, id as u8) && self.tim(id).irq(),
+            );
+        }
+        self.sample_dma(nvic);
         for (u, irq) in self.usart.iter().zip([37, 38, 39, 70]) {
-            nvic.set_line(irq, u.irq_line());
+            let unmasked = self.exti.read(crate::exti::reg::IMR1) & u.id().exti_mask() != 0;
+            nvic.set_line(
+                irq,
+                (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq()),
+            );
         }
         nvic.set_line(5, self.rcc.read(CIER) & self.rcc.read(CIFR) != 0);
     }
     fn refresh_serial(&mut self) {
-        for u in &mut self.usart {
-            let id = u.id();
-            let (en, bit) = id.gate();
-            let kernel = self.rcc.kernel_hz(id);
-            u.set_kernel_ratio(self.rcc.hclk_hz(), kernel);
-            u.set_clock_enabled(self.rcc.gate(en, bit) && kernel != 0, self.now);
-        }
+        self.bind_serial_clocks(true);
     }
     fn clocks(&self) -> (u32, u32) {
         (self.rcc.sysclk_hz(), self.rcc.hclk_hz())
@@ -236,6 +290,14 @@ impl Stm32l476Bus {
         }
         let reset = self.rcc.read(off);
         match off {
+            AHB1RSTR => {
+                for d in 0..2 {
+                    if reset & (1 << d) != 0 {
+                        self.dma[d] = ChannelDma::new();
+                        self.cselr[d] = DmaCselr::new();
+                    }
+                }
+            }
             AHB2RSTR => {
                 for id in PortId::ALL {
                     if reset & (1 << id.index()) != 0 {
@@ -245,19 +307,28 @@ impl Stm32l476Bus {
                 }
                 self.sample_exti(false);
             }
-            APB1RSTR1 if reset & (1 << 28) != 0 => {
+            APB1RSTR1 if reset & (1 << crate::rcc::bit::PWREN) != 0 => {
                 self.pwr = Pwr::default();
                 self.check_limits();
             }
-            APB2RSTR if reset & 1 != 0 => {
+            APB2RSTR if reset & (1 << crate::rcc::bit::SYSCFGEN) != 0 => {
                 self.syscfg = Syscfg::default();
                 self.sample_exti(true);
             }
             _ => {}
         }
+        if off == APB1RSTR1 {
+            for id in TimId::ALL {
+                if reset & (1 << id.index()) != 0 {
+                    self.tim[id.index()].reset(self.now);
+                    self.timer_requests[id.index()] = 0;
+                }
+            }
+        }
+        self.refresh_timers();
         for u in &mut self.usart {
             let (en, bit) = u.id().gate();
-            if off + 0x20 == en && reset & (1 << bit) != 0 {
+            if off + (AHB1ENR - AHB1RSTR) == en && reset & (1 << bit) != 0 {
                 u.reset();
             }
         }
@@ -269,7 +340,19 @@ impl Stm32l476Bus {
 }
 impl RestoreState for Stm32l476Bus {
     fn validate_restored(&self) -> Result<(), StateError> {
-        if self.flash.len() != m::FLASH_SIZE as usize
+        for c in &self.cselr {
+            c.validate_restored()?;
+        }
+        for d in &self.dma {
+            d.validate_restored()?;
+        }
+        if self
+            .tim
+            .iter()
+            .zip(TimId::ALL)
+            .any(|(t, id)| !t.valid_saved_state(id))
+            || self.timer_requests.iter().any(|r| r & !0x1f != 0)
+            || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
             || self.acr & !0x6707 != 0
@@ -285,8 +368,7 @@ impl RestoreState for Stm32l476Bus {
                 .zip(PortId::ALL)
                 .any(|(g, id)| !g.valid_saved_state(id))
             || self.usart.iter().zip(UsartId::ALL).any(|(u, id)| {
-                let (en, bit) = id.gate();
-                let enabled = self.rcc.gate(en, bit) && self.rcc.kernel_hz(id) != 0;
+                let (_, enabled) = self.serial_clock(id);
                 u.id() != id || !u.valid_kernel_state(self.now, enabled)
             })
         {
@@ -296,8 +378,9 @@ impl RestoreState for Stm32l476Bus {
     }
     fn rebuild_caches(&mut self) {
         self.deadline.set(None);
-        for u in &mut self.usart {
-            u.set_kernel_ratio(self.rcc.hclk_hz(), self.rcc.kernel_hz(u.id()));
+        for t in &mut self.tim {
+            t.rebuild_caches();
         }
+        self.bind_serial_clocks(false);
     }
 }

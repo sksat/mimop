@@ -1,4 +1,13 @@
 use super::*;
+use crate::{
+    exti::reg::*,
+    pwr::{bit::*, reg::CR1},
+    rcc::bit::{PWREN, SYSCFGEN},
+    usart::reg::{ISR, RDR},
+};
+const ASCR: u32 = 0x2c;
+const MEM_REMAP: u32 = 0x10f;
+
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
 use essiun_st_ip::merge;
 use essiun_stm32_mainline::bus::{MainlineBus, PollBus};
@@ -14,6 +23,8 @@ enum Target {
     Syscfg,
     Exti,
     Usart(UsartId),
+    Tim(TimId),
+    Dma(usize),
 }
 impl Stm32l476Bus {
     fn decode(a: u32) -> Option<Target> {
@@ -29,6 +40,11 @@ impl Stm32l476Bus {
         }
         let off = a & 0x3fc;
         Some(match a & !1023 {
+            m::DMA1_BASE => Target::Dma(0),
+            m::DMA2_BASE => Target::Dma(1),
+            base @ m::TIM2_BASE..=m::TIM7_BASE => {
+                Target::Tim(TimId::ALL[((base - m::TIM2_BASE) / 1024) as usize])
+            }
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
             m::FLASH_INTERFACE_BASE if off == 0 => Target::Acr,
@@ -48,9 +64,11 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Tim(id) => self.rcc.gate(APB1ENR1, id as u8),
+            Target::Dma(d) => self.rcc.gate(AHB1ENR, d as u8),
             Target::Gpio(p) => self.rcc.gate(AHB2ENR, p as u8),
-            Target::Syscfg => self.rcc.gate(APB2ENR, 0),
-            Target::Pwr => self.rcc.gate(APB1ENR1, 28),
+            Target::Syscfg => self.rcc.gate(APB2ENR, SYSCFGEN),
+            Target::Pwr => self.rcc.gate(APB1ENR1, PWREN),
             Target::Usart(id) => {
                 let (en, b) = id.gate();
                 self.rcc.gate(en, b)
@@ -71,7 +89,7 @@ impl Stm32l476Bus {
         word[..width].copy_from_slice(bytes);
         Some(u32::from_le_bytes(word))
     }
-    fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+    pub(super) fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = self.check(address, width)?;
         if !self.enabled(target) {
             return Ok(0);
@@ -84,12 +102,14 @@ impl Stm32l476Bus {
                     .peek(address, width_bytes(width) as usize)
                     .ok_or(BusError::Unmapped { address });
             }
+            Target::Tim(id) => self.tim[id.index()].read(off, self.now),
+            Target::Dma(d) => self.read_dma(d, off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
             Target::Pwr => self.pwr.read(off),
             Target::Exti => self.exti.read(off),
-            Target::Syscfg => self.syscfg.0[off as usize / 4],
-            Target::Gpio(id) if off == 0x2c => self.ascr[id.index()] as u32,
+            Target::Syscfg => self.syscfg.read(off),
+            Target::Gpio(id) if off == ASCR => self.ascr[id.index()] as u32,
             Target::Gpio(id) => self.gpio[id.index()].read_lanes(off, lanes),
             Target::Usart(id) => {
                 let now = self.now;
@@ -98,7 +118,12 @@ impl Stm32l476Bus {
         };
         Ok((word & lanes) >> shift)
     }
-    fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+    pub(super) fn write(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), BusError> {
         let target = self.check(address, width)?;
         if !self.enabled(target) {
             return Ok(());
@@ -113,32 +138,34 @@ impl Stm32l476Bus {
                 self.sram[i..i + len].copy_from_slice(&value.to_le_bytes()[..len]);
                 return Ok(());
             }
+            Target::Tim(id) => self.write_timer(id, off, v, lanes),
+            Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Acr => {
                 let old = self.acr;
                 self.acr = merge(old, v, lanes, 0x6707);
-                if (self.acr ^ old) & 7 != 0 {
+                if (self.acr ^ old) & LATENCY != 0 {
                     self.check_limits();
                 }
             }
             Target::Pwr => {
-                let old = self.pwr.read(0);
+                let old = self.pwr.read(CR1);
                 self.pwr.write(off, v, lanes, self.now);
-                if (self.pwr.read(0) ^ old) & 0x4600 != 0 {
+                if (self.pwr.read(CR1) ^ old) & (LPR | VOS) != 0 {
                     self.check_limits();
                 }
             }
             Target::Exti => self.exti.write(off, v, lanes),
             Target::Syscfg => {
-                self.syscfg.write(off as usize / 4, v, lanes);
-                if off == 0 && self.syscfg.0[0] & 0x10f != 0 {
+                self.syscfg.write(off, v, lanes);
+                if off == MEMRMP && self.syscfg.read(MEMRMP) & MEM_REMAP != 0 {
                     self.unsupported = Some("unsupported STM32L476 MEMRMP remap".into());
                 }
-                if (8..=20).contains(&off) {
+                if (EXTICR1..=EXTICR4).contains(&off) {
                     self.sample_exti(true);
                 }
             }
-            Target::Gpio(id) if off == 0x2c => {
+            Target::Gpio(id) if off == ASCR => {
                 let a = &mut self.ascr[id.index()];
                 *a = merge(*a as u32, v, lanes, 65535) as u16;
             }
@@ -184,9 +211,10 @@ impl MainlineBus for Stm32l476Bus {
     fn read_mark(&self) {}
     fn read_needs_boundary(&self, _: (), a: u32) -> bool {
         let target = crate::cpu_bus::CpuBus::alias(a).map_or(a, |(t, _)| t);
-        UsartId::ALL
-            .iter()
-            .any(|id| target & !3 == id.base() + 0x24)
+        use crate::tim::reg::{CCR1, CCR4};
+        UsartId::ALL.iter().any(|id| target & !3 == id.base() + RDR)
+            || ((CCR1..=CCR4).contains(&(target & 0x3fc))
+                && matches!(Self::decode(target), Some(Target::Tim(_))))
     }
 }
 impl PollBus for Stm32l476Bus {
@@ -201,7 +229,7 @@ impl PollBus for Stm32l476Bus {
         matches!(
             self.check(address, width),
             Ok(Target::Rcc | Target::Pwr | Target::Exti)
-        ) || (address & 0x3fc == 0x1c && matches!(Self::decode(address), Some(Target::Usart(_))))
+        ) || (address & 0x3fc == ISR && matches!(Self::decode(address), Some(Target::Usart(_))))
     }
     fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
         let deadline = self.next_event().unwrap_or(Tick(u64::MAX));
@@ -215,7 +243,7 @@ impl PollBus for Stm32l476Bus {
             Target::Rcc => self.rcc.read(off),
             Target::Pwr => self.pwr.read(off),
             Target::Exti => self.exti.read(off),
-            Target::Usart(id) if off == 0x1c => self.usart(id).peek(off)?,
+            Target::Usart(id) if off == ISR => self.usart(id).peek(off)?,
             _ => return None,
         };
         let (shift, lanes) = lane(address, width);

@@ -1,0 +1,107 @@
+//! RM0351 §§5.3, 6.2.3. Virtual time in Stop uses the last HCLK rate.
+//! Restart has zero latency: analog ramp and oscillator settling during
+//! wake are outside the instruction-clock model. No CPU ticks accrue then.
+use super::*;
+use crate::{
+    pwr::{bit::*, reg::CR1},
+    sleep::StopMode,
+    usart::{bit::CR1_UESM, reg as uart},
+};
+
+impl Stm32l476Bus {
+    pub(crate) fn enter_sleep(&mut self, deep: bool) -> Result<(), &'static str> {
+        if !deep {
+            self.power = PowerState::Sleep;
+            return Ok(());
+        }
+        let cr = self.pwr.read(CR1);
+        let mode = match cr & LPMS {
+            0 => StopMode::Stop0,
+            1 => StopMode::Stop1,
+            2 if cr & LPR != 0 => return Err("unsupported STM32L476 Stop2 while LPR is set"),
+            2 => StopMode::Stop2,
+            3 => return Err("unsupported STM32L476 low-power mode Standby"),
+            _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
+        };
+        self.sync(self.now);
+        self.power = PowerState::Stop { mode };
+        self.refresh_serial();
+        self.deadline.set(None);
+        Ok(())
+    }
+    pub(crate) fn wake(&mut self) {
+        let stopped = self.power.stopped();
+        self.power = PowerState::Run;
+        if stopped {
+            self.rcc.wake();
+            self.refresh_serial();
+            self.refresh_timers();
+            self.check_limits();
+        }
+    }
+    fn listening(&self, id: UsartId) -> bool {
+        let PowerState::Stop { mode } = self.power else {
+            return false;
+        };
+        let (en, b) = id.gate();
+        (id == UsartId::Lpuart1 || mode != StopMode::Stop2)
+            && self.rcc.gate(en, b)
+            && self.rcc.stop_kernel(id) != 0
+            && self.usart(id).peek(uart::CR1).unwrap_or(0) & CR1_UESM != 0
+    }
+    pub(super) fn serial_clock(&self, id: UsartId) -> (u32, bool) {
+        let (en, b) = id.gate();
+        let kernel = if self.power.stopped() {
+            if self.listening(id) {
+                self.rcc.stop_kernel(id)
+            } else {
+                0
+            }
+        } else {
+            self.rcc.kernel_hz(id)
+        };
+        (kernel, self.rcc.gate(en, b) && kernel != 0)
+    }
+    pub(super) fn bind_serial_clocks(&mut self, refresh: bool) {
+        for id in UsartId::ALL {
+            let listening = self.listening(id);
+            let (kernel, enabled) = self.serial_clock(id);
+            let u = &mut self.usart[id.index()];
+            u.set_stop_mode(listening);
+            u.set_kernel_ratio(self.rcc.hclk_hz(), kernel);
+            if refresh {
+                u.set_clock_enabled(enabled, self.now);
+            }
+        }
+    }
+    pub(super) fn stop_deadline(&self) -> Option<Tick> {
+        self.usart
+            .iter()
+            .filter(|u| self.listening(u.id()))
+            .filter_map(Usart::next_event)
+            .chain(self.rcc.stop_deadline())
+            .min()
+    }
+    pub(super) fn advance_stop(&mut self, now: Tick) -> bool {
+        let due = self.stop_deadline().is_some_and(|t| t <= now);
+        let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);
+        self.pwr.skip_stop(now.0 - self.now.0);
+        for t in &mut self.tim {
+            t.resume_clock(now);
+        }
+        for id in UsartId::ALL {
+            if self.listening(id) {
+                self.usart[id.index()].sync(now);
+            } else {
+                self.usart[id.index()].skip_gated_interval(now);
+            }
+        }
+        self.now = now;
+        self.rcc.skip_stop(now);
+        if crystal_ready {
+            self.refresh_serial();
+        }
+        self.route_tx();
+        due
+    }
+}

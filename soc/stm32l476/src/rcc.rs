@@ -2,7 +2,7 @@
 //! Startup uses fixed HCLK deadlines for reproducible polling, independent of analog conditions.
 //! HSE is unpopulated and never locks. MSIPLLEN without LSERDY halts. Losing
 //! LSE cancels trimming. Calibration has no effect on the nominal rate.
-//! HSIASFS and STOPWUCK are retained for Stop wakeup.
+//! STOPWUCK selects the restart source. HSIASFS is storage only.
 use crate::usart::UsartId;
 use essiun_core::time::Tick;
 use essiun_st_ip::merge;
@@ -77,13 +77,65 @@ const MSI: [u32; 12] = [
     100000, 200000, 400000, 800000, 1000000, 2000000, 4000000, 8000000, 16000000, 24000000,
     32000000, 48000000,
 ];
-const PLLON: u32 = 1 << 24;
-const PLLRDY: u32 = 1 << 25;
+pub mod bit {
+    pub const MSION: u32 = 1 << 0;
+    pub const MSIRDY: u32 = 1 << 1;
+    pub const MSIPLLEN: u32 = 1 << 2;
+    pub const MSIRGSEL: u32 = 1 << 3;
+    pub const HSION: u32 = 1 << 8;
+    pub const HSIKERON: u32 = 1 << 9;
+    pub const HSIRDY: u32 = 1 << 10;
+    pub const STOPWUCK: u32 = 1 << 15;
+    pub const HSEON: u32 = 1 << 16;
+    pub const PLLSAI1RDY: u32 = 1 << 27;
+    pub const PLLSAI2RDY: u32 = 1 << 29;
+    pub const HSERDY: u32 = 1 << 17;
+    pub const PLLON: u32 = 1 << 24;
+    pub const PLLRDY: u32 = 1 << 25;
+    pub const PLLSAI1ON: u32 = 1 << 26;
+    pub const PLLSAI2ON: u32 = 1 << 28;
+    pub const LSION: u32 = 1 << 0;
+    pub const LSIRDY: u32 = 1 << 1;
+    pub const LSEON: u32 = 1 << 0;
+    pub const LSERDY: u32 = 1 << 1;
+    pub const MSIRDYF: u32 = 1 << 2;
+    pub const HSIRDYF: u32 = 1 << 3;
+    pub const LSIRDYF: u32 = 1;
+    pub const LSERDYF: u32 = 1 << 1;
+    pub const PLLRDYF: u32 = 1 << 5;
+    pub const RMVF: u32 = 1 << 23;
+
+    pub const SW: u32 = 3;
+    pub const SWS: u32 = 3 << 2;
+    pub const HPRE: u32 = 15 << 4;
+    pub const PPRE1: u32 = 7 << 8;
+    pub const PPRE2: u32 = 7 << 11;
+    pub const MSIRANGE: u32 = 15 << 4;
+    pub const MSISRANGE: u32 = 15 << 8;
+    pub const PLLSRC: u32 = 3;
+    pub const PLLM: u32 = 7 << 4;
+    pub const PLLN: u32 = 127 << 8;
+    pub const PLLP: u32 = 1 << 17;
+    pub const PLLQ: u32 = 3 << 21;
+    pub const PLLR: u32 = 3 << 25;
+    pub const PLLPEN: u32 = 1 << 16;
+    pub const PLLQEN: u32 = 1 << 20;
+    pub const PLLREN: u32 = 1 << 24;
+    pub const PLLPDIV: u32 = 31 << 27;
+    pub const USARTSEL: [u32; 4] = [3, 3 << 2, 3 << 4, 3 << 10];
+    pub const PWREN: u8 = 28;
+    pub const SYSCFGEN: u8 = 0;
+}
+use bit::*;
+fn field(word: u32, mask: u32) -> u32 {
+    (word & mask) >> mask.trailing_zeros()
+}
+const RESET_TO_ENABLE: u32 = AHB1ENR - AHB1RSTR;
 const SOURCES: [(u32, u32, u64); 5] = [
-    (CR, 2, 4),
-    (CR, 1 << 10, 8),
-    (CSR, 2, 8),
-    (BDCR, 2, 64),
+    (CR, MSIRDY, 4),
+    (CR, HSIRDY, 8),
+    (CSR, LSIRDY, 8),
+    (BDCR, LSERDY, 64),
     (CR, PLLRDY, 32),
 ];
 
@@ -117,6 +169,9 @@ impl Rcc {
     pub fn read(&self, off: u32) -> u32 {
         self.regs.get(off as usize / 4).copied().unwrap_or(0)
     }
+    fn word(&mut self, off: u32) -> &mut u32 {
+        &mut self.regs[off as usize / 4]
+    }
     pub fn unsupported(&self) -> Option<&'static str> {
         self.unsupported
     }
@@ -125,24 +180,24 @@ impl Rcc {
     }
     fn range(&self) -> usize {
         let cr = self.read(CR);
-        (if cr & 8 != 0 {
-            cr >> 4
+        (if cr & MSIRGSEL != 0 {
+            field(cr, MSIRANGE)
         } else {
-            self.read(CSR) >> 8
-        } & 15) as usize
+            field(self.read(CSR), MSISRANGE)
+        }) as usize
     }
     pub fn msi_hz(&self) -> u32 {
         MSI.get(self.range()).copied().unwrap_or(0)
     }
     fn vco(&self) -> Option<u32> {
         let cfg = self.read(PLLCFGR);
-        let input = match cfg & 3 {
+        let input = match cfg & PLLSRC {
             1 => self.msi_hz(),
             2 => 16_000_000,
             _ => return None,
         };
-        let m = (cfg >> 4 & 7) + 1;
-        let n = cfg >> 8 & 127;
+        let m = field(cfg, PLLM) + 1;
+        let n = field(cfg, PLLN);
         if !(8..=86).contains(&n) || !(2_660_000 * m..=16_000_000 * m).contains(&input) {
             return None;
         }
@@ -150,30 +205,30 @@ impl Rcc {
         (64_000_000..=344_000_000).contains(&v).then_some(v as u32)
     }
     pub fn pll_hz(&self) -> Option<u32> {
-        self.output(24)
+        self.output(PLLREN)
     }
     pub fn pll_q_hz(&self) -> Option<u32> {
-        self.output(20)
+        self.output(PLLQEN)
     }
     pub fn pll_p_hz(&self) -> Option<u32> {
-        self.output(16)
+        self.output(PLLPEN)
     }
-    fn output(&self, bit: u32) -> Option<u32> {
-        let cfg = self.read(PLLCFGR) >> bit;
-        let div = if bit == 16 {
-            match self.read(PLLCFGR) >> 27 {
-                0 if cfg & 2 == 0 => 7,
+    fn output(&self, enable: u32) -> Option<u32> {
+        let cfg = self.read(PLLCFGR);
+        let div = if enable == PLLPEN {
+            match field(cfg, PLLPDIV) {
+                0 if cfg & PLLP == 0 => 7,
                 0 => 17,
                 1 => return None,
                 divider => divider,
             }
         } else {
-            2 * ((cfg >> 1 & 3) + 1)
+            2 * (field(cfg, if enable == PLLQEN { PLLQ } else { PLLR }) + 1)
         };
-        (cfg & 1 != 0).then_some(self.vco()? / div)
+        (cfg & enable != 0).then_some(self.vco()? / div)
     }
     pub fn sysclk_hz(&self) -> u32 {
-        match self.read(CFGR) >> 2 & 3 {
+        match field(self.read(CFGR), SWS) {
             0 => self.msi_hz(),
             1 => 16_000_000,
             3 => self.pll_hz().unwrap_or(0),
@@ -183,30 +238,87 @@ impl Rcc {
     pub fn hclk_hz(&self) -> u32 {
         self.sysclk_hz()
             >> [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9]
-                [(self.read(CFGR) >> 4 & 15) as usize]
+                [(field(self.read(CFGR), HPRE)) as usize]
     }
-    fn pclk(&self, shift: u32) -> u32 {
-        self.hclk_hz() >> (self.read(CFGR) >> shift & 7).saturating_sub(3)
+    fn pclk(&self, mask: u32) -> u32 {
+        self.hclk_hz() >> field(self.read(CFGR), mask).saturating_sub(3)
     }
     pub fn pclk1_hz(&self) -> u32 {
-        self.pclk(8)
+        self.pclk(PPRE1)
     }
     pub fn pclk2_hz(&self) -> u32 {
-        self.pclk(11)
+        self.pclk(PPRE2)
+    }
+    pub(crate) fn timer_divider(&self) -> u64 {
+        1 << field(self.read(CFGR), PPRE1).saturating_sub(4)
+    }
+    pub(crate) fn stop_kernel(&self, id: UsartId) -> u32 {
+        match field(self.read(CCIPR), USARTSEL[id.index()]) {
+            2 => 16_000_000,
+            3 => self.kernel_hz(id),
+            _ => 0,
+        }
+    }
+    pub(crate) fn stop_deadline(&self) -> Option<Tick> {
+        self.due
+            .iter()
+            .zip(SOURCES)
+            .find_map(|(&due, (off, _, _))| due.filter(|_| off == BDCR))
+    }
+    pub(crate) fn skip_stop(&mut self, now: Tick) {
+        for (due, (off, _, _)) in self.due.iter_mut().zip(SOURCES) {
+            if off != BDCR
+                && let Some(t) = due
+            {
+                t.0 = t.0.saturating_add(now.0 - self.now.0);
+            }
+        }
+        self.sync(now);
+    }
+    pub(crate) fn wake(&mut self) {
+        let hsi = self.read(CFGR) & STOPWUCK != 0;
+        let cr = self.word(CR);
+        *cr &= !(PLLON
+            | PLLRDY
+            | PLLSAI1ON
+            | PLLSAI1RDY
+            | PLLSAI2ON
+            | PLLSAI2RDY
+            | HSEON
+            | HSERDY
+            | HSION
+            | HSIRDY
+            | MSION
+            | MSIRDY);
+        if hsi {
+            *cr |= HSION;
+        } else {
+            *cr |= MSION | MSIRDY;
+        }
+        if hsi || *cr & HSIKERON != 0 {
+            *cr |= HSIRDY;
+        }
+        for (due, (off, _, _)) in self.due.iter_mut().zip(SOURCES) {
+            if off == CR {
+                *due = None;
+            }
+        }
+        *self.word(CFGR) = self.read(CFGR) & !(SW | SWS) | u32::from(hsi);
+        self.update();
     }
     pub fn kernel_hz(&self, id: UsartId) -> u32 {
-        let sel = self.read(CCIPR) >> [0, 2, 4, 10][id.index()] & 3;
+        let sel = field(self.read(CCIPR), USARTSEL[id.index()]);
         match sel {
             0 if id == UsartId::Usart1 => self.pclk2_hz(),
             0 => self.pclk1_hz(),
             1 => self.sysclk_hz(),
-            2 if self.read(CR) & 1024 != 0 => 16_000_000,
-            3 if self.read(BDCR) & 2 != 0 => 32768,
+            2 if self.read(CR) & HSIRDY != 0 => 16_000_000,
+            3 if self.read(BDCR) & LSERDY != 0 => 32768,
             _ => 0,
         }
     }
     pub fn gate(&self, en: u32, bit: u8) -> bool {
-        self.read(en) & !self.read(en - 0x20) & (1 << bit) != 0
+        self.read(en) & !self.read(en - RESET_TO_ENABLE) & (1 << bit) != 0
     }
     pub fn write(&mut self, off: u32, value: u32, lanes: u32) {
         if off > CSR || !off.is_multiple_of(4) {
@@ -215,51 +327,51 @@ impl Rcc {
         let old = self.read(off);
         let mut next = merge(old, value, lanes, writable(off));
         let cfg = self.read(PLLCFGR);
-        let active = self.read(CFGR) >> 2 & 3;
+        let active = field(self.read(CFGR), SWS);
         match off {
             CR => {
-                if active == 0 || old & PLLON != 0 && cfg & 3 == 1 {
-                    next |= 1;
+                if active == 0 || old & PLLON != 0 && cfg & PLLSRC == 1 {
+                    next |= MSION;
                 }
-                if active == 1 || old & PLLON != 0 && cfg & 3 == 2 {
-                    next |= 256;
+                if active == 1 || old & PLLON != 0 && cfg & PLLSRC == 2 {
+                    next |= HSION;
                 }
                 if active == 3 {
                     next |= PLLON;
                 }
-                if next & 0x14000000 != 0 {
+                if next & (PLLSAI1ON | PLLSAI2ON) != 0 {
                     self.unsupported = Some("unsupported STM32L476 PLLSAI1/PLLSAI2");
                     return;
                 }
-                if next & 4 != 0 && self.read(BDCR) & 2 == 0 {
+                if next & MSIPLLEN != 0 && self.read(BDCR) & LSERDY == 0 {
                     self.unsupported = Some("STM32L476 MSIPLLEN requires LSERDY");
                     return;
                 }
             }
             PLLCFGR if self.read(CR) & PLLON != 0 => return,
-            CSR if value & lanes & (1 << 23) != 0 => next &= 0x007fffff,
+            CSR if value & lanes & RMVF != 0 => next &= RMVF - 1,
             CICR => {
-                self.regs[CIFR as usize / 4] &= !(value & lanes);
+                *self.word(CIFR) &= !(value & lanes);
                 return;
             }
             _ => {}
         }
-        self.regs[off as usize / 4] = next;
+        *self.word(off) = next;
         if self.range() >= MSI.len() {
             self.unsupported = Some("STM32L476 reserved MSI range");
-        } else if self.read(CR) & PLLON != 0 && self.vco().is_none() && cfg & 3 != 3 {
+        } else if self.read(CR) & PLLON != 0 && self.vco().is_none() && cfg & PLLSRC != 3 {
             self.unsupported = Some("STM32L476 invalid PLL source, divider or VCO frequency");
         }
         if self.unsupported.is_some() {
-            self.regs[off as usize / 4] = old;
+            *self.word(off) = old;
             return;
         }
         self.update();
     }
     fn source_ready(&self, source: u32) -> bool {
         match source {
-            0 => self.read(CR) & 2 != 0,
-            1 => self.read(CR) & 1024 != 0,
+            0 => self.read(CR) & MSIRDY != 0,
+            1 => self.read(CR) & HSIRDY != 0,
             3 => self.read(CR) & PLLRDY != 0 && self.pll_hz().is_some(),
             _ => false,
         }
@@ -267,15 +379,15 @@ impl Rcc {
     fn requested(&self, index: usize) -> bool {
         let cr = self.read(CR);
         match index {
-            0 => cr & 1 != 0,
-            1 => cr & 0x300 != 0,
-            2 => self.read(CSR) & 1 != 0,
-            3 => self.lse_present && self.read(BDCR) & 1 != 0,
+            0 => cr & MSION != 0,
+            1 => cr & (HSION | HSIKERON) != 0,
+            2 => self.read(CSR) & LSION != 0,
+            3 => self.lse_present && self.read(BDCR) & LSEON != 0,
             _ => {
                 cr & PLLON != 0
-                    && match self.read(PLLCFGR) & 3 {
-                        1 => cr & 2 != 0,
-                        2 => cr & 1024 != 0,
+                    && match self.read(PLLCFGR) & PLLSRC {
+                        1 => cr & MSIRDY != 0,
+                        2 => cr & HSIRDY != 0,
                         _ => false,
                     }
             }
@@ -284,18 +396,18 @@ impl Rcc {
     fn update(&mut self) {
         for (i, (off, flag, delay)) in SOURCES.into_iter().enumerate() {
             if !self.requested(i) {
-                self.regs[off as usize / 4] &= !flag;
+                *self.word(off) &= !flag;
                 self.due[i] = None;
             } else if self.read(off) & flag == 0 && self.due[i].is_none() {
                 self.due[i] = self.now.0.checked_add(delay).map(Tick);
             }
         }
-        if self.read(BDCR) & 2 == 0 {
-            self.regs[0] &= !4;
+        if self.read(BDCR) & LSERDY == 0 {
+            *self.word(CR) &= !MSIPLLEN;
         }
-        let sw = self.read(CFGR) & 3;
+        let sw = self.read(CFGR) & SW;
         if self.source_ready(sw) {
-            self.regs[2] = self.regs[2] & !12 | sw << 2;
+            *self.word(CFGR) = self.read(CFGR) & !SWS | sw << SWS.trailing_zeros();
         }
     }
     pub fn next_event(&self) -> Option<Tick> {
@@ -307,8 +419,8 @@ impl Rcc {
             for (i, (off, flag, _)) in SOURCES.into_iter().enumerate() {
                 if self.due[i] == Some(t) {
                     self.due[i] = None;
-                    self.regs[off as usize / 4] |= flag;
-                    self.regs[CIFR as usize / 4] |= 1 << [2, 3, 0, 1, 5][i];
+                    *self.word(off) |= flag;
+                    *self.word(CIFR) |= [MSIRDYF, HSIRDYF, LSIRDYF, LSERDYF, PLLRDYF][i];
                 }
             }
             self.update();
@@ -322,22 +434,22 @@ impl Rcc {
             && self.regs.iter().enumerate().all(|(i, &word)| {
                 let off = i as u32 * 4;
                 let hardware = match off {
-                    CR => 2 | 1024 | PLLRDY,
-                    CFGR => 12,
-                    BDCR => 2,
-                    CSR => 0xff00_0002,
-                    CIFR => 0x2f,
+                    CR => MSIRDY | HSIRDY | PLLRDY,
+                    CFGR => SWS,
+                    BDCR => LSERDY,
+                    CSR => 0xff00_0000 | LSIRDY,
+                    CIFR => MSIRDYF | HSIRDYF | LSIRDYF | LSERDYF | PLLRDYF,
                     CICR => return word == 0,
                     _ => 0,
                 };
                 (word ^ reset.regs[i]) & !(writable(off) | hardware) == 0
             })
-            && self.source_ready(self.read(CFGR) >> 2 & 3)
-            && (cr & 4 == 0 || self.read(BDCR) & 2 != 0)
-            && (cr & PLLON == 0 || self.read(PLLCFGR) & 3 == 3 || self.vco().is_some())
+            && self.source_ready(field(self.read(CFGR), SWS))
+            && (cr & MSIPLLEN == 0 || self.read(BDCR) & LSERDY != 0)
+            && (cr & PLLON == 0 || self.read(PLLCFGR) & PLLSRC == 3 || self.vco().is_some())
             && self.range() < 12
             && self.hclk_hz() > 0
-            && self.read(CR) & 0x14020000 == 0
+            && self.read(CR) & (PLLSAI1ON | PLLSAI2ON | HSERDY) == 0
             && SOURCES.iter().enumerate().all(|(i, &(o, f, _))| {
                 let ready = self.read(o) & f != 0;
                 self.due[i].is_none_or(|t| t > now && !ready && t.0 - now.0 <= SOURCES[i].2)

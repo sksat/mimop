@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "323a2a68354a257ae8454fad5c38c6184d4d270d2a90f682aaee5d8d2907e028",
+        hash, "139fbd6076f33a6ce3b61ee3c811fe970208fece395a05ffa2441256b6571e66",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32L476_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -22,4 +22,32 @@ fn rejected_restore_is_atomic() {
     let before = s.save_state().unwrap();
     assert!(s.restore_state(&before[..before.len() - 1]).is_err());
     assert!(before == s.save_state().unwrap());
+}
+
+#[test]
+fn active_timer_and_both_selectors_round_trip() {
+    use essiun_core::time::Tick;
+    use essiun_stm32l476::memory_map::*;
+    let mut s = Stm32l476System::new(false);
+    s.bus_mut().load_flash(0, &[0xfe, 0xe7]);
+    for (a, v) in [
+        (RCC_BASE + 0x48, 3),
+        (DMA1_BASE + 0xa8, 0x1234567),
+        (DMA2_BASE + 0xa8, 0x7654321),
+        (RCC_BASE + 0x58, 1),
+        (TIM2_BASE + 44, 100),
+        (TIM2_BASE + 12, 1),
+        (TIM2_BASE, 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(77));
+    let mut b = Stm32l476System::new(true);
+    b.restore_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(b.bus().next_event(), Some(Tick(101)));
+    assert_eq!(b.cpu_read32(DMA1_BASE + 0xa8), Ok(0x1234567));
+    assert_eq!(b.cpu_read32(DMA2_BASE + 0xa8), Ok(0x7654321));
+    b.run_until(Tick(101));
+    s.run_until(Tick(101));
+    assert!(b.save_state().unwrap() == s.save_state().unwrap());
 }

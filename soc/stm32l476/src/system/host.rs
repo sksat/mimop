@@ -11,6 +11,9 @@ impl Stm32l476System {
     pub fn is_sleeping(&self) -> bool {
         self.sleep.kind.is_some()
     }
+    pub fn power_state(&self) -> crate::sleep::PowerState {
+        self.bus.power
+    }
     pub fn sleep_kind(&self) -> Option<SleepKind> {
         self.sleep.kind
     }

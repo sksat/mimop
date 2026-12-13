@@ -16,14 +16,29 @@ Clock transitions enforce the voltage and flash limits in RM0351 §3.3.3
 Table 12. MSI calibration requires a ready LSE and leaves nominal rates
 unchanged.
 
-Stage 1 includes RCC, PWR, FLASH_ACR, GPIOA–H, GPIO EXTI, SYSCFG,
+The model includes RCC, PWR, FLASH_ACR, GPIOA–H, GPIO EXTI, SYSCFG,
 USART1–3 and LPUART1. Serial frames use the selected kernel clock and
 the alternate function on the physical pin. Use `push_rx_on_pin` to
 queue input and `bus_mut().take_tx_on_pin` to drain completed frames.
-Schema 1 saves the machine, pending events, host inputs and transcripts.
+
+DMA1 and DMA2 each have seven channels and an independent CSELR. The
+request map connects USART1–3, LPUART1 and TIM2–7. Each eligible channel
+can move one item per HCLK. Timer update and capture/compare requests are
+pulses, independent of sticky status flags. TIM2 and TIM5 count to 32 bits.
+TIM2–5 support alternate-function outputs and input capture.
+
+Stop 0/1/2 retain the pre-Stop HCLK rate as the virtual time unit. SysTick,
+APB timers, DMA and gated serial frames resume without counting stopped
+ticks. GPIO EXTI and serial wake interrupts use the shared WFI/WFE rules.
+UESM receivers can use LSE or request HSI16 in Stop 0/1. Only LPUART1 can
+do so in Stop 2. WUS supports start bit and RXNE. Wake selects MSI at its
+previous range or HSI16 per STOPWUCK. Wake latency is zero because the
+model omits analog regulator and oscillator restart timing.
+
+Schema 2 saves the machine, pending events, host inputs and transcripts.
 The firmware fingerprint covers the complete flash image.
 
-DMA, timers, ADC, UART4/5 and other unimplemented device blocks halt
+TIM1/8/15/16/17, ADC, UART4/5 and other unimplemented device blocks halt
 in strict mode. Lenient MMIO supplies SVD reset values and records access
-warnings. Flash programming, auxiliary PLLs, memory remapping and deep
-sleep are outside this stage.
+warnings. Flash programming, auxiliary PLLs, memory remapping and
+Standby/Shutdown are outside this stage.

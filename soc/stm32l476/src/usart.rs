@@ -25,11 +25,17 @@ impl UsartId {
     pub const fn name(self) -> &'static str {
         ["USART1", "USART2", "USART3", "LPUART1"][self.index()]
     }
+    pub const fn exti_mask(self) -> u32 {
+        1 << [26, 27, 28, 31][self.index()]
+    }
     pub const fn gate(self) -> (u32, u8) {
         [(APB2ENR, 14), (APB1ENR1, 17), (APB1ENR1, 18), (APB1ENR2, 0)][self.index()]
     }
 }
 impl UsartV2Instance for UsartId {
+    fn stop_wakeup(self) -> bool {
+        true
+    }
     fn capabilities(self) -> UsartV2Capabilities {
         match self {
             Self::Lpuart1 => UsartV2Capabilities {

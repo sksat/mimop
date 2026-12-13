@@ -1,0 +1,48 @@
+//! RM0351 §11 DMA1 and DMA2 request mapping. CxS=0 is a real selection.
+use crate::{tim::TimId, usart::UsartId};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Adc1,
+    Tx(UsartId),
+    Rx(UsartId),
+    Timer(TimId, u8),
+}
+pub const UP: u8 = 1;
+const CC1: u8 = 1 << 1;
+const CC2: u8 = 1 << 2;
+const CC3: u8 = 1 << 3;
+const CC4: u8 = 1 << 4;
+pub const IRQ: [[usize; 7]; 2] = [[11, 12, 13, 14, 15, 16, 17], [56, 57, 58, 59, 60, 68, 69]];
+/// Engine indices are zero based. Table coordinates follow the manual.
+pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Request> {
+    use {Request::*, TimId::*, UsartId::*};
+    Some(match (controller + 1, channel + 1, selection) {
+        (1, 1, 0) | (2, 3, 0) => Adc1,
+        (1, 2, 2) => Tx(Usart3),
+        (1, 3, 2) => Rx(Usart3),
+        (1, 4, 2) | (2, 6, 2) => Tx(Usart1),
+        (1, 5, 2) | (2, 7, 2) => Rx(Usart1),
+        (1, 6, 2) => Rx(Usart2),
+        (1, 7, 2) => Tx(Usart2),
+        (2, 6, 4) => Tx(Lpuart1),
+        (2, 7, 4) => Rx(Lpuart1),
+        (1, 1, 4) => Timer(Two, CC3),
+        (1, 2, 4) => Timer(Two, UP),
+        (1, 5, 4) => Timer(Two, CC1),
+        (1, 7, 4) => Timer(Two, CC2 | CC4),
+        (1, 2, 5) => Timer(Three, CC3),
+        (1, 3, 5) => Timer(Three, CC4 | UP),
+        (1, 6, 5) => Timer(Three, CC1),
+        (1, 1, 6) => Timer(Four, CC1),
+        (1, 4, 6) => Timer(Four, CC2),
+        (1, 5, 6) => Timer(Four, CC3),
+        (1, 7, 6) => Timer(Four, UP),
+        (2, 1, 5) => Timer(Five, CC4),
+        (2, 2, 5) => Timer(Five, CC3 | UP),
+        (2, 4, 5) => Timer(Five, CC2),
+        (2, 5, 5) => Timer(Five, CC1),
+        (1, 3, 6) | (2, 4, 3) => Timer(Six, UP),
+        (1, 4, 5) | (2, 5, 3) => Timer(Seven, UP),
+        _ => return None,
+    })
+}

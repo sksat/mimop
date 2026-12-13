@@ -1,8 +1,10 @@
 //! STM32L476RG (RM0351 Rev 9, DS10198). One instruction costs one HCLK tick.
+pub mod af;
 pub mod bus;
 pub mod chip;
 pub mod cpu;
 pub mod cpu_bus;
+pub mod dma_map;
 pub mod elf;
 mod exception;
 pub mod exti;
@@ -20,4 +22,5 @@ pub mod sleep;
 pub mod snapshot;
 pub mod state;
 pub mod system;
+pub mod tim;
 pub mod usart;

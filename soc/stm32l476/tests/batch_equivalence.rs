@@ -60,3 +60,42 @@ fn poll_and_sleep_fast_forward_respect_deadlines() {
     assert!(b.sleep_ff_ticks() > 0);
     assert!(b.save_state().unwrap() == s.save_state().unwrap());
 }
+
+#[test]
+fn stop0_pll_restart() {
+    use essiun_stm32l476::gpio::PortId;
+    let mut s = common::program(&[0xe7fe, 0xbf30, 0xe7fe]);
+    s.cpu_mut().primask = true;
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (RCC_BASE + 0x4c, 1),
+        (GPIOA_BASE, 0),
+        (EXTI_BASE, 1),
+        (EXTI_BASE + 8, 1),
+        (0xe000e100, 1 << 6),
+        (FLASH_INTERFACE_BASE, 4),
+        (RCC_BASE + 12, 0x01002801),
+        (RCC_BASE, 0x01000063),
+        (RCC_BASE + 8, 3),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(50));
+    assert_eq!(s.sys_clk_hz(), 80000000);
+    s.cpu_mut().set_pc(FLASH_BASE + 0x1a2);
+    let mut b = s.fork().unwrap();
+    for end in [51, 500, 512] {
+        if end == 512 {
+            for x in [&mut s, &mut b] {
+                x.bus_mut().set_external(PortId::A, 0, Some(true));
+            }
+        }
+        while s.current_tick() < Tick(end) {
+            assert!(s.step_one());
+        }
+        b.run_until(Tick(end));
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
+    }
+    assert_eq!(s.sys_clk_hz(), 4000000);
+    assert_eq!(s.cpu_read32(RCC_BASE).unwrap() & 0x03000000, 0);
+}

@@ -22,7 +22,8 @@ impl essiun_core::state::RestoreState for Stm32l476State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         self.bus.validate_restored()?;
         let n = self.scs.nvic.snapshot();
-        if self.executed > self.tick.0
+        if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none()
+            || self.executed > self.tick.0
             || self.bus.now() != self.tick
             || self.lse_present != self.bus.rcc().lse_present
             || n.priority.iter().any(|p| p & 15 != 0)

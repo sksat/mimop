@@ -102,3 +102,23 @@ fn kernel_only_hsi_and_lsi_have_independent_gates() {
     r.write(CR, 0x63, !0);
     assert_eq!(r.kernel_hz(Usart3), 0);
 }
+
+#[test]
+fn independent_ccipr_muxes() {
+    let mut r = Rcc::new(true);
+    r.write(CR, 0x163, !0);
+    r.write(BDCR, 1, !0);
+    r.write(CFGR, 5 << 8 | 4 << 11, !0);
+    r.sync(Tick(100));
+    for (id, shift, pclk) in [
+        (Usart1, 0, 2000000),
+        (Usart2, 2, 1000000),
+        (Usart3, 4, 1000000),
+        (Lpuart1, 10, 1000000),
+    ] {
+        for (sel, expected) in [pclk, 4000000, 16000000, 32768].into_iter().enumerate() {
+            r.write(CCIPR, (sel as u32) << shift, !0);
+            assert_eq!(r.kernel_hz(id), expected);
+        }
+    }
+}

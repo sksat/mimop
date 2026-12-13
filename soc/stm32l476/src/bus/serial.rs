@@ -1,34 +1,22 @@
 //! DS10198 alternate functions for LQFP64. TX routes at completion, RX at enqueue.
 use super::*;
+use crate::af::SERIAL;
 use crate::gpio::reg::{AFRH, AFRL, MODER};
-use PortId::*;
-use UsartId::*;
-
-const ROUTES: [(UsartId, PortId, usize, usize, u32); 8] = [
-    (Usart1, A, 9, 10, 7),
-    (Usart1, B, 6, 7, 7),
-    (Usart2, A, 2, 3, 7),
-    (Usart3, B, 10, 11, 7),
-    (Usart3, C, 4, 5, 7),
-    (Usart3, C, 10, 11, 7),
-    (Lpuart1, C, 1, 0, 8),
-    (Lpuart1, B, 11, 10, 8),
-];
 impl Stm32l476Bus {
-    fn alternate(&self, port: PortId, pin: usize, af: u32) -> bool {
+    pub(super) fn alternate(&self, port: PortId, pin: usize, af: u32) -> bool {
         let g = self.gpio(port);
         g.config(MODER) >> (2 * pin) & 3 == 2
             && g.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
     }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
-        ROUTES.into_iter().find_map(|(id, p, _, rx, af)| {
+        SERIAL.into_iter().find_map(|(id, p, _, rx, af)| {
             (p == port && rx == pin && self.alternate(p, rx, af)).then_some(id)
         })
     }
     pub(super) fn route_tx(&mut self) {
         for id in UsartId::ALL {
             for frame in self.usart[id.index()].take_tx() {
-                for (instance, p, tx, _, af) in ROUTES {
+                for (instance, p, tx, _, af) in SERIAL {
                     if instance == id && self.alternate(p, tx, af) {
                         self.pin_tx[p.index()][tx].push(frame);
                     }

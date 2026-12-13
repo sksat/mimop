@@ -1,0 +1,261 @@
+mod common;
+use essiun_core::{state::SaveState, time::Tick};
+use essiun_stm32l476::{gpio::PortId, memory_map::*, system::Stm32l476System, usart::UsartId};
+fn deep(hint: u16, mode: u32) -> Stm32l476System {
+    let mut s = common::program(&[hint, 0x2001, 0xe7fe]);
+    s.cpu_mut().primask = true;
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (RCC_BASE + 0x58, 1 << 28 | 1 << 4),
+        (PWR_BASE, 0x200 | mode),
+        (RCC_BASE + 0x60, 1),
+        (SYSCFG_BASE + 20, 2 << 4),
+        (RCC_BASE + 0x4c, 4),
+        (GPIOC_BASE, 0),
+        (EXTI_BASE + 12, 1 << 13),
+        (EXTI_BASE, 1 << 13),
+        (0xe000e104, 1 << 8),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.bus_mut().set_external(PortId::C, 13, Some(true));
+    s
+}
+fn edge(s: &mut Stm32l476System) {
+    s.bus_mut().set_external(PortId::C, 13, Some(false));
+}
+#[test]
+fn stop2_freezes_systick_timer_and_dma() {
+    let mut s = deep(0xbf30, 2);
+    for (a, v) in [
+        (RCC_BASE, 0x79),
+        (0xe000e014, 20),
+        (0xe000e010, 7),
+        (TIM6_BASE + 44, 4),
+        (TIM6_BASE + 12, 1),
+        (TIM6_BASE, 1),
+        (RCC_BASE + 0x48, 1),
+        (DMA1_BASE + 12, 4),
+        (DMA1_BASE + 16, SRAM_BASE),
+        (DMA1_BASE + 20, SRAM_BASE + 8),
+        (DMA1_BASE + 8, 0x4001),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    assert!(s.step_one());
+    let cvr = s.snapshot().scs.systick_cvr;
+    s.run_until(Tick(10000));
+    assert!(s.is_sleeping());
+    assert_eq!(s.sleep_ff_ticks(), 9999);
+    assert_eq!(s.snapshot().scs.systick_cvr, cvr);
+    assert_eq!(s.cpu_read32(TIM6_BASE + 36), Ok(1));
+    assert_eq!(s.cpu_read32(DMA1_BASE + 12), Ok(3));
+    let mut b = Stm32l476System::new(false);
+    b.restore_state(&s.save_state().unwrap()).unwrap();
+    for x in [&mut s, &mut b] {
+        edge(x);
+        x.run_until(Tick(10003));
+        assert_eq!(x.cpu().r[0], 1);
+        assert_eq!(x.sys_clk_hz(), 8000000);
+        assert_eq!(x.cpu_read32(TIM6_BASE + 16), Ok(0));
+        x.run_until(Tick(10004));
+        assert_eq!(x.cpu_read32(TIM6_BASE + 16), Ok(1));
+    }
+    assert!(s.save_state().unwrap() == b.save_state().unwrap());
+}
+#[test]
+fn event_only_stop1_and_hsi_wakeup() {
+    let mut s = deep(0xbf20, 1);
+    s.cpu_write32(EXTI_BASE, 0).unwrap();
+    s.cpu_write32(EXTI_BASE + 4, 1 << 13).unwrap();
+    s.cpu_write32(RCC_BASE + 8, 1 << 15).unwrap();
+    s.run_until(Tick(90));
+    assert!(s.is_sleeping());
+    edge(&mut s);
+    assert!(s.step_one());
+    assert_eq!(s.sys_clk_hz(), 16000000);
+    assert_eq!(s.cpu_read32(RCC_BASE + 8).unwrap() & 12, 4);
+    assert_eq!(s.cpu_read32(0xe000e204), Ok(0));
+}
+#[test]
+fn pending_wfi_and_event_register_skip_stop() {
+    let mut s = deep(0xbf30, 3);
+    edge(&mut s);
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    let mut s = deep(0xbf20, 3);
+    s.bus_mut().load_flash(0x1a0, &[0x40, 0xbf, 0x20, 0xbf]);
+    s.run_until(Tick(2));
+    assert!(!s.is_sleeping() && !s.is_halted());
+}
+#[test]
+fn unsupported_modes() {
+    for (mode, label) in [(3, "Standby"), (4, "Shutdown"), (2, "LPR")] {
+        let mut s = deep(0xbf30, mode);
+        if mode == 2 {
+            s.cpu_write32(RCC_BASE, 0x59).unwrap();
+            s.cpu_write32(PWR_BASE, 0x4202).unwrap();
+        }
+        assert!(!s.step_one());
+        assert!(s.halt_reason().unwrap().contains(label));
+    }
+}
+#[test]
+fn lpuart_lse_9600_stop2_direct_line() {
+    for (wus, imr, due) in [(2, 1 << 31, 200), (3, 1 << 31, 4367), (3, 0, 4367)] {
+        let mut s = deep(0xbf30, 2);
+        s.bus_mut().load_flash(0x1a0, &[0xfe, 0xe7]);
+        s.cpu_write32(RCC_BASE + 0x90, 1).unwrap();
+        s.run_until(Tick(100));
+        s.bus_mut().load_flash(0x1a0, &[0x30, 0xbf]);
+        for (a, v) in [
+            (EXTI_BASE, imr),
+            (0xe000e108, 1 << 6),
+            (GPIOC_BASE, 2),
+            (GPIOC_BASE + 32, 8),
+            (RCC_BASE + 0x5c, 1),
+            (RCC_BASE + 0x88, 3 << 10),
+            (LPUART1_BASE + 12, 874),
+            (LPUART1_BASE + 8, wus << 20 | 1 << 22),
+            (LPUART1_BASE, 7),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        assert_eq!(s.bus().usart(UsartId::Lpuart1).frame_ticks(), Some(4167));
+        assert!(s.push_rx_on_pin(PortId::C, 0, 65, Tick(200)));
+        s.run_until(Tick(due - 1));
+        assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+        let mut b = s.fork().unwrap();
+        for x in [&mut s, &mut b] {
+            x.run_until(Tick(due));
+            assert_eq!(x.is_sleeping(), imr == 0);
+            x.run_until(Tick(4368));
+            assert_eq!(x.cpu_read32(LPUART1_BASE + 36), Ok(65));
+        }
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
+    }
+}
+
+#[test]
+fn usart2_hsi_request_only_in_stop0_and_stop1() {
+    for mode in 0..=2 {
+        let mut s = deep(0xbf30, mode);
+        for (a, v) in [
+            (EXTI_BASE, 1 << 27),
+            (0xe000e104, 1 << 6),
+            (RCC_BASE + 0x4c, 5),
+            (GPIOA_BASE, 2 << 6),
+            (GPIOA_BASE + 32, 7 << 12),
+            (RCC_BASE + 0x58, 1 << 17),
+            (RCC_BASE + 0x88, 2 << 2),
+            (USART2_BASE + 12, 160),
+            (USART2_BASE + 8, 3 << 20 | 1 << 22),
+            (USART2_BASE, 7),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(9));
+        assert!(s.push_rx_on_pin(PortId::A, 3, 43, Tick(20)));
+        let mut b = s.fork().unwrap();
+        b.run_until(Tick(420));
+        while s.current_tick() < Tick(420) {
+            assert!(s.step_one());
+        }
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
+        assert_eq!(s.is_sleeping(), mode == 2);
+        assert_eq!(
+            s.cpu_read32(USART2_BASE + 36),
+            Ok(if mode == 2 { 0 } else { 43 })
+        );
+        assert_eq!(s.cpu_read32(RCC_BASE).unwrap() & 0x500, 0);
+    }
+}
+#[test]
+fn pclk_frames_suspend_and_gated_receiver_misses_starts() {
+    let mut s = deep(0xbf30, 2);
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 5),
+        (GPIOA_BASE, 2 << 4 | 2 << 6),
+        (GPIOA_BASE + 32, 7 << 8 | 7 << 12),
+        (RCC_BASE + 0x58, 1 << 17),
+        (USART2_BASE + 12, 16),
+        (USART2_BASE, 13),
+        (USART2_BASE + 40, 65),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert!(s.push_rx_on_pin(PortId::A, 3, 42, Tick(100)));
+    assert!(s.inject_rx_on_pin(PortId::A, 3, 43));
+    s.run_until(Tick(1000));
+    assert_eq!(s.cpu_read32(USART2_BASE + 28).unwrap() & 32, 0);
+    edge(&mut s);
+    s.run_until(Tick(1319));
+    assert_eq!(s.cpu_read32(USART2_BASE + 28).unwrap() & 32, 0);
+    assert_eq!(s.bus_mut().take_tx_on_pin(PortId::A, 2)[0].end, Tick(1319));
+}
+#[test]
+fn wake_pin_flags_are_independent_of_exti() {
+    let mut s = deep(0xbf30, 2);
+    s.cpu_write32(PWR_BASE + 8, 2).unwrap();
+    s.cpu_write32(PWR_BASE + 12, 2).unwrap();
+    s.run_until(Tick(20));
+    edge(&mut s);
+    assert!(s.step_one());
+    assert_eq!(s.cpu_read32(PWR_BASE + 16), Ok(2));
+    s.cpu_write32(PWR_BASE + 24, 2).unwrap();
+    assert_eq!(s.cpu_read32(PWR_BASE + 16), Ok(0));
+}
+#[test]
+fn final_exception_return_enters_stop() {
+    use essiun_stm32l476::sleep::{PowerState, StopMode};
+    let mut s = deep(0xbf30, 1);
+    s.cpu_mut().primask = false;
+    s.cpu_write32(0xe000ed10, 6).unwrap();
+    s.cpu_write32(0xe000e204, 1 << 8).unwrap();
+    s.run_until(Tick(10));
+    assert_eq!(s.executed_instructions(), 2);
+    assert_eq!(
+        s.power_state(),
+        PowerState::Stop {
+            mode: StopMode::Stop1
+        }
+    );
+}
+
+#[test]
+fn lse_startup_can_finish_in_stop() {
+    let mut s = deep(0xbf30, 2);
+    for (a, v) in [
+        (RCC_BASE + 0x90, 1),
+        (EXTI_BASE, 1 << 31),
+        (0xe000e108, 1 << 6),
+        (GPIOC_BASE, 2),
+        (GPIOC_BASE + 32, 8),
+        (RCC_BASE + 0x5c, 1),
+        (RCC_BASE + 0x88, 3 << 10),
+        (LPUART1_BASE + 12, 874),
+        (LPUART1_BASE + 8, 2 << 20 | 1 << 22),
+        (LPUART1_BASE, 7),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    assert!(s.push_rx_on_pin(PortId::C, 0, 65, Tick(200)));
+    s.run_until(Tick(199));
+    assert!(s.is_sleeping());
+    assert_eq!(s.cpu_read32(RCC_BASE + 0x90).unwrap() & 2, 2);
+    s.run_until(Tick(200));
+    assert!(!s.is_sleeping());
+}
+
+#[test]
+fn stop_freezes_debug_cycle_counter() {
+    let mut s = deep(0xbf30, 0);
+    s.cpu_write32(0xe000_edfc, 1 << 24).unwrap();
+    s.cpu_write32(0xe000_1000, 1).unwrap();
+    s.run_until(Tick(2000));
+    assert_eq!(s.cpu_read32(0xe000_1004), Ok(1));
+    edge(&mut s);
+    s.run_until(Tick(2003));
+    assert_eq!(s.cpu_read32(0xe000_1004), Ok(4));
+}

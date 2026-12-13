@@ -1,5 +1,23 @@
-//! RM0351 Rev 9 EXTI and SYSCFG_EXTICR. Only GPIO lines reach the core.
+//! RM0351 Rev 9 EXTI and SYSCFG_EXTICR. Serial wake lines bypass the GPIO edge latches.
 use essiun_st_ip::merge;
+pub mod reg {
+    pub const IMR1: u32 = 0;
+    pub const EMR1: u32 = 4;
+    pub const RTSR1: u32 = 8;
+    pub const FTSR1: u32 = 12;
+    pub const SWIER1: u32 = 16;
+    pub const PR1: u32 = 20;
+    pub const IMR2: u32 = 32;
+    pub const EMR2: u32 = 36;
+    pub const RTSR2: u32 = 40;
+    pub const FTSR2: u32 = 44;
+    pub const SWIER2: u32 = 48;
+    pub const PR2: u32 = 52;
+    pub const MEMRMP: u32 = 0;
+    pub const EXTICR1: u32 = 8;
+    pub const EXTICR4: u32 = 20;
+}
+use reg::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Exti {
     regs: [u32; 14],
@@ -9,8 +27,8 @@ pub struct Exti {
 impl Default for Exti {
     fn default() -> Self {
         let mut regs = [0; 14];
-        regs[0] = 0xff82_0000;
-        regs[8] = 0xffff_ff87;
+        regs[IMR1 as usize / 4] = 0xff82_0000;
+        regs[IMR2 as usize / 4] = 0xffff_ff87;
         Self {
             regs,
             previous: 0,
@@ -19,15 +37,18 @@ impl Default for Exti {
     }
 }
 impl Exti {
+    fn word(&mut self, off: u32) -> &mut u32 {
+        &mut self.regs[off as usize / 4]
+    }
     pub fn read(&self, off: u32) -> u32 {
         self.regs.get((off / 4) as usize).copied().unwrap_or(0)
     }
-    fn mask(i: usize) -> u32 {
+    fn mask(i: u32) -> u32 {
         match i {
-            0 | 1 => !0,
-            2..=5 => 0x7dffff,
-            8 | 9 => 255,
-            10..=13 => 0x78,
+            IMR1 | EMR1 => !0,
+            RTSR1..=PR1 => 0x7dffff,
+            IMR2 | EMR2 => 255,
+            RTSR2..=PR2 => 0x78,
             _ => 0,
         }
     }
@@ -37,39 +58,39 @@ impl Exti {
                 .regs
                 .iter()
                 .enumerate()
-                .all(|(i, v)| (v ^ Self::default().regs[i]) & !Self::mask(i) == 0)
-            && self.regs[4] & !self.regs[5] == 0
-            && self.regs[12] & !self.regs[13] == 0
+                .all(|(i, v)| (v ^ Self::default().regs[i]) & !Self::mask(i as u32 * 4) == 0)
+            && self.read(SWIER1) & !self.read(PR1) == 0
+            && self.read(SWIER2) & !self.read(PR2) == 0
     }
     pub fn write(&mut self, off: u32, value: u32, lanes: u32) {
-        let i = off as usize / 4;
-        let mask = Self::mask(i);
+        let off = off & !3;
+        let mask = Self::mask(off);
         if mask == 0 {
             return;
         }
         let bits = value & lanes & mask;
-        match i {
-            4 | 12 => {
-                let rising = bits & !self.regs[i];
-                self.regs[i] |= bits;
-                self.regs[i + 1] |= rising;
-                if i == 4 {
-                    self.event |= rising & self.regs[1] & 65535 != 0;
+        match off {
+            SWIER1 | SWIER2 => {
+                let rising = bits & !self.read(off);
+                *self.word(off) |= bits;
+                *self.word(off + 4) |= rising;
+                if off == SWIER1 {
+                    self.event |= rising & self.read(EMR1) & 65535 != 0;
                 }
             }
-            5 | 13 => {
-                self.regs[i] &= !bits;
-                self.regs[i - 1] &= !bits;
+            PR1 | PR2 => {
+                *self.word(off) &= !bits;
+                *self.word(off - 4) &= !bits;
             }
-            _ => self.regs[i] = merge(self.regs[i], value, lanes, mask),
+            _ => *self.word(off) = merge(self.read(off), value, lanes, mask),
         }
     }
     pub(crate) fn sample(&mut self, levels: u16, rebase: bool) {
         if !rebase {
-            let edges = u32::from(!self.previous & levels) & self.regs[2]
-                | u32::from(self.previous & !levels) & self.regs[3];
-            self.regs[5] |= edges;
-            self.event |= edges & self.regs[1] != 0;
+            let edges = u32::from(!self.previous & levels) & self.read(RTSR1)
+                | u32::from(self.previous & !levels) & self.read(FTSR1);
+            *self.word(PR1) |= edges;
+            self.event |= edges & self.read(EMR1) != 0;
         }
         self.previous = levels;
     }
@@ -83,7 +104,7 @@ impl Exti {
             40 => 0xfc00,
             _ => 0,
         };
-        self.regs[0] & self.regs[5] & group != 0
+        self.read(IMR1) & self.read(PR1) & group != 0
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -100,13 +121,17 @@ impl Syscfg {
     pub fn valid(&self) -> bool {
         self.0.iter().zip(Self::MASK).all(|(v, m)| v & !m == 0)
     }
-    pub fn write(&mut self, i: usize, v: u32, lanes: u32) {
+    pub fn read(&self, off: u32) -> u32 {
+        self.0[off as usize / 4]
+    }
+    pub fn write(&mut self, off: u32, v: u32, lanes: u32) {
+        let i = off as usize / 4;
         self.0[i] = merge(self.0[i], v, lanes, Self::MASK[i]);
     }
     pub fn levels(&self, ports: [u16; 8]) -> u16 {
         let mut levels = 0;
         for line in 0..16 {
-            let port = self.0[2 + line / 4] >> (4 * (line % 4)) & 7;
+            let port = self.0[EXTICR1 as usize / 4 + line / 4] >> (4 * (line % 4)) & 7;
             levels |= ports[port as usize] & (1 << line);
         }
         levels

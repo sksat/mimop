@@ -1,3 +1,21 @@
 //! ARMv7-M event register and sleep state (DDI 0403E B1.5.17-B1.5.19).
 pub use essiun_stm32_mainline::sleep::SleepKind;
 pub(crate) type SleepState = essiun_stm32_mainline::sleep::SleepState<crate::chip::Stm32l476>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StopMode {
+    Stop0,
+    Stop1,
+    Stop2,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PowerState {
+    Run,
+    Sleep,
+    Stop { mode: StopMode },
+}
+impl PowerState {
+    pub fn stopped(self) -> bool {
+        matches!(self, Self::Stop { .. })
+    }
+}

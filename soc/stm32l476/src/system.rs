@@ -135,8 +135,7 @@ impl Stm32l476System {
             return false;
         }
         if self.sleep.kind.is_some() {
-            self.tick = Tick(self.tick.0 + 1);
-            self.service_boundary();
+            self.advance_sleep(Tick(self.tick.0 + 1));
             return self.halt.is_none();
         }
         let pc = self.cpu.pc();
@@ -182,6 +181,7 @@ impl Stm32l476System {
         if touched || event_due || systick_due || exit {
             self.boundary_dirty |= self.scs.any_pending();
         }
+        self.finish_sleep_entry();
         self.halt.is_none()
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
@@ -199,9 +199,37 @@ impl Stm32l476System {
     #[cold]
     #[inline(never)]
     fn run_until_lenient(&mut self, limit: Tick) {
-        while self.tick < limit && self.step_one() {}
+        while self.tick < limit {
+            if self.sleep.kind.is_some() {
+                self.service_boundary();
+                if self.halt.is_some() {
+                    break;
+                }
+                if self.sleep.kind.is_some() {
+                    self.skip_sleep(limit);
+                    continue;
+                }
+            }
+            if !self.step_one() {
+                break;
+            }
+        }
     }
 
+    fn skip_sleep(&mut self, limit: Tick) {
+        let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
+        let before = self.tick.0;
+        let end = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
+        self.path_counters.record_sleep(end.0 - before);
+        self.advance_sleep(end);
+    }
+    fn advance_sleep(&mut self, end: Tick) {
+        if self.bus.power.stopped() {
+            self.scs.skip_dwt_ticks(end.0 - self.tick.0);
+        }
+        self.tick = end;
+        self.service_boundary();
+    }
     fn run_until_impl(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
@@ -217,11 +245,7 @@ impl Stm32l476System {
                 }
             }
             if self.sleep.kind.is_some() {
-                let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
-                let before = self.tick.0;
-                self.tick = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
-                self.path_counters.record_sleep(self.tick.0 - before);
-                self.service_boundary();
+                self.skip_sleep(limit);
                 continue;
             }
             let before = self.executed;
@@ -296,6 +320,7 @@ impl Stm32l476System {
             self.sample_irq_lines();
             self.sleep.observe_pending(&self.scs);
             self.boundary_dirty |= self.scs.any_pending();
+            self.finish_sleep_entry();
         }
     }
 
@@ -324,6 +349,28 @@ impl Stm32l476System {
         self.path_counters.batched_ticks += skipped;
     }
 
+    // Both execution paths must sample events at the retirement tick before
+    // gating clocks, including on the last exception return with SLEEPONEXIT.
+    fn finish_sleep_entry(&mut self) {
+        const SLEEPDEEP: u32 = 1 << 2;
+        if self.sleep.kind.is_none() || self.halt.is_some() {
+            return;
+        }
+        self.sample_irq_lines();
+        self.sleep.observe_pending(&self.scs);
+        self.boundary_dirty = self.scs.any_pending();
+        if self.sleep.wake(&self.cpu, &self.scs) {
+            return;
+        }
+        let deep = self.scs.scr() & SLEEPDEEP != 0;
+        if let Err(reason) = self.bus.enter_sleep(deep) {
+            self.sleep.kind = None;
+            self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
+        } else if deep {
+            self.scs.pause_systick(self.tick.0);
+        }
+    }
+
     fn service_boundary(&mut self) {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
@@ -334,7 +381,19 @@ impl Stm32l476System {
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         self.boundary_dirty = self.scs.any_pending();
-        if !self.sleep.wake(&self.cpu, &self.scs) || !self.boundary_dirty {
+        if !self.sleep.wake(&self.cpu, &self.scs) {
+            return;
+        }
+        if self.bus.power != crate::sleep::PowerState::Run {
+            if self.bus.power.stopped() {
+                self.scs.resume_systick(self.tick.0);
+            }
+            self.bus.wake();
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+            self.boundary_dirty = self.scs.any_pending();
+        }
+        if !self.boundary_dirty {
             return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
@@ -462,10 +521,6 @@ impl Stm32l476System {
             {
                 self.halt = Some(reason);
             }
-        }
-        if self.scs.scr() & 4 != 0 && (self.cpu.wfi_requested || self.cpu.wfe_requested) {
-            self.halt = Some(format!("unsupported STM32L476 Stop mode at PC {pc:#010x}"));
-            return;
         }
         match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
             None => {}

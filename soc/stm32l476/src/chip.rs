@@ -12,5 +12,6 @@ impl MainlineChip for Stm32l476 {
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // Model TENMS at reset MSI/8, with an exact reference (SKEW=NOREF=0).
     const SYSTICK_CALIB: u32 = 4_000_000 / 8 / 100 - 1;
+    const SUPPORTS_DEEP_SLEEP: bool = true;
     const MPU_RAZ_WI: bool = false;
 }
