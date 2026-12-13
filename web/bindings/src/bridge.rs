@@ -1018,6 +1018,44 @@ mod tests {
         assert!(web.lenient_mmio_warnings_json(0).contains("4006c000"));
     }
 
+    fn check_nucleo_dac_warning(board: &str) {
+        let mut elf = flash_elf();
+        let flash = 0x0800_0000u32;
+        for offset in [60, 64] {
+            elf[offset..offset + 4].copy_from_slice(&flash.to_le_bytes());
+        }
+        for offset in [24, 88] {
+            elf[offset..offset + 4].copy_from_slice(&(flash + 9).to_le_bytes());
+        }
+        elf[84..88].copy_from_slice(&0x2000_8000u32.to_le_bytes());
+        // DAC_CR is present in both silicon maps but unmodelled on both chips.
+        elf[92..98].copy_from_slice(&[0x01, 0x49, 0x08, 0x60, 0xfe, 0xe7]);
+        elf[100..104].copy_from_slice(&0x4000_7400u32.to_le_bytes());
+        let mut web = WebSystem::new(board).unwrap();
+        web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        web.load_elf(&elf).unwrap();
+        for _ in 0..3 {
+            web.step_one();
+        }
+        let count = web.lenient_mmio_warning_count();
+        assert!(count > 0);
+        let warnings: Vec<String> =
+            serde_json::from_str(&web.lenient_mmio_warnings_json(0)).unwrap();
+        assert_eq!(warnings.len(), count);
+        assert!(warnings[0].contains("40007400"));
+        assert_eq!(web.lenient_mmio_warnings_json(count), "[]");
+    }
+
+    #[test]
+    fn lenient_mmio_warning_for_g071_dac() {
+        check_nucleo_dac_warning("nucleo-g071rb");
+    }
+
+    #[test]
+    fn lenient_mmio_warning_for_f446_dac() {
+        check_nucleo_dac_warning("nucleo-f446re");
+    }
+
     #[test]
     fn boot_and_mmio_survive_firmware_reload() {
         let mut web = WebSystem::new("pico").unwrap();
