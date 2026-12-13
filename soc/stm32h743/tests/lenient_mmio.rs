@@ -37,7 +37,7 @@ fn named_strict_diagnostics_and_reset_lanes() {
         (spi, "SPI2"),
         (0x58000408, "SYSCFG"),
         (0x1ff00000, "System memory"),
-        (R + 0x70, "RCC"),
+        (R + 0x70, "RCC_BDCR"),
     ] {
         assert!(unmodelled_reason(a).unwrap().contains(name));
     }

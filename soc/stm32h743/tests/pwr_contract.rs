@@ -25,3 +25,23 @@ fn invalid_consumes_write() {
         assert_eq!(r(&mut b, P + 12) & 7, v);
     }
 }
+
+#[test]
+fn overdrive_requires_vos1_and_retains_its_encoding() {
+    let mut b = bus();
+    w(&mut b, R + 0xf4, 2);
+    w(&mut b, P + 12, 2);
+    w(&mut b, P + 24, 0x8000);
+    w(&mut b, 0x5800042c, 1);
+    halt(&mut b, "VOS1");
+    w(&mut b, P + 24, 0xc000);
+    for bit in [1, 0, 1] {
+        w(&mut b, 0x5800042c, bit);
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(b.pwr().vos(), 1 - bit as usize);
+        assert_eq!(r(&mut b, P + 24), 0xe000);
+        assert_eq!(r(&mut b, P + 4) & 0xe000, 0xe000);
+    }
+    w(&mut b, P + 24, 0x4000);
+    halt(&mut b, "ODEN");
+}

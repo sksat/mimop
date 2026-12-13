@@ -29,9 +29,10 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         // Rev V uses Cortex-M7 r1p1. The family SVD lists r0p1.
         ("CPU", "CPUID") => 0x411fc271,
         // Package straps and §2.6 factory boot address, not blank user options.
-        // ODEN is bit 0 only despite the SVD's four-bit field.
         ("SYSCFG", "PKGR") => 2,
         ("SYSCFG", "UR2") => 0x08000000,
+        // §6.8.6 rev V has a single overdrive switch. SVD includes reserved bits 3:1.
+        ("SYSCFG", "PWRCR.ODEN") => 1,
         // §11.4 SWJ pins and analog defaults. All SVD ports inherit A.
         // IDR samples the SWJ bias resistors on undriven pads.
         ("GPIOA", "IDR") => 0xa000,
@@ -83,6 +84,9 @@ fn register_contracts() {
             let i = number(irq, "value") as usize;
             irq_words[i / 32] |= 1 << (i % 32);
         }
+        if n == "SYSCFG" {
+            w(&mut b, R + 0xf4, 2);
+        }
         if n.starts_with("GPIO") {
             w(&mut b, R + 0xe0, 0x7ff)
         } else if let Some(id) = UsartId::ALL.into_iter().find(|i| i.base() == a) {
@@ -127,6 +131,20 @@ fn register_contracts() {
                 exception(n, k, number(reg, "resetValue")),
                 "{n}.{k}"
             );
+            if (n, k) == ("SYSCFG", "PWRCR") {
+                let od = reg
+                    .descendants()
+                    .find(|f| field(*f, "name") == Some("ODEN"))
+                    .unwrap();
+                let mask = ((1 << number(od, "bitWidth")) - 1) << number(od, "bitOffset");
+                assert_eq!(mask, 15);
+                w(&mut b, P + 12, 2);
+                w(&mut b, P + 24, 0xc000);
+                w(&mut b, a + o, mask);
+                assert_eq!(r(&mut b, a + o), exception(n, "PWRCR.ODEN", mask));
+                w(&mut b, a + o, 0);
+                assert_eq!(b.take_unsupported(), None);
+            }
             if n == "RCC" && matches!(o,0x7c..=0x9c|0xd4..=0x11c|0x134..=0x17c)
                 || n == "DBGMCU" && o != 0
             {

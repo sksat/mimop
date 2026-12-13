@@ -62,6 +62,7 @@ impl Stm32h743Bus {
                 .zip(m::WINDOWS)
                 .any(|(b, (_, size))| b.len() != size as usize)
             || !self.rcc.valid_saved_state()
+            || (self.pwr.oden && self.pwr.read(24) != Some(0xe000))
             || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))
             || PortId::ALL
                 .into_iter()

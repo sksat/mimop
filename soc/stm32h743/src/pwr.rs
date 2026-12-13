@@ -10,6 +10,7 @@ pub struct Pwr {
     cpucr: u32,
     d3cr: u32,
     latched: bool,
+    pub(crate) oden: bool,
 }
 
 impl Default for Pwr {
@@ -21,12 +22,18 @@ impl Default for Pwr {
             cpucr: 0,
             d3cr: 0x4000,
             latched: false,
+            oden: false,
         }
     }
 }
 
 impl Pwr {
+    /// RM0433 §6.8.6. VOSRDY settles within the ODEN write.
+    /// 要確認 ACTVOS retains the VOS1 encoding because VOS0 has no distinct code.
     pub fn vos(&self) -> usize {
+        if self.oden {
+            return 0;
+        }
         4 - (self.d3cr >> 14) as usize
     }
 
@@ -73,6 +80,9 @@ impl Pwr {
                 let scale = value & 0xc000;
                 if scale == 0 {
                     return Err("PWR_D3CR.VOS reserved scale");
+                }
+                if self.oden && scale != 0xc000 {
+                    return Err("PWR_D3CR.VOS requires VOS1 while SYSCFG_PWRCR.ODEN is set");
                 }
                 self.d3cr = scale | 0x2000;
             }

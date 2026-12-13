@@ -261,7 +261,7 @@ impl Rcc {
 
     /// Exact CPU cycles per kernel cycle. Ratios of rounded Hz would
     /// accumulate drift at large AHB and APB prescalers.
-    pub(crate) fn usart_ratio(&self, id: UsartId) -> Result<Option<(u64, u64)>, &'static str> {
+    pub fn usart_ratio(&self, id: UsartId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.usart_enabled(id) {
             return Ok(None);
         }
@@ -280,6 +280,12 @@ impl Rcc {
         }
     }
 
+    pub(crate) fn syscfg_enabled(&self) -> bool {
+        self.reg(APB4ENR) & 2 != 0 && !self.syscfg_reset()
+    }
+    pub(crate) fn syscfg_reset(&self) -> bool {
+        self.reg(APB4RSTR) & 2 != 0
+    }
     pub(crate) fn gpio_enabled(&self, i: usize) -> bool {
         self.reg(AHB4ENR) & !self.reg(AHB4RSTR) & (1 << i) != 0
     }

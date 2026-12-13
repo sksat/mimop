@@ -70,6 +70,31 @@ impl Stm32h743System {
     pub const SRAM_FAULT_BASE: u64 = Stm32h743Bus::SRAM_BASE as u64;
     pub const SRAM_FAULT_LEN: u64 = Stm32h743Bus::SRAM_SIZE as u64;
 
+    /// DTCM is the default target. Explicit addresses use the same windows as the bus.
+    pub fn sram_fault_regions() -> Vec<essiun_core::fault::MemRegion> {
+        use crate::memory_map::WINDOWS;
+        [
+            (2, "DTCM"),
+            (1, "ITCM"),
+            (3, "AXI SRAM"),
+            (4, "SRAM1"),
+            (5, "SRAM2"),
+            (6, "SRAM3"),
+            (7, "SRAM4"),
+            (8, "Backup SRAM"),
+        ]
+        .into_iter()
+        .map(|(index, name)| {
+            let (base, len) = WINDOWS[index];
+            essiun_core::fault::MemRegion {
+                name: name.into(),
+                base: base.into(),
+                len: len.into(),
+            }
+        })
+        .collect()
+    }
+
     pub fn inject_sram_xor(
         &mut self,
         addr: u64,

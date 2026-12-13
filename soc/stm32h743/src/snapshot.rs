@@ -94,6 +94,7 @@ pub struct Stm32h743Snapshot {
     pub gpio: [GpioSnapshot; 11],
     pub usart: [UsartSnapshot; 8],
     pub pwr: [u32; 6],
+    pub syscfg_pwrcr: u32,
     pub flash_acr: u32,
 }
 
@@ -195,6 +196,7 @@ impl Stm32h743Snapshot {
                 }
             }),
             pwr: [0, 4, 8, 12, 16, 24].map(|o| sys.bus().pwr().read(o).unwrap()),
+            syscfg_pwrcr: sys.bus().pwr().oden.into(),
             flash_acr: sys.bus().flash_interface().read(0).unwrap(),
         }
     }

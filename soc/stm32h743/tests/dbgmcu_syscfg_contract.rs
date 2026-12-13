@@ -5,6 +5,7 @@ fn identity_and_boot() {
     let mut b = bus();
     let d = 0x5c001000;
     let s = 0x58000400;
+    w(&mut b, R + 0xf4, 2);
     assert_eq!(r(&mut b, d), 0x20036450);
     w(&mut b, d + 4, 0x700007);
     assert_eq!(r(&mut b, d + 4), 0x700007);
@@ -15,4 +16,36 @@ fn identity_and_boot() {
     w(&mut b, s + 44, 1);
     halt(&mut b, "SYSCFG_PWRCR.ODEN");
     assert!(b.read32(&(), s + 8).is_err());
+}
+
+#[test]
+fn overdrive_gate_and_limits() {
+    const OD: u32 = 0x5800042c;
+    for latency in [3, 4] {
+        let mut b = bus();
+        pll(&mut b);
+        w(&mut b, OD, 1);
+        w(&mut b, R + 0xf4, 2);
+        assert_eq!(r(&mut b, OD), 0);
+        w(&mut b, OD, 15);
+        assert_eq!(r(&mut b, OD), 1);
+        w(&mut b, R + 0xf4, 0);
+        assert_eq!(r(&mut b, OD), 0);
+        w(&mut b, OD, 0);
+        assert_eq!(b.pwr().vos(), 0);
+        w(&mut b, R + 0xf4, 2);
+        w(&mut b, R + 48, 479 | 512);
+        w(&mut b, R, 0x1050001);
+        w(&mut b, F, 0x20 | latency);
+        w(&mut b, R + 16, 3);
+        if latency == 3 {
+            halt(&mut b, "FLASH_ACR latency");
+            continue;
+        }
+        assert_eq!(b.take_unsupported(), None);
+        let c = b.rcc().clocks();
+        assert_eq!((c.cpu_hz, c.hclk_hz), (480000000, 240000000));
+        w(&mut b, OD, 0);
+        halt(&mut b, "VOS");
+    }
 }

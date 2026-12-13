@@ -54,6 +54,7 @@ pub struct Stm32h743Bus {
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
     usart: [Usart; 8],
+    pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     unsupported: Option<String>,
     #[serde(skip)]
@@ -77,6 +78,7 @@ impl Stm32h743Bus {
                 u.set_clock_enabled(false, Tick(0));
                 u
             }),
+            pd8_tx: None,
             now: Tick(0),
             unsupported: None,
             deadline: Default::default(),
@@ -116,12 +118,36 @@ impl Stm32h743Bus {
         self.now
     }
 
+    /// DS12110 AF7 on PD8/PD9. The board opts into pad output instead of raw USART3 output.
+    pub fn observe_pd8(&mut self) {
+        self.pd8_tx.get_or_insert_with(Vec::new);
+    }
+    pub fn take_pd8_tx(&mut self) -> Vec<usart::TxFrame> {
+        self.pd8_tx.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+    pub fn usart3_routed(&self, pin: usize) -> bool {
+        use crate::gpio::reg;
+        let d = self.gpio(PortId::D);
+        matches!(pin, 8 | 9)
+            && d.config(reg::MODER) >> (2 * pin) & 3 == 2
+            && d.config(reg::AFRH) >> (4 * (pin - 8)) & 15 == 7
+    }
+
     pub fn sync(&mut self, now: Tick) {
         assert!(now >= self.now);
         self.deadline.set(None);
         self.now = now;
         for u in &mut self.usart {
             u.sync(now)
+        }
+        // Routing at frame completion makes the transcript independent of host drain cadence.
+        if self.pd8_tx.is_some() {
+            let frames = self.usart[UsartId::Usart3 as usize].take_tx();
+            if self.usart3_routed(8)
+                && let Some(tx) = &mut self.pd8_tx
+            {
+                tx.extend(frames);
+            }
         }
     }
 
@@ -178,7 +204,7 @@ impl Stm32h743Bus {
             Target::Pwr => self.pwr.read(offset).unwrap(),
             Target::Flash => self.flash_if.read(offset).unwrap(),
             Target::Dbg => self.dbg.read(offset).unwrap(),
-            Target::Syscfg => syscfg::read(offset).unwrap(),
+            Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(offset, &self.pwr).unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 self.deadline.set(None);
@@ -217,7 +243,10 @@ impl Stm32h743Bus {
                 self.dbg.write(offset, shifted, lanes);
                 Ok(())
             }
-            Target::Syscfg => syscfg::write(offset, shifted, lanes),
+            Target::Syscfg if self.rcc.syscfg_enabled() => {
+                syscfg::write(&mut self.pwr, offset, shifted, lanes)
+                    .and_then(|_| self.check_limits())
+            }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
                 self.gpio[i].write(offset, shifted, lanes);
                 Ok(())
@@ -253,6 +282,9 @@ impl Stm32h743Bus {
 
     fn refresh(&mut self) -> Result<(), &'static str> {
         self.deadline.set(None);
+        if self.rcc.syscfg_reset() {
+            self.pwr.oden = false;
+        }
         for (i, port) in self.gpio.iter_mut().enumerate() {
             if self.rcc.gpio_reset(i) {
                 port.reset_registers(PortId::ALL[i])
