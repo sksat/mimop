@@ -368,3 +368,48 @@ fn lazy_save_precedes_overlapping_writes() {
         assert_eq!(s.s[1], 3.5f32.to_bits());
     }
 }
+
+#[test]
+fn fp64_execution_fixture() {
+    use std::collections::BTreeMap;
+    #[derive(serde::Deserialize)]
+    struct Corpus {
+        test: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Case {
+        name: String,
+        halfwords: [u16; 2],
+        fpscr: u32,
+        initial: BTreeMap<String, String>,
+        expected: BTreeMap<String, String>,
+        expected_fpscr: u32,
+    }
+
+    fn apply(s: &mut State, registers: &BTreeMap<String, String>) {
+        for (reg, hex) in registers {
+            let index = reg[1..].parse::<usize>().unwrap();
+            let value = u64::from_str_radix(hex.strip_prefix("0x").unwrap(), 16).unwrap();
+            match &reg[..1] {
+                "d" => put(s, index, value),
+                "s" => s.s[index] = value.try_into().unwrap(),
+                _ => panic!("unknown register {reg}"),
+            }
+        }
+    }
+
+    let corpus: Corpus = toml::from_str(include_str!("fixtures/cpu_fp64/edges.toml")).unwrap();
+    for case in corpus.test {
+        let (mut s, mut bus) = with_bus::<CortexM7>(&case.halfwords, FULL);
+        s.set_control(4);
+        s.fpscr = case.fpscr;
+        apply(&mut s, &case.initial);
+        let mut expected = s.clone();
+        apply(&mut expected, &case.expected);
+        essiun_cortex_m::mainline::execute::execute_one(&mut s, &mut bus, &()).unwrap();
+        assert_eq!(s.pc(), BASE + 4, "{}", case.name);
+        assert_eq!(s.s, expected.s, "{}", case.name);
+        assert_eq!(s.fpscr, case.expected_fpscr, "{}", case.name);
+    }
+}

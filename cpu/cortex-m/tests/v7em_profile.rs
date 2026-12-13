@@ -440,3 +440,80 @@ fn v8_only_unmodelled_space_is_undefined_on_m4f() {
         );
     }
 }
+
+#[test]
+fn m7_identification_registers() {
+    assert_eq!(CortexM7::CPUID, 0x411f_c271);
+    assert_eq!(CortexM7::MVFR0, 0x1011_0221);
+    assert_eq!(CortexM7::MVFR1, 0x1200_0011);
+    assert_eq!(CortexM7::MVFR2, 0x40);
+    assert_eq!(CortexM7::MVFR0 & 15, 1, "A_SIMD registers (D16)");
+    assert_eq!((CortexM7::MVFR0 >> 4) & 15, 2, "single precision");
+    assert_eq!((CortexM7::MVFR0 >> 8) & 15, 2, "double precision");
+    assert!(CortexM7::FPU.has_double());
+}
+
+/// cargo test --release -j 4 -p essiun-cortex-m --test v7em_profile -- --ignored
+#[cfg(not(debug_assertions))]
+#[test]
+#[ignore = "full coprocessor space"]
+fn m7_coprocessor_space() {
+    use DecodedInsn::{CoprocStub, Fp64, Undefined};
+    let (mut shared, mut dp) = (0, 0);
+    for hw1 in (0xec00..=0xefff).chain(0xfc00..=0xffff) {
+        for hw2 in 0..=u16::MAX {
+            let m7 = decode_for::<CortexM7>(hw1, Some(hw2)).unwrap();
+            let m4 = decode_for::<CortexM4F>(hw1, Some(hw2)).unwrap();
+            if m7 == m4 {
+                continue;
+            }
+            let m33 = decode_for::<CortexM33>(hw1, Some(hw2)).unwrap();
+            match (m4, m7) {
+                (Undefined { .. }, Fp64(_)) => dp += 1,
+                (
+                    Undefined { .. }
+                    | CoprocStub {
+                        rt: None,
+                        rt2: None,
+                    },
+                    _,
+                ) if m7 == m33 => shared += 1,
+                _ => panic!(
+                    "{hw1:04x} {hw2:04x}: M4F {m4:?}, M7 {m7:?}, M33 {m33:?}, shared={shared}, dp={dp}"
+                ),
+            }
+        }
+    }
+    println!("M7 == M33 != M4F: {shared}, Fp64: {dp}");
+    assert_eq!((shared, dp), (211_968, 98_656));
+}
+
+#[test]
+fn fpv5_dp_decode_fixture() {
+    #[derive(serde::Deserialize)]
+    struct Corpus {
+        test: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        asm: String,
+        halfwords: [u16; 2],
+        expect: String,
+    }
+    let corpus: Corpus =
+        toml::from_str(include_str!("fixtures/profile/fpv5_dp_decode.toml")).unwrap();
+    for Case {
+        name,
+        asm,
+        halfwords: [hi, lo],
+        expect,
+    } in corpus.test
+    {
+        let decoded = decode_for::<CortexM7>(hi, Some(lo)).unwrap();
+        let DecodedInsn::Fp64(x) = decoded else {
+            panic!("{name} ({asm}): {decoded:?}");
+        };
+        assert_eq!(format!("{x:?}"), expect, "{name} ({asm})");
+    }
+}

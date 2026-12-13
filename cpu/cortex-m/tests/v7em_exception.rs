@@ -3,7 +3,7 @@ use essiun_cortex_m::mainline::MainlineProfile;
 use essiun_cortex_m::mainline::exc_return::{exc_return_integrity, is_exc_return};
 use essiun_cortex_m::mainline::state::ExecMode;
 use essiun_cortex_m::mainline::state::{CpuState, ExclusiveTag, Registers};
-use essiun_cortex_m::mainline::{CortexM4F, CortexM33, exception};
+use essiun_cortex_m::mainline::{CortexM4F, CortexM7, CortexM33, exception};
 
 const BASE: u32 = 0x2000_0000;
 const HANDLER: u32 = BASE + 0x201;
@@ -83,7 +83,7 @@ fn round_trip<P: MainlineProfile>(
         bus.read32(&(), frame_sp + 28).unwrap() & (1 << 9) != 0,
         padding
     );
-    let frame = (0..8)
+    let frame = (0..frame_size / 4)
         .map(|i| bus.read32(&(), frame_sp + i * 4).unwrap())
         .collect();
     let exc_return = state.lr();
@@ -115,6 +115,15 @@ fn round_trip<P: MainlineProfile>(
 
 #[test]
 fn m4f_entry_return_all_stack_and_fp_shapes() {
+    all_stack_and_fp_shapes::<CortexM4F>();
+}
+
+#[test]
+fn m7_entry_return_all_stack_and_fp_shapes() {
+    all_stack_and_fp_shapes::<CortexM7>();
+}
+
+fn all_stack_and_fp_shapes<P: MainlineProfile>() {
     for (mode, psp) in [
         (ExecMode::Thread, false),
         (ExecMode::Thread, true),
@@ -122,7 +131,7 @@ fn m4f_entry_return_all_stack_and_fp_shapes() {
     ] {
         for (fp, lazy) in [(false, false), (true, false), (true, true)] {
             for padding in [false, true] {
-                round_trip::<CortexM4F>(mode, psp, fp, lazy, padding);
+                round_trip::<P>(mode, psp, fp, lazy, padding);
             }
         }
     }
@@ -173,7 +182,7 @@ fn m4f_exc_return_integrity_is_pure_and_exact() {
 }
 
 #[test]
-fn m4f_and_m33_frames_and_cpu_state_match() {
+fn m4f_m7_and_m33_frames_and_cpu_state_match() {
     for (mode, psp) in [
         (ExecMode::Thread, false),
         (ExecMode::Thread, true),
@@ -181,19 +190,69 @@ fn m4f_and_m33_frames_and_cpu_state_match() {
     ] {
         for (fp, lazy) in [(false, false), (true, false), (true, true)] {
             let (m4_frame, m4) = round_trip::<CortexM4F>(mode, psp, fp, lazy, true);
-            let (m33_frame, m33) = round_trip::<CortexM33>(mode, psp, fp, lazy, true);
-            assert_eq!(m4_frame, m33_frame);
-            assert_eq!(m4.reg.r, m33.reg.r);
-            assert_eq!(m4.sp_main(), m33.sp_main());
-            assert_eq!(m4.sp_process(), m33.sp_process());
-            assert_eq!(m4.lr(), m33.lr());
-            assert_eq!(m4.pc(), m33.pc());
-            assert_eq!(m4.control(), m33.control());
-            assert_eq!(m4.mode(), m33.mode());
-            assert_eq!(m4.it_state, m33.it_state);
-            assert_eq!(m4.exception_number, m33.exception_number);
-            assert_eq!(m4.s, m33.s);
-            assert_eq!(m4.fpscr, m33.fpscr);
+            check_match(
+                &m4_frame,
+                &m4,
+                round_trip::<CortexM7>(mode, psp, fp, lazy, true),
+            );
+            check_match(
+                &m4_frame,
+                &m4,
+                round_trip::<CortexM33>(mode, psp, fp, lazy, true),
+            );
         }
+    }
+}
+
+fn check_match<P: MainlineProfile>(
+    m4_frame: &[u32],
+    m4: &CpuState<CortexM4F>,
+    (other_frame, other): (Vec<u32>, CpuState<P>),
+) {
+    assert_eq!(m4_frame, other_frame);
+    assert_eq!(m4.reg.r, other.reg.r);
+    assert_eq!(m4.sp_main(), other.sp_main());
+    assert_eq!(m4.sp_process(), other.sp_process());
+    assert_eq!(m4.lr(), other.lr());
+    assert_eq!(m4.pc(), other.pc());
+    assert_eq!(m4.control(), other.control());
+    assert_eq!(m4.mode(), other.mode());
+    assert_eq!(m4.it_state, other.it_state);
+    assert_eq!(m4.exception_number, other.exception_number);
+    assert_eq!(m4.s, other.s);
+    assert_eq!(m4.fpscr, other.fpscr);
+}
+
+#[test]
+fn m7_stacked_d0_to_d7_and_fpscr() {
+    let words: [u32; 16] = std::array::from_fn(|i| 0x3ff0_1000 + i as u32);
+    let fpscr = 0xa1c0_0095;
+    for lazy in [false, true] {
+        let mut state = setup::<CortexM7>(ExecMode::Thread, false, true, false);
+        state.s[..16].copy_from_slice(&words);
+        state.fpscr = fpscr;
+        let mut bus = MockBus::new(BASE, 0x1000);
+        let area =
+            exception::push_exception_frame(&mut state, &mut bus, &(), 16, HANDLER, lazy, true)
+                .unwrap();
+        let start = state.sp_main() + 0x20;
+        assert_eq!(area, lazy.then_some(start));
+        for (i, word) in words.into_iter().chain([fpscr]).enumerate() {
+            assert_eq!(
+                bus.read32(&(), start + 4 * i as u32).unwrap(),
+                if lazy { 0 } else { word }
+            );
+        }
+        let handler = [0xdead_beef; 16];
+        state.s[..16].copy_from_slice(&handler);
+        state.fpscr = 0x2000_0002;
+        let mut context = FpContext(lazy);
+        let lr = state.lr();
+        assert!(
+            exception::exception_return(&mut state, &mut bus, &(), &mut context, lr, true).unwrap()
+        );
+        assert!(!context.0);
+        assert_eq!(state.s[..16], if lazy { handler } else { words });
+        assert_eq!(state.fpscr, if lazy { 0x2000_0002 } else { fpscr });
     }
 }

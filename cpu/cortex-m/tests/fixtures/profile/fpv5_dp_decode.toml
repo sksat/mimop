@@ -1,0 +1,380 @@
+# arm-none-eabi-as -mthumb -mcpu=cortex-m7 -mfpu=fpv5-d16 (.syntax unified, .thumb)
+# Cross-checked with arm-none-eabi-objdump -d.
+
+[[test]]
+name = "VADD.F64"
+asm = "vadd.f64 d3, d10, d1"
+halfwords = [0xee3a, 0x3b01]
+expect = "Three { op: Add, dd: 3, dn: 10, dm: 1 }"
+
+[[test]]
+name = "VSUB.F64"
+asm = "vsub.f64 d7, d14, d8"
+halfwords = [0xee3e, 0x7b48]
+expect = "Three { op: Sub, dd: 7, dn: 14, dm: 8 }"
+
+[[test]]
+name = "VMUL.F64"
+asm = "vmul.f64 d10, d15, d4"
+halfwords = [0xee2f, 0xab04]
+expect = "Three { op: Mul, dd: 10, dn: 15, dm: 4 }"
+
+[[test]]
+name = "VDIV.F64"
+asm = "vdiv.f64 d14, d1, d2"
+halfwords = [0xee81, 0xeb02]
+expect = "Three { op: Div, dd: 14, dn: 1, dm: 2 }"
+
+[[test]]
+name = "VNMUL.F64"
+asm = "vnmul.f64 d15, d8, d3"
+halfwords = [0xee28, 0xfb43]
+expect = "Three { op: Nmul, dd: 15, dn: 8, dm: 3 }"
+
+[[test]]
+name = "VMLA.F64"
+asm = "vmla.f64 d1, d4, d7"
+halfwords = [0xee04, 0x1b07]
+expect = "Three { op: Mla, dd: 1, dn: 4, dm: 7 }"
+
+[[test]]
+name = "VMLS.F64"
+asm = "vmls.f64 d8, d2, d10"
+halfwords = [0xee02, 0x8b4a]
+expect = "Three { op: Mls, dd: 8, dn: 2, dm: 10 }"
+
+[[test]]
+name = "VNMLA.F64"
+asm = "vnmla.f64 d4, d3, d14"
+halfwords = [0xee13, 0x4b4e]
+expect = "Three { op: Nmla, dd: 4, dn: 3, dm: 14 }"
+
+[[test]]
+name = "VNMLS.F64"
+asm = "vnmls.f64 d2, d7, d15"
+halfwords = [0xee17, 0x2b0f]
+expect = "Three { op: Nmls, dd: 2, dn: 7, dm: 15 }"
+
+[[test]]
+name = "VFMA.F64"
+asm = "vfma.f64 d3, d10, d1"
+halfwords = [0xeeaa, 0x3b01]
+expect = "Three { op: Fma, dd: 3, dn: 10, dm: 1 }"
+
+[[test]]
+name = "VFMS.F64"
+asm = "vfms.f64 d7, d14, d8"
+halfwords = [0xeeae, 0x7b48]
+expect = "Three { op: Fms, dd: 7, dn: 14, dm: 8 }"
+
+[[test]]
+name = "VFNMA.F64"
+asm = "vfnma.f64 d10, d15, d4"
+halfwords = [0xee9f, 0xab44]
+expect = "Three { op: Fnma, dd: 10, dn: 15, dm: 4 }"
+
+[[test]]
+name = "VFNMS.F64"
+asm = "vfnms.f64 d14, d1, d2"
+halfwords = [0xee91, 0xeb02]
+expect = "Three { op: Fnms, dd: 14, dn: 1, dm: 2 }"
+
+[[test]]
+name = "VSELEQ.F64"
+asm = "vseleq.f64 d15, d8, d3"
+halfwords = [0xfe08, 0xfb03]
+expect = "Three { op: Select(0), dd: 15, dn: 8, dm: 3 }"
+
+[[test]]
+name = "VSELGE.F64"
+asm = "vselge.f64 d1, d4, d7"
+halfwords = [0xfe24, 0x1b07]
+expect = "Three { op: Select(10), dd: 1, dn: 4, dm: 7 }"
+
+[[test]]
+name = "VSELGT.F64"
+asm = "vselgt.f64 d8, d2, d10"
+halfwords = [0xfe32, 0x8b0a]
+expect = "Three { op: Select(12), dd: 8, dn: 2, dm: 10 }"
+
+[[test]]
+name = "VSELVS.F64"
+asm = "vselvs.f64 d4, d3, d14"
+halfwords = [0xfe13, 0x4b0e]
+expect = "Three { op: Select(6), dd: 4, dn: 3, dm: 14 }"
+
+[[test]]
+name = "VMAXNM.F64"
+asm = "vmaxnm.f64 d2, d7, d15"
+halfwords = [0xfe87, 0x2b0f]
+expect = "Three { op: MaxNum, dd: 2, dn: 7, dm: 15 }"
+
+[[test]]
+name = "VMINNM.F64"
+asm = "vminnm.f64 d3, d10, d1"
+halfwords = [0xfe8a, 0x3b41]
+expect = "Three { op: MinNum, dd: 3, dn: 10, dm: 1 }"
+
+[[test]]
+name = "VMOV.F64 immediate"
+asm = "vmov.f64 d10, #-1.5"
+halfwords = [0xeebf, 0xab08]
+expect = "Imm { dd: 10, imm: 248 }"
+
+[[test]]
+name = "VMOV.F64 register"
+asm = "vmov.f64 d3, d7"
+halfwords = [0xeeb0, 0x3b47]
+expect = "Mov { dd: 3, dm: 7 }"
+
+[[test]]
+name = "VABS.F64"
+asm = "vabs.f64 d7, d10"
+halfwords = [0xeeb0, 0x7bca]
+expect = "Abs { dd: 7, dm: 10 }"
+
+[[test]]
+name = "VNEG.F64"
+asm = "vneg.f64 d10, d14"
+halfwords = [0xeeb1, 0xab4e]
+expect = "Neg { dd: 10, dm: 14 }"
+
+[[test]]
+name = "VSQRT.F64"
+asm = "vsqrt.f64 d14, d15"
+halfwords = [0xeeb1, 0xebcf]
+expect = "Sqrt { dd: 14, dm: 15 }"
+
+[[test]]
+name = "VCMP.F64 register"
+asm = "vcmp.f64 d7, d15"
+halfwords = [0xeeb4, 0x7b4f]
+expect = "Compare { dd: 7, dm: Some(15), signaling: false }"
+
+[[test]]
+name = "VCMP.F64 immediate"
+asm = "vcmp.f64 d7, #0.0"
+halfwords = [0xeeb5, 0x7b40]
+expect = "Compare { dd: 7, dm: None, signaling: false }"
+
+[[test]]
+name = "VCMPE.F64 register"
+asm = "vcmpe.f64 d7, d15"
+halfwords = [0xeeb4, 0x7bcf]
+expect = "Compare { dd: 7, dm: Some(15), signaling: true }"
+
+[[test]]
+name = "VCMPE.F64 immediate"
+asm = "vcmpe.f64 d7, #0.0"
+halfwords = [0xeeb5, 0x7bc0]
+expect = "Compare { dd: 7, dm: None, signaling: true }"
+
+[[test]]
+name = "VCVT.F64.F32"
+asm = "vcvt.f64.f32 d14, s17"
+halfwords = [0xeeb7, 0xeae8]
+expect = "FromSingle { dd: 14, sm: 17 }"
+
+[[test]]
+name = "VCVT.F32.F64"
+asm = "vcvt.f32.f64 s31, d3"
+halfwords = [0xeef7, 0xfbc3]
+expect = "ToSingle { sd: 31, dm: 3 }"
+
+[[test]]
+name = "VCVTB.F64.F16"
+asm = "vcvtb.f64.f16 d15, s1"
+halfwords = [0xeeb2, 0xfb60]
+expect = "FromHalf { dd: 15, sm: 1, top: false }"
+
+[[test]]
+name = "VCVTB.F16.F64"
+asm = "vcvtb.f16.f64 s14, d10"
+halfwords = [0xeeb3, 0x7b4a]
+expect = "ToHalf { sd: 14, dm: 10, top: false }"
+
+[[test]]
+name = "VCVTT.F64.F16"
+asm = "vcvtt.f64.f16 d15, s30"
+halfwords = [0xeeb2, 0xfbcf]
+expect = "FromHalf { dd: 15, sm: 30, top: true }"
+
+[[test]]
+name = "VCVTT.F16.F64"
+asm = "vcvtt.f16.f64 s17, d10"
+halfwords = [0xeef3, 0x8bca]
+expect = "ToHalf { sd: 17, dm: 10, top: true }"
+
+[[test]]
+name = "VRINTR.F64"
+asm = "vrintr.f64 d3, d7"
+halfwords = [0xeeb6, 0x3b47]
+expect = "Round { dd: 3, dm: 7, mode: Fpscr, exact: false }"
+
+[[test]]
+name = "VRINTZ.F64"
+asm = "vrintz.f64 d7, d10"
+halfwords = [0xeeb6, 0x7bca]
+expect = "Round { dd: 7, dm: 10, mode: Zero, exact: false }"
+
+[[test]]
+name = "VRINTX.F64"
+asm = "vrintx.f64 d10, d14"
+halfwords = [0xeeb7, 0xab4e]
+expect = "Round { dd: 10, dm: 14, mode: Fpscr, exact: true }"
+
+[[test]]
+name = "VRINTA.F64"
+asm = "vrinta.f64 d14, d15"
+halfwords = [0xfeb8, 0xeb4f]
+expect = "Round { dd: 14, dm: 15, mode: TiesAway, exact: false }"
+
+[[test]]
+name = "VRINTN.F64"
+asm = "vrintn.f64 d15, d1"
+halfwords = [0xfeb9, 0xfb41]
+expect = "Round { dd: 15, dm: 1, mode: TiesEven, exact: false }"
+
+[[test]]
+name = "VRINTP.F64"
+asm = "vrintp.f64 d1, d8"
+halfwords = [0xfeba, 0x1b48]
+expect = "Round { dd: 1, dm: 8, mode: PlusInf, exact: false }"
+
+[[test]]
+name = "VRINTM.F64"
+asm = "vrintm.f64 d8, d4"
+halfwords = [0xfebb, 0x8b44]
+expect = "Round { dd: 8, dm: 4, mode: MinusInf, exact: false }"
+
+[[test]]
+name = "VCVT.F64.S32"
+asm = "vcvt.f64.s32 d3, s31"
+halfwords = [0xeeb8, 0x3bef]
+expect = "FromInt { dd: 3, sm: 31, unsigned: false }"
+
+[[test]]
+name = "VCVT.S32.F64"
+asm = "vcvt.s32.f64 s31, d3"
+halfwords = [0xeefd, 0xfbc3]
+expect = "ToInt { sd: 31, dm: 3, unsigned: false, mode: Zero }"
+
+[[test]]
+name = "VCVTR.S32.F64"
+asm = "vcvtr.s32.f64 s31, d7"
+halfwords = [0xeefd, 0xfb47]
+expect = "ToInt { sd: 31, dm: 7, unsigned: false, mode: Fpscr }"
+
+[[test]]
+name = "VCVTA.S32.F64"
+asm = "vcvta.s32.f64 s31, d10"
+halfwords = [0xfefc, 0xfbca]
+expect = "ToInt { sd: 31, dm: 10, unsigned: false, mode: TiesAway }"
+
+[[test]]
+name = "VCVTN.S32.F64"
+asm = "vcvtn.s32.f64 s31, d14"
+halfwords = [0xfefd, 0xfbce]
+expect = "ToInt { sd: 31, dm: 14, unsigned: false, mode: TiesEven }"
+
+[[test]]
+name = "VCVTP.S32.F64"
+asm = "vcvtp.s32.f64 s31, d15"
+halfwords = [0xfefe, 0xfbcf]
+expect = "ToInt { sd: 31, dm: 15, unsigned: false, mode: PlusInf }"
+
+[[test]]
+name = "VCVTM.S32.F64"
+asm = "vcvtm.s32.f64 s31, d1"
+halfwords = [0xfeff, 0xfbc1]
+expect = "ToInt { sd: 31, dm: 1, unsigned: false, mode: MinusInf }"
+
+[[test]]
+name = "VCVT.S16.F64 fixed"
+asm = "vcvt.s16.f64 d10, d10, #1"
+halfwords = [0xeebe, 0xab67]
+expect = "Fixed { dd: 10, to_fixed: true, unsigned: false, size: 16, fbits: 1 }"
+
+[[test]]
+name = "VCVT.F64.S16 fixed"
+asm = "vcvt.f64.s16 d15, d15, #16"
+halfwords = [0xeeba, 0xfb40]
+expect = "Fixed { dd: 15, to_fixed: false, unsigned: false, size: 16, fbits: 16 }"
+
+[[test]]
+name = "VCVT.S32.F64 fixed"
+asm = "vcvt.s32.f64 d10, d10, #1"
+halfwords = [0xeebe, 0xabef]
+expect = "Fixed { dd: 10, to_fixed: true, unsigned: false, size: 32, fbits: 1 }"
+
+[[test]]
+name = "VCVT.F64.S32 fixed"
+asm = "vcvt.f64.s32 d15, d15, #32"
+halfwords = [0xeeba, 0xfbc0]
+expect = "Fixed { dd: 15, to_fixed: false, unsigned: false, size: 32, fbits: 32 }"
+
+[[test]]
+name = "VCVT.F64.U32"
+asm = "vcvt.f64.u32 d3, s14"
+halfwords = [0xeeb8, 0x3b47]
+expect = "FromInt { dd: 3, sm: 14, unsigned: true }"
+
+[[test]]
+name = "VCVT.U32.F64"
+asm = "vcvt.u32.f64 s14, d3"
+halfwords = [0xeebc, 0x7bc3]
+expect = "ToInt { sd: 14, dm: 3, unsigned: true, mode: Zero }"
+
+[[test]]
+name = "VCVTR.U32.F64"
+asm = "vcvtr.u32.f64 s14, d7"
+halfwords = [0xeebc, 0x7b47]
+expect = "ToInt { sd: 14, dm: 7, unsigned: true, mode: Fpscr }"
+
+[[test]]
+name = "VCVTA.U32.F64"
+asm = "vcvta.u32.f64 s14, d10"
+halfwords = [0xfebc, 0x7b4a]
+expect = "ToInt { sd: 14, dm: 10, unsigned: true, mode: TiesAway }"
+
+[[test]]
+name = "VCVTN.U32.F64"
+asm = "vcvtn.u32.f64 s14, d14"
+halfwords = [0xfebd, 0x7b4e]
+expect = "ToInt { sd: 14, dm: 14, unsigned: true, mode: TiesEven }"
+
+[[test]]
+name = "VCVTP.U32.F64"
+asm = "vcvtp.u32.f64 s14, d15"
+halfwords = [0xfebe, 0x7b4f]
+expect = "ToInt { sd: 14, dm: 15, unsigned: true, mode: PlusInf }"
+
+[[test]]
+name = "VCVTM.U32.F64"
+asm = "vcvtm.u32.f64 s14, d1"
+halfwords = [0xfebf, 0x7b41]
+expect = "ToInt { sd: 14, dm: 1, unsigned: true, mode: MinusInf }"
+
+[[test]]
+name = "VCVT.U16.F64 fixed"
+asm = "vcvt.u16.f64 d10, d10, #7"
+halfwords = [0xeebf, 0xab64]
+expect = "Fixed { dd: 10, to_fixed: true, unsigned: true, size: 16, fbits: 7 }"
+
+[[test]]
+name = "VCVT.F64.U16 fixed"
+asm = "vcvt.f64.u16 d15, d15, #16"
+halfwords = [0xeebb, 0xfb40]
+expect = "Fixed { dd: 15, to_fixed: false, unsigned: true, size: 16, fbits: 16 }"
+
+[[test]]
+name = "VCVT.U32.F64 fixed"
+asm = "vcvt.u32.f64 d10, d10, #7"
+halfwords = [0xeebf, 0xabec]
+expect = "Fixed { dd: 10, to_fixed: true, unsigned: true, size: 32, fbits: 7 }"
+
+[[test]]
+name = "VCVT.F64.U32 fixed"
+asm = "vcvt.f64.u32 d15, d15, #32"
+halfwords = [0xeebb, 0xfbc0]
+expect = "Fixed { dd: 15, to_fixed: false, unsigned: true, size: 32, fbits: 32 }"

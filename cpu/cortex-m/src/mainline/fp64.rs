@@ -9,99 +9,178 @@ use super::softfp::Rounding;
 use super::softfp64 as fp;
 use super::state::CpuState;
 
+/// Three-register FPv5-D16 operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreeOp {
+    /// VMLA.F64. Multiply and accumulate.
     Mla,
+    /// VMLS.F64. Multiply and subtract.
     Mls,
+    /// VNMLA.F64. Negated sum of accumulator and product.
     Nmla,
+    /// VNMLS.F64. Product minus accumulator.
     Nmls,
+    /// VNMUL.F64. Negated product.
     Nmul,
+    /// VMUL.F64. Multiplication.
     Mul,
+    /// VADD.F64. Addition.
     Add,
+    /// VSUB.F64. Subtraction.
     Sub,
+    /// VDIV.F64. Division.
     Div,
+    /// VFMA.F64. Fused multiply-add.
     Fma,
+    /// VFMS.F64. Fused multiply-subtract.
     Fms,
+    /// VFNMA.F64. Fused negated sum of accumulator and product.
     Fnma,
+    /// VFNMS.F64. Fused product minus accumulator.
     Fnms,
-    Select(u8),
+    /// VSEL.F64. Selection by APSR condition code (EQ, VS, GE or GT).
+    Select(
+        /// ARM condition code.
+        u8,
+    ),
+    /// VMAXNM.F64. Maximum number.
     MaxNum,
+    /// VMINNM.F64. Minimum number.
     MinNum,
 }
 
+/// Double-precision FPv5-D16 data processing with architectural register indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fp64Insn {
+    /// Three-register arithmetic or conditional selection.
     Three {
+        /// Operation on Dn and Dm.
         op: ThreeOp,
+        /// Destination D register and accumulator for multiply-accumulate forms.
         dd: u8,
+        /// First source D register.
         dn: u8,
+        /// Second source D register.
         dm: u8,
     },
+    /// VMOV.F64 immediate.
     Imm {
+        /// Destination D register.
         dd: u8,
+        /// Encoded imm8 for VFPExpandImm.
         imm: u8,
     },
+    /// VMOV.F64 register.
     Mov {
+        /// Destination D register.
         dd: u8,
+        /// Source D register.
         dm: u8,
     },
+    /// VABS.F64 absolute value.
     Abs {
+        /// Destination D register.
         dd: u8,
+        /// Source D register.
         dm: u8,
     },
+    /// VNEG.F64 sign inversion.
     Neg {
+        /// Destination D register.
         dd: u8,
+        /// Source D register.
         dm: u8,
     },
+    /// VSQRT.F64 square root.
     Sqrt {
+        /// Destination D register.
         dd: u8,
+        /// Source D register.
         dm: u8,
     },
+    /// VCMP.F64 or VCMPE.F64, updating FPSCR.NZCV.
     Compare {
+        /// Left operand D register.
         dd: u8,
+        /// Right operand D register, or None for #0.0.
         dm: Option<u8>,
+        /// VCMPE raises invalid even for quiet NaNs.
         signaling: bool,
     },
+    /// VRINT{R,Z,X,A,N,P,M}.F64 round to integral value.
     Round {
+        /// Destination D register.
         dd: u8,
+        /// Source D register.
         dm: u8,
+        /// Rounding rule or FPSCR selection.
         mode: FpRounding,
+        /// VRINTX reports inexact results in FPSCR.IXC.
         exact: bool,
     },
+    /// VCVT.F64.F32 widening conversion.
     FromSingle {
+        /// Destination D register.
         dd: u8,
+        /// Source S register.
         sm: u8,
     },
+    /// VCVT.F32.F64 narrowing conversion.
     ToSingle {
+        /// Destination S register.
         sd: u8,
+        /// Source D register.
         dm: u8,
     },
+    /// VCVTB/VCVTT.F64.F16 widening conversion.
     FromHalf {
+        /// Destination D register.
         dd: u8,
+        /// Source S register.
         sm: u8,
+        /// VCVTT selects the upper half of the S register, VCVTB the lower.
         top: bool,
     },
+    /// VCVTB/VCVTT.F16.F64 narrowing conversion.
     ToHalf {
+        /// Destination S register.
         sd: u8,
+        /// Source D register.
         dm: u8,
+        /// VCVTT selects the upper half of the S register, VCVTB the lower.
         top: bool,
     },
+    /// VCVT.F64.S32 or VCVT.F64.U32.
     FromInt {
+        /// Destination D register.
         dd: u8,
+        /// Source S register.
         sm: u8,
+        /// Use unsigned integer representation.
         unsigned: bool,
     },
+    /// VCVT{R,A,N,P,M} or VCVT from F64 to S32 or U32.
     ToInt {
+        /// Destination S register.
         sd: u8,
+        /// Source D register.
         dm: u8,
+        /// Use unsigned integer representation.
         unsigned: bool,
+        /// Rounding rule or FPSCR selection.
         mode: FpRounding,
     },
+    /// VCVT between F64 and fixed point, in place.
     Fixed {
+        /// Source and destination D register.
         dd: u8,
+        /// Convert from F64 to fixed point when set, to F64 otherwise.
         to_fixed: bool,
+        /// Use unsigned integer representation.
         unsigned: bool,
+        /// Integer width in bits (16 or 32).
         size: u8,
+        /// Number of fractional bits.
         fbits: u8,
     },
 }
@@ -220,6 +299,7 @@ fn cp11(hw1: u16, hw2: u16) -> Option<Fp64Insn> {
             dm: Some(dm),
             signaling: n,
         },
+        // Choose UNDEFINED for nonzero (0) Vm bits ("Invalid VCMP zero").
         5 if dd_dm && dm == 0 => Compare {
             dd,
             dm: None,
@@ -250,6 +330,7 @@ fn cp11(hw1: u16, hw2: u16) -> Option<Fp64Insn> {
                 to_fixed: opc2 & 4 != 0,
                 unsigned: opc2 & 1 != 0,
                 size,
+                // Choose UNDEFINED for UNPREDICTABLE imm4:i > size ("Invalid fixed scale").
                 fbits: size.checked_sub(sm)?,
             }
         }

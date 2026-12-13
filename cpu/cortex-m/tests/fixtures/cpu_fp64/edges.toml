@@ -1,0 +1,172 @@
+# D-register bit patterns are strings because TOML integers are signed.
+
+[[test]]
+# A lone quiet NaN yields the number without IOC.
+name = "VMAXNM quiet NaN"
+halfwords = [0xfe81, 0x0b02]
+fpscr = 0x00000000
+initial = { d1 = "0x7ff8000000001234", d2 = "0x3ff0000000000000" }
+expected = { d0 = "0x3ff0000000000000" }
+expected_fpscr = 0x00000000
+
+[[test]]
+# Quieting preserves the payload and raises IOC.
+name = "VMAXNM signaling NaN"
+halfwords = [0xfe81, 0x0b02]
+fpscr = 0x00000000
+initial = { d1 = "0x3ff0000000000000", d2 = "0x7ff0000000001234" }
+expected = { d0 = "0x7ff8000000001234" }
+expected_fpscr = 0x00000001
+
+[[test]]
+# A lone quiet NaN yields the number without IOC.
+name = "VMINNM quiet NaN"
+halfwords = [0xfe81, 0x0b42]
+fpscr = 0x00000000
+initial = { d1 = "0x7ff8000000001234", d2 = "0x3ff0000000000000" }
+expected = { d0 = "0x3ff0000000000000" }
+expected_fpscr = 0x00000000
+
+[[test]]
+# Quieting preserves the payload and raises IOC.
+name = "VMINNM signaling NaN"
+halfwords = [0xfe81, 0x0b42]
+fpscr = 0x00000000
+initial = { d1 = "0x3ff0000000000000", d2 = "0x7ff0000000001234" }
+expected = { d0 = "0x7ff8000000001234" }
+expected_fpscr = 0x00000001
+
+[[test]]
+# Seven fractional bits force signed saturation and sign extension.
+name = "VCVT.S16.F64 +1024"
+halfwords = [0xeebe, 0x0b64]
+fpscr = 0x00000000
+initial = { d0 = "0x4090000000000000" }
+expected = { d0 = "0x0000000000007fff" }
+expected_fpscr = 0x00000001
+
+[[test]]
+# Seven fractional bits force signed saturation and sign extension.
+name = "VCVT.S16.F64 -1024"
+halfwords = [0xeebe, 0x0b64]
+fpscr = 0x00000000
+initial = { d0 = "0xc090000000000000" }
+expected = { d0 = "0xffffffffffff8000" }
+expected_fpscr = 0x00000001
+
+[[test]]
+# The midpoint rounds to infinity with OFC and IXC.
+name = "VCVTB.F16.F64 IEEE 65520"
+halfwords = [0xeef3, 0xfb42]
+fpscr = 0x00000000
+initial = { d2 = "0x40effe0000000000", s31 = "0xabcd1234" }
+expected = { s31 = "0xabcd7c00" }
+expected_fpscr = 0x00000014
+
+[[test]]
+# Exponent 31 is finite under AHP. Ties to even gives 65536 with IXC.
+name = "VCVTB.F16.F64 AHP 65520"
+halfwords = [0xeef3, 0xfb42]
+fpscr = 0x04000000
+initial = { d2 = "0x40effe0000000000", s31 = "0xabcd1234" }
+expected = { s31 = "0xabcd7c00" }
+expected_fpscr = 0x04000010
+
+[[test]]
+# Exponent 32 saturates to 131008 with IOC alone.
+name = "VCVTB.F16.F64 AHP 131072"
+halfwords = [0xeef3, 0xfb42]
+fpscr = 0x04000000
+initial = { d2 = "0x4100000000000000", s31 = "0xabcd1234" }
+expected = { s31 = "0xabcd7fff" }
+expected_fpscr = 0x04000001
+
+[[test]]
+# AHP has no infinity. Saturation raises IOC.
+name = "VCVTB.F16.F64 AHP infinity"
+halfwords = [0xeef3, 0xfb42]
+fpscr = 0x04000000
+initial = { d2 = "0x7ff0000000000000", s31 = "0xabcd1234" }
+expected = { s31 = "0xabcd7fff" }
+expected_fpscr = 0x04000001
+
+[[test]]
+# AHP maps NaNs to signed zero with IOC.
+name = "VCVTB.F16.F64 AHP negative NaN"
+halfwords = [0xeef3, 0xfb42]
+fpscr = 0x04000000
+initial = { d2 = "0xfff8000000001234", s31 = "0xabcd1234" }
+expected = { s31 = "0xabcd8000" }
+expected_fpscr = 0x04000001
+
+[[test]]
+# IDC accumulates alongside an earlier DZC.
+name = "VADD FZ input"
+halfwords = [0xee31, 0x0b02]
+fpscr = 0x01000002
+initial = { d1 = "0x0000000000000001", d2 = "0x3ff0000000000000" }
+expected = { d0 = "0x3ff0000000000000" }
+expected_fpscr = 0x01000082
+
+[[test]]
+# Half the minimum normal flushes with UFC alone.
+name = "VMUL FZ output"
+halfwords = [0xee21, 0x0b02]
+fpscr = 0x01000000
+initial = { d1 = "0x0010000000000000", d2 = "0x3fe0000000000000" }
+expected = { d0 = "0x0000000000000000" }
+expected_fpscr = 0x01000008
+
+[[test]]
+# RM selects negative zero.
+name = "VADD exact cancellation"
+halfwords = [0xee31, 0x0b02]
+fpscr = 0x00800000
+initial = { d1 = "0x3ff0000000000000", d2 = "0xbff0000000000000" }
+expected = { d0 = "0x8000000000000000" }
+expected_fpscr = 0x00800000
+
+[[test]]
+# Infinity times zero forces default NaN and IOC despite the addend.
+name = "VFMA quiet NaN addend"
+halfwords = [0xeea1, 0x0b02]
+fpscr = 0x00000000
+initial = { d0 = "0x7ff8000000001234", d1 = "0x7ff0000000000000", d2 = "0x0000000000000000" }
+expected = { d0 = "0x7ff8000000000000" }
+expected_fpscr = 0x00000001
+
+[[test]]
+# VMRS sees unordered NZCV (0011) and IOC.
+name = "VCMPE quiet NaN"
+halfwords = [0xeeb4, 0x0bc2]
+fpscr = 0x00000000
+initial = { d0 = "0x7ff8000000001234", d2 = "0x3ff0000000000000" }
+expected = { d0 = "0x7ff8000000001234" }
+expected_fpscr = 0x30000001
+
+[[test]]
+# RN rounds up to even and reports IXC.
+name = "VRINTX 1.5"
+halfwords = [0xeeb7, 0x0b42]
+fpscr = 0x00000000
+initial = { d2 = "0x3ff8000000000000" }
+expected = { d0 = "0x4000000000000000" }
+expected_fpscr = 0x00000010
+
+[[test]]
+# Truncation suppresses IXC.
+name = "VRINTZ 1.5"
+halfwords = [0xeeb6, 0x0bc2]
+fpscr = 0x00000000
+initial = { d2 = "0x3ff8000000000000" }
+expected = { d0 = "0x3ff0000000000000" }
+expected_fpscr = 0x00000000
+
+[[test]]
+# The product lies just below the minimum subnormal. RP preserves it with UFC and IXC.
+name = "VMUL smallest subnormal under RP"
+halfwords = [0xee21, 0x0b02]
+fpscr = 0x00400000
+initial = { d1 = "0x0000000000000001", d2 = "0x3fefffffffffffff" }
+expected = { d0 = "0x0000000000000001" }
+expected_fpscr = 0x00400018

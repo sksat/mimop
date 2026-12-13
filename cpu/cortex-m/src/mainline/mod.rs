@@ -60,6 +60,7 @@ pub enum FpExtension {
 }
 
 impl FpExtension {
+    /// Whether the profile supports double-precision data processing.
     pub const fn has_double(self) -> bool {
         matches!(self, Self::FPv5Dp)
     }

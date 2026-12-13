@@ -11,6 +11,18 @@ use essiun_core::bus::BusAccessor;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CortexM7;
 
+impl CortexM7 {
+    /// Cortex-M7 TRM (Arm DDI 0489), CPUID register. The SoC chooses the
+    /// revision-specific value. STM32H743 rev V ships with r1p1.
+    pub const CPUID: u32 = 0x411F_C271;
+    /// Cortex-M7 TRM (Arm DDI 0489), FPU feature register MVFR0 for FPv5-D16.
+    pub const MVFR0: u32 = 0x1011_0221;
+    /// Cortex-M7 TRM (Arm DDI 0489), FPU feature register MVFR1 for FPv5-D16.
+    pub const MVFR1: u32 = 0x1200_0011;
+    /// Cortex-M7 TRM (Arm DDI 0489), FPU feature register MVFR2 for FPv5-D16.
+    pub const MVFR2: u32 = 0x0000_0040;
+}
+
 /// No external coprocessor fault exists on this profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CortexM7CoprocFault {}
