@@ -311,3 +311,20 @@ fn stop_suspends_adc_pipeline_and_discards_sai_locks() {
         assert!(s.save_state().unwrap() == b.save_state().unwrap());
     }
 }
+
+#[test]
+fn stop_during_adc_gating_counts_the_interval_once() {
+    let mut s = deep(0xbf30, 2);
+    let gate = RCC_BASE + 0x4c;
+    s.cpu_write32(gate, 4 | 1 << 13).unwrap();
+    s.cpu_write32(ADC1_BASE + 8, 1 << 28).unwrap();
+    assert_eq!(s.bus().next_event(), Some(Tick(80)));
+    s.cpu_write32(gate, 4).unwrap();
+    s.run_until(Tick(500));
+    assert!(s.is_sleeping());
+    edge(&mut s);
+    s.run_until(Tick(502));
+    assert!(!s.is_sleeping());
+    s.cpu_write32(gate, 4 | 1 << 13).unwrap();
+    assert_eq!(s.bus().next_event(), Some(Tick(582)));
+}

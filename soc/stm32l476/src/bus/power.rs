@@ -37,7 +37,7 @@ impl Stm32l476Bus {
             self.rcc.wake();
             self.dirty.rcc = true;
             self.refresh_serial();
-            self.refresh_timers();
+            self.deadline.set(None);
             self.check_limits();
         }
     }
@@ -91,10 +91,12 @@ impl Stm32l476Bus {
             self.dirty.rcc = true;
         }
         let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);
-        self.adc.freeze(now.0 - self.now.0);
+        if self.adc_enabled() {
+            self.adc.freeze(now.0 - self.now.0);
+        }
         self.pwr.skip_stop(now.0 - self.now.0);
-        for t in &mut self.tim {
-            t.resume_clock(now);
+        for id in self.timer_cache.enabled {
+            self.tim[id.index()].resume_clock(now);
         }
         for id in UsartId::ALL {
             if self.listening(id) {

@@ -9,7 +9,7 @@ pub(super) struct Dirty {
     pub(super) adc: bool,
     pub(super) dma: bool,
     pub(super) serial: [bool; 4],
-    pub(super) tim: [bool; TimId::ALL.len()],
+    pub(super) tim: TimerSet,
 }
 impl Dirty {
     pub(super) fn all() -> Self {
@@ -19,7 +19,7 @@ impl Dirty {
             adc: true,
             dma: true,
             serial: [true; 4],
-            tim: [true; TimId::ALL.len()],
+            tim: TimerSet::ALL,
         }
     }
 }
@@ -35,32 +35,41 @@ impl Stm32l476Bus {
             }
         }
         use TimId::*;
-        let changed = |id: TimId| dirty.tim[id.index()];
-        let pending = |id| self.timer_enabled(id) && self.tim(id).irq();
-        for id in [Two, Three, Four, Five, Six, Seven] {
-            if changed(id) {
-                nvic.set_line(id.irq(), pending(id));
+        let pending = |id| self.timer_cache.enabled.contains(id) && self.tim(id).irq();
+        // TIM15..17 each share one of TIM1's vectors (RM0351 interrupt table).
+        for id in dirty.tim {
+            match id {
+                One | Eight => {
+                    let t = self.tim(id);
+                    let enabled = self.timer_cache.enabled.contains(id);
+                    let up = id.irq();
+                    for (i, active) in [t.break_irq(), t.update_irq(), t.trigger_commutation_irq()]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        nvic.set_line(
+                            up - 1 + i,
+                            (enabled && active)
+                                || (id == One && pending([Fifteen, Sixteen, Seventeen][i])),
+                        );
+                    }
+                    nvic.set_line(up + 2, enabled && t.compare_irq());
+                }
+                Fifteen | Sixteen | Seventeen => {
+                    if dirty.tim.contains(One) {
+                        continue;
+                    }
+                    let t = self.tim(One);
+                    let shared = self.timer_cache.enabled.contains(One)
+                        && match id {
+                            Fifteen => t.break_irq(),
+                            Sixteen => t.update_irq(),
+                            _ => t.trigger_commutation_irq(),
+                        };
+                    nvic.set_line(id.irq(), shared || pending(id));
+                }
+                _ => nvic.set_line(id.irq(), pending(id)),
             }
-        }
-        // RM0351 interrupt vector table. Either source can keep a shared line high.
-        for id in [One, Eight] {
-            let shared = [Fifteen, Sixteen, Seventeen];
-            if !(changed(id) || id == One && shared.into_iter().any(changed)) {
-                continue;
-            }
-            let t = self.tim(id);
-            let enabled = self.timer_enabled(id);
-            let up = id.irq();
-            for (i, active) in [t.break_irq(), t.update_irq(), t.trigger_commutation_irq()]
-                .into_iter()
-                .enumerate()
-            {
-                nvic.set_line(
-                    up - 1 + i,
-                    (enabled && active) || (id == One && pending(shared[i])),
-                );
-            }
-            nvic.set_line(up + 2, enabled && t.compare_irq());
         }
         if dirty.adc {
             nvic.set_line(

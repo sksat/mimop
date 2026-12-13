@@ -118,18 +118,32 @@ impl Default for Unit {
 }
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Adc {
+    suspended: Option<Tick>,
     units: [Unit; 3],
     ccr: u32,
     pub inputs: [Option<u32>; 16],
 }
 impl Adc {
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, now: Tick) {
         *self = Self {
+            suspended: Some(now),
             inputs: self.inputs,
             ..Default::default()
         };
     }
+    pub fn set_clock(&mut self, enabled: bool, now: Tick) {
+        if enabled {
+            if let Some(start) = self.suspended.take() {
+                self.freeze(now.0 - start.0);
+            }
+        } else {
+            self.suspended.get_or_insert(now);
+        }
+    }
     pub fn next_event(&self) -> Option<Tick> {
+        if self.suspended.is_some() {
+            return None;
+        }
         self.units.iter().filter_map(|u| u.due).min()
     }
     // Stop and AHB clock gating suspend the entire pipeline, including startup.
@@ -210,10 +224,13 @@ impl Adc {
             }
         }
     }
-    pub fn valid(&self, now: Tick) -> bool {
-        self.inputs.iter().flatten().all(|&mv| mv <= 3300)
+    pub fn valid(&self, now: Tick, enabled: bool) -> bool {
+        let at = self.suspended.unwrap_or(now);
+        self.suspended.is_none() == enabled
+            && at <= now
+            && self.inputs.iter().flatten().all(|&mv| mv <= 3300)
             && self.ccr & !writable(0x308) == 0
-            && self.units.iter().enumerate().all(|(i, u)| u.valid(now, i))
+            && self.units.iter().enumerate().all(|(i, u)| u.valid(at, i))
     }
 }
 impl Unit {
@@ -456,17 +473,26 @@ impl Unit {
 mod tests {
     use super::*;
     #[test]
+    fn suspension_must_match_clock_and_time() {
+        let mut adc = Adc::default();
+        adc.set_clock(false, Tick(5));
+        assert!(!adc.valid(Tick(4), false));
+        assert!(!adc.valid(Tick(5), true));
+        assert!(adc.valid(Tick(5), false));
+    }
+
+    #[test]
     fn impossible_deadlines_and_power_states_are_rejected() {
         let mut adc = Adc::default();
         adc.units[0].phase = Phase::Regulator;
         adc.units[0].regs[CR] = ADVREGEN;
         adc.units[0].due = Some(Tick(80));
-        assert!(adc.valid(Tick(0)));
-        assert!(!adc.valid(Tick(80)));
+        assert!(adc.valid(Tick(0), true));
+        assert!(!adc.valid(Tick(80), true));
         adc.units[0].due = Some(Tick(u64::MAX));
-        assert!(!adc.valid(Tick(0)));
+        assert!(!adc.valid(Tick(0), true));
         adc.units[0].due = Some(Tick(80));
         adc.units[0].regs[CR] |= DEEPPWD;
-        assert!(!adc.valid(Tick(0)));
+        assert!(!adc.valid(Tick(0), true));
     }
 }

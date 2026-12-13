@@ -212,3 +212,30 @@ fn repetition_counter_controls_update_deadline() {
         assert_eq!(s.cpu_read32(base + 16).unwrap() & 1, 1);
     }
 }
+
+#[test]
+fn pa0_af_switch_replaces_cached_pwm_deadline() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x4c, 1).unwrap();
+    s.cpu_write32(GPIOA_BASE, 2).unwrap();
+    s.cpu_write32(GPIOA_BASE + 32, 1).unwrap();
+    s.cpu_write32(RCC_BASE + 0x58, 9).unwrap();
+    for (base, compare) in [(TIM2_BASE, 7), (TIM5_BASE, 3)] {
+        for (off, value) in [(44, 9), (52, compare), (24, 6 << 4), (32, 1), (0, 1)] {
+            s.cpu_write32(base + off, value).unwrap();
+        }
+    }
+    s.run_until(Tick(4));
+    assert_eq!(s.bus().next_event(), Some(Tick(7)));
+    assert_eq!(s.bus().gpio(PortId::A).pad_levels() & 1, 1);
+    s.cpu_write32(GPIOA_BASE + 32, 2).unwrap();
+    assert_eq!(s.bus().gpio(PortId::A).pad_levels() & 1, 0);
+    assert_eq!(s.bus().next_event(), Some(Tick(10)));
+    let mut restored = s.fork().unwrap();
+    for x in [&mut s, &mut restored] {
+        x.run_until(Tick(9));
+        assert_eq!(x.bus().gpio(PortId::A).pad_levels() & 1, 0);
+        x.run_until(Tick(10));
+        assert_eq!(x.bus().gpio(PortId::A).pad_levels() & 1, 1);
+    }
+}

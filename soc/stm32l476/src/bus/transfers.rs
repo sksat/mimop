@@ -133,7 +133,7 @@ impl Stm32l476Bus {
             Target::Tim(id) => {
                 let (value, changed) = self.tim[id.index()].read_with_change(off, self.now);
                 if changed {
-                    self.dirty.tim[id.index()] = true;
+                    self.dirty.tim.insert(id);
                     self.deadline.set(None);
                 }
                 value

@@ -284,3 +284,48 @@ fn adc_poll_and_irq_deadlines() {
         );
     }
 }
+
+#[test]
+fn gated_adc_resumes_conversion_at_the_same_tick_after_restore() {
+    let mut stepped = common::program(&[0xe7fe]);
+    let mut batched = stepped.fork().unwrap();
+    let gate = RCC_BASE + 0x4c;
+    let cr = ADC1_BASE + 8;
+    let regulator = 1 << 28;
+    for x in [&mut stepped, &mut batched] {
+        x.cpu_write32(gate, 1 << 13).unwrap();
+        x.cpu_write32(ADC_COMMON_BASE + 8, 1 << 16).unwrap();
+        x.cpu_write32(ADC1_BASE + 48, 64).unwrap();
+        x.cpu_write32(cr, regulator).unwrap();
+    }
+    for end in [80, 84, 90, 130, 190, 198, 199] {
+        while stepped.current_tick() < Tick(end) {
+            assert!(stepped.step_one());
+        }
+        batched.run_until(Tick(end));
+        for x in [&mut stepped, &mut batched] {
+            match end {
+                80 => x.cpu_write32(cr, regulator | 1).unwrap(),
+                84 => x.cpu_write32(cr, regulator | 5).unwrap(),
+                90 => {
+                    assert_eq!(x.bus().next_event(), Some(Tick(99)));
+                    x.cpu_write32(gate, 0).unwrap();
+                }
+                130 => {
+                    assert_eq!(x.bus().next_event(), None);
+                    x.cpu_write32(gate, 1).unwrap();
+                }
+                190 => {
+                    x.cpu_write32(gate, 1 << 13).unwrap();
+                    assert_eq!(x.bus().next_event(), Some(Tick(199)));
+                }
+                _ => assert_eq!(x.cpu_read32(ADC1_BASE).unwrap() & 4 != 0, end == 199),
+            }
+        }
+        let saved = batched.save_state().unwrap();
+        assert!(stepped.save_state().unwrap() == saved, "tick {end}");
+        if end == 130 {
+            batched.restore_state(&saved).unwrap();
+        }
+    }
+}
