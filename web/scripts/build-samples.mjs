@@ -19,6 +19,7 @@ const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
 const g071 = "board/nucleo-g071rb/tests/firmware/";
+const g071Freertos = "board/nucleo-g071rb/tests/firmware-freertos/";
 const freertos = "board/nucleo-f411re/tests/firmware-freertos/";
 const kernel = "third_party/freertos-kernel/";
 const avr = "soc/atmega328p/tests/firmware/";
@@ -125,9 +126,10 @@ const catalog = [
     id: "g071-blink",
     boards: ["nucleo-g071rb"],
     title: "G071 LD4 blink and hello",
-    description: "Prints Hello from G071 on the ST-LINK VCP. SysTick toggles LD4 every millisecond while the CPU sleeps between interrupts (too fast to see individual blinks).",
+    description: "Prints Hello from G071 on the ST-LINK VCP. SysTick toggles LD4 every 250 ms while the CPU sleeps between interrupts.",
     source: [g071 + "hello.s", g071 + "g071.ld"],
     recipe: "g071-asm",
+    assemblerArgs: ["--defsym", "RELOAD=4000000"],
   },
   {
     id: "g071-uart-exti",
@@ -136,6 +138,18 @@ const catalog = [
     description: "Press B1 to toggle LD4 and print the falling and rising edge flags (10) on the ST-LINK VCP.",
     source: [g071 + "exti.s", g071 + "g071.ld"],
     recipe: "g071-asm",
+  },
+  {
+    id: "g071-freertos",
+    boards: ["nucleo-g071rb"],
+    title: "G071 FreeRTOS demo",
+    description: "A producer toggles LD4 and sends three values to a consumer. The tasks print A and B on the ST-LINK VCP, and a one-shot timer prints T before the last pair. No UART input is needed.",
+    source: [
+      ...["startup.s", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h"].map((name) => g071Freertos + name),
+      ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM0/port.c", "portable/GCC/ARM_CM0/portasm.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
+    ],
+    recipe: "g071-freertos",
+    license: "MPL-2.0 AND MIT",
   },
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
@@ -231,7 +245,7 @@ try {
     const elf = path.join(temp, `${id}.elf`);
     const src = source.map((file) => path.join(root, file));
     const obj = path.join(temp, `${id}.o`);
-    if (recipe === "f4-freertos") {
+    if (recipe === "f4-freertos" || recipe === "g071-freertos") {
       try { await access(path.join(root, kernel, "tasks.c")); }
       catch { throw Error("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel"); }
     }
@@ -266,18 +280,20 @@ try {
         obj,
       ]);
       run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
-    } else if (recipe === "f4-freertos") {
-      const flags = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"];
+    } else if (recipe === "f4-freertos" || recipe === "g071-freertos") {
+      const cm0 = recipe === "g071-freertos";
+      const flags = cm0 ? ["-mcpu=cortex-m0plus", "-mthumb"]
+        : ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"];
       const multilib = run("arm-none-eabi-gcc", [...flags, "-print-multi-directory"]).trim();
-      if (!multilib.endsWith("v7e-m+fp/hard")) throw Error("missing ARM v7e-m+fp hard multilib");
+      const required = cm0 ? "v6-m/nofp" : "v7e-m+fp/hard";
+      if (!multilib.endsWith(required)) throw Error(`missing ARM ${required} multilib`);
       // F446 shares the F411 sources but needs its own spare_irq.h first.
-      const fixture = path.join(root, item.fixture);
-      const dir = path.join(root, freertos);
-      const port = path.join(root, kernel, "portable/GCC/ARM_CM4F");
-      const sources = [src[0], src[1], src[2], src[3], src[7], src[8], src[9], src[10], src[11], src[12]];
+      const includes = cm0 ? [g071Freertos] : [item.fixture, freertos];
+      const port = path.join(root, kernel, "portable/GCC", cm0 ? "ARM_CM0" : "ARM_CM4F");
+      const sources = src.filter((file) => /\.[cSs]$/.test(file));
       const objects = sources.map((_, index) => path.join(temp, `${id}-${index}.o`));
       for (const [index, file] of sources.entries()) {
-        run("arm-none-eabi-gcc", [...flags, "-Os", "-ffreestanding", "-nostdlib", "-c", `-ffile-prefix-map=${root}=.`, "-I", fixture, "-I", dir, "-I", path.join(root, kernel, "include"), "-I", port, file, "-o", objects[index]]);
+        run("arm-none-eabi-gcc", [...flags, "-Os", "-ffreestanding", "-nostdlib", "-c", `-ffile-prefix-map=${root}=.`, ...includes.flatMap((dir) => ["-I", path.join(root, dir)]), "-I", path.join(root, kernel, "include"), "-I", port, file, "-o", objects[index]]);
       }
       run("arm-none-eabi-gcc", [...flags, "-nostdlib", "-T", src[4], ...objects, "-lgcc", "-o", elf]);
     } else {

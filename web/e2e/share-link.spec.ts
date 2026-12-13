@@ -10,47 +10,61 @@ const available = existsSync(manifestPath);
 test.skip(!available && !process.env.CI, "Build samples with pnpm build:samples to run this spec");
 interface SampleEntry { id: string; boards: string[]; title: string; file: string; size: number }
 const samples: SampleEntry[] = available ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[]) : [];
-const sample = samples.find((entry) => !entry.boards.includes("pico") && entry.boards.some((board) => board !== "pico"));
-const board = sample?.boards.find((entry) => entry !== "pico");
+const firstSample = samples.find((entry) => !entry.boards.includes("pico") && entry.boards.some((board) => board !== "pico"));
+const firstBoard = firstSample?.boards.find((entry) => entry !== "pico");
 
-if (sample && board) {
-  test("opens a sample link without running", async ({ page }) => {
-    await page.goto(`/#v=1&board=${board}&sample=${sample.id}&speed=0.5`);
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
-    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
-    await expect(page.getByLabel("Speed")).toHaveValue("0.5");
-  });
-
-  for (const source of ["bundled sample", "embedded ELF"] as const) {
-    test(`shares a ${source} round trip`, async ({ page, context, browser }) => {
-      await page.goto("/");
-      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-      await page.getByRole("combobox", { name: "Board" }).selectOption(board);
-      if (source === "bundled sample") {
-        await page.getByRole("button", { name: new RegExp(sample.title) }).click();
-      } else {
-        await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
-      }
-      await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-      await page.getByLabel("Speed").selectOption("0.5");
-      await page.getByRole("button", { name: "Share", exact: true }).click();
-      const url = await page.evaluate(() => navigator.clipboard.readText());
-      const ctx = await browser.newContext();
-      try {
-        const opened = await ctx.newPage();
-        await opened.goto(url);
-        await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
-        await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
-        await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
-        await expect(opened.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-        await expect(opened.getByRole("button", { name: "Pause" })).toHaveCount(0);
-      } finally {
-        await ctx.close();
-      }
+for (const [board, id] of [
+  [firstBoard, firstSample?.id],
+  ["nucleo-f446re", "f446-blink"],
+  ["nucleo-g071rb", "g071-blink"],
+] as const) {
+  if (!board || !id) continue;
+  const nucleo = board === "nucleo-f446re" || board === "nucleo-g071rb";
+  const sample = samples.find((entry) => entry.id === id);
+  test.describe(board, () => {
+    test.skip((!sample || !existsSync(path.join(firmwareDir, sample.file))) && !process.env.CI, "Build samples with pnpm build:samples");
+    test("opens a sample link without running", async ({ page }) => {
+      await page.goto(`/#v=1&board=${board}&sample=${id}${nucleo ? "" : "&speed=0.5"}`);
+      if (nucleo) await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+      await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
+      if (!nucleo) await expect(page.getByLabel("Speed")).toHaveValue("0.5");
     });
-  }
+
+    for (const source of ["bundled sample", "embedded ELF"] as const) {
+      if (nucleo && source === "embedded ELF") continue;
+      test(`shares a ${source} round trip`, async ({ page, context, browser }) => {
+        if (!sample) throw Error(`Missing sample ${id}`);
+        await page.goto("/");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+        await page.getByRole("combobox", { name: "Board" }).selectOption(board);
+        if (source === "bundled sample") {
+          await page.getByRole("button", { name: new RegExp(sample.title) }).click();
+        } else {
+          await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
+        }
+        await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+        await page.getByLabel("Speed").selectOption("0.5");
+        await page.getByRole("button", { name: "Share", exact: true }).click();
+        const url = await page.evaluate(() => navigator.clipboard.readText());
+        const ctx = await browser.newContext();
+        try {
+          const opened = await ctx.newPage();
+          await opened.goto(url);
+          await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+          if (nucleo) await expect(opened.locator(`[data-board-art="${board}"]`)).toBeVisible();
+          await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
+          await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
+          await expect(opened.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+          await expect(opened.getByRole("button", { name: "Pause" })).toHaveCount(0);
+        } finally {
+          await ctx.close();
+        }
+      });
+    }
+  });
 }
 
 test("invalid shared board leaves empty state usable", async ({ page }) => {

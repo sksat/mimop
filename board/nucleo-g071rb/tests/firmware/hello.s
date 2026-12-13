@@ -14,6 +14,12 @@
 .equ SYST_CSR, 0xe000e010
 .equ SYST_RVR, 0xe000e014
 .equ SYST_CVR, 0xe000e018
+.ifndef RELOAD
+.equ RELOAD, 16000
+.endif
+.if RELOAD < 1 || RELOAD > 0x1000000
+.error "RELOAD - 1 must fit the 24-bit SysTick RVR"
+.endif
 .section .vectors, "a", %progbits
 .word 0x20009000
 .word reset + 1
@@ -67,7 +73,7 @@ poll_txe:
     b send
 sent:
     ldr r0, =SYST_RVR
-    ldr r1, =15999
+    ldr r1, =RELOAD - 1
     str r1, [r0]
     movs r1, #0
     str r1, [r0, #4]

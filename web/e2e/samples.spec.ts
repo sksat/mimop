@@ -130,6 +130,8 @@ for (const board of [
         } else {
           await expect(status).toHaveText("Running");
         }
+      } else if (sample.id === "g071-freertos") {
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.getByRole("button", { name: "B1 (user button)" }).click();
