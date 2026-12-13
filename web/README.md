@@ -13,7 +13,7 @@ is React + TypeScript built with Vite.
 ## Using the web UI
 
 Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
-Arduino UNO, and ST Nucleo-F411RE.
+Arduino UNO, and the ST Nucleo-F411RE, Nucleo-F446RE, and Nucleo-G071RB.
 
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
 it, Step to advance it, and Reset to restart the loaded firmware. The Output
@@ -42,9 +42,12 @@ Once firmware is loaded, the GPIO pin labels on the board drawing are
 buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
-**RUN (reset)** on the Pico boards, **RESET** on the XIAO, Arduino UNO, and Nucleo-F411RE boards. The Nucleo drawing also has a B1 control: press and hold it to keep the user button down.
-It resets the chip without reloading the firmware, and the tick keeps
-counting.
+**RUN (reset)** on the Pico boards and **RESET** on the XIAO, Arduino UNO,
+and all three Nucleo boards. This resets the chip without reloading the
+firmware, and the tick keeps counting. On the Nucleo-F411RE, Nucleo-F446RE,
+and Nucleo-G071RB, hold **B1** to press the user button on PC13.
+UART0 uses the ST-LINK virtual COM port on PA2/PA3. On the G071RB,
+D0 and D1 connect to LPUART1 on PC5 and PC4.
 
 **Recorded inputs** lists every input the emulator received since the
 firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART bytes you sent.
@@ -63,7 +66,11 @@ new recording.
 Use **Analog inputs** below the board to set ADC channels in integer millivolts.
 Release the slider or commit the number field to send one input; the applied
 voltage appears beside the pin and is included in recording exports and firmware share links.
-Pico 2 exposes ADC0–2 on GP26–28 and ADC3 on VSYS/3; XIAO RP2350 exposes A0–A2. Nucleo-F411RE shows A0–A5 first, with the remaining ADC1_IN0–15 channels under **More channels**; its analog input range is 0–3.3 V.
+Pico 2 exposes ADC0–2 on GP26–28 and ADC3 on VSYS/3; XIAO RP2350 exposes A0–A2.
+All three Nucleo boards accept 0–3.3 V and show A0–A5 first. Expand
+**More channels** for the other ten external inputs. The Nucleo-F411RE and
+Nucleo-F446RE expose ADC1_IN0–15. The Nucleo-G071RB exposes ADC1_IN0–11
+and ADC1_IN15–18 because channels 12–14 are internal.
 Shared-link ADC values are clamped to the board's ADC reference before application.
 
 On a phone the pins on the drawing are too small to tap, so use

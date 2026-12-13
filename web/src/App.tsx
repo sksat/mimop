@@ -23,7 +23,7 @@ import { PicoBoard } from "./components/board/Pico";
 import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
-import { NucleoF411reBoard } from "./components/board/NucleoF411re";
+import { Nucleo64Board } from "./components/board/Nucleo64Board";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { PinInputList } from "./components/board/PinInputList";
 import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
@@ -78,7 +78,9 @@ function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":
-      return <NucleoF411reBoard ledOn={ledOn} gpio={gpio} input={input} />;
+    case "nucleo-f446re":
+    case "nucleo-g071rb":
+      return <Nucleo64Board board={board} ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2350":
       // UI-10: the XIAO RP2350 runs firmware now, so it has a picker
       // entry and dedicated art instead of the old `null` placeholder.

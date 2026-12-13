@@ -19,13 +19,15 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["pico2", "xiao-rp2350"],
     ["arduino-uno"],
     ["nucleo-f411re"],
+    ["nucleo-f446re"],
+    ["nucleo-g071rb"],
   ];
   for (const sample of manifest.samples) {
     const bytes = readFileSync(`public/firmware/${sample.file}`);
     expect(bytes.length, sample.id).toBe(sample.size);
     expect(createHash("sha256").update(bytes).digest("hex"), sample.id)
       .toBe(sample.sha256);
-    expect(sample.license, sample.id).toBe(sample.id === "nucleo-freertos" ? "MPL-2.0 AND MIT" : "MPL-2.0");
+    expect(sample.license, sample.id).toBe(sample.id.endsWith("-freertos") ? "MPL-2.0 AND MIT" : "MPL-2.0");
     for (const board of sample.boards) {
       expect(BOARDS.map((entry) => entry.id)).toContain(board);
     }
@@ -39,7 +41,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }
-  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos"]) {
+  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos", "f446-freertos", "f446-uart-irq", "g071-uart-exti"]) {
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });

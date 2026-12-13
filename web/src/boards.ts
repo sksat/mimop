@@ -13,6 +13,8 @@ export const BOARDS: BoardInfo[] = [
   { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
   { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
+  { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
+  { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
 ];
 
 export function getBoardInfo(id: Board): BoardInfo {
@@ -33,7 +35,7 @@ export const MAX_UART_PORTS = 2;
 
 /**
  * Buttons the board drawing renders itself, with the GPIO each is wired to
- * (Nucleo B1: PC13, UM1724). RecordedInputs and the drive-pin list leave
+ * (Nucleo B1: PC13, UM1724 and UM2324). RecordedInputs and the drive-pin list leave
  * these out so each button has a single control: a second, latched control
  * (a held panel button or a GPIO drive on the same pin) would keep the pin
  * asserted after the drawing's button is released.
@@ -53,8 +55,9 @@ export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, nu
  * worker never drains it — the bytes vanish from the UI with no error,
  * and the 32-byte TX FIFO wedges once it fills.
  *
- * `nucleo-f411re` is `[0]` because USART2 is the board's only
- * exposed UART, connected to the ST-LINK VCP on PA2/PA3.
+ * The F411RE, F446RE and G071RB expose only USART2 on the ST-LINK
+ * VCP (PA2/PA3) as UART0. G071RB's LPUART1 header pins do not
+ * provide a second console.
  *
  * `arduino-uno` is `[0]` because the ATmega328P genuinely has one USART;
  * `BoardSystem::drain_uart_tx` returns empty for every other index
@@ -67,6 +70,8 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "xiao-rp2350": [0, 1],
   "arduino-uno": [0],
   "nucleo-f411re": [0],
+  "nucleo-f446re": [0],
+  "nucleo-g071rb": [0],
 };
 
 /**

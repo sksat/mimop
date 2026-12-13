@@ -71,8 +71,8 @@ it("sends momentary button press and release", () => {
   expect(onButton.mock.calls).toEqual([["USER", true], ["USER", false]]);
 });
 
-it("does not duplicate buttons owned by the Nucleo drawing", () => {
-  render(<RecordedInputs board="nucleo-f411re" recording={recording} sysClkHz={16000000} endTick={3000} buttons={["B1"]} enabled onButton={vi.fn()} />);
+it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] as const)("does not duplicate buttons owned by the Nucleo drawing on %s", (board) => {
+  render(<RecordedInputs board={board} recording={recording} sysClkHz={16000000} endTick={3000} buttons={["B1"]} enabled onButton={vi.fn()} />);
   fireEvent.click(screen.getByText(/Recorded inputs \(2\)/));
   expect(screen.queryByRole("button", { name: "B1" })).toBeNull();
 });

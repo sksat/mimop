@@ -46,3 +46,48 @@ it("excludes PB11 and bonds only PD2 on port D per DS10314", () => {
   expect(pins.slice(48).filter(f411.bonded)).toEqual([50]);
   for (const pin of [-1, 0.5, 64, NaN]) expect(f411.bonded(pin)).toBe(false);
 });
+
+it("shares the MB1136 wiring and F4 ADC and pad maps with the F446RE", () => {
+  const f446 = NUCLEO64_PROFILES["nucleo-f446re"];
+  expect(f446).toMatchObject({
+    boardName: "ST Nucleo-F446RE", silkscreen: "NUCLEO-F446RE", mcuName: "STM32F446RE",
+    coreName: "Cortex-M4F", ledLabel: "LD2", buttonGpio: 45,
+    adcChannelGpio: f411.adcChannelGpio, arduinoAdcChannels: f411.arduinoAdcChannels,
+  });
+  expect(f446.pins).toBe(f411.pins);
+  for (let pin = 0; pin < 64; pin++) expect(f446.bonded(pin)).toBe(f411.bonded(pin));
+});
+
+const g071 = NUCLEO64_PROFILES["nucleo-g071rb"];
+
+it("matches the UM2324 connectors in drawing order", () => {
+  expect(g071).toMatchObject({
+    boardName: "ST Nucleo-G071RB", silkscreen: "NUCLEO-G071RB", mcuName: "STM32G071RB",
+    coreName: "Cortex-M0+", ledLabel: "LD4", buttonGpio: 45,
+  });
+  const { leftPins, rightPins } = g071.pins;
+  expect(leftPins.slice(0, 8)).toEqual(f411.pins.leftPins.slice(0, 8));
+  expect(leftPins.slice(8).map(({ label, gpio }) => [label, gpio])).toEqual([
+    ["A0", 0], ["A1", 1], ["A2", 4], ["A3", 17], ["A4", 27], ["A5", 28],
+  ]);
+  expect(rightPins.map(({ label, gpio }) => [label, gpio])).toEqual([
+    ["D15", 24], ["D14", 25], ["AVDD", undefined], ["GND", undefined],
+    ["D13", 5], ["D12", 6], ["D11", 7], ["D10", 16], ["D9", 39], ["D8", 9],
+    ["D7", 8], ["D6", 30], ["D5", 20], ["D4", 21], ["D3", 19], ["D2", 10],
+    ["D1/LPUART1_TX", 36], ["D0/LPUART1_RX", 37],
+  ]);
+  for (const side of ["leftPins", "rightPins"] as const) {
+    expect(g071.pins[side].map(({ pin, color }) => [pin, color]))
+      .toEqual(f411.pins[side].map(({ pin, color }) => [pin, color]));
+  }
+});
+
+it("excludes internal G071 channels and unbonded port D pads", () => {
+  expect(g071.adcChannelGpio).toEqual([
+    0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 26, undefined, undefined, undefined, 27, 28, 36, 37,
+  ]);
+  expect(g071.arduinoAdcChannels).toEqual([0, 1, 4, 9, 15, 16]);
+  const pins = Array.from({ length: 64 }, (_, pin) => pin);
+  expect(pins.filter((pin) => !g071.bonded(pin))).toEqual([55, 58, 59, 60, 61, 62, 63]);
+  for (const pin of [-1, 0.5, 64, NaN]) expect(g071.bonded(pin)).toBe(false);
+});

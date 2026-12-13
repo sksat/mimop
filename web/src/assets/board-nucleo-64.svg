@@ -4,7 +4,7 @@
   <rect x="175" y="10" width="50" height="17" fill="#626c73"/>
   <text x="200" y="64" text-anchor="middle" font-size="13" fill="#244d68" font-family="sans-serif">ST-LINK/V2-1</text>
   <line x1="100" y1="115" x2="300" y2="115" stroke="#7195a3" stroke-width="3" stroke-dasharray="5 3"/>
-  <text x="200" y="105" text-anchor="middle" font-size="10" fill="#35677a">ST-LINK mini-USB</text>
+  <text x="200" y="105" text-anchor="middle" font-size="10" fill="#35677a">{{usbLabel}}</text>
   <rect x="146" y="209" width="108" height="108" rx="4" fill="#283036"/>
   <text x="200" y="250" text-anchor="middle" font-size="12" fill="#f0f2e9">{{mcuName}}</text>
   <text x="200" y="269" text-anchor="middle" font-size="10" fill="#f0f2e9">LQFP64</text>

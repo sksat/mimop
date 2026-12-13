@@ -76,7 +76,7 @@ describe("v3 boot settings links", () => {
     await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
     await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
   });
-  it.each(["arduino-uno", "nucleo-f411re"])("rejects a ROM link for %s", async (board) => {
+  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"])("rejects a ROM link for %s", async (board) => {
     await expect(decodeShareFragment(`#v=3&board=${board}&boot=rom&rom=${rom}`)).rejects.toThrow(/RP board/);
   });
 });
@@ -87,6 +87,11 @@ describe("share fragment", () => {
     expect(hash).toContain("adc=0%3A1650%2C2%3A3300");
     expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 0, millivolts: 1650 }, { channel: 2, millivolts: 3300 }]);
     expect((await decodeShareFragment("#v=1&board=pico")).adc).toBeUndefined();
+  });
+  it("round trips high G071 ADC channels", async () => {
+    const adc = [{ channel: 16, millivolts: 3300 }, { channel: 18, millivolts: 500 }];
+    const hash = await encodeShareFragment({ v: 1, board: "nucleo-g071rb", adc });
+    expect(await decodeShareFragment(hash)).toMatchObject({ board: "nucleo-g071rb", adc });
   });
   it("round trips Nucleo Arduino and morpho ADC1 channels", async () => {
     const hash = await encodeShareFragment({ v: 1, board: "nucleo-f411re", adc: [{ channel: 15, millivolts: 500 }, { channel: 11, millivolts: 3300 }] });

@@ -79,6 +79,8 @@ for (const board of [
   "xiao-rp2350",
   "arduino-uno",
   "nucleo-f411re",
+  "nucleo-f446re",
+  "nucleo-g071rb",
 ]) {
   for (const sample of samples.filter((entry) =>
     entry.boards.includes(board),
@@ -95,8 +97,8 @@ for (const board of [
       await page.getByRole("button", { name: "Run", exact: true }).click();
 
       if (sample.id.endsWith("blink")) {
-        if (board === "nucleo-f411re") {
-          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/Hello, Nucleo!/, { timeout: 15000 });
+        if (board.startsWith("nucleo-")) {
+          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/, { timeout: 15000 });
           const led = page.locator(".led-status-text");
           await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
           await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
@@ -128,9 +130,13 @@ for (const board of [
         } else {
           await expect(status).toHaveText("Running");
         }
+      } else if (sample.id === "g071-uart-exti") {
+        await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
+        await page.getByRole("button", { name: "B1 (user button)" }).click();
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("10", { timeout: 15000 });
       } else {
-        const expected = sample.id === "nucleo-freertos" ? /A 1/
-          : sample.id === "nucleo-uart-irq" ? /IRQ ready/
+        const expected = sample.id.endsWith("-freertos") ? /A 1/
+          : sample.id.endsWith("-uart-irq") ? /IRQ ready/
           : sample.id === "rp2040-uart-echo"
           ? /port0 ready/
           : sample.id === "rp2350-uart-hi"
@@ -139,12 +145,12 @@ for (const board of [
         await expect(
           page.getByRole("textbox", { name: "UART0 Output (output)" }),
         ).toHaveValue(expected, { timeout: 15000 });
-        if (sample.id === "nucleo-uart-irq") {
+        if (sample.id.endsWith("-uart-irq")) {
           const led = page.locator(".led-status-text");
           await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
           await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
         }
-        if (sample.id === "nucleo-freertos") {
+        if (sample.id.endsWith("-freertos")) {
           const input = page.getByRole("textbox", { name: "Send to UART0" });
           await input.fill("ok!");
           await input.press("Enter");

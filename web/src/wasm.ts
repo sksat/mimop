@@ -7,7 +7,9 @@ export type Board =
   | "xiao-rp2040"
   | "xiao-rp2350"
   | "arduino-uno"
-  | "nucleo-f411re";
+  | "nucleo-f411re"
+  | "nucleo-f446re"
+  | "nucleo-g071rb";
 
 let initialized = false;
 

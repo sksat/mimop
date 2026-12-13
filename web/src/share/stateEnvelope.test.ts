@@ -3,7 +3,17 @@ import { peekStateEnvelope, StateEnvelopeError } from "./stateEnvelope";
 import { stateEnvelope } from "./stateEnvelopeFixture";
 
 describe("peekStateEnvelope", () => {
-  it.each([["rp-pico", "pico"], ["rp-pico2", "pico2"], ["xiao-rp2040", "xiao-rp2040"], ["xiao-rp2350", "xiao-rp2350"], ["arduino-uno", "arduino-uno"], ["nucleo-f411re", "nucleo-f411re"], ["future", null]])("maps %s", (id, board) => {
+  it.each([
+    ["rp-pico", "pico"],
+    ["rp-pico2", "pico2"],
+    ["xiao-rp2040", "xiao-rp2040"],
+    ["xiao-rp2350", "xiao-rp2350"],
+    ["arduino-uno", "arduino-uno"],
+    ["nucleo-f411re", "nucleo-f411re"],
+    ["nucleo-f446re", "nucleo-f446re"],
+    ["nucleo-g071rb", "nucleo-g071rb"],
+    ["future", null],
+  ])("maps %s", (id, board) => {
     expect(peekStateEnvelope(stateEnvelope(id))).toMatchObject({ stateId: id, board, codec: 1, fingerprint: "ab".repeat(32), storedLen: 1, decompressedLen: 1 });
   });
   it("reads codec 2 and missing fingerprint", () => {

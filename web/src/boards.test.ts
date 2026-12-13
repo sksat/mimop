@@ -21,9 +21,13 @@ describe("BOARDS registry", () => {
     }
   });
 
-  it("offers Nucleo with only its VCP UART", () => {
-    expect(getBoardInfo("nucleo-f411re")).toEqual({ id: "nucleo-f411re", displayName: "ST Nucleo-F411RE" });
-    expect(BOARD_UART_PORTS["nucleo-f411re"]).toEqual([0]);
+  it.each([
+    ["nucleo-f411re", "ST Nucleo-F411RE"],
+    ["nucleo-f446re", "ST Nucleo-F446RE"],
+    ["nucleo-g071rb", "ST Nucleo-G071RB"],
+  ] as const)("offers %s with only its VCP UART", (id, displayName) => {
+    expect(getBoardInfo(id)).toEqual({ id, displayName });
+    expect(BOARD_UART_PORTS[id]).toEqual([0]);
   });
 
   it("getBoardInfo resolves every listed board", () => {
@@ -45,6 +49,8 @@ describe("BOARDS registry", () => {
       "xiao-rp2350": true,
       "arduino-uno": true,
       "nucleo-f411re": true,
+      "nucleo-f446re": true,
+      "nucleo-g071rb": true,
     };
     expect(BOARDS.map((b) => b.id).sort()).toEqual(
       Object.keys(everyBoard).sort(),
@@ -65,6 +71,8 @@ describe("BOARD_UART_PORTS", () => {
       "xiao-rp2350": [0, 1],
       "arduino-uno": [0],
       "nucleo-f411re": [0],
+      "nucleo-f446re": [0],
+      "nucleo-g071rb": [0],
     });
   });
 

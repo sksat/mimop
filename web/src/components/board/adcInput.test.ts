@@ -53,3 +53,10 @@ it("maps every Nucleo ADC1 channel to its MCU pin and header-first label", () =>
   expect([...analogByPin("nucleo-f411re", { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffff }, new Map([[0, 1000], [4, 1200], [8, 1800], [10, 2500], [11, 3300], [15, 500]]))])
     .toEqual([[0, 1000], [4, 1200], [16, 1800], [32, 2500], [33, 3300], [37, 500]]);
 });
+
+it("uses board-specific ADC1 labels for header and other pins", () => {
+  expect(adcChannelLabel("nucleo-f446re", 11)).toBe("A4 (PC1)");
+  expect(adcChannelLabel("nucleo-g071rb", 15)).toBe("A4 (PB11)");
+  expect(adcChannelLabel("nucleo-g071rb", 17)).toBe("ADC1_IN17 (PC4)");
+  expect(adcChannelGpio("nucleo-g071rb", 14)).toBeUndefined();
+});

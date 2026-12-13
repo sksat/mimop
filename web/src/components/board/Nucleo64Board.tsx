@@ -42,6 +42,7 @@ export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps 
       .replace("{{boardName}}", profile.boardName)
       .replace("{{mcuName}}", profile.mcuName)
       .replace("{{coreName}}", profile.coreName)
+      .replace("{{usbLabel}}", profile.usbLabel)
       .replace("{{ledLabel}}", profile.ledLabel)
       .replace("{{silkscreen}}", profile.silkscreen),
     ledLabel: profile.ledLabel,

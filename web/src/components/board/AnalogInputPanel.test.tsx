@@ -107,3 +107,24 @@ it("shows Nucleo Arduino inputs first and discloses the ten remaining channels",
   fireEvent.blur(screen.getByRole("spinbutton", { name: "A4 (PC1) mV" }));
   expect(onAnalog).toHaveBeenCalledExactlyOnceWith(11, 3300);
 });
+
+it("groups the G071 external channels by Arduino header membership", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(),
+    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0x7_8fff } };
+  const view = render(<AnalogInputPanel board="nucleo-g071rb" input={input} />);
+  open(view.container);
+  const labels = () => screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"));
+  const header = [
+    "A0 (PA0) voltage", "A1 (PA1) voltage", "A2 (PA4) voltage",
+    "A3 (PB1) voltage", "A4 (PB11) voltage", "A5 (PB12) voltage",
+  ];
+  expect(labels()).toEqual(header);
+  const more = screen.getByText("More channels (10)").closest("details")!;
+  more.open = true;
+  fireEvent(more, new Event("toggle"));
+  expect(labels()).toEqual([
+    ...header, "ADC1_IN2 (PA2) voltage", "ADC1_IN3 (PA3) voltage", "ADC1_IN5 (PA5) voltage",
+    "ADC1_IN6 (PA6) voltage", "ADC1_IN7 (PA7) voltage", "ADC1_IN8 (PB0) voltage",
+    "ADC1_IN10 (PB2) voltage", "ADC1_IN11 (PB10) voltage", "ADC1_IN17 (PC4) voltage", "ADC1_IN18 (PC5) voltage",
+  ]);
+});

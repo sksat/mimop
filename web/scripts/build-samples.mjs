@@ -18,11 +18,49 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
-const f411 = "board/nucleo-f411re/tests/firmware/";
+const g071 = "board/nucleo-g071rb/tests/firmware/";
 const freertos = "board/nucleo-f411re/tests/firmware-freertos/";
 const kernel = "third_party/freertos-kernel/";
 const avr = "soc/atmega328p/tests/firmware/";
 const scenario = "cli/tests/fixtures/scenario/";
+
+function f4Samples(board, prefix, script) {
+  const firmware = `board/${board}/tests/firmware/`;
+  const fixture = `board/${board}/tests/firmware-freertos/`;
+  return [
+    {
+      id: `${prefix}-blink`,
+      boards: [board],
+      title: "Nucleo LD2 blink and hello",
+      description: "Prints Hello, Nucleo! on the ST-LINK VCP, then toggles LD2 every 250 ms. Hold B1 to blink four times faster.",
+      source: [firmware + "hello.s", firmware + script],
+      recipe: "f4-asm",
+      assemblerArgs: ["--defsym", "RELOAD=1000000"],
+    },
+    {
+      id: `${prefix}-uart-irq`,
+      boards: [board],
+      title: "Nucleo interrupt UART echo",
+      description: "Prints IRQ ready, echoes VCP input in a USART2 interrupt, toggles LD2 about every millisecond from SysTick while sleeping in WFI (too fast to see individual blinks), and prints B and speeds the blink on a B1 press.",
+      source: [firmware + "irq_demo.s", firmware + script],
+      recipe: "f4-asm",
+    },
+    {
+      id: `${prefix}-freertos`,
+      boards: [board],
+      title: "Nucleo FreeRTOS demo",
+      description: "Prints A, B, Q, N, and T task events on the ST-LINK VCP, echoes three received bytes as RX lines, blinks LD2 four times, then prints COUNT, FPBAD, IRQ, IDLE, and DONE after all three VCP bytes arrive.",
+      source: [
+        ...["startup.S", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => freertos + name),
+        ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM4F/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
+        fixture + "spare_irq.h",
+      ],
+      recipe: "f4-freertos",
+      fixture,
+      license: "MPL-2.0 AND MIT",
+    },
+  ];
+}
 
 const catalog = [
   {
@@ -81,35 +119,23 @@ const catalog = [
     source: [avr + "uart_hello.S"],
     recipe: "avr",
   },
+  ...f4Samples("nucleo-f411re", "nucleo", "f411.ld"),
+  ...f4Samples("nucleo-f446re", "f446", "f446.ld"),
   {
-    id: "nucleo-blink",
-    boards: ["nucleo-f411re"],
-    title: "Nucleo LD2 blink and hello",
-    description: "Prints Hello, Nucleo! on the ST-LINK VCP, then toggles LD2 about twice per second; holding B1 makes it four times faster.",
-    source: [f411 + "hello.s", f411 + "f411.ld"],
-    recipe: "f411-asm",
-    assemblerArgs: ["--defsym", "RELOAD=1000000"],
+    id: "g071-blink",
+    boards: ["nucleo-g071rb"],
+    title: "G071 LD4 blink and hello",
+    description: "Prints Hello from G071 on the ST-LINK VCP. SysTick toggles LD4 every millisecond while the CPU sleeps between interrupts (too fast to see individual blinks).",
+    source: [g071 + "hello.s", g071 + "g071.ld"],
+    recipe: "g071-asm",
   },
   {
-    id: "nucleo-uart-irq",
-    boards: ["nucleo-f411re"],
-    title: "Nucleo interrupt UART echo",
-    description: "Prints IRQ ready, echoes VCP input in a USART2 interrupt, toggles LD2 about every millisecond from SysTick while sleeping in WFI (too fast to see individual blinks), and prints B and speeds the blink on a B1 press.",
-    source: [f411 + "irq_demo.s", f411 + "f411.ld"],
-    recipe: "f411-asm",
-  },
-  {
-    id: "nucleo-freertos",
-    boards: ["nucleo-f411re"],
-    title: "Nucleo FreeRTOS demo",
-    description: "Prints A, B, Q, N, and T task events on the ST-LINK VCP, echoes three received bytes as RX lines, blinks LD2 four times, then prints COUNT, FPBAD, IRQ, IDLE, and DONE after all three VCP bytes arrive.",
-    source: [
-      ...["startup.S", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => freertos + name),
-      ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM4F/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
-      freertos + "spare_irq.h",
-    ],
-    recipe: "f411-freertos",
-    license: "MPL-2.0 AND MIT",
+    id: "g071-uart-exti",
+    boards: ["nucleo-g071rb"],
+    title: "G071 B1 interrupt and UART output",
+    description: "Press B1 to toggle LD4 and print the falling and rising edge flags (10) on the ST-LINK VCP.",
+    source: [g071 + "exti.s", g071 + "g071.ld"],
+    recipe: "g071-asm",
   },
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
@@ -205,7 +231,7 @@ try {
     const elf = path.join(temp, `${id}.elf`);
     const src = source.map((file) => path.join(root, file));
     const obj = path.join(temp, `${id}.o`);
-    if (recipe === "f411-freertos") {
+    if (recipe === "f4-freertos") {
       try { await access(path.join(root, kernel, "tasks.c")); }
       catch { throw Error("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel"); }
     }
@@ -240,24 +266,28 @@ try {
         obj,
       ]);
       run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
-    } else if (recipe === "f411-freertos") {
+    } else if (recipe === "f4-freertos") {
       const flags = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"];
       const multilib = run("arm-none-eabi-gcc", [...flags, "-print-multi-directory"]).trim();
       if (!multilib.endsWith("v7e-m+fp/hard")) throw Error("missing ARM v7e-m+fp hard multilib");
+      // F446 shares the F411 sources but needs its own spare_irq.h first.
+      const fixture = path.join(root, item.fixture);
       const dir = path.join(root, freertos);
       const port = path.join(root, kernel, "portable/GCC/ARM_CM4F");
       const sources = [src[0], src[1], src[2], src[3], src[7], src[8], src[9], src[10], src[11], src[12]];
       const objects = sources.map((_, index) => path.join(temp, `${id}-${index}.o`));
       for (const [index, file] of sources.entries()) {
-        run("arm-none-eabi-gcc", [...flags, "-Os", "-ffreestanding", "-nostdlib", "-c", `-ffile-prefix-map=${root}=.`, "-I", dir, "-I", path.join(root, kernel, "include"), "-I", port, file, "-o", objects[index]]);
+        run("arm-none-eabi-gcc", [...flags, "-Os", "-ffreestanding", "-nostdlib", "-c", `-ffile-prefix-map=${root}=.`, "-I", fixture, "-I", dir, "-I", path.join(root, kernel, "include"), "-I", port, file, "-o", objects[index]]);
       }
       run("arm-none-eabi-gcc", [...flags, "-nostdlib", "-T", src[4], ...objects, "-lgcc", "-o", elf]);
-    } else if (recipe === "f411-asm") {
-      run("arm-none-eabi-as", ["-mcpu=cortex-m4", "-mthumb", ...(item.assemblerArgs ?? []), src[0], "-o", obj]);
-      run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     } else {
-      const cpu = recipe === "rp2040-asm" ? "cortex-m0plus" : "cortex-m33";
-      const args = [`-mcpu=${cpu}`, "-mthumb"];
+      const cpu = {
+        "rp2040-asm": "cortex-m0plus",
+        "rp2350-asm": "cortex-m33",
+        "f4-asm": "cortex-m4",
+        "g071-asm": "cortex-m0plus",
+      }[recipe];
+      const args = [`-mcpu=${cpu}`, "-mthumb", ...(item.assemblerArgs ?? [])];
       if (recipe === "rp2350-asm") args.push("-I", path.dirname(src[0]));
       run("arm-none-eabi-as", [...args, src[0], "-o", obj]);
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);

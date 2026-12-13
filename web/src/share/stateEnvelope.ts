@@ -16,6 +16,7 @@ export interface StateEnvelopeHeader {
 const boardIds: Record<string, Board> = {
   "rp-pico": "pico", "rp-pico2": "pico2", "xiao-rp2040": "xiao-rp2040",
   "xiao-rp2350": "xiao-rp2350", "arduino-uno": "arduino-uno", "nucleo-f411re": "nucleo-f411re",
+  "nucleo-f446re": "nucleo-f446re", "nucleo-g071rb": "nucleo-g071rb",
 };
 
 export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {

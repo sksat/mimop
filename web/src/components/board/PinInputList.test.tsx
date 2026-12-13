@@ -17,9 +17,9 @@ it("keeps the pin buttons out of the DOM while collapsed", () => {
   expect(screen.getByRole("button", { name: /GP3:/ })).toBeTruthy();
 });
 
-it("keeps the Nucleo B1 pin out of the drive list", () => {
+it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] as const)("keeps the Nucleo B1 pin out of the drive list on %s", (board) => {
   const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive: vi.fn(), caps: { gpioDriveLo: -1, gpioDriveHi: -1, buttons: ["B1"], adcChannels: 0, uartPorts: 0, reset: true } };
-  const { container } = render(<PinInputList board="nucleo-f411re" input={input} />);
+  const { container } = render(<PinInputList board={board} input={input} />);
   openList(container);
   expect(screen.queryByRole("button", { name: /^(B1|PC13):/ })).toBeNull();
   expect(screen.getByRole("button", { name: /D13:/ })).toBeTruthy();

@@ -291,10 +291,18 @@ describe("App board routing", () => {
     expect(boardArt(container)).toBe("xiao-rp2350");
   });
 
-  it("renders the Nucleo art from the board picker", () => {
+  it.each([
+    ["nucleo-f411re", "LD2", "ST-LINK mini-USB"],
+    ["nucleo-f446re", "LD2", "ST-LINK mini-USB"],
+    ["nucleo-g071rb", "LD4", "ST-LINK USB"],
+  ])("renders %s with B1 and the board LED", (id, led, usb) => {
+    hookState.inputCaps = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: ["B1"], adcChannels: 0, uartPorts: 1, reset: true };
     const { container } = render(<App />);
-    fireEvent.change(screen.getByLabelText("Board"), { target: { value: "nucleo-f411re" } });
-    expect(boardArt(container)).toBe("nucleo-f411re");
+    fireEvent.change(screen.getByLabelText("Board"), { target: { value: id } });
+    expect(boardArt(container)).toBe(id);
+    expect(container.querySelector(".pico-board-svg")?.textContent).toContain(usb);
+    expect(container.querySelector(".led-status-text")?.textContent).toContain(led);
+    expect(screen.getByRole("button", { name: "B1 (user button)" })).toBeDefined();
   });
 
   it("renders the Arduino UNO art for arduino-uno", () => {
@@ -361,6 +369,8 @@ describe("App board routing", () => {
       // carries no data-board-art attribute; its D13 pin stands in.
       "arduino-uno": null,
       "nucleo-f411re": "nucleo-f411re",
+      "nucleo-f446re": "nucleo-f446re",
+      "nucleo-g071rb": "nucleo-g071rb",
     };
 
     // The map keys are `Board`, the picker offers `BOARDS` — a board in
