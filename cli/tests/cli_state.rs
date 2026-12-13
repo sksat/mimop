@@ -497,11 +497,17 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
 
 #[test]
 fn nucleo_g071rb_save_resume_matches_uninterrupted() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-g071");
-    let Some(elf) = essiun_testkit::firmware::build_m0plus_asm(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-g071rb"),
-        "hello",
-    ) else {
+    check_nucleo_resume("nucleo-g071rb", essiun_testkit::firmware::build_m0plus_asm);
+}
+
+#[test]
+fn nucleo_l476rg_save_resume_matches_uninterrupted() {
+    check_nucleo_resume("nucleo-l476rg", essiun_testkit::firmware::build_l476_asm);
+}
+
+fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
+    let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-state-{board}"));
+    let Some(elf) = build(env!("CARGO_MANIFEST_DIR"), "hello") else {
         return;
     };
     let fw = dir.path().join("hello.elf");
@@ -513,7 +519,7 @@ fn nucleo_g071rb_save_resume_matches_uninterrupted() {
         "run",
         fw.to_str().unwrap(),
         "--board",
-        "nucleo-g071rb",
+        board,
         "--save-state",
         middle.to_str().unwrap(),
         "--timeout",
@@ -542,7 +548,7 @@ fn nucleo_g071rb_save_resume_matches_uninterrupted() {
         "run",
         fw.to_str().unwrap(),
         "--board",
-        "nucleo-g071rb",
+        board,
         "--save-state",
         reference_state.to_str().unwrap(),
         "--timeout",

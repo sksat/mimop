@@ -9,6 +9,8 @@ use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f411::system::Stm32f411System;
 use essiun_stm32f446::system::Stm32f446System;
 use essiun_stm32g071::system::Stm32g071System;
+use essiun_stm32l476::gpio::PortId;
+use essiun_stm32l476::system::Stm32l476System;
 use essiun_testkit::elf_fingerprint as fingerprint;
 use essiun_testkit::firmware;
 use serde::{Deserialize, Serialize};
@@ -404,6 +406,41 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::StepOne,
     ),
     (
+        "stm32l476",
+        "busy_loop",
+        "run_until",
+        "l476_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32l476",
+        "busy_loop",
+        "step_one",
+        "l476_asm",
+        Path::StepOne,
+    ),
+    (
+        "stm32l476",
+        "call_loop",
+        "run_until",
+        "l476_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32l476",
+        "hello_sleep",
+        "run_until",
+        "l476_asm",
+        Path::SleepFastForward(95.0),
+    ),
+    (
+        "stm32l476",
+        "stop2_wake",
+        "run_until",
+        "l476_asm",
+        Path::SleepFastForward(95.0),
+    ),
+    (
         "stm32g071",
         "busy_loop",
         "run_until",
@@ -654,6 +691,14 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             ),
             "m4_asm" => firmware::build_m4_asm(manifest, name),
             "f446_asm" => firmware::build_f446_asm(manifest, name),
+            "l476_asm" => firmware::build_l476_asm(
+                manifest,
+                match name {
+                    "hello_sleep" => "hello",
+                    "stop2_wake" => "stop2",
+                    _ => name,
+                },
+            ),
             "m0plus_asm" => firmware::build_m0plus_asm(
                 manifest,
                 if name == "hello_sleep" { "hello" } else { name },
@@ -720,6 +765,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
     Ok(())
 }
 
+const WAKE_PERIOD: u64 = 40_000;
+
 enum System {
     Rp2040(Box<Rp2040System>),
     Rp2350(Box<Rp2350System>),
@@ -727,6 +774,7 @@ enum System {
     Stm32f411(Box<Stm32f411System>),
     Stm32f446(Box<Stm32f446System>),
     Stm32g071(Box<Stm32g071System>),
+    Stm32l476(Box<Stm32l476System>),
     Avr(Box<Atmega328pSystem>),
 }
 /// Emulator state passed through the measured call boundary.
@@ -735,6 +783,7 @@ pub struct WorkloadState {
     step_one: bool,
     amount: u64,
     uart_tx_drain: bool,
+    stop2_wake: bool,
 }
 impl WorkloadState {
     fn path_count(&self, path: Path) -> (&'static str, u64) {
@@ -757,6 +806,10 @@ impl WorkloadState {
             (System::Rp2350(s), Path::PollFastForward(_)) => {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
             }
+            (System::Stm32l476(s), Path::SleepFastForward(_)) => {
+                ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
+            }
+            (System::Stm32l476(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Stm32g071(s), Path::SleepFastForward(_)) => {
                 ("sleep_ff_ticks/ticks", s.sleep_ff_ticks())
             }
@@ -802,6 +855,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.current_tick().0,
             System::Stm32f446(s) => s.current_tick().0,
             System::Stm32g071(s) => s.current_tick().0,
+            System::Stm32l476(s) => s.current_tick().0,
             System::Avr(s) => s.current_tick.0,
         }
     }
@@ -813,6 +867,7 @@ impl WorkloadState {
             System::Stm32f411(s) => s.halt_reason().is_some(),
             System::Stm32f446(s) => s.halt_reason().is_some(),
             System::Stm32g071(s) => s.is_halted(),
+            System::Stm32l476(s) => s.is_halted(),
             System::Avr(s) => s.is_halted(),
         }
     }
@@ -829,6 +884,8 @@ impl WorkloadState {
                 System::Stm32f411(_) => 16_000,
                 System::Stm32f446(_) => 16_000,
                 System::Stm32g071(_) => 16_000,
+                System::Stm32l476(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
+                System::Stm32l476(_) => 4_000,
                 System::Avr(_) => 16_000,
             };
             let next = self.tick().saturating_add(slice).min(end);
@@ -839,6 +896,15 @@ impl WorkloadState {
                 System::Stm32f411(s) => s.run_until(Tick(next)),
                 System::Stm32f446(s) => s.run_until(Tick(next)),
                 System::Stm32g071(s) => s.run_until(Tick(next)),
+                System::Stm32l476(s) => {
+                    s.run_until(Tick(next));
+                    if self.stop2_wake && next.is_multiple_of(WAKE_PERIOD) {
+                        // EXTI13 latches the falling edge even if B1 is released before exception entry.
+                        s.bus_mut().set_external(PortId::C, 13, Some(false));
+                        s.bus_mut().set_external(PortId::C, 13, Some(true));
+                        s.bus_mut().take_tx_on_pin(PortId::A, 2);
+                    }
+                }
                 System::Avr(s) => s.run_until(Tick(next)),
             }
             if self.uart_tx_drain {
@@ -854,6 +920,7 @@ impl WorkloadState {
                     System::Stm32f411(_) => unreachable!(),
                     System::Stm32f446(_) => unreachable!(),
                     System::Stm32g071(_) => unreachable!(),
+                    System::Stm32l476(_) => unreachable!(),
                 }
             }
         }
@@ -872,6 +939,14 @@ impl WorkloadState {
                 }
             }
             System::Rp2350(s) => {
+                for _ in 0..count {
+                    if s.is_halted() {
+                        break;
+                    }
+                    s.step_one();
+                }
+            }
+            System::Stm32l476(s) => {
                 for _ in 0..count {
                     if s.is_halted() {
                         break;
@@ -957,6 +1032,14 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             System::Rp2350(Box::new(s))
         }
+        "stm32l476" => {
+            let mut s = Stm32l476System::new(true);
+            s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            if name == "stop2_wake" {
+                s.bus_mut().set_external(PortId::C, 13, Some(true));
+            }
+            System::Stm32l476(Box::new(s))
+        }
         "stm32g071" => {
             let mut s = Stm32g071System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
@@ -987,6 +1070,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         system,
         step_one: driver == "step_one",
         amount,
+        stop2_wake: name == "stop2_wake",
         uart_tx_drain: name == "dma_uart_tx_loop",
     };
     // Warmup is specified in elapsed ticks even for the step_one driver.

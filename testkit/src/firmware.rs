@@ -122,6 +122,11 @@ pub fn build_m3_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "blue-pill", "f103.ld", "cortex-m3")
 }
 
+/// Assemble an STM32L476RG fixture with the board's memory layout.
+pub fn build_l476_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "nucleo-l476rg", "l476.ld", "cortex-m4")
+}
+
 fn build_stm32_asm(
     manifest_dir: &str,
     name: &str,

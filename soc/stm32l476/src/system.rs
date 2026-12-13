@@ -1,4 +1,5 @@
 //! Single-core Cortex-M4F machine.
+mod faults;
 mod host;
 mod observe;
 mod save;

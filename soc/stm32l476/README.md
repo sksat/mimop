@@ -35,7 +35,7 @@ do so in Stop 2. WUS supports start bit and RXNE. Wake selects MSI at its
 previous range or HSI16 per STOPWUCK. Wake latency is zero because the
 model omits analog regulator and oscillator restart timing.
 
-Schema 2 saves the machine, pending events, host inputs and transcripts.
+Schema 1 saves the machine, pending events, host inputs and transcripts.
 The firmware fingerprint covers the complete flash image.
 
 TIM1/8/15/16/17, ADC, UART4/5 and other unimplemented device blocks halt

@@ -18,6 +18,13 @@ pub struct Stm32l476State {
     pub(crate) sleep: SleepState,
 }
 
+impl Stm32l476State {
+    /// A board restore must preserve the physical oscillator configuration.
+    pub fn lse_present(&self) -> bool {
+        self.lse_present
+    }
+}
+
 impl essiun_core::state::RestoreState for Stm32l476State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         self.bus.validate_restored()?;

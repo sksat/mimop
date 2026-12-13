@@ -605,6 +605,12 @@ fn other_boards_export_observed_execution() {
             "hello",
             "reset",
         ),
+        (
+            "nucleo-l476rg",
+            essiun_testkit::firmware::build_l476_asm,
+            "hello",
+            "reset",
+        ),
     ];
     for (board, build, name, symbol) in cases {
         let Some(firmware) = build(root, name) else {

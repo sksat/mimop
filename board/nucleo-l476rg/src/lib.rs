@@ -1,0 +1,411 @@
+//! Nucleo-L476RG MB1136 board profile (UM1724).
+mod serial;
+mod state;
+mod wiring;
+
+use essiun_core::assert_dsl::MemWidth;
+use essiun_core::board::{
+    BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+};
+use essiun_core::board_io::{
+    BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
+};
+use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use essiun_core::time::Tick;
+use essiun_stm32l476::gpio::{PortId, reg as gpio_reg};
+use essiun_stm32l476::memory_map as m;
+use essiun_stm32l476::system::Stm32l476System;
+use essiun_stm32l476::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+pub use wiring::*;
+
+const SRAM: RttScanRange = RttScanRange {
+    sram_base: m::SRAM_BASE,
+    sram_size: m::SRAM_SIZE,
+};
+/// PH0/PH1 lie outside the PA0..PD15 snapshot. Only PD2 is bonded on D.
+const PADS: u64 = ((1 << 48) - 1) | (1 << 50);
+const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
+
+/// X2 supplies the LSE. ST-LINK MCO depends on solder bridges, so HSE is absent.
+pub struct NucleoL476rgSystem {
+    system: Stm32l476System,
+    host_drive: GpioDrive,
+    button_pressed: bool,
+    next_rx_start: u64,
+    firmware_fingerprint: Option<[u8; 32]>,
+}
+impl NucleoL476rgSystem {
+    fn bonded(pin: u8) -> bool {
+        pin < 64 && PADS & (1 << pin) != 0
+    }
+    pub fn new() -> Self {
+        let mut board = Self {
+            system: Stm32l476System::new(true),
+            host_drive: GpioDrive::default(),
+            button_pressed: false,
+            next_rx_start: 0,
+            firmware_fingerprint: None,
+        };
+        board.apply_inputs();
+        board
+    }
+    pub fn soc(&self) -> &Stm32l476System {
+        &self.system
+    }
+    pub fn soc_mut(&mut self) -> &mut Stm32l476System {
+        &mut self.system
+    }
+    pub fn take_tx_on_pin(
+        &mut self,
+        port: PortId,
+        pin: usize,
+    ) -> Vec<essiun_stm32l476::usart::TxFrame> {
+        self.system.bus_mut().take_tx_on_pin(port, pin)
+    }
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16) -> bool {
+        self.system
+            .push_rx_on_pin(port, pin, data, self.system.current_tick())
+    }
+    pub fn snapshot(&self) -> essiun_stm32l476::snapshot::Stm32l476Snapshot {
+        self.system.snapshot()
+    }
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+    pub fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        self.firmware_fingerprint = value;
+    }
+    fn apply_inputs(&mut self) {
+        for (index, port) in PORTS.into_iter().enumerate() {
+            for pin in 0..16 {
+                let linear = index * 16 + pin;
+                if !Self::bonded(linear as u8) {
+                    continue;
+                }
+                let bit = 1u64 << linear;
+                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                    Some(false)
+                } else if self.host_drive.drive & bit != 0 {
+                    Some(self.host_drive.level & bit != 0)
+                } else if linear == usize::from(BUTTON_PIN) {
+                    Some(true)
+                } else {
+                    None
+                };
+                self.system.bus_mut().set_external(port, pin, level);
+            }
+        }
+    }
+    pub fn led_on(&self) -> bool {
+        let gpio = self.system.bus().gpio(PortId::A);
+        (gpio.config(gpio_reg::MODER) >> (u32::from(LED_PIN) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << LED_PIN) != 0
+    }
+}
+impl Default for NucleoL476rgSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl BoardSystem for NucleoL476rgSystem {
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
+        self.next_rx_start = 0;
+        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.apply_inputs();
+        Ok(LoadResult {
+            segments_loaded: loaded.segments_loaded,
+            bytes_loaded: loaded.bytes_loaded,
+            entry_point: loaded.entry,
+        })
+    }
+    fn step_one(&mut self) -> bool {
+        self.system.step_one()
+    }
+    fn step_one_observed(
+        &mut self,
+        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        Ok(self.system.step_one_observed(obs))
+    }
+    fn run_until(&mut self, limit: Tick) {
+        self.system.run_until(limit);
+    }
+    fn is_halted(&self) -> bool {
+        self.system.is_halted()
+    }
+    fn halt_reason(&self) -> Option<&str> {
+        self.system.halt_reason()
+    }
+    fn current_tick(&self) -> Tick {
+        self.system.current_tick()
+    }
+    fn sys_clk_hz(&self) -> u64 {
+        u64::from(self.system.sys_clk_hz())
+    }
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.system
+            .bus_mut()
+            .take_tx_on_pin(PortId::A, VCP_TX_PIN as usize)
+            .into_iter()
+            .filter_map(|f| u8::try_from(f.data).ok())
+            .collect()
+    }
+    fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+        Some(RttCapability {
+            scan_range: SRAM,
+            memory: self,
+        })
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let mut output = 0;
+        let mut output_enable = 0;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let gpio = self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                if (moder >> (pin * 2)) & 3 == 1 {
+                    let bit = 1u64 << (index * 16 + pin);
+                    output_enable |= bit;
+                    if odr & (1 << pin) != 0 {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        GpioSnapshot {
+            output: output & PADS,
+            output_enable: output_enable & PADS,
+            pin_count: 64,
+        }
+    }
+    fn debug_summary(&self) -> String {
+        format!(
+            "{:?} PC={:#010x} tick={} halt={:?}",
+            self.system.cpu().reg,
+            self.system.cpu().pc(),
+            self.system.current_tick().0,
+            self.system.halt_reason()
+        )
+    }
+    fn profile_json(&self) -> String {
+        format!(
+            "{{\"instructions\":{}}}",
+            self.system.executed_instructions()
+        )
+    }
+    fn board_name(&self) -> &'static str {
+        "nucleo-l476rg"
+    }
+    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        Box::new(self.system.cpu().reg.clone())
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.system
+            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
+            .map(u64::from)
+    }
+    fn fault_policy(&self) -> Option<FaultPolicy> {
+        Some(self.system.fault_policy())
+    }
+    fn set_fault_policy(&mut self, policy: FaultPolicy) -> Result<(), String> {
+        self.system.set_fault_policy(policy);
+        Ok(())
+    }
+    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
+    }
+}
+
+impl RttMemory for NucleoL476rgSystem {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let range = SRAM;
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = buf
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        for (index, byte) in buf[..count].iter_mut().enumerate() {
+            *byte = self.system.peek(addr + index as u32, 1).unwrap() as u8;
+        }
+        count
+    }
+
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let range = SRAM;
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = data
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        if count != 0 {
+            self.system
+                .bus_mut()
+                .load_sram(offset as usize, &data[..count]);
+        }
+        count
+    }
+}
+impl BoardInput for NucleoL476rgSystem {
+    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
+        use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
+        FaultCapabilities {
+            registers: vec![(0, essiun_core::fault::arm_register_names())],
+            flash: vec![MemRegion {
+                name: "FLASH".into(),
+                base: m::FLASH_BASE.into(),
+                len: m::FLASH_SIZE.into(),
+            }],
+            sram: vec![
+                MemRegion {
+                    name: "SRAM1".into(),
+                    base: m::SRAM1_BASE.into(),
+                    len: m::SRAM1_SIZE.into(),
+                },
+                MemRegion {
+                    name: "SRAM2".into(),
+                    base: m::SRAM2_BASE.into(),
+                    len: m::SRAM2_SIZE.into(),
+                },
+                MemRegion {
+                    name: "SRAM2 alias".into(),
+                    base: m::SRAM2_ALIAS_BASE.into(),
+                    len: m::SRAM2_SIZE.into(),
+                },
+            ],
+            uart_rx_errors: vec![(0, vec![Framing, Parity, Noise, Break])],
+            watchdog_reset: false,
+            dma_channels: 0,
+        }
+    }
+    fn inject_fault(&mut self, fault: &essiun_core::fault::Fault) -> Result<(), InputError> {
+        use essiun_core::fault::Fault;
+        match fault {
+            Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
+            Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),
+            Fault::SramXor { addr, xor } => self.system.inject_sram_xor(*addr, *xor),
+            _ => Err(InputError::Unsupported(fault.kind_name().into())),
+        }
+    }
+    fn input_capabilities(&self) -> InputCapabilities {
+        InputCapabilities {
+            gpio_drive_mask: PADS,
+            buttons: vec!["B1".into()],
+            adc_channels: 0,
+            paced_uart_ports: 1,
+            reset: true,
+        }
+    }
+    fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
+        if !Self::bonded(pin) {
+            return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.apply_inputs();
+        Ok(())
+    }
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
+        if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
+            return Err(InputError::InvalidArgument(format!("button {name}")));
+        }
+        self.button_pressed = pressed;
+        self.apply_inputs();
+        Ok(())
+    }
+    fn reset(&mut self) -> Result<(), InputError> {
+        self.system.reset().map_err(InputError::InvalidArgument)?;
+        self.next_rx_start = 0;
+        self.apply_inputs();
+        Ok(())
+    }
+}
+impl BoardSignals for NucleoL476rgSystem {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(
+            PORTS
+                .into_iter()
+                .enumerate()
+                .fold(0, |mask, (index, port)| {
+                    mask | (u64::from(self.system.bus().gpio(port).pad_levels()) << (index * 16))
+                })
+                & PADS,
+        )
+    }
+    fn external_gpio_drive(&self) -> GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<UartLineConfig> {
+        (port == 0).then(|| self.uart_config()).flatten()
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
+        (port == 0).then(|| self.uart_config()).flatten()
+    }
+    /// Resolves bonded PA–PD pads; PH pads are outside this board's 64-pin API.
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        let n = name.trim().to_ascii_uppercase();
+        match n.as_str() {
+            "LD2" | "LED" => return Some(LED_PIN),
+            "B1" | "USER" => return Some(BUTTON_PIN),
+            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+            _ => {}
+        }
+        let digits = n
+            .strip_prefix("GPIO_")
+            .or_else(|| n.strip_prefix("GPIO"))
+            .unwrap_or(&n);
+        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return digits.parse::<u8>().ok().filter(|pin| Self::bonded(*pin));
+        }
+        let port = n.as_bytes().get(1).copied()?;
+        if !n.starts_with('P') {
+            return None;
+        }
+        let base = match port {
+            b'A' => 0,
+            b'B' => 16,
+            b'C' => 32,
+            b'D' => 48,
+            _ => return None,
+        };
+        let pin = n.get(2..)?.parse::<u8>().ok()?;
+        (pin < 16 && Self::bonded(base + pin)).then_some(base + pin)
+    }
+    fn pin_label(&self, pin: u8) -> String {
+        if Self::bonded(pin) {
+            format!("P{}{}", (b'A' + pin / 16) as char, pin % 16)
+        } else {
+            format!("gpio{pin}")
+        }
+    }
+}

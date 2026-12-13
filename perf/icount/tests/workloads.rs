@@ -17,7 +17,9 @@ fn tiny_native_runs() {
         panic!("{e}");
     }
     for id in ids {
-        let amount = if id.contains("millis_compute") {
+        let amount = if id == "stm32l476/stop2_wake/run_until" {
+            80_000
+        } else if id.contains("millis_compute") {
             64_000
         } else {
             2_000
@@ -36,6 +38,8 @@ fn tiny_native_runs() {
                 | "stm32f411/hal_tim_delay/run_until"
                 | "stm32f411/embassy_blinky/run_until"
                 | "stm32f446/embassy_blinky/run_until"
+                | "stm32l476/hello_sleep/run_until"
+                | "stm32l476/stop2_wake/run_until"
                 | "stm32g071/hello_sleep/run_until"
                 | "stm32g071/freertos/run_until"
                 | "stm32g071/hal_blinky_timer/run_until"
@@ -168,5 +172,36 @@ fn g071_workload_contract() {
         "stm32g071/embassy_blinky/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
+    }
+}
+
+#[test]
+fn l476_workload_contract() {
+    use essiun_icount::workloads::{WARMUP, run};
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-l476");
+    let dir = out.path().join("stm32l476");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, source, driver) in [
+        ("busy_loop", "busy_loop", "run_until"),
+        ("busy_loop", "busy_loop", "step_one"),
+        ("call_loop", "call_loop", "run_until"),
+        ("hello_sleep", "hello", "run_until"),
+        ("stop2_wake", "stop2", "run_until"),
+    ] {
+        let Some(elf) =
+            essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), source)
+        else {
+            return;
+        };
+        std::fs::write(dir.join(format!("{name}.elf")), elf).unwrap();
+        let id = format!("stm32l476/{name}/{driver}");
+        let result = run(&id, out.path(), 80_000, WARMUP).unwrap();
+        assert_eq!(result.ticks, 80_000);
+        assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+        if matches!(name, "stop2_wake" | "hello_sleep") {
+            assert_eq!(result.path.counter, "sleep_ff_ticks/ticks");
+            // Sleeping through every scheduled wake would also satisfy a lower bound.
+            assert!(result.path.count < result.ticks);
+        }
     }
 }

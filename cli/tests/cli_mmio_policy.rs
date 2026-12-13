@@ -48,7 +48,7 @@ fn nucleo_loop_elf() -> Vec<u8> {
     )
 }
 
-fn g071_loop_elf() -> Vec<u8> {
+fn stm32_i2c_loop_elf() -> Vec<u8> {
     arm_elf_image(
         NUCLEO_LOAD_ADDR,
         0x2000_9000,
@@ -59,26 +59,28 @@ fn g071_loop_elf() -> Vec<u8> {
 
 #[test]
 fn nucleo_g071rb_lenient_mmio_warning() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-g071");
+    check_stm32_i2c("nucleo-g071rb", "STM32G071");
+}
+
+#[test]
+fn nucleo_l476rg_lenient_mmio_warning() {
+    check_stm32_i2c("nucleo-l476rg", "STM32L476");
+}
+
+fn check_stm32_i2c(board: &str, soc: &str) {
+    let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-mmio-{board}"));
     let path = dir.join("loop.elf");
-    std::fs::write(&path, g071_loop_elf()).unwrap();
+    std::fs::write(&path, stm32_i2c_loop_elf()).unwrap();
     let elf = path.to_str().unwrap();
-    let strict = run(&["run", elf, "--board", "nucleo-g071rb", "--steps", "2"]);
+    let strict = run(&["run", elf, "--board", board, "--steps", "2"]);
     assert!(!strict.status.success(), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains("unimplemented STM32G071 peripheral I2C1"),
+        stderr(&strict).contains(&format!("unimplemented {soc} peripheral I2C1")),
         "{}",
         stderr(&strict)
     );
     let lenient = run(&[
-        "run",
-        elf,
-        "--board",
-        "nucleo-g071rb",
-        "--steps",
-        "2",
-        "--mmio",
-        "lenient",
+        "run", elf, "--board", board, "--steps", "2", "--mmio", "lenient",
     ]);
     assert!(lenient.status.success(), "{}", stderr(&lenient));
     assert!(

@@ -18,6 +18,7 @@ use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
@@ -63,6 +64,9 @@ pub enum Board {
     /// ST Nucleo-G071RB (STM32G071RB)
     #[value(name = "nucleo-g071rb")]
     NucleoG071rb,
+    /// ST Nucleo-L476RG (STM32L476RG)
+    #[value(name = "nucleo-l476rg")]
+    NucleoL476rg,
     /// Blue Pill (STM32F103C8)
     #[value(name = "blue-pill", alias = "bluepill")]
     BluePill,
@@ -78,6 +82,7 @@ fn board_id(board: Board) -> &'static str {
         Board::NucleoF411re => "nucleo-f411re",
         Board::NucleoF446re => "nucleo-f446re",
         Board::NucleoG071rb => "nucleo-g071rb",
+        Board::NucleoL476rg => "nucleo-l476rg",
         Board::BluePill => "blue-pill",
     }
 }
@@ -791,6 +796,7 @@ macro_rules! stm32_cli_board {
 stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE");
 stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE");
 stm32_cli_board!(BluePillSystem, "Blue Pill");
+stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG");
 
 impl CliBoard for NucleoG071rbSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -835,6 +841,7 @@ pub(crate) fn create_board(
             | Board::NucleoF411re
             | Board::NucleoF446re
             | Board::NucleoG071rb
+            | Board::NucleoL476rg
             | Board::BluePill => {
                 unreachable!()
             }
@@ -845,6 +852,7 @@ pub(crate) fn create_board(
             Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
             Board::NucleoF446re => Box::new(NucleoF446reSystem::new()),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
+            Board::NucleoL476rg => Box::new(NucleoL476rgSystem::new()),
             Board::BluePill => Box::new(BluePillSystem::new()),
             _ => unreachable!(),
         })

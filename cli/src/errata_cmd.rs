@@ -34,6 +34,7 @@ fn board_name(board: Board) -> &'static str {
         Board::NucleoF411re => "Nucleo-F411RE",
         Board::NucleoF446re => "Nucleo-F446RE",
         Board::NucleoG071rb => "Nucleo-G071RB",
+        Board::NucleoL476rg => "Nucleo-L476RG",
         Board::BluePill => "Blue Pill",
         _ => unreachable!(),
     }
@@ -47,6 +48,7 @@ pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
         | Board::NucleoF411re
         | Board::NucleoF446re
         | Board::NucleoG071rb
+        | Board::NucleoL476rg
         | Board::BluePill => None,
     }
 }
@@ -74,6 +76,7 @@ pub fn resolve(
         | Board::NucleoF411re
         | Board::NucleoF446re
         | Board::NucleoG071rb
+        | Board::NucleoL476rg
         | Board::BluePill => {
             unreachable!()
         }

@@ -28,6 +28,7 @@ members = [
     "board/nucleo-f411re",
     "board/nucleo-f446re",
     "board/nucleo-g071rb",
+    "board/nucleo-l476rg",
     "board/blue-pill",
     "cli",
     "testkit",
