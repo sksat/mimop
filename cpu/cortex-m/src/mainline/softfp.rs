@@ -31,7 +31,7 @@
 //! sticky bit far below the rounding point in a `u128`, and `round`
 //! is FPRound on that representation. The common case — RN, FZ = 0,
 //! DN = 0, zero/normal operands and a normal result — uses the host's
-//! IEEE round-to-nearest f32 arithmetic plus an exactness check for IXC,
+//! IEEE round-to-nearest f32/f64 arithmetic plus an exactness check for IXC,
 //! which gives the same bits and flags.
 
 /// FPSCR.IOC — Invalid Operation cumulative flag.
@@ -618,19 +618,40 @@ fn sqrt_slow(fpscr: &mut u32, a: u32) -> u32 {
 /// (single precision, FPSCR-controlled).
 #[inline]
 pub fn mul_add(fpscr: &mut u32, addend: u32, a: u32, b: u32) -> u32 {
-    // With IXC already set, a normal result from zero/normal operands can
-    // raise nothing new: take the host's fused multiply-add.
-    if *fpscr & (SLOW_CONTROLS | IXC) == IXC && fast_in(addend) && fast_in(a) && fast_in(b) {
-        let r = f32::from_bits(a)
-            .mul_add(f32::from_bits(b), f32::from_bits(addend))
-            .to_bits();
-        if fast_out(r) {
-            return r;
+    if *fpscr & SLOW_CONTROLS == 0 && fast_in(addend) && fast_in(a) && fast_in(b) {
+        // The product needs at most 48 bits. Both it and the TwoSum
+        // residual are within the normal f64 range unless zero.
+        let p = f32::from_bits(a) as f64 * f32::from_bits(b) as f64;
+        let c = f32::from_bits(addend) as f64;
+        let s = p + c;
+        let r = s as f32;
+        if fast_out(r.to_bits()) {
+            let bp = s - p;
+            let err = (p - (s - bp)) + (c - bp);
+            let discarded = f32_discarded_bits(s);
+            // Only a rounded sum exactly on a tie can double-round.
+            if err != 0.0 && discarded == 1 << 28 {
+                return mul_add_slow(fpscr, addend, a, b);
+            }
+            if err != 0.0 || discarded != 0 {
+                *fpscr |= IXC;
+            }
+            return r.to_bits();
         }
     }
     mul_add_slow(fpscr, addend, a, b)
 }
 
+// After fast_out, s is a normal f64 in the f32 normal range. Its own
+// binade sets the f32 grid, including the upper neighbour at a power of
+// two. Narrowing drops 52 - 23 bits, so zero means exact and 1 << 28
+// means exactly halfway between adjacent grid points.
+#[inline]
+fn f32_discarded_bits(s: f64) -> u64 {
+    s.to_bits() & ((1 << 29) - 1)
+}
+
+#[inline(never)]
 fn mul_add_slow(fpscr: &mut u32, addend: u32, a: u32, b: u32) -> u32 {
     let uc = unpack(fpscr, addend);
     let ua = unpack(fpscr, a);
@@ -680,7 +701,19 @@ fn mul_add_slow(fpscr: &mut u32, addend: u32, a: u32, b: u32) -> u32 {
 /// FPCompare: the NZCV nibble (`0b1000` less, `0b0110` equal, `0b0010`
 /// greater, `0b0011` unordered). IOC on a signalling NaN, or on any NaN
 /// when `quiet_nan_exc` (VCMPE).
+#[inline]
 pub fn compare(fpscr: &mut u32, a: u32, b: u32, quiet_nan_exc: bool) -> u32 {
+    let (x, y) = (f32::from_bits(a), f32::from_bits(b));
+    if (*fpscr & FZ == 0 || !(x.is_subnormal() || y.is_subnormal()))
+        && let Some(order) = x.partial_cmp(&y)
+    {
+        return comparison_nzcv(order);
+    }
+    compare_slow(fpscr, a, b, quiet_nan_exc)
+}
+
+#[inline(never)]
+fn compare_slow(fpscr: &mut u32, a: u32, b: u32, quiet_nan_exc: bool) -> u32 {
     let ua = unpack(fpscr, a);
     let ub = unpack(fpscr, b);
     if ua.is_nan() || ub.is_nan() {
@@ -689,7 +722,12 @@ pub fn compare(fpscr: &mut u32, a: u32, b: u32, quiet_nan_exc: bool) -> u32 {
         }
         return 0b0011;
     }
-    match cmp_values(&ua, &ub) {
+    comparison_nzcv(cmp_values(&ua, &ub))
+}
+
+#[inline]
+fn comparison_nzcv(order: core::cmp::Ordering) -> u32 {
+    match order {
         core::cmp::Ordering::Less => 0b1000,
         core::cmp::Ordering::Equal => 0b0110,
         core::cmp::Ordering::Greater => 0b0010,
@@ -956,6 +994,174 @@ pub fn max_min_num(fpscr: &mut u32, a: u32, b: u32, min: bool) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use proptest::prelude::*;
+
+    fn operand() -> impl Strategy<Value = u32> {
+        prop_oneof![
+            any::<u32>(),
+            (
+                any::<u32>(),
+                prop::sample::select(vec![0u32, 1, 2, 253, 254, 255])
+            )
+                .prop_map(|(bits, exp)| (bits & 0x807f_ffff) | (exp << 23)),
+        ]
+    }
+
+    fn initial_fpscr() -> impl Iterator<Item = u32> {
+        [0, FZ, DN, 1 << 22, 2 << 22, RMODE_MASK]
+            .into_iter()
+            .flat_map(|control| {
+                [0, IXC, 0xa000_0000 | AHP | DZC, FPSCR_MASK & !SLOW_CONTROLS]
+                    .map(|flags| control | flags)
+            })
+    }
+
+    fn check_mul_add(c: u32, a: u32, b: u32) {
+        for initial in initial_fpscr() {
+            let (mut actual, mut expected) = (initial, initial);
+            assert_eq!(
+                (mul_add(&mut actual, c, a, b), actual),
+                (mul_add_slow(&mut expected, c, a, b), expected),
+                "{c:08x} + {a:08x} * {b:08x}, FPSCR={initial:08x}"
+            );
+        }
+    }
+
+    fn check_compare(a: u32, b: u32) {
+        for initial in initial_fpscr() {
+            for signaling in [false, true] {
+                let (mut actual, mut expected) = (initial, initial);
+                assert_eq!(
+                    (compare(&mut actual, a, b, signaling), actual),
+                    (compare_slow(&mut expected, a, b, signaling), expected),
+                    "{a:08x}, {b:08x}, signaling={signaling}, FPSCR={initial:08x}"
+                );
+            }
+        }
+    }
+
+    fn is_f32_midpoint(s: f64, r: f32) -> bool {
+        if s == r as f64 {
+            return false;
+        }
+        // Spacing is asymmetric at powers of two. next_up/down also account
+        // for reversed negative encodings and the signed-zero boundary.
+        let neighbour = if s > r as f64 {
+            r.next_up()
+        } else {
+            r.next_down()
+        };
+        neighbour.is_finite() && s == (r as f64 + neighbour as f64) * 0.5
+    }
+
+    fn check_f32_rounding(s: f64) {
+        let r = s as f32;
+        if fast_out(r.to_bits()) {
+            let discarded = f32_discarded_bits(s);
+            assert_eq!(discarded == 1 << 28, is_f32_midpoint(s, r), "{s:?}");
+            assert_eq!(discarded == 0, r as f64 == s, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn f32_rounding_at_binade_boundaries() {
+        let powers = (2..=254).map(|exp| f32::from_bits(exp << 23));
+        for grid in powers.flat_map(|x| [x.next_down(), x]).chain([f32::MAX]) {
+            for x in [grid, -grid] {
+                check_f32_rounding(x as f64);
+                for neighbour in [x.next_down(), x.next_up()] {
+                    let y = if neighbour.is_finite() {
+                        neighbour as f64
+                    } else {
+                        2f64.powi(128).copysign(x as f64)
+                    };
+                    let mid = (x as f64 + y) * 0.5;
+                    for s in [mid.next_down(), mid, mid.next_up()] {
+                        check_f32_rounding(s);
+                    }
+                }
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn f32_rounding_near_grid(bits in any::<u32>(), offset in 0u64..=1 << 29) {
+            let grid = f32::from_bits(bits);
+            prop_assume!(fast_out(bits));
+            let centre = (grid as f64).to_bits();
+            for delta in [offset, 1 << 28] {
+                check_f32_rounding(f64::from_bits(centre - delta));
+                check_f32_rounding(f64::from_bits(centre + delta));
+            }
+        }
+
+        #[test]
+        fn arithmetic_matches_integer_model(c in operand(), a in operand(), b in operand()) {
+            check_mul_add(c, a, b);
+            check_compare(a, b);
+        }
+    }
+
+    #[test]
+    fn mul_add_at_midpoints() {
+        // 1.5 * (1 + odd * 2^-23) puts the product halfway between
+        // floats, with either parity below. 31 * 1082401 = 2^25 - 1
+        // gives the midpoint immediately below 2, where spacing changes.
+        for (a, b) in [
+            (f(1.5), f(1.0) + 1),
+            (f(1.5), f(1.0) + 3),
+            (f(31.0 / 16.0), f(1082401.0 / 1048576.0)),
+        ] {
+            for sign in [0, 1 << 31] {
+                for c in [0, f(f32::MIN_POSITIVE), f(-f32::MIN_POSITIVE)] {
+                    check_mul_add(c, a ^ sign, b);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mul_add_at_range_and_precision_boundaries() {
+        let tiny = f(f32::MIN_POSITIVE);
+        for x in [tiny, 2 * tiny, f(1.0), f(2.0), f(f32::MAX)] {
+            for a in [x - 1, x, x + 1] {
+                check_mul_add(0, a, f(1.0));
+                check_mul_add(x ^ (1 << 31), a, f(1.0));
+                check_mul_add(tiny, a, f(1.0));
+                check_mul_add(a, tiny, tiny);
+            }
+        }
+        check_mul_add(0, f(f32::MAX), f(2.0));
+        check_mul_add(0, tiny, f(1.0) - 1);
+        for c in [f(0.0), f(-0.0)] {
+            for a in [f(0.0), f(-0.0)] {
+                check_mul_add(c, a, f(1.0));
+            }
+        }
+    }
+
+    #[test]
+    fn compare_special_operands() {
+        let values = [
+            0,
+            1,
+            0x007f_ffff,
+            f(f32::MIN_POSITIVE),
+            f(1.0),
+            f(f32::INFINITY),
+            DEFAULT_NAN,
+            0x7f80_0001,
+        ]
+        .into_iter()
+        .flat_map(|x| [x, x | (1 << 31)]);
+        for a in values.clone() {
+            for b in values.clone() {
+                check_compare(a, b);
+            }
+        }
+    }
 
     fn f(v: f32) -> u32 {
         v.to_bits()
