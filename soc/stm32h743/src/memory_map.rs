@@ -12,6 +12,7 @@ pub const SRAM3_BASE: u32 = 0x3004_0000;
 pub const SRAM4_BASE: u32 = 0x3800_0000;
 pub const BACKUP_SRAM_BASE: u32 = 0x3880_0000;
 pub const FLASH_INTERFACE_BASE: u32 = 0x5200_2000;
+pub const EXTI_BASE: u32 = 0x5800_0000;
 pub const SYSCFG_BASE: u32 = 0x5800_0400;
 pub const GPIOA_BASE: u32 = 0x5802_0000;
 pub const RCC_BASE: u32 = 0x5802_4400;

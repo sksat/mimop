@@ -15,7 +15,10 @@ Run an ELF with `essiun run firmware.elf --board nucleo-h743zi2` (CLI only).
 Link the vector table at `0x08000000`. Address zero is ITCM RAM. The board
 starts on the 64 MHz HSI and supports PLL1 up to 480 MHz at VOS0.
 
-B1 is available by polling. EXTI, timers and DMA are unmodelled. MPU accesses
+B1 supports polling and EXTI13 via EXTI15_10. GPIO edges can also wake WFE.
+PLL1–3 support fractional N. TIM1–8 and TIM12–17 support update interrupts.
+Timers with channels support capture, compare and PWM on GPIO alternate
+functions. LPTIM, HRTIM and DMA remain unmodelled. MPU accesses
 halt execution. FPv5-D16 runs bit-exact double-precision arithmetic.
 Cache maintenance validates set/way operands and adds no timing cost.
 The stm32h7xx-hal `serial` test uses USART3 on PC10/PC11, so its output is

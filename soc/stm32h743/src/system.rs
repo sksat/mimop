@@ -237,17 +237,17 @@ impl Stm32h743System {
                 }
             }
             if self.sleep.kind.is_some() {
-                let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
+                let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
                 let before = self.tick.0;
-                self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
+                self.tick = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
                 self.path_counters.record_sleep(self.tick.0 - before);
                 self.service_boundary();
                 continue;
             }
             let before = self.executed;
             let mut fused = FusedState::new();
-            let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
-            let mut batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
+            let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+            let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
             let try_poll = self.poll_ff_backoff.try_batch();
             if !try_poll {
                 batch_end = Tick(
@@ -368,6 +368,15 @@ impl Stm32h743System {
     fn sample_irq_lines(&mut self, pc: u32) {
         for id in UsartId::ALL {
             self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
+        }
+        if self.bus.take_line_change() {
+            self.sleep.event |= self.bus.take_exti_event();
+            for irq in crate::exti::IRQS {
+                self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));
+            }
+            for irq in crate::tim::IRQS {
+                self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+            }
         }
         self.scs.nvic.repend_held();
         if let Some(reason) = self.bus.take_unsupported() {

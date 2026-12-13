@@ -2,7 +2,7 @@
 use crate::{bus::Stm32h743Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 1;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -23,5 +23,11 @@ impl essiun_core::state::RestoreState for Stm32h743State {
         essiun_stm32_mainline::system::validate_monitor(&self.cpu)
     }
 
-    fn rebuild_caches(&mut self) {}
+    fn rebuild_caches(&mut self) {
+        for timer in &mut self.bus.tim {
+            timer.rebuild_caches();
+        }
+        self.bus.rebuild_routes();
+        self.bus.lines_dirty = true;
+    }
 }

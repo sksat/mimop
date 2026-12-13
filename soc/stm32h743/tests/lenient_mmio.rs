@@ -10,8 +10,8 @@ fn strict_and_lenient() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     for a in [
-        0x40000000, 0x40020000, 0x40020400, 0x40020800, 0x58025400, 0x58025800, 0x52000000,
-        0x58000000, 0x58000408, 0x58026400,
+        0x40002400, 0x40017400, 0x40020000, 0x40020400, 0x40020800, 0x58025400, 0x58025800,
+        0x52000000, 0x58000404, 0x58026400,
     ] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
@@ -25,6 +25,9 @@ fn strict_and_lenient() {
         R + 0x70,
         R + 0x74,
         0x58000420,
+        0x40000000,
+        0x58000000,
+        0x58000408,
         P,
         U,
         F,
@@ -46,7 +49,7 @@ fn named_strict_diagnostics_and_reset_lanes() {
     assert_eq!(p.read(&mut m, spi, 4, 2, 0), Some(0x7ab07));
     for (a, name) in [
         (spi, "SPI2"),
-        (0x58000408, "SYSCFG"),
+        (0x58000404, "SYSCFG"),
         (0x1ff00000, "System memory"),
         (0x58004000, "RTC"),
     ] {

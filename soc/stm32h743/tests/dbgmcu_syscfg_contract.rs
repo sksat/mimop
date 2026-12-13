@@ -15,7 +15,13 @@ fn identity_and_boot() {
     assert_eq!(r(&mut b, s + 0x124), 2);
     w(&mut b, s + 44, 1);
     halt(&mut b, "SYSCFG_PWRCR.ODEN");
-    assert!(b.read32(&(), s + 8).is_err());
+    for offset in [8, 12, 16, 20] {
+        w(&mut b, s + offset, 0xffff1234);
+        assert_eq!(r(&mut b, s + offset), 0x1234);
+    }
+    w(&mut b, R + 0x9c, 2);
+    w(&mut b, R + 0x9c, 0);
+    assert_eq!(r(&mut b, s + 8), 0);
 }
 
 #[test]

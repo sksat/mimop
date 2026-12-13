@@ -1,0 +1,238 @@
+//! RM0433 timer groups. TIM1/8 expose four external channels to the shared IP.
+use crate::gpio::PortId;
+pub use essiun_st_ip::tim::{TimCapabilities, TimInstance, reg};
+pub type Tim = essiun_st_ip::tim::Tim<TimId>;
+pub const IRQS: [usize; 17] = [
+    24, 25, 26, 27, 28, 29, 30, 43, 44, 45, 46, 50, 54, 55, 116, 117, 118,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TimId {
+    Tim2,
+    Tim3,
+    Tim4,
+    Tim5,
+    Tim6,
+    Tim7,
+    Tim12,
+    Tim13,
+    Tim14,
+    Tim1,
+    Tim8,
+    Tim15,
+    Tim16,
+    Tim17,
+}
+impl TimId {
+    pub const ALL: [Self; 14] = [
+        Self::Tim2,
+        Self::Tim3,
+        Self::Tim4,
+        Self::Tim5,
+        Self::Tim6,
+        Self::Tim7,
+        Self::Tim12,
+        Self::Tim13,
+        Self::Tim14,
+        Self::Tim1,
+        Self::Tim8,
+        Self::Tim15,
+        Self::Tim16,
+        Self::Tim17,
+    ];
+    pub const fn apb2(self) -> bool {
+        self as usize >= Self::Tim1 as usize
+    }
+    // APB register slots and RCC enable/reset bits have the same numbering.
+    pub const fn slot(self) -> u32 {
+        match self {
+            Self::Tim1 => 0,
+            Self::Tim8 => 1,
+            Self::Tim15 => 16,
+            Self::Tim16 => 17,
+            Self::Tim17 => 18,
+            _ => self as u32,
+        }
+    }
+    pub const fn base(self) -> u32 {
+        (if self.apb2() {
+            0x4001_0000
+        } else {
+            0x4000_0000
+        }) + 1024 * self.slot()
+    }
+}
+
+impl TimInstance for TimId {
+    fn capabilities(self) -> TimCapabilities {
+        const GENERAL: TimCapabilities = TimCapabilities {
+            counter_bits: 16,
+            channels: 4,
+            advanced: false,
+            cr1: 0x3ff,
+            cr2: 0xf8,
+            smcr: 0xfff7,
+            dier: 0x5f5f,
+            sr: 0x1e5f,
+            egr: 0x5f,
+            ccmr1: 0xffff,
+            ccmr2: 0xffff,
+            ccer: 0xbbbb,
+            psc: 0xffff,
+            rcr: 0,
+            bdtr: 0,
+            dcr: 0x1f1f,
+            dmar: 0xffff,
+            or: 0,
+            ti_remap: None,
+        };
+        const BASIC: TimCapabilities = TimCapabilities {
+            channels: 0,
+            cr1: 0x8f,
+            cr2: 0x70,
+            smcr: 0,
+            dier: 0x101,
+            sr: 1,
+            egr: 1,
+            ccmr1: 0,
+            ccmr2: 0,
+            ccer: 0,
+            dcr: 0,
+            dmar: 0,
+            ..GENERAL
+        };
+        match self {
+            Self::Tim1 | Self::Tim8 => TimCapabilities {
+                advanced: true,
+                cr2: 0x7ffd,
+                dier: 0x7fff,
+                sr: 0x1eff,
+                egr: 255,
+                ccer: 0xbfff,
+                rcr: 255,
+                bdtr: 0xffff,
+                ..GENERAL
+            },
+            Self::Tim2 | Self::Tim5 => TimCapabilities {
+                counter_bits: 32,
+                ..GENERAL
+            },
+            Self::Tim3 | Self::Tim4 => GENERAL,
+            Self::Tim6 | Self::Tim7 => BASIC,
+            Self::Tim12 => TimCapabilities {
+                channels: 2,
+                cr1: 0x38f,
+                smcr: 0xf7,
+                dier: 0x47,
+                sr: 0x647,
+                egr: 0x47,
+                ccmr1: 0xffff,
+                ccer: 0xbb,
+                ..BASIC
+            },
+            Self::Tim13 | Self::Tim14 => TimCapabilities {
+                channels: 1,
+                cr1: 0x387,
+                cr2: 0,
+                dier: 3,
+                sr: 0x203,
+                egr: 3,
+                ccmr1: 255,
+                ccer: 0xb,
+                ..BASIC
+            },
+            Self::Tim15 => TimCapabilities {
+                advanced: true,
+                channels: 2,
+                cr1: 0x38f,
+                cr2: 0x7fd,
+                smcr: 0xf7,
+                dier: 0x67e7,
+                sr: 0x6e7,
+                egr: 0xe7,
+                ccmr2: 0,
+                ccer: 0xbf,
+                rcr: 255,
+                bdtr: 0xffff,
+                ..GENERAL
+            },
+            Self::Tim16 | Self::Tim17 => TimCapabilities {
+                advanced: true,
+                channels: 1,
+                cr1: 0x38f,
+                cr2: 0x30d,
+                smcr: 0,
+                dier: 0x23a3,
+                sr: 0x2a3,
+                egr: 0xa3,
+                ccmr1: 255,
+                ccmr2: 0,
+                ccer: 0xf,
+                rcr: 255,
+                bdtr: 0xffff,
+                ..GENERAL
+            },
+        }
+    }
+}
+
+// STM32H743ZITx.xml and GPIO-STM32H747_gpio_v1_0_Modes.xml, zero-based channels.
+pub(crate) const PINS: &[(PortId, usize, u32, TimId, usize)] = &[
+    (PortId::A, 0, 1, TimId::Tim2, 0),
+    (PortId::A, 0, 2, TimId::Tim5, 0),
+    (PortId::A, 1, 1, TimId::Tim2, 1),
+    (PortId::A, 1, 2, TimId::Tim5, 1),
+    (PortId::A, 10, 1, TimId::Tim1, 2),
+    (PortId::A, 11, 1, TimId::Tim1, 3),
+    (PortId::A, 15, 1, TimId::Tim2, 0),
+    (PortId::A, 2, 4, TimId::Tim15, 0),
+    (PortId::A, 2, 1, TimId::Tim2, 2),
+    (PortId::A, 2, 2, TimId::Tim5, 2),
+    (PortId::A, 3, 4, TimId::Tim15, 1),
+    (PortId::A, 3, 1, TimId::Tim2, 3),
+    (PortId::A, 3, 2, TimId::Tim5, 3),
+    (PortId::A, 5, 1, TimId::Tim2, 0),
+    (PortId::A, 6, 9, TimId::Tim13, 0),
+    (PortId::A, 6, 2, TimId::Tim3, 0),
+    (PortId::A, 7, 9, TimId::Tim14, 0),
+    (PortId::A, 7, 2, TimId::Tim3, 1),
+    (PortId::A, 8, 1, TimId::Tim1, 0),
+    (PortId::A, 9, 1, TimId::Tim1, 1),
+    (PortId::B, 0, 2, TimId::Tim3, 2),
+    (PortId::B, 1, 2, TimId::Tim3, 3),
+    (PortId::B, 10, 1, TimId::Tim2, 2),
+    (PortId::B, 11, 1, TimId::Tim2, 3),
+    (PortId::B, 14, 2, TimId::Tim12, 0),
+    (PortId::B, 15, 2, TimId::Tim12, 1),
+    (PortId::B, 3, 1, TimId::Tim2, 1),
+    (PortId::B, 4, 2, TimId::Tim3, 0),
+    (PortId::B, 5, 2, TimId::Tim3, 1),
+    (PortId::B, 6, 2, TimId::Tim4, 0),
+    (PortId::B, 7, 2, TimId::Tim4, 1),
+    (PortId::B, 8, 1, TimId::Tim16, 0),
+    (PortId::B, 8, 2, TimId::Tim4, 2),
+    (PortId::B, 9, 1, TimId::Tim17, 0),
+    (PortId::B, 9, 2, TimId::Tim4, 3),
+    (PortId::C, 6, 2, TimId::Tim3, 0),
+    (PortId::C, 6, 3, TimId::Tim8, 0),
+    (PortId::C, 7, 2, TimId::Tim3, 1),
+    (PortId::C, 7, 3, TimId::Tim8, 1),
+    (PortId::C, 8, 2, TimId::Tim3, 2),
+    (PortId::C, 8, 3, TimId::Tim8, 2),
+    (PortId::C, 9, 2, TimId::Tim3, 3),
+    (PortId::C, 9, 3, TimId::Tim8, 3),
+    (PortId::D, 12, 2, TimId::Tim4, 0),
+    (PortId::D, 13, 2, TimId::Tim4, 1),
+    (PortId::D, 14, 2, TimId::Tim4, 2),
+    (PortId::D, 15, 2, TimId::Tim4, 3),
+    (PortId::E, 11, 1, TimId::Tim1, 1),
+    (PortId::E, 13, 1, TimId::Tim1, 2),
+    (PortId::E, 14, 1, TimId::Tim1, 3),
+    (PortId::E, 5, 4, TimId::Tim15, 0),
+    (PortId::E, 6, 4, TimId::Tim15, 1),
+    (PortId::E, 9, 1, TimId::Tim1, 0),
+    (PortId::F, 6, 1, TimId::Tim16, 0),
+    (PortId::F, 7, 1, TimId::Tim17, 0),
+    (PortId::F, 8, 9, TimId::Tim13, 0),
+    (PortId::F, 9, 9, TimId::Tim14, 0),
+];

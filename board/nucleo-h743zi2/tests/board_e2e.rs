@@ -62,7 +62,7 @@ fn pll_and_systick() {
         ("clock480", 480000000, 1042, b"clock480\r\n"),
     ] {
         let Some(mut b) = boot(name) else { return };
-        run(&mut b, 500000);
+        run(&mut b, hz / 1000);
         assert_eq!(b.sys_clk_hz(), hz);
         assert_eq!(b.snapshot().syscfg_pwrcr, u32::from(name == "clock480"));
         let c = b.soc().bus().rcc().clocks();
@@ -71,11 +71,20 @@ fn pll_and_systick() {
             [hz as u32 / 4; 4]
         );
         transcript(&mut b, line, 40 * brr);
-        run(&mut b, 3 * hz / 1000);
-        assert_eq!(b.soc().peek(0x20000000, 4), Some(2));
-        run(&mut b, 3 * hz / 1000 + 50000);
-        assert_eq!(b.soc().peek(0x20000000, 4), Some(3));
-        assert_eq!(b.drain_uart_tx(0), b"3");
+        let period = hz / 1000;
+        let mut last = None;
+        for (i, pressed) in [false, true, false].into_iter().enumerate() {
+            b.set_button("B1", pressed).unwrap();
+            run(&mut b, (i as u64 + 1) * period);
+            let tick = edge(&mut b);
+            if let Some(prev) = last {
+                assert_eq!(tick - prev, period);
+            }
+            last = Some(tick);
+            run(&mut b, tick + 50000);
+            assert_eq!(b.soc().peek(0x20000000, 4), Some(i as u32 + 1));
+            assert_eq!(b.drain_uart_tx(0), [if pressed { b'1' } else { b'0' }]);
+        }
     }
 }
 
@@ -116,15 +125,62 @@ fn double_precision_vcp_transcript() {
     transcript(&mut b, b"400AAAAA AAAAAAAB 3FFD363D 1848DCBF\r\n", 5560);
 }
 #[test]
-fn tim2_policy() {
+fn lptim1_policy() {
     let Some(mut b) = boot("unmodelled") else {
         return;
     };
     let mut lenient = b.fork().unwrap();
     b.run_until(Tick(100));
-    assert!(b.halt_reason().unwrap().contains("unmodelled silicon TIM2"));
+    assert!(
+        b.halt_reason()
+            .unwrap()
+            .contains("unmodelled silicon LPTIM1")
+    );
     lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
     run(&mut lenient, 50000);
     assert_eq!(lenient.drain_uart_tx(0), b"L");
     assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
+}
+
+fn edge(b: &mut Board) -> u64 {
+    let initial = b.led_on();
+    for _ in 0..256 {
+        assert!(b.step_one(), "{}", b.debug_summary());
+        if b.led_on() != initial {
+            return b.current_tick().0;
+        }
+    }
+    panic!("missing LD1 edge {}", b.debug_summary())
+}
+
+#[test]
+fn tim2_irq_period() {
+    for (name, period) in [("tim64", 64000), ("tim400", 400000)] {
+        let Some(mut b) = boot(name) else { return };
+        let mut last = 0;
+        for n in 1..=4 {
+            run(&mut b, n * period);
+            let tick = edge(&mut b);
+            if n > 1 {
+                assert_eq!(tick - last, period);
+            }
+            last = tick;
+        }
+    }
+}
+
+#[test]
+fn b1_interrupt() {
+    let Some(mut b) = boot("exti") else { return };
+    run(&mut b, 20000);
+    for on in [true, false] {
+        b.set_button("B1", true).unwrap();
+        assert_ne!(b.snapshot().scs.nvic_pending[1] & 256, 0);
+        let tick = edge(&mut b);
+        assert_eq!(b.led_on(), on);
+        b.set_button("B1", false).unwrap();
+        run(&mut b, tick + 20000);
+        assert_eq!(b.led_on(), on);
+        assert_eq!(b.drain_uart_tx(0), b"B");
+    }
 }

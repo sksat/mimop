@@ -76,3 +76,19 @@ fn unaligned_ldr_across_d2_banks() {
         assert_eq!(s.cpu().r[0], 0x66554433);
     }
 }
+
+#[test]
+fn final_flash_halfword_and_wide_fetch_match_stepping() {
+    for offset in [0x1ffffa, 0x1ffffe] {
+        let mut s = program(&[0xe7fe]);
+        s.bus_mut()
+            .load_flash(0x1ffffa, &[0x40, 0xf2, 0x34, 0x10, 0xfe, 0xe7]);
+        s.cpu_mut().r[15] = 0x08000000 + offset;
+        let mut stepped = s.fork().unwrap();
+        for _ in 0..20 {
+            assert!(stepped.step_one());
+        }
+        s.run_until(essiun_core::time::Tick(20));
+        assert_eq!(s.snapshot(), stepped.snapshot());
+    }
+}

@@ -110,6 +110,13 @@ impl Stm32h743System {
     pub fn gpio_levels(&self, port: crate::gpio::PortId) -> u16 {
         self.bus.gpio(port).pad_levels()
     }
+    /// External drives share the current instruction boundary with EXTI and capture.
+    pub fn sample_gpio_inputs(&mut self) {
+        self.boundary_dirty = true;
+        self.sample_irq_lines(self.cpu.pc());
+        self.sleep.observe_pending(&self.scs);
+        self.sleep.wake(&self.cpu, &self.scs);
+    }
     pub fn inject_rx(&mut self, id: UsartId, data: u16) -> bool {
         if !self.bus.usart(id).rx_enabled() {
             return false;

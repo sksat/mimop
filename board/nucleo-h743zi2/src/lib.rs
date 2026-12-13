@@ -95,6 +95,7 @@ impl NucleoH743zi2System {
                     .set_external(pin, level);
             }
         }
+        self.system.sample_gpio_inputs();
     }
     /// LD1 green, LD2 yellow and LD3 red. PE1 lies outside the 64-bit GPIO view.
     pub fn leds(&self) -> [bool; 3] {

@@ -1,10 +1,17 @@
 //! RM0433 §2.6 BOOT pin low. 要確認 PKGR code 2 for LQFP144.
 pub fn implemented(offset: u32) -> bool {
-    matches!(offset, 0x20 | 0x2c | 0x124 | 0x308)
+    matches!(offset, 8 | 12 | 16 | 20 | 0x20 | 0x2c | 0x124 | 0x308)
 }
 
-pub fn read(offset: u32, pwr: &crate::pwr::Pwr, cccsr: u32, csi: bool) -> Option<u32> {
+pub fn read(
+    offset: u32,
+    exticr: &[u32; 4],
+    pwr: &crate::pwr::Pwr,
+    cccsr: u32,
+    csi: bool,
+) -> Option<u32> {
     Some(match offset {
+        8 | 12 | 16 | 20 => exticr[(offset as usize - 8) / 4],
         0x20 => cccsr | (u32::from(csi && cccsr & 1 != 0) << 8),
         0x2c => pwr.oden.into(),
         0x124 => 2,
@@ -15,10 +22,15 @@ pub fn read(offset: u32, pwr: &crate::pwr::Pwr, cccsr: u32, csi: bool) -> Option
 pub(crate) fn write(
     pwr: &mut crate::pwr::Pwr,
     cccsr: &mut u32,
+    exticr: &mut [u32; 4],
     offset: u32,
     value: u32,
     lanes: u32,
 ) -> Result<(), &'static str> {
+    if matches!(offset, 8 | 12 | 16 | 20) {
+        let slot = &mut exticr[(offset as usize - 8) / 4];
+        *slot = essiun_st_ip::merge(*slot, value, lanes, 0xffff);
+    }
     if offset == 0x20 {
         *cccsr = essiun_st_ip::merge(*cccsr, value, lanes, 0x10003);
     }

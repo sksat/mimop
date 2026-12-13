@@ -91,6 +91,9 @@ pub struct Stm32h743Snapshot {
     pub cpu: CpuSnapshot,
     pub scs: ScsSnapshot,
     pub rcc: crate::rcc::Clocks,
+    pub exticr: [u32; 4],
+    pub exti: crate::exti::Exti,
+    pub tim: [crate::tim::Tim; 14],
     pub gpio: [GpioSnapshot; 11],
     pub usart: [UsartSnapshot; 8],
     pub pwr: [u32; 6],
@@ -109,6 +112,12 @@ impl Stm32h743Snapshot {
         let csr = timer.peek(systick::SYST_CSR);
         let clocks = sys.bus().rcc().clocks();
         Self {
+            exticr: sys.bus().exticr,
+            exti: sys.bus().exti.clone(),
+            tim: sys.bus().tim.clone().map(|mut t| {
+                t.sync(sys.current_tick());
+                t
+            }),
             sleep: sys.sleep_kind(),
             event_register: sys.event_register(),
             tick: sys.current_tick(),

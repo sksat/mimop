@@ -6,13 +6,13 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoH743zi2System::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
-    assert_eq!(header.schema_version, 1);
+    assert_eq!(header.schema_version, 2);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "08d86fa69b816f80103911010e8543cfb26f5a69c657a530d15e10986244fada",
+        hash, "e8686fabce08db4cf5ff5637f9044cc1a91ef230946c3e8f554514a82b1ddc86",
         "payload layout changed; bump board schema before updating this hash"
     );
 }

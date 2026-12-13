@@ -149,8 +149,14 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     // A plain register must never shadow a real register or an unsupported operation.
     match b.name {
         "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
-        "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
-        n if n.starts_with("GPIO") || n.starts_with("USART") || n.starts_with("UART") => None,
+        "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
+        n if n.starts_with("TIM")
+            || n.starts_with("GPIO")
+            || n.starts_with("USART")
+            || n.starts_with("UART") =>
+        {
+            None
+        }
         _ => Some(b),
     }
 }

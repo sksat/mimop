@@ -22,6 +22,10 @@ impl Stm32h743Bus {
         self.dbg = Dbgmcu::default();
         self.pwr.system_reset();
         self.cccsr = 0;
+        self.exticr = [0; 4];
+        self.exti = Exti::default();
+        self.tim = TimId::ALL.map(Tim::new);
+        self.routes = Default::default();
         self.unsupported = None;
         // RM0433 §§2.4, 6: system reset leaves the backup domain powered.
         for (ram, (base, _)) in self.memory.iter_mut().zip(m::WINDOWS) {
@@ -33,6 +37,7 @@ impl Stm32h743Bus {
         for id in PortId::ALL {
             self.gpio_mut(id).reset_registers(id);
         }
+        self.sample_ports();
         for u in &mut self.usart {
             u.reset();
             u.set_kernel_clock(1, 1, now);
@@ -40,12 +45,18 @@ impl Stm32h743Bus {
         }
     }
 
-    /// Between USART mutations the minimum is stable, including an empty queue.
+    /// Between timer, AF and USART mutations the minimum is stable, including an empty queue.
     pub fn next_event(&self) -> Option<Tick> {
         if let Some(t) = self.deadline.get() {
             return t;
         }
-        let t = self.usart.iter().filter_map(Usart::next_event).min();
+        let t = self
+            .usart
+            .iter()
+            .filter_map(Usart::next_event)
+            .chain(self.tim.iter().filter_map(Tim::next_event))
+            .chain(self.output_due())
+            .min();
         self.deadline.set(Some(t));
         t
     }
@@ -67,6 +78,11 @@ impl Stm32h743Bus {
                 .iter()
                 .zip(m::WINDOWS)
                 .any(|(b, (_, size))| b.len() != size as usize)
+            || self
+                .tim
+                .iter()
+                .zip(TimId::ALL)
+                .any(|(t, id)| !t.valid_saved_state(id))
             || !self.rcc.valid_saved_state()
             || (self.pwr.oden && self.pwr.read(24) != Some(0xe000))
             || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))

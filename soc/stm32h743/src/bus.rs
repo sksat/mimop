@@ -2,14 +2,17 @@
 //! view can split unaligned accesses only inside one Normal window.
 mod lifecycle;
 mod mainline;
+mod timers;
 use crate::{
     dbgmcu::Dbgmcu,
+    exti::Exti,
     flash_interface::FlashInterface,
-    gpio::{GpioPort, PortId},
+    gpio::{GpioPort, PortId, reg as gpio_reg},
     memory_map as m,
     pwr::Pwr,
     rcc::Rcc,
     syscfg,
+    tim::{self, Tim, TimId},
     usart::{self, Usart, UsartId},
 };
 use essiun_core::{
@@ -41,6 +44,8 @@ enum Target {
     Flash,
     Dbg,
     Syscfg,
+    Exti,
+    Tim(TimId),
     Gpio(usize),
     Usart(UsartId),
 }
@@ -52,6 +57,15 @@ pub struct Stm32h743Bus {
     rcc: Rcc,
     pwr: Pwr,
     cccsr: u32,
+    pub(crate) exticr: [u32; 4],
+    pub(crate) exti: Exti,
+    pub(crate) tim: [Tim; 14],
+    #[serde(skip)]
+    routes: timers::Routes,
+    #[serde(skip)]
+    dirty_ports: u16,
+    #[serde(skip)]
+    pub(crate) lines_dirty: bool,
     flash_if: FlashInterface,
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
@@ -73,6 +87,12 @@ impl Stm32h743Bus {
             rcc: Rcc::new(hse_hz, bypass),
             pwr: Pwr::default(),
             cccsr: 0,
+            exticr: [0; 4],
+            exti: Exti::default(),
+            tim: TimId::ALL.map(Tim::new),
+            routes: Default::default(),
+            dirty_ports: 0x7ff,
+            lines_dirty: true,
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -123,6 +143,7 @@ impl Stm32h743Bus {
     }
 
     pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
+        self.dirty_ports |= 1 << (id as usize);
         &mut self.gpio[id as usize]
     }
 
@@ -157,7 +178,13 @@ impl Stm32h743Bus {
     pub fn sync(&mut self, now: Tick) {
         assert!(now >= self.now);
         self.deadline.set(None);
+        // A bulk sync must retain intermediate PWM edges even when the final level is unchanged.
+        while let Some(due) = self.output_due().filter(|&t| t < now) {
+            self.now = due;
+            self.sync_timers(due);
+        }
         self.now = now;
+        self.sync_timers(now);
         for u in &mut self.usart {
             u.sync(now)
         }
@@ -173,9 +200,11 @@ impl Stm32h743Bus {
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
-        UsartId::ALL
-            .into_iter()
-            .any(|id| id.irq() == irq && self.usart_irq(id))
+        self.exti.irq(irq)
+            || self.tim_irq(irq)
+            || UsartId::ALL
+                .into_iter()
+                .any(|id| id.irq() == irq && self.usart_irq(id))
     }
 
     pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
@@ -201,11 +230,17 @@ impl Stm32h743Bus {
             m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
             m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
             m::DBGMCU_BASE if self.dbg.read(offset).is_some() => Target::Dbg,
+            m::EXTI_BASE if self.exti.read(offset).is_some() => Target::Exti,
             m::SYSCFG_BASE if syscfg::implemented(offset) => Target::Syscfg,
             b if b.wrapping_sub(m::GPIOA_BASE) < 11 * 1024 && offset <= 0x24 => {
                 Target::Gpio(((b - m::GPIOA_BASE) >> 10) as usize)
             }
             _ => {
+                if offset <= 0x68
+                    && let Some(id) = TimId::ALL.into_iter().find(|id| id.base() == base)
+                {
+                    return Ok(Target::Tim(id));
+                }
                 let id = UsartId::ALL
                     .into_iter()
                     .find(|id| id.base() == base && offset <= usart::reg::PRESC)
@@ -221,13 +256,30 @@ impl Stm32h743Bus {
         let offset = address & 0x3fc;
         let word = match t {
             Target::Memory(i, index) => return Ok(read_bytes(&self.memory[i], index, n)),
+            Target::Exti => {
+                self.sample_ports();
+                self.exti.read(offset).unwrap()
+            }
+            Target::Tim(id) if self.rcc.timer_gate(id).0 => {
+                let (v, changed) = self.tim[id as usize].read_with_change(offset, self.now);
+                if changed {
+                    self.deadline.set(None);
+                    self.lines_dirty = true;
+                }
+                v
+            }
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => self.pwr.read(offset).unwrap(),
             Target::Flash => self.flash_if.read(offset).unwrap(),
             Target::Dbg => self.dbg.read(offset).unwrap(),
-            Target::Syscfg if self.rcc.syscfg_enabled() => {
-                syscfg::read(offset, &self.pwr, self.cccsr, self.rcc.csi_ready()).unwrap()
-            }
+            Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
+                offset,
+                &self.exticr,
+                &self.pwr,
+                self.cccsr,
+                self.rcc.csi_ready(),
+            )
+            .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 self.deadline.set(None);
@@ -249,6 +301,15 @@ impl Stm32h743Bus {
                 self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
                 Ok(())
             }
+            Target::Exti => {
+                self.sample_ports();
+                self.exti.write(offset, shifted, lanes);
+                self.lines_dirty = true;
+                Ok(())
+            }
+            Target::Tim(id) if self.rcc.timer_gate(id).0 => {
+                self.write_timer(id, offset, shifted, lanes)
+            }
             Target::Rcc => self
                 .rcc
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
@@ -267,11 +328,27 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
-                syscfg::write(&mut self.pwr, &mut self.cccsr, offset, shifted, lanes)
-                    .and_then(|_| self.check_limits())
+                self.sample_ports();
+                syscfg::write(
+                    &mut self.pwr,
+                    &mut self.cccsr,
+                    &mut self.exticr,
+                    offset,
+                    shifted,
+                    lanes,
+                )
+                .and_then(|_| self.check_limits())
             }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
                 self.gpio[i].write(offset, shifted, lanes);
+                self.dirty_ports |= 1 << i;
+                if matches!(offset, gpio_reg::MODER | gpio_reg::AFRL | gpio_reg::AFRH) {
+                    for t in &mut self.tim {
+                        t.sync(self.now);
+                    }
+                    self.rebuild_routes();
+                }
+                self.sample_ports();
                 Ok(())
             }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
@@ -308,12 +385,24 @@ impl Stm32h743Bus {
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
             self.cccsr = 0;
+            self.exticr = [0; 4];
         }
         for (i, port) in self.gpio.iter_mut().enumerate() {
             if self.rcc.gpio_reset(i) {
+                self.dirty_ports |= 1 << i;
                 port.reset_registers(PortId::ALL[i])
             }
         }
+        for (id, t) in TimId::ALL.into_iter().zip(&mut self.tim) {
+            let (enabled, reset) = self.rcc.timer_gate(id);
+            if reset {
+                t.reset(self.now);
+            }
+            t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
+        }
+        self.lines_dirty = true;
+        self.rebuild_routes();
+        self.sample_ports();
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {
                 u.reset()
@@ -373,7 +462,7 @@ impl BusAccessor<()> for Stm32h743Bus {
     }
 }
 
-// Schema 1 stores a length for each physical D2 bank (RM0433 §2.3).
+// The state format stores a length for each physical D2 bank (RM0433 §2.3).
 mod memory_state {
     use super::m;
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};

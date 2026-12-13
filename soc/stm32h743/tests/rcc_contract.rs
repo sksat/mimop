@@ -44,8 +44,6 @@ fn four_domains() {
 #[test]
 fn illegal_pll() {
     for (o, v, msg) in [
-        (0, 1 << 26, "PLL2ON"),
-        (0, 1 << 28, "PLL3ON"),
         (0x28, 2, "DIVM1"),
         (0x2c, 0x1000c, "RGE"),
         (0x2c, 0x10006, "VCO"),
@@ -54,15 +52,13 @@ fn illegal_pll() {
         let mut b = bus();
         pll(&mut b);
         w(&mut b, R + o, v);
-        if o != 0 {
-            w(&mut b, R, 0x1050001)
-        }
+        w(&mut b, R, 0x1050001);
         halt(&mut b, msg);
     }
     let mut b = bus();
-    w(&mut b, R + 52, 8);
-    w(&mut b, R + 44, 1);
-    halt(&mut b, "FRAC");
+    w(&mut b, R + 0x28, 0);
+    w(&mut b, R, 1 << 26);
+    halt(&mut b, "DIVM2");
 }
 #[test]
 fn mux_validation_at_enable() {
@@ -223,4 +219,159 @@ fn pll_range_selects_vco_at_shared_endpoint() {
             halt(&mut b, "VCOSEL");
         }
     }
+}
+
+#[test]
+fn fractional_edge_and_pll_kernel_clocks() {
+    use essiun_stm32h743::usart::UsartId::Usart3;
+    for i in 0..3 {
+        let mut b = bus();
+        pll(&mut b);
+        let cfg = 0x1ff0000 | (4 << (4 * i));
+        let en = 1 << (4 * i);
+        w(&mut b, R + 40, 2 | (4 << (4 + 8 * i)));
+        w(&mut b, R + 44, cfg);
+        w(&mut b, R + 48 + i * 8, 199 | 512 | (3 << 16));
+        w(&mut b, R + 52 + i * 8, 4096 << 3);
+        w(&mut b, R + 44, cfg | en);
+        let on = 1 << (24 + 2 * i);
+        w(&mut b, R, on | 0x50001);
+        assert_eq!(r(&mut b, R) & (on * 3), on * 3);
+        if i == 0 {
+            w(&mut b, R + 16, 3);
+        } else {
+            w(&mut b, R + 84, i);
+            w(&mut b, R + 0xe8, 1 << 18);
+        }
+        let rate = |b: &Bus| {
+            if i == 0 {
+                b.rcc().clocks().sys_hz
+            } else {
+                b.rcc().usart_hz(Usart3).unwrap() * 2
+            }
+        };
+        assert_eq!(rate(&b), 200_500_000);
+        w(&mut b, R + 52 + i * 8, 2048 << 3);
+        assert_eq!(rate(&b), 200_500_000);
+        w(&mut b, R + 44, cfg);
+        assert_eq!(rate(&b), 200_000_000);
+        w(&mut b, R + 44, cfg | en);
+        assert_eq!(rate(&b), 200_250_000);
+        w(&mut b, R, on | 0x40001);
+        assert_ne!(r(&mut b, R) & 0x10000, 0);
+        assert_eq!(b.take_unsupported(), None);
+        w(&mut b, R + 48 + i * 8, 100);
+        halt(&mut b, "running");
+    }
+}
+
+#[test]
+fn protected_pll_fields() {
+    for (offset, bit) in [
+        (40, 1),
+        (40, 16),
+        (44, 2),
+        (44, 4),
+        (44, 1 << 16),
+        (48, 512),
+    ] {
+        let mut b = bus();
+        pll(&mut b);
+        w(&mut b, R, 0x1050001);
+        let v = r(&mut b, R + offset);
+        w(&mut b, R + offset, v ^ bit);
+        halt(&mut b, "running");
+    }
+}
+
+#[test]
+fn concurrent_plls_and_exact_independent_ratios() {
+    use essiun_stm32h743::{
+        rcc::Output,
+        usart::UsartId::{Usart1, Usart3},
+    };
+    let mut b = bus().with_lse(32768);
+    pll(&mut b);
+    w(&mut b, R + 40, 0x404042);
+    for i in 0..3 {
+        w(&mut b, R + 48 + 8 * i, 199 | 512 | (2 << 16) | (4 << 24));
+        w(&mut b, R + 52 + 8 * i, (i + 1) << 3);
+    }
+    w(&mut b, R + 44, 0x1ff0555);
+    w(&mut b, R, 0x15050001);
+    w(&mut b, R + 16, 3);
+    w(&mut b, R + 84, 1 | (2 << 3));
+    w(&mut b, R + 232, 1 << 18);
+    w(&mut b, R + 240, 1 << 4);
+    for (id, n) in [(Usart3, 2u128), (Usart1, 3)] {
+        let (cpu, kernel) = b.rcc().usart_ratio(id).unwrap().unwrap();
+        assert_eq!(
+            cpu as u128 * 2 * (200 * 8192 + n),
+            kernel as u128 * 3 * (200 * 8192 + 1)
+        );
+    }
+    for i in 1..=3 {
+        for (output, d) in [(Output::P, 2), (Output::Q, 3), (Output::R, 5)] {
+            let (num, den) = b.rcc().pll_output(i, output).unwrap();
+            assert_eq!(num * 8192 * d, den * 2_000_000 * (200 * 8192 + i as u64));
+        }
+    }
+    w(&mut b, P, 256);
+    w(&mut b, R + 112, 1);
+    w(&mut b, R + 84, 5);
+    assert_eq!(b.rcc().usart_hz(Usart3), Ok(32768));
+    w(&mut b, R, 0x15000001);
+    assert_eq!(r(&mut b, R) & 0x2a020000, 0x2a020000);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn disabled_outputs_are_checked_at_use() {
+    use essiun_stm32h743::rcc::Output;
+    let mut b = bus();
+    pll(&mut b);
+    w(&mut b, R + 40, 0x4042);
+    w(&mut b, R + 44, 0x44);
+    w(&mut b, R + 56, 199);
+    w(&mut b, R, 0x5050001);
+    assert_eq!(r(&mut b, R) & 0xa000000, 0xa000000);
+    assert_eq!(b.rcc().pll_output(2, Output::Q), None);
+    w(&mut b, R + 84, 1);
+    assert_eq!(b.take_unsupported(), None);
+    w(&mut b, R + 232, 1 << 18);
+    halt(&mut b, "USART234578SEL");
+    w(&mut b, R + 16, 3);
+    halt(&mut b, "PLL1P");
+}
+
+#[test]
+fn saved_pll_distinguishes_latched_and_staged_fraction() {
+    use essiun_core::state::SaveState;
+    use essiun_stm32h743::rcc::Output;
+    let mut s = program(&[0xe7fe]);
+    // HSI / 32 gives a 2 MHz reference for PLL3.
+    for (offset, value) in [
+        (40, 32 << 20),
+        (44, 0x1ff0400),
+        (64, 199 | 512),
+        (68, 4096 << 3),
+        (44, 0x1ff0500),
+        (0, 0x10000001),
+        (68, 2048 << 3),
+    ] {
+        s.cpu_write32(R + offset, value).unwrap();
+    }
+    let mut restored = program(&[0xe7fe]);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(restored.cpu_read32(R + 68), Ok(2048 << 3));
+    assert_eq!(
+        restored.bus().rcc().pll_output(3, Output::P),
+        Some((200500000, 1))
+    );
+    restored.cpu_write32(R + 44, 0x1ff0400).unwrap();
+    restored.cpu_write32(R + 44, 0x1ff0500).unwrap();
+    assert_eq!(
+        restored.bus().rcc().pll_output(3, Output::P),
+        Some((200250000, 1))
+    );
 }

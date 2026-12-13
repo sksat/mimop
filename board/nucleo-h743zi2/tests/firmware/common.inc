@@ -13,9 +13,14 @@
 .word 0x20020000, reset
 .space 13*4
 .word systick
-.space 39*4
+.space 28*4
+.word tim_irq
+.space 10*4
 .word usart_irq
-.weak systick, usart_irq
+.ifdef B1_IRQ
+.word exti_irq
+.endif
+.weak systick, usart_irq, tim_irq
 
 .macro vcp brr, cr1=13
     ldr r0, =RCC

@@ -220,17 +220,19 @@ silicon yet (hardware-in-the-loop testing is planned).
 
 - The CLI models rev V silicon and runs Cortex-M7 ELF firmware. The board starts
   on the 64 MHz HSI and supplies an 8 MHz HSE from the ST-LINK MCO in
-  bypass mode. Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
+  bypass mode. PLL1–3 support fractional N. Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
 - LD1, LD2 and LD3 use PB0, PE1 and PB14. B1 drives PC13 high when pressed.
   UART 0 is the ST-LINK virtual COM port on USART3 (PD8/PD9 AF7).
   `--rtt` scans 128 KiB of DTCM at `0x20000000`, then 512 KiB of AXI SRAM
   at `0x24000000`.
 - GPIO A–K, USART1/2/3/6, UART4/5/7/8, SysTick and the NVIC are modelled.
+  GPIO EXTI lines can trigger interrupts and wake WFE. TIM1–8 and TIM12–17
+  support update interrupts, with compare and PWM on channel-equipped timers.
   Tests run bare-metal firmware, five stm32h7xx-hal 0.16.0 examples and
   FreeRTOS with the ARM_CM7/r0p1 port.
 - FPv5-D16 executes single-precision instructions and bit-exact
   double-precision arithmetic. MPU accesses halt. Memory is always
-  coherent, so missing cache maintenance can go undetected. EXTI, timers
+  coherent, so missing cache maintenance can go undetected. LPTIM, HRTIM
   and DMA are unmodelled and halt on access in strict mode.
 
 **STM32G071RB / Nucleo-G071RB**

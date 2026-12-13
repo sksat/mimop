@@ -72,7 +72,7 @@ impl MainlineBus for Stm32h743Bus {
     type ReadMark = ();
     fn read_mark(&self) {}
     fn read_needs_boundary(&self, _: (), address: u32) -> bool {
-        address & 0x3fc == usart::reg::RDR
+        self.lines_dirty || address & 0x3fc == usart::reg::RDR
     }
 
     fn load_segment(&mut self, address: u32, end: u32, content: &[u8]) -> Result<(), ElfError> {

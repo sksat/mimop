@@ -56,7 +56,19 @@
     and r0, #0x38
     cmp r0, #24
     bne 1b
+.ifdef TIMER_ONLY
+.include "tim.inc"
+.else
 .ifndef SYSTICK_ONLY
+    ldr r0, =RCC
+    movs r1, #14
+    str r1, [r0, #0xe0]
+    ldr r0, =GPIOB
+    movs r1, #1
+    str r1, [r0]
+    ldr r0, =GPIOC
+    movs r1, #0
+    str r1, [r0]
     vcp ((MHz*250000+57600)/115200)
 .endif
     ldr r4, =0x20000000
@@ -71,14 +83,9 @@
 .ifndef SYSTICK_ONLY
     ldr r0, =banner
     bl puts
-1:  wfi
-    ldr r0, [r4]
-    cmp r0, #3
-    blo 1b
-    adds r0, #'0'
-    bl putc
 .endif
     idle
+.endif
 
 .thumb_func
 vos_ready:
@@ -92,7 +99,19 @@ systick:
     ldr r1, [r0]
     adds r1, #1
     str r1, [r0]
+.ifndef SYSTICK_ONLY
+    ldr r0, =GPIOB
+    ldr r1, [r0, #20]
+    eor r1, #1
+    str r1, [r0, #20]
+    ldr r0, =GPIOC
+    ldr r0, [r0, #16]
+    ubfx r0, r0, #13, #1
+    adds r0, #'0'
+    b putc
+.else
     bx lr
+.endif
 .section .rodata
 banner:
 .if MHz == 480

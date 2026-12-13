@@ -1,0 +1,136 @@
+use super::*;
+use crate::gpio::reg;
+
+#[derive(Default, Debug, Clone)]
+pub(super) struct Routes {
+    pins: Vec<(usize, usize, usize, usize)>,
+    channels: [[bool; 4]; 14],
+}
+
+impl Stm32h743Bus {
+    pub fn tim_irq(&self, irq: usize) -> bool {
+        use TimId::*;
+        let t = |id: TimId| self.rcc.timer_gate(id).0.then_some(&self.tim[id as usize]);
+        let active = |id| t(id).is_some_and(Tim::irq);
+        match irq {
+            24 => t(Tim1).is_some_and(Tim::break_irq),
+            25 => t(Tim1).is_some_and(Tim::update_irq),
+            26 => t(Tim1).is_some_and(Tim::trigger_commutation_irq),
+            27 => t(Tim1).is_some_and(Tim::compare_irq),
+            28 => active(Tim2),
+            29 => active(Tim3),
+            30 => active(Tim4),
+            43 => t(Tim8).is_some_and(Tim::break_irq) || active(Tim12),
+            44 => t(Tim8).is_some_and(Tim::update_irq) || active(Tim13),
+            45 => t(Tim8).is_some_and(Tim::trigger_commutation_irq) || active(Tim14),
+            46 => t(Tim8).is_some_and(Tim::compare_irq),
+            50 => active(Tim5),
+            54 => active(Tim6),
+            55 => active(Tim7),
+            116 => active(Tim15),
+            117 => active(Tim16),
+            118 => active(Tim17),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn rebuild_routes(&mut self) {
+        self.deadline.set(None);
+        for (port, pin, _, _) in self.routes.pins.drain(..) {
+            self.gpio[port].set_af_output(pin, None);
+        }
+        self.routes.channels = [[false; 4]; 14];
+        for &(port, pin, af, id, ch) in tim::PINS {
+            let p = self.gpio(port);
+            let afr = if pin < 8 { reg::AFRL } else { reg::AFRH };
+            if p.config(reg::MODER) >> (2 * pin) & 3 == 2
+                && p.config(afr) >> (4 * (pin % 8)) & 15 == af
+            {
+                self.routes.pins.push((port as usize, pin, id as usize, ch));
+                self.routes.channels[id as usize][ch] = true;
+            }
+        }
+        self.drive_timers();
+        self.prime_inputs();
+    }
+
+    // Switching the AF mux or CCxS must not turn a held level into a capture.
+    fn prime_inputs(&mut self) {
+        for &(port, pin, i, ch) in &self.routes.pins {
+            if self.tim[i].uses_input(ch) {
+                self.tim[i].prime_input(ch, self.gpio[port].pad_levels() & (1 << pin) != 0);
+            }
+        }
+    }
+
+    fn drive_timers(&mut self) {
+        for &(port, pin, i, ch) in &self.routes.pins {
+            self.gpio[port].set_af_output(pin, self.tim[i].output(ch));
+            self.dirty_ports |= 1 << port;
+        }
+    }
+    pub(super) fn output_due(&self) -> Option<Tick> {
+        if self.routes.pins.is_empty() {
+            return None;
+        }
+        self.tim
+            .iter()
+            .zip(&self.routes.channels)
+            .filter(|(_, mask)| mask.contains(&true))
+            .filter_map(|(t, mask)| t.output_deadline(mask).or_else(|| t.auto_enable_deadline()))
+            .min()
+    }
+    pub(super) fn sync_timers(&mut self, now: Tick) {
+        self.lines_dirty = true;
+        for t in &mut self.tim {
+            t.sync(now);
+        }
+        self.drive_timers();
+        self.sample_ports();
+    }
+    pub(super) fn sample_ports(&mut self) {
+        let mut dirty = std::mem::take(&mut self.dirty_ports);
+        if dirty == 0 {
+            return;
+        }
+        self.lines_dirty = true;
+        while dirty != 0 {
+            let port = dirty.trailing_zeros() as usize;
+            let levels = self.gpio[port].pad_levels();
+            self.exti.sample(port, levels, &self.exticr);
+            for &(p, pin, i, ch) in &self.routes.pins {
+                if p == port && self.tim[i].sample_input(ch, levels & (1 << pin) != 0, self.now) {
+                    self.deadline.set(None);
+                }
+            }
+            dirty &= dirty - 1;
+        }
+    }
+    pub(crate) fn take_line_change(&mut self) -> bool {
+        self.sample_ports();
+        std::mem::take(&mut self.lines_dirty)
+    }
+    pub(crate) fn take_exti_event(&mut self) -> bool {
+        self.exti.take_event()
+    }
+    pub(super) fn write_timer(
+        &mut self,
+        id: TimId,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+    ) -> Result<(), &'static str> {
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        let i = id as usize;
+        if let Some(reason) = self.tim[i].write(offset, value, lanes, self.now) {
+            return Err(reason.trim_start_matches("unsupported: "));
+        }
+        self.drive_timers();
+        if matches!(offset, tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2) {
+            self.prime_inputs();
+        }
+        self.sample_ports();
+        Ok(())
+    }
+}

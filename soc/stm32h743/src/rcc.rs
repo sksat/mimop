@@ -1,4 +1,4 @@
-//! RM0433 §8. Oscillators and PLL1 stabilize on the enabling write. An
+//! RM0433 §8. Oscillators and PLLs stabilize on the enabling write. An
 //! absent HSE leaves a pending SW request with SWS at the running source.
 //! Trim and MCO selections are stored without analog drift or pad output.
 pub mod registers;
@@ -24,6 +24,7 @@ pub struct Rcc {
     pub(crate) lse_hz: Option<u32>,
     bypass: bool,
     clocks: Clocks,
+    frac: [u32; 3],
     cpu_rate: (u64, u64),
 }
 
@@ -42,6 +43,26 @@ const RC48ON: u32 = 1 << 12;
 const HSEON: u32 = 1 << 16;
 const HSEBYP: u32 = 1 << 18;
 const PLL1ON: u32 = 1 << 24;
+const PLL_ON: u32 = 0x1500_0000;
+const DIVR: [u32; 3] = [PLL1DIVR, PLL2DIVR, PLL3DIVR];
+
+#[derive(Clone, Copy, Debug)]
+pub enum Output {
+    P,
+    Q,
+    R,
+}
+
+// Cross-products of CPU and kernel rates can exceed u64 before cancellation.
+// PLLs share their input source, and each N has at most 22 significant bits.
+fn reduced(n: u128, d: u128) -> (u64, u64) {
+    let (mut a, mut b) = (n, d);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    ((n / a) as u64, (d / a) as u64)
+}
+
 const CPURSTF: u32 = 1 << 17;
 const D1RSTF: u32 = 1 << 19;
 const D2RSTF: u32 = 1 << 20;
@@ -71,6 +92,7 @@ impl Rcc {
             lse_hz: None,
             bypass,
             clocks: Clocks::default(),
+            frac: [0; 3],
             cpu_rate: (0, 1),
         };
         for (offset, v) in [
@@ -126,12 +148,30 @@ impl Rcc {
         if offset == RSR && v & lanes & 0x10000 != 0 {
             value = 0
         }
-        if offset == CR {
-            if value & (1 << 26) != 0 {
-                return Err("RCC_CR.PLL2ON");
+        let changed = self.reg(offset) ^ value;
+        for (i, &div) in DIVR.iter().enumerate() {
+            if self.reg(CR) & (PLL1ON << (2 * i)) != 0 {
+                let locked = match offset {
+                    PLLCKSELR => 3 | (63 << (4 + 8 * i)),
+                    PLLCFGR => (14 << (4 * i)) | (7 << (16 + 3 * i)),
+                    _ if offset == div => u32::MAX,
+                    _ => 0,
+                };
+                if changed & locked != 0 {
+                    return Err([
+                        "running PLL1 configuration locked",
+                        "running PLL2 configuration locked",
+                        "running PLL3 configuration locked",
+                    ][i]);
+                }
             }
-            if value & (1 << 28) != 0 {
-                return Err("RCC_CR.PLL3ON");
+        }
+        // RM0433 §8. FRACR is a staging register even while locked.
+        if offset == PLLCFGR {
+            for (i, &div) in DIVR.iter().enumerate() {
+                if changed & value & (1 << (4 * i)) != 0 {
+                    self.frac[i] = self.reg(div + 4) >> 3;
+                }
             }
         }
         if offset == AHB3RSTR && value >> 31 != 0 {
@@ -140,10 +180,14 @@ impl Rcc {
         // A live PLL holds its input oscillator on. Requesting a PLL
         // with no input must not start the board oscillator implicitly.
         if offset == CR
-            && self.reg(CR) & value & PLL1ON != 0
+            && self.reg(CR) & PLL_ON != 0
+            && (value & PLL_ON != 0 || self.reg(CFGR) >> 3 & 7 == 3)
             && let Some(&bit) = OSC_ON.get((self.reg(PLLCKSELR) & 3) as usize)
         {
             value |= self.reg(CR) & bit;
+            if bit == HSEON && self.reg(CR) & HSEON != 0 {
+                value = (value & !HSEBYP) | (self.reg(CR) & HSEBYP);
+            }
         }
         self.regs[offset as usize / 4] = value;
         self.update()
@@ -192,12 +236,12 @@ impl Rcc {
 
     /// 要確認 RM0433 Rev 8 PLL1P divide-by-one exception and rev V wide
     /// VCO limits. DIVP1 encodes P-1. Cross products avoid truncating ref.
-    fn pll(&self, src: [u32; 3]) -> Result<(u64, u64), &'static str> {
+    fn pll(&self, i: usize, src: [u32; 3]) -> Result<(u64, u64), &'static str> {
         let sel = self.reg(PLLCKSELR);
-        let cfg = self.reg(PLLCFGR);
-        let m = u64::from(sel >> 4 & 63);
+        let cfg = self.reg(PLLCFGR) >> (4 * i);
+        let m = u64::from(sel >> (4 + 8 * i) & 63);
         if m == 0 {
-            return Err("RCC_PLLCKSELR.DIVM1 is zero");
+            return Err(["DIVM1 is zero", "DIVM2 is zero", "DIVM3 is zero"][i]);
         }
         let input = u64::from(
             *src.get((sel & 3) as usize)
@@ -209,27 +253,41 @@ impl Rcc {
         let rge = (cfg >> 2) & 3;
         let low = (m * 1_000_000) << rge;
         if !(low..=low * 2).contains(&input) {
-            return Err("RCC_PLLCFGR.PLL1RGE reference out of range");
+            return Err("RCC_PLLCFGR.RGE reference out of range");
         }
-        let div = self.reg(PLL1DIVR);
+        let div = self.reg(DIVR[i]);
         let n = u64::from((div & 511) + 1);
         let p = u64::from((div >> 9 & 127) + 1);
-        if p > 1 && !p.is_multiple_of(2) {
+        if i == 0 && p > 1 && !p.is_multiple_of(2) {
             return Err("RCC_PLL1DIVR.DIVP1 requires P=1 or even");
         }
-        let vco = input * n;
+        let frac = if cfg & 1 != 0 { self.frac[i] } else { 0 };
+        let vco = input * (8192 * n + u64::from(frac));
+        let m = m * 8192;
         let (lo, hi) = pll_vco_limits(cfg & 2 != 0, rge)
-            .ok_or("RCC_PLLCFGR.PLL1VCOSEL requires PLL1RGE=0 for medium, 1..3 for wide")?;
+            .ok_or("RCC_PLLCFGR.VCOSEL requires RGE=0 for medium, 1..3 for wide")?;
         if !(lo * m * 1_000_000..=hi * m * 1_000_000).contains(&vco) {
-            return Err("RCC_PLLCFGR.PLL1VCOSEL VCO out of range");
+            return Err("RCC_PLLCFGR.VCOSEL VCO out of range");
         }
-        Ok((vco, m * p))
+        Ok((vco, m))
+    }
+
+    /// Exact enabled output in Hz, with PLL numbers 1 through 3.
+    pub fn pll_output(&self, number: usize, output: Output) -> Option<(u64, u64)> {
+        let i = number.checked_sub(1)?;
+        let div = self.reg(*DIVR.get(i)?);
+        let cr = self.reg(CR);
+        if cr & (PLL1ON << (2 * i + 1)) == 0
+            || self.reg(PLLCFGR) & (1 << (16 + 3 * i + output as usize)) == 0
+        {
+            return None;
+        }
+        let (n, d) = self.pll(i, [self.hsi(), CSI, self.hse.unwrap_or(0)]).ok()?;
+        let factor = 1 + ((div >> [9, 16, 24][output as usize]) & 127);
+        Some(reduced(n.into(), u128::from(d) * u128::from(factor)))
     }
 
     fn update(&mut self) -> Result<(), &'static str> {
-        if self.reg(PLLCFGR) & 1 != 0 && self.reg(PLL1FRACR) != 0 {
-            return Err("RCC_PLL1FRACR.FRACN1 fractional PLL1");
-        }
         let mut cr = self.reg(CR) & mask(CR).unwrap();
         let cf = self.reg(CFGR);
         let old = cf >> 3 & 7;
@@ -243,7 +301,7 @@ impl Rcc {
         } else {
             OSC_ON[old as usize]
         };
-        let pll_on = cr & PLL1ON != 0;
+
         let hsi = if cr & HSION != 0 { self.hsi() } else { 0 };
         let csi = if cr & CSION != 0 { CSI } else { 0 };
         let hse = if cr & HSEON != 0 && (cr & HSEBYP != 0) == self.bypass {
@@ -251,30 +309,25 @@ impl Rcc {
         } else {
             0
         };
-        let (vco, divisor) = if pll_on {
-            self.pll([hsi, csi, hse])?
-        } else {
-            (0, 1)
-        };
-        // Round displayed Hz up so even a fractional excess trips the limits.
-        let pll = vco.div_ceil(divisor) as u32;
+        for i in 0..3 {
+            let on = PLL1ON << (2 * i);
+            if cr & on != 0 && self.pll(i, [hsi, csi, hse])?.0 != 0 {
+                cr |= on << 1;
+            }
+        }
         cr |= 0xc020 | ((cr & RC48ON) << 1);
-        for (hz, bit) in [(hsi, 2), (csi, 8), (hse, 17), (pll, 25)] {
+        for (hz, bit) in [(hsi, 2), (csi, 8), (hse, 17)] {
             if hz != 0 {
                 cr |= 1 << bit
             }
         }
         self.regs[0] = cr;
-        let sources = [
-            hsi,
-            csi,
-            hse,
-            if self.reg(PLLCFGR) & (1 << 16) != 0 {
-                pll
-            } else {
-                0
-            },
-        ];
+        if sw == 3 && self.reg(PLLCFGR) & (1 << 16) == 0 {
+            return Err("RCC_CFGR.SW disabled PLL1P");
+        }
+        let (vco, divisor) = self.pll_output(1, Output::P).unwrap_or((0, 1));
+        // Rounding upward preserves fractional violations of voltage limits.
+        let sources = [hsi, csi, hse, vco.div_ceil(divisor) as u32];
         let active = if sources[sw as usize] != 0 { sw } else { old };
         self.regs[CFGR as usize / 4] = (cf & !0x38) | (active << 3);
         let sys_hz = sources[active as usize];
@@ -315,19 +368,59 @@ impl Rcc {
         Ok(())
     }
 
+    fn usart_source(&self, id: UsartId) -> u32 {
+        (self.reg(D2CCIP2R) >> if id.apb2() { 3 } else { 0 }) & 7
+    }
+
+    fn independent_kernel(&self, id: UsartId, source: u32) -> Result<(u64, u64), &'static str> {
+        let hz = match source {
+            1 | 2 => {
+                return self
+                    .pll_output(source as usize + 1, Output::Q)
+                    .ok_or(if id.apb2() {
+                        "USART16SEL unavailable PLL Q"
+                    } else {
+                        "USART234578SEL unavailable PLL Q"
+                    });
+            }
+            3 => {
+                if self.reg(CR) & 3 != 0 {
+                    self.hsi()
+                } else {
+                    0
+                }
+            }
+            4 => {
+                if self.reg(CR) & 0x280 != 0 {
+                    CSI
+                } else {
+                    0
+                }
+            }
+            5 => {
+                if self.reg(BDCR) & 2 != 0 {
+                    self.lse_hz.unwrap_or(0)
+                } else {
+                    0
+                }
+            }
+            _ if id.apb2() => return Err("RCC_D2CCIP2R.USART16SEL unsupported kernel"),
+            _ => return Err("RCC_D2CCIP2R.USART234578SEL unsupported kernel"),
+        };
+        Ok((hz.into(), 1))
+    }
+
     pub fn usart_hz(&self, id: UsartId) -> Result<u32, &'static str> {
-        let second = id.apb2();
-        match self.reg(D2CCIP2R) >> (if second { 3 } else { 0 }) & 7 {
-            0 => Ok(if second {
+        let source = self.usart_source(id);
+        if source == 0 {
+            return Ok(if id.apb2() {
                 self.clocks.pclk2_hz
             } else {
                 self.clocks.pclk1_hz
-            }),
-            3 => Ok(if self.reg(CR) & 3 != 0 { self.hsi() } else { 0 }),
-            4 => Ok(if self.reg(CR) & 0x280 != 0 { CSI } else { 0 }),
-            _ if second => Err("RCC_D2CCIP2R.USART16SEL unsupported kernel"),
-            _ => Err("RCC_D2CCIP2R.USART234578SEL unsupported kernel"),
+            });
         }
+        let (n, d) = self.independent_kernel(id, source)?;
+        Ok(n.div_ceil(d) as u32)
     }
 
     /// Exact CPU cycles per kernel cycle. Ratios of rounded Hz would
@@ -336,19 +429,21 @@ impl Rcc {
         if !self.usart_enabled(id) {
             return Ok(None);
         }
-        let hz = self.usart_hz(id)?;
-        if hz == 0 {
-            return Ok(None);
-        }
-        let mux = if id.apb2() { 3 } else { 0 };
-        if (self.reg(D2CCIP2R) >> mux) & 7 == 0 {
+        let source = self.usart_source(id);
+        if source == 0 {
             let ppre = if id.apb2() { 8 } else { 4 };
             let divider = ahb(self.reg(D1CFGR)) * apb(self.reg(D2CFGR) >> ppre);
-            Ok(Some((u64::from(divider), 1)))
-        } else {
-            let (num, den) = self.cpu_rate;
-            Ok(Some((num, den * u64::from(hz))))
+            return Ok(Some((u64::from(divider), 1)));
         }
+        let (kn, kd) = self.independent_kernel(id, source)?;
+        if kn == 0 {
+            return Ok(None);
+        }
+        let (num, den) = self.cpu_rate;
+        Ok(Some(reduced(
+            u128::from(num) * u128::from(kd),
+            u128::from(den) * u128::from(kn),
+        )))
     }
 
     pub(crate) fn csi_ready(&self) -> bool {
@@ -382,6 +477,30 @@ impl Rcc {
         (self.hse, self.bypass)
     }
     pub(crate) fn valid_saved_state(&self) -> bool {
-        (self.reg(CFGR) >> 3 & 7) <= 3 && self.cpu_rate.1 != 0
+        (self.reg(CFGR) >> 3 & 7) <= 3
+            && self.cpu_rate.1 != 0
+            && self.frac.iter().all(|&f| f < 8192)
+    }
+
+    pub(crate) fn timer_gate(&self, id: crate::tim::TimId) -> (bool, bool) {
+        let (enable, reset) = if id.apb2() {
+            (APB2ENR, APB2RSTR)
+        } else {
+            (APB1LENR, APB1LRSTR)
+        };
+        let bit = 1 << id.slot();
+        let held = self.reg(reset) & bit != 0;
+        (self.reg(enable) & bit != 0 && !held, held)
+    }
+
+    /// RM0433 Table 52. The common SYSCLK and D1CPRE factors cancel exactly.
+    pub fn timer_divider(&self, apb2: bool) -> u64 {
+        let ppre = apb(self.reg(D2CFGR) >> if apb2 { 8 } else { 4 });
+        let multiplier = if self.reg(CFGR) & (1 << 15) != 0 {
+            4
+        } else {
+            2
+        };
+        u64::from(ahb(self.reg(D1CFGR)) * (ppre / multiplier).max(1))
     }
 }

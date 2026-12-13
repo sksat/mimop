@@ -92,7 +92,10 @@ fn register_contracts() {
         if n == "SYSCFG" {
             w(&mut b, R + 0xf4, 2);
         }
-        if n.starts_with("GPIO") {
+        if n.starts_with("TIM") {
+            w(&mut b, R + 0xe8, 0x1ff);
+            w(&mut b, R + 0xf0, 0x70003);
+        } else if n.starts_with("GPIO") {
             w(&mut b, R + 0xe0, 0x7ff)
         } else if let Some(id) = UsartId::ALL.into_iter().find(|i| i.base() == a) {
             assert_eq!(
@@ -106,9 +109,59 @@ fn register_contracts() {
             );
             w(&mut b, R + 0xe8, 0xc01e0000);
             w(&mut b, R + 0xf0, 48);
-        } else if !matches!(n, "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU") {
+        } else if !matches!(n, "EXTI" | "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU") {
             assert_eq!(Stm32Policy::decode(a), Some((n, a, a)));
             continue;
+        }
+        if n.starts_with("TIM") || n == "EXTI" {
+            assert_eq!(Stm32Policy::decode(a), None);
+            for irq in x.children().filter(|c| c.has_tag_name("interrupt")) {
+                let name = field(irq, "name").unwrap();
+                let i = number(irq, "value") as usize;
+                let mut test = bus();
+                if n == "EXTI" {
+                    if !name.starts_with("EXTI") {
+                        continue;
+                    }
+                    let line = name.split('_').next().unwrap()[4..].parse::<u32>().unwrap();
+                    w(&mut test, a + 128, 1 << line);
+                    w(&mut test, a + 8, 1 << line);
+                } else {
+                    let flag = if name.contains("BRK") {
+                        128
+                    } else if name.contains("TRG") {
+                        64
+                    } else if name.ends_with("CC") {
+                        2
+                    } else {
+                        1
+                    };
+                    w(&mut test, R + 0xe8, 0x1ff);
+                    w(&mut test, R + 0xf0, 0x70003);
+                    w(&mut test, a + 12, flag);
+                    w(&mut test, a + 20, flag);
+                    if let Some(shared) = name
+                        .split('_')
+                        .next_back()
+                        .filter(|s| s.starts_with("TIM1") && name.starts_with("TIM8"))
+                    {
+                        let base = PERIPHERAL_BASES
+                            .iter()
+                            .find(|(_, n)| *n == shared)
+                            .unwrap()
+                            .0;
+                        w(&mut test, base + 12, 1);
+                        w(&mut test, base + 20, 1);
+                        assert!(test.irq_line(i));
+                        w(&mut test, a + 16, 0);
+                        assert!(test.irq_line(i), "{shared}");
+                        w(&mut test, base + 16, 0);
+                        assert!(!test.irq_line(i));
+                        w(&mut test, a + 20, flag);
+                    }
+                }
+                assert!(test.irq_line(i), "{name}");
+            }
         }
         let source = x.attribute("derivedFrom").map_or(x, |s| {
             peripherals()
@@ -121,7 +174,7 @@ fn register_contracts() {
             if matches!(
                 (n, o),
                 ("RCC", 8 | 0x60..=0x6c | 0xa0 | 0xa8) | ("PWR", 32..)
-            ) || n == "SYSCFG" && !matches!(o, 32 | 44 | 0x124 | 0x308)
+            ) || n == "SYSCFG" && !matches!(o, 8..=20 | 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
             {
                 continue;
@@ -175,5 +228,5 @@ fn register_contracts() {
     assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(count, 335);
+    assert_eq!(count, 647);
 }

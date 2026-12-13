@@ -1116,6 +1116,8 @@ RP2350 と AVR は変わらない。外部レビューの後、例外 return を
 
 性能: icount gate の全 71 workload を、main (3b152433) とこの branch について同じ host (yohanesu の Ryzen 7 3700X、ubuntu:24.04 の container) で測った。70 workload は Ir/tick が main と一致した。rp2350 multiword_loop の `run_until` だけが 150.26 → 150.55 (+0.19%、総 Ir 300,529,150 → 301,091,774) だった。増分 562,624 Ir はすべて `execute_cold_body` に inline された整数 helper (`uint_macros.rs`) にあり、LDM / STM の処理は増えていない。match に arm が 1 つ増えたことによる生成コードの差で、Fp64 の arm を `P::FPU.has_double()` で guard しても変わらなかった。許容幅 0.5% の内なので、基準値は更新していない。H743 の作業で variant が増えてこの差が育つなら、VFP / Fp64 を大きな match の前で別の cold 関数へ振り分けるのが構造的な対処になる。`step_one` の Ir/step (insn/step) は rp2350 blink_sio 396.45、arith_loop 425.48、fp_loop 506.84、stm32f411 busy_loop 271.23 で、main と同じである。この測定時点では M7 を使う SoC がなかったため、倍精度命令を実行する workload の速度は測っていない。レビュー後の修正 (MVFR / CPUID 定数、DN でも fast path を通す変更、test の追加) の後に同じ container で測り直し、上の値はすべて変わらなかった。`cargo test --release -p essiun-rp2350 --test decoder_match_full -- --ignored` も 6 test すべて通った (yohanesu で 155 秒)。`cpu/cortex-m/tests/fixtures/profile/mainline_admission.toml` の m7 列で倍精度命令を含む命令の採否を検査する。M7 / M4F / M33 の `decode_for` を coprocessor 空間全体 (hw1 = 0xEC00〜0xEFFF と 0xFC00〜0xFFFF、hw2 全域) で比べる ignored test (`v7em_profile.rs` の `m7_coprocessor_space`、release で実行) も追加した。
 
+H743 の `run_until` は Mainline の `FetchPolicy::word` を使い、副作用のない flash から PC 以降の 4 byte をまとめて取得する。16 bit 命令では次の halfword を照合から除く。flash 末尾の 2 byte と RAM は halfword 単位で取得し、32 bit 命令の後半の fault を維持する。
+
 **crate 移動の再調査 (2026-12-06)**: 2 つの profile を持つ Mainline core を `essiun_cortex_m::mainline` に移し直し、後退の原因を調べた。この調査の時点では移動を merge しなかった (後の扱いは項の末尾の「移動の取り込み」)。結論として、crate 境界に固有の原因は構造で解消できたが、Ir を移動前と一致させる構造は見つからなかった。fused loop の生成コードが関数定義の順序に敏感で、crate を移すとその順序が必ず変わるためである。数値はすべて b3482d4 (現在の main より前) を基準にしている。下の 3 つの bullet の実時間は、`essiun-icount run` を 1 core に固定して移動前と交互に 7〜9 回実行したユーザー CPU 時間の中央値で、Zen 2 (Ryzen 7 3700X、他の利用者がいるホストで ±数 % 揺れる) で関数配置は 1 通りだけである。複数の配置と Zen 4 での測定は、項の末尾の「配置を変えた実時間」に分けて書いた。Ir は icount gate (ubuntu:24.04 の container、同じ 3700X) で測った。
 
 - 移動だけ (`soc/rp2350/src/cpu/mod.rs` は re-export だけの facade) では、RP2350 の `run_until` が Ir で +1.4〜8.4% (blink_sio +8.35%、dma_uart_tx_loop +8.10%、arith_loop +6.75%、dma_ws2812 +6.21%、dualcore_idle +5.82%) 増え、`step_one` は −1.6〜−2.4% 減った。実時間では dma_uart_tx_loop が +23% 遅くなった。RP2040 と AVR は変わらない。
@@ -1622,7 +1624,7 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は schema 1 のまま、128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 2 とし、PLL のラッチ、EXTI と TIM の状態を含める。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
@@ -1645,21 +1647,29 @@ CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上�
 | VOS2 | 300 | 150 | 55、110、165、225 |
 | VOS3 | 200 | 100 | 45、90、135、180、225 |
 
-**RCC** (RM0433 §8): reset 時は HSI 64 MHz で、HSIDIV、CSI、基板からの HSE、整数 PLL1 と D1 / D2 / D3 の分周器、周辺の clock gate と reset を扱う。発振と lock は即時とし、HSE が無いか HSEBYP が配線と違えば ready にならず、切替要求 SW に対して SWS は元のままとなる。PLL1 は入力源と DIVM1 ≠ 0、PLL1RGE に対応する基準周波数 (1〜2、2〜4、4〜8、8〜16 MHz)、VCO (wide 192〜960 MHz、medium 150〜420 MHz)、P = DIVP1 + 1 が 1 または偶数であることを検査する。基準周波数が両範囲に含まれる 2 MHz でも、PLL1VCOSEL = 1 (medium) には PLL1RGE = 0、0 (wide) には PLL1RGE = 1〜3 を要する。PLL2 / 3 の起動と、FRACN1 が非 0 の fractional PLL1 の有効化で停止する。
+**RCC** (RM0433 §8): reset 時は HSI 64 MHz で、HSIDIV、CSI、基板からの HSE、PLL1〜3 と D1 / D2 / D3 の分周器、周辺の clock gate と reset を扱う。発振と lock は即時とし、HSE が無いか HSEBYP が配線と違えば ready にならず、切替要求 SW に対して SWS は元のままとなる。各 PLL は入力源と DIVMx ≠ 0、PLLxRGE に対応する基準周波数 (1〜2、2〜4、4〜8、8〜16 MHz)、VCO (wide 192〜960 MHz、medium 150〜420 MHz) を検査する。PLL1 はさらに P = DIVP1 + 1 が 1 または偶数であることを検査する。基準周波数が両範囲に含まれる 2 MHz でも、PLLxVCOSEL = 1 (medium) には PLLxRGE = 0、0 (wide) には PLLxRGE = 1〜3 を要する。動作中の PLL が使う発振器は停止できない。いずれかの PLL が動作中に PLLSRC を変更した場合、または動作中の PLL の DIVM、DIVN、RGE、VCOSEL、出力分周比、出力 enable を変更した場合は停止する。
 
-USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578SEL (残り 6 個) で選ぶ。前者は PCLK2、後者は PCLK1 が既定で、ほかに HSI、CSI を選べる。未対応の選択で使用すると停止する。分周後の Hz を丸めてから割ると frame ごとの誤差が累積するため、CPU clock との比は有理数で渡す。
+VCO は基準周波数の `DIVN + 1 + FRACN / 8192` 倍とする。FRACEN = 0 では整数部だけを使い、0 → 1 で FRACR の値を取り込む。動作中も FRACR には書けるが、次の立ち上がりまで反映しない。P / Q / R はそれぞれの DIVxEN が立った出力だけを供給し、無効な出力を使用すると停止する。SYSCLK には PLL1P を選べる。
+
+USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578SEL (残り 6 個) で選ぶ。前者は PCLK2、後者は PCLK1 が既定で、ほかに PLL2Q、PLL3Q、HSI、CSI、LSE を選べる。未対応の選択で使用すると停止する。分周後の Hz を丸めてから割ると frame ごとの誤差が累積するため、CPU clock との比は有理数で渡す。
 
 LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き込みには PWR_CR1.DBP を要し、基板に水晶があれば LSEON で直ちに LSERDY が立つ。LSE bypass では ready にならず、LSECSS の有効化では停止する。RTCSEL は最初の非 0 の選択を backup domain reset まで固定する。system reset では BDCR を保つ。RCC_RSR は電源投入時に POR / BOR / PIN / D1 / D2 / CPU の flag が立ち、system reset で PIN / CPU、software reset ならさらに SFT を加え、RMVF で一括 clear する。
 
-**周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6 と UART4 / 5 / 7 / 8、その割り込みを扱う。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。
+**周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6 と UART4 / 5 / 7 / 8、その割り込みを扱う。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は EXTICR1〜4、CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。
 
-EXTI、SYSCFG の EXTICR、TIM / LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA、MDMA、DMA2D、LPUART1、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、FMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。ただし DMA1 / 2 の stream または BDMA / MDMA の channel の EN、あるいは MDMA の SWRQ を立てる書き込みは lenient でも DMA の種類と stream / channel 番号を示して停止する。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+**EXTI** (RM0433 §20、Table 147): SYSCFG_EXTICR で GPIO の各線 0〜15 のポートを選び、RTSR / FTSR で指定したエッジを同じ tick に配送する。CPUIMR を通った要求は CPUPR に保持し、EXTI0〜4、EXTI9_5、EXTI15_10 の各 IRQ は対応する未処理の線の論理和とする。CPUEMR は独立に CPU の event register を立て、WFE を起こす。SWIER は設定可能な線にソフトウェア要求を出し、CPUPR への 1 書き込みで pending と SWIER をクリアする。CPUIMR1 の初期値は 0xFFC0_0000。direct line はマスクを解除しても発火せず、D3PMR / D3PCR は読み書きのみとする。
 
-**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。共通の LED 表示は LD1、`leds()` は 3 個をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling で読む。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI にはまだ載せない。
+**TIM** (RM0433 §8 Table 52): APB1 は TIM2〜7、12〜14、APB2 は TIM1、8、15〜17 を駆動する。D2PPRE1 / 2 による各 PCLK に対して TIMPRE = 0 なら 2 倍、1 なら 4 倍を上限 HCLK で使う。CPU tick との比は分周比から直接求める。RCC の変更時に旧クロックで同期し、次の割り込みや出力変化の期限を再計算する。
+
+共有の TIM エンジンで上向き計数、PSC / UG、更新・比較割り込み、GPIO AF の出力比較・PWM と入力キャプチャを扱う。TIM2 / 5 は 32 bit、ほかは 16 bit。TIM6 / 7 は基本タイマ、TIM12 / 15 は 2 ch、TIM13 / 14 / 16 / 17 は 1 ch、ほかは外部 4 ch とする。TIM1 / 8 / 15〜17 は反復カウンタと BDTR を持ち、TIM8 の BRK / UP / TRG_COM はそれぞれ TIM12 / 13 / 14 と IRQ を共有する。TIM1 / 8 の内部比較 ch 5 / 6 は対象外。外部 break の有効化、相補出力、DIER の DMA 要求 (UDE、CCxDE など) では停止する。
+
+LPTIM / HRTIM、DMA1 / 2、DMAMUX1 / 2、BDMA、MDMA、DMA2D、LPUART1、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、FMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。ただし DMA1 / 2 の stream または BDMA / MDMA の channel の EN、あるいは MDMA の SWRQ を立てる書き込みは lenient でも DMA の種類と stream / channel 番号を示して停止する。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+
+**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。共通の LED 表示は LD1、`leds()` は 3 個をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI にはまだ載せない。
 
 **検証**: SoC の契約テストはメモリ窓、ELF、SCS、NVIC、SysTick、例外、各周辺、sleep と IRQ、早送り、一括実行と step の等価性、保存形式と復元を検査する。`soc/stm32h743/tests/svd_conformance.rs` は STM32H743.svd と周辺の base、IRQ の実装位置、優先度 bit 数、register の reset 値などを照合する。family SVD との差は同ファイルの `exception` 表に集めた。例えば SVD のコアは r0p1 で、ここでは r1p1 を使う。ほかに rev V の DBGMCU_IDC、PWR_CR3、安定後の RCC_CR、電源投入時の RSR、FLASH_CR1 と OPTCR / OPTSR、SYSCFG の package / boot と ODEN、GPIO の SWJ と端子の bias による差がある。基板の `pin_data_conformance.rs` は STM32_open_pin_data の STM32H743ZITx.xml と NUCLEO-H743ZI2 の .ioc で端子位置と配線を照合する。
 
-bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1 400 / 480 MHz への切替、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、strict / lenient、保存再開を通す。FPv5 の単精度と倍精度の演算結果は 16 進数で VCP に出力し、送信列全体を期待値と照合する。倍精度では `(a + b) * c / d` とその平方根の上位・下位各 32 bit を検査する。stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` を使う。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使う task で PendSV の lazy stacking を観測する。producer と consumer は D9 に異なる倍精度の値を入れ、それぞれ `vTaskDelay` と queue の受信待ちを経て値が保たれていれば D、異なれば X を出力する。VCP の出力、`step_one` と `run_until` の snapshot と保存結果を照合する。
+bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、B1 の立ち上がりによる EXTI15_10、HSI と PLL1 400 MHz での TIM2 の 1 ms 周期、HSE bypass から PLL1 400 / 480 MHz への切替後の SysTick による LD1 点滅と B1 の読み出し、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、strict / lenient、保存再開を通す。FPv5 の単精度と倍精度の演算結果は 16 進数で VCP に出力し、送信列全体を期待値と照合する。倍精度では `(a + b) * c / d` とその平方根の上位・下位各 32 bit を検査する。stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` を使う。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使う task で PendSV の lazy stacking を観測する。producer と consumer は D9 に異なる倍精度の値を入れ、それぞれ `vTaskDelay` と queue の受信待ちを経て値が保たれていれば D、異なれば X を出力する。VCP の出力、`step_one` と `run_until` の snapshot と保存結果を照合する。
 
 **性能** (2026-12-13、icount gate の container、Callgrind): H743 の workload は busy_loop の `run_until` 114.84 Ir/tick、`step_one` 238.82 Ir/step、PLL1 400 MHz で SysTick が 1 ms ごとに WFI を起こす clock400_systick 0.054 Ir/tick、ARM_CM7 r0p1 の freertos 1.11 Ir/tick (task ごとに D9 の倍精度値を検査する版)、stm32h7xx-hal の blinky 0.041 Ir/tick である。busy_loop の `run_until` は F446 (102.45) より 12% 多い。stage 1 では速度の改善を行っておらず、原因の切り分けは stage 2 で行う。§10.13 の Cortex-M7 profile だけの branch (23022a65) に `MainlineBus` の配置の hook、M7 の SCS、H743 を加えても、既存の 71 workload (RP2040、RP2350、STM32F103 / F411 / F446 / G071、ATmega328P) の Ir/tick は同じ container (yohanesu の Ryzen 7 3700X) で小数第 2 位まで一致した。`step_one` の Ir/step (insn/step) も rp2350 blink_sio 396.45、fp_loop 506.84、stm32f411 busy_loop 271.23、stm32f446 busy_loop 274.23 で変わらない。stm32h7xx-hal の blinky の ELF は、F411 や G071 の Rust firmware と同様に build 環境で bytes が変わりうる (`FirmwareChanged`)。
 
@@ -1668,16 +1678,17 @@ bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、HSE bypass から PLL1
 - Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
 - rev V の ICTR.ITLINESNUM = 4、SVD に無い SYST_CALIB = 60000 (480 MHz / 8 の 1 ms 分、SKEW = NOREF = 0)、reset 時の VTOR が起動先の 0x0800_0000 に従うこと、LQFP144 の SYSCFG_PKGR = 2。
 - RCC_CSICFGR の reset 値 0x2000_0000 と trim 幅 6 bit、PLL1P の 1 分周の例外と rev V の wide VCO 範囲 (RM0433 Rev 8)。
+- FRACEN の解除で直ちに整数倍に戻ること、PLL2P / PLL3P は奇数分周を許すこと、TIMPRE や分周比の変更時にタイマ入力の分周位相を 0 に戻すこと。
+- EXTICR の切替自体はエッジを生じず、CPUEMR のみの要求でも SWIER は CPUPR への 1 書き込みまで保持されること。CPUIMR2 / 3 の初期値は SVD に従い 0 とした。
 - VOS0 で ACTVOS が VOS1 の符号を保つこと、上表の VOS 別 CPU / HCLK 上限 (DS12110 rev V) と RM0433 Rev 8 Table 17 での変更の有無、FLASH_CR1 の reset 値 0x31 (CR2 と同じとした)。
 - RM0433 §4.9 の出荷時の OPTSR_CUR / PRG を 0x0006_AAD0 とした。SVD はともに 0 のため、特に IWDG_FZ_STOP / SDBY = 1 と ST_RAM_SIZE = 0 を rev V の未書き込み品で確認する。
 
 **stage 2 以降**:
 
 - PMSAv7 MPU (16 region) の命令 fetch・データアクセスの権限検査と MemManage fault。
-- EXTI と SYSCFG EXTICR による B1 割り込み。TIM は embassy-stm32 の time driver に要るため、Embassy の例も stage 2 に回す。
 - DMA1 / 2 は F4 の stream engine を再利用し、CHSEL は持たせず、DMAMUX1 の channel 0〜7 を DMA1、8〜15 を DMA2 に接続する。DMA1 / 2 から ITCM / DTCM へは届かず、転送を試みたら transfer error にする。
 - BDMA と DMAMUX2 (到達できる RAM は SRAM4 と backup SRAM のみ)、TCM にも届く MDMA。
-- PLL2 / 3 (VCOSEL と RGE の組合せ検査は PLL1 と共通) と fractional PLL、flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
+- flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - Web UI への対応、rev Y の別 silicon profile、性能の改善 (busy_loop の `run_until` を F4 並みにすること)。
 
 ## 11. CLI ツール
