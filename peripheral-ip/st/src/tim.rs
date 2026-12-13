@@ -114,6 +114,10 @@ pub trait TimInstance:
 {
     /// Static capability table of this instance.
     fn capabilities(self) -> TimCapabilities;
+    /// Only integrations that consume request pulses may enable UDE/CCxDE.
+    fn dma_supported(self) -> bool {
+        false
+    }
     /// Whether TI1FP1 reset mode is wired to this instance.
     fn ti1_reset_mode(self) -> bool {
         false
@@ -269,6 +273,10 @@ impl<I: TimInstance> Tim<I> {
         } else {
             0
         }
+    }
+    /// Preserve both divider phases across a stopped HCLK interval.
+    pub fn resume_clock(&mut self, now: Tick) {
+        self.anchor = now;
     }
     /// Set the timer kernel clock gate and HCLK divider.
     pub fn set_clock(&mut self, enabled: bool, divider: u64, now: Tick) {
@@ -605,7 +613,10 @@ impl<I: TimInstance> Tim<I> {
         if self.get(reg::CR2) & 0x70 != 0 {
             return Some("unsupported: TIM master mode");
         }
-        if self.get(reg::DIER) & 0x7f00 != 0 {
+        const UDE_CCDE: u32 = 0x1f << 8;
+        const COMDE_TDE: u32 = 3 << 13;
+        let dma = self.get(reg::DIER);
+        if dma & COMDE_TDE != 0 || (!self.id.dma_supported() && dma & UDE_CCDE != 0) {
             return Some("unsupported: TIM DMA request");
         }
         if self.id.capabilities().advanced {
@@ -649,6 +660,22 @@ impl<I: TimInstance> Tim<I> {
     /// Whether a compare interrupt is pending.
     pub fn compare_irq(&self) -> bool {
         self.get(reg::SR) & self.get(reg::DIER) & 0x1e != 0
+    }
+    /// Additional requests use UIF/CCxIF positions and share IRQ timing, including preloads.
+    pub fn event_deadline(&self, mask: u32) -> Option<Tick> {
+        let mut probe = self.clone();
+        probe.set(reg::DIER, self.get(reg::DIER) | mask);
+        probe.next_event()
+    }
+    /// DMA observes pulses even when an earlier event left SR high. Call at
+    /// every event_deadline so multiple periods never coalesce into one pulse.
+    pub fn sync_events(&mut self, now: Tick) -> u32 {
+        let saved = self.get(reg::SR);
+        self.set(reg::SR, 0);
+        self.sync(now);
+        let flags = self.get(reg::SR);
+        self.set(reg::SR, saved | flags);
+        flags
     }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {

@@ -33,6 +33,8 @@ pub trait MainlineChip: 'static {
     const SYSTICK_REFERENCE_DIVIDER: u32;
     /// SYST_CALIB is independent of SYSTICK_REFERENCE_DIVIDER.
     const SYSTICK_CALIB: u32;
+    /// SoC can handle SLEEPDEEP after architectural sleep arbitration.
+    const SUPPORTS_DEEP_SLEEP: bool = false;
     /// Whether the MPU window reads as zero and ignores writes.
     const MPU_RAZ_WI: bool;
 }

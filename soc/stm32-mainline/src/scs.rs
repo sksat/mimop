@@ -363,6 +363,19 @@ impl<C: MainlineChip> Scs<C> {
         *self = Self::new();
         self.systick.advance(now);
     }
+    /// Stop starts after the retiring instruction's last HCLK edge.
+    pub fn pause_systick(&mut self, now: u64) {
+        self.systick.advance(now);
+        self.systick.pause(now);
+    }
+    /// CYCCNT is lazy. Its origin must move with virtual time while HCLK is gated.
+    pub fn skip_dwt_ticks(&mut self, ticks: u64) {
+        self.dwt_cycle_tick = self.dwt_cycle_tick.saturating_add(ticks);
+    }
+    /// Resume without charging the gated interval.
+    pub fn resume_systick(&mut self, now: u64) {
+        self.systick.resume(now);
+    }
     /// Next SysTick transition that would require exception delivery.
     #[doc(hidden)]
     pub fn systick_deadline(&self) -> u64 {

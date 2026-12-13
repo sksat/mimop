@@ -112,7 +112,7 @@ pub fn sleep_on_exit<C: MainlineChip>(
 }
 
 fn enter_wfi<C: MainlineChip>(scs: &Scs<C>, sleep: &mut SleepState<C>, pc: u32) -> Option<String> {
-    if scs.scr() & (1 << 2) != 0 {
+    if !C::SUPPORTS_DEEP_SLEEP && scs.scr() & (1 << 2) != 0 {
         return Some(format!(
             "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"
         ));

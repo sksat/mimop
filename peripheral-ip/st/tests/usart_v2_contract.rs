@@ -8,6 +8,9 @@ enum Id {
     Lp,
 }
 impl UsartV2Instance for Id {
+    fn stop_wakeup(self) -> bool {
+        true
+    }
     fn capabilities(self) -> UsartV2Capabilities {
         match self {
             Self::Full => UsartV2Capabilities::FULL,
@@ -297,4 +300,22 @@ fn invalid_format_encodings_are_diagnosed() {
     let mut u = uart(Id::Lp, 0x300, 0);
     u.write(reg::PRESC, 12, !0, Tick(0));
     assert_eq!(u.unsupported(), Some("reserved PRESC encoding"));
+}
+
+#[test]
+fn stop_wus_selects_start_or_rxne_and_wucf_acknowledges() {
+    for (wus, due) in [(2, 4), (3, 164)] {
+        let mut u = uart(Id::Full, 16, 7);
+        u.write(reg::CR3, (wus << 20) | (1 << 22), !0, Tick(0));
+        assert!(u.unsupported().is_none());
+        u.set_stop_mode(true);
+        assert!(u.push_rx(42, Tick(4)));
+        u.sync(Tick(due - 1));
+        assert!(!u.wake_irq());
+        u.sync(Tick(due));
+        assert!(u.wake_irq());
+        assert_ne!(u.peek(reg::ISR).unwrap() & (1 << 20), 0);
+        u.write(reg::ICR, 1 << 20, !0, Tick(due));
+        assert!(!u.wake_irq());
+    }
 }

@@ -60,6 +60,12 @@ pub mod bit {
     pub const CR3_CTSE: u32 = 1 << 9;
     pub const CR3_OVRDIS: u32 = 1 << 12;
     pub const CR3_DEM: u32 = 1 << 14;
+    pub const CR3_WUS: u32 = 3 << 20;
+    pub const WUS_START: u32 = 2 << 20;
+    pub const WUS_RXNE: u32 = 3 << 20;
+    pub const CR3_WUFIE: u32 = 1 << 22;
+    pub const ISR_WUF: u32 = 1 << 20;
+    pub const ICR_WUCF: u32 = 1 << 20;
     pub const CR3_TXFTIE: u32 = 1 << 23;
     pub const CR3_RXFTIE: u32 = 1 << 28;
     pub const ISR_PE: u32 = 1;
@@ -165,6 +171,10 @@ pub trait UsartV2Instance:
     Copy + Eq + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned
 {
     fn capabilities(self) -> UsartV2Capabilities;
+    /// The SoC must supply the Stop kernel gate and EXTI routing.
+    fn stop_wakeup(self) -> bool {
+        false
+    }
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Shift {
@@ -190,6 +200,9 @@ pub struct UsartV2<I> {
     id: I,
     regs: [u32; 12],
     apb: u32,
+    // Derived from the SoC power state on restore.
+    #[serde(skip)]
+    stopped: bool,
     // Derived from RCC on restore. G0's serialized integer divider stays unchanged.
     #[serde(skip)]
     kernel_ratio: Option<(u32, u32)>,
@@ -212,6 +225,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             id,
             regs: [0, 0, 0, 0, 0, 0, 0, bit::ISR_TXE | bit::ISR_TC, 0, 0, 0, 0],
             apb: 1,
+            stopped: false,
             kernel_ratio: None,
             clock_enabled: true,
             now: Tick(0),
@@ -366,7 +380,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let Some(d) = self.duration() else { return };
         if self.idle_pending {
             self.idle_pending = false;
-            self.regs[7] &= !bit::ISR_TC;
+            self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC;
             self.shift = Some(Shift {
                 data: None,
                 end: Tick(at.0.saturating_add(d)),
@@ -381,12 +395,52 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.refresh();
         }
     }
+    /// Derived from the SoC Stop mode and kernel mux, including after restore.
+    pub fn set_stop_mode(&mut self, listening: bool) {
+        self.stopped = listening;
+    }
+    fn wake_on(&mut self, source: u32) {
+        if self.stopped
+            && self.enabled_rx()
+            && self.r(reg::CR1) & bit::CR1_UESM != 0
+            && self.r(reg::CR3) & bit::CR3_WUS == source
+        {
+            self.regs[(reg::ISR / 4) as usize] |= bit::ISR_WUF;
+        }
+    }
+    /// Separate from ordinary IRQs because direct EXTI lines can mask wakeup.
+    pub fn wake_irq(&self) -> bool {
+        self.r(reg::ISR) & bit::ISR_WUF != 0 && self.r(reg::CR3) & bit::CR3_WUFIE != 0
+    }
+    /// Wire input uses absolute host ticks. A gated receiver misses new starts,
+    /// while in-flight peripheral work retains its remaining kernel cycles.
+    pub fn skip_gated_interval(&mut self, now: Tick) {
+        if now < self.now {
+            return;
+        }
+        let dt = now.0 - self.now.0;
+        for end in [
+            self.shift.as_mut().map(|s| &mut s.end),
+            self.rx_shift.as_mut().map(|s| &mut s.end),
+            self.idle_due.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            end.0 = end.0.saturating_add(dt);
+        }
+        while self.rx.front().is_some_and(|r| r.at <= now) {
+            self.rx.pop_front();
+        }
+        self.now = now;
+    }
     fn start_rx(&mut self, at: Tick) {
         if self.rx_shift.is_some() || self.rx.front().is_none_or(|r| r.at > at) {
             return;
         }
         let Some(d) = self.duration() else { return };
         let r = self.rx.pop_front().unwrap();
+        self.wake_on(bit::WUS_START);
         self.rx_shift = Some(RxShift {
             data: r.data & self.rx_word_mask(),
             errors: r.errors,
@@ -398,12 +452,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
     fn deliver(&mut self, data: u16, errors: u8) {
         if self.rx_fifo.len() == self.depth() {
             if self.r(reg::CR3) & bit::CR3_OVRDIS == 0 {
-                self.regs[7] |= bit::ISR_ORE
+                self.regs[(reg::ISR / 4) as usize] |= bit::ISR_ORE
             }
             return;
         }
+        self.wake_on(bit::WUS_RXNE);
         self.rx_fifo.push_back(data & self.rx_word_mask());
-        self.regs[7] |= u32::from(errors);
+        self.regs[(reg::ISR / 4) as usize] |= u32::from(errors);
         self.refresh();
     }
     pub fn sync(&mut self, now: Tick) {
@@ -435,7 +490,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
                 self.start(t);
                 if self.shift.is_none() && self.tx_fifo.is_empty() {
-                    self.regs[7] |= bit::ISR_TC
+                    self.regs[(reg::ISR / 4) as usize] |= bit::ISR_TC
                 }
             }
             if rx == Some(t) {
@@ -449,7 +504,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             if self.idle_due == Some(t) {
                 self.idle_due = None;
                 if self.rx_shift.is_none() {
-                    self.regs[7] |= bit::ISR_IDLE
+                    self.regs[(reg::ISR / 4) as usize] |= bit::ISR_IDLE
                 }
             }
             self.refresh();
@@ -512,15 +567,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     if self.tx_fifo.len() < self.depth() {
                         self.tx_fifo
                             .push_back((written & self.data_mask() as u32) as u16);
-                        self.regs[7] &= !bit::ISR_TC;
+                        self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC;
                         self.start(now);
                     }
                     self.refresh();
                 }
             }
             reg::ICR => {
-                let clear = (written & 0x1f) | (written & bit::ICR_TCCF);
-                self.regs[7] &= !clear;
+                let clear = written & (0x1f | bit::ICR_TCCF | bit::ICR_WUCF);
+                self.regs[(reg::ISR / 4) as usize] &= !clear;
             }
             reg::RQR => {
                 if written & bit::RQR_RXFRQ != 0 {
@@ -541,10 +596,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     new = (new & !bit::CR1_FIFOEN) | (old & bit::CR1_FIFOEN);
                     self.unsupported = Some("FIFOEN requires UE=0");
                 }
-                self.regs[0] = new;
+                self.regs[(reg::CR1 / 4) as usize] = new;
                 if old & bit::CR1_TE != 0 && new & bit::CR1_TE == 0 {
                     if self.shift.take().is_some() {
-                        self.regs[7] &= !bit::ISR_TC
+                        self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC
                     }
                     self.idle_pending = false
                 }
@@ -571,7 +626,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let a = self.r(reg::CR1);
         let b = self.r(reg::CR2);
         let c = self.r(reg::CR3);
-        let reason = if a & bit::CR1_UESM != 0 {
+        let reason = if !self.id.stop_wakeup()
+            && (a & bit::CR1_UESM != 0 || c & (bit::CR3_WUS | bit::CR3_WUFIE) != 0)
+        {
             Some("Stop wakeup")
         } else if b & bit::CR2_CLKEN != 0 {
             Some("synchronous mode")
@@ -622,6 +679,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         } else if b & !bit::CR2_STOP != 0 {
             Some("USART CR2 feature")
         } else if c & !(bit::CR3_EIE
+            | bit::CR3_WUS
+            | bit::CR3_WUFIE
             | bit::CR3_DMAR
             | bit::CR3_DMAT
             | bit::CR3_OVRDIS
@@ -679,6 +738,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn inject_rx(&mut self, data: u16, now: Tick) {
         self.sync(now);
         if self.enabled_rx() {
+            self.wake_on(bit::WUS_START);
             self.deliver(data, 0)
         }
     }
