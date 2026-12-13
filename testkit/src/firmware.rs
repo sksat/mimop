@@ -1103,15 +1103,19 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// Build the Nucleo-F411RE Cortex-M4F FreeRTOS integration firmware.
 pub fn build_f411_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
-    build_f4_freertos(manifest_dir, "nucleo-f411re")
+    build_cm4f_freertos(manifest_dir, "nucleo-f411re")
 }
 
 /// Build the Nucleo-F446RE Cortex-M4F FreeRTOS integration firmware.
 pub fn build_f446_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
-    build_f4_freertos(manifest_dir, "nucleo-f446re")
+    build_cm4f_freertos(manifest_dir, "nucleo-f446re")
 }
 
-fn build_f4_freertos(manifest_dir: &str, board: &str) -> Option<Vec<u8>> {
+pub fn build_l476_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_cm4f_freertos(manifest_dir, "nucleo-l476rg")
+}
+
+fn build_cm4f_freertos(manifest_dir: &str, board: &str) -> Option<Vec<u8>> {
     build_stm32_freertos(
         manifest_dir,
         board,
@@ -1186,17 +1190,21 @@ fn build_stm32_freertos(
         .map(|p| p.join("tests/firmware-freertos"))
         .find(|p| p.join(fixture_file).exists())
         .expect("missing STM32 FreeRTOS fixture");
-    // Both Nucleo boards have 512 KiB flash and 128 KiB SRAM.
-    let dir = if board == "nucleo-f446re" {
+    let dir = if port == "ARM_CM4F" {
         workspace.join("board/nucleo-f411re/tests/firmware-freertos")
     } else {
         fixture.clone()
+    };
+    let hardware = if board == "nucleo-l476rg" {
+        &fixture
+    } else {
+        &dir
     };
     let port = kernel.join("portable/GCC").join(port);
     let sources = [
         dir.join(startup),
         dir.join("main.c"),
-        dir.join("board.c"),
+        hardware.join("board.c"),
         dir.join("libc_min.c"),
         kernel.join("tasks.c"),
         kernel.join("list.c"),
@@ -1231,7 +1239,7 @@ fn build_stm32_freertos(
     let mut link = Command::new("arm-none-eabi-gcc");
     link.args(flags)
         .args(["-nostdlib", "-T"])
-        .arg(dir.join("minimal.ld"));
+        .arg(hardware.join("minimal.ld"));
     for object in &objects {
         link.arg(object);
     }
@@ -1643,23 +1651,102 @@ pub fn build_f103_embassy(manifest_dir: &str) -> Option<F103EmbassyElfs> {
     })
 }
 
-fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathBuf> {
-    if !thumbv7em_rust_std_installed() {
-        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for STM32F4 firmware");
-        return None;
-    }
+fn cm4f_firmware_dir(manifest_dir: &str, board: &str, fixture: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     let candidates = [
         manifest.to_path_buf(),
         manifest.join("../../board").join(board),
         manifest.join("../board").join(board),
     ];
-    let dir = candidates
+    candidates
         .into_iter()
         .filter(|p| p.ends_with(board))
         .map(|p| p.join("tests").join(fixture))
         .find(|p| p.join("Cargo.toml").exists())
-        .expect("missing STM32F4 firmware workspace");
+        .expect("missing Cortex-M4F firmware workspace")
+}
+
+fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathBuf> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for STM32L476 firmware");
+        return None;
+    }
+    let dir = cm4f_firmware_dir(manifest_dir, "nucleo-l476rg", fixture);
+    if fixture == "firmware-hal"
+        && !dir
+            .join("../../../../third_party/stm32l4xx-hal/examples/serial.rs")
+            .exists()
+    {
+        require_toolchain_or_skip("missing third_party/stm32l4xx-hal submodule");
+        return None;
+    }
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(&dir)
+        .args(["build", "--locked", "-j", "4", "--target-dir"])
+        .arg(dir.join("target"));
+    let profile = if pll {
+        cmd.args([
+            "--profile",
+            "pll80",
+            "--features",
+            "pll80",
+            "--bin",
+            "blinky",
+        ]);
+        "pll80"
+    } else {
+        cmd.args(["--release", "--bins"]);
+        "release"
+    };
+    run_step(&mut cmd);
+    Some(dir.join("target/thumbv7em-none-eabihf").join(profile))
+}
+
+pub struct L476HalElfs {
+    pub irq_button: Vec<u8>,
+    pub serial: Vec<u8>,
+    pub serial_dma_us2: Vec<u8>,
+    pub pll_config: Vec<u8>,
+    pub pwm: Vec<u8>,
+}
+
+pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
+    let dir = build_l476_bins(manifest_dir, "firmware-hal", false)?;
+    Some(L476HalElfs {
+        irq_button: read_elf(&dir.join("irq_button")),
+        serial: read_elf(&dir.join("serial")),
+        serial_dma_us2: read_elf(&dir.join("serial_dma_us2")),
+        pll_config: read_elf(&dir.join("pll_config")),
+        pwm: read_elf(&dir.join("pwm")),
+    })
+}
+
+pub struct L476EmbassyElfs {
+    pub blinky: Vec<u8>,
+    pub blinky_pll: Vec<u8>,
+    pub button_exti: Vec<u8>,
+    pub usart: Vec<u8>,
+    pub usart_dma: Vec<u8>,
+}
+
+pub fn build_l476_embassy(manifest_dir: &str) -> Option<L476EmbassyElfs> {
+    let dir = build_l476_bins(manifest_dir, "firmware-embassy", false)?;
+    let pll = build_l476_bins(manifest_dir, "firmware-embassy", true)?;
+    Some(L476EmbassyElfs {
+        blinky: read_elf(&dir.join("blinky")),
+        blinky_pll: read_elf(&pll.join("blinky")),
+        button_exti: read_elf(&dir.join("button_exti")),
+        usart: read_elf(&dir.join("usart")),
+        usart_dma: read_elf(&dir.join("usart_dma")),
+    })
+}
+
+fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathBuf> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf rust-std for STM32F4 firmware");
+        return None;
+    }
+    let dir = cm4f_firmware_dir(manifest_dir, board, fixture);
     if fixture == "firmware-hal"
         && !dir
             .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")

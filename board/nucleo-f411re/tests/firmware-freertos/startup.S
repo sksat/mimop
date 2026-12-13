@@ -1,4 +1,7 @@
 #include <spare_irq.h>
+#ifndef HIGH_IRQ
+#define HIGH_IRQ 84
+#endif
 .syntax unified
 .cpu cortex-m4
 .fpu fpv4-sp-d16
@@ -16,7 +19,7 @@
 .rept 47
 .if irq == LOW_IRQ
 .word LOW_HANDLER
-.elseif irq == 84
+.elseif irq == HIGH_IRQ
 .word SPI4_IRQHandler
 .else
 .word 0

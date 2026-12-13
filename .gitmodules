@@ -38,3 +38,7 @@
 	path = third_party/stm32g0xx-hal
 	url = https://github.com/stm32-rs/stm32g0xx-hal.git
 	shallow = true
+[submodule "third_party/stm32l4xx-hal"]
+	path = third_party/stm32l4xx-hal
+	url = https://github.com/stm32-rs/stm32l4xx-hal.git
+	shallow = true

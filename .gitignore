@@ -9,6 +9,8 @@ board/nucleo-f411re/tests/firmware-embassy/target/
 board/nucleo-f446re/tests/firmware-embassy/target/
 board/nucleo-g071rb/tests/firmware-hal/target/
 board/nucleo-g071rb/tests/firmware-embassy/target/
+board/nucleo-l476rg/tests/firmware-hal/target/
+board/nucleo-l476rg/tests/firmware-embassy/target/
 board/blue-pill/tests/firmware-hal/target/
 board/blue-pill/tests/firmware-embassy/target/
 
