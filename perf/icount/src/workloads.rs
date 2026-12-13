@@ -623,6 +623,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m7_asm",
         Path::StepOne,
     ),
+    (
+        "stm32h743",
+        "fp64_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(90.0),
+    ),
     // PLL1 at 400 MHz, with SysTick waking WFI every millisecond.
     (
         "stm32h743",

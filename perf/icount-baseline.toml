@@ -384,6 +384,12 @@ ticks = 2000000
 ir = 107006
 firmware = "8ca531009ce43729"
 
+# Placeholder until the pinned container measures Callgrind Ir.
+[workloads."stm32h743/fp64_loop/run_until"]
+ticks = 2000000
+ir = 0
+firmware = "649a17eb665752ed"
+
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
 ir = 2217929
