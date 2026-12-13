@@ -34,6 +34,7 @@ impl Stm32l476Bus {
         self.power = PowerState::Run;
         if stopped {
             self.rcc.wake();
+            self.dirty.rcc = true;
             self.refresh_serial();
             self.refresh_timers();
             self.check_limits();
@@ -84,6 +85,10 @@ impl Stm32l476Bus {
     }
     pub(super) fn advance_stop(&mut self, now: Tick) -> bool {
         let due = self.stop_deadline().is_some_and(|t| t <= now);
+        if due {
+            self.dirty.serial.fill(true);
+            self.dirty.rcc = true;
+        }
         let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);
         self.pwr.skip_stop(now.0 - self.now.0);
         for t in &mut self.tim {

@@ -48,3 +48,19 @@ fn a_pulse_between_instructions_latches_pending() {
     }
     assert_eq!(s.cpu_read32(EXTI_BASE + 20), Ok(1));
 }
+
+#[test]
+fn held_exti_repends_until_pr_is_cleared() {
+    // DDI 0403E B1.5.5. ICPR alone cannot release a held line.
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(EXTI_BASE, 1).unwrap();
+    s.cpu_write32(EXTI_BASE + 16, 1).unwrap();
+    for held in [true, true, false] {
+        if !held {
+            s.cpu_write32(EXTI_BASE + 20, 1).unwrap();
+        }
+        s.cpu_write32(0xe000_e280, 1 << 6).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.cpu_read32(0xe000_e200).unwrap() & (1 << 6) != 0, held);
+    }
+}

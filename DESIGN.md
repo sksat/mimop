@@ -1558,6 +1558,8 @@ F446 の新しい workload は busy_loop `run_until` 102.45 Ir/tick、`step_one`
 - `essiun-st-ip` の `gpio`、`usart_v2`、`tim` を共有する。既存 SoC の保存バイト列を変えないため、GPIO の ASCR は L476 の bus が保持する。EXTI は 2 bank のマスク、SYSCFG_EXTICR、GPIO の PR1 と直結の serial wake line を扱うため SoC 内に置く。USART1〜3 と LPUART1 は RCC_CCIPR で選んだクロックと pad の AF に従う。TIM2〜7 のうち TIM2 / 5 は 32 bit、TIM6 / 7 は基本タイマである。
 - DMA1 / 2 は各 7 channel で、`essiun-st-ip` の `dma_channel` と `dma_cselr` を使う。CSELR の 4 bit ごとの選択値を周辺の要求線に対応付ける表は SoC の `dma_map` に置く (RM0351 §11)。C_S=0 も有効な選択値なので、未接続の組み合わせと区別する。USART2 の RX / TX は DMA1 の channel 6 / 7 で、いずれも C_S=2 を使う。
 
+**実行ループ**　flash と SRAM は MMIO のデコード前にアドレス範囲で判定する。命令キャッシュは実メモリの半語と照合するので、SRAM2 のどちらの窓から書いても古い命令は使わない。IRQ は変化し得る周辺だけを再評価し、NVIC は保持中のレベルから再度 pending にする。副作用のないポーリングは、読み値が一定と証明できる期限まで周回単位で早送りする。通常の sleep 中は、ホスト操作やイベントがなければ実行区間の切れ目で起床判定を繰り返さない。
+
 **低消費電力モード**　SCR.SLEEPDEEP を設定して WFI / WFE で眠るとき、PWR_CR1.LPMS に応じて SoC の電源状態を Stop0 / 1 / 2 にする。仮想時間の単位は移行直前の HCLK 周期に保つ。`run_until` は次の有効なイベントまたは指定時刻まで進む。SysTick、APB タイマ、DMA、クロックが止まったシリアル転送は進めず、復帰時刻を起点に残り時間から再開する。停止中の経過分をまとめて実行することはない。
 
 GPIO EXTI の割り込みやイベントに加え、UESM を設定した受信器は LSE または HSI16 の要求で動作し、WUS で start bit または RXNE を選べる。Stop0 / 1 は USART1〜3 と LPUART1、Stop2 は LPUART1 のみがシリアル復帰に対応する。復帰時は RCC_CFGR.STOPWUCK に従って従前の range の MSI または HSI16 を選び、PLL は停止する。発振器と電源の再起動時間は 0 とする。LPR 中の Stop2、Standby、Shutdown は未対応として停止する。
@@ -1582,7 +1584,11 @@ RCC_PLLCFGR は PLL 動作中も出力ごとの有効ビットを書き換えら
 
 **第 4 段階の E2E**　FreeRTOS-Kernel の `portable/GCC/ARM_CM4F` と F411 のタスク群を使う。HSI16、1 kHz SysTick、USART2 と SRAM2 の別名領域に置く検査用データを L476 用に設定した。周辺から割り込みが来ない I2C3_EV / I2C3_ER (IRQ 72 / 73) をソフトウェアで保留にし、BASEPRI による実行順を調べる。キュー、通知、ソフトウェアタイマ、浮動小数点レジスタの保存と遅延スタック、LD2、UART の出力、受信割り込み中の保存と復元も検査する。
 
-icount は busy_loop、call_loop、hello_sleep、40,000 tick ごとにホストが B1 を押す stop2_wake に加え、freertos、embassy_blinky、受信をポーリングする hal_serial の run_until を使う。性能値は pinned container で計測して追記する。
+icount は busy_loop、call_loop、hello_sleep、40,000 tick ごとにホストが B1 を押す stop2_wake に加え、freertos、embassy_blinky、受信をポーリングする hal_serial の run_until を使う。
+
+性能 (Callgrind、pinned container、Ir / tick、2026-12-13): 最初の実装は busy_loop `run_until` 110.69、`step_one` 268.42、call_loop 561.38、hello_sleep 3.74、stop2_wake 13.33、freertos 20.69、embassy_blinky 0.94、hal_serial 421.62 だった。flash / SRAM への access が毎回 MMIO の region decode と probe を通り、IRQ line を境界ごとに全 source から標本化していたためである (call_loop の `Stm32l476Bus::decode` が 10.6%、freertos の `sample_irq_lines` が NVIC と USART で計 24%)。上の実行ループの構造変更で busy_loop `run_until` 92.38、`step_one` 252.42、call_loop 418.05、hello_sleep 1.86、stop2_wake 5.61、freertos 12.14、embassy_blinky 0.23、hal_serial 276.77 にした。call_loop の残りは共有の `CpuBus::write` / `probe` / `read_inner` (計 24%) で、G071 (227.99) のように CPU bus view の前で SRAM を直接扱う変更は Mainline 共有層の作業として残す。hal_serial は関数呼び出しと stack 書き込みを含む polling loop なので poll fast-forward の証明対象にならない。基準値は `perf/icount-baseline.toml` にまだ加えていない。
+
+L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run_until` で +3.9% (101.86 → 105.86、102.45 → 106.46)、`step_one` で +1.7% 増える。共有 crate の変更だけを含む commit (`essiun-icount` に L476 を加える前) では値は変わらず、増分は F411 の `run_slices` に inline された `decode_cache.rs` (+4.8M Ir) と `bool.rs` (+3.2M Ir) に出る。Mainline の generic code の instance が増えて LLVM の inline 判断が変わった codegen の副作用で、emulator の処理量は変わっていない。局所的な inline 指定では直さず、F411 系の fused loop を構造的に見直す際に扱う。
 
 ## 11. CLI ツール
 

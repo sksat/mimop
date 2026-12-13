@@ -99,3 +99,111 @@ fn stop0_pll_restart() {
     assert_eq!(s.sys_clk_hz(), 4000000);
     assert_eq!(s.cpu_read32(RCC_BASE).unwrap() & 0x03000000, 0);
 }
+
+#[test]
+fn sram2_code_tracks_stores_through_either_window() {
+    // RM0351 §2. Both windows name the same final word of SRAM2.
+    let mut s = common::program(&[0xe7fe]);
+    let a = SRAM2_BASE + SRAM2_SIZE - 4;
+    let b = SRAM2_ALIAS_BASE + SRAM2_SIZE - 4;
+    for (pc, store) in [(a, b), (b, a)] {
+        s.cpu_mut().set_pc(pc);
+        for imm in 1..=3 {
+            s.cpu_write32(store, 0xe7fd_2000 | imm).unwrap();
+            s.run_until(Tick(s.current_tick().0 + 8));
+            assert_eq!(s.cpu().r[0], imm);
+            assert_eq!(s.cpu().pc(), pc);
+        }
+    }
+}
+
+#[test]
+fn polling_without_interrupts_observes_the_first_timer_transition() {
+    // RM0351 TIM6. PSC is buffered until UG, UIF can rise with UIE clear.
+    for off in [16, 36] {
+        let mut s = common::program(&[0x6801, 0x2900, 0xd0fc, 0xe7fe]);
+        s.cpu_mut().r[0] = TIM6_BASE + off;
+        s.cpu_write32(RCC_BASE + 0x58, 1 << 4).unwrap();
+        for (reg, v) in [(40, 63), (44, 2), (20, 1), (16, 0), (0, 1)] {
+            s.cpu_write32(TIM6_BASE + reg, v).unwrap();
+        }
+        let mut b = s.fork().unwrap();
+        for end in [62, 67, 191, 196] {
+            while s.current_tick() < Tick(end) {
+                assert!(s.step_one());
+            }
+            b.run_until(Tick(end));
+            assert!(
+                s.save_state().unwrap() == b.save_state().unwrap(),
+                "{off} at {end}"
+            );
+        }
+        assert!(b.poll_ff_ticks() > 0);
+        assert_eq!(b.cpu().r[1], 1);
+    }
+}
+
+#[test]
+fn sliced_wfe_rechecks_host_edges_and_exact_deadlines() {
+    use essiun_stm32l476::gpio::PortId;
+    let mut s = common::program(&[0xbf20, 0x2001, 0xbf30, 0xe7fe]);
+    s.cpu_mut().primask = true;
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 1),
+        (GPIOA_BASE, 0),
+        (EXTI_BASE + 4, 1),
+        (EXTI_BASE + 8, 1),
+        (0xe000_e014, 99),
+        (0xe000_e010, 7),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    let mut b = s.fork().unwrap();
+    for end in [1, 5, 20, 50, 51, 52, 99, 100, 101] {
+        if end == 51 {
+            for x in [&mut s, &mut b] {
+                x.bus_mut().set_external(PortId::A, 0, Some(true));
+            }
+        }
+        while s.current_tick() < Tick(end) {
+            assert!(s.step_one());
+        }
+        b.run_until(Tick(end));
+        assert!(
+            s.save_state().unwrap() == b.save_state().unwrap(),
+            "tick {end}"
+        );
+    }
+    assert_eq!(b.cpu().r[0], 1);
+    assert!(!b.is_sleeping());
+}
+
+#[test]
+fn usart_isr_laps_stop_for_rxne_and_rdr_clears_the_line() {
+    use essiun_stm32l476::usart::UsartId;
+    // RM0351 USART_ISR.RXNE is stable until frame completion or RDR access.
+    let mut s = common::program(&[0x6801, 0x0689, 0xd5fc, 0x6882, 0xe7fe]);
+    s.cpu_mut().r[0] = USART2_BASE + 0x1c;
+    s.cpu_write32(RCC_BASE + 0x58, 1 << 17).unwrap();
+    s.cpu_write32(USART2_BASE + 12, 32).unwrap();
+    s.cpu_write32(USART2_BASE, 0x25).unwrap();
+    assert!(
+        s.bus_mut()
+            .usart_mut(UsartId::Usart2)
+            .push_rx(0x5a, Tick(100))
+    );
+    let mut b = s.fork().unwrap();
+    for end in [419, 420, 430] {
+        while s.current_tick() < Tick(end) {
+            assert!(s.step_one());
+        }
+        b.run_until(Tick(end));
+        assert!(
+            s.save_state().unwrap() == b.save_state().unwrap(),
+            "tick {end}"
+        );
+        assert_eq!(b.snapshot().scs.nvic_line[1] & (1 << 6) != 0, end == 420);
+    }
+    assert_eq!(b.cpu().r[2], 0x5a);
+    assert!(b.poll_ff_ticks() > 300);
+}

@@ -218,11 +218,18 @@ impl Stm32l476System {
     }
 
     fn skip_sleep(&mut self, limit: Tick) {
-        let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
-        let before = self.tick.0;
-        let end = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
-        self.path_counters.record_sleep(end.0 - before);
-        self.advance_sleep(end);
+        let peripheral = self.bus.next_event().map_or(u64::MAX, |t| t.0);
+        let due = peripheral.min(self.scs.systick_deadline());
+        let end = Tick(limit.0.min(due));
+        self.path_counters.record_sleep(end.0 - self.tick.0);
+        // A host slice ending strictly before the next event cannot wake
+        // ordinary sleep. Stop still needs clock gating and DWT accounting.
+        if end.0 < due && !self.bus.power.stopped() {
+            self.tick = end;
+            self.bus.set_now(end);
+        } else {
+            self.advance_sleep(end);
+        }
     }
     fn advance_sleep(&mut self, end: Tick) {
         if self.bus.power.stopped() {
@@ -239,7 +246,9 @@ impl Stm32l476System {
         self.bus.set_now(self.tick);
         let mut resumed = false;
         while self.tick < limit && self.halt.is_none() {
-            if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
+            // Sleep entry and event deadlines already arbitrate wakeup.
+            // Host changes invalidate that decision through boundary_dirty.
+            if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.bus.power.stopped()) {
                 self.service_boundary();
                 if self.halt.is_some() {
                     break;

@@ -1,6 +1,12 @@
 //! STM32L476.svd interrupt positions. Slot 79 is reserved.
 use essiun_stm32_mainline::nvic::NvicGeometry;
 pub const IRQ_COUNT: usize = 83;
+/// Positions the SoC drives directly; `IRQ_NAMES` pins them to the SVD.
+pub mod irq {
+    pub const RCC: usize = 5;
+    pub const EXTI_GPIO: [usize; 7] = [6, 7, 8, 9, 10, 23, 40];
+    pub const USART: [usize; 4] = [37, 38, 39, 70];
+}
 pub const IMPLEMENTED: [u32; 3] = [!0, !0, 0x77fff];
 pub const IRQ_NAMES: [Option<&str>; IRQ_COUNT] = [
     Some("WWDG"),
@@ -103,3 +109,31 @@ impl NvicGeometry for Stm32l476Irqs {
 pub type Nvic = essiun_stm32_mainline::nvic::Nvic<Stm32l476Irqs>;
 /// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
 pub type NvicState = essiun_stm32_mainline::nvic::NvicState<Stm32l476Irqs>;
+
+#[cfg(test)]
+mod tests {
+    use super::{IRQ_NAMES, irq};
+
+    #[test]
+    fn driven_positions_match_svd_names() {
+        assert_eq!(IRQ_NAMES[irq::RCC], Some("RCC"));
+        let exti = [
+            "EXTI0",
+            "EXTI1",
+            "EXTI2",
+            "EXTI3",
+            "EXTI4",
+            "EXTI9_5",
+            "EXTI15_10",
+        ];
+        for (i, name) in irq::EXTI_GPIO.into_iter().zip(exti) {
+            assert_eq!(IRQ_NAMES[i], Some(name));
+        }
+        for (i, name) in irq::USART
+            .into_iter()
+            .zip(["USART1", "USART2", "USART3", "LPUART1"])
+        {
+            assert_eq!(IRQ_NAMES[i], Some(name));
+        }
+    }
+}

@@ -29,6 +29,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn write_dma(&mut self, d: usize, off: u32, v: u32, lanes: u32) {
+        self.dirty.dma = true;
         if off == OFFSET {
             self.cselr[d].write(v, lanes);
             for ch in 0..7 {
@@ -115,7 +116,9 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
     fn write(&mut self, address: u32, n: usize, v: u32) -> Result<(), DmaPortError> {
         self.write(address, width(n), v).map_err(|_| DmaPortError)
     }
-    fn dma_irq_dirty(&mut self) {}
+    fn dma_irq_dirty(&mut self) {
+        self.dirty.dma = true;
+    }
     fn transfer_complete(&mut self, _: usize, _: usize) {}
 }
 

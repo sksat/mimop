@@ -56,6 +56,7 @@ impl Stm32l476System {
         &self.cpu
     }
     pub fn cpu_mut(&mut self) -> &mut CpuState {
+        self.boundary_dirty = true;
         &mut self.cpu
     }
     pub fn fault_policy(&self) -> FaultPolicy {
@@ -137,6 +138,7 @@ impl Stm32l476System {
         &self.scs
     }
     pub fn scs_mut(&mut self) -> &mut Scs {
+        self.bus.invalidate_lines();
         self.boundary_dirty = true;
         &mut self.scs
     }

@@ -1,5 +1,7 @@
 //! RM0351 Rev 9 §2 bus fabric. All SRAM paths use the same physical offset.
 mod dma;
+mod irq;
+use irq::Dirty;
 mod power;
 mod serial;
 mod timers;
@@ -46,6 +48,8 @@ pub struct Stm32l476Bus {
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     unsupported: Option<String>,
+    #[serde(skip, default = "Dirty::all")]
+    dirty: Dirty,
     #[serde(skip)]
     deadline: Cell<Option<Option<Tick>>>,
 }
@@ -107,6 +111,7 @@ impl Stm32l476Bus {
             usart: UsartId::ALL.map(Usart::new),
             pin_tx: Default::default(),
             unsupported: None,
+            dirty: Dirty::all(),
             deadline: Cell::new(None),
         };
         bus.refresh_serial();
@@ -166,6 +171,7 @@ impl Stm32l476Bus {
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
+        self.dirty.serial[id.index()] = true;
         let u = &mut self.usart[id.index()];
         u.sync(self.now);
         u
@@ -217,6 +223,7 @@ impl Stm32l476Bus {
             self.rcc.sync(t);
             self.pwr.sync(t);
             for u in &mut self.usart {
+                self.dirty.serial[u.id().index()] |= u.next_event().is_some_and(|due| due <= t);
                 u.sync(t);
             }
             self.route_tx();
@@ -224,6 +231,7 @@ impl Stm32l476Bus {
                 self.service_dma();
             }
             if clock_event {
+                self.dirty.rcc = true;
                 self.refresh_serial();
                 if self.clocks() != clocks {
                     self.check_limits();
@@ -247,33 +255,16 @@ impl Stm32l476Bus {
         self.deadline.set(None);
     }
     fn sample_exti(&mut self, rebase: bool) {
+        let pending = self.exti.read(crate::exti::reg::PR1);
         self.exti.sample(
             self.syscfg
                 .levels(self.gpio.each_ref().map(GpioPort::pad_levels)),
             rebase,
         );
-    }
-    pub(crate) fn sample_io_lines(&self, nvic: &mut Nvic) {
-        for irq in [6, 7, 8, 9, 10, 23, 40] {
-            nvic.set_line(irq, self.exti_irq(irq));
-        }
-        for id in TimId::ALL {
-            nvic.set_line(
-                id.irq(),
-                self.rcc.gate(APB1ENR1, id as u8) && self.tim(id).irq(),
-            );
-        }
-        self.sample_dma(nvic);
-        for (u, irq) in self.usart.iter().zip([37, 38, 39, 70]) {
-            let unmasked = self.exti.read(crate::exti::reg::IMR1) & u.id().exti_mask() != 0;
-            nvic.set_line(
-                irq,
-                (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq()),
-            );
-        }
-        nvic.set_line(5, self.rcc.read(CIER) & self.rcc.read(CIFR) != 0);
+        self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);
     }
     fn refresh_serial(&mut self) {
+        self.dirty.serial.fill(true);
         self.bind_serial_clocks(true);
     }
     fn clocks(&self) -> (u32, u32) {
@@ -288,6 +279,8 @@ impl Stm32l476Bus {
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
         self.rcc.sync(self.now);
         let clocks = self.clocks();
+        self.dirty.rcc = true;
+        self.dirty.dma |= matches!(off, AHB1ENR | AHB1RSTR);
         self.rcc.write(off, v, lanes);
         if let Some(reason) = self.rcc.take_error() {
             self.unsupported = Some(reason.into());
@@ -387,6 +380,7 @@ impl RestoreState for Stm32l476Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.invalidate_lines();
         self.deadline.set(None);
         for t in &mut self.tim {
             t.rebuild_caches();

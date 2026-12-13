@@ -52,16 +52,23 @@ impl Stm32l476Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self) {
-        for (t, req) in self.tim.iter_mut().zip(&mut self.timer_requests) {
+        for (i, (t, req)) in self
+            .tim
+            .iter_mut()
+            .zip(&mut self.timer_requests)
+            .enumerate()
+        {
             if events(t) == 0 {
-                t.sync(self.now);
+                self.dirty.tim[i] |= t.sync(self.now);
             } else {
                 let flags = t.sync_events(self.now);
+                self.dirty.tim[i] |= flags != 0;
                 *req |= pulses(t, flags);
             }
         }
     }
     pub(super) fn refresh_timers(&mut self) {
+        self.dirty.tim.fill(true);
         for id in TimId::ALL {
             let i = id.index();
             self.tim[i].set_clock(
@@ -75,6 +82,7 @@ impl Stm32l476Bus {
     pub(super) fn write_timer(&mut self, id: TimId, off: u32, v: u32, lanes: u32) {
         let i = id.index();
         let t = &mut self.tim[i];
+        self.dirty.tim[i] = true;
         if let Some(reason) = t.write(off, v, lanes, self.now) {
             self.unsupported = Some(format!("STM32L476 TIM{} {reason}", i + 2));
         }
@@ -125,6 +133,7 @@ impl Stm32l476Bus {
                         continue;
                     }
                     let captured = t.capture_events(ch, high, self.now);
+                    self.dirty.tim[i] |= captured != 0;
                     self.timer_requests[i] |= pulses(t, u32::from(captured) << 1);
                 }
             }
