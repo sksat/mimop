@@ -386,8 +386,8 @@ firmware = "8ca531009ce43729"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 2105287
-firmware = "1e461caaa6dd3f3c"
+ir = 2217929
+firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
 ticks = 2000000
