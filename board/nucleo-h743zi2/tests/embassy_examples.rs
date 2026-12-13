@@ -17,89 +17,178 @@ use essiun_testkit::{
 };
 use std::sync::OnceLock;
 
-const PIN_BLINKY: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "e471047cf62a4ca8",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[
-        ("edge_0", 2209),
-        ("edge_1", 642956),
-        ("edge_2", 1283543),
-        ("edge_3", 1924124),
-        ("uptime_0", 0),
-        ("uptime_1", 10009),
-        ("uptime_2", 20019),
-        ("uptime_3", 30029),
-        ("sleep_ff_ticks", 1961303),
-    ],
-}];
+const PIN_BLINKY: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "64dbcfb698102237",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("edge_0", 2209),
+            ("edge_1", 642956),
+            ("edge_2", 1283543),
+            ("edge_3", 1924124),
+            ("uptime_0", 0),
+            ("uptime_1", 10009),
+            ("uptime_2", 20019),
+            ("uptime_3", 30029),
+            ("sleep_ff_ticks", 1961303),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "e471047cf62a4ca8",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("edge_0", 2209),
+            ("edge_1", 642956),
+            ("edge_2", 1283543),
+            ("edge_3", 1924124),
+            ("uptime_0", 0),
+            ("uptime_1", 10009),
+            ("uptime_2", 20019),
+            ("uptime_3", 30029),
+            ("sleep_ff_ticks", 1961303),
+        ],
+    },
+];
 
-const PIN_BLINKY480: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "359c9331db8beb02",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[
-        ("edge_0", 2553),
-        ("edge_1", 4807259),
-        ("edge_2", 9611806),
-        ("edge_3", 14416347),
-        ("uptime_0", 0),
-        ("uptime_1", 10009),
-        ("uptime_2", 20019),
-        ("uptime_3", 30029),
-        ("sleep_ff_ticks", 14453183),
-    ],
-}];
+const PIN_BLINKY480: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "db415be99a5ff52d",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("edge_0", 2553),
+            ("edge_1", 4807259),
+            ("edge_2", 9611806),
+            ("edge_3", 14416347),
+            ("uptime_0", 0),
+            ("uptime_1", 10009),
+            ("uptime_2", 20019),
+            ("uptime_3", 30029),
+            ("sleep_ff_ticks", 14453183),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "359c9331db8beb02",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("edge_0", 2553),
+            ("edge_1", 4807259),
+            ("edge_2", 9611806),
+            ("edge_3", 14416347),
+            ("uptime_0", 0),
+            ("uptime_1", 10009),
+            ("uptime_2", 20019),
+            ("uptime_3", 30029),
+            ("sleep_ff_ticks", 14453183),
+        ],
+    },
+];
 
-const PIN_BUTTON_EXTI: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "b8943adc073aa3cb",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[
-        ("edge_0", 100267),
-        ("edge_1", 300267),
-        ("uptime_0", 1525),
-        ("uptime_1", 4638),
-        ("sleep_ff_ticks", 495051),
-    ],
-}];
+const PIN_BUTTON_EXTI: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "f2451badf1f867f9",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("edge_0", 100267),
+            ("edge_1", 300267),
+            ("uptime_0", 1525),
+            ("uptime_1", 4638),
+            ("sleep_ff_ticks", 495051),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "b8943adc073aa3cb",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("edge_0", 100267),
+            ("edge_1", 300267),
+            ("uptime_0", 1525),
+            ("uptime_1", 4638),
+            ("sleep_ff_ticks", 495051),
+        ],
+    },
+];
 
-const PIN_USART: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "6fc2c1a0ff5f4fb0",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[
-        ("frame_0", 13172),
-        ("frame_1", 18732),
-        ("frame_2", 24292),
-        ("frame_3", 29852),
-        ("frame_4", 35412),
-        ("frame_5", 40972),
-        ("frame_6", 46532),
-        ("frame_7", 111185),
-        ("frame_8", 161191),
-        ("uptime_0", 0),
-        ("uptime_1", 1617),
-        ("uptime_2", 2380),
-        ("sleep_ff_ticks", 0),
-    ],
-}];
+const PIN_USART: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "5471d14b8dbf75f7",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("frame_0", 13172),
+            ("frame_1", 18732),
+            ("frame_2", 24292),
+            ("frame_3", 29852),
+            ("frame_4", 35412),
+            ("frame_5", 40972),
+            ("frame_6", 46532),
+            ("frame_7", 111185),
+            ("frame_8", 161191),
+            ("uptime_0", 0),
+            ("uptime_1", 1617),
+            ("uptime_2", 2380),
+            ("sleep_ff_ticks", 0),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "6fc2c1a0ff5f4fb0",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("frame_0", 13172),
+            ("frame_1", 18732),
+            ("frame_2", 24292),
+            ("frame_3", 29852),
+            ("frame_4", 35412),
+            ("frame_5", 40972),
+            ("frame_6", 46532),
+            ("frame_7", 111185),
+            ("frame_8", 161191),
+            ("uptime_0", 0),
+            ("uptime_1", 1617),
+            ("uptime_2", 2380),
+            ("sleep_ff_ticks", 0),
+        ],
+    },
+];
 
-const PIN_USART_DMA: &[KnownBuild<'_>] = &[KnownBuild {
-    fingerprint: "3e620e098d1df719",
-    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
-    values: &[
-        ("frame_0", 14023),
-        ("frame_1", 19583),
-        ("frame_2", 25143),
-        ("frame_3", 30703),
-        ("frame_4", 36263),
-        ("frame_5", 41823),
-        ("frame_6", 47383),
-        ("frame_7", 111873),
-        ("frame_8", 161873),
-        ("uptime_0", 0),
-        ("uptime_1", 1617),
-        ("uptime_2", 2410),
-        ("sleep_ff_ticks", 188790),
-    ],
-}];
+const PIN_USART_DMA: &[KnownBuild<'_>] = &[
+    KnownBuild {
+        fingerprint: "a6f75a70ecd1c873",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), CI CARGO_HOME=/home/runner/.cargo",
+        values: &[
+            ("frame_0", 14023),
+            ("frame_1", 19583),
+            ("frame_2", 25143),
+            ("frame_3", 30703),
+            ("frame_4", 36263),
+            ("frame_5", 41823),
+            ("frame_6", 47383),
+            ("frame_7", 111873),
+            ("frame_8", 161873),
+            ("uptime_0", 0),
+            ("uptime_1", 1617),
+            ("uptime_2", 2410),
+            ("sleep_ff_ticks", 188790),
+        ],
+    },
+    KnownBuild {
+        fingerprint: "3e620e098d1df719",
+        toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
+        values: &[
+            ("frame_0", 14023),
+            ("frame_1", 19583),
+            ("frame_2", 25143),
+            ("frame_3", 30703),
+            ("frame_4", 36263),
+            ("frame_5", 41823),
+            ("frame_6", 47383),
+            ("frame_7", 111873),
+            ("frame_8", 161873),
+            ("uptime_0", 0),
+            ("uptime_1", 1617),
+            ("uptime_2", 2410),
+            ("sleep_ff_ticks", 188790),
+        ],
+    },
+];
 
 fn firmware() -> Option<&'static H743EmbassyElfs> {
     static FW: OnceLock<Option<H743EmbassyElfs>> = OnceLock::new();
