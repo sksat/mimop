@@ -54,8 +54,14 @@ On Blue Pill, **RESET** asserts NRST. There is no user button. The PC13
 LED lights when the pin drives low. UART0 is the USART1 console on PA9 TX
 and PA10 RX, which uses an external USB-serial adapter on hardware.
 UART1 uses USART2 on PA2/PA3 and UART2 uses USART3 on PB10/PB11 (TX/RX).
-The interrupt echo sample starts silently. Send text on UART0 for an echo
-or drive A0 (PA0) low to toggle the LED.
+
+The Blue Pill samples use UART0.
+
+- **PC13 blink and hello** prints `hello, blue pill` and toggles the LED every 250 ms.
+- **Interrupt UART echo** starts silently. Send text for an echo or drive A0 (PA0) low to toggle the LED.
+- **ADC monitor** (`bluepill-adc`) prints a 12-bit reading such as `A0=0x7ff` every 250 ms.
+  Move the A0 slider labeled **ADC1_IN0 (PA0)** in **Analog inputs**. The LED lights at `0x800` and above.
+- **FreeRTOS demo** prints task and queue events. Send three bytes to see the counters and `DONE`.
 
 **Recorded inputs** lists every input the emulator received since the
 firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART bytes you sent.
@@ -263,4 +269,4 @@ storage is available.
 
 The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. The browser's QuickJS stack limit is 64 KiB instead of the CLI's 1 MiB (on wasm the larger limit is not enforced and the host stack overflows first), so too-deep recursion fails with the same `ScriptError` at a smaller depth. `Math` transcendental functions use the pure-Rust `libm` crate in both builds; the `**` operator still uses QuickJS's C `pow` and can differ in the last bit. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).
 
-`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2 and both XIAO boards. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).
+`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, and Blue Pill. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).

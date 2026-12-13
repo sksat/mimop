@@ -1,3 +1,4 @@
+import type { Stm32Profile } from "./boardProfile";
 import type { BoardConfig } from "./Renderer";
 
 const pins: Pick<BoardConfig, "leftPins" | "rightPins" | "bottomPins"> = {
@@ -28,16 +29,16 @@ const pins: Pick<BoardConfig, "leftPins" | "rightPins" | "bottomPins"> = {
     { pin: 2, label: "G", color: "gnd" },
     { pin: 3, label: "3V3", color: "pwr" },
     { pin: 4, label: "R", color: "sys" },
-    { pin: 5, label: "B11", color: "gpio", gpio: 27 },
-    { pin: 6, label: "B10", color: "gpio", gpio: 26 },
+    { pin: 5, label: "B11/RX3", color: "uart", gpio: 27 },
+    { pin: 6, label: "B10/TX3", color: "uart", gpio: 26 },
     { pin: 7, label: "B1", color: "adc", gpio: 17 },
     { pin: 8, label: "B0", color: "adc", gpio: 16 },
     { pin: 9, label: "A7", color: "adc", gpio: 7 },
     { pin: 10, label: "A6", color: "adc", gpio: 6 },
     { pin: 11, label: "A5", color: "adc", gpio: 5 },
     { pin: 12, label: "A4", color: "adc", gpio: 4 },
-    { pin: 13, label: "A3", color: "adc", gpio: 3 },
-    { pin: 14, label: "A2", color: "adc", gpio: 2 },
+    { pin: 13, label: "A3/RX2", color: "uart", gpio: 3 },
+    { pin: 14, label: "A2/TX2", color: "uart", gpio: 2 },
     { pin: 15, label: "A1", color: "adc", gpio: 1 },
     { pin: 16, label: "A0", color: "adc", gpio: 0 },
     { pin: 17, label: "C15", color: "gpio", gpio: 47 },
@@ -56,9 +57,11 @@ const pins: Pick<BoardConfig, "leftPins" | "rightPins" | "bottomPins"> = {
 export const BLUE_PILL = {
   boardName: "Blue Pill (STM32F103C8)",
   pins,
-  // DS5319 Table 5, LQFP48. The crystal pads remain bonded GPIOs.
+  // DS5319 Table 5, LQFP48.
   adcChannelGpio: [0, 1, 2, 3, 4, 5, 6, 7, 16, 17],
+  // The 8 MHz HSE crystal pads remain bonded GPIOs.
+  padLabels: { 48: "PD0 (OSC_IN)", 49: "PD1 (OSC_OUT)" },
   bonded(pin: number) {
     return Number.isInteger(pin) && pin >= 0 && (pin < 32 || (pin >= 45 && pin <= 49));
   },
-};
+} satisfies Stm32Profile;

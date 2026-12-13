@@ -151,7 +151,8 @@ for (const board of [
         await page.getByRole("button", { name: "B1 (user button)" }).click();
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("10", { timeout: 15000 });
       } else {
-        const expected = sample.id === "bluepill-freertos" ? /^A 1\nQ 1\nB 1\nA 2\n/
+        const expected = sample.id === "bluepill-adc" ? /A0=0x[0-9a-f]{3}\n/
+          : sample.id === "bluepill-freertos" ? /^A 1\nQ 1\nB 1\nA 2\n/
           : sample.id.endsWith("-freertos") ? /A 1/
           : sample.id.endsWith("-uart-irq") ? /IRQ ready/
           : sample.id === "rp2040-uart-echo"

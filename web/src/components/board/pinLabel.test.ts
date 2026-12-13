@@ -30,6 +30,6 @@ it("distinguishes G071 LPUART1 header pins from the USART2 VCP", () => {
 });
 
 it("uses Blue Pill header names and physical names for internal pads", () => {
-  expect([9, 13, 14, 18, 32, 45, 48, 49].map(pin => pinLabel("blue-pill", pin)))
-    .toEqual(["A9", "PA13", "PA14", "PB2", undefined, "C13", "PD0", "PD1"]);
+  expect([2, 3, 9, 13, 14, 18, 26, 27, 32, 45, 48, 49].map(pin => pinLabel("blue-pill", pin)))
+    .toEqual(["A2", "A3", "A9", "PA13", "PA14", "PB2", "B10", "B11", undefined, "C13", "PD0 (OSC_IN)", "PD1 (OSC_OUT)"]);
 });

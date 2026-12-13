@@ -20,22 +20,23 @@ for (const [board, id] of [
   ["blue-pill", "bluepill-blink"],
 ] as const) {
   if (!board || !id) continue;
-  const checkArt = board.startsWith("nucleo-") || board === "blue-pill";
+  const hasBoardArt = board.startsWith("nucleo-") || board === "blue-pill";
+  const checkSpeedAndEmbeddedElf = id === firstSample?.id;
   const sample = samples.find((entry) => entry.id === id);
   test.describe(board, () => {
     test.skip((!sample || !existsSync(path.join(firmwareDir, sample.file))) && !process.env.CI, "Build samples with pnpm build:samples");
     test("opens a sample link without running", async ({ page }) => {
-      await page.goto(`/#v=1&board=${board}&sample=${id}${checkArt ? "" : "&speed=0.5"}`);
-      if (checkArt) await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();
+      await page.goto(`/#v=1&board=${board}&sample=${id}${checkSpeedAndEmbeddedElf ? "&speed=0.5" : ""}`);
+      if (hasBoardArt) await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();
       await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
       await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
       await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
       await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
-      if (!checkArt) await expect(page.getByLabel("Speed")).toHaveValue("0.5");
+      if (checkSpeedAndEmbeddedElf) await expect(page.getByLabel("Speed")).toHaveValue("0.5");
     });
 
     for (const source of ["bundled sample", "embedded ELF"] as const) {
-      if (checkArt && source === "embedded ELF") continue;
+      if (!checkSpeedAndEmbeddedElf && source === "embedded ELF") continue;
       test(`shares a ${source} round trip`, async ({ page, context, browser }) => {
         if (!sample) throw Error(`Missing sample ${id}`);
         await page.goto("/");
@@ -55,7 +56,7 @@ for (const [board, id] of [
           const opened = await ctx.newPage();
           await opened.goto(url);
           await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
-          if (checkArt) await expect(opened.locator(`[data-board-art="${board}"]`)).toBeVisible();
+          if (hasBoardArt) await expect(opened.locator(`[data-board-art="${board}"]`)).toBeVisible();
           await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
           await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
           await expect(opened.getByRole("button", { name: "Run", exact: true })).toBeEnabled();

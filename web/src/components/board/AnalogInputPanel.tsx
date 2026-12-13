@@ -3,7 +3,7 @@ import type { Board } from "../../wasm";
 import type { BoardInputProps } from "./pinInput";
 import { CollapsibleInputList } from "./CollapsibleInputList";
 import { adcChannels, adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts, nextAnalogCommit } from "./adcInput";
-import { nucleo64Profile } from "./nucleo64";
+import { STM32_PROFILES } from "./stm32";
 
 function AnalogRow({ board, channel, input, disabledReasonId }: { board: Board; channel: number; input: BoardInputProps; disabledReasonId?: string }) {
   const applied = input.analog?.get(channel);
@@ -54,8 +54,8 @@ export function AnalogInputPanel({ board, input }: { board: Board; input?: Board
   const channels = adcChannels(input.caps);
   if (channels.length === 0) return null;
   const count = channels.filter((channel) => input.analog?.has(channel)).length;
-  // Blue Pill exposes every external ADC channel on the header, in one contiguous bank.
-  const arduino = nucleo64Profile(board)?.arduinoAdcChannels;
+  // Boards without an Arduino A-header list all channels in channel order.
+  const arduino = STM32_PROFILES[board]?.arduinoAdcChannels;
   const headerChannels = arduino ? arduino.filter((channel) => channels.includes(channel)) : channels;
   const moreChannels = arduino ? channels.filter((channel) => !arduino.includes(channel)) : [];
   return <CollapsibleInputList className="analog-input-list" summary={`Analog inputs${count ? ` (${count} set)` : ""}`} enabled={input.enabled} disabledReason={input.disabledReason}>

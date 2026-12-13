@@ -68,15 +68,19 @@ function f4Samples(board, prefix, script) {
 const freertosTargets = {
   "f4-freertos": {
     flags: ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"],
-    required: "v7e-m+fp/hard", port: "ARM_CM4F", dir: freertos,
+    required: "v7e-m+fp/hard", port: "ARM_CM4F",
+    // F446 shares the F411 sources but needs its own spare_irq.h first.
+    includes: item => [item.fixture ?? freertos, freertos],
   },
   "g071-freertos": {
     flags: ["-mcpu=cortex-m0plus", "-mthumb"],
-    required: "v6-m/nofp", port: "ARM_CM0", dir: g071Freertos,
+    required: "v6-m/nofp", port: "ARM_CM0",
+    includes: () => [g071Freertos],
   },
   "f103-freertos": {
     flags: ["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"],
-    required: "v7-m/nofp", port: "ARM_CM3", dir: f103Freertos,
+    required: "v7-m/nofp", port: "ARM_CM3",
+    includes: () => [f103Freertos],
   },
 };
 
@@ -183,6 +187,14 @@ const catalog = [
     title: "Blue Pill interrupt UART echo",
     description: "Starts silently. Send text on UART0 for a USART1 interrupt echo. Drive A0 (PA0) low to toggle the PC13 LED via EXTI0. Release A0 to let the pull-up restore it.",
     source: [f103 + "irq_demo.s", f103 + "f103.ld", f103 + "common.inc"],
+    recipe: "f103-asm",
+  },
+  {
+    id: "bluepill-adc",
+    boards: ["blue-pill"],
+    title: "Blue Pill ADC monitor",
+    description: "Move the A0 slider (ADC1_IN0 on PA0) in Analog inputs. UART0 prints the 12-bit reading every 250 ms. The PC13 LED lights at 0x800 and above.",
+    source: [f103 + "adc_monitor.s", f103 + "f103.ld", f103 + "common.inc"],
     recipe: "f103-asm",
   },
   {
@@ -328,11 +340,10 @@ try {
       ]);
       run("arm-none-eabi-ld", ["-T", src[2], startup, obj, "-o", elf]);
     } else if (target) {
-      const { flags, required, dir } = target;
+      const { flags, required } = target;
       const multilib = run("arm-none-eabi-gcc", [...flags, "-print-multi-directory"]).trim();
       if (!multilib.endsWith(required)) throw Error(`missing ARM ${required} multilib`);
-      // F446 shares the F411 sources but needs its own spare_irq.h first.
-      const includes = target.port === "ARM_CM0" ? [dir] : [item.fixture ?? dir, dir];
+      const includes = target.includes(item);
       const port = path.join(root, kernel, "portable/GCC", target.port);
       const sources = src.filter((file) => /\.[cSs]$/.test(file));
       const objects = sources.map((_, index) => path.join(temp, `${id}-${index}.o`));

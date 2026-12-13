@@ -1388,6 +1388,9 @@ mod tests {
             if name.starts_with("nucleo-") {
                 assert_eq!(caps["buttons"], serde_json::json!(["B1"]));
                 assert_eq!(caps["uartPorts"], 1);
+            } else if name == "blue-pill" {
+                assert_eq!(caps["buttons"], serde_json::json!([]));
+                assert_eq!(caps["uartPorts"], 7);
             }
             assert!(
                 caps["buttons"]
@@ -1931,7 +1934,7 @@ mod tests {
         };
     }
 
-    fn check_nucleo_hello(name: &str, elf: &[u8], banner: &[u8]) {
+    fn check_stm32_hello(name: &str, elf: &[u8], banner: &[u8]) {
         let mut sys = WebSystem::new(name).unwrap();
         sys.load_elf(elf).unwrap();
         let mut edges = 0;
@@ -1939,6 +1942,13 @@ mod tests {
         for _ in 0..100 {
             sys.run_slice(1000);
             let on = sys.led_on().unwrap();
+            if name == "blue-pill" {
+                let gpio: serde_json::Value =
+                    serde_json::from_str(&sys.gpio_snapshot_json()).unwrap();
+                let pc13 = 1 << (45 - 32);
+                assert_ne!(gpio["outputEnableHi"].as_u64().unwrap() & pc13, 0);
+                assert_eq!(on, gpio["outputHi"].as_u64().unwrap() & pc13 == 0);
+            }
             if on != previous {
                 edges += 1;
                 previous = on;
@@ -1953,8 +1963,17 @@ mod tests {
     }
 
     #[test]
+    fn blue_pill_hello_uart_and_pc13() {
+        check_stm32_hello(
+            "blue-pill",
+            require_elf!(BLUE_PILL_HELLO_ELF),
+            b"hello, blue pill\r\n",
+        );
+    }
+
+    #[test]
     fn nucleo_f446re_hello_uart_and_ld2() {
-        check_nucleo_hello(
+        check_stm32_hello(
             "nucleo-f446re",
             require_elf!(F446_HELLO_ELF),
             b"Hello, Nucleo!\r\n",
@@ -1963,7 +1982,7 @@ mod tests {
 
     #[test]
     fn nucleo_g071rb_hello_uart_and_ld4() {
-        check_nucleo_hello(
+        check_stm32_hello(
             "nucleo-g071rb",
             require_elf!(G071_HELLO_ELF),
             b"Hello from G071\r\n",

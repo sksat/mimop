@@ -179,6 +179,28 @@ fn qadd_raises_undefined_instruction_usage_fault() {
 }
 
 #[test]
+fn adc_monitor_tracks_pa0() {
+    let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), "adc_monitor") else {
+        return;
+    };
+    let mut b = BluePillSystem::new();
+    b.load_elf(&elf).unwrap();
+    for (start, voltage, line, lit) in [
+        (0, 3.0, b"A0=0xe8b\r\n", true),
+        (2_000_000, 0.5, b"A0=0x26c\r\n", false),
+        (4_000_000, 1.65, b"A0=0x800\r\n", true),
+    ] {
+        b.set_adc_voltage(0, voltage).unwrap();
+        b.run_until(Tick(start + 20_000));
+        assert!(!b.is_halted(), "{:?}", b.halt_reason());
+        assert_eq!(b.drain_uart_tx(0), line);
+        assert!(matches!(b.led_states(), LedStates::Single { on } if on == lit));
+        b.run_until(Tick(start + 1_990_000));
+        assert!(b.drain_uart_tx(0).is_empty());
+    }
+}
+
+#[test]
 fn pwm_and_dma_replay() {
     use essiun_core::state::SaveState;
     for name in ["tim_pwm", "dma_uart", "adc_demo"] {

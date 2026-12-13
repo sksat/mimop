@@ -1,19 +1,15 @@
 import type { Board } from "../../wasm";
-import type { BoardConfig } from "./Renderer";
+import type { Stm32Profile } from "./boardProfile";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
-export interface Nucleo64Profile {
-  boardName: string;
+export interface Nucleo64Profile extends Stm32Profile {
   silkscreen: string;
   mcuName: string;
   coreName: string;
   ledLabel: string;
   usbLabel: string;
-  pins: Pick<BoardConfig, "leftPins" | "rightPins">;
   buttonGpio: number;
-  adcChannelGpio: readonly (number | undefined)[];
   arduinoAdcChannels: readonly number[];
-  bonded(pin: number): boolean;
 }
 
 const mb1136 = {
