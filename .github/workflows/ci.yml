@@ -44,7 +44,7 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal
+          git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
       # The SVD archive checks out to ~760 MB for every STM32 family;
       # the tests read only the F411, F446, F103, G071, L476 and H743 files.
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise FreeRTOS-Kernel and HAL submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -337,7 +337,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Initialise firmware submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal
+        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |

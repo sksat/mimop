@@ -46,3 +46,9 @@
 	path = third_party/stm32h7xx-hal
 	url = https://github.com/stm32-rs/stm32h7xx-hal.git
 	shallow = true
+[submodule "third_party/cmsis-device-h7"]
+	path = third_party/cmsis-device-h7
+	url = https://github.com/STMicroelectronics/cmsis_device_h7.git
+[submodule "third_party/cmsis-6"]
+	path = third_party/cmsis-6
+	url = https://github.com/ARM-software/CMSIS_6.git
