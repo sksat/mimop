@@ -39,7 +39,8 @@ pub mod reg {
     pub const CSR: u32 = 0x94;
 }
 use reg::*;
-fn writable(off: u32) -> u32 {
+#[doc(hidden)]
+pub fn writable(off: u32) -> u32 {
     match off {
         CR => 0x150d0bfd,
         ICSCR => 0x7f00ff00,
@@ -49,19 +50,19 @@ fn writable(off: u32) -> u32 {
         PLLSAI2CFGR => 0xff037f00,
         CIER => 0x000006ff,
         CICR => 0x000007ff,
-        AHB1RSTR => 0x00031103,
+        AHB1RSTR => 0x00011103,
         AHB2RSTR => 0x000771ff,
         AHB3RSTR => 0x00000101,
         APB1RSTR1 => 0xf7fec23f,
         APB1RSTR2 => 0x00000027,
         APB2RSTR => 0x01677c01,
-        AHB1ENR => 0x00031103,
+        AHB1ENR => 0x00011103,
         AHB2ENR => 0x000771ff,
         AHB3ENR => 0x00000101,
         APB1ENR1 => 0xf7fece3f,
         APB1ENR2 => 0x00000027,
         APB2ENR => 0x01677c81,
-        AHB1SMENR => 0x00031303,
+        AHB1SMENR => 0x00011303,
         AHB2SMENR => 0x000773ff,
         AHB3SMENR => 0x00000101,
         APB1SMENR1 => 0xf6fece3f,
@@ -330,6 +331,10 @@ impl Rcc {
         let active = field(self.read(CFGR), SWS);
         match off {
             CR => {
+                if old & (MSION | MSIRDY) == MSION && (old ^ next) & MSIRANGE != 0 {
+                    self.unsupported = Some("STM32L476 MSIRANGE change before MSIRDY");
+                    return;
+                }
                 if active == 0 || old & PLLON != 0 && cfg & PLLSRC == 1 {
                     next |= MSION;
                 }
@@ -355,6 +360,10 @@ impl Rcc {
                 if active == 3 {
                     next |= PLLREN;
                 }
+            }
+            CSR if !(4..=7).contains(&field(next, MSISRANGE)) => {
+                self.unsupported = Some("STM32L476 MSISRANGE must be 4..=7");
+                return;
             }
             CSR if value & lanes & RMVF != 0 => next &= RMVF - 1,
             CICR => {
@@ -454,6 +463,7 @@ impl Rcc {
             && self.source_ready(field(self.read(CFGR), SWS))
             && (cr & MSIPLLEN == 0 || self.read(BDCR) & LSERDY != 0)
             && (cr & PLLON == 0 || self.read(PLLCFGR) & PLLSRC == 3 || self.vco().is_some())
+            && (4..=7).contains(&field(self.read(CSR), MSISRANGE))
             && self.range() < 12
             && self.hclk_hz() > 0
             && self.read(CR) & (PLLSAI1ON | PLLSAI2ON | HSERDY) == 0

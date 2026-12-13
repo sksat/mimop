@@ -132,7 +132,7 @@ fn cortex_m4f_and_systick_reference() {
     assert_eq!(s.cpu_read32(0xe000e004), Ok(2));
     assert_eq!(s.cpu_read32(0xe000e01c), Ok(4999));
     s.cpu_write32(0xe000e108, !0).unwrap();
-    assert_eq!(s.cpu_read32(0xe000e108), Ok(0x77fff));
+    assert_eq!(s.cpu_read32(0xe000e108), Ok(0x37fff));
     s.cpu_write32(0xe000e014, 3).unwrap();
     s.cpu_write32(0xe000e010, 1).unwrap();
     s.run_until(Tick(31));
@@ -212,5 +212,39 @@ fn dbgmcu_control_and_freeze_masks_survive_restore() {
             restored.cpu_read32(DBGMCU_BASE + 4 * (i as u32 + 1)),
             Ok(mask)
         );
+    }
+}
+
+#[test]
+fn irq_82_is_reserved() {
+    let mut s = common::program(&[0xe7fe]);
+    for addr in [0xe000_e108, 0xe000_e208] {
+        s.cpu_write32(addr, 1 << 18).unwrap();
+        assert_eq!(s.cpu_read32(addr), Ok(0));
+    }
+}
+
+#[test]
+fn debug_revision_four() {
+    let mut s = common::program(&[0xe7fe]);
+    assert_eq!(s.cpu_read32(DBGMCU_BASE), Ok(0x1007_6415));
+}
+
+#[test]
+fn reserved_remap_bit_does_not_request_remap() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x60, 1).unwrap();
+    s.cpu_write32(SYSCFG_BASE, 8).unwrap();
+    assert_eq!(s.cpu_read32(SYSCFG_BASE), Ok(0));
+    assert!(s.step_one());
+}
+
+#[test]
+fn firewall_disable_can_only_be_cleared() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x60, 1).unwrap();
+    for (v, expected) in [(1, 1), (0, 0), (1, 0)] {
+        s.cpu_write32(SYSCFG_BASE + 4, v).unwrap();
+        assert_eq!(s.cpu_read32(SYSCFG_BASE + 4), Ok(expected));
     }
 }

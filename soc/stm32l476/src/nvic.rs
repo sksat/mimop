@@ -1,13 +1,13 @@
 //! STM32L476.svd interrupt positions. Slot 79 is reserved.
 use essiun_stm32_mainline::nvic::NvicGeometry;
-pub const IRQ_COUNT: usize = 83;
+pub const IRQ_COUNT: usize = 82;
 /// Positions the SoC drives directly; `IRQ_NAMES` pins them to the SVD.
 pub mod irq {
     pub const RCC: usize = 5;
     pub const EXTI_GPIO: [usize; 7] = [6, 7, 8, 9, 10, 23, 40];
     pub const USART: [usize; 4] = [37, 38, 39, 70];
 }
-pub const IMPLEMENTED: [u32; 3] = [!0, !0, 0x77fff];
+pub const IMPLEMENTED: [u32; 3] = [!0, !0, 0x37fff];
 pub const IRQ_NAMES: [Option<&str>; IRQ_COUNT] = [
     Some("WWDG"),
     Some("PVD_PVM"),
@@ -91,7 +91,6 @@ pub const IRQ_NAMES: [Option<&str>; IRQ_COUNT] = [
     None,
     Some("RNG"),
     Some("FPU"),
-    Some("CRS"),
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32l476Irqs;

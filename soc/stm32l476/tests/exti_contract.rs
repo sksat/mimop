@@ -64,3 +64,22 @@ fn held_exti_repends_until_pr_is_cleared() {
         assert_eq!(s.cpu_read32(0xe000_e200).unwrap() & (1 << 6) != 0, held);
     }
 }
+
+#[test]
+fn masked_software_edges_can_signal_events_without_pending() {
+    use essiun_core::state::SaveState;
+    let mut s = common::program(&[0xbf20, 0x2001]);
+    s.cpu_write32(EXTI_BASE + 4, 8).unwrap();
+    for bank in [0, 32] {
+        s.cpu_write32(EXTI_BASE + bank + 16, 8).unwrap();
+        assert_eq!(s.cpu_read32(EXTI_BASE + bank + 16), Ok(8));
+        assert_eq!(s.cpu_read32(EXTI_BASE + bank + 20), Ok(0));
+    }
+    s.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    for bank in [0, 32] {
+        s.cpu_write32(EXTI_BASE + bank + 20, 8).unwrap();
+        assert_eq!(s.cpu_read32(EXTI_BASE + bank + 16), Ok(0));
+    }
+}

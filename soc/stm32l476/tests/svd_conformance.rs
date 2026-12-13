@@ -1,32 +1,36 @@
 use essiun_core::bus::BusAccessor;
-use essiun_stm32l476::{bus::Stm32l476Bus, nvic::*, silicon_map::*};
+use essiun_stm32l476::{
+    bus::Stm32l476Bus,
+    gpio::{GpioPort, PortId},
+    memory_map::*,
+    nvic::*,
+    rcc::reg::*,
+    silicon_map::*,
+    usart::UsartId,
+};
+use roxmltree::Node;
+
 #[test]
 fn all_slaves_and_vectors() {
-    let xml = include_str!("../../../third_party/cmsis-svd-stm32/stm32l4/STM32L476.svd");
-    let doc = roxmltree::Document::parse(xml).unwrap();
+    let doc = document();
     let mut bases = vec![];
-    let mut names = [None; 83];
+    let mut names = [None; IRQ_COUNT];
     let mut mask = [0; 3];
     for node in doc
         .descendants()
         .filter(|n| n.has_tag_name("peripheral") || n.has_tag_name("interrupt"))
     {
-        let field = |key: &str| {
-            node.children()
-                .find(|c| c.has_tag_name(key))
-                .unwrap()
-                .text()
-                .unwrap()
-                .trim()
-        };
         if node.has_tag_name("interrupt") {
-            let i = field("value").parse::<usize>().unwrap();
-            names[i] = Some(field("name"));
+            let i = field(node, "value").parse::<usize>().unwrap();
+            // RM0351 Interrupts and events excludes the shared L4 SVD's CRS vector on L476.
+            if (field(node, "name"), i) == ("CRS", 82) {
+                continue;
+            }
+            names[i] = Some(field(node, "name"));
             mask[i / 32] |= 1 << (i % 32);
         } else {
-            let base =
-                u32::from_str_radix(field("baseAddress").trim_start_matches("0x"), 16).unwrap();
-            bases.push((base, field("name")));
+            let base = hex(node, "baseAddress");
+            bases.push((base, field(node, "name")));
         }
     }
     bases.sort();
@@ -44,29 +48,7 @@ fn all_slaves_and_vectors() {
 }
 
 #[test]
-fn lqfp64_bonding() {
-    use essiun_stm32l476::gpio::{GpioPortInstance, PortId};
-    let xml = include_str!("../../../third_party/stm32-open-pin-data/mcu/STM32L476R(C-E-G)Tx.xml");
-    let doc = roxmltree::Document::parse(xml).unwrap();
-    let mut pads = [0u16; 8];
-    for node in doc.descendants().filter(|n| n.has_tag_name("Pin")) {
-        let name = node.attribute("Name").unwrap();
-        if let Some(pin) = name.strip_prefix('P') {
-            let number = pin[1..]
-                .split([' ', '-'])
-                .next()
-                .unwrap()
-                .parse::<usize>()
-                .unwrap();
-            pads[(pin.as_bytes()[0] - b'A') as usize] |= 1 << number;
-        }
-    }
-    assert_eq!(PortId::ALL.map(|id| id.capabilities().pads), pads);
-}
-
-#[test]
 fn channel_selector_and_counter_widths() {
-    use essiun_stm32l476::memory_map::*;
     let mut b = Stm32l476Bus::new(true);
     b.write32(&(), RCC_BASE + 0x48, 3).unwrap();
     b.write32(&(), RCC_BASE + 0x58, 63).unwrap();
@@ -90,45 +72,297 @@ fn channel_selector_and_counter_widths() {
     }
 }
 
-#[test]
-fn timer_and_serial_muxes_match_package() {
-    use essiun_stm32l476::af::{SERIAL, TIMERS};
-    let xml = include_str!("../../../third_party/stm32-open-pin-data/mcu/STM32L476R(C-E-G)Tx.xml");
-    let doc = roxmltree::Document::parse(xml).unwrap();
-    let mut signals = vec![];
-    for pin in doc.descendants().filter(|n| n.has_tag_name("Pin")) {
-        let pad = pin
-            .attribute("Name")
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap();
-        for signal in pin.children().filter(|n| n.has_tag_name("Signal")) {
-            let name = signal.attribute("Name").unwrap();
-            if let Some((id, role)) = name.split_once('_')
-                && (matches!(id, "TIM2" | "TIM3" | "TIM4" | "TIM5")
-                    && matches!(role, "CH1" | "CH2" | "CH3" | "CH4")
-                    || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
-                        && matches!(role, "TX" | "RX"))
-            {
-                signals.push(format!("{pad} {name}"));
+fn field<'a>(node: Node<'a, '_>, key: &str) -> &'a str {
+    node.children()
+        .find(|c| c.has_tag_name(key))
+        .unwrap()
+        .text()
+        .unwrap()
+        .trim()
+}
+
+fn hex(node: Node<'_, '_>, key: &str) -> u32 {
+    let value = field(node, key);
+    let digits = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap();
+    u32::from_str_radix(digits, 16).unwrap()
+}
+
+fn svd_mask(reg: Node<'_, '_>) -> u32 {
+    reg.descendants()
+        .filter(|f| f.has_tag_name("field"))
+        .fold(0, |mask, f| {
+            let access = [f, reg]
+                .into_iter()
+                .find_map(|n| n.children().find(|c| c.has_tag_name("access"))?.text());
+            if access == Some("read-only") {
+                return mask;
             }
+            let width = field(f, "bitWidth").parse::<u32>().unwrap();
+            let shift = field(f, "bitOffset").parse::<u32>().unwrap();
+            mask | (u32::MAX >> (32 - width)) << shift
+        })
+}
+
+fn expected_reset(block: &str, name: &str, reset: u32) -> u32 {
+    match (block, name) {
+        // RM0351 GPIO resets ordinary pins to analog and retains the debug alternate functions.
+        ("GPIOA", "MODER") => 0xabff_ffff,
+        ("GPIOB", "MODER") => 0xffff_febf,
+        ("GPIOC" | "GPIOD" | "GPIOE" | "GPIOF" | "GPIOG" | "GPIOH", "MODER") => !0,
+        // RM0351 GPIO assigns very high speed only to PA13.
+        ("GPIOA", "OSPEEDR") => 0x0c00_0000,
+        ("GPIOB", "OSPEEDR") => 0,
+        // RM0351 GPIO IDR samples the debug pins' reset pull-ups.
+        ("GPIOA", "IDR") => 0xa000,
+        ("GPIOB", "IDR") => 0x10,
+        // RM0351 Debug support identifies revision 4 of the L476.
+        ("DBGMCU", "IDCODE") => 0x1007_6415,
+        // RM0351 USART and LPUART reserve ISR bit 25 on these non-FIFO instances.
+        ("USART1" | "USART2" | "USART3" | "LPUART1", "ISR") => reset & !(1 << 25),
+        _ => reset,
+    }
+}
+
+fn expected_mask(block: &str, name: &str, mask: u32) -> Option<u32> {
+    Some(match (block, name) {
+        // RM0351 RCC allows software to select MCOPRE.
+        ("RCC", "CFGR") => mask | 7 << 28,
+        // RM0351 RCC reserves DMA2D on L476.
+        ("RCC", "AHB1RSTR" | "AHB1ENR" | "AHB1SMENR") => mask & !(1 << 17),
+        // RM0351 RCC defines RMVF as a clear command.
+        ("RCC", "CSR") => mask & !(1 << 23),
+        // RM0351 SYSCFG reserves MEMRMP bit 3 on L476.
+        ("SYSCFG", "MEMRMP") => mask & !8,
+        // RM0351 Flash cache reset commands have no persistent state in the model.
+        ("FLASH", "ACR") => mask & !0x1800,
+        // RM0351 PWR and EXTI clear pending flags on a write of one.
+        ("PWR", "SCR") | ("EXTI", "PR1" | "PR2") => return None,
+        // RM0351 EXTI software requests remain set until PR clears them.
+        ("EXTI", "SWIER1" | "SWIER2") => return None,
+        _ => mask,
+    })
+}
+
+fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout: &[(&str, u32)]) {
+    let peripheral = |name: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("peripheral") && field(*n, "name") == name)
+            .unwrap()
+    };
+    let p = peripheral(block);
+    assert_eq!(hex(p, "baseAddress"), base, "{block}");
+    let source = p.attribute("derivedFrom").map_or(p, peripheral);
+    let regs: Vec<_> = source
+        .descendants()
+        .filter(|n| n.has_tag_name("register") && (block != "FLASH" || field(*n, "name") == "ACR"))
+        .collect();
+    assert_eq!(regs.len(), layout.len(), "{block}");
+    let mut reset_bus = Stm32l476Bus::new(true);
+    if block != "RCC" {
+        for (off, v) in [
+            (AHB2ENR, 255),
+            (APB1ENR1, 0x1006_0000),
+            (APB1ENR2, 1),
+            (APB2ENR, 0x4001),
+        ] {
+            reset_bus.write32(&(), RCC_BASE + off, v).unwrap();
         }
     }
-    let mut mapped = vec![];
-    for &(p, pin, _, id, ch) in TIMERS {
-        mapped.push(format!(
-            "P{}{pin} TIM{}_CH{}",
-            p.letter(),
-            id.index() + 2,
-            ch + 1
-        ));
+    for &(name, off) in layout {
+        let reg = *regs.iter().find(|r| field(**r, "name") == name).unwrap();
+        assert_eq!(hex(reg, "addressOffset"), off, "{block}.{name}");
+        let addr = base + off;
+        assert_eq!(
+            reset_bus.read32(&(), addr).unwrap(),
+            expected_reset(block, name, hex(reg, "resetValue")),
+            "{block}.{name} reset"
+        );
+        let Some(expected) = expected_mask(block, name, svd_mask(reg)) else {
+            continue;
+        };
+        let actual = if let Some(id) = UsartId::ALL.into_iter().find(|id| id.base() == base) {
+            // USART requests, data and enable bits can change the device state.
+            reset_bus.usart(id).writable_mask(off)
+        } else if block.starts_with("GPIO") && matches!(name, "BSRR" | "BRR" | "LCKR") {
+            GpioPort::writable_mask(off)
+        } else if block == "RCC" && matches!(off, CR | CSR | CICR) {
+            // All-ones range encodings are illegal and CICR is write-only.
+            essiun_stm32l476::rcc::writable(off)
+        } else {
+            let mut b = reset_bus.clone();
+            b.write32(&(), addr, !0).unwrap();
+            let ones = b.read32(&(), addr).unwrap();
+            b.write32(&(), addr, 0).unwrap();
+            ones ^ b.read32(&(), addr).unwrap()
+        };
+        assert_eq!(
+            actual, expected,
+            "{block}.{name} writable mask {actual:#x} vs {expected:#x}"
+        );
     }
-    for (id, p, tx, rx, _) in SERIAL {
-        mapped.push(format!("P{}{tx} {}_TX", p.letter(), id.name()));
-        mapped.push(format!("P{}{rx} {}_RX", p.letter(), id.name()));
+}
+
+macro_rules! registers {
+    ($($reg:ident),+ $(,)?) => { &[$((stringify!($reg),$reg)),+] };
+}
+
+fn document() -> roxmltree::Document<'static> {
+    roxmltree::Document::parse(include_str!(
+        "../../../third_party/cmsis-svd-stm32/stm32l4/STM32L476.svd"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn rcc_registers_match_svd() {
+    check_registers(
+        &document(),
+        "RCC",
+        RCC_BASE,
+        registers![
+            CR,
+            ICSCR,
+            CFGR,
+            PLLCFGR,
+            PLLSAI1CFGR,
+            PLLSAI2CFGR,
+            CIER,
+            CIFR,
+            CICR,
+            AHB1RSTR,
+            AHB2RSTR,
+            AHB3RSTR,
+            APB1RSTR1,
+            APB1RSTR2,
+            APB2RSTR,
+            AHB1ENR,
+            AHB2ENR,
+            AHB3ENR,
+            APB1ENR1,
+            APB1ENR2,
+            APB2ENR,
+            AHB1SMENR,
+            AHB2SMENR,
+            AHB3SMENR,
+            APB1SMENR1,
+            APB1SMENR2,
+            APB2SMENR,
+            CCIPR,
+            BDCR,
+            CSR
+        ],
+    );
+}
+
+#[test]
+fn pwr_and_flash_registers_match_svd() {
+    let doc = document();
+    check_registers(
+        &doc,
+        "PWR",
+        PWR_BASE,
+        &[
+            ("CR1", 0),
+            ("CR2", 4),
+            ("CR3", 8),
+            ("CR4", 12),
+            ("SR1", 16),
+            ("SR2", 20),
+            ("SCR", 24),
+            ("PUCRA", 32),
+            ("PDCRA", 36),
+            ("PUCRB", 40),
+            ("PDCRB", 44),
+            ("PUCRC", 48),
+            ("PDCRC", 52),
+            ("PUCRD", 56),
+            ("PDCRD", 60),
+            ("PUCRE", 64),
+            ("PDCRE", 68),
+            ("PUCRF", 72),
+            ("PDCRF", 76),
+            ("PUCRG", 80),
+            ("PDCRG", 84),
+            ("PUCRH", 88),
+            ("PDCRH", 92),
+        ],
+    );
+    check_registers(&doc, "FLASH", FLASH_INTERFACE_BASE, &[("ACR", 0)]);
+}
+
+#[test]
+fn gpio_registers_match_svd() {
+    use essiun_stm32l476::gpio::reg::*;
+    const ASCR: u32 = 0x2c;
+    let doc = document();
+    for p in PortId::ALL {
+        check_registers(
+            &doc,
+            &format!("GPIO{}", p.letter()),
+            p.base(),
+            registers![
+                MODER, OTYPER, OSPEEDR, PUPDR, IDR, ODR, BSRR, LCKR, AFRL, AFRH, BRR, ASCR
+            ],
+        );
     }
-    mapped.sort();
-    signals.sort();
-    assert_eq!(mapped, signals);
+}
+
+#[test]
+fn exti_syscfg_and_dbg_registers_match_svd() {
+    use essiun_stm32l476::exti::reg::*;
+    let doc = document();
+    check_registers(
+        &doc,
+        "EXTI",
+        EXTI_BASE,
+        registers![
+            IMR1, EMR1, RTSR1, FTSR1, SWIER1, PR1, IMR2, EMR2, RTSR2, FTSR2, SWIER2, PR2
+        ],
+    );
+    check_registers(
+        &doc,
+        "SYSCFG",
+        SYSCFG_BASE,
+        &[
+            ("MEMRMP", MEMRMP),
+            ("CFGR1", CFGR1),
+            ("EXTICR1", EXTICR1),
+            ("EXTICR2", 12),
+            ("EXTICR3", 16),
+            ("EXTICR4", EXTICR4),
+            ("SCSR", 24),
+            ("CFGR2", 28),
+            ("SWPR", 32),
+            ("SKR", 36),
+        ],
+    );
+    check_registers(
+        &doc,
+        "DBGMCU",
+        DBGMCU_BASE,
+        &[
+            ("IDCODE", 0),
+            ("CR", 4),
+            ("APB1_FZR1", 8),
+            ("APB1_FZR2", 12),
+            ("APB2_FZR", 16),
+        ],
+    );
+}
+
+#[test]
+fn serial_registers_match_svd() {
+    use essiun_stm32l476::usart::reg::*;
+    let doc = document();
+    for id in UsartId::ALL {
+        let layout: &[(&str, u32)] = if id == UsartId::Lpuart1 {
+            registers![CR1, CR2, CR3, BRR, RQR, ISR, ICR, RDR, TDR]
+        } else {
+            registers![CR1, CR2, CR3, BRR, GTPR, RTOR, RQR, ISR, ICR, RDR, TDR]
+        };
+        check_registers(&doc, id.name(), id.base(), layout);
+    }
 }

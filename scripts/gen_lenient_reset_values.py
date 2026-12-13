@@ -326,6 +326,12 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
         reset = xml_int(direct_text(peripheral, "resetValue") or device_reset)
         walk_registers(inherited_registers(peripheral), base, reset)
 
+    # RM0351 GPIO: only PA13 defaults to very high speed.
+    if soc == "stm32l476":
+        if values.get(0x48000008, 0) or values.pop(0x48000408, None) != 0xC0:
+            raise ValueError("unexpected STM32L476 OSPEEDR reset; review override")
+        values[0x48000008] = 0x0C000000
+
     # RM0383 and RM0390 §31.15.5 give AHBIDL=1; the SVD sets bit 29 instead.
     if soc in ("stm32f411", "stm32f446"):
         bases = [0x50000000] if soc == "stm32f411" else [0x50000000, 0x40040000]
@@ -368,6 +374,8 @@ def generate_stm32_file(repo, cmsis_root, soc, stdout):
         note = "OTG_FS_GLOBAL.FS_GRSTCTL follows RM0383 (the SVD reset is 0x20000000)."
     elif soc == "stm32f446":
         note = "OTG FS and HS GRSTCTL follow RM0390 §31.15.5 (the SVD reset is 0x20000000)."
+    elif soc == "stm32l476":
+        note = "GPIOA and GPIOB OSPEEDR follow RM0351 GPIO."
     generated = render(
         f"third_party/cmsis-svd-stm32/{soc[:7]}/{soc.upper()}.svd",
         CMSIS_SVD_STM32_COMMIT, values, note,

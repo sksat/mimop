@@ -7,7 +7,8 @@ use crate::{
     usart::reg::{ISR, RDR},
 };
 const ASCR: u32 = 0x2c;
-const MEM_REMAP: u32 = 0x10f;
+// RM0351 Debug support: REV_ID 0x1000/0x1001/0x1003/0x1007 denote revisions 1–4.
+const DBGMCU_IDCODE: u32 = 0x1007_6415;
 
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
 use essiun_st_ip::merge;
@@ -119,7 +120,7 @@ impl Stm32l476Bus {
             Target::Dma(d) => self.read_dma(d, off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
-            Target::Dbg(0) => 0x1000_6415,
+            Target::Dbg(0) => DBGMCU_IDCODE,
             Target::Dbg(i) => self.dbg[i - 1],
             Target::Pwr => self.pwr.read(off),
             Target::Exti => self.exti.read(off),
@@ -196,7 +197,7 @@ impl Stm32l476Bus {
             }
             Target::Syscfg => {
                 self.syscfg.write(off, v, lanes);
-                if off == MEMRMP && self.syscfg.read(MEMRMP) & MEM_REMAP != 0 {
+                if off == MEMRMP && self.syscfg.read(MEMRMP) != 0 {
                     self.unsupported = Some("unsupported STM32L476 MEMRMP remap".into());
                 }
                 if (EXTICR1..=EXTICR4).contains(&off) {

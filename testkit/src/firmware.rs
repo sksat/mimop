@@ -1111,6 +1111,7 @@ pub fn build_f446_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     build_cm4f_freertos(manifest_dir, "nucleo-f446re")
 }
 
+/// Build the Nucleo-L476RG Cortex-M4F FreeRTOS integration firmware.
 pub fn build_l476_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     build_cm4f_freertos(manifest_dir, "nucleo-l476rg")
 }
@@ -1702,14 +1703,21 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
     Some(dir.join("target/thumbv7em-none-eabihf").join(profile))
 }
 
+/// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    /// External interrupt on the user button.
     pub irq_button: Vec<u8>,
+    /// Serial loopback.
     pub serial: Vec<u8>,
+    /// USART2 transfers using DMA.
     pub serial_dma_us2: Vec<u8>,
+    /// PLL configuration with serial output.
     pub pll_config: Vec<u8>,
+    /// Timer PWM output.
     pub pwm: Vec<u8>,
 }
 
+/// Build the Nucleo-L476RG stm32l4xx-hal examples.
 pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     let dir = build_l476_bins(manifest_dir, "firmware-hal", false)?;
     Some(L476HalElfs {

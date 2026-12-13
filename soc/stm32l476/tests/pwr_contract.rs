@@ -59,3 +59,17 @@ fn flash_table_and_vos_are_independent() {
     assert!(!s.step_one());
     assert!(s.halt_reason().unwrap().contains("VOS"));
 }
+
+#[test]
+fn reserved_flash_latency_halts() {
+    for latency in 5..=7 {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(FLASH_INTERFACE_BASE, latency).unwrap();
+        assert!(!s.step_one());
+        assert!(
+            s.halt_reason()
+                .unwrap()
+                .contains("reserved FLASH ACR LATENCY")
+        );
+    }
+}

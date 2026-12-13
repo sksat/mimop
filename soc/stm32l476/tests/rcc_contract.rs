@@ -140,3 +140,33 @@ fn pll_output_gates_are_writable_after_lock() {
     r.write(PLLCFGR, 0, !0);
     assert_eq!(r.read(PLLCFGR), cfg | 1 << 24);
 }
+
+#[test]
+fn msi_range_is_locked_during_startup() {
+    let mut r = Rcc::new(true);
+    r.write(CR, 0x161, !0);
+    r.write(CFGR, 1, !0);
+    r.sync(Tick(100));
+    r.write(CR, 0x160, !0);
+    r.write(CR, 0x171, !0);
+    assert_eq!(r.read(CR) & 3, 1);
+    r.write(CR, 0x171, !0);
+    assert!(r.unsupported().is_none());
+    r.write(CR, 0x161, !0);
+    assert!(r.unsupported().unwrap().contains("MSIRANGE"));
+    assert_eq!(r.read(CR) & 0xf0, 0x70);
+}
+
+#[test]
+fn standby_range_is_restricted_even_when_cr_selects_range() {
+    for range in 0..16 {
+        let mut r = Rcc::new(true);
+        r.write(CR, 0x69, !0);
+        r.write(CSR, range << 8, !0);
+        if (4..=7).contains(&range) {
+            assert!(r.unsupported().is_none());
+        } else {
+            assert!(r.unsupported().unwrap().contains("MSISRANGE"));
+        }
+    }
+}

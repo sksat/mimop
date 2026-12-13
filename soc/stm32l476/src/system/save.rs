@@ -27,11 +27,16 @@ impl Stm32l476System {
         }
         let mut bus = bus.clone();
         bus.sync(*tick);
+        // Poll proofs skip lazy SysTick reads. Canonicalize through the last retired
+        // tick without clearing COUNTFLAG or consuming the next CPU write's edge.
+        let mut scs = scs.clone();
+        const SYST_CVR: u32 = 0xe000_e018;
+        scs.read_at(SYST_CVR, tick.0.saturating_sub(1)).unwrap();
         Ok(crate::state::Stm32l476State {
             cpu: cpu.clone(),
             bus,
             lenient_mmio: lenient_mmio.as_deref().map(LenientMmio::to_state),
-            scs: scs.clone(),
+            scs,
             tick: *tick,
             halt: halt.clone(),
             executed: *executed,

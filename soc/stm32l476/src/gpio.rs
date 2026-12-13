@@ -37,8 +37,8 @@ impl GpioPortInstance for PortId {
     fn capabilities(self) -> GpioPortCapabilities {
         // The pinned SVD uses input mode on ordinary pads. L4 resets those pads to analog.
         let (moder, ospeedr, pupdr, pads) = match self {
-            Self::A => (0xabff_ffff, 0, 0x6400_0000, 65535),
-            Self::B => (0xffff_febf, 0xc0, 0x100, 65535),
+            Self::A => (0xabff_ffff, 0x0c00_0000, 0x6400_0000, 65535),
+            Self::B => (0xffff_febf, 0, 0x100, 65535),
             Self::C => (!0, 0, 0, 65535),
             Self::D => (!0, 0, 0, 4),
             Self::H => (!0, 0, 0, 3),

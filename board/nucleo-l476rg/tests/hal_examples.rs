@@ -1,6 +1,7 @@
 use essiun_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
+    state::SaveState,
     time::Tick,
 };
 use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
@@ -127,4 +128,25 @@ fn tim2_only_channel_four_is_enabled() {
             if pair[0].1 == 8 { 3630 } else { 371 }
         );
     }
+}
+
+#[test]
+fn pwm_step_prefix_matches_batch() {
+    let Some(mut stepped) = boot(|f| &f.pwm) else {
+        return;
+    };
+    let Some(mut batch) = boot(|f| &f.pwm) else {
+        return;
+    };
+    // The prefix ends inside the first SysTick delay, after a skipped CSR poll.
+    for _ in 0..558 {
+        assert!(stepped.step_one(), "{}", stepped.debug_summary());
+    }
+    batch.run_until(stepped.current_tick());
+    assert!(batch.soc().poll_ff_ticks() > 0);
+    assert!(
+        stepped.save_state().unwrap() == batch.save_state().unwrap(),
+        "tick {:?}",
+        stepped.current_tick()
+    );
 }

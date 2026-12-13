@@ -88,3 +88,18 @@ fn restore_during_rx_matches_batched_run() {
     assert_eq!(b.soc().peek(0x2001_f004, 4), Some(0x444f_4e45));
     assert!(b.save_state().unwrap() == restored.save_state().unwrap());
 }
+
+#[test]
+fn freertos_step_prefix_matches_batch() {
+    let Some(mut stepped) = boot() else { return };
+    let Some(mut batch) = boot() else { return };
+    for _ in 0..10000 {
+        assert!(stepped.step_one(), "{}", stepped.debug_summary());
+    }
+    batch.run_until(stepped.current_tick());
+    assert!(
+        stepped.save_state().unwrap() == batch.save_state().unwrap(),
+        "tick {:?}",
+        stepped.current_tick()
+    );
+}

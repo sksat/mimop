@@ -156,3 +156,70 @@ fn nucleo_ioc_matches_board_wiring() {
     }
     // UM1724 supplies B1's external pull-up and active-low polarity; the .ioc has no polarity field.
 }
+
+#[test]
+fn lqfp64_bonding() {
+    let Some(xml) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let mut pads = [0u16; 8];
+    for node in doc.descendants().filter(|n| n.has_tag_name("Pin")) {
+        let name = node.attribute("Name").unwrap();
+        if let Some(pin) = name.strip_prefix('P') {
+            let number = pin[1..]
+                .split([' ', '-'])
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            pads[(pin.as_bytes()[0] - b'A') as usize] |= 1 << number;
+        }
+    }
+    assert_eq!(PortId::ALL.map(|id| id.capabilities().pads), pads);
+}
+
+#[test]
+fn timer_and_serial_muxes_match_package() {
+    use essiun_stm32l476::af::{SERIAL, TIMERS};
+    let Some(xml) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let mut signals = vec![];
+    for pin in doc.descendants().filter(|n| n.has_tag_name("Pin")) {
+        let pad = pin
+            .attribute("Name")
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        for signal in pin.children().filter(|n| n.has_tag_name("Signal")) {
+            let name = signal.attribute("Name").unwrap();
+            if let Some((id, role)) = name.split_once('_')
+                && (matches!(id, "TIM2" | "TIM3" | "TIM4" | "TIM5")
+                    && matches!(role, "CH1" | "CH2" | "CH3" | "CH4")
+                    || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
+                        && matches!(role, "TX" | "RX"))
+            {
+                signals.push(format!("{pad} {name}"));
+            }
+        }
+    }
+    let mut mapped = vec![];
+    for &(p, pin, _, id, ch) in TIMERS {
+        mapped.push(format!(
+            "P{}{pin} TIM{}_CH{}",
+            p.letter(),
+            id.index() + 2,
+            ch + 1
+        ));
+    }
+    for (id, p, tx, rx, _) in SERIAL {
+        mapped.push(format!("P{}{tx} {}_TX", p.letter(), id.name()));
+        mapped.push(format!("P{}{rx} {}_RX", p.letter(), id.name()));
+    }
+    mapped.sort();
+    signals.sort();
+    assert_eq!(mapped, signals);
+}

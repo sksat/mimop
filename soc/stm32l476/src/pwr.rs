@@ -132,7 +132,10 @@ impl Pwr {
         if sys > limits[4] * 1_000_000 {
             return Some("STM32L476 SYSCLK exceeds VOS range limit");
         }
-        (hclk > limits[((acr & LATENCY) as usize).min(4)] * 1_000_000)
+        let Some(limit) = limits.get((acr & LATENCY) as usize) else {
+            return Some("STM32L476 reserved FLASH ACR LATENCY");
+        };
+        (hclk > limit * 1_000_000)
             .then_some("STM32L476 FLASH ACR LATENCY insufficient for HCLK and VOS")
     }
 }
