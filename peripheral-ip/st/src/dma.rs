@@ -7,6 +7,12 @@ pub struct DmaPortError;
 
 /// SoC integration: bus services for the DMA engine; controller and stream indices must be valid.
 pub trait DmaPort {
+    /// RM0383 restricts M2M to DMA2. RM0433 §15.3 permits both controllers.
+    const DMA1_M2M: bool = false;
+    /// Whether a memory endpoint is reachable through this chip's bus matrix.
+    fn memory_accessible(&mut self, _address: u32, _width: usize, _write: bool) -> bool {
+        true
+    }
     /// Return the indexed controller for register inspection.
     fn dma(&self, controller: usize) -> &Dma;
     /// Return the indexed controller for stream state changes.
@@ -49,7 +55,7 @@ pub enum DmaStart {
 }
 
 /// SoC integration: validate a stream after EN is requested; indices must address an existing stream.
-pub fn validate_start(port: &mut impl DmaPort, controller: usize, stream: usize) -> DmaStart {
+pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize) -> DmaStart {
     if port.dma(controller).stream_flags(stream) & !bit::HTIF != 0 {
         // stm32f4xx-hal Transfer::next_transfer clears only TCIF before
         // re-enabling and runs on silicon. HTIF sets at halfway even with
@@ -81,7 +87,7 @@ pub fn validate_start(port: &mut impl DmaPort, controller: usize, stream: usize)
         || s.memory_size() != s.peripheral_size()
     {
         Some("unsupported: DMA FIFO packing")
-    } else if s.direction() == 2 && controller == 0 {
+    } else if s.direction() == 2 && controller == 0 && !P::DMA1_M2M {
         Some("unsupported: DMA1 memory-to-memory")
     } else if s.direction() == 2 && cr & (bit::CR_CIRC | bit::CR_DBM) != 0 {
         Some("unsupported: DMA circular memory-to-memory")
@@ -144,7 +150,10 @@ pub fn service(port: &mut impl DmaPort) {
                 } else {
                     (memory, peripheral)
                 };
-                if port.transfer(source, destination, size).is_err() {
+                if !port.memory_accessible(memory, size, dir != 1)
+                    || (dir == 2 && !port.memory_accessible(peripheral, size, false))
+                    || port.transfer(source, destination, size).is_err()
+                {
                     port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
                     port.dma_mut(controller).set_flag(stream, bit::TEIF);
                 } else {
