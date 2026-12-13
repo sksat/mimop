@@ -107,13 +107,33 @@ fn dma_writes_resume_after_completion() {
 }
 
 #[test]
-fn adc_regular_dma_samples_both_pads() {
+fn adc_blocking_reads_pc0_at_eight_bits() {
     let Some(fw) = firmware() else { return };
     let mut b = Board::new();
     b.load_elf(&fw.adc).unwrap();
     b.set_adc_voltage(1, 1.65).unwrap();
-    b.set_adc_voltage(2, 3.3).unwrap();
-    run(&mut b, 120_000);
+    run(&mut b, 30_000);
     let log = logs(&mut b, &fw.adc);
-    assert!(log.contains("ADC DMA 2048 4095"), "{log}");
+    // RM0351 ADC_CFGR.RES = 0b10 drops four low bits from the midscale code (2048 >> 4).
+    let readings = log.matches("--> ").count();
+    assert!(readings >= 2, "{log}");
+    assert_eq!(log.matches("--> 128 ").count(), readings, "{log}");
+}
+
+#[test]
+fn adc_dma_interleaves_pa0_and_pa1_across_ring_wrap() {
+    let Some(fw) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&fw.adc_dma).unwrap();
+    b.set_adc_voltage(5, 1.1).unwrap();
+    b.set_adc_voltage(6, 2.2).unwrap();
+    // Three half-buffer reads exercise both halves and the return to the first.
+    run(&mut b, 600_000);
+    let log = logs(&mut b, &fw.adc_dma);
+    assert!(!log.contains("Error"), "{log}");
+    let expected =
+        "adc1 first 10 samples: [1365, 2730, 1365, 2730, 1365, 2730, 1365, 2730, 1365, 2730]";
+    let batches = log.matches("adc1 first 10 samples:").count();
+    assert!(batches >= 3, "{log}");
+    assert_eq!(log.matches(expected).count(), batches, "{log}");
 }

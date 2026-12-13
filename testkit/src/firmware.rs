@@ -1733,6 +1733,7 @@ pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
 
 pub struct L476EmbassyElfs {
     pub adc: Vec<u8>,
+    pub adc_dma: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky_pll: Vec<u8>,
     pub button_exti: Vec<u8>,
@@ -1745,6 +1746,7 @@ pub fn build_l476_embassy(manifest_dir: &str) -> Option<L476EmbassyElfs> {
     let pll = build_l476_bins(manifest_dir, "firmware-embassy", true)?;
     Some(L476EmbassyElfs {
         adc: read_elf(&dir.join("adc")),
+        adc_dma: read_elf(&dir.join("adc_dma")),
         blinky: read_elf(&dir.join("blinky")),
         blinky_pll: read_elf(&pll.join("blinky")),
         button_exti: read_elf(&dir.join("button_exti")),
