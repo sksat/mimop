@@ -320,6 +320,15 @@ impl BoardSystem for BluePillSystem {
     fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
+
+    fn lenient_mmio_warning_count(&self) -> usize {
+        self.system.lenient_mmio_warning_count()
+    }
+
+    fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.system.lenient_mmio_warnings_from(start)
+    }
+
     fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.system.lenient_mmio_warnings()
     }

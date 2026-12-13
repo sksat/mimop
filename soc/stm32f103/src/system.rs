@@ -657,6 +657,24 @@ impl Stm32f103System {
             MmioPolicy::Strict
         }
     }
+
+    pub fn lenient_mmio_warning_count(&self) -> usize {
+        self.lenient_mmio
+            .as_deref()
+            .map_or(0, |mmio| mmio.warnings().len())
+    }
+
+    pub fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.lenient_mmio.as_deref().map_or_else(Vec::new, |mmio| {
+            mmio.warnings()
+                .get(start..)
+                .unwrap_or_default()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        })
+    }
+
     /// Return first-access diagnostics recorded by lenient MMIO mode.
     pub fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.lenient_mmio
