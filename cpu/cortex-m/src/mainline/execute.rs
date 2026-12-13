@@ -558,12 +558,13 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// CPACR. Kept narrow so the enforcement branch never runs for ordinary
 /// (non-coprocessor) instructions.
 pub fn is_vfp_insn(insn: &DecodedInsn) -> bool {
-    matches!(
-        insn,
-        DecodedInsn::Fp64(_)
-            | DecodedInsn::VmovSingleReg { .. }
-            | DecodedInsn::Vldr { .. }
-            | DecodedInsn::Vstr { .. }
+    matches!(insn, DecodedInsn::Fp64(_)) || is_common_vfp_insn(insn) || is_fp_ext_insn(insn)
+}
+
+/// VFP kinds executed by [`execute_vfp_registers`]: no memory access.
+macro_rules! vfp_register_kinds {
+    () => {
+        DecodedInsn::VmovSingleReg { .. }
             | DecodedInsn::VaddF32 { .. }
             | DecodedInsn::VsubF32 { .. }
             | DecodedInsn::VmulF32 { .. }
@@ -587,7 +588,21 @@ pub fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::VfmsF32 { .. }
             | DecodedInsn::VfnmaF32 { .. }
             | DecodedInsn::VfnmsF32 { .. }
-    ) || is_fp_ext_insn(insn)
+    };
+}
+
+/// VFP kinds executed by `fp::execute_memory`.
+macro_rules! vfp_memory_kinds {
+    () => {
+        DecodedInsn::Vldm { .. }
+            | DecodedInsn::Vstm { .. }
+            | DecodedInsn::Vldr { .. }
+            | DecodedInsn::Vstr { .. }
+    };
+}
+
+fn is_common_vfp_insn(insn: &DecodedInsn) -> bool {
+    matches!(insn, vfp_register_kinds!() | vfp_memory_kinds!())
 }
 
 /// The FPv5-SP-D16 completeness instructions executed by `mainline::fp`.
@@ -596,8 +611,6 @@ fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
         insn,
         DecodedInsn::Vldr64 { .. }
             | DecodedInsn::Vstr64 { .. }
-            | DecodedInsn::Vldm { .. }
-            | DecodedInsn::Vstm { .. }
             | DecodedInsn::Vmov2 { .. }
             | DecodedInsn::VcvtFixed { .. }
             | DecodedInsn::VcvtF32ToIntRm { .. }
@@ -1692,12 +1705,12 @@ pub(crate) fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     ports: &mut P::Ports<'_>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError<P>> {
-    execute_hot_body(state, bus, ctx, ports, insn)
+    execute_hot_body::<false, _, _, _>(state, bus, ctx, ports, insn)
 }
 
 // Only the common instruction bodies are inlined into the fused loop.
 #[inline(always)]
-pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2302,18 +2315,31 @@ pub(crate) fn execute_hot_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         DecodedInsn::MulW { .. } | DecodedInsn::LoadStoreDual { .. } => {
             super::execute_int::execute_hot(state, bus, ctx, insn)
         }
-        _ => execute_warm_body(state, bus, ctx, ports, insn),
+        _ => {
+            if FUSED {
+                execute_warm_body(state, bus, ctx, ports, insn)
+            } else {
+                dispatch_non_hot(state, bus, ctx, ports, insn)
+            }
+        }
     }
 }
 
-/// Multiple-register transfers are frequent (calls, block copies) but too
-/// large for the inlined fused arms, and adding arms there perturbs the fused
-/// loop's register allocation (DESIGN.md §10.13). This small dispatcher keeps
-/// them out of the big cold body's prologue and match. Both arms stay calls so
-/// the dispatcher needs no frame of its own and every other cold instruction
-/// only pays a tail jump.
+/// Keep multiword dispatch outside the fused loop to preserve its register
+/// allocation (DESIGN.md §10.13). The reference path can inline it directly.
 #[inline(never)]
 fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    dispatch_non_hot(state, bus, ctx, ports, insn)
+}
+
+#[inline(always)]
+fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2327,12 +2353,15 @@ fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::Pop { .. }
         | DecodedInsn::LdmW { .. }
         | DecodedInsn::StmW { .. } => transfer_registers(state, bus, ctx, insn),
+        vfp_memory_kinds!() | vfp_register_kinds!() => {
+            execute_vfp_body(state, bus, ctx, ports, insn)
+        }
         _ => execute_cold_body(state, bus, ctx, ports, insn),
     }
 }
 
 #[inline(never)]
-pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2622,14 +2651,76 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
         DecodedInsn::Fp64(ref insn) => Ok(super::fp64::execute(state, insn)),
 
-        // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
-        // CPACR enforcement already happened above. S registers are raw
-        // u32 (bit-exact); only VADD converts through f32.
+        // Non-FP coprocessor transfers / CDP: CPACR gate + dispatch by
+        // coprocessor number (Phase R-4 coproc Step 0, see the SoC coprocessor interface).
+        DecodedInsn::Mcr { .. }
+        | DecodedInsn::Mrc { .. }
+        | DecodedInsn::Mcrr { .. }
+        | DecodedInsn::Mrrc { .. }
+        | DecodedInsn::Cdp { .. } => P::coproc_execute(state, bus, ctx, ports, insn),
+
+        // FPv5-SP-D16 completeness instructions (CPACR already checked
+        // above via is_vfp_insn).
+        DecodedInsn::Vldr64 { .. }
+        | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vmov2 { .. }
+        | DecodedInsn::VcvtFixed { .. }
+        | DecodedInsn::VcvtF32ToIntRm { .. }
+        | DecodedInsn::VrintF32 { .. }
+        | DecodedInsn::VcvtHalf { .. }
+        | DecodedInsn::VselF32 { .. }
+        | DecodedInsn::VmaxnmF32 { .. }
+        | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
+
+        DecodedInsn::CoprocStub { rt, rt2 } => {
+            if P::ARCH.is_v7() {
+                return Err(CpuError::NoCoprocessor);
+            }
+            // RP2350 coprocessor stub: silent no-op. Any ARM destination
+            // register listed by the decoder gets zero. We refuse to
+            // touch r15 (PC) so a stray decode never branches the CPU.
+            for reg in [rt, rt2].into_iter().flatten() {
+                if reg < 15 {
+                    state.write_reg(reg, 0);
+                }
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
+        _ => unreachable!("handled by execute_hot_body, transfer_registers or execute_vfp_body"),
+    }
+}
+
+/// The FP gate has passed. Keep the common VFP kinds out of the cold
+/// body's frame without growing the inlined fused loop (DESIGN.md §10.13).
+#[inline(never)]
+pub(crate) fn execute_vfp_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    match *insn {
+        vfp_memory_kinds!() => super::fp::execute_memory(state, bus, ctx, insn),
+        vfp_register_kinds!() => execute_vfp_registers(state, insn),
+        _ => execute_cold_body(state, bus, ctx, ports, insn),
+    }
+}
+
+// Keep the bus helpers' register pressure out of FP arithmetic. Every
+// arithmetic arm goes through `softfp`, the bit-exact model of the Armv8-M
+// pseudocode (RMode, FZ, DN, NaN propagation, cumulative flags); its RN /
+// FZ = 0 / DN = 0 common case uses host IEEE arithmetic with exactness checks.
+#[inline(never)]
+fn execute_vfp_registers<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    match *insn {
         DecodedInsn::VmovSingleReg { to_arm, sn, rt } => {
-            // Rt==15 (PC) is UNPREDICTABLE for VMOV Sn<->Rt (ARM ARM). The
-            // generic CoprocStub deliberately avoided writing PC; preserve
-            // that safety here rather than corrupting PC, matching the VMRS
-            // Rt==15 guard below.
+            // Rt==15 is UNPREDICTABLE for VMOV Sn<->Rt. Never write PC.
             if rt == 15 {
                 return Err(CpuError::Unimplemented(*insn));
             }
@@ -2643,43 +2734,6 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             Ok(true)
         }
 
-        DecodedInsn::Vldr { sd, rn, imm } => {
-            let base = if rn == 15 {
-                state.literal_base_pc()
-            } else {
-                state.read_reg(rn)
-            };
-            let addr = base.wrapping_add(imm as u32);
-            // VLDR is MemA: word alignment required (UNALIGNED otherwise).
-            // Checked here, not left to the bus: `SystemBus` routes an
-            // unaligned word to an MMIO window without an alignment error.
-            preflight_words(bus, ctx, addr, 1, BusAccessKind::Read)?;
-            state.s[sd as usize] = bus.read32(ctx, addr)?;
-            Ok(true)
-        }
-
-        DecodedInsn::Vstr { sd, rn, imm } => {
-            let base = if rn == 15 {
-                state.literal_base_pc()
-            } else {
-                state.read_reg(rn)
-            };
-            let addr = base.wrapping_add(imm as u32);
-            let v = state.s[sd as usize];
-            // VSTR is MemA: word alignment required (UNALIGNED otherwise);
-            // see VLDR for why this is not left to the bus.
-            preflight_words(bus, ctx, addr, 1, BusAccessKind::Write)?;
-            bus.write32(ctx, addr, v)?;
-            Ok(true)
-        }
-
-        // ===== FPSCR-controlled single-precision arithmetic =============
-        //
-        // Every arithmetic arm goes through `softfp`, a bit-exact model of
-        // the Armv8-M FP pseudocode: FPSCR.RMode rounding, FZ, DN, ARM NaN
-        // propagation (signalling NaNs first, then operand order) and the
-        // cumulative exception flags ORed into FPSCR. The RN / FZ = 0 /
-        // DN = 0 common case uses host f32 arithmetic inside `softfp`.
         DecodedInsn::VaddF32 { sd, sn, sm } => {
             let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
             state.s[sd as usize] = softfp::add(&mut state.fpscr, a, b);
@@ -2887,49 +2941,7 @@ pub(crate) fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             Ok(true)
         }
 
-        // Non-FP coprocessor transfers / CDP: CPACR gate + dispatch by
-        // coprocessor number (Phase R-4 coproc Step 0, see the SoC coprocessor interface).
-        DecodedInsn::Mcr { .. }
-        | DecodedInsn::Mrc { .. }
-        | DecodedInsn::Mcrr { .. }
-        | DecodedInsn::Mrrc { .. }
-        | DecodedInsn::Cdp { .. } => P::coproc_execute(state, bus, ctx, ports, insn),
-
-        // FPv5-SP-D16 completeness instructions (CPACR already checked
-        // above via is_vfp_insn).
-        DecodedInsn::Vldr64 { .. }
-        | DecodedInsn::Vstr64 { .. }
-        | DecodedInsn::Vldm { .. }
-        | DecodedInsn::Vstm { .. }
-        | DecodedInsn::Vmov2 { .. }
-        | DecodedInsn::VcvtFixed { .. }
-        | DecodedInsn::VcvtF32ToIntRm { .. }
-        | DecodedInsn::VrintF32 { .. }
-        | DecodedInsn::VcvtHalf { .. }
-        | DecodedInsn::VselF32 { .. }
-        | DecodedInsn::VmaxnmF32 { .. }
-        | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
-
-        DecodedInsn::CoprocStub { rt, rt2 } => {
-            if P::ARCH.is_v7() {
-                return Err(CpuError::NoCoprocessor);
-            }
-            // RP2350 coprocessor stub: silent no-op. Any ARM destination
-            // register listed by the decoder gets zero. We refuse to
-            // touch r15 (PC) so a stray decode never branches the CPU.
-            for reg in [rt, rt2].into_iter().flatten() {
-                if reg < 15 {
-                    state.write_reg(reg, 0);
-                }
-            }
-            Ok(true)
-        }
-
-        DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
-        // execute_fast_vfp calls this body directly. Moving a VFP arm into
-        // execute_hot_body requires routing execute_fast_vfp through it too.
-        // The encoding sweep exercises every FAST_VFP kind through this path.
-        _ => unreachable!("handled by execute_hot_body"),
+        _ => unreachable!("expected a common VFP register instruction"),
     }
 }
 
@@ -4246,7 +4258,7 @@ mod tests {
         VmulF32 => [0xee61_6a0d, 0xee63_8aa6, 0xee2a_8a08, 0xee69_2aab],
         VdivF32 => [0xee88_ba82, 0xeecb_3a86, 0xeecc_8a2d, 0xee82_da29],
         VmovImmF32 => [0xeebb_6a05, 0xeebb_8a09, 0xeef0_0a06, 0xeef9_6a01],
-        Vmrs => [0xeef1_0a10, 0xeef1_1a10, 0xeef1_2a10, 0xeef1_3a10],
+        Vmrs => [0xeef1_fa10, 0xeef1_0a10, 0xeef1_1a10, 0xeef1_2a10, 0xeef1_3a10],
         Vmsr => [0xeee1_1a10, 0xeee1_2a10, 0xeee1_3a10, 0xeee1_4a10],
         VcmpF32 => [0xeeb4_0a61, 0xeeb4_1ae1, 0xeeb5_2a40, 0xeeb5_3ac0],
         VcvtF32ToInt => [0xeebd_1ae9, 0xeebd_3ac7, 0xeefc_4ac1, 0xeefc_0ae0],
@@ -4266,7 +4278,7 @@ mod tests {
         VfnmsF32 => [0xeed3_5a85, 0xee91_fa05, 0xeede_ea04, 0xee96_ea8f],
         Vldr64 => [0xed1b_ab65, 0xed9a_fbba, 0xed15_9be7, 0xed18_4b47],
         Vstr64 => [0xed82_fb45, 0xed0d_9b20, 0xed8e_1b36, 0xed8a_dbfa],
-        Vldm => [0xed76_4a0b, 0xecfe_7a0f, 0xed7d_4a17, 0xecb2_5b0f],
+        Vldm => [0xecb0_7a01, 0xed76_4a0b, 0xecfe_7a0f, 0xed7d_4a17, 0xecb2_5b0f],
         Vstm => [0xecab_5b08, 0xec86_2a06, 0xec8b_5b13, 0xed26_0b05],
         Vmov2 => [0xec52_6a14, 0xec5b_ca13, 0xec46_ca30, 0xec51_cb1c],
         VcvtFixed => [0xeebf_1ac4, 0xeefa_3aca, 0xeebe_3a61, 0xeefa_da67],
@@ -4371,7 +4383,21 @@ mod tests {
         let mut ready_vfp_it_covered = [false; 2];
         let mut ready_vfp_it_last_covered = false;
         let mut ready_commit_covered = [0usize; 2];
-        for (sample, (hw1, hw2)) in encoding_sweep().enumerate() {
+        // Random IT placement can skip every seed of a rare FAST_VFP kind.
+        let vfp_seeds = SWEEP_KINDS
+            .iter()
+            .flat_map(|&kind| seeds_for(kind))
+            .filter_map(|&word| {
+                let pair = ((word >> 16) as u16, word as u16);
+                let insn = decode::decode(pair.0, Some(pair.1)).unwrap();
+                InsnFlags::of(&insn)
+                    .has(InsnFlags::FAST_VFP)
+                    .then_some(pair)
+            });
+        let cases = encoding_sweep()
+            .map(|pair| (pair, None))
+            .chain(vfp_seeds.flat_map(|pair| [(pair, Some(0)), (pair, Some(0x08))]));
+        for (sample, ((hw1, hw2), forced_it)) in cases.enumerate() {
             let mut state = CpuState {
                 reg: {
                     let mut reg = Registers {
@@ -4401,7 +4427,13 @@ mod tests {
             state.apsr.z = flags & 2 != 0;
             state.apsr.c = flags & 4 != 0;
             state.apsr.v = flags & 8 != 0;
-            if sample % 4 == 0 {
+            if let Some(it) = forced_it {
+                state.it_state = it;
+                state.apsr.z = true;
+                state.fpscr = 0x9000_0000 | softfp::DZC;
+                state.r[..13].fill(BUS_BASE + 0x800);
+                state.set_lr(BUS_BASE + 0x800);
+            } else if sample % 4 == 0 {
                 state.it_state = [0x08, 0x18, 0x04][sample / 4 % 3];
             }
             if matches!(decode::decode(hw1, None), Ok(DecodedInsn::It { .. })) {

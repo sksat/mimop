@@ -15,8 +15,8 @@ use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
 #[cfg(debug_assertions)]
 use super::execute::{CONTROL_FPCA, FPCCR_ADDR, IntRegisters};
 use super::execute::{
-    CpuError, FusedOutcome, FusedState, eval_condition, execute_cold_body, execute_fp_check,
-    execute_hot_body, execute_insn, execute_resolved, fetch, fpu_enabled, in_it_block, it_advance,
+    CpuError, FusedOutcome, FusedState, eval_condition, execute_fp_check, execute_hot_body,
+    execute_insn, execute_resolved, execute_vfp_body, fetch, fpu_enabled, in_it_block, it_advance,
 };
 use super::fetch_policy::FetchPolicy;
 #[cfg(debug_assertions)]
@@ -156,7 +156,7 @@ fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: Mainli
         #[cfg(debug_assertions)]
         let monitor = state.local_monitor;
         let result = if INLINE_HOT {
-            execute_hot_body(state, bus, ctx, ports, &resolved.insn)
+            execute_hot_body::<true, _, _, _>(state, bus, ctx, ports, &resolved.insn)
         } else {
             execute_insn(state, bus, ctx, ports, &resolved.insn)
         };
@@ -213,7 +213,7 @@ fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
         debug_assert!(state.control() & CONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
     }
-    execute_cold_body(state, bus, ctx, ports, insn)
+    execute_vfp_body(state, bus, ctx, ports, insn)
 }
 
 #[inline(always)]
@@ -232,7 +232,7 @@ fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         return Err(CpuError::NoCoprocessor);
     }
     execute_fp_check(state, bus, ctx)?;
-    execute_cold_body(state, bus, ctx, ports, insn)
+    execute_vfp_body(state, bus, ctx, ports, insn)
 }
 
 #[inline(never)]

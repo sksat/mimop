@@ -410,32 +410,30 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 // Execute
 // ---------------------------------------------------------------------------
 
-/// Execute one of the instructions this module decodes. The caller has
-/// already applied the CPACR.CP10 gate and the new-FP-context step of
-/// `ExecuteFPCheck` (CONTROL.FPCA / FPDSCR when FPCCR.ASPEN = 1).
-pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+/// VLDR / VSTR / VLDM / VSTM after the CPACR.CP10 gate and the
+/// new-FP-context step of `ExecuteFPCheck`. They are MemA (word alignment
+/// required whatever CCR.UNALIGN_TRP says) and every word is preflighted
+/// before the first transfer (fault step F2).
+#[inline(never)]
+pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError<P>> {
     match *insn {
-        // VLDR / VSTR / VLDM / VSTM are MemA (word alignment required,
-        // UNALIGNED otherwise, whatever CCR.UNALIGN_TRP says) and every
-        // word is preflighted before the first transfer (fault step F2).
-        DecodedInsn::Vldr64 { dd, rn, imm } => {
+        // Checked here, not left to the bus: `SystemBus` routes an unaligned
+        // word to an MMIO window without an alignment error.
+        DecodedInsn::Vldr { sd, rn, imm } => {
             let addr = base(state, rn).wrapping_add(imm as u32);
-            preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
-            let lo = bus.read32(ctx, addr)?;
-            let hi = bus.read32(ctx, addr.wrapping_add(4))?;
-            state.s[2 * dd as usize] = lo;
-            state.s[2 * dd as usize + 1] = hi;
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Read)?;
+            state.s[sd as usize] = bus.read32(ctx, addr)?;
         }
-        DecodedInsn::Vstr64 { dd, rn, imm } => {
+        DecodedInsn::Vstr { sd, rn, imm } => {
             let addr = base(state, rn).wrapping_add(imm as u32);
-            preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
-            bus.write32(ctx, addr, state.s[2 * dd as usize])?;
-            bus.write32(ctx, addr.wrapping_add(4), state.s[2 * dd as usize + 1])?;
+            let v = state.s[sd as usize];
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Write)?;
+            bus.write32(ctx, addr, v)?;
         }
         DecodedInsn::Vldm {
             rn,
@@ -492,6 +490,35 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             if wback {
                 state.write_reg(rn, new_base);
             }
+        }
+        _ => unreachable!("expected a common VFP memory instruction"),
+    }
+    Ok(true)
+}
+
+/// The remaining instructions this module decodes. The caller has already
+/// applied the CPACR.CP10 gate and the new-FP-context step of
+/// `ExecuteFPCheck` (CONTROL.FPCA / FPDSCR when FPCCR.ASPEN = 1).
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    match *insn {
+        DecodedInsn::Vldr64 { dd, rn, imm } => {
+            let addr = base(state, rn).wrapping_add(imm as u32);
+            preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
+            let lo = bus.read32(ctx, addr)?;
+            let hi = bus.read32(ctx, addr.wrapping_add(4))?;
+            state.s[2 * dd as usize] = lo;
+            state.s[2 * dd as usize + 1] = hi;
+        }
+        DecodedInsn::Vstr64 { dd, rn, imm } => {
+            let addr = base(state, rn).wrapping_add(imm as u32);
+            preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
+            bus.write32(ctx, addr, state.s[2 * dd as usize])?;
+            bus.write32(ctx, addr.wrapping_add(4), state.s[2 * dd as usize + 1])?;
         }
         DecodedInsn::Vmov2 {
             to_arm,

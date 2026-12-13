@@ -323,7 +323,7 @@ pub fn execute_block<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             let fp = (state.s, state.fpscr);
             #[cfg(debug_assertions)]
             let monitor = state.local_monitor;
-            let result = execute_hot_body(state, bus, ctx, ports, &entry.insn);
+            let result = execute_hot_body::<true, _, _, _>(state, bus, ctx, ports, &entry.insn);
             #[cfg(debug_assertions)]
             {
                 debug_assert_eq!((state.s, state.fpscr), fp);
