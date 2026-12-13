@@ -127,6 +127,11 @@ pub fn build_l476_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-l476rg", "l476.ld", "cortex-m4")
 }
 
+/// Nucleo-H743ZI2 hard-float Cortex-M7 fixtures.
+pub fn build_h743_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_asm(manifest_dir, name, "nucleo-h743zi2", "h743.ld", "cortex-m7")
+}
+
 fn build_stm32_asm(
     manifest_dir: &str,
     name: &str,
@@ -155,6 +160,11 @@ fn build_stm32_asm(
     run_step(
         Command::new("arm-none-eabi-gcc")
             .arg(format!("-mcpu={cpu}"))
+            .args(if cpu == "cortex-m7" {
+                &["-mfpu=fpv5-d16", "-mfloat-abi=hard"][..]
+            } else {
+                &[]
+            })
             .arg(format!("-Wa,-I,{}", dir.display()))
             .args(["-mthumb", "-nostdlib", "-Wl,--build-id=none"])
             .arg(format!("-Wl,-T,{}", dir.join(script).display()))

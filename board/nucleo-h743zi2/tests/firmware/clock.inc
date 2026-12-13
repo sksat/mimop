@@ -1,0 +1,98 @@
+.include "common.inc"
+    ldr r4, =PWR
+    ldr r0, [r4, #12]
+    bic r0, #5
+    orr r0, #2
+    str r0, [r4, #12]
+1:  ldr r0, [r4, #4]
+    tst r0, #0x2000
+    beq 1b
+    ldr r5, =RCC
+.ifndef KEEP_VOS3
+    mov r0, #0xc000
+    str r0, [r4, #24]
+    bl vos_ready
+.endif
+.if MHz == 480
+    movs r0, #2
+    str r0, [r5, #0xf4]
+    ldr r1, =0x5800042c
+    movs r0, #1
+    str r0, [r1]
+    bl vos_ready
+.endif
+    ldr r0, =0x50001
+    str r0, [r5]
+1:  ldr r0, [r5]
+    tst r0, #(1<<17)
+    beq 1b
+    @ RM0433 §8.7. HSE/4 = 2 MHz, wide VCO, RGE 2–4 MHz, P/Q/R enabled.
+    movs r0, #0x42
+    str r0, [r5, #0x28]
+    ldr r0, =0x70004
+    str r0, [r5, #0x2c]
+    ldr r0, =((MHz-1) | (1<<9) | (3<<16) | (1<<24))
+    str r0, [r5, #0x30]
+    ldr r0, =0x1050001
+    str r0, [r5]
+1:  ldr r0, [r5]
+    tst r0, #(1<<25)
+    beq 1b
+    ldr r1, =0x52002000
+    movs r0, #ACR
+    str r0, [r1]
+1:  ldr r2, [r1]
+    cmp r2, r0
+    bne 1b
+    movs r0, #0x48
+    str r0, [r5, #24]
+    mov r0, #0x440
+    str r0, [r5, #28]
+    movs r0, #0x40
+    str r0, [r5, #32]
+    movs r0, #3
+    str r0, [r5, #16]
+1:  ldr r0, [r5, #16]
+    and r0, #0x38
+    cmp r0, #24
+    bne 1b
+    vcp ((MHz*250000+57600)/115200)
+    ldr r4, =0x20000000
+    movs r0, #0
+    str r0, [r4]
+    ldr r1, =0xe000e010
+    ldr r2, =(MHz*1000-1)
+    str r2, [r1, #4]
+    str r0, [r1, #8]
+    movs r0, #7
+    str r0, [r1]
+    ldr r0, =banner
+    bl puts
+1:  wfi
+    ldr r0, [r4]
+    cmp r0, #3
+    blo 1b
+    adds r0, #'0'
+    bl putc
+    idle
+
+.thumb_func
+vos_ready:
+    ldr r0, [r4, #24]
+    tst r0, #0x2000
+    beq vos_ready
+    bx lr
+.thumb_func
+systick:
+    ldr r0, =0x20000000
+    ldr r1, [r0]
+    adds r1, #1
+    str r1, [r0]
+    bx lr
+.section .rodata
+banner:
+.if MHz == 480
+    .asciz "clock480\r\n"
+.else
+    .asciz "clock400\r\n"
+.endif

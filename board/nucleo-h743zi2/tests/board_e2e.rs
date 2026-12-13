@@ -1,0 +1,131 @@
+mod common;
+use common::*;
+use essiun_core::{
+    board::MmioPolicy,
+    board_io::{BoardInput, BoardSignals},
+};
+
+fn transcript(b: &mut Board, expected: &[u8], ticks: u64) {
+    let frames = b.take_vcp_tx();
+    assert_eq!(
+        frames.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
+        expected
+    );
+    for pair in frames.windows(2) {
+        assert_eq!(pair[1].end.0 - pair[0].end.0, ticks);
+    }
+    let line = b.uart_tx_line_config(0).unwrap();
+    assert_eq!(
+        (
+            line.bit_ticks_num,
+            line.bit_ticks_den,
+            line.data_bits,
+            line.stop_bits
+        ),
+        (ticks / 10, 1, 8, 1)
+    );
+}
+
+#[test]
+fn hello() {
+    for pressed in [true, false] {
+        let Some(mut b) = boot("hello") else { return };
+        b.set_button("B1", pressed).unwrap();
+        let mut edges = 0;
+        let mut last = false;
+        for _ in 0..50000 {
+            assert!(b.step_one(), "{}", b.debug_summary());
+            if b.led_on() != last {
+                edges += 1;
+                last = !last;
+            }
+        }
+        assert_eq!(edges, 6);
+        run(&mut b, 100000);
+        assert_eq!(b.sys_clk_hz(), 64000000);
+        transcript(
+            &mut b,
+            if pressed {
+                b"hello\r\n1\r\n"
+            } else {
+                b"hello\r\n0\r\n"
+            },
+            5560,
+        );
+    }
+}
+
+#[test]
+fn pll_and_systick() {
+    for (name, hz, brr, line) in [
+        ("clock400", 400000000, 868, b"clock400\r\n"),
+        ("clock480", 480000000, 1042, b"clock480\r\n"),
+    ] {
+        let Some(mut b) = boot(name) else { return };
+        run(&mut b, 500000);
+        assert_eq!(b.sys_clk_hz(), hz);
+        assert_eq!(b.snapshot().syscfg_pwrcr, u32::from(name == "clock480"));
+        let c = b.soc().bus().rcc().clocks();
+        assert_eq!(
+            [c.pclk1_hz, c.pclk2_hz, c.pclk3_hz, c.pclk4_hz],
+            [hz as u32 / 4; 4]
+        );
+        transcript(&mut b, line, 40 * brr);
+        run(&mut b, 3 * hz / 1000);
+        assert_eq!(b.soc().peek(0x20000000, 4), Some(2));
+        run(&mut b, 3 * hz / 1000 + 50000);
+        assert_eq!(b.soc().peek(0x20000000, 4), Some(3));
+        assert_eq!(b.drain_uart_tx(0), b"3");
+    }
+}
+
+#[test]
+fn clock_violations() {
+    for (name, reason) in [("bad_flash", "FLASH_ACR latency"), ("bad_vos", "VOS")] {
+        let Some(mut b) = boot(name) else { return };
+        b.run_until(Tick(1000));
+        assert!(
+            b.halt_reason().is_some_and(|r| r.contains(reason)),
+            "{}",
+            b.debug_summary()
+        );
+    }
+}
+
+#[test]
+fn cache_and_fp() {
+    for (name, msg) in [
+        ("cache", &b"cache\r\nB"[..]),
+        (
+            "fpu",
+            b"C0400000 C0400000 3FA00000 FFFFFFFD C0200000 3FA00000\r\n",
+        ),
+    ] {
+        let Some(mut b) = boot(name) else { return };
+        run(&mut b, 400000);
+        assert_eq!(b.drain_uart_tx(0), msg);
+        if name == "cache" {
+            assert_eq!(b.snapshot().scs.ccr & 0x30000, 0x30000);
+        }
+    }
+}
+#[test]
+fn double_precision_stops_at_vadd() {
+    let Some(mut b) = boot("fpu_dp") else { return };
+    b.run_until(Tick(100));
+    assert!(b.halt_reason().unwrap().contains("UnmodelledInstruction"));
+    assert_eq!(b.soc().peek(b.soc().cpu().pc(), 4), Some(0x2b01ee30));
+}
+#[test]
+fn tim2_policy() {
+    let Some(mut b) = boot("unmodelled") else {
+        return;
+    };
+    let mut lenient = b.fork().unwrap();
+    b.run_until(Tick(100));
+    assert!(b.halt_reason().unwrap().contains("unmodelled silicon TIM2"));
+    lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+    run(&mut lenient, 50000);
+    assert_eq!(lenient.drain_uart_tx(0), b"L");
+    assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
+}

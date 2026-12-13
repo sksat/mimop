@@ -1175,6 +1175,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-nucleo-h743zi2"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-stm32h743",
+ "essiun-testkit",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
 name = "essiun-nucleo-l476rg"
 version = "0.1.0"
 dependencies = [

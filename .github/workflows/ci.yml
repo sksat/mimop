@@ -67,6 +67,8 @@ jobs:
           git -C "$p" init -q
           git -C "$p" remote add origin "$url"
           git -C "$p" sparse-checkout set --no-cone \
+            '/mcu/STM32H743ZITx.xml' \
+            '/boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc' \
             '/mcu/STM32G071R(6-8-B)Tx.xml' \
             '/mcu/STM32L476R(C-E-G)Tx.xml' \
             '/mcu/STM32F103C(8-B)Tx.xml' \
