@@ -49,3 +49,25 @@ fn overdrive_gate_and_limits() {
         halt(&mut b, "VOS");
     }
 }
+
+#[test]
+fn compensation_requires_csi_and_survives_clock_gating() {
+    let mut b = bus();
+    let cc = 0x58000420;
+    w(&mut b, R + 0xf4, 2);
+    w(&mut b, cc, 0x100);
+    assert_eq!(r(&mut b, cc), 0);
+    w(&mut b, cc, 1);
+    assert_eq!(r(&mut b, cc), 0x101);
+    w(&mut b, R, 1);
+    assert_eq!(r(&mut b, cc), 1);
+    w(&mut b, R + 0xf4, 0);
+    w(&mut b, cc, 0);
+    w(&mut b, R, 0x81);
+    w(&mut b, R + 0xf4, 2);
+    assert_eq!(r(&mut b, cc), 0x101);
+    w(&mut b, R + 0x9c, 2);
+    w(&mut b, R + 0x9c, 0);
+    assert_eq!(r(&mut b, cc), 0);
+    assert_eq!(b.take_unsupported(), None);
+}

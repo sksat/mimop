@@ -37,6 +37,10 @@ impl Pwr {
         4 - (self.d3cr >> 14) as usize
     }
 
+    pub(crate) fn backup_writable(&self) -> bool {
+        self.cr1 & (1 << 8) != 0
+    }
+
     pub fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
             0 => self.cr1,

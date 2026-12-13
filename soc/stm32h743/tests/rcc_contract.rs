@@ -123,3 +123,87 @@ fn pll_waits_for_the_requested_external_oscillator() {
     assert_eq!(r(&mut b, R + 16) & 56, 24);
     assert_eq!(b.take_unsupported(), None);
 }
+
+#[test]
+fn backup_domain_protection_and_reset() {
+    let mut b = bus();
+    let bd = R + 0x70;
+    w(&mut b, bd, 0x8101);
+    assert_eq!(r(&mut b, bd), 0);
+    w(&mut b, P, 1 << 8);
+    w(&mut b, bd, 0x8101);
+    assert_eq!(r(&mut b, bd), 0x8101);
+    assert_eq!(b.take_unsupported(), None);
+    let mut b = bus().with_lse(32_768);
+    w(&mut b, P, 1 << 8);
+    w(&mut b, bd, 0x8101);
+    assert_eq!(r(&mut b, bd), 0x8103);
+    w(&mut b, bd, 0x8201);
+    assert_eq!(r(&mut b, bd), 0x8103);
+    w(&mut b, P, 0);
+    w(&mut b, bd, 1 << 16);
+    assert_eq!(r(&mut b, bd), 0x8103);
+    w(&mut b, P, 1 << 8);
+    w(&mut b, bd, 0x18101);
+    assert_eq!(r(&mut b, bd), 1 << 16);
+    w(&mut b, bd, 0);
+    assert_eq!(r(&mut b, bd), 0);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn internal_oscillator_ready_follows_enable() {
+    let mut b = bus();
+    for (addr, bit) in [(R + 0x74, 1), (R, 1 << 12)] {
+        w(&mut b, addr, bit);
+        assert_eq!(r(&mut b, addr) & (3 * bit), 3 * bit);
+        w(&mut b, addr, 2 * bit);
+        assert_eq!(r(&mut b, addr) & (3 * bit), 0);
+    }
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn reset_causes_are_sticky_until_rmvf() {
+    let mut b = bus();
+    assert_eq!(r(&mut b, R + 0xd0), 0xfa0000);
+    w(&mut b, R + 0x130, 1 << 16);
+    assert_eq!(r(&mut b, R + 0xd0), 0);
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(R + 0xd0, 1 << 16).unwrap();
+    s.cpu_write32(P, 256).unwrap();
+    s.cpu_write32(R + 0x70, 0x8200).unwrap();
+    s.cpu_write32(0xe000ed0c, 0x05fa0004).unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.cpu_read32(R + 0xd0), Ok(0x1420000));
+    assert_eq!(s.cpu_read32(R + 0x70), Ok(0x8200));
+    assert_eq!(s.cpu_read32(P).unwrap() & 256, 0);
+    s.reset().unwrap();
+    assert_eq!(s.cpu_read32(R + 0xd0), Ok(0x1420000));
+}
+
+#[test]
+fn freeze_configuration_storage() {
+    let mut b = bus();
+    for (offset, mask) in [(0x4c, 0x30010033), (0x50, 0xb13771c7), (0x58, 0x77e3ff07)] {
+        w(&mut b, R + offset, u32::MAX);
+        assert_eq!(r(&mut b, R + offset), mask);
+    }
+    w(&mut b, P, 0x64000);
+    assert_eq!(r(&mut b, P), 0xf0064000);
+    w(&mut b, P + 12, 0x3000002);
+    assert_eq!(r(&mut b, P + 12) & 0x3000000, 0x3000000);
+    w(&mut b, P + 24, 0xc000);
+    assert_eq!(r(&mut b, P + 4), 0xe000);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn lse_security_and_rtc_are_outside_the_clock_model() {
+    let mut b = bus().with_lse(32_768);
+    w(&mut b, P, 1 << 8);
+    w(&mut b, R + 0x70, 0x8101);
+    assert!(b.read32(&(), 0x5800_4000).is_err());
+    w(&mut b, R + 0x70, 0x8121);
+    halt(&mut b, "RCC_BDCR.LSECSSON");
+}

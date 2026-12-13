@@ -21,6 +21,7 @@ pub struct Rcc {
     #[serde(with = "essiun_core::state::array")]
     regs: [u32; 72],
     hse: Option<u32>,
+    pub(crate) lse_hz: Option<u32>,
     bypass: bool,
     clocks: Clocks,
     cpu_rate: (u64, u64),
@@ -28,9 +29,17 @@ pub struct Rcc {
 
 const HSION: u32 = 1;
 const CSION: u32 = 1 << 7;
+const RC48ON: u32 = 1 << 12;
 const HSEON: u32 = 1 << 16;
 const HSEBYP: u32 = 1 << 18;
 const PLL1ON: u32 = 1 << 24;
+const CPURSTF: u32 = 1 << 17;
+const D1RSTF: u32 = 1 << 19;
+const D2RSTF: u32 = 1 << 20;
+const BORRSTF: u32 = 1 << 21;
+const PINRSTF: u32 = 1 << 22;
+const PORRSTF: u32 = 1 << 23;
+const SFTRSTF: u32 = 1 << 24;
 const OSC_ON: [u32; 3] = [HSION, CSION, HSEON];
 const HSI: u32 = 64_000_000;
 const CSI: u32 = 4_000_000;
@@ -50,12 +59,14 @@ impl Rcc {
         let mut r = Self {
             regs: [0; 72],
             hse,
+            lse_hz: None,
             bypass,
             clocks: Clocks::default(),
             cpu_rate: (0, 1),
         };
         for (offset, v) in [
             (CR, 0x83),
+            (RSR, PORRSTF | BORRSTF | PINRSTF | D1RSTF | D2RSTF | CPURSTF),
             (HSICFGR, 0x4000_0000),
             (CSICFGR, 0x2000_0000),
             (PLLCKSELR, 0x0202_0200),
@@ -84,10 +95,25 @@ impl Rcc {
         Some(self.reg(offset))
     }
 
-    pub(crate) fn write(&mut self, offset: u32, v: u32, lanes: u32) -> Result<(), &'static str> {
+    pub(crate) fn write(
+        &mut self,
+        offset: u32,
+        v: u32,
+        lanes: u32,
+        dbp: bool,
+    ) -> Result<(), &'static str> {
         let offset = canonical(offset);
         let m = mask(offset).expect("decoded RCC register");
         let mut value = essiun_st_ip::merge(self.reg(offset), v, lanes, m);
+        if offset == BDCR {
+            if !dbp {
+                return Ok(());
+            }
+            value = self.backup_control(value)?;
+        }
+        if offset == CSR {
+            value = (value & 1) * 3;
+        }
         if offset == RSR && v & lanes & 0x10000 != 0 {
             value = 0
         }
@@ -97,9 +123,6 @@ impl Rcc {
             }
             if value & (1 << 28) != 0 {
                 return Err("RCC_CR.PLL3ON");
-            }
-            if value & (1 << 12) != 0 {
-                return Err("RCC_CR.RC48ON");
             }
         }
         if offset == AHB3RSTR && value >> 31 != 0 {
@@ -115,6 +138,43 @@ impl Rcc {
         }
         self.regs[offset as usize / 4] = value;
         self.update()
+    }
+
+    // RM0433 §8.7. RTCSEL locks on the first nonzero selection until VSWRST.
+    fn backup_control(&self, mut value: u32) -> Result<u32, &'static str> {
+        const LSEON: u32 = 1;
+        const LSERDY: u32 = 1 << 1;
+        const LSEBYP: u32 = 1 << 2;
+        const RTCSEL: u32 = 3 << 8;
+        const RESET: u32 = 1 << 16;
+        if value & RESET != 0 {
+            return Ok(RESET);
+        }
+        if value & (1 << 5) != 0 {
+            return Err("RCC_BDCR.LSECSSON");
+        }
+        let old = self.reg(BDCR);
+        if old & RTCSEL != 0 {
+            value = (value & !RTCSEL) | (old & RTCSEL);
+        }
+        if old & LSEON != 0 {
+            value = (value & !LSEBYP) | (old & LSEBYP);
+        }
+        value &= !LSERDY;
+        if value & (LSEON | LSEBYP) == LSEON && self.lse_hz.is_some() {
+            value |= LSERDY;
+        }
+        Ok(value)
+    }
+
+    // RM0433 §8.7. System resets accumulate flags and leave the backup domain powered.
+    pub(crate) fn system_reset(&mut self, software: bool) {
+        let mut next = Self::new(self.hse, self.bypass);
+        next.lse_hz = self.lse_hz;
+        next.regs[BDCR as usize / 4] = self.reg(BDCR);
+        next.regs[RSR as usize / 4] =
+            self.reg(RSR) | PINRSTF | CPURSTF | if software { SFTRSTF } else { 0 };
+        *self = next;
     }
 
     fn hsi(&self) -> u32 {
@@ -187,7 +247,7 @@ impl Rcc {
         };
         // Round displayed Hz up so even a fractional excess trips the limits.
         let pll = vco.div_ceil(divisor) as u32;
-        cr |= 0xc020;
+        cr |= 0xc020 | ((cr & RC48ON) << 1);
         for (hz, bit) in [(hsi, 2), (csi, 8), (hse, 17), (pll, 25)] {
             if hz != 0 {
                 cr |= 1 << bit
@@ -280,6 +340,9 @@ impl Rcc {
         }
     }
 
+    pub(crate) fn csi_ready(&self) -> bool {
+        self.reg(CR) & (1 << 8) != 0
+    }
     pub(crate) fn syscfg_enabled(&self) -> bool {
         self.reg(APB4ENR) & 2 != 0 && !self.syscfg_reset()
     }

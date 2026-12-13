@@ -57,6 +57,9 @@ impl Stm32h743System {
     pub fn with_hse(hse_hz: Option<u32>, bypass: bool) -> Self {
         Self::from_bus(Stm32h743Bus::new(hse_hz, bypass))
     }
+    pub fn with_oscillators(hse: Option<u32>, bypass: bool, lse_hz: u32) -> Self {
+        Self::from_bus(Stm32h743Bus::new(hse, bypass).with_lse(lse_hz))
+    }
     fn from_bus(bus: Stm32h743Bus) -> Self {
         Self {
             cpu: CpuState::default(),
@@ -93,15 +96,18 @@ impl Stm32h743System {
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
-        self.reset_hardware();
+        self.system_reset(false)
+    }
+    fn system_reset(&mut self, software: bool) -> Result<(), String> {
+        self.reset_hardware(software);
         self.reset_core();
         self.boot_vectors()?;
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
         Ok(())
     }
-    fn reset_hardware(&mut self) {
-        self.bus.reset_at(self.tick);
+    fn reset_hardware(&mut self, software: bool) {
+        self.bus.reset_at(self.tick, software);
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
@@ -474,7 +480,7 @@ impl Stm32h743System {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
-                if let Err(error) = self.reset() {
+                if let Err(error) = self.system_reset(true) {
                     self.halt = Some(error);
                 }
             }

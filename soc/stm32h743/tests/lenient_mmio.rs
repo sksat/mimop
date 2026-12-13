@@ -18,7 +18,18 @@ fn strict_and_lenient() {
         assert!(p.write(&mut m, a, 4, 123, 0, 0));
         assert_eq!(p.read(&mut m, a, 4, 1, 0), Some(123));
     }
-    for a in [0x42000000, 0x22000000, R, P, U, F, 0x1ff00000] {
+    for a in [
+        0x42000000,
+        0x22000000,
+        R,
+        R + 0x70,
+        R + 0x74,
+        0x58000420,
+        P,
+        U,
+        F,
+        0x1ff00000,
+    ] {
         assert!(!p.claims(a));
     }
     assert!(unmodelled_silicon(0x1ff00000));
@@ -37,7 +48,7 @@ fn named_strict_diagnostics_and_reset_lanes() {
         (spi, "SPI2"),
         (0x58000408, "SYSCFG"),
         (0x1ff00000, "System memory"),
-        (R + 0x70, "RCC_BDCR"),
+        (0x58004000, "RTC"),
     ] {
         assert!(unmodelled_reason(a).unwrap().contains(name));
     }

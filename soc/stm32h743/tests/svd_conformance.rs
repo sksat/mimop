@@ -20,6 +20,8 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         // §8.7 oscillator and domain status sampled after immediate stabilization.
         // ICSCR shares HSICFGR's offset in the SVD. Rev V separates CSICFGR at +0x0c.
         ("RCC", "CR") => 0xc1a7,
+        // §8.7 POR asserts POR, BOR, pin, both domains and CPU. SVD lists cleared flags.
+        ("RCC", "RSR" | "C1_RSR") => 0xfa0000,
         // §6.8 Rev V reserved bit 6 reads high.
         ("PWR", "CR3") => 0x46,
         // §4 both banks power up locked, with the same programming parallelism.
@@ -115,8 +117,8 @@ fn register_contracts() {
             let o = number(reg, "addressOffset");
             if matches!(
                 (n, o),
-                ("RCC", 8 | 0x60..=0x74 | 0xa0 | 0xa8) | ("PWR", 32..)
-            ) || n == "SYSCFG" && !matches!(o, 44 | 0x124 | 0x308)
+                ("RCC", 8 | 0x60..=0x6c | 0xa0 | 0xa8) | ("PWR", 32..)
+            ) || n == "SYSCFG" && !matches!(o, 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
             {
                 continue;
@@ -170,5 +172,5 @@ fn register_contracts() {
     assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(count, 332);
+    assert_eq!(count, 335);
 }

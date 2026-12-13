@@ -50,6 +50,7 @@ pub struct Stm32h743Bus {
     memory: [Box<[u8]>; 9],
     rcc: Rcc,
     pwr: Pwr,
+    cccsr: u32,
     flash_if: FlashInterface,
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
@@ -70,6 +71,7 @@ impl Stm32h743Bus {
             }),
             rcc: Rcc::new(hse_hz, bypass),
             pwr: Pwr::default(),
+            cccsr: 0,
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -83,6 +85,12 @@ impl Stm32h743Bus {
             unsupported: None,
             deadline: Default::default(),
         }
+    }
+
+    pub fn with_lse(mut self, hz: u32) -> Self {
+        assert!(hz > 0);
+        self.rcc.lse_hz = Some(hz);
+        self
     }
 
     pub fn rcc(&self) -> &Rcc {
@@ -204,7 +212,9 @@ impl Stm32h743Bus {
             Target::Pwr => self.pwr.read(offset).unwrap(),
             Target::Flash => self.flash_if.read(offset).unwrap(),
             Target::Dbg => self.dbg.read(offset).unwrap(),
-            Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(offset, &self.pwr).unwrap(),
+            Target::Syscfg if self.rcc.syscfg_enabled() => {
+                syscfg::read(offset, &self.pwr, self.cccsr, self.rcc.csi_ready()).unwrap()
+            }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 self.deadline.set(None);
@@ -228,7 +238,7 @@ impl Stm32h743Bus {
             }
             Target::Rcc => self
                 .rcc
-                .write(offset, shifted, lanes)
+                .write(offset, shifted, lanes, self.pwr.backup_writable())
                 .and_then(|_| self.refresh())
                 .and_then(|_| self.check_limits()),
             Target::Pwr => self
@@ -244,7 +254,7 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
-                syscfg::write(&mut self.pwr, offset, shifted, lanes)
+                syscfg::write(&mut self.pwr, &mut self.cccsr, offset, shifted, lanes)
                     .and_then(|_| self.check_limits())
             }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
@@ -284,6 +294,7 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
+            self.cccsr = 0;
         }
         for (i, port) in self.gpio.iter_mut().enumerate() {
             if self.rcc.gpio_reset(i) {

@@ -8,18 +8,20 @@ impl Stm32h743Bus {
 
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
-        Self::new(hz, bypass)
+        let mut b = Self::new(hz, bypass);
+        b.rcc.lse_hz = self.rcc.lse_hz;
+        b
     }
 
     // Reset discards in-flight frames but cannot retract completed output,
     // queued host input or externally driven GPIO levels.
-    pub(crate) fn reset_at(&mut self, now: Tick) {
+    pub(crate) fn reset_at(&mut self, now: Tick, software: bool) {
         self.sync(now);
-        let (hz, bypass) = self.rcc.input();
-        self.rcc = Rcc::new(hz, bypass);
+        self.rcc.system_reset(software);
         self.flash_if = FlashInterface::default();
         self.dbg = Dbgmcu::default();
         self.pwr = Pwr::default();
+        self.cccsr = 0;
         self.unsupported = None;
         for ram in &mut self.memory[1..] {
             ram.fill(0);
