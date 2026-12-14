@@ -1006,6 +1006,10 @@ fn compare_every_tick(make: impl Fn() -> Rp2350System) {
 }
 
 fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
+    compare_ticks(make, ticks, false);
+}
+
+fn compare_ticks(make: impl Fn() -> Rp2350System, ticks: u64, full_state: bool) {
     let mut reference = make();
     for tick in 1..=ticks {
         reference.step_one();
@@ -1024,9 +1028,13 @@ fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
             format!("{:?}", reference.resolved_gpio_hi),
             format!("{:?}", candidate.resolved_gpio_hi)
         );
-        assert_apb_same(&reference, &candidate);
-        #[cfg(feature = "profile")]
-        assert_profile_same(&reference, &candidate, &format!("tick {tick}"));
+        if full_state {
+            assert_same(&reference, &candidate, &format!("tick {tick}"));
+        } else {
+            assert_apb_same(&reference, &candidate);
+            #[cfg(feature = "profile")]
+            assert_profile_same(&reference, &candidate, &format!("tick {tick}"));
+        }
         for (left, right) in [
             (&reference.periph.pio0, &candidate.periph.pio0),
             (&reference.periph.pio1, &candidate.periph.pio1),
@@ -6577,7 +6585,7 @@ fn non_block_case(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
 }
 
 fn checked_run(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
-    compare_every_tick_n(&make, ticks);
+    compare_ticks(&make, ticks, true);
     let mut probe = make();
     probe.run_until(Tick(ticks));
     assert!(!probe.is_halted());
@@ -6611,15 +6619,15 @@ fn blocks_chain_call_and_direct_return() {
     assert_eq!(cpu(&mut s, 0).lr(), 0x2000_0005);
 }
 
+// Each non-leaf saves depth-1 in r4 across both calls. Leaves count in r7.
+const CALL_TREE: [u16; 16] = [
+    0x2003, 0xf000, 0xf801, 0xe7fb, 0xb908, 0x3701, 0x4770, 0xb570, 0x1e44, 0x4620, 0xf7ff, 0xfff8,
+    0x4620, 0xf7ff, 0xfff5, 0xbd70,
+];
+
 #[test]
 fn blocks_call_recursive_tree_and_deadlines() {
-    // Each non-leaf saves depth-1 in r4 across both calls. Leaves count in r7.
-    let code = [
-        0x2003, 0xf000, 0xf801, 0xe7fb, // tree(3)
-        0xb908, 0x3701, 0x4770, // CBNZ r0, recurse; ADD; BX LR
-        0xb570, 0x1e44, 0x4620, 0xf7ff, 0xfff8, 0x4620, 0xf7ff, 0xfff5, 0xbd70,
-    ];
-    let make = || single(&code, |_| {});
+    let make = || single(&CALL_TREE, |_| {});
     let mut s = block_case(make, 332);
     assert_eq!(reg(&mut s, 0, 7), 32);
     assert_eq!(s.block_ticks(), 330);
@@ -6628,6 +6636,213 @@ fn blocks_call_recursive_tree_and_deadlines() {
         s.run_until(Tick(ticks));
         assert_eq!(s.block_ticks(), ticks - 2);
     }
+}
+
+fn rearming_alarm(s: &mut Rp2350System, first_us: u32) {
+    let mut handler = TIMER_REARM_HANDLER;
+    handler[5] = 0x3302; // Two microseconds leave a quiet window before the next alarm.
+    s.nvic0.write_reg(0x100, 1);
+    s.periph.timer0.write(Tick(0), 0x40, 1);
+    s.periph.timer0.write(Tick(0), 0x10, first_us);
+    load(&handler, 0x2000_0200, s);
+    vector(s, 16, 0x2000_0200);
+}
+
+#[test]
+fn blocks_call_tree_irq_deadlines() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for reload in [5, 11, 23, 37] {
+        // Every period (RVR + 1) divides 456. Observe r3 before exception return restores it.
+        let mut s = block_case(
+            || {
+                single(&CALL_TREE, |s| {
+                    s.scs0.systick_write(SYST_RVR, reload, 0);
+                    s.scs0
+                        .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+                    load(&[0x3301, 0x4770], 0x2000_0200, s);
+                    vector(s, 15, 0x2000_0200);
+                })
+            },
+            457,
+        );
+        assert_eq!(s.scs0.vectactive(), 15);
+        assert_eq!(reg(&mut s, 0, 3), 1);
+        assert!((24..=44).contains(&reg(&mut s, 0, 7)));
+    }
+
+    let mut s = block_case(|| single(&CALL_TREE, |s| rearming_alarm(s, 1)), 560);
+    assert_eq!(s.bus.sram().read32(0x2001_0000), Some(2));
+    assert!((48..=56).contains(&reg(&mut s, 0, 7)));
+}
+
+#[test]
+fn blocks_call_patch_return_site() {
+    for leaf in [
+        &[0x8008, 0x3001, 0x4770][..],
+        &[0xb500, 0x8008, 0x3001, 0xbd00],
+    ] {
+        // Both leaves start at +10. Each return must see the latest ADDS immediate.
+        let mut code = vec![0xf000, 0xf803, 0x3401, 0xe7fb, 0xbf00];
+        code.extend_from_slice(leaf);
+        let mut s = block_case(
+            || {
+                single(&code, |s| {
+                    cpu(s, 0).r[..2].copy_from_slice(&[0x3501, 0x2000_0004]);
+                })
+            },
+            120,
+        );
+        let calls = if leaf.len() == 3 { 20 } else { 17 };
+        assert_eq!(reg(&mut s, 0, 4), 0);
+        assert_eq!(reg(&mut s, 0, 5), calls * (calls + 1) / 2);
+    }
+}
+
+#[test]
+fn blocks_call_blx_alternating_targets() {
+    let code = [
+        0x4798, 0x4053, 0xe7fc, 0xbf00, 0x3401, 0x4770, 0x3501, 0x4770,
+    ];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                cpu(s, 0).r[2..4].copy_from_slice(&[4, 0x2000_0009]);
+            })
+        },
+        150,
+    );
+    assert_eq!(reg(&mut s, 0, 4), 15);
+    assert_eq!(reg(&mut s, 0, 5), 15);
+}
+
+#[test]
+fn blocks_chain_mpu_store() {
+    use essiun_rp2350::scs::cfsr;
+    let mut capped = vec![0x3401; 17];
+    capped.extend([0x6008, 0xe7ec]);
+    let callee = [
+        0x3401, 0x3401, 0x3401, 0xf000, 0xf801, 0xe7f9, 0x3401, 0x6008, 0x4770,
+    ];
+    for (code, before_store) in [(capped.as_slice(), 17), (&callee, 4)] {
+        for denied in [false, true] {
+            let mut s = block_case(
+                || {
+                    single(code, |s| {
+                        cpu(s, 0).r[..2].copy_from_slice(&[123, 0x2000_0100]);
+                        mpu_region(
+                            s,
+                            0,
+                            0x2000_0100,
+                            0x2000_011f,
+                            if denied { 2 } else { 1 },
+                            true,
+                        );
+                        s.scs0.write(0xd24, 1 << 16);
+                        fault_handler(s, 4);
+                    })
+                },
+                60,
+            );
+            assert_eq!(s.scs0.cfsr() & cfsr::DACCVIOL != 0, denied);
+            assert_eq!(
+                s.bus.sram().read32(0x2000_0100),
+                Some(if denied { 0 } else { 123 })
+            );
+            if denied {
+                assert_eq!(reg(&mut s, 0, 4), before_store);
+            } else {
+                assert!(reg(&mut s, 0, 4) > before_store);
+            }
+        }
+    }
+}
+
+#[test]
+fn blocks_call_it_predicated_calls_and_returns() {
+    // A skipped conditional return would fall through to the r6 increment.
+    for leaf in [
+        &[0x3501, 0xbf18, 0x4770, 0x3601, 0x4770][..],
+        &[0xb500, 0x3501, 0xbf18, 0xbd00, 0x3601, 0xbd00],
+    ] {
+        let mut code = vec![
+            0x2800, 0xbf08, 0xf000, 0xf804, 0x3401, 0xf080, 0x0001, 0xe7f7,
+        ];
+        code.extend_from_slice(leaf);
+        let mut s = block_case(|| single(&code, |_| {}), 160);
+        let loops = reg(&mut s, 0, 4);
+        assert!(loops >= 18);
+        assert_eq!(reg(&mut s, 0, 5), loops.div_ceil(2));
+        assert_eq!(reg(&mut s, 0, 6), 0);
+    }
+}
+
+#[test]
+fn blocks_call_thread_high_targets() {
+    use essiun_rp2350::scs::cfsr;
+    // single() lacks RomFlash's Security Extension, so Handler-mode
+    // 0xffff_ffa0..=0xffff_ffbf cannot trigger the non-secure return path.
+    for bx in [0x4770, 0x4718] {
+        let mut code = vec![0x3401; 17];
+        code.push(bx);
+        for target in [0xffff_fff9, 0xffff_fffd, 0xf000_0001, 0xe000_0001] {
+            let mut s = block_case(
+                || {
+                    single(&code, |s| {
+                        let c = cpu(s, 0);
+                        if bx == 0x4770 {
+                            c.reg.set_lr(target);
+                        } else {
+                            c.r[3] = target;
+                        }
+                        s.scs0.write(0xd24, 1 << 16);
+                        fault_handler(s, 4);
+                    })
+                },
+                40,
+            );
+            assert_eq!(reg(&mut s, 0, 4), 17);
+            assert_eq!(s.scs0.cfsr(), cfsr::IACCVIOL);
+            let sp = cpu(&mut s, 0).sp_main();
+            assert_eq!(s.bus.sram().read32(sp + 24), Some(target & !1));
+        }
+    }
+}
+
+#[test]
+fn blocks_call_even_stack_targets() {
+    use essiun_rp2350::scs::cfsr;
+    // Only the PC slot is even, so reading r4's slot as PC would miss INVSTATE.
+    for (tail, stack) in [
+        (&[0xbd00][..], &[0, 0x2000][..]),
+        (&[0xe8bd, 0x8010], &[1, 0x2000, 0, 0x2000]),
+    ] {
+        let mut code = vec![0x3401; 17];
+        code.extend_from_slice(tail);
+        let mut s = block_case(
+            || {
+                single(&code, |s| {
+                    load(stack, 0x2004_0000, s);
+                    s.scs0.write(0xd24, 1 << 18);
+                    fault_handler(s, 6);
+                })
+            },
+            40,
+        );
+        assert_eq!(s.scs0.vectactive(), 6);
+        assert_eq!(s.scs0.cfsr(), cfsr::INVSTATE);
+        // INVSTATE must prevent partial LDM writeback before fault stacking.
+        assert_eq!(reg(&mut s, 0, 4), 17);
+        assert_eq!(cpu(&mut s, 0).sp_main(), 0x2003_ffe0);
+    }
+}
+
+#[test]
+fn blocks_call_wfi_after_return() {
+    let code = [0xf000, 0xf802, 0xbf30, 0xe7fb, 0x3401, 0x4770];
+    let mut s = block_case(|| single(&code, |s| rearming_alarm(s, 2)), 660);
+    assert_eq!(s.bus.sram().read32(0x2001_0000), Some(2));
+    assert_eq!(reg(&mut s, 0, 4), 3);
+    assert!(s.is_wfi_sleeping(0));
 }
 
 #[test]

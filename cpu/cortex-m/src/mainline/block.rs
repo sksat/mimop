@@ -820,19 +820,6 @@ impl<P: MainlineProfile> BlockCache<P> {
         Some((slot, false))
     }
 
-    /// Only stamp a speculative head if its range will join the chain hull.
-    #[inline]
-    pub fn resume_loop(&mut self, head: u32, pc: u32, live: &[u8]) -> Option<(&Block, usize)> {
-        let slot = &mut self.slots[Self::index(head)];
-        Self::validate(slot, head, live);
-        if !slot.self_loop() {
-            return None;
-        }
-        let start = slot.entry_index(pc)?;
-        slot.stamp = self.epoch;
-        Some((slot, start))
-    }
-
     /// Both positive and negative hits require the current executable window.
     #[inline(always)]
     pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
@@ -1320,26 +1307,6 @@ mod tests {
     }
 
     #[test]
-    fn resume_loop_stamps_only_matching_instruction_streams() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        for first in [0x3401, 0x6808] {
-            let live = bytes(&[first, 0xf240, 0x0123, 0x3a01, 0xd1fa]);
-            for (phase, offset) in [0, 2, 6, 8].into_iter().enumerate() {
-                cache.begin_chain();
-                let (block, start) = cache.resume_loop(0x1000, 0x1000 + offset, &live).unwrap();
-                assert_eq!(start, phase);
-                assert_eq!(block.mixed(), first == 0x6808);
-                assert!(cache.chain_block(0x1000, || None).unwrap().1);
-            }
-            cache.begin_chain();
-            assert!(cache.resume_loop(0x1000, 0x1004, &live).is_none());
-            assert!(cache.chain_block(0x1000, || None).is_none());
-            assert!(cache.resume_loop(0x1000, 0x1002, &live[..8]).is_none());
-            assert!(cache.chain_block(0x1000, || None).is_none());
-        }
-    }
-
-    #[test]
     fn chain_entry_reuses_probe_and_head_but_no_previous_stamps() {
         let mut cache = BlockCache::<TestProfile>::default();
         let live = bytes(&[0x3401, 0xd1fd]);
@@ -1355,6 +1322,12 @@ mod tests {
         assert!(cache.chain_block(0x1002, || None).unwrap().1);
         assert!(cache.chain_block(head, || None).unwrap().1);
         assert!(cache.chain_block(0x40, || None).is_none());
+
+        cache.begin_chain();
+        assert!(cache.chain_block(head, || None).is_none());
+        assert!(!cache.validated(head, &bytes(&[0xa000])).runnable());
+        cache.begin_chain_with_entry(0x1002, head);
+        assert!(cache.chain_block(head, || None).is_none());
     }
 
     #[test]
