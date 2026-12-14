@@ -8,12 +8,21 @@ use essiun_core::bus::{
 };
 use std::{cell::Cell, ops::Range};
 
-pub(super) struct BlockBus<'b, B> {
-    inner: &'b mut B,
+struct SramWindow {
     base: u32,
     size: u64,
     writable: bool,
-    code: Range<u32>,
+}
+
+/// The quiet deadline excludes DMA, PIO, host and other-core writes. Privilege
+/// and MPU/SAU permissions stay fixed (MMIO writes decline). Only mixed blocks
+/// can store, so checking every scalar, VFP and fast word store here against
+/// the entire chain's checked-byte hull protects every reused validation.
+/// An overlap ends the chain immediately after the instruction.
+pub(super) struct BlockBus<'b, B> {
+    pub(super) inner: &'b mut B,
+    sram: SramWindow,
+    pub(super) code: Range<u32>,
     declined: Cell<bool>,
     code_written: bool,
 }
@@ -24,11 +33,14 @@ impl<'b, 'm, 'a, L, P> BlockBus<'b, MpuCheckedBus<'m, SystemBus<'a, L>, P>> {
         code: Range<u32>,
     ) -> Self {
         let ram = inner.inner().bus.sram();
-        Self {
+        let sram = SramWindow {
             base: ram.base(),
             size: ram.as_slice().len() as u64,
             writable: !ram.is_read_only(),
+        };
+        Self {
             inner,
+            sram,
             code,
             declined: Cell::new(false),
             code_written: false,
@@ -40,8 +52,8 @@ impl<B> BlockBus<'_, B> {
     #[inline(always)]
     fn contains(&self, addr: u32, len: u64, kind: BusAccessKind) -> bool {
         addr >> 28 == 2
-            && u64::from(addr.wrapping_sub(self.base)) + len <= self.size
-            && (kind == BusAccessKind::Read || self.writable)
+            && u64::from(addr.wrapping_sub(self.sram.base)) + len <= self.sram.size
+            && (kind == BusAccessKind::Read || self.sram.writable)
     }
 
     #[inline(always)]
@@ -174,7 +186,7 @@ mod tests {
         sys.gpio_dirty = false;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(8)));
         assert_eq!(sys.block_ticks(), 0);
-        assert!(!sys.chain_probe.in_loop);
+        assert_eq!(sys.chain_probe.slot_retries, 0);
         assert_eq!(sys.chain_probe.countdown, 2 * CHAIN_CHUNK + 1 - 8);
     }
 }

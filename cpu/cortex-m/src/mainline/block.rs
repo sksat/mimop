@@ -32,11 +32,27 @@ pub struct BlockInsn {
     target_index: u8,
 }
 
+/// Internal forward jumps stay in the body and use BlockInsn::target_index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockEnd {
+    Fallthrough,
+    Direct(u32),
+    Indirect,
+}
+
+// Direct targets exclude return tokens, leaving room for both tags.
+const FALLTHROUGH: u32 = u32::MAX;
+const INDIRECT: u32 = u32::MAX - 1;
+
 // Keep the tag, branch information and first comparison word together.
 #[repr(C)]
 #[derive(Clone)]
 pub struct Block {
     pc: u32,
+    // A nonzero stamp proves validation only within one chain. Fetch permissions
+    // must stay fixed and every writer must stop the chain on any overlap with
+    // the hull of all stamped checked_len ranges, including evicted slots.
+    stamp: u32,
     len: u8,
     count: u8,
     words: u8,
@@ -52,7 +68,7 @@ pub struct Block {
 }
 
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
-const _: () = assert!(size_of::<Block>() <= 336);
+const _: () = assert!(size_of::<Block>() <= 344);
 
 fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
@@ -97,7 +113,21 @@ fn block_body(insn: &DecodedInsn, flags: InsnFlags) -> bool {
         | LoadStoreDual { .. }
         | LdrdLiteral { .. }
         | Ldm { .. }
-        | Stm { .. } => true,
+        | Stm { .. }
+        | Push { .. }
+        | Pop { pc: false, .. } => true,
+        StmW {
+            rn: 13,
+            wback: true,
+            decrement_before: true,
+            register_list,
+        }
+        | LdmW {
+            rn: 13,
+            wback: true,
+            decrement_before: false,
+            register_list,
+        } => register_list & 0xa000 == 0,
         LdmW {
             rn, register_list, ..
         }
@@ -218,6 +248,22 @@ fn ready_fp_body(insn: &DecodedInsn) -> bool {
     }
 }
 
+fn indirect_end(insn: &DecodedInsn, flags: InsnFlags) -> bool {
+    use DecodedInsn::*;
+    eligible(flags)
+        && match insn {
+            Bx { rm } | Blx { rm } => *rm != 15,
+            Pop { pc: true, .. } => true,
+            LdmW {
+                rn: 13,
+                wback: true,
+                decrement_before: false,
+                register_list,
+            } => register_list & 0xa000 == 0x8000,
+            _ => false,
+        }
+}
+
 fn terminator_target(pc: u32, insn: &DecodedInsn) -> Option<u32> {
     use DecodedInsn::*;
     let offset = match *insn {
@@ -244,11 +290,12 @@ fn padded_word(bytes: &[u8]) -> u64 {
 impl Block {
     const EMPTY: Self = Self {
         pc: 1,
+        stamp: 0,
         len: 0,
         count: 0,
         words: 0,
         has_internal_branch: false,
-        target: u32::MAX,
+        target: FALLTHROUGH,
         checked_len: 0,
         mask_shift: 0,
         window_cut: false,
@@ -296,6 +343,7 @@ impl Block {
             let flags = InsnFlags::of(&insn);
             let addr = pc.wrapping_add(block.len.into());
             let branch = terminator_target(addr, &insn);
+            let indirect = indirect_end(&insn, flags);
             if it_remaining != 0 {
                 if !block_body(&insn, flags) {
                     break;
@@ -304,7 +352,7 @@ impl Block {
             } else if let DecodedInsn::It { mask, .. } = insn {
                 it_start = block.count;
                 it_remaining = 4 - mask.trailing_zeros();
-            } else if branch.is_none() && !block_body(&insn, flags) {
+            } else if branch.is_none() && !indirect && !block_body(&insn, flags) {
                 break;
             }
             *entry = BlockInsn {
@@ -316,6 +364,10 @@ impl Block {
             };
             block.count += 1;
             block.len = block.checked_len;
+            if indirect {
+                block.target = INDIRECT;
+                break;
+            }
             if let Some(target) = branch {
                 if target <= addr
                     || target.wrapping_sub(pc) >= MAX_BLOCK_BYTES as u32
@@ -335,7 +387,7 @@ impl Block {
         }
         // Resolve backwards so a truncation cannot strand an earlier jump.
         // Keep checked_len and window_cut from the full scan: a change in the
-        // discarded suffix or a longer window can make a negative hit runnable.
+        // discarded suffix or a longer window can extend the admitted prefix.
         for &(index, target) in forwards[..pending].iter().rev() {
             if let Some(dest) = block.entry_index(target) {
                 block.entries[index as usize].target_index = dest as u8;
@@ -378,8 +430,22 @@ impl Block {
     }
 
     #[inline(always)]
-    pub fn executable(&self) -> bool {
-        self.target == self.pc
+    pub fn runnable(&self) -> bool {
+        self.count != 0
+    }
+
+    #[inline(always)]
+    pub fn end(&self) -> BlockEnd {
+        match self.target {
+            FALLTHROUGH => BlockEnd::Fallthrough,
+            INDIRECT => BlockEnd::Indirect,
+            target => BlockEnd::Direct(target),
+        }
+    }
+
+    #[inline(always)]
+    pub fn self_loop(&self) -> bool {
+        self.end() == BlockEnd::Direct(self.pc)
     }
 
     /// Any admitted memory or VFP instruction requires the mixed executor.
@@ -399,7 +465,8 @@ impl Block {
         u32::from(self.words) * 8
     }
 
-    /// A nearby back edge may identify the head of a loop containing this PC.
+    /// A deadline may leave the next chain looking at just a loop suffix.
+    #[inline]
     pub fn loop_head_hint(&self) -> Option<u32> {
         (self.target < self.pc && self.pc - self.target < MAX_BLOCK_BYTES as u32)
             .then_some(self.target)
@@ -413,7 +480,7 @@ impl Block {
             .position(|entry| u32::from(entry.offset) == offset)
     }
 
-    /// Include the first rejected encoding in negative entries, but ignore padding.
+    /// Include the first rejected encoding even for an empty prefix, but ignore padding.
     #[inline(always)]
     pub fn matches(&self, live: &[u8]) -> bool {
         // A grown window may complete the cut encoding or append a back edge.
@@ -455,7 +522,7 @@ impl Block {
     }
 }
 
-/// One run owns a fresh bus. Declines are effect-free and overlapping stores
+/// Each run starts with clear flags. Declines are effect-free and overlapping stores
 /// invalidate the rest of the run, even when they store unchanged bytes.
 pub trait BlockMemory<Ctx, const MIXED: bool = true>: BusAccessor<Ctx> {
     fn declined(&self) -> bool;
@@ -479,10 +546,15 @@ pub struct BlockRun {
 
 pub enum BlockStop {
     Budget,
-    LeftLoop,
+    /// A completed pass needs a successor at the architectural PC.
+    Ended,
     CodeWritten,
     Declined,
     FpNotReady,
+    /// The shared exit tail owns the completed terminator’s tick.
+    Exit {
+        pc_before: u32,
+    },
     Fault(FusedOutcome),
 }
 
@@ -535,7 +607,7 @@ pub fn execute_passes<
     debug_assert_eq!(state.it_state, 0);
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
     debug_assert!(state.epsr_t);
-    debug_assert!(budget > 0 && block.executable());
+    debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     let body = block.instructions();
     let mut pass = &body[start..];
@@ -549,7 +621,7 @@ pub fn execute_passes<
             let fp = (state.s, state.fpscr);
             #[cfg(debug_assertions)]
             let monitor = state.local_monitor;
-            // A forward jump or redirected entry can bypass the IT instruction.
+            // A forward jump or mid-block entry can bypass the IT instruction.
             let predicated = !LINEAR && in_it_block(state);
             let skipped = predicated && !eval_condition(state.it_state >> 4, &state.apsr);
             let vfp = MIXED && InsnFlags::from_bits(entry.flags).has(InsnFlags::FAST_VFP);
@@ -580,7 +652,7 @@ pub fn execute_passes<
                 if result.is_err() {
                     debug_assert!(IntRegisters::save(&state.reg) == saved);
                     debug_assert_eq!(state.local_monitor, monitor);
-                } else {
+                } else if skipped || !super::decode_cache::sp_checked_in_body(&entry.insn) {
                     debug_assert_eq!(state.sp_main(), saved.sp_main());
                     debug_assert_eq!(state.sp_process(), saved.sp_process());
                 }
@@ -627,12 +699,26 @@ pub fn execute_passes<
         }
         retired += n;
         if retired == budget || state.pc() != block.pc {
+            // Keep return-token checks off repeated self-loop passes. An indirect
+            // end can consume the last budget tick, which belongs to the exit tail.
+            if state.pc() >= 0xf000_0000
+                && block.end() == BlockEnd::Indirect
+                && n == pass.len() as u64
+            {
+                let end = pass.last().unwrap();
+                return BlockRun {
+                    retired: retired - 1,
+                    stop: BlockStop::Exit {
+                        pc_before: block.pc.wrapping_add(end.offset.into()),
+                    },
+                };
+            }
             return BlockRun {
                 retired,
                 stop: if retired == budget {
                     BlockStop::Budget
                 } else {
-                    BlockStop::LeftLoop
+                    BlockStop::Ended
                 },
             };
         }
@@ -644,12 +730,14 @@ pub fn execute_passes<
 /// equality, since replacement history has no architectural significance.
 pub struct BlockCache<P: MainlineProfile> {
     slots: Box<[Block; SLOTS]>,
+    epoch: u32,
     profile: PhantomData<P>,
 }
 
 impl<P: MainlineProfile> Default for BlockCache<P> {
     fn default() -> Self {
         Self {
+            epoch: 1,
             slots: vec![Block::EMPTY; SLOTS]
                 .into_boxed_slice()
                 .try_into()
@@ -684,21 +772,94 @@ impl<P: MainlineProfile> BlockCache<P> {
         (pc & 1 == 0 && block.pc == pc).then_some(block)
     }
 
+    /// Start a new validation lifetime after any possible external change.
+    #[inline]
+    pub fn begin_chain(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for slot in self.slots.iter_mut() {
+                slot.stamp = 0;
+            }
+            self.epoch = 1;
+        }
+    }
+
+    /// Start reuse after plain validation of the probe and, on a successful
+    /// redirect, the loop head. Both ranges must have been protected from
+    /// writes since validation, just as for [`Self::chain_block`].
+    #[inline]
+    pub fn begin_chain_with_entry(&mut self, probe: u32, head: u32) {
+        self.begin_chain();
+        for pc in [probe, head] {
+            let slot = &mut self.slots[Self::index(pc)];
+            if slot.pc == pc && slot.runnable() {
+                slot.stamp = self.epoch;
+            }
+        }
+    }
+
+    /// Returns a runnable block and whether validation was reused. Until the next
+    /// `begin_chain`, keep fetch permissions fixed and stop after any store
+    /// overlapping the hull of all runnable candidates' [`Block::code_range`]s.
+    #[inline(always)]
+    pub fn chain_block<'b>(
+        &mut self,
+        pc: u32,
+        live: impl FnOnce() -> Option<&'b [u8]>,
+    ) -> Option<(&Block, bool)> {
+        debug_assert_eq!(pc & 1, 0);
+        let slot = &mut self.slots[Self::index(pc)];
+        if slot.pc == pc && slot.stamp == self.epoch {
+            return Some((slot, true));
+        }
+        Self::validate(slot, pc, live()?);
+        if !slot.runnable() {
+            return None;
+        }
+        slot.stamp = self.epoch;
+        Some((slot, false))
+    }
+
+    /// Only stamp a speculative head if its range will join the chain hull.
+    #[inline]
+    pub fn resume_loop(&mut self, head: u32, pc: u32, live: &[u8]) -> Option<(&Block, usize)> {
+        let slot = &mut self.slots[Self::index(head)];
+        Self::validate(slot, head, live);
+        if !slot.self_loop() {
+            return None;
+        }
+        let start = slot.entry_index(pc)?;
+        slot.stamp = self.epoch;
+        Some((slot, start))
+    }
+
     /// Both positive and negative hits require the current executable window.
     #[inline(always)]
     pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
         debug_assert_eq!(pc & 1, 0);
         let slot = &mut self.slots[Self::index(pc)];
-        if slot.pc != pc || !slot.matches(live) {
-            *slot = Block::build::<P>(pc, live);
-        }
+        Self::validate(slot, pc, live);
         slot
+    }
+
+    #[inline(always)]
+    fn validate(slot: &mut Block, pc: u32, live: &[u8]) {
+        if slot.pc != pc || !slot.matches(live) {
+            Self::rebuild(slot, pc, live);
+        }
+    }
+
+    // Keep the replacement block off the validation hit path's stack frame.
+    #[cold]
+    #[inline(never)]
+    fn rebuild(slot: &mut Block, pc: u32, live: &[u8]) {
+        *slot = Block::build::<P>(pc, live);
     }
 
     /// Build from the current executable window starting at the aligned Thumb PC.
     pub fn fill(&mut self, pc: u32, live: &[u8]) -> &Block {
         let slot = &mut self.slots[Self::index(pc)];
-        *slot = Block::build::<P>(pc, live);
+        Self::rebuild(slot, pc, live);
         slot
     }
 }
@@ -729,11 +890,14 @@ mod tests {
             if let Some(target) = terminator_target(addr, &entry.insn) {
                 ended = i + 1 == block.instructions().len();
                 if ended {
-                    assert_eq!(block.target, target);
+                    assert_eq!(block.end(), BlockEnd::Direct(target));
                 } else {
                     assert!(target > addr && !matches!(entry.insn, DecodedInsn::Bl { .. }));
                     assert_eq!(block.entry_index(target), Some(entry.target_index as usize));
                 }
+            } else if indirect_end(&entry.insn, InsnFlags::of(&entry.insn)) {
+                ended = true;
+                assert_eq!(block.end(), BlockEnd::Indirect);
             } else if let DecodedInsn::It { mask, .. } = entry.insn {
                 let n = 4 - mask.trailing_zeros() as usize;
                 for covered in &block.instructions()[i + 1..=i + n] {
@@ -744,6 +908,10 @@ mod tests {
             }
             pos += entry.width as usize / 2;
         }
+        if !ended {
+            assert_eq!(block.end(), BlockEnd::Fallthrough);
+        }
+        assert_eq!(block.runnable(), pos != 0);
         assert_eq!(block.byte_len(), pos * 2);
         assert!(block.instructions().len() <= MAX_BLOCK_INSNS);
         if !ended && block.instructions().len() < MAX_BLOCK_INSNS && pos < code.len() {
@@ -752,6 +920,7 @@ mod tests {
             if let Ok(next) = decode_for::<P>(hw, second) {
                 assert!(!block_body(&next, InsnFlags::of(&next)));
                 assert!(terminator_target(pc.wrapping_add(2 * pos as u32), &next).is_none());
+                assert!(!indirect_end(&next, InsnFlags::of(&next)));
             }
         }
         assert!(block.matches(&live));
@@ -836,7 +1005,7 @@ mod tests {
             (&[0x6808, 0xee30, 0x0a00, 0xe7fb], true),
         ] {
             let block = Block::build::<TestProfile>(0x1000, &bytes(code));
-            assert!(block.executable());
+            assert!(block.self_loop());
             assert_eq!(block.mixed(), mixed, "{code:x?}");
         }
     }
@@ -846,7 +1015,7 @@ mod tests {
         for (op, operand) in [(0xed81, 0x0a00), (0xed81, 0x0b00), (0xec81, 0x0a02)] {
             let code = [0x3401, op, operand, 0xe7fb];
             let block = Block::build::<TestProfile>(0x1000, &bytes(&code));
-            assert!(block.executable() && block.mixed(), "{code:x?}");
+            assert!(block.self_loop() && block.mixed(), "{code:x?}");
             let flags = InsnFlags::from_bits(block.instructions()[1].flags);
             assert!(flags.has(InsnFlags::MEM), "{code:x?}");
         }
@@ -857,7 +1026,7 @@ mod tests {
         let mut state = CpuState::<TestProfile>::default();
         state.set_pc(0x1000);
         let block = Block::build::<TestProfile>(state.pc(), &bytes(&[0x3401, 0x6808, 0xe7fc]));
-        assert!(block.executable() && block.mixed());
+        assert!(block.self_loop() && block.mixed());
         let run = execute_block::<false, _, _, _>(
             &mut state,
             &mut MockBus::new(0x1000, 16),
@@ -902,9 +1071,45 @@ mod tests {
     }
 
     #[test]
+    fn stack_bodies_and_indirect_ends() {
+        for code in [
+            &[0xb401][..],
+            &[0xb570],
+            &[0xbc70],
+            &[0xe92d, 0x47f0],
+            &[0xe8bd, 0x47f0],
+        ] {
+            let block = Block::build::<TestProfile>(0, &bytes(code));
+            assert!(block.mixed(), "{code:x?}");
+            assert_eq!(block.byte_len(), code.len() * 2);
+            assert_eq!(block.end(), BlockEnd::Fallthrough);
+        }
+        for code in [
+            &[0x4770][..],
+            &[0x4798],
+            &[0xbd00],
+            &[0xbd70],
+            &[0xe8bd, 0x87f0],
+        ] {
+            let mut stream = vec![0xbf00; MAX_BLOCK_INSNS - 1];
+            stream.extend_from_slice(code);
+            for input in [code, &stream] {
+                let mut live = bytes(input);
+                live.extend([0xfe, 0xe7]);
+                let block = Block::build::<TestProfile>(0, &live);
+                assert_eq!(block.byte_len(), input.len() * 2);
+                assert_eq!(block.end(), BlockEnd::Indirect);
+                assert_eq!(block.mixed(), code[0] >= 0xb000);
+                assert!(!block.self_loop());
+            }
+        }
+    }
+
+    #[test]
     fn excluded_instructions_leave_only_the_prefix() {
         for first in [
-            0xb401, 0x4700, 0x4687, 0x4487, 0xb001, 0x4685, 0xb672, 0xbf30, 0xbf10, 0xa000, 0xde00,
+            0x4778, 0x47f8, 0x4704, 0x4784, 0x4687, 0x4487, 0xb001, 0x4685, 0xb672, 0xbf30, 0xbf10,
+            0xa000, 0xde00,
         ] {
             let live = bytes(&[0xbf00, first, 0xbf00]);
             assert_eq!(
@@ -925,7 +1130,11 @@ mod tests {
             [0xee10, 0xda10], // VMOV SP, S0
             [0xec51, 0xda10], // VMOV SP, R1, S0, S1
             [0xe8b1, 0x8001], // LDM with PC
-            [0xe8bd, 0x0030], // POP.W
+            [0xe8bd, 0x2030], // SP in list
+            [0xe92d, 0x2030],
+            [0xe8ad, 0x0030],
+            [0xe93d, 0x8030],
+            [0xe97f, 0xe97f], // SG
             [0xf8d1, 0xd000], // LDR.W SP
             [0xe851, 0x0f00], // LDREX
             [0xf3bf, 0x8f4f],
@@ -964,7 +1173,7 @@ mod tests {
             0xee77, 0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
         ];
         let block = Block::build::<TestProfile>(0x2000_0030, &bytes(&code));
-        assert!(block.executable() && block.mixed());
+        assert!(block.self_loop() && block.mixed());
         assert_eq!(block.instructions().len(), 10);
         assert_eq!(block.instructions()[5].target_index, 7);
         check::<TestProfile>(0x2000_0030, &code);
@@ -979,7 +1188,7 @@ mod tests {
         let ittee = [0xbf07, 0x3001, 0x2102, 0x3201, 0x2300, 0xe7f9];
         for (code, count, mixed) in [(&scale[..], 10, true), (&ittee[..], 6, false)] {
             let block = Block::build::<TestProfile>(0x2000_0034, &bytes(code));
-            assert!(block.executable());
+            assert!(block.self_loop());
             assert_eq!(block.mixed(), mixed);
             assert_eq!(block.instructions().len(), count);
             check::<TestProfile>(0x2000_0034, code);
@@ -992,14 +1201,14 @@ mod tests {
             &[0xbf08, 0xe7fc][..],
             &[0xbf08, 0xd100],
             &[0xbf08, 0xbf08],
-            &[0xbf08, 0xb401],
+            &[0xbf08, 0xbd01],
             &[0xbf04, 0x6808, 0xe7fb],
             &[0xbf07, 0x3001, 0x3101, 0x3201],
         ] {
             let code = [&[0x3401][..], tail].concat();
             let block = Block::build::<TestProfile>(0, &bytes(&code));
             assert_eq!(block.byte_len(), 2);
-            assert!(!block.executable() && !block.mixed());
+            assert!(!block.self_loop() && !block.mixed());
             assert_eq!(block.checked_len as usize, code.len() * 2);
             check::<TestProfile>(0, &code);
         }
@@ -1022,20 +1231,20 @@ mod tests {
             &[0xf000, 0xb801, 0x3001, 0xe7fb],
         ] {
             let block = Block::build::<TestProfile>(0, &bytes(code));
-            assert!(block.executable() && !block.mixed(), "{code:x?}");
+            assert!(block.self_loop() && !block.mixed(), "{code:x?}");
             assert_eq!(block.instructions()[0].target_index, 2);
             check::<TestProfile>(0, code);
         }
         let bl = Block::build::<TestProfile>(0, &bytes(&[0xf000, 0xf801, 0x3001, 0xe7fb]));
         assert_eq!(bl.byte_len(), 4);
-        assert!(!bl.executable());
+        assert!(!bl.self_loop());
     }
 
     #[test]
     fn nested_and_crossing_branches_resolve_in_the_final_prefix() {
         let code = [0xd103, 0xd100, 0xd102, 0x3001, 0x3101, 0x3201, 0xe7f8];
         let block = Block::build::<TestProfile>(0, &bytes(&code));
-        assert!(block.executable());
+        assert!(block.self_loop());
         for (i, target) in [5, 3, 6].into_iter().enumerate() {
             assert_eq!(block.instructions()[i].target_index, target);
         }
@@ -1055,14 +1264,14 @@ mod tests {
             let block = Block::build::<TestProfile>(0, &bytes(code));
             assert_eq!(block.byte_len(), 2);
             assert_eq!(block.instructions().len(), 1);
-            assert!(!block.executable() && !block.mixed());
+            assert!(!block.self_loop() && !block.mixed());
             assert_eq!(block.checked_len as usize, code.len() * 2);
             check::<TestProfile>(0, code);
         }
         let full = bytes(&[0xd100, 0x6808, 0xe7fc]);
         let mut cache = BlockCache::<TestProfile>::default();
-        assert!(!cache.validated(0, &full[..4]).executable());
-        assert!(cache.validated(0, &full).executable());
+        assert!(!cache.validated(0, &full[..4]).self_loop());
+        assert!(cache.validated(0, &full).self_loop());
     }
 
     #[test]
@@ -1094,6 +1303,106 @@ mod tests {
     }
 
     #[test]
+    fn loop_head_hint_requires_a_nearby_backward_target() {
+        let hint =
+            |code: &[u16]| Block::build::<TestProfile>(0x1004, &bytes(code)).loop_head_hint();
+        assert_eq!(hint(&[0x3801, 0xd1fb]), Some(0x1000));
+        assert_eq!(hint(&[0xf240, 0x0123, 0xe7fa]), Some(0x1000));
+        for code in [
+            &[0xe000][..],
+            &[0xe7fe],
+            &[0x3801, 0x4770],
+            &[0xe7de],
+            &[0xe7dd],
+        ] {
+            assert_eq!(hint(code), None);
+        }
+    }
+
+    #[test]
+    fn resume_loop_stamps_only_matching_instruction_streams() {
+        let mut cache = BlockCache::<TestProfile>::default();
+        for first in [0x3401, 0x6808] {
+            let live = bytes(&[first, 0xf240, 0x0123, 0x3a01, 0xd1fa]);
+            for (phase, offset) in [0, 2, 6, 8].into_iter().enumerate() {
+                cache.begin_chain();
+                let (block, start) = cache.resume_loop(0x1000, 0x1000 + offset, &live).unwrap();
+                assert_eq!(start, phase);
+                assert_eq!(block.mixed(), first == 0x6808);
+                assert!(cache.chain_block(0x1000, || None).unwrap().1);
+            }
+            cache.begin_chain();
+            assert!(cache.resume_loop(0x1000, 0x1004, &live).is_none());
+            assert!(cache.chain_block(0x1000, || None).is_none());
+            assert!(cache.resume_loop(0x1000, 0x1002, &live[..8]).is_none());
+            assert!(cache.chain_block(0x1000, || None).is_none());
+        }
+    }
+
+    #[test]
+    fn chain_entry_reuses_probe_and_head_but_no_previous_stamps() {
+        let mut cache = BlockCache::<TestProfile>::default();
+        let live = bytes(&[0x3401, 0xd1fd]);
+        cache.begin_chain();
+        cache.chain_block(0x40, || Some(&live)).unwrap();
+        let head = cache
+            .validated(0x1002, &live[2..])
+            .loop_head_hint()
+            .unwrap();
+        assert!(cache.validated(head, &live).self_loop());
+
+        cache.begin_chain_with_entry(0x1002, head);
+        assert!(cache.chain_block(0x1002, || None).unwrap().1);
+        assert!(cache.chain_block(head, || None).unwrap().1);
+        assert!(cache.chain_block(0x40, || None).is_none());
+    }
+
+    #[test]
+    fn chain_stamp_reuses_only_the_same_tag_and_epoch() {
+        let mut cache = BlockCache::<TestProfile>::default();
+        let live = bytes(&[0xe7fe]);
+        cache.begin_chain();
+        assert!(!cache.chain_block(0, || Some(&live)).unwrap().1);
+        assert!(
+            cache
+                .chain_block(0, || panic!("redundant fetch"))
+                .unwrap()
+                .1
+        );
+        cache.begin_chain();
+        assert!(cache.chain_block(0, || None).is_none());
+        let changed = bytes(&[0x3401]);
+        let (block, reused) = cache.chain_block(0, || Some(&changed)).unwrap();
+        assert!(!reused && block.matches(&changed));
+        let alias = 2 * SLOTS as u32;
+        assert!(!cache.chain_block(alias, || Some(&live)).unwrap().1);
+        assert!(cache.chain_block(0, || None).is_none());
+    }
+
+    #[test]
+    fn chain_epoch_wrap_discards_old_stamps() {
+        let mut cache = BlockCache::<TestProfile> {
+            epoch: u32::MAX,
+            ..Default::default()
+        };
+        cache.begin_chain();
+        cache.chain_block(0, || Some(&[0xfe, 0xe7])).unwrap();
+        cache.epoch = u32::MAX;
+        cache.begin_chain();
+        assert_eq!(cache.epoch, 1);
+        assert!(cache.chain_block(0, || None).is_none());
+    }
+
+    #[test]
+    fn chain_negative_hit_always_checks_live_bytes() {
+        let mut cache = BlockCache::<TestProfile>::default();
+        cache.begin_chain();
+        assert!(cache.chain_block(0, || Some(&[0, 0xa0])).is_none());
+        let (block, reused) = cache.chain_block(0, || Some(&[0xfe, 0xe7])).unwrap();
+        assert!(!reused && block.self_loop());
+    }
+
+    #[test]
     fn cache_hits_still_require_validation_and_aliases_replace() {
         let mut cache = BlockCache::<TestProfile>::default();
         let live = bytes(&[0xbf00]);
@@ -1103,17 +1412,17 @@ mod tests {
         assert!(!cache.lookup(0).unwrap().matches(&[0, 0]));
         let alias = 2 * 1024;
         assert!(cache.lookup(alias).is_none());
-        cache.fill(alias, &bytes(&[0xb401]));
+        cache.fill(alias, &bytes(&[0xa000]));
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
         assert!(cache.lookup(0).is_none());
         cache.fill(alias, &bytes(&[0xe7fe]));
-        assert!(cache.lookup(alias).unwrap().executable());
+        assert!(cache.lookup(alias).unwrap().self_loop());
     }
 
     #[test]
-    fn only_direct_branches_to_the_first_instruction_are_executable() {
+    fn only_direct_branches_to_the_first_instruction_are_self_loops() {
         for code in [&[0xe7fe][..], &[0xd1fe], &[0x3801, 0xd1fd]] {
-            assert!(Block::build::<TestProfile>(0x1000, &bytes(code)).executable());
+            assert!(Block::build::<TestProfile>(0x1000, &bytes(code)).self_loop());
         }
         for code in [
             &[0x3801, 0x3801][..],
@@ -1121,14 +1430,14 @@ mod tests {
             &[0x3801, 0xe7fc],
             &[0xb100],
             &[0xb900],
-            &[0xb401, 0xe7fd],
+            &[0xa000, 0xe7fd],
         ] {
-            assert!(!Block::build::<TestProfile>(0x1000, &bytes(code)).executable());
+            assert!(!Block::build::<TestProfile>(0x1000, &bytes(code)).self_loop());
         }
     }
 
     #[test]
-    fn window_cut_negative_entries_fail_on_a_grown_window() {
+    fn window_cut_entries_fail_on_a_grown_window() {
         // ADDS, then the first halfword of MOVW cut by the window; ADDS cut before B.
         for (cut, full) in [
             (
@@ -1138,31 +1447,60 @@ mod tests {
             (&[0x3001], &[0x3001, 0xe7fd]),
         ] {
             let block = Block::build::<TestProfile>(0x1000, &bytes(cut));
-            assert!(!block.executable());
+            assert!(!block.self_loop());
             assert!(block.matches(&bytes(cut)));
             assert!(!block.matches(&bytes(full)));
-            assert!(Block::build::<TestProfile>(0x1000, &bytes(full)).executable());
+            assert!(Block::build::<TestProfile>(0x1000, &bytes(full)).self_loop());
         }
         // A rejected encoding inside the window keeps its entry on a longer window.
-        let rejected = Block::build::<TestProfile>(0x1000, &bytes(&[0x3001, 0xb401]));
-        assert!(rejected.matches(&bytes(&[0x3001, 0xb401, 0xe7fc])));
+        let rejected = Block::build::<TestProfile>(0x1000, &bytes(&[0x3001, 0xa000]));
+        assert!(rejected.matches(&bytes(&[0x3001, 0xa000, 0xe7fc])));
     }
 
     #[test]
-    fn loop_head_hint_requires_a_nearby_backward_target() {
-        let hint =
-            |code: &[u16]| Block::build::<TestProfile>(0x1004, &bytes(code)).loop_head_hint();
-        assert_eq!(hint(&[0x3801, 0xd1fb]), Some(0x1000));
-        assert_eq!(hint(&[0xf240, 0x0123, 0xe7fa]), Some(0x1000));
-        for code in [
-            &[0xe000][..],
-            &[0xe7fe],
-            &[0x3801, 0xb401],
-            &[0xe7de],
-            &[0xe7dd],
+    fn passes_repeat_only_when_the_pc_returns_to_the_head() {
+        let mut conditional = [0x3401; MAX_BLOCK_INSNS];
+        conditional[15] = 0xd100; // BNE beyond the cap
+        for (code, end, count, next) in [
+            (&[0x3401, 0x4770][..], BlockEnd::Indirect, 64, 0x1000),
+            (&[0x3401, 0xa000], BlockEnd::Fallthrough, 1, 0x1002),
+            (&[0x3401, 0xf240], BlockEnd::Fallthrough, 1, 0x1002),
+            (&[0x3401; 17], BlockEnd::Fallthrough, 16, 0x1020),
+            (&conditional, BlockEnd::Direct(0x1022), 16, 0x1022),
+            (&[0xe000], BlockEnd::Direct(0x1004), 1, 0x1004),
+            (&[0xe7fd], BlockEnd::Direct(0x0ffe), 1, 0x0ffe),
+            (&[0xf000, 0xf801], BlockEnd::Direct(0x1006), 1, 0x1006),
         ] {
-            assert_eq!(hint(code), None);
+            let block = Block::build::<TestProfile>(0x1000, &bytes(code));
+            assert!(block.runnable() && !block.self_loop());
+            assert_eq!(block.end(), end);
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(0x1000);
+            state.set_lr(0x1001);
+            let run = execute_passes::<false, true, _, _, _>(
+                &mut state,
+                &mut MockBus::new(0x1000, 64),
+                &(),
+                &mut (),
+                &block,
+                0,
+                64,
+                &mut FusedState::new(),
+            );
+            assert_eq!(run.retired, count);
+            if next == 0x1000 {
+                assert!(matches!(run.stop, BlockStop::Budget));
+                assert_eq!(state.r[4], 32);
+            } else {
+                assert!(matches!(run.stop, BlockStop::Ended));
+            }
+            assert_eq!(state.pc(), next);
         }
+        conditional[15] = 0xd1ef;
+        let block = Block::build::<TestProfile>(0x1000, &bytes(&conditional));
+        assert_eq!(block.end(), BlockEnd::Direct(0x1000));
+        assert!(block.self_loop());
+        assert!(Block::build::<TestProfile>(0, &bytes(&[0x4770])).runnable());
     }
 
     #[derive(Default)]
@@ -1181,6 +1519,19 @@ mod tests {
     }
 
     impl BusAccessor<()> for TestBlockBus {
+        fn write_words_fast(&mut self, _: &(), _: u32, _: &[u32]) -> bool {
+            panic!("stack limit must precede fast stores")
+        }
+        fn probe_words(
+            &self,
+            _: &(),
+            _: u32,
+            _: u32,
+            _: essiun_core::bus::BusAccessKind,
+        ) -> Result<(), BusError> {
+            panic!("stack limit must precede preflight")
+        }
+
         fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
             self.declined = true;
             Err(BusError::Unmapped { address })
@@ -1201,6 +1552,61 @@ mod tests {
         fn write16(&mut self, _: &(), _: u32, _: u16) -> Result<(), BusError> {
             unreachable!()
         }
+    }
+
+    #[test]
+    fn high_indirect_exit_owns_the_last_budget_tick() {
+        for target in [0xf000_0001, 0xffff_ffa1] {
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(0x1000);
+            state.r[3] = target;
+            let block = Block::build::<TestProfile>(state.pc(), &bytes(&[0x3401, 0x4718]));
+            let run = execute_block::<false, _, _, _>(
+                &mut state,
+                &mut MockBus::new(0x1000, 64),
+                &(),
+                &mut (),
+                &block,
+                0,
+                2,
+                &mut FusedState::new(),
+            );
+            assert_eq!(run.retired, 1);
+            assert!(matches!(run.stop, BlockStop::Exit { pc_before: 0x1002 }));
+            assert_eq!(state.pc(), target & !1);
+        }
+    }
+
+    #[test]
+    fn stack_limit_fault_precedes_any_push_store() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_pc(0x1000);
+        state.set_sp_main(0x1008);
+        state.msplim = 0x1008;
+        let block = Block::build::<TestProfile>(state.pc(), &bytes(&[0xb510]));
+        let mut bus = TestBlockBus::default();
+        let mut fused = FusedState::new();
+        let run = execute_block::<true, _, _, _>(
+            &mut state,
+            &mut bus,
+            &(),
+            &mut (),
+            &block,
+            0,
+            1,
+            &mut fused,
+        );
+        let BlockStop::Fault(outcome) = run.stop else {
+            panic!("expected stack fault")
+        };
+        assert!(matches!(
+            fused.finish(outcome),
+            Err(super::super::execute::CpuError::StackLimit { .. })
+        ));
+        assert_eq!(run.retired, 0);
+        assert_eq!(state.sp_main(), 0x1008);
+        assert_eq!(state.pc(), 0x1000);
+        assert!(!bus.code_written && !bus.declined);
     }
 
     #[test]
@@ -1325,7 +1731,7 @@ mod tests {
             );
             assert!(
                 matches!(stop, BlockStop::Budget) && budget <= 10
-                    || matches!(stop, BlockStop::LeftLoop) && budget > 10
+                    || matches!(stop, BlockStop::Ended) && budget > 10
             );
             assert_eq!(n, budget.min(10));
             for _ in 0..n {

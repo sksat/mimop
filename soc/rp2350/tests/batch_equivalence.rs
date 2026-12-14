@@ -6585,6 +6585,309 @@ fn checked_run(make: impl Fn() -> Rp2350System, ticks: u64) -> Rp2350System {
 }
 
 #[test]
+fn blocks_chain_capped_alu_and_deadlines() {
+    let mut code = vec![0x3401; 48];
+    code.extend([0x3501, 0xe7fd]);
+    let make = || single(&code, |_| {});
+    let mut s = block_case(make, 64);
+    assert_eq!(s.block_ticks(), 62);
+    assert_eq!(reg(&mut s, 0, 4), 48);
+    assert_eq!(reg(&mut s, 0, 5), 8);
+    for ticks in [9, 18, 19, 28, 34, 35, 45, 50, 51] {
+        let mut s = make();
+        s.run_until(Tick(ticks));
+        assert_eq!(s.block_ticks(), ticks - 2);
+    }
+}
+
+#[test]
+fn blocks_chain_call_and_direct_return() {
+    // The leaf returns to the ADD after BL via a direct backward branch.
+    let code = [0xf000, 0xf802, 0x3401, 0xe7fb, 0x3501, 0xe7fb];
+    let mut s = block_case(|| single(&code, |_| {}), 50);
+    assert_eq!(s.block_ticks(), 48);
+    assert_eq!(reg(&mut s, 0, 4), 10);
+    assert_eq!(reg(&mut s, 0, 5), 10);
+    assert_eq!(cpu(&mut s, 0).lr(), 0x2000_0005);
+}
+
+#[test]
+fn blocks_call_recursive_tree_and_deadlines() {
+    // Each non-leaf saves depth-1 in r4 across both calls. Leaves count in r7.
+    let code = [
+        0x2003, 0xf000, 0xf801, 0xe7fb, // tree(3)
+        0xb908, 0x3701, 0x4770, // CBNZ r0, recurse; ADD; BX LR
+        0xb570, 0x1e44, 0x4620, 0xf7ff, 0xfff8, 0x4620, 0xf7ff, 0xfff5, 0xbd70,
+    ];
+    let make = || single(&code, |_| {});
+    let mut s = block_case(make, 332);
+    assert_eq!(reg(&mut s, 0, 7), 32);
+    assert_eq!(s.block_ticks(), 330);
+    for ticks in [8, 16, 19, 22, 25, 33, 82, 83, 84] {
+        let mut s = make();
+        s.run_until(Tick(ticks));
+        assert_eq!(s.block_ticks(), ticks - 2);
+    }
+}
+
+#[test]
+fn blocks_call_wide_and_process_stack() {
+    for process in [false, true] {
+        let mut code = vec![0xf000, 0xf801, 0xe7fc];
+        if process {
+            code.extend([0xb510, 0x3401, 0x3501, 0xbd10]);
+        } else {
+            code.extend([0xe92d, 0x47f0, 0x3401, 0x3701, 0xe8bd, 0x87f0]);
+        }
+        let mut s = block_case(
+            || {
+                single(&code, |s| {
+                    let c = cpu(s, 0);
+                    c.set_sp_process(0x2003_0000);
+                    c.set_control(if process { 2 } else { 0 });
+                })
+            },
+            60,
+        );
+        assert_eq!(s.block_ticks(), 58);
+        assert_eq!(reg(&mut s, 0, 4), 0);
+        let addr = if process { 0x2002_fffc } else { 0x2003_fffc };
+        assert_eq!(s.bus.sram().read32(addr), Some(0x2000_0005));
+    }
+}
+
+#[test]
+fn blocks_call_blx_pointer() {
+    let mut s = block_case(
+        || {
+            single(&[0x4798, 0x3401, 0xe7fc, 0x3501, 0x4770], |s| {
+                cpu(s, 0).r[3] = 0x2000_0007;
+            })
+        },
+        50,
+    );
+    assert_eq!(s.block_ticks(), 48);
+    assert_eq!(reg(&mut s, 0, 5), 10);
+    assert_eq!(cpu(&mut s, 0).lr(), 0x2000_0003);
+}
+
+#[test]
+fn blocks_call_handler_exception_return() {
+    for handler in [
+        &[0x4676, 0xf000, 0xf802, 0x46b6, 0x4770, 0x3701, 0x4770][..],
+        &[0xb510, 0xf000, 0xf801, 0xbd10, 0x3701, 0x4770],
+    ] {
+        let mut s = block_case(
+            || {
+                single(&[0xbf00, 0xbf30, 0xe7fe], |s| {
+                    s.nvic0.write_reg(0x100, 1);
+                    s.nvic0.write_reg(0x200, 1);
+                    load(handler, 0x2000_0200, s);
+                    vector(s, 16, 0x2000_0200);
+                })
+            },
+            32,
+        );
+        assert!(s.is_wfi_sleeping(0));
+        assert_eq!(reg(&mut s, 0, 7), 1);
+        assert_eq!(cpu(&mut s, 0).sp_main(), 0x2004_0000);
+        assert!(s.block_ticks() >= 4);
+    }
+}
+
+#[test]
+fn blocks_call_faults() {
+    use essiun_rp2350::scs::cfsr;
+    // A nine-word PUSH crosses the limit while the eight-word fault frame fits.
+    for (tail, fault) in [
+        (&[0xe92d, 0x40ff][..], cfsr::STKOF),
+        (&[0x4718], cfsr::INVSTATE),
+    ] {
+        let mut code = vec![0x3401; 17];
+        code.extend_from_slice(tail);
+        let s = block_case(
+            || {
+                single(&code, |s| {
+                    let c = cpu(s, 0);
+                    c.r[3] = 0x2000_0000;
+                    c.msplim = 0x2003_ffe0;
+                    s.scs0.write(0xd24, 1 << 18);
+                    load(&[0xbf30], 0x2000_0200, s);
+                    vector(s, 6, 0x2000_0200);
+                })
+            },
+            40,
+        );
+        assert_eq!(s.block_ticks(), 17);
+        assert_ne!(s.scs0.cfsr() & fault, 0);
+        assert!(s.is_wfi_sleeping(0));
+    }
+}
+
+#[test]
+fn blocks_call_pop_outside_sram() {
+    let mut s = non_block_case(
+        || {
+            single(&[0xbc10, 0xbf30], |s| {
+                s.load_flash_bytes(0x1000_0000, &123u32.to_le_bytes())
+                    .unwrap();
+                cpu(s, 0).set_sp_main(0x1000_0000);
+            })
+        },
+        16,
+    );
+    assert_eq!(reg(&mut s, 0, 4), 123);
+    assert_eq!(cpu(&mut s, 0).sp_main(), 0x1000_0004);
+}
+
+#[test]
+fn blocks_call_push_rewrites_cached_successor() {
+    // Enter at the ADD so PUSH rewrites a cached BL destination.
+    let code = [0xb401, 0xbc02, 0xf000, 0xf800, 0x3401, 0xe7f9];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                let c = cpu(s, 0);
+                c.set_pc(0x2000_0008);
+                c.set_sp_main(0x2000_000c);
+                c.r[0] = 0xe7f9_3403;
+            })
+        },
+        22,
+    );
+    // Each overwrite ends the chain, even when the bytes already match.
+    assert_eq!(s.block_ticks(), 15);
+    assert_eq!(reg(&mut s, 0, 4), 13);
+}
+
+#[test]
+fn blocks_chain_conditional_at_capacity() {
+    // Both successors are outside the block, even though the target is nearby.
+    let mut code = vec![0x3401; 14];
+    code.extend([0x2800, 0xd000, 0x3501, 0x3601, 0xe7ec]);
+    for value in [0, 1] {
+        let mut s = block_case(|| single(&code, |s| cpu(s, 0).r[0] = value), 38);
+        assert_eq!(s.block_ticks(), 36);
+        assert_eq!(reg(&mut s, 0, 5), 2 * value);
+        assert_eq!(reg(&mut s, 0, 6), 2);
+    }
+}
+
+#[test]
+fn blocks_chain_patch_helper_between_calls() {
+    // BL helper, STRB, BL helper, spin. The helper adds to r4 and returns via LR.
+    let code = [
+        0xf000, 0xf804, 0x7008, 0xf000, 0xf801, 0xe7fe, 0x3401, 0x4770,
+    ];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                cpu(s, 0).r[..2].copy_from_slice(&[3, 0x2000_000c])
+            })
+        },
+        32,
+    );
+    assert_eq!(reg(&mut s, 0, 4), 4);
+    assert_eq!(s.block_ticks(), 29); // The second BL runs on the ordinary bus.
+}
+
+#[test]
+fn blocks_chain_store_after_alu_delay() {
+    // The delay's bytes must stay protected after its final BNE falls through.
+    let code = [0x3a01, 0xd1fd, 0x7008, 0x3501, 0xe7fe];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                cpu(s, 0).r[..3].copy_from_slice(&[3, 0x2000_0000, 5])
+            })
+        },
+        32,
+    );
+    assert_eq!(s.block_ticks(), 29);
+    assert_eq!(reg(&mut s, 0, 5), 1);
+    assert_eq!(s.bus.sram().read8(0x2000_0000), Some(3));
+}
+
+#[test]
+fn blocks_chain_store_at_hull_end() {
+    // The checked range ends immediately after B, before comparison padding.
+    let code = [0x3401, 0xf000, 0xf800, 0x7008, 0x3501, 0xe7f9];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                cpu(s, 0).r[..2].copy_from_slice(&[3, 0x2000_000c])
+            })
+        },
+        64,
+    );
+    assert_eq!(s.block_ticks(), 62);
+    assert_eq!(reg(&mut s, 0, 4), 13);
+}
+
+#[test]
+fn blocks_chain_stores_into_earlier_alu_block() {
+    // VLDR opens the FP context before the ALU block. The store cannot
+    // affect the spin loop, so only the tick count exposes a missed stop.
+    for store in [&[0x6008][..], &[0xc105], &[0xed81, 0x0a00]] {
+        let mut code = vec![0xed93, 0x1a00, 0x3401, 0x3401, 0x3401, 0xf000, 0xf800];
+        code.extend_from_slice(store);
+        code.extend([0x3501, 0xe7fe]);
+        let s = block_case(
+            || {
+                single(&code, |s| {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                    let c = cpu(s, 0);
+                    c.r[..4].copy_from_slice(&[0x1234_5678, 0x2000_0004, 0, 0x2001_0000]);
+                    c.s[0] = 0x1234_5678;
+                })
+            },
+            32,
+        );
+        assert_eq!(s.bus.sram().read32(0x2000_0004), Some(0x1234_5678));
+        assert_eq!(s.block_ticks(), 28, "{store:x?}");
+    }
+}
+
+#[test]
+fn blocks_chain_revalidate_cached_successor() {
+    // Start in the leaf to cache its ADD before STRB changes the immediate.
+    let code = [0x7008, 0xf000, 0xf800, 0x3401, 0xe7fa];
+    let mut s = block_case(
+        || {
+            single(&code, |s| {
+                let c = cpu(s, 0);
+                c.set_pc(0x2000_0006);
+                c.r[..2].copy_from_slice(&[3, 0x2000_0006]);
+            })
+        },
+        20,
+    );
+    // Each overwrite ends the chain, even when the bytes already match.
+    assert_eq!(s.block_ticks(), 12);
+    assert_eq!(reg(&mut s, 0, 4), 13);
+}
+
+#[test]
+fn blocks_chain_stop_on_current_code_store_or_mmio() {
+    for (op, address) in [(0x7008, 0x2000_0022), (0x6808, 0x400b_200c)] {
+        let mut code = vec![0x3401; 16];
+        // The hull must grow to cover the second mixed block.
+        code[0] = 0x6813; // LDR r3, [r2]
+        code.extend([op, 0x3501, 0xe7fe]);
+        let mut s = block_case(
+            || {
+                single(&code, |s| {
+                    cpu(s, 0).r[..3].copy_from_slice(&[3, address, 0x2000_0100]);
+                })
+            },
+            20,
+        );
+        assert_eq!(s.block_ticks(), if op == 0x7008 { 17 } else { 16 });
+        assert_eq!(reg(&mut s, 0, 5), if op == 0x7008 { 3 } else { 1 });
+    }
+}
+
+#[test]
 fn blocks_mixed_alu_delay_and_control_flow() {
     // ADD, EOR.W, MUL, LSR.W, MOVW/T, UBFX, CLZ, UMULL, B.
     let mixed = [
@@ -6603,7 +6906,7 @@ fn blocks_mixed_alu_delay_and_control_flow() {
         0x3001, 0x2802, 0xbf08, 0x2000, 0x3101, 0xb100, 0x3201, 0xb900, 0x3301, 0xf000, 0xf801,
         0xe7f3, 0x3401, 0x4770,
     ];
-    let mut s = non_block_case(|| single(&branches, |_| {}), 64);
+    let mut s = block_case(|| single(&branches, |_| {}), 64);
     assert!(reg(&mut s, 0, 2) > 0 && reg(&mut s, 0, 3) > 0 && reg(&mut s, 0, 4) > 0);
     compare_every_tick_n(dual_core_loop, 64);
     let mut dual = dual_core_loop();
@@ -6638,6 +6941,63 @@ fn blocks_find_power_of_two_loops_from_every_phase() {
 }
 
 #[test]
+fn blocks_resume_each_phase_after_a_deadline() {
+    for first in [0x3401, 0x6808] {
+        let code = [first, 0x3201, 0x3301, 0xe7fb];
+        for deadline in 16..20 {
+            let make = || single(&code, |s| cpu(s, 0).r[1] = 0x2000_0100);
+            let mut reference = make();
+            for _ in 0..deadline {
+                reference.step_one();
+            }
+            for tick in deadline + 1..=deadline + 20 {
+                reference.step_one();
+                let mut s = make();
+                s.run_until(Tick(deadline));
+                let before = s.block_ticks();
+                s.run_until(Tick(tick));
+                assert_same(&reference, &s, "resumed lap");
+                if tick == deadline + 20 {
+                    assert!(s.block_ticks() - before >= 18);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn blocks_resume_protects_the_head_before_the_back_edge() {
+    // STRB in the suffix rewrites the skipped ADD before the first full lap.
+    let mut s = block_case(
+        || {
+            single(&[0x3401, 0x7008, 0x3501, 0x3601, 0xe7fa], |s| {
+                let c = cpu(s, 0);
+                c.set_pc(0x2000_0002);
+                c.r[..2].copy_from_slice(&[3, 0x2000_0000]);
+            })
+        },
+        6,
+    );
+    assert_eq!(s.block_ticks(), 1);
+    assert_eq!(reg(&mut s, 0, 4), 3);
+}
+
+#[test]
+fn blocks_keep_the_suffix_at_a_wide_instruction_halfword() {
+    // The second half of MOVW decodes independently as ADDS r4, #1.
+    let mut s = block_case(
+        || {
+            single(&[0xf240, 0x3401, 0x3501, 0xe7fb], |s| {
+                cpu(s, 0).set_pc(0x2000_0002);
+            })
+        },
+        32,
+    );
+    assert!(s.block_ticks() >= 30);
+    assert_eq!(reg(&mut s, 0, 5), 11);
+}
+
+#[test]
 fn blocks_scale_with_alternating_fp_results() {
     for (mov, src, skip) in [(0xeef5, 0x7a00, 0xdd01), (0xeef0, 0x7a46, 0xbfc8)] {
         let scale = [
@@ -6668,7 +7028,7 @@ fn blocks_scale_with_alternating_fp_results() {
 #[test]
 fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
     // FreeRTOS fp_task shape. The IT groups fill a 16-instruction prefix,
-    // leaving B, BL, a two-instruction helper and BX LR to consume the hop round.
+    // then B and BL reach the helper and BX LR returns within the chain.
     let code = [
         0xf000, 0xf81e, 0x1b43, 0x2b05, 0xd900, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
         0x2014, 0x3801, 0xd1fd, // SUBS / BNE delay
@@ -6685,7 +7045,7 @@ fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
         },
         40 + 31 + 40 + 2,
     );
-    assert_eq!(s.block_ticks(), 2 * 40);
+    assert_eq!(s.block_ticks(), 40 + 31 + 40);
 }
 
 #[test]
@@ -6732,7 +7092,8 @@ fn blocks_it_memory_and_mmio() {
             s.run_until(Tick(1024));
             if address >= 0x5000_0000 && cond == 0 {
                 // Retries can retire a short prefix before the predicated MMIO access.
-                assert!(s.block_ticks() > prefix && s.block_ticks() < 16);
+                assert!(s.block_ticks() > prefix);
+                assert_eq!(s.block_ticks(), if op == 0x6808 { 16 } else { 25 });
             } else {
                 assert!(s.block_ticks() > 900);
             }
@@ -6803,8 +7164,9 @@ fn blocks_self_loop_budgets() {
 }
 
 #[test]
-fn blocks_reject_straight_line_and_accept_sram_loops() {
-    let mut s = non_block_case(|| single(&[0x3401; 48], |_| {}), 48);
+fn blocks_run_straight_line_and_sram_loops() {
+    let mut s = block_case(|| single(&[0x3401; 48], |_| {}), 48);
+    assert_eq!(s.block_ticks(), 46);
     assert_eq!(reg(&mut s, 0, 4), 48);
     for op in [0x6808, 0x6008] {
         let mut s = block_case(
@@ -7007,7 +7369,8 @@ fn blocks_unprivileged_store_keeps_mpu_override() {
         },
         12,
     );
-    assert_eq!(s.block_ticks(), 1);
+    // One ADD before the fault, then the zero-filled handler runs as a block.
+    assert_eq!(s.block_ticks(), 1 + 8);
     assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::DACCVIOL, 0);
 }
 
@@ -7016,12 +7379,12 @@ fn blocks_vfp_store_into_running_block() {
     // The first word changes the ADD immediate. At +4 even an identical
     // store must end the run, while +8 is outside the live instructions.
     for (op, operand, offset, low, high, ticks) in [
-        (0xed81, 0x0a00, 0, 0xed81_3403, 0, 18),
-        (0xed81, 0x0a00, 4, 0xe7fb_0a00, 0, 18),
-        (0xed81, 0x0a00, 4, 0xe7fe_0a00, 0, 27),
-        (0xed81, 0x0a00, 8, 0x1234_5678, 0, 28),
-        (0xec81, 0x0a02, 0, 0xec81_3403, 0xe7fb_0a02, 18),
-        (0xed81, 0x0b00, 0, 0xed81_3403, 0xe7fb_0b00, 18),
+        (0xed81, 0x0a00, 0, 0xed81_3403, 0, 19),
+        (0xed81, 0x0a00, 4, 0xe7fb_0a00, 0, 19),
+        (0xed81, 0x0a00, 4, 0xe7fe_0a00, 0, 28),
+        (0xed81, 0x0a00, 8, 0x1234_5678, 0, 29),
+        (0xec81, 0x0a02, 0, 0xec81_3403, 0xe7fb_0a02, 19),
+        (0xed81, 0x0b00, 0, 0xed81_3403, 0xe7fb_0b00, 19),
     ] {
         let mut s = block_case(
             || {
@@ -7194,7 +7557,9 @@ fn blocks_ready_fp_and_nocp() {
             assert_eq!(s.block_ticks(), 77);
             assert_eq!(cpu(&mut s, 0).fpscr & ((3 << 22) | 16), (1 << 22) | 16);
         } else {
-            let s = non_block_case(make, 12);
+            // Only the zero-filled handler is runnable with CP10 disabled.
+            let s = block_case(make, 12);
+            assert_eq!(s.block_ticks(), 8);
             assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::NOCP, 0);
         }
     }
@@ -7263,7 +7628,7 @@ fn blocks_idle_windows() {
 #[test]
 fn blocks_enter_after_fallthrough_and_resume_at_window_start() {
     let mut s = block_case(|| single(&[0x2101, 0x3401, 0xe7fd], |_| {}), 33);
-    assert_eq!(s.block_ticks(), 28);
+    assert_eq!(s.block_ticks(), 31);
     let mut reference = single(&[0x2101, 0x3401, 0xe7fd], |_| {});
     for _ in 0..65 {
         reference.step_one();
@@ -7280,12 +7645,12 @@ fn blocks_exit_into_a_second_loop() {
         || single(&[0x3801, 0xd1fd, 0x3401, 0xe7fd], |s| cpu(s, 0).r[0] = 3),
         32,
     );
-    assert_eq!(s.block_ticks(), 29);
+    assert_eq!(s.block_ticks(), 30);
     assert_eq!(reg(&mut s, 0, 4), 13);
 }
 
 #[test]
-fn blocks_only_run_inner_loop_between_load_and_store() {
+fn blocks_chain_inner_loop_with_load_and_store() {
     let mut s = block_case(
         || {
             single(&[0x6808, 0x2202, 0x3a01, 0xd1fd, 0x6008, 0xe7f9], |s| {
@@ -7294,29 +7659,32 @@ fn blocks_only_run_inner_loop_between_load_and_store() {
         },
         33,
     );
-    assert_eq!(s.block_ticks(), 6);
+    assert_eq!(s.block_ticks(), 31);
     assert_eq!(reg(&mut s, 0, 2), 0);
 }
 
 #[test]
 fn blocks_resume_after_pio_tx_dma_slots() {
-    let s = block_case(
-        || {
-            let mut s = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
-            // MULS, EORS, LSRS, EORS, SUBS, BNE. Each slot shifts the entry phase.
-            load(
-                &[0x4348, 0x4050, 0x08c3, 0x4058, 0x3c01, 0xd1f9],
-                0x2000_0000,
-                &mut s,
-            );
-            cpu(&mut s, 0).r[..5].copy_from_slice(&[7, 13, 0x12345678, 0, 1000]);
-            arm_pio(&mut s.periph.pio0, &[0x80a0], 19, 25, Tick(0));
-            s
-        },
-        380,
-    );
-    assert!(s.block_ticks() > 380 * 2 / 3, "{}", s.block_ticks());
-    assert_eq!(s.periph.pio0.sm[0].osr, 0x1234_5678);
+    for first in [0x4348, 0x6828] {
+        let s = block_case(
+            || {
+                let mut s = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
+                // Each slot shifts the entry phase for both MULS and LDR heads.
+                load(
+                    &[first, 0x4050, 0x08c3, 0x4058, 0x3c01, 0xd1f9],
+                    0x2000_0000,
+                    &mut s,
+                );
+                cpu(&mut s, 0).r[..5].copy_from_slice(&[7, 13, 0x12345678, 0, 1000]);
+                cpu(&mut s, 0).r[5] = 0x2000_0100;
+                arm_pio(&mut s.periph.pio0, &[0x80a0], 19, 25, Tick(0));
+                s
+            },
+            380,
+        );
+        assert!(s.block_ticks() > 380 * 2 / 3, "{}", s.block_ticks());
+        assert_eq!(s.periph.pio0.sm[0].osr, 0x1234_5678);
+    }
 }
 
 #[test]
@@ -7447,7 +7815,7 @@ fn blocks_window_edges_and_sp_limits() {
             },
             39,
         );
-        assert_eq!(s.block_ticks() == 0, mpu);
+        assert_eq!(s.block_ticks(), 37);
         assert_eq!(reg(&mut s, 0, 4), 36);
     }
     for process in [false, true] {
@@ -7468,7 +7836,7 @@ fn blocks_window_edges_and_sp_limits() {
 
 #[test]
 fn blocks_divide_trap_and_resume() {
-    for pos in [0, 1, 7, 13, 15] {
+    for pos in [0, 1, 7, 13, 15, 16] {
         for trap in [false, true] {
             let mut code = vec![0x3401; pos];
             // ADDS clears Z so the back edge falls through after recovery.
@@ -7487,17 +7855,16 @@ fn blocks_divide_trap_and_resume() {
                 })
             };
             // A ten-tick run allows eight block instructions. Trap at the
-            // first or last attempt, then resume through the ordinary handler.
+            // first or last attempt. Only the early trap leaves room for
+            // the four admitted instructions before the handler's BX.
             if trap && matches!(pos, 0 | 7) {
                 let mut short = make();
                 short.run_until(Tick(10));
-                assert_eq!(short.block_ticks(), pos as u64);
+                assert_eq!(short.block_ticks(), if pos == 0 { 4 } else { 7 });
                 assert_eq!(reg(&mut short, 0, 2), 99);
             }
             let mut s = checked_run(make, 40);
-            if pos <= 13 && !(trap && pos == 0) {
-                assert!(s.block_ticks() > 0);
-            }
+            assert!(s.block_ticks() > 0);
             assert_eq!(reg(&mut s, 0, 4), pos as u32);
             assert_eq!(reg(&mut s, 0, 5), 1);
             assert_eq!(reg(&mut s, 0, 6), u32::from(trap));

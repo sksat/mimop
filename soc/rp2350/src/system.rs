@@ -193,14 +193,19 @@ fn debug_assert_quiet<'a, 'm, const CORE: usize, Ctx, L, P>(
 
 /// Shorter spans cannot amortize validation and the reserved deadline tail.
 const MIN_CHAIN_BUDGET: u64 = 4;
+/// Count the whole chain, even when an empty successor ends it. Several
+/// short calls can pay for a retry together, unlike a polling prefix.
+const MIN_CHAIN_RETIRED: u64 = 8;
+/// A PIO pull and the DMA refill can occupy consecutive short slots.
+const SLOT_RETRIES: u8 = 2;
 /// Limit speculative work while looking past a short prologue.
 const CHAIN_HOPS: usize = 4;
-/// Initial spacing between attempts outside a known loop.
+/// Initial spacing between attempts outside a productive chain.
 const CHAIN_CHUNK: u64 = 17;
-/// Cap exponential backoff so long straight-line runs cannot starve later loops.
+/// Cap exponential backoff so repeated misses cannot starve later chains.
 const CHAIN_MAX_CHUNK: u64 = 4351;
 
-/// When to look for a self-loop block. Persisted across quiet windows so the
+/// When to try a chain of validated blocks. Persisted across quiet windows so the
 /// attempt cost follows executed ticks rather than window entries, and kept
 /// behind a reference so the per-tick loop's registers are untouched
 /// (DESIGN.md §10.13, §12.1). Results never depend on it.
@@ -209,7 +214,7 @@ struct ChainProbe {
     countdown: u64,
     stride: u64,
     hops: usize,
-    in_loop: bool,
+    slot_retries: u8,
 }
 
 impl ChainProbe {
@@ -217,11 +222,11 @@ impl ChainProbe {
         countdown: 0,
         stride: CHAIN_CHUNK,
         hops: 0,
-        in_loop: false,
+        slot_retries: 0,
     };
 
     fn back_off(&mut self) -> u64 {
-        self.in_loop = false;
+        self.slot_retries = 0;
         self.hops = 0;
         self.stride = (self.stride * 2 + 1).min(CHAIN_MAX_CHUNK);
         self.stride
@@ -260,7 +265,7 @@ impl ChainProbe {
             && !cpu_bus.inner().effects.gpio_dirty
         {
             // Reserve the deadline tick for PIO/DMA or window end.
-            match run_self_loop_block(
+            let BlockRun { retired, stop } = run_block_chain(
                 cache,
                 window,
                 state,
@@ -269,53 +274,55 @@ impl ChainProbe {
                 fused,
                 budget - 1,
                 expected,
-            ) {
-                Ok(BlockRun { retired, stop }) => {
-                    profile.add_total_steps(retired);
-                    profile.add_cpu_steps(retired);
-                    profile.add_timer_settles(retired);
-                    profile.add_irq_checks(retired);
-                    *block_ticks += retired;
-                    *fused_ticks += retired;
-                    *tick = Tick(tick.0 + retired);
-                    cpu_bus.inner_mut().tick = *tick;
-                    match stop {
-                        BlockStop::Fault(outcome) => {
-                            profile.inc_total_steps();
-                            *fused_ticks += 1;
-                            return Err((fused.finish(outcome), state.pc(), 0));
-                        }
-                        // Polling loops can decline at the first instruction on every entry.
-                        BlockStop::Declined => self.back_off(),
-                        BlockStop::Budget
-                        | BlockStop::LeftLoop
-                        | BlockStop::CodeWritten
-                        | BlockStop::FpNotReady => {
-                            self.in_loop = true;
-                            self.hops = 0;
-                            self.stride = CHAIN_CHUNK;
-                            // Reserve one ordinary tick for the deadline, live fetch or FP gate.
-                            1
-                        }
-                    }
-                }
-                Err(hop) => {
-                    self.in_loop = false;
-                    // Hops only in the first round after entry or a loop exit:
-                    // later rounds would rebuild unseen straight-line code.
-                    if self.hops < CHAIN_HOPS && self.stride == CHAIN_CHUNK {
-                        // Short branches and calls can exhaust the hop round before
-                        // reaching the next loop. Space out successive probes.
-                        let hop = hop.max(1 << self.hops);
-                        self.hops += 1;
-                        hop
-                    } else {
-                        self.back_off()
-                    }
-                }
+            );
+            profile.add_total_steps(retired);
+            profile.add_cpu_steps(retired);
+            profile.add_timer_settles(retired);
+            profile.add_irq_checks(retired);
+            *block_ticks += retired;
+            *fused_ticks += retired;
+            *tick = Tick(tick.0 + retired);
+            cpu_bus.inner_mut().tick = *tick;
+            let exit = match stop {
+                BlockStop::Fault(outcome) => Some((fused.finish(outcome), state.pc(), 0)),
+                BlockStop::Exit { pc_before } => Some((Ok(()), pc_before, 0)),
+                _ => None,
+            };
+            if let Some(exit) = exit {
+                profile.inc_total_steps();
+                *fused_ticks += 1;
+                return Err(exit);
             }
-        } else if self.in_loop && budget <= MIN_CHAIN_BUDGET {
-            // A short DMA slot after PIO must not hide the next usable span.
+            if retired >= MIN_CHAIN_RETIRED {
+                self.slot_retries = SLOT_RETRIES;
+                self.hops = 0;
+                self.stride = CHAIN_CHUNK;
+                // Leave one ordinary tick for the deadline or the instruction that stopped us.
+                1
+            } else if retired == 0 && matches!(stop, BlockStop::Declined) {
+                // Polling loops can decline on every entry.
+                self.back_off()
+            } else if self.hops < CHAIN_HOPS && self.stride == CHAIN_CHUNK {
+                // Space out retries across short stretches of rejected instructions.
+                self.slot_retries = if matches!(stop, BlockStop::Budget) {
+                    SLOT_RETRIES
+                } else {
+                    0
+                };
+                // An overlapping store invalidates the code that informed earlier
+                // misses. Start a fresh hop round against the new bytes.
+                if matches!(stop, BlockStop::CodeWritten) {
+                    self.hops = 0;
+                }
+                let hop = 1 << self.hops;
+                self.hops += 1;
+                hop
+            } else {
+                self.back_off()
+            }
+        } else if self.slot_retries != 0 && budget <= MIN_CHAIN_BUDGET {
+            // Continuous DMA or fast PIO must not trigger a probe on every tick.
+            self.slot_retries -= 1;
             budget
         } else {
             self.stride
@@ -324,10 +331,55 @@ impl ChainProbe {
     }
 }
 
-/// A suffix can identify a loop head, but only the validated head proves that
-/// the current PC is an instruction boundary in that loop.
+// Isolate long self-loops from register pressure in the chain and keep
+// frequent transitions between other blocks inline (DESIGN §10.13).
 #[inline(never)]
-fn run_self_loop_block<'a, 'm, L, P>(
+fn run_linear_alu_loop<B: BusAccessor<()>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ports: &mut CoprocPorts<'_>,
+    block: &Block,
+    start: usize,
+    budget: u64,
+    fused: &mut FusedState,
+) -> BlockRun {
+    execute_passes::<false, true, _, _, _>(state, bus, &(), ports, block, start, budget, fused)
+}
+
+enum ComplexLoopBus<'b, 'chain, B> {
+    Mixed(&'b mut block_bus::BlockBus<'chain, B>),
+    Alu(&'b mut B),
+}
+
+#[inline(never)]
+fn run_complex_loop<B: BusAccessor<()>>(
+    state: &mut CpuState,
+    bus: ComplexLoopBus<'_, '_, B>,
+    ports: &mut CoprocPorts<'_>,
+    block: &Block,
+    start: usize,
+    budget: u64,
+    fused: &mut FusedState,
+) -> BlockRun {
+    match bus {
+        ComplexLoopBus::Mixed(bus) => {
+            execute_block::<true, _, _, _>(state, bus, &(), ports, block, start, budget, fused)
+        }
+        ComplexLoopBus::Alu(bus) => execute_passes::<false, false, _, _, _>(
+            state,
+            bus,
+            &(),
+            ports,
+            block,
+            start,
+            budget,
+            fused,
+        ),
+    }
+}
+
+#[inline(never)]
+fn run_block_chain<'a, 'm, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     state: &mut CpuState,
@@ -336,94 +388,203 @@ fn run_self_loop_block<'a, 'm, L, P>(
     fused: &mut FusedState,
     budget: u64,
     expected: &QuietExpected,
-) -> Result<BlockRun, u64>
-where
-    L: CoreBusStorage<'a, ()>,
-    P: crate::mpu::MpuPolicyStorage<'m, ()>,
-{
-    let pc = state.pc();
-    let block = validated_block(cache, window, &*cpu_bus, pc).ok_or(1u64)?;
-    let (block, head, start) = if block.executable() {
-        (block, pc, 0)
-    } else {
-        // A failed redirection must still advance along the original path.
-        let hop = block.instructions().len().max(1) as u64;
-        let head = block.loop_head_hint().ok_or(hop)?;
-        let block = validated_block(cache, window, &*cpu_bus, head).ok_or(hop)?;
-        if !block.executable() {
-            return Err(hop);
-        }
-        (block, head, block.entry_index(pc).ok_or(hop)?)
-    };
-    // Keep the larger executors out of the frame paid for by every attempt.
-    let run = if !block.mixed() && block.linear() {
-        execute_passes::<false, true, _, _, _>(
-            state,
-            cpu_bus,
-            &(),
-            ports,
-            block,
-            start,
-            budget,
-            fused,
-        )
-    } else {
-        run_complex_block(state, cpu_bus, ports, block, start, budget, fused)
-    };
-    debug_assert!(
-        matches!(run.stop, BlockStop::CodeWritten)
-            || window
-                .code_bytes(&*cpu_bus, &(), head, block.validation_len())
-                .is_some_and(|live| block.matches(live))
-    );
-    debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
-    Ok(run)
-}
-
-#[inline(never)]
-fn run_complex_block<'a, 'm, L, P>(
-    state: &mut CpuState,
-    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
-    ports: &mut CoprocPorts<'_>,
-    block: &Block,
-    start: usize,
-    budget: u64,
-    fused: &mut FusedState,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
-    if block.mixed() {
-        let mut bus = block_bus::BlockBus::new(cpu_bus, block.code_range());
-        execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
+    let probe = state.pc();
+    let Some(block) = window
+        .code_bytes(&*cpu_bus, &(), probe, MAX_BLOCK_BYTES as u32)
+        .map(|live| cache.validated(probe, live))
+        .filter(|block| block.runnable())
+    else {
+        return BlockRun {
+            retired: 0,
+            stop: BlockStop::Ended,
+        };
+    };
+    let mut hull = block.code_range();
+    // A deadline can leave us in a loop suffix. Protect both validations
+    // before the first mixed instruction, even though neither is stamped yet.
+    let entry = if block.self_loop() {
+        Some((block, 0))
+    } else if let Some(head) = block.loop_head_hint()
+        && let Some(live) = window.code_bytes(&*cpu_bus, &(), head, MAX_BLOCK_BYTES as u32)
+        && let candidate = cache.validated(head, live)
+        && candidate.self_loop()
+        && let Some(start) = candidate.entry_index(probe)
+    {
+        hull.start = head;
+        hull.end = hull.end.max(candidate.code_range().end);
+        Some((candidate, start))
     } else {
-        execute_passes::<false, false, _, _, _>(
-            state,
-            cpu_bus,
-            &(),
-            ports,
-            block,
-            start,
-            budget,
-            fused,
-        )
+        None
+    };
+    let mut retired = 0;
+    if let Some((block, start)) = entry {
+        let run = if block.mixed() {
+            let mut bus = block_bus::BlockBus::new(cpu_bus, hull.clone());
+            run_complex_loop(
+                state,
+                ComplexLoopBus::Mixed(&mut bus),
+                ports,
+                block,
+                start,
+                budget,
+                fused,
+            )
+        } else if block.linear() {
+            run_linear_alu_loop(state, cpu_bus, ports, block, start, budget, fused)
+        } else {
+            run_complex_loop(
+                state,
+                ComplexLoopBus::Alu(cpu_bus),
+                ports,
+                block,
+                start,
+                budget,
+                fused,
+            )
+        };
+        debug_assert!(
+            matches!(run.stop, BlockStop::CodeWritten)
+                || window
+                    .code_bytes(&*cpu_bus, &(), hull.start, block.validation_len())
+                    .is_some_and(|live| block.matches(live))
+        );
+        debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
+        if !matches!(run.stop, BlockStop::Ended) {
+            return run;
+        }
+        debug_assert_eq!(state.it_state, 0);
+        if state.it_state != 0 {
+            return run;
+        }
+        retired = run.retired;
     }
+    run_chain_body(
+        cache, window, state, cpu_bus, ports, fused, budget, expected, hull, probe, retired,
+    )
 }
 
-/// Negative entries depend on live code just as loop heads do.
 #[inline(never)]
-fn validated_block<'a, B>(
-    cache: &'a mut BlockCache<Rp2350M33>,
+fn run_chain_body<'a, 'm, L, P>(
+    cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
-    bus: &B,
-    pc: u32,
-) -> Option<&'a Block>
+    state: &mut CpuState,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    ports: &mut CoprocPorts<'_>,
+    fused: &mut FusedState,
+    budget: u64,
+    expected: &QuietExpected,
+    hull: std::ops::Range<u32>,
+    probe: u32,
+    mut retired: u64,
+) -> BlockRun
 where
-    CachedFetchWindow: FetchPolicy<(), B>,
+    L: CoreBusStorage<'a, ()>,
+    P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
-    let live = window.code_bytes(bus, &(), pc, MAX_BLOCK_BYTES as u32)?;
-    Some(cache.validated(pc, live))
+    use block_bus::BlockBus;
+    enum ChainBus<'b, B> {
+        Plain(&'b mut B, std::ops::Range<u32>),
+        Mixed(BlockBus<'b, B>),
+    }
+    // The hull starts at the probe unless a validated loop head preceded it.
+    cache.begin_chain_with_entry(probe, hull.start);
+    let mut pc = state.pc();
+    let mut bus = ChainBus::Plain(cpu_bus, hull);
+    let stop = loop {
+        let (inner, hull) = match &mut bus {
+            ChainBus::Plain(inner, code) => (&mut **inner, code),
+            ChainBus::Mixed(bus) => (&mut *bus.inner, &mut bus.code),
+        };
+        let Some((block, reused)) = cache.chain_block(pc, || {
+            window.code_bytes(&*inner, &(), pc, MAX_BLOCK_BYTES as u32)
+        }) else {
+            break BlockStop::Ended;
+        };
+        if reused {
+            debug_assert!(
+                window
+                    .code_bytes(&*inner, &(), pc, MAX_BLOCK_BYTES as u32)
+                    .is_some_and(|live| block.matches(live))
+            );
+        } else {
+            let range = block.code_range();
+            hull.start = hull.start.min(range.start);
+            hull.end = hull.end.max(range.end);
+        }
+
+        let remaining = budget - retired;
+        let (run, inner) = if block.mixed() {
+            if let ChainBus::Plain(inner, code) = bus {
+                bus = ChainBus::Mixed(BlockBus::new(inner, code));
+            }
+            let ChainBus::Mixed(bus) = &mut bus else {
+                unreachable!()
+            };
+            let run = if block.self_loop() {
+                run_complex_loop(
+                    state,
+                    ComplexLoopBus::Mixed(bus),
+                    ports,
+                    block,
+                    0,
+                    remaining,
+                    fused,
+                )
+            } else {
+                execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused)
+            };
+            (run, &mut *bus.inner)
+        } else {
+            let run = if !block.self_loop() {
+                execute_block::<false, _, _, _>(
+                    state,
+                    inner,
+                    &(),
+                    ports,
+                    block,
+                    0,
+                    remaining,
+                    fused,
+                )
+            } else if block.linear() {
+                run_linear_alu_loop(state, inner, ports, block, 0, remaining, fused)
+            } else {
+                run_complex_loop(
+                    state,
+                    ComplexLoopBus::Alu(inner),
+                    ports,
+                    block,
+                    0,
+                    remaining,
+                    fused,
+                )
+            };
+            (run, inner)
+        };
+        debug_assert!(
+            matches!(run.stop, BlockStop::CodeWritten)
+                || window
+                    .code_bytes(&*inner, &(), pc, block.validation_len())
+                    .is_some_and(|live| block.matches(live))
+        );
+        debug_assert_quiet::<0, _, _, _>(state, inner, &(), expected);
+        retired += run.retired;
+        if !matches!(run.stop, BlockStop::Ended) {
+            break run.stop;
+        }
+        pc = state.pc();
+        // Only complete IT groups can reach a block boundary.
+        debug_assert_eq!(state.it_state, 0);
+        if state.it_state != 0 {
+            break BlockStop::Ended;
+        }
+    };
+    BlockRun { retired, stop }
 }
 
 #[derive(Default)]
@@ -8075,7 +8236,7 @@ mod tests {
     }
 
     #[test]
-    fn block_hops_past_two_instruction_prologue() {
+    fn block_chains_two_instruction_prologue() {
         use crate::cpu::mainline::block::MAX_BLOCK_INSNS;
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
@@ -8089,8 +8250,8 @@ mod tests {
         sys.gpio_dirty = false;
         let end = MAX_BLOCK_INSNS as u64;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
-        assert!(sys.block_cache.lookup(pc + 4).unwrap().executable());
-        assert_eq!(sys.block_ticks(), end - 4 - 1);
+        assert!(sys.block_cache.lookup(pc + 4).unwrap().self_loop());
+        assert_eq!(sys.block_ticks(), end - 1);
     }
 
     #[test]
@@ -8099,17 +8260,17 @@ mod tests {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
         // One hop chain after entry, then one attempt per backoff round.
-        let mut expected: Vec<_> = (0..=CHAIN_HOPS).map(|i| i * MAX_BLOCK_INSNS).collect();
+        let mut expected: Vec<_> = (0..=CHAIN_HOPS).map(|i| (1 << i) - 1).collect();
         let mut stride = CHAIN_CHUNK as usize;
         for _ in 0..3 {
             stride = stride * 2 + 1;
             expected.push(expected.last().unwrap() + stride);
         }
         let end = expected.last().unwrap() + MIN_CHAIN_BUDGET as usize + 1;
-        // Each ADD has a distinct PC and cache slot, so tags count builds.
+        // ADR is rejected at every PC, so each new tag counts a miss.
         sys.bus
             .sram_mut()
-            .load(pc, &[1, 0x34].repeat(end + MAX_BLOCK_INSNS));
+            .load(pc, &[0, 0xa0].repeat(end + MAX_BLOCK_INSNS));
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
@@ -8124,6 +8285,51 @@ mod tests {
     }
 
     #[test]
+    fn block_probe_counts_the_chain_before_an_empty_successor() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        // A BL and a short leaf together justify retrying past ADR.
+        let code = [
+            0xf000u16, 0xf802, 0xa000, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
+            0x4770,
+        ];
+        sys.bus
+            .sram_mut()
+            .load(pc, &code.map(u16::to_le_bytes).concat());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc);
+        sys.gpio_dirty = false;
+        sys.chain_probe.stride = CHAIN_MAX_CHUNK;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(32)));
+        assert_eq!(sys.block_ticks(), 30);
+        assert_eq!(sys.chain_probe.stride, CHAIN_CHUNK);
+    }
+
+    #[test]
+    fn block_probe_bounds_consecutive_short_slots() {
+        for first in [6, 12] {
+            let mut sys = Rp2350System::new();
+            let pc = 0x2000_0000;
+            sys.bus.sram_mut().load(pc, &0xe7feu16.to_le_bytes());
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.set_pc(pc);
+            sys.gpio_dirty = false;
+            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(first)));
+            assert_eq!(sys.block_ticks(), first - 1);
+            // Both a short budget hit and a productive chain can precede continuous DMA.
+            for end in first + 1..=first + 3 {
+                assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+            }
+            assert_eq!(sys.chain_probe.slot_retries, 0);
+            assert_eq!(sys.chain_probe.countdown, CHAIN_CHUNK - 1);
+        }
+    }
+
+    #[test]
     fn block_probe_counts_quiet_ticks_across_short_windows() {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
@@ -8133,9 +8339,8 @@ mod tests {
         };
         state.set_pc(pc);
         sys.gpio_dirty = false;
-        // Four ticks cannot fund validation. Seven-tick windows can, but only
-        // the one starting at the deadline may build a tag; the windows after
-        // it end before the miss's hop (one 16-instruction block) is due.
+        // Four ticks cannot fund validation. Both seven-tick windows retire
+        // six instructions, too few to reset the hop round.
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(4)));
         assert_eq!(sys.chain_probe.countdown, CHAIN_CHUNK - 4);
         let mut ends: Vec<u64> = (11..CHAIN_CHUNK).step_by(7).collect();
@@ -8146,7 +8351,10 @@ mod tests {
         let builds: Vec<_> = (0..CHAIN_CHUNK as u32 + 14)
             .filter(|&i| sys.block_cache.lookup(pc + 2 * i).is_some())
             .collect();
-        assert_eq!(builds, [CHAIN_CHUNK as u32]);
+        assert_eq!(builds, [CHAIN_CHUNK as u32, CHAIN_CHUNK as u32 + 7]);
+        assert_eq!(sys.block_ticks(), 12);
+        assert_eq!(sys.chain_probe.hops, 2);
+        assert_eq!(sys.chain_probe.countdown, 1);
     }
 
     #[test]
@@ -8164,9 +8372,11 @@ mod tests {
         };
         state.set_pc(pc);
         sys.gpio_dirty = false;
-        let due = MAX_BLOCK_INSNS as u64;
+        let due = 13;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(6)));
-        assert_eq!(sys.chain_probe.countdown, due - 6);
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(12)));
+        assert_eq!(sys.block_ticks(), 10);
+        assert_eq!(sys.chain_probe.countdown, due - 12);
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
@@ -8174,12 +8384,14 @@ mod tests {
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due)));
         assert!(sys.block_cache.lookup(head).is_none());
         assert_eq!(sys.chain_probe.countdown, 0);
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due + 8)));
-        assert_eq!(sys.block_ticks(), 7);
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due + 9)));
+        assert_eq!(sys.block_ticks(), 10 + 8);
+        assert_eq!(sys.chain_probe.slot_retries, SLOT_RETRIES);
+        assert_eq!(sys.chain_probe.hops, 0);
     }
 
     #[test]
-    fn block_hops_back_to_delay_after_sram_accesses() {
+    fn block_chains_back_to_delay_after_sram_accesses() {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
         // MOVW r2,#3; SUBS r2,#1; BNE delay; LDR/STR r0,[r1]; B start.
@@ -8195,8 +8407,7 @@ mod tests {
         state.reg.r[2] = 3;
         sys.gpio_dirty = false;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(18)));
-        // The MOVW hop covers the first lap of the second delay.
-        assert_eq!(sys.block_ticks(), 6 + 4);
+        assert_eq!(sys.block_ticks(), 17);
     }
 
     #[test]
@@ -8207,7 +8418,7 @@ mod tests {
                 countdown: 12,
                 stride: CHAIN_MAX_CHUNK,
                 hops: 3,
-                in_loop: true,
+                slot_retries: SLOT_RETRIES,
             };
             if load {
                 sys.load_flash_bytes(0x1000_0000, &[0]).unwrap();
@@ -8218,7 +8429,7 @@ mod tests {
             assert_eq!(probe.countdown, 0);
             assert_eq!(probe.stride, CHAIN_CHUNK);
             assert_eq!(probe.hops, 0);
-            assert!(!probe.in_loop);
+            assert_eq!(probe.slot_retries, 0);
         }
     }
 
@@ -8236,11 +8447,11 @@ mod tests {
         sys.gpio_dirty = false;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
         assert_eq!(sys.block_ticks(), 15);
-        assert!(sys.block_cache.lookup(pc).unwrap().executable());
+        assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
     }
 
     #[test]
-    fn block_decline_retries_the_redirected_head_after_backoff() {
+    fn block_decline_retries_the_suffix_after_backoff() {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
         // Five instructions put both attempts at the LDR after a 35-tick backoff.
@@ -8259,7 +8470,8 @@ mod tests {
         for end in [first, first + 8] {
             assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
             assert_eq!(sys.block_ticks(), 0);
-            assert!(sys.block_cache.lookup(pc).unwrap().executable());
+            assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
+            assert!(sys.block_cache.lookup(pc + 2).unwrap().runnable());
         }
         assert_eq!(sys.chain_probe.countdown, second - 8);
 
@@ -8273,10 +8485,10 @@ mod tests {
 
     #[test]
     fn block_rebuilds_rewritten_negative_entries() {
-        for old in [0x6800u16, 0xe000] {
+        for old in [0x4778u16, 0xa000] {
             let mut sys = Rp2350System::new();
             let pc = 0x2000_0000;
-            assert!(!sys.block_cache.fill(pc, &old.to_le_bytes()).executable());
+            assert!(!sys.block_cache.fill(pc, &old.to_le_bytes()).runnable());
             sys.bus.sram_mut().load(pc, &0xe7feu16.to_le_bytes());
             let CpuCore::Arm(state) = &mut sys.core0 else {
                 unreachable!()
@@ -8285,7 +8497,7 @@ mod tests {
             sys.gpio_dirty = false;
             assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
             assert_eq!(sys.block_ticks(), 15);
-            assert!(sys.block_cache.lookup(pc).unwrap().executable());
+            assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
         }
     }
 
