@@ -4324,7 +4324,7 @@ fn fp_loop_elf_stays_fused() {
     let mut probe = make();
     probe.run_until(Tick(20_000));
     assert!(probe.fused_ticks() > 18_000);
-    assert!(probe.block_ticks() > 0);
+    assert!(probe.block_ticks() > 10_000, "{}", probe.block_ticks());
 }
 
 #[test]
@@ -6638,6 +6638,69 @@ fn blocks_find_power_of_two_loops_from_every_phase() {
 }
 
 #[test]
+fn blocks_scale_with_alternating_fp_results() {
+    let scale = [
+        0xecb0, 0x7a01, 0xeef5, 0x7a00, 0xeee7, 0x7a00, 0xeef4, 0x7ae6, 0xeef1, 0xfa10, 0xdd01,
+        0xee77, 0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
+    ];
+    let make = || {
+        single(&scale, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            load(&[0, 0, 0, 0x4000].repeat(8), 0x2000_0100, s);
+            let c = cpu(s, 0);
+            c.r[0] = 0x2000_0100;
+            c.r[3] = 0x2000_0140;
+            for i in [0, 11, 13] {
+                c.s[i] = 1f32.to_bits();
+            }
+        })
+    };
+    let s = block_case(make, 76);
+    assert_eq!(s.block_ticks(), 73);
+    let ram = s.bus.sram().as_slice();
+    assert_eq!(&ram[0x100..0x104], &0.25f32.to_le_bytes());
+    assert_eq!(&ram[0x104..0x108], &1.25f32.to_le_bytes());
+}
+
+#[test]
+fn blocks_internal_branch_budgets_and_phases() {
+    // The last three laps skip both adds. Sweep deadlines across both paths and the exit.
+    let code = [0x2803, 0xdd01, 0x3101, 0x3201, 0x3801, 0xd1f9, 0x3301];
+    let mut s = block_case(|| single(&code, |s| cpu(s, 0).r[0] = 8), 43);
+    assert_eq!(reg(&mut s, 0, 1), 5);
+    assert_eq!(reg(&mut s, 0, 3), 1);
+
+    // EORS alternates which increment runs. Each CBZ target is another entry point.
+    let code = [0x4058, 0xb100, 0x3101, 0xb900, 0x3201, 0xe7f9];
+    for phase in 0..code.len() {
+        let make = || {
+            single(&code, |s| {
+                cpu(s, 0).r[3] = 1;
+                cpu(s, 0).set_pc(0x2000_0000 + phase as u32 * 2);
+            })
+        };
+        let s = block_case(make, 32);
+        assert_eq!(s.block_ticks(), 30);
+        assert_long_block_run(make, 1024);
+    }
+}
+
+#[test]
+fn blocks_store_into_internal_branch_or_skipped_add() {
+    // STRB either extends the CBZ skip or changes the ADD seen on the next lap.
+    for (offset, value) in [(2, 0x0a), (4, 5)] {
+        block_case(
+            || {
+                single(&[0x7008, 0xb102, 0x3401, 0x3501, 0x405a, 0xe7f9], |s| {
+                    cpu(s, 0).r[..4].copy_from_slice(&[value, 0x2000_0000 + offset, 0, 1]);
+                })
+            },
+            36,
+        );
+    }
+}
+
+#[test]
 fn blocks_self_loop_budgets() {
     for code in [vec![0x3a01, 0xd1fd], vec![0xf240, 0x017b, 0x3a01, 0xd1fb]] {
         let mut s = block_case(|| single(&code, |s| cpu(s, 0).r[2] = 1000), 48);
@@ -7097,9 +7160,9 @@ fn blocks_cpu_rewrites() {
         32,
     );
     assert_eq!(reg(&mut s, 0, 0), 7);
-    // The branch target has already executed when STR replaces both
-    // its ADD and the following branch.
-    let mut s = non_block_case(
+    // B to the next instruction keeps STR in the block. It replaces
+    // both the ADD and the internal branch before the next lap.
+    let mut s = block_case(
         || {
             single(&[0x3001, 0xe7ff, 0x600b, 0xe7fb], |s| {
                 cpu(s, 0).r[1] = 0x2000_0000;

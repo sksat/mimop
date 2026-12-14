@@ -24,9 +24,12 @@ pub struct BlockInsn {
     pub insn: DecodedInsn,
     pub width: u8,
     flags: u8,
+    offset: u8,
+    // Zero is reserved for fallthrough instructions and the terminator.
+    target_index: u8,
 }
 
-// Keep the tag, loop flag and first comparison word together.
+// Keep the tag, branch information and first comparison word together.
 #[repr(C)]
 #[derive(Clone)]
 pub struct Block {
@@ -34,7 +37,7 @@ pub struct Block {
     len: u8,
     count: u8,
     words: u8,
-    self_loop: bool,
+    has_internal_branch: bool,
     target: u32,
     checked_len: u8,
     mask_shift: u8,
@@ -52,7 +55,7 @@ fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
 }
 
-/// Only proven fall-through encodings can precede another instruction.
+/// Non-branch instructions must fall through.
 /// A decline must precede all effects. Singles (including literals) have one
 /// access or probe_unaligned before splitting. Dual, multiple and FP transfers
 /// preflight the full span with probe_words or use an all-or-nothing fast path.
@@ -241,7 +244,7 @@ impl Block {
         len: 0,
         count: 0,
         words: 0,
-        self_loop: false,
+        has_internal_branch: false,
         target: u32::MAX,
         checked_len: 0,
         mask_shift: 0,
@@ -252,6 +255,8 @@ impl Block {
             insn: DecodedInsn::Nop,
             width: 2,
             flags: 0,
+            offset: 0,
+            target_index: 0,
         }; MAX_BLOCK_INSNS],
     };
 
@@ -259,6 +264,8 @@ impl Block {
     #[inline(never)]
     fn build<P: MainlineProfile>(pc: u32, live: &[u8]) -> Self {
         let mut block = Self { pc, ..Self::EMPTY };
+        let mut forwards = [(0, 0); MAX_BLOCK_INSNS];
+        let mut pending = 0;
         let mut halfwords = live
             .chunks_exact(2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()));
@@ -282,12 +289,15 @@ impl Block {
                 break;
             };
             let flags = InsnFlags::of(&insn);
-            let branch = terminator_target(pc.wrapping_add(block.len.into()), &insn);
+            let addr = pc.wrapping_add(block.len.into());
+            let branch = terminator_target(addr, &insn);
             if branch.is_none() && !block_body(&insn, flags) {
                 break;
             }
             block.mixed |= flags.has(InsnFlags::MEM | InsnFlags::FAST_VFP);
             *entry = BlockInsn {
+                offset: block.len,
+                target_index: 0,
                 flags: flags.bits(),
                 insn,
                 width,
@@ -295,9 +305,33 @@ impl Block {
             block.count += 1;
             block.len = block.checked_len;
             if let Some(target) = branch {
+                if target <= addr
+                    || target.wrapping_sub(pc) >= MAX_BLOCK_BYTES as u32
+                    || matches!(insn, DecodedInsn::Bl { .. })
+                {
+                    block.target = target;
+                    break;
+                }
+                forwards[pending] = (block.count - 1, target);
+                pending += 1;
+            }
+        }
+        // Resolve backwards so a truncation cannot strand an earlier jump.
+        // Keep checked_len and window_cut from the full scan: a change in the
+        // discarded suffix or a longer window can make a negative hit runnable.
+        for &(index, target) in forwards[..pending].iter().rev() {
+            if let Some(dest) = block.entry_index(target) {
+                block.entries[index as usize].target_index = dest as u8;
+                block.has_internal_branch = true;
+            } else {
+                block.count = index + 1;
+                let last = &block.entries[index as usize];
+                block.len = last.offset + last.width;
                 block.target = target;
-                block.self_loop = target == pc;
-                break;
+                block.has_internal_branch = false;
+                block.mixed = block.instructions().iter().any(|entry| {
+                    InsnFlags::from_bits(entry.flags).has(InsnFlags::MEM | InsnFlags::FAST_VFP)
+                });
             }
         }
         block.words = block.checked_len.div_ceil(8);
@@ -327,7 +361,7 @@ impl Block {
 
     #[inline(always)]
     pub fn executable(&self) -> bool {
-        self.self_loop
+        self.target == self.pc
     }
 
     /// Any admitted memory or VFP instruction requires the mixed executor.
@@ -349,12 +383,10 @@ impl Block {
 
     /// A branch into the second halfword of a wide instruction is a distinct stream.
     pub fn entry_index(&self, pc: u32) -> Option<usize> {
-        let mut addr = self.pc;
-        self.instructions().iter().position(|entry| {
-            let hit = addr == pc;
-            addr = addr.wrapping_add(u32::from(entry.width));
-            hit
-        })
+        let offset = pc.wrapping_sub(self.pc);
+        self.instructions()
+            .iter()
+            .position(|entry| u32::from(entry.offset) == offset)
     }
 
     /// Include the first rejected encoding in negative entries, but ignore padding.
@@ -449,10 +481,34 @@ pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Main
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
     debug_assert!(state.epsr_t);
     debug_assert!(budget > 0 && block.executable());
+    if block.has_internal_branch {
+        execute_passes::<MIXED, true, _, _, _>(state, bus, ctx, ports, block, start, budget, fused)
+    } else {
+        execute_passes::<MIXED, false, _, _, _>(state, bus, ctx, ports, block, start, budget, fused)
+    }
+}
+
+#[inline(always)]
+fn execute_passes<
+    const MIXED: bool,
+    const BRANCHES: bool,
+    Ctx,
+    B: BlockMemory<Ctx, MIXED>,
+    P: MainlineProfile,
+>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
+    block: &Block,
+    start: usize,
+    budget: u64,
+    fused: &mut FusedState<P>,
+) -> BlockRun {
     let body = block.instructions();
     let mut pass = &body[start..];
     let mut retired = 0;
-    loop {
+    'passes: loop {
         let n = (pass.len() as u64).min(budget - retired);
         for (i, entry) in pass[..n as usize].iter().enumerate() {
             #[cfg(debug_assertions)]
@@ -494,6 +550,18 @@ pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Main
                 Ok(true) => {
                     let pc = state.pc().wrapping_add(u32::from(entry.width));
                     state.set_pc(pc);
+                }
+                // Both branch outcomes write PC. Only a skip changes the
+                // remaining slice and requires a fresh budget calculation.
+                Ok(false) if BRANCHES && entry.target_index != 0 => {
+                    let next = block.pc.wrapping_add(u32::from(entry.offset + entry.width));
+                    if state.pc() != next {
+                        let dest = entry.target_index as usize;
+                        debug_assert_eq!(block.entry_index(state.pc()), Some(dest));
+                        retired += i as u64 + 1;
+                        pass = &body[dest..];
+                        continue 'passes;
+                    }
                 }
                 Ok(false) => debug_assert_eq!(i + 1, pass.len()),
                 Err(error) => {
@@ -609,14 +677,24 @@ mod tests {
         let block = Block::build::<P>(pc, &live);
         let mut pos = 0;
         let mut ended = false;
-        for entry in block.instructions() {
+        for (i, entry) in block.instructions().iter().enumerate() {
             assert!(!ended);
             let hw = code[pos];
             let second = is_32bit_prefix(hw).then(|| code[pos + 1]);
             assert_eq!(entry.insn, decode_for::<P>(hw, second).unwrap());
             assert_eq!(entry.width, if second.is_some() { 4 } else { 2 });
-            ended = terminator_target(pc.wrapping_add(2 * pos as u32), &entry.insn).is_some();
-            assert!(ended || block_body(&entry.insn, InsnFlags::of(&entry.insn)));
+            let addr = pc.wrapping_add(2 * pos as u32);
+            if let Some(target) = terminator_target(addr, &entry.insn) {
+                ended = i + 1 == block.instructions().len();
+                if ended {
+                    assert_eq!(block.target, target);
+                } else {
+                    assert!(target > addr && !matches!(entry.insn, DecodedInsn::Bl { .. }));
+                    assert_eq!(block.entry_index(target), Some(entry.target_index as usize));
+                }
+            } else {
+                assert!(block_body(&entry.insn, InsnFlags::of(&entry.insn)));
+            }
             pos += entry.width as usize / 2;
         }
         assert_eq!(block.byte_len(), pos * 2);
@@ -801,6 +879,73 @@ mod tests {
     }
 
     #[test]
+    fn scale_loop_skips_a_wide_subtraction() {
+        let code = [
+            0xecb0, 0x7a01, 0xeef5, 0x7a00, 0xeee7, 0x7a00, 0xeef4, 0x7ae6, 0xeef1, 0xfa10, 0xdd01,
+            0xee77, 0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
+        ];
+        let block = Block::build::<TestProfile>(0x2000_0030, &bytes(&code));
+        assert!(block.executable() && block.mixed());
+        assert_eq!(block.instructions().len(), 10);
+        assert_eq!(block.instructions()[5].target_index, 7);
+        check::<TestProfile>(0x2000_0030, &code);
+    }
+
+    #[test]
+    fn internal_branches_can_target_the_back_edge() {
+        for code in [
+            &[0xd100, 0x3001, 0xe7fc][..],
+            &[0xe000, 0x3001, 0xe7fc],
+            &[0xb100, 0x3001, 0xe7fc],
+            &[0xb900, 0x3001, 0xe7fc],
+            &[0xf000, 0x8001, 0x3001, 0xe7fb],
+            &[0xf000, 0xb801, 0x3001, 0xe7fb],
+        ] {
+            let block = Block::build::<TestProfile>(0, &bytes(code));
+            assert!(block.executable() && !block.mixed(), "{code:x?}");
+            assert_eq!(block.instructions()[0].target_index, 2);
+            check::<TestProfile>(0, code);
+        }
+        let bl = Block::build::<TestProfile>(0, &bytes(&[0xf000, 0xf801, 0x3001, 0xe7fb]));
+        assert_eq!(bl.byte_len(), 4);
+        assert!(!bl.executable());
+    }
+
+    #[test]
+    fn nested_and_crossing_branches_resolve_in_the_final_prefix() {
+        let code = [0xd103, 0xd100, 0xd102, 0x3001, 0x3101, 0x3201, 0xe7f8];
+        let block = Block::build::<TestProfile>(0, &bytes(&code));
+        assert!(block.executable());
+        for (i, target) in [5, 3, 6].into_iter().enumerate() {
+            assert_eq!(block.instructions()[i].target_index, target);
+        }
+        check::<TestProfile>(0, &code);
+    }
+
+    #[test]
+    fn truncation_preserves_all_examined_bytes() {
+        for code in [
+            &[0xd100, 0xf240, 0x0123, 0xe7fb][..],
+            &[0xd101, 0x6808, 0xe7fc],
+            // Truncating at the second branch also removes the first target.
+            &[0xd100, 0xd107, 0x6808, 0xe7fb],
+            &[0xd100, 0x6808, 0xbf08],
+            &[0xd100, 0x6808],
+        ] {
+            let block = Block::build::<TestProfile>(0, &bytes(code));
+            assert_eq!(block.byte_len(), 2);
+            assert_eq!(block.instructions().len(), 1);
+            assert!(!block.executable() && !block.mixed());
+            assert_eq!(block.checked_len as usize, code.len() * 2);
+            check::<TestProfile>(0, code);
+        }
+        let full = bytes(&[0xd100, 0x6808, 0xe7fc]);
+        let mut cache = BlockCache::<TestProfile>::default();
+        assert!(!cache.validated(0, &full[..4]).executable());
+        assert!(cache.validated(0, &full).executable());
+    }
+
+    #[test]
     fn direct_targets_use_the_branch_address_and_wrapping_offsets() {
         for pair in [
             [0xd100, 0],
@@ -812,7 +957,7 @@ mod tests {
             [0xf000, 0xf800],
         ] {
             let live = bytes(&[0xbf00, pair[0], pair[1], 0xbf00]);
-            let len = if is_32bit_prefix(pair[0]) { 6 } else { 4 };
+            let len = if pair[1] == 0xf800 { 6 } else { 8 };
             assert_eq!(
                 Block::build::<TestProfile>(0xefff_fff8, &live).byte_len(),
                 len
@@ -1053,6 +1198,10 @@ mod tests {
             state
         };
         run(&[0xe7fe], 4096, 4096, 0x1000);
+        // A budget ending at B.W leaves PC on the back edge.
+        let skip = [0xf000, 0xb801, 0x3001, 0xe7fb];
+        assert_eq!(run(&skip, 1, 1, 0x1006).r[0], 0);
+        assert_eq!(run(&skip, 8, 8, 0x1000).r[0], 0);
         let taken = [0x2002, 0x3801, 0xd1fc];
         assert_eq!(run(&taken, 2, 2, 0x1004).r[0], 1);
         run(&taken, 3, 3, 0x1000);
