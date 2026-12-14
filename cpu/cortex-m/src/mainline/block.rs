@@ -526,7 +526,12 @@ pub fn execute_passes<
     budget: u64,
     fused: &mut FusedState<P>,
 ) -> BlockRun {
-    debug_assert_eq!(block.mixed(), MIXED);
+    if block.mixed() != MIXED {
+        return BlockRun {
+            retired: 0,
+            stop: BlockStop::Declined,
+        };
+    }
     debug_assert_eq!(state.it_state, 0);
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
     debug_assert!(state.epsr_t);
@@ -841,6 +846,39 @@ mod tests {
             assert!(block.executable());
             assert_eq!(block.mixed(), mixed, "{code:x?}");
         }
+    }
+
+    #[test]
+    fn vfp_stores_require_code_overlap_checks() {
+        for (op, operand) in [(0xed81, 0x0a00), (0xed81, 0x0b00), (0xec81, 0x0a02)] {
+            let code = [0x3401, op, operand, 0xe7fb];
+            let block = Block::build::<TestProfile>(0x1000, &bytes(&code));
+            assert!(block.executable() && block.mixed(), "{code:x?}");
+            let flags = InsnFlags::from_bits(block.instructions()[1].flags);
+            assert!(flags.has(InsnFlags::MEM), "{code:x?}");
+        }
+    }
+
+    #[test]
+    fn plain_bus_declines_mixed_block_before_alu_prefix() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_pc(0x1000);
+        let block = Block::build::<TestProfile>(state.pc(), &bytes(&[0x3401, 0x6808, 0xe7fc]));
+        assert!(block.executable() && block.mixed());
+        let run = execute_block::<false, _, _, _>(
+            &mut state,
+            &mut MockBus::new(0x1000, 16),
+            &(),
+            &mut (),
+            &block,
+            0,
+            8,
+            &mut FusedState::new(),
+        );
+        assert_eq!(run.retired, 0);
+        assert!(matches!(run.stop, BlockStop::Declined));
+        assert_eq!(state.pc(), 0x1000);
+        assert_eq!(state.r[4], 0);
     }
 
     #[test]

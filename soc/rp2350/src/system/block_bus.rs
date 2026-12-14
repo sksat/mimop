@@ -56,7 +56,8 @@ impl<B> BlockBus<'_, B> {
 
     #[inline(always)]
     fn written(&mut self, addr: u32, len: u32) {
-        self.code_written |= addr < self.code.end && self.code.start < addr + len;
+        self.code_written |=
+            addr < self.code.end && u64::from(self.code.start) < u64::from(addr) + u64::from(len);
     }
 }
 
