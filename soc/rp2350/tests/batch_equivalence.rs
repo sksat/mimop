@@ -6639,27 +6639,96 @@ fn blocks_find_power_of_two_loops_from_every_phase() {
 
 #[test]
 fn blocks_scale_with_alternating_fp_results() {
-    let scale = [
-        0xecb0, 0x7a01, 0xeef5, 0x7a00, 0xeee7, 0x7a00, 0xeef4, 0x7ae6, 0xeef1, 0xfa10, 0xdd01,
-        0xee77, 0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
-    ];
-    let make = || {
-        single(&scale, |s| {
-            s.scs0.write(0xd88, 0x00f0_0000);
-            load(&[0, 0, 0, 0x4000].repeat(8), 0x2000_0100, s);
-            let c = cpu(s, 0);
-            c.r[0] = 0x2000_0100;
-            c.r[3] = 0x2000_0140;
-            for i in [0, 11, 13] {
-                c.s[i] = 1f32.to_bits();
+    for (mov, src, skip) in [(0xeef5, 0x7a00, 0xdd01), (0xeef0, 0x7a46, 0xbfc8)] {
+        let scale = [
+            0xecb0, 0x7a01, mov, src, 0xeee7, 0x7a00, 0xeef4, 0x7ae6, 0xeef1, 0xfa10, skip, 0xee77,
+            0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
+        ];
+        let make = || {
+            single(&scale, |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                load(&[0, 0, 0, 0x4000].repeat(8), 0x2000_0100, s);
+                let c = cpu(s, 0);
+                c.r[0] = 0x2000_0100;
+                c.r[3] = 0x2000_0140;
+                c.s[12] = 0.25f32.to_bits();
+                for i in [0, 11, 13] {
+                    c.s[i] = 1f32.to_bits();
+                }
+            })
+        };
+        let s = block_case(make, 76);
+        assert_eq!(s.block_ticks(), 73);
+        let ram = s.bus.sram().as_slice();
+        assert_eq!(&ram[0x100..0x104], &0.25f32.to_le_bytes());
+        assert_eq!(&ram[0x104..0x108], &1.25f32.to_le_bytes());
+    }
+}
+
+#[test]
+fn blocks_it_budgets_and_entry_phases() {
+    // EORS alternates EQ. Narrow MOV and ADD preserve flags in IT, CMP changes them.
+    for code in [
+        &[0x4058, 0xbf0c, 0x2101, 0x3201, 0xe7fa][..],
+        &[0x4058, 0xbf07, 0x3101, 0x2201, 0x2400, 0x3501, 0xe7f8],
+        &[0x4058, 0xbf04, 0x2801, 0x3101, 0xe7fa],
+        // CBNZ skips IT EQ and enters its body unconditionally.
+        &[0x4058, 0xb900, 0xbf08, 0x3101, 0xe7fa],
+    ] {
+        for phase in 0..code.len() {
+            let make = || {
+                single(code, |s| {
+                    let c = cpu(s, 0);
+                    c.r[3] = 1;
+                    c.set_pc(0x2000_0000 + 2 * phase as u32);
+                })
+            };
+            block_case(make, 32);
+            assert_long_block_run(make, 1024);
+        }
+    }
+}
+
+#[test]
+fn blocks_it_memory_and_mmio() {
+    for (op, address) in [
+        (0x6008, 0x2000_0100),
+        (0x6808, 0x2000_0100),
+        (0x6808, 0x5000_000c),
+        (0x6008, 0x5020_0010),
+    ] {
+        for cond in [0, 1] {
+            let make = || {
+                single(&[0x2a00, 0xbf08, op, 0x3401, 0xe7fa], |s| {
+                    load(&[42, 0], 0x2000_0100, s);
+                    cpu(s, 0).r[..3].copy_from_slice(&[7, address, cond]);
+                })
+            };
+            let mut s = block_case(make, 32);
+            let prefix = s.block_ticks();
+            s.run_until(Tick(1024));
+            if address >= 0x5000_0000 && cond == 0 {
+                assert_eq!(s.block_ticks(), prefix);
+            } else {
+                assert!(s.block_ticks() > 900);
             }
-        })
-    };
-    let s = block_case(make, 76);
-    assert_eq!(s.block_ticks(), 73);
-    let ram = s.bus.sram().as_slice();
-    assert_eq!(&ram[0x100..0x104], &0.25f32.to_le_bytes());
-    assert_eq!(&ram[0x104..0x108], &1.25f32.to_le_bytes());
+        }
+    }
+}
+
+#[test]
+fn blocks_it_store_rewrites_mask_or_next_instruction() {
+    // Change ITT EQ to ITE EQ, or change the following ADD before it retires.
+    for (offset, value) in [(2, 0x0c), (6, 5)] {
+        block_case(
+            || {
+                single(&[0x2a00, 0xbf04, 0x7008, 0x3401, 0xe7fa], |s| {
+                    cpu(s, 0).r[..2].copy_from_slice(&[value, 0x2000_0000 + offset]);
+                })
+            },
+            36,
+        );
+    }
 }
 
 #[test]

@@ -10,7 +10,10 @@ use super::decode::{DecodedInsn, is_32bit_prefix};
 use super::decode_cache::{InsnFlags, decode_for};
 #[cfg(debug_assertions)]
 use super::execute::IntRegisters;
-use super::execute::{FusedOutcome, FusedState, execute_hot_body, execute_vfp_body};
+use super::execute::{
+    FusedOutcome, FusedState, eval_condition, execute_hot_body, execute_insn, execute_vfp_body,
+    in_it_block, it_advance,
+};
 use super::state::CpuState;
 use essiun_core::bus::BusAccessor;
 use std::{fmt, marker::PhantomData};
@@ -43,7 +46,7 @@ pub struct Block {
     mask_shift: u8,
     // The window ended before a terminator or a rejected encoding.
     window_cut: bool,
-    mixed: bool,
+    body_flags: u8,
     saved: [u64; MAX_BLOCK_BYTES / 8],
     entries: [BlockInsn; MAX_BLOCK_INSNS],
 }
@@ -249,7 +252,7 @@ impl Block {
         checked_len: 0,
         mask_shift: 0,
         window_cut: false,
-        mixed: false,
+        body_flags: 0,
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
             insn: DecodedInsn::Nop,
@@ -266,6 +269,8 @@ impl Block {
         let mut block = Self { pc, ..Self::EMPTY };
         let mut forwards = [(0, 0); MAX_BLOCK_INSNS];
         let mut pending = 0;
+        let mut it_start = 0;
+        let mut it_remaining = 0;
         let mut halfwords = live
             .chunks_exact(2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()));
@@ -291,10 +296,17 @@ impl Block {
             let flags = InsnFlags::of(&insn);
             let addr = pc.wrapping_add(block.len.into());
             let branch = terminator_target(addr, &insn);
-            if branch.is_none() && !block_body(&insn, flags) {
+            if it_remaining != 0 {
+                if !block_body(&insn, flags) {
+                    break;
+                }
+                it_remaining -= 1;
+            } else if let DecodedInsn::It { mask, .. } = insn {
+                it_start = block.count;
+                it_remaining = 4 - mask.trailing_zeros();
+            } else if branch.is_none() && !block_body(&insn, flags) {
                 break;
             }
-            block.mixed |= flags.has(InsnFlags::MEM | InsnFlags::FAST_VFP);
             *entry = BlockInsn {
                 offset: block.len,
                 target_index: 0,
@@ -316,6 +328,11 @@ impl Block {
                 pending += 1;
             }
         }
+        // An incomplete group must leave the IT itself for the per-tick path.
+        if it_remaining != 0 {
+            block.count = it_start;
+            block.len = block.entries[it_start as usize].offset;
+        }
         // Resolve backwards so a truncation cannot strand an earlier jump.
         // Keep checked_len and window_cut from the full scan: a change in the
         // discarded suffix or a longer window can make a negative hit runnable.
@@ -329,11 +346,12 @@ impl Block {
                 block.len = last.offset + last.width;
                 block.target = target;
                 block.has_internal_branch = false;
-                block.mixed = block.instructions().iter().any(|entry| {
-                    InsnFlags::from_bits(entry.flags).has(InsnFlags::MEM | InsnFlags::FAST_VFP)
-                });
             }
         }
+        block.body_flags = block
+            .instructions()
+            .iter()
+            .fold(0, |flags, entry| flags | entry.flags);
         block.words = block.checked_len.div_ceil(8);
         block.mask_shift = (block.words * 8 - block.checked_len) * 8;
         for (word, bytes) in block
@@ -367,7 +385,13 @@ impl Block {
     /// Any admitted memory or VFP instruction requires the mixed executor.
     #[inline(always)]
     pub fn mixed(&self) -> bool {
-        self.mixed
+        InsnFlags::from_bits(self.body_flags).has(InsnFlags::MEM | InsnFlags::FAST_VFP)
+    }
+
+    /// Linear passes need neither internal jumps nor IT predication.
+    #[inline(always)]
+    pub fn linear(&self) -> bool {
+        !self.has_internal_branch && !InsnFlags::from_bits(self.body_flags).has(InsnFlags::IT)
     }
 
     #[inline(always)]
@@ -476,22 +500,19 @@ pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Main
     budget: u64,
     fused: &mut FusedState<P>,
 ) -> BlockRun {
-    debug_assert_eq!(block.mixed(), MIXED);
-    debug_assert_eq!(state.it_state, 0);
-    debug_assert_eq!(block.entry_index(state.pc()), Some(start));
-    debug_assert!(state.epsr_t);
-    debug_assert!(budget > 0 && block.executable());
-    if block.has_internal_branch {
+    if block.linear() {
         execute_passes::<MIXED, true, _, _, _>(state, bus, ctx, ports, block, start, budget, fused)
     } else {
         execute_passes::<MIXED, false, _, _, _>(state, bus, ctx, ports, block, start, budget, fused)
     }
 }
 
+/// Like [`execute_block`] when the caller has already dispatched on [`Block::linear`].
+/// Share the jump and IT checks so each bus needs only two loop bodies.
 #[inline(always)]
-fn execute_passes<
+pub fn execute_passes<
     const MIXED: bool,
-    const BRANCHES: bool,
+    const LINEAR: bool,
     Ctx,
     B: BlockMemory<Ctx, MIXED>,
     P: MainlineProfile,
@@ -505,6 +526,12 @@ fn execute_passes<
     budget: u64,
     fused: &mut FusedState<P>,
 ) -> BlockRun {
+    debug_assert_eq!(block.mixed(), MIXED);
+    debug_assert_eq!(state.it_state, 0);
+    debug_assert_eq!(block.entry_index(state.pc()), Some(start));
+    debug_assert!(state.epsr_t);
+    debug_assert!(budget > 0 && block.executable());
+    debug_assert_eq!(block.linear(), LINEAR);
     let body = block.instructions();
     let mut pass = &body[start..];
     let mut retired = 0;
@@ -518,14 +545,20 @@ fn execute_passes<
             #[cfg(debug_assertions)]
             let monitor = state.local_monitor;
             let vfp = MIXED && InsnFlags::from_bits(entry.flags).has(InsnFlags::FAST_VFP);
-            let result = if vfp {
-                if !fused.fp_ready {
-                    return BlockRun {
-                        retired: retired + i as u64,
-                        stop: BlockStop::FpNotReady,
-                    };
-                }
+            if vfp && !fused.fp_ready {
+                return BlockRun {
+                    retired: retired + i as u64,
+                    stop: BlockStop::FpNotReady,
+                };
+            }
+            // A forward jump or redirected entry can bypass the IT instruction.
+            let predicated = !LINEAR && in_it_block(state);
+            let result = if predicated && !eval_condition(state.it_state >> 4, &state.apsr) {
+                Ok(true)
+            } else if vfp {
                 execute_vfp_body(state, bus, ctx, ports, &entry.insn)
+            } else if predicated {
+                execute_insn(state, bus, ctx, ports, &entry.insn)
             } else {
                 execute_hot_body::<true, _, _, _>(state, bus, ctx, ports, &entry.insn)
             };
@@ -553,7 +586,7 @@ fn execute_passes<
                 }
                 // Both branch outcomes write PC. Only a skip changes the
                 // remaining slice and requires a fresh budget calculation.
-                Ok(false) if BRANCHES && entry.target_index != 0 => {
+                Ok(false) if !LINEAR && entry.target_index != 0 => {
                     let next = block.pc.wrapping_add(u32::from(entry.offset + entry.width));
                     if state.pc() != next {
                         let dest = entry.target_index as usize;
@@ -574,6 +607,9 @@ fn execute_passes<
                         },
                     };
                 }
+            }
+            if predicated {
+                it_advance(state);
             }
             if MIXED && InsnFlags::from_bits(entry.flags).has(InsnFlags::MEM) && bus.code_written()
             {
@@ -642,6 +678,14 @@ impl<P: MainlineProfile> BlockCache<P> {
         (pc & 1 == 0 && block.pc == pc).then_some(block)
     }
 
+    /// Keep the validated prefix for miss hops, but forget the loop edge until rebuild.
+    pub fn poison(&mut self, pc: u32) {
+        let slot = &mut self.slots[Self::index(pc)];
+        if slot.pc == pc && slot.executable() {
+            slot.target = Block::EMPTY.target;
+        }
+    }
+
     /// Both positive and negative hits require the current executable window.
     #[inline(always)]
     pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
@@ -691,6 +735,11 @@ mod tests {
                 } else {
                     assert!(target > addr && !matches!(entry.insn, DecodedInsn::Bl { .. }));
                     assert_eq!(block.entry_index(target), Some(entry.target_index as usize));
+                }
+            } else if let DecodedInsn::It { mask, .. } = entry.insn {
+                let n = 4 - mask.trailing_zeros() as usize;
+                for covered in &block.instructions()[i + 1..=i + n] {
+                    assert!(block_body(&covered.insn, InsnFlags::of(&covered.insn)));
                 }
             } else {
                 assert!(block_body(&entry.insn, InsnFlags::of(&entry.insn)));
@@ -824,8 +873,7 @@ mod tests {
     #[test]
     fn excluded_instructions_leave_only_the_prefix() {
         for first in [
-            0xb401, 0xbf08, 0x4700, 0x4687, 0x4487, 0xb001, 0x4685, 0xb672, 0xbf30, 0xbf10, 0xa000,
-            0xde00,
+            0xb401, 0x4700, 0x4687, 0x4487, 0xb001, 0x4685, 0xb672, 0xbf30, 0xbf10, 0xa000, 0xde00,
         ] {
             let live = bytes(&[0xbf00, first, 0xbf00]);
             assert_eq!(
@@ -889,6 +937,47 @@ mod tests {
         assert_eq!(block.instructions().len(), 10);
         assert_eq!(block.instructions()[5].target_index, 7);
         check::<TestProfile>(0x2000_0030, &code);
+    }
+
+    #[test]
+    fn complete_it_groups_admit_wide_and_narrow_bodies() {
+        let scale = [
+            0xecb0, 0x7a01, 0xeef0, 0x7a46, 0xeee7, 0x7a00, 0xeef4, 0x7ae6, 0xeef1, 0xfa10, 0xbfc8,
+            0xee77, 0x7ae5, 0x4298, 0xed40, 0x7a01, 0xd1ee,
+        ];
+        let ittee = [0xbf07, 0x3001, 0x2102, 0x3201, 0x2300, 0xe7f9];
+        for (code, count, mixed) in [(&scale[..], 10, true), (&ittee[..], 6, false)] {
+            let block = Block::build::<TestProfile>(0x2000_0034, &bytes(code));
+            assert!(block.executable());
+            assert_eq!(block.mixed(), mixed);
+            assert_eq!(block.instructions().len(), count);
+            check::<TestProfile>(0x2000_0034, code);
+        }
+    }
+
+    #[test]
+    fn incomplete_it_groups_reject_the_it_and_validate_the_suffix() {
+        for tail in [
+            &[0xbf08, 0xe7fc][..],
+            &[0xbf08, 0xd100],
+            &[0xbf08, 0xbf08],
+            &[0xbf08, 0xb401],
+            &[0xbf04, 0x6808, 0xe7fb],
+            &[0xbf07, 0x3001, 0x3101, 0x3201],
+        ] {
+            let code = [&[0x3401][..], tail].concat();
+            let block = Block::build::<TestProfile>(0, &bytes(&code));
+            assert_eq!(block.byte_len(), 2);
+            assert!(!block.executable() && !block.mixed());
+            assert_eq!(block.checked_len as usize, code.len() * 2);
+            check::<TestProfile>(0, &code);
+        }
+        let mut code = [0x3401; MAX_BLOCK_INSNS + 1];
+        code[MAX_BLOCK_INSNS - 2] = 0xbf04;
+        assert_eq!(
+            Block::build::<TestProfile>(0, &bytes(&code)).byte_len(),
+            2 * (MAX_BLOCK_INSNS - 2)
+        );
     }
 
     #[test]
@@ -986,6 +1075,9 @@ mod tests {
         cache.fill(alias, &bytes(&[0xb401]));
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
         assert!(cache.lookup(0).is_none());
+        cache.fill(alias, &bytes(&[0xe7fe]));
+        cache.poison(0);
+        assert!(cache.lookup(alias).unwrap().executable());
     }
 
     #[test]
@@ -1100,8 +1192,25 @@ mod tests {
                 &mut FusedState::new(),
             );
             assert_eq!(state.pc(), 0x1000 + 2 * run.retired as u32);
+            if code[0] == 0xbf18 {
+                assert_eq!(state.it_state, 0x18);
+            }
             run
         }
+        assert!(matches!(
+            run(&[0xbf18, 0x6808, 0xe7fc], 0),
+            BlockRun {
+                retired: 1,
+                stop: BlockStop::Declined
+            }
+        ));
+        assert!(matches!(
+            run(&[0xbf18, 0xee30, 0x0a00, 0xe7fb], 0),
+            BlockRun {
+                retired: 1,
+                stop: BlockStop::FpNotReady
+            }
+        ));
         let load = [0x3401, 0x6808, 0xe7fc];
         assert!(matches!(
             run(&load, 0),
@@ -1197,6 +1306,16 @@ mod tests {
             assert_eq!(state.pc(), pc);
             state
         };
+        assert_eq!(
+            run(&[0xbf18, 0xfbb1, 0xf2f0, 0xe7fb], 3, 1, 0x1002).it_state,
+            0x18
+        );
+        let ittee = [0xbf07, 0x3001, 0x2102, 0x3201, 0x2300, 0xe7f9];
+        for (i, expected) in [0x07, 0x0e, 0x1c, 0x18, 0].into_iter().enumerate() {
+            let budget = i as u64 + 1;
+            let state = run(&ittee, budget, budget, 0x1000 + 2 * budget as u32);
+            assert_eq!(state.it_state, expected);
+        }
         run(&[0xe7fe], 4096, 4096, 0x1000);
         // A budget ending at B.W leaves PC on the back edge.
         let skip = [0xf000, 0xb801, 0x3001, 0xe7fb];

@@ -45,7 +45,7 @@ use crate::cpu::fetch_window::{
     CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
 };
 use crate::cpu::mainline::block::{
-    Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, execute_block,
+    Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, execute_block, execute_passes,
 };
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::cpu::{CpuState, Rp2350M33};
@@ -352,11 +352,20 @@ where
         }
         (block, head, block.entry_index(pc).ok_or(hop)?)
     };
-    let run = if block.mixed() {
-        let mut bus = block_bus::BlockBus::new(cpu_bus, block.code_range());
-        execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
+    // Keep the larger executors out of the frame paid for by every attempt.
+    let run = if !block.mixed() && block.linear() {
+        execute_passes::<false, true, _, _, _>(
+            state,
+            cpu_bus,
+            &(),
+            ports,
+            block,
+            start,
+            budget,
+            fused,
+        )
     } else {
-        execute_block::<false, _, _, _>(state, cpu_bus, &(), ports, block, start, budget, fused)
+        run_complex_block(state, cpu_bus, ports, block, start, budget, fused)
     };
     debug_assert!(
         matches!(run.stop, BlockStop::CodeWritten)
@@ -365,7 +374,41 @@ where
                 .is_some_and(|live| block.matches(live))
     );
     debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
+    if matches!(run.stop, BlockStop::Declined) {
+        cache.poison(head);
+    }
     Ok(run)
+}
+
+#[inline(never)]
+fn run_complex_block<'a, 'm, L, P>(
+    state: &mut CpuState,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    ports: &mut CoprocPorts<'_>,
+    block: &Block,
+    start: usize,
+    budget: u64,
+    fused: &mut FusedState,
+) -> BlockRun
+where
+    L: CoreBusStorage<'a, ()>,
+    P: crate::mpu::MpuPolicyStorage<'m, ()>,
+{
+    if block.mixed() {
+        let mut bus = block_bus::BlockBus::new(cpu_bus, block.code_range());
+        execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
+    } else {
+        execute_passes::<false, false, _, _, _>(
+            state,
+            cpu_bus,
+            &(),
+            ports,
+            block,
+            start,
+            budget,
+            fused,
+        )
+    }
 }
 
 /// Negative entries depend on live code just as loop heads do.
@@ -8194,6 +8237,37 @@ mod tests {
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
         assert_eq!(sys.block_ticks(), 15);
         assert!(sys.block_cache.lookup(pc).unwrap().executable());
+    }
+
+    #[test]
+    fn block_decline_disables_the_redirected_head_until_rebuilt() {
+        for (op, address) in [(0x6008u16, PIO0_BASE + 0x10), (0x6808, 0x5000_000c)] {
+            let mut sys = Rp2350System::new();
+            let pc = 0x2000_0000;
+            sys.bus
+                .sram_mut()
+                .load(pc, &[1, 0x34, 1, 0x35, 8, 0x60, 0xfb, 0xe7]);
+            sys.bus.sram_mut().load(pc + 4, &op.to_le_bytes());
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.set_pc(pc + 2);
+            state.r[1] = address;
+            sys.gpio_dirty = false;
+            sys.run_until(Tick(512));
+            assert_eq!(sys.block_ticks(), 1);
+            assert!(!sys.block_cache.lookup(pc).unwrap().executable());
+            assert_eq!(
+                sys.block_cache.lookup(pc + 2).unwrap().loop_head_hint(),
+                Some(pc)
+            );
+
+            sys.bus.sram_mut().load(pc + 4, &0x3601u16.to_le_bytes());
+            sys.self_loop_probe = SelfLoopProbe::INITIAL;
+            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(528)));
+            assert_eq!(sys.block_ticks(), 16);
+            assert!(sys.block_cache.lookup(pc).unwrap().executable());
+        }
     }
 
     #[test]
