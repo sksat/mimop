@@ -6988,6 +6988,145 @@ fn blocks_unprivileged_store_keeps_mpu_override() {
 }
 
 #[test]
+fn blocks_vfp_store_into_running_block() {
+    // The first word changes the ADD immediate. At +4 even an identical
+    // store must end the run, while +8 is outside the live instructions.
+    for (op, operand, offset, low, high, ticks) in [
+        (0xed81, 0x0a00, 0, 0xed81_3403, 0, 18),
+        (0xed81, 0x0a00, 4, 0xe7fb_0a00, 0, 18),
+        (0xed81, 0x0a00, 4, 0xe7fe_0a00, 0, 27),
+        (0xed81, 0x0a00, 8, 0x1234_5678, 0, 28),
+        (0xec81, 0x0a02, 0, 0xec81_3403, 0xe7fb_0a02, 18),
+        (0xed81, 0x0b00, 0, 0xed81_3403, 0xe7fb_0b00, 18),
+    ] {
+        let mut s = block_case(
+            || {
+                // VLDR s2 opens the FP context. BL ends the prologue so the
+                // first code-changing store is eligible for block execution.
+                single(
+                    &[0xed92, 0x1a00, 0xf000, 0xf800, 0x3401, op, operand, 0xe7fb],
+                    |s| {
+                        s.scs0.write(0xd88, 0x00f0_0000);
+                        let c = cpu(s, 0);
+                        c.r[1..3].copy_from_slice(&[0x2000_0008 + offset, 0x2001_0000]);
+                        c.s[..2].copy_from_slice(&[low, high]);
+                    },
+                )
+            },
+            32,
+        );
+        assert_eq!(s.block_ticks(), ticks, "{op:x} {operand:x} +{offset}");
+        assert_eq!(s.bus.sram().read32(0x2000_0008 + offset), Some(low));
+        if offset == 0 {
+            assert_eq!(reg(&mut s, 0, 4), 28);
+        }
+    }
+}
+
+#[test]
+fn blocks_memory_loop_irq_and_wfi() {
+    for (alarm, twice) in [(2, false), (3, false), (5, false), (2, true)] {
+        let make = || {
+            single(&[0x6808, 0x3401, 0x2800, 0xd0fb, 0xbf30, 0xe7fe], |s| {
+                cpu(s, 0).r[1] = 0x2001_0000;
+                s.nvic0.write_reg(0x100, 1);
+                s.periph.timer0.write(Tick(0), 0x40, 1);
+                s.periph.timer0.write(Tick(0), 0x10, alarm);
+                if twice {
+                    // r5 survives exception return. Only the first IRQ rearms
+                    // ALARM0 for 5 us, leaving the poll live across the return.
+                    let c = cpu(s, 0);
+                    c.r[2..4].copy_from_slice(&[1, 0x400b_003c]);
+                    c.r[6..8].copy_from_slice(&[5, 0x400b_0010]);
+                    load(
+                        &[
+                            0x601a, 0x3501, 0x2d01, 0xd101, 0x603e, 0x4770, 0x600a, 0x4770,
+                        ],
+                        0x2000_0200,
+                        s,
+                    );
+                } else {
+                    load(&TIMER_IRQ_HANDLER, 0x2000_0200, s);
+                }
+                vector(s, 16, 0x2000_0200);
+            })
+        };
+        let mut s = block_case(make, 1200);
+        assert_eq!(s.bus.sram().read32(0x2001_0000), Some(1));
+        assert!(s.is_wfi_sleeping(0));
+        assert!(s.block_ticks() > 100, "{alarm} {twice}");
+        if twice {
+            assert_eq!(reg(&mut s, 0, 5), 2);
+            // More block ticks than fit before the first interrupt.
+            assert!(s.block_ticks() > 2 * 150);
+        }
+        assert_long_block_run(make, 4096);
+    }
+}
+
+#[test]
+fn blocks_alignment_fault_inside_mixed_block() {
+    use essiun_rp2350::scs::cfsr;
+    for transfer in [
+        &[0xc90c][..],
+        &[0xc10c],
+        &[0xe9d1, 0x2300],
+        &[0xe9c1, 0x2300],
+    ] {
+        // A halving stride of 16, 8, 4, 2 preserves alignment for four
+        // transfers, including the implicit LDM/STM writeback.
+        let mut code = vec![0x3401];
+        code.extend_from_slice(transfer);
+        code.extend([0x4429, 0x086d]);
+        code.push(0xe7fe - code.len() as u16);
+        for (base, attempts) in [(0x2001_0000, 5), (0x2001_0001, 1)] {
+            let make = || {
+                single(&code, |s| {
+                    let c = cpu(s, 0);
+                    c.r[1] = base;
+                    c.r[5] = 16;
+                    s.scs0.write(0xd14, 0);
+                    s.scs0.write(0xd24, 1 << 18);
+                    // A sleeping handler keeps block_ticks to the faulting loop.
+                    load(&[0xbf30, 0xe7fd], 0x2000_0200, s);
+                    vector(s, 6, 0x2000_0200);
+                })
+            };
+            let mut s = block_case(make, 48);
+            assert_ne!(s.scs0.cfsr() & cfsr::UNALIGNED, 0);
+            assert!(s.is_wfi_sleeping(0));
+            assert_eq!(reg(&mut s, 0, 4), attempts);
+            // The fault is taken inside the block, after its first ADD.
+            assert_eq!(
+                s.block_ticks(),
+                5 * u64::from(attempts - 1) + 1,
+                "{transfer:x?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn blocks_exclusive_and_barrier_prefixes() {
+    for code in [
+        &[0x6808, 0xe851, 0x2f00, 0x6018, 0xe7fa][..],
+        &[0x6008, 0xf3bf, 0x8f5f, 0x3401, 0xe7fa],
+        &[0x6008, 0xf3bf, 0x8f4f, 0x3401, 0xe7fa],
+        &[0x6008, 0xf3bf, 0x8f6f, 0x3401, 0xe7fa],
+    ] {
+        checked_run(
+            || {
+                single(code, |s| {
+                    cpu(s, 0).r[..4].copy_from_slice(&[42, 0x2000_0100, 0, 0x2000_0200]);
+                    load(&[7, 0], 0x2000_0100, s);
+                })
+            },
+            48,
+        );
+    }
+}
+
+#[test]
 fn blocks_ready_fp_stores() {
     for (load_op, store_op, count) in [(0xed91, 0xed82, 0x0a00), (0xec91, 0xec82, 0x0a02)] {
         let s = block_case(
