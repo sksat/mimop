@@ -4324,6 +4324,7 @@ fn fp_loop_elf_stays_fused() {
     let mut probe = make();
     probe.run_until(Tick(20_000));
     assert!(probe.fused_ticks() > 18_000);
+    assert!(probe.block_ticks() > 0);
 }
 
 #[test]
@@ -4345,6 +4346,7 @@ fn multiword_loop_elf_stays_fused() {
     let mut probe = make();
     probe.run_until(Tick(20_000));
     assert!(probe.fused_ticks() > 18_000);
+    assert!(probe.block_ticks() > 0);
 }
 
 #[test]
@@ -6645,11 +6647,11 @@ fn blocks_self_loop_budgets() {
 }
 
 #[test]
-fn blocks_reject_straight_line_and_memory_loops() {
+fn blocks_reject_straight_line_and_accept_sram_loops() {
     let mut s = non_block_case(|| single(&[0x3401; 48], |_| {}), 48);
     assert_eq!(reg(&mut s, 0, 4), 48);
     for op in [0x6808, 0x6008] {
-        let mut s = non_block_case(
+        let mut s = block_case(
             || {
                 single(&[0x3401, 0x3401, op, 0xe7fb], |s| {
                     cpu(s, 0).r[1] = 0x2000_0100
@@ -6659,6 +6661,276 @@ fn blocks_reject_straight_line_and_memory_loops() {
         );
         assert_eq!(reg(&mut s, 0, 4), 24);
         assert!(s.fused_ticks() > 0);
+    }
+}
+
+#[test]
+fn blocks_copy_and_scalar_transfers() {
+    // LDMIA r1!, {r3-r6}, STMIA r0!, {r3-r6}, SUBS, BNE.
+    let copy = || {
+        single(&[0xc978, 0xc078, 0x3a01, 0xd1fb], |s| {
+            cpu(s, 0).r[..3].copy_from_slice(&[0x2000_0100, 0x2000_0400, 16]);
+            load(&(0..128).collect::<Vec<_>>(), 0x2000_0400, s);
+        })
+    };
+    let s = block_case(copy, 64);
+    let mem = s.bus.sram().as_slice();
+    assert_eq!(&mem[0x100..0x200], &mem[0x400..0x500]);
+    for code in [
+        &[
+            0x6008, 0x680a, 0x7008, 0x780b, 0x8008, 0x880c, 0x570d, 0x5f0e, 0xe7f7,
+        ][..],
+        &[0xe9c1, 0x2300, 0xe9d1, 0x4500, 0xe7fb],
+        &[0x483f, 0xe7fd],
+    ] {
+        block_case(
+            || {
+                single(code, |s| {
+                    load(&[0xabcd, 0xef01], 0x2000_0100, s);
+                    cpu(s, 0).r[..4].copy_from_slice(&[0x9876_fedc, 0x2000_0100, 17, 23]);
+                })
+            },
+            32,
+        );
+    }
+}
+
+#[test]
+fn blocks_unaligned_and_sram_end() {
+    for op in [0x6008, 0x6808, 0xc10c, 0xc90c] {
+        let s = block_case(
+            || {
+                single(&[0x3401, op, 0xe7fc], |s| {
+                    let ram = s.bus.sram();
+                    let end = ram.base() + ram.size() as u32;
+                    cpu(s, 0).r[..4].copy_from_slice(&[
+                        123,
+                        end - if op < 0xc000 { 2 } else { 4 },
+                        42,
+                        43,
+                    ]);
+                    fault_handler(s, 3);
+                })
+            },
+            12,
+        );
+        assert_ne!(s.scs0.cfsr(), 0);
+        assert_eq!(s.bus.sram().as_slice().last_chunk::<4>().unwrap(), &[0; 4]);
+    }
+    let make = || {
+        single(&[0x6008, 0x680a, 0xe7fc], |s| {
+            cpu(s, 0).r[..2].copy_from_slice(&[0x8765_4321, 0x2000_0101]);
+        })
+    };
+    for n in 4..=7 {
+        let s = checked_run(make, n);
+        assert_eq!(s.block_ticks(), if n > 5 { n - 2 } else { 0 });
+    }
+    assert_long_block_run(make, 1024);
+}
+
+#[test]
+fn blocks_store_to_each_encoding_and_padding() {
+    // STRB changes ADD immediates, its own Rt, or the branch displacement.
+    for (offset, value) in [(0, 3), (2, 0x0a), (4, 5), (6, 0xfe), (8, 9)] {
+        let s = block_case(
+            || {
+                single(&[0x3401, 0x7008, 0x3501, 0xe7fb], |s| {
+                    cpu(s, 0).r[..3].copy_from_slice(&[value, 0x2000_0000 + offset, 0x0a]);
+                })
+            },
+            24,
+        );
+        if offset == 8 {
+            assert_eq!(s.block_ticks(), 22);
+        }
+    }
+    // The validation word includes two padding bytes beyond the back edge.
+    let s = block_case(
+        || {
+            single(&[0x7008, 0x3501, 0xe7fc], |s| {
+                cpu(s, 0).r[..2].copy_from_slice(&[9, 0x2000_0006]);
+            })
+        },
+        24,
+    );
+    assert_eq!(s.block_ticks(), 22);
+    // Only the last byte of the split store overlaps the first ADD.
+    block_case(
+        || {
+            single(&[], |s| {
+                load(&[0x3401, 0x6008, 0x3501, 0xe7fb], 0x2000_0004, s);
+                let c = cpu(s, 0);
+                c.set_pc(0x2000_0004);
+                c.r[..2].copy_from_slice(&[0x0300_0000, 0x2000_0001]);
+            })
+        },
+        24,
+    );
+    // Both words replace live instructions, including the next ADD.
+    for store in [&[0xc10c][..], &[0xe9c1, 0x2300]] {
+        let mut code = store.to_vec();
+        if code.len() == 1 {
+            code.push(0x3908);
+        }
+        code.extend([0x3401, 0x3501, 0x3601, 0xe7f9]);
+        block_case(
+            || {
+                single(&code, |s| {
+                    cpu(s, 0).r[1..4].copy_from_slice(&[0x2000_0004, 0x3503_3402, 0xe7f9_3604]);
+                })
+            },
+            24,
+        );
+    }
+}
+
+#[test]
+fn blocks_back_off_outside_sram() {
+    for (op, address) in [
+        (0x6808, 0x400b_200c),
+        (0x6008, 0xd000_0028),
+        (0x6808, 0x1000_0000),
+    ] {
+        for phase in [0, 2] {
+            let make = || {
+                single(&[0x3401, op, 0xe7fc], |s| {
+                    let c = cpu(s, 0);
+                    c.set_pc(0x2000_0000 + phase);
+                    c.r[..2].copy_from_slice(&[1, address]);
+                })
+            };
+            let mut s = checked_run(make, 48);
+            s.run_until(Tick(2048));
+            assert!(s.block_ticks() < 16);
+            assert!(s.fused_ticks() > 1000);
+        }
+    }
+}
+
+#[test]
+fn blocks_mpu_store() {
+    for denied in [false, true] {
+        let s = block_case(
+            || {
+                single(&[0x3401, 0x6008, 0xe7fc], |s| {
+                    cpu(s, 0).r[..2].copy_from_slice(&[123, 0x2000_0100]);
+                    mpu_region(
+                        s,
+                        0,
+                        0x2000_0100,
+                        0x2000_011f,
+                        if denied { 2 } else { 1 },
+                        true,
+                    );
+                    s.scs0.write(0xd24, 1 << 16);
+                    fault_handler(s, 4);
+                })
+            },
+            16,
+        );
+        assert_eq!(
+            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::DACCVIOL != 0,
+            denied
+        );
+        assert_eq!(s.bus.sram().as_slice()[0x100], if denied { 0 } else { 123 });
+    }
+}
+
+#[test]
+fn blocks_unprivileged_store_keeps_mpu_override() {
+    // STRT must fault even though the executing context itself can write.
+    let s = block_case(
+        || {
+            single(&[0x3401, 0xf841, 0x0e00, 0xe7fb], |s| {
+                cpu(s, 0).r[..2].copy_from_slice(&[123, 0x2000_0100]);
+                mpu_region(s, 0, 0x2000_0100, 0x2000_011f, 0, true);
+                s.scs0.write(0xd24, 1 << 16);
+                vector(s, 4, 0x2000_0200);
+            })
+        },
+        12,
+    );
+    assert_eq!(s.block_ticks(), 1);
+    assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::DACCVIOL, 0);
+}
+
+#[test]
+fn blocks_ready_fp_stores() {
+    for (load_op, store_op, count) in [(0xed91, 0xed82, 0x0a00), (0xec91, 0xec82, 0x0a02)] {
+        let s = block_case(
+            || {
+                single(&[load_op, count, store_op, count, 0xe7fa], |s| {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                    cpu(s, 0).r[1..3].copy_from_slice(&[0x2000_0100, 0x2000_0200]);
+                    load(&[1, 2, 3, 4], 0x2000_0100, s);
+                })
+            },
+            32,
+        );
+        assert_eq!(s.block_ticks(), 29);
+        let mem = s.bus.sram().as_slice();
+        let len = if count == 0x0a00 { 4 } else { 8 };
+        assert_eq!(&mem[0x100..0x100 + len], &mem[0x200..0x200 + len]);
+    }
+}
+
+#[test]
+fn blocks_ready_fp_and_nocp() {
+    // VLDMIA twice, CMP, VFMA, BNE. The first load opens the context.
+    let dot = [
+        0xecb3, 0x7a01, 0xecf2, 0x7a01, 0x428b, 0xeea7, 0x0a27, 0xd1f7,
+    ];
+    for enabled in [false, true] {
+        let make = || {
+            single(&dot, |s| {
+                cpu(s, 0).r[1..4].copy_from_slice(&[0x2000_0140, 0x2000_0100, 0x2000_0100]);
+                load(&[0x0001, 0x3f80].repeat(16), 0x2000_0100, s);
+                if enabled {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                }
+                s.scs0.write(0xf3c, 1 << 22);
+                s.scs0.write(0xd24, 1 << 18);
+                vector(s, 6, 0x2000_0200);
+            })
+        };
+        if enabled {
+            let mut s = block_case(make, 80);
+            assert_eq!(s.block_ticks(), 77);
+            assert_eq!(cpu(&mut s, 0).fpscr & ((3 << 22) | 16), (1 << 22) | 16);
+        } else {
+            let s = non_block_case(make, 12);
+            assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::NOCP, 0);
+        }
+    }
+    // VCMP, VMRS APSR_nzcv, BNE.
+    let s = block_case(
+        || {
+            single(&[0xeeb4, 0x0a60, 0xeef1, 0xfa10, 0xd1fa], |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                cpu(s, 0).s[1] = 1f32.to_bits();
+            })
+        },
+        32,
+    );
+    assert_eq!(s.block_ticks(), 29);
+}
+
+#[test]
+fn blocks_memory_across_pio_dma_slots() {
+    for offset in [0x100, 2] {
+        let make = || {
+            let mut s = dma_case(0x5020_0020, 0x2000_0000 + offset, 1, 1, 4);
+            load(&[0x6808, 0x3401, 0x3501, 0xe7fb], 0x2000_0000, &mut s);
+            load(&[7, 0], 0x2000_0100, &mut s);
+            cpu(&mut s, 0).r[1] = 0x2000_0100;
+            arm_pio(&mut s.periph.pio0, &[0x8020], 9, 25, Tick(0));
+            s
+        };
+        // The initial one-tick DMA slot leaves a probe countdown across PIO periods.
+        let mut s = block_case(make, 160);
+        assert_eq!(reg(&mut s, 0, 0), if offset == 2 { 7 } else { 0 });
+        assert_long_block_run(make, 512);
     }
 }
 
@@ -6815,7 +7087,7 @@ fn blocks_self_loop_pio_paced_dma() {
 #[test]
 fn blocks_cpu_rewrites() {
     // STRH changes just the second half of MOV.W on reentry.
-    let mut s = non_block_case(
+    let mut s = block_case(
         || {
             single(&[0x3401, 0xf04f, 0x0001, 0x800b, 0xe7fa], |s| {
                 cpu(s, 0).r[1] = 0x2000_0004;

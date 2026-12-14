@@ -10,6 +10,7 @@
 //! LED-blink / UART firmware. NVIC, DMA, PIO and the RISC-V core arrive
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
+mod block_bus;
 mod observe;
 use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -43,7 +44,9 @@ use crate::cpu::execute::{
 use crate::cpu::fetch_window::{
     CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
 };
-use crate::cpu::mainline::block::{Block, BlockCache, MAX_BLOCK_BYTES, execute_block};
+use crate::cpu::mainline::block::{
+    Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, execute_block,
+};
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::cpu::{CpuState, Rp2350M33};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
@@ -217,6 +220,13 @@ impl SelfLoopProbe {
         in_loop: false,
     };
 
+    fn back_off(&mut self) -> u64 {
+        self.in_loop = false;
+        self.hops = 0;
+        self.stride = (self.stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
+        self.stride
+    }
+
     #[inline(never)]
     fn next_chunk_end<'a, 'm, const INLINE_PIO: bool, L, P>(
         &mut self,
@@ -260,7 +270,7 @@ impl SelfLoopProbe {
                 budget - 1,
                 expected,
             ) {
-                Ok((retired, fault)) => {
+                Ok(BlockRun { retired, stop }) => {
                     profile.add_total_steps(retired);
                     profile.add_cpu_steps(retired);
                     profile.add_timer_settles(retired);
@@ -269,17 +279,25 @@ impl SelfLoopProbe {
                     *fused_ticks += retired;
                     *tick = Tick(tick.0 + retired);
                     cpu_bus.inner_mut().tick = *tick;
-                    if let Some(outcome) = fault {
-                        profile.inc_total_steps();
-                        *fused_ticks += 1;
-                        return Err((fused.finish(outcome), state.pc(), 0));
+                    match stop {
+                        BlockStop::Fault(outcome) => {
+                            profile.inc_total_steps();
+                            *fused_ticks += 1;
+                            return Err((fused.finish(outcome), state.pc(), 0));
+                        }
+                        // Polling loops can decline at the first instruction on every entry.
+                        BlockStop::Declined => self.back_off(),
+                        BlockStop::Budget
+                        | BlockStop::LeftLoop
+                        | BlockStop::CodeWritten
+                        | BlockStop::FpNotReady => {
+                            self.in_loop = true;
+                            self.hops = 0;
+                            self.stride = SELF_LOOP_CHUNK;
+                            // Reserve one ordinary tick for the deadline, live fetch or FP gate.
+                            1
+                        }
                     }
-                    self.in_loop = true;
-                    self.hops = 0;
-                    self.stride = SELF_LOOP_CHUNK;
-                    // Keep the deadline tail on a budget stop. On fallthrough,
-                    // a short outer loop may lead straight back to a delay.
-                    1
                 }
                 Err(hop) => {
                     self.in_loop = false;
@@ -289,9 +307,7 @@ impl SelfLoopProbe {
                         self.hops += 1;
                         hop
                     } else {
-                        self.hops = 0;
-                        self.stride = (self.stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
-                        self.stride
+                        self.back_off()
                     }
                 }
             }
@@ -317,7 +333,7 @@ fn run_self_loop_block<'a, 'm, L, P>(
     fused: &mut FusedState,
     budget: u64,
     expected: &QuietExpected,
-) -> Result<(u64, Option<FusedOutcome>), u64>
+) -> Result<BlockRun, u64>
 where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
@@ -336,14 +352,20 @@ where
         }
         (block, head, block.entry_index(pc).ok_or(hop)?)
     };
-    let (retired, fault) = execute_block(state, cpu_bus, &(), ports, block, start, budget, fused);
+    let run = if block.mixed() {
+        let mut bus = block_bus::BlockBus::new(cpu_bus, block.code_range());
+        execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
+    } else {
+        execute_block::<false, _, _, _>(state, cpu_bus, &(), ports, block, start, budget, fused)
+    };
     debug_assert!(
-        window
-            .code_bytes(&*cpu_bus, &(), head, block.validation_len())
-            .is_some_and(|live| block.matches(live))
+        matches!(run.stop, BlockStop::CodeWritten)
+            || window
+                .code_bytes(&*cpu_bus, &(), head, block.validation_len())
+                .is_some_and(|live| block.matches(live))
     );
     debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
-    Ok((retired, fault))
+    Ok(run)
 }
 
 /// Negative entries depend on live code just as loop heads do.
