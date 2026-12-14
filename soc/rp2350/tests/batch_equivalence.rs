@@ -6708,7 +6708,8 @@ fn blocks_it_memory_and_mmio() {
             let prefix = s.block_ticks();
             s.run_until(Tick(1024));
             if address >= 0x5000_0000 && cond == 0 {
-                assert_eq!(s.block_ticks(), prefix);
+                // Retries can retire a short prefix before the predicated MMIO access.
+                assert!(s.block_ticks() > prefix && s.block_ticks() < 16);
             } else {
                 assert!(s.block_ticks() > 900);
             }

@@ -683,14 +683,6 @@ impl<P: MainlineProfile> BlockCache<P> {
         (pc & 1 == 0 && block.pc == pc).then_some(block)
     }
 
-    /// Keep the validated prefix for miss hops, but forget the loop edge until rebuild.
-    pub fn poison(&mut self, pc: u32) {
-        let slot = &mut self.slots[Self::index(pc)];
-        if slot.pc == pc && slot.executable() {
-            slot.target = Block::EMPTY.target;
-        }
-    }
-
     /// Both positive and negative hits require the current executable window.
     #[inline(always)]
     pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
@@ -1114,7 +1106,6 @@ mod tests {
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
         assert!(cache.lookup(0).is_none());
         cache.fill(alias, &bytes(&[0xe7fe]));
-        cache.poison(0);
         assert!(cache.lookup(alias).unwrap().executable());
     }
 

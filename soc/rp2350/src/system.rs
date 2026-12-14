@@ -374,9 +374,6 @@ where
                 .is_some_and(|live| block.matches(live))
     );
     debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
-    if matches!(run.stop, BlockStop::Declined) {
-        cache.poison(head);
-    }
     Ok(run)
 }
 
@@ -8240,34 +8237,35 @@ mod tests {
     }
 
     #[test]
-    fn block_decline_disables_the_redirected_head_until_rebuilt() {
-        for (op, address) in [(0x6008u16, PIO0_BASE + 0x10), (0x6808, 0x5000_000c)] {
-            let mut sys = Rp2350System::new();
-            let pc = 0x2000_0000;
-            sys.bus
-                .sram_mut()
-                .load(pc, &[1, 0x34, 1, 0x35, 8, 0x60, 0xfb, 0xe7]);
-            sys.bus.sram_mut().load(pc + 4, &op.to_le_bytes());
-            let CpuCore::Arm(state) = &mut sys.core0 else {
-                unreachable!()
-            };
-            state.set_pc(pc + 2);
-            state.r[1] = address;
-            sys.gpio_dirty = false;
-            sys.run_until(Tick(512));
-            assert_eq!(sys.block_ticks(), 1);
-            assert!(!sys.block_cache.lookup(pc).unwrap().executable());
-            assert_eq!(
-                sys.block_cache.lookup(pc + 2).unwrap().loop_head_hint(),
-                Some(pc)
-            );
-
-            sys.bus.sram_mut().load(pc + 4, &0x3601u16.to_le_bytes());
-            sys.self_loop_probe = SelfLoopProbe::INITIAL;
-            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(528)));
-            assert_eq!(sys.block_ticks(), 16);
+    fn block_decline_retries_the_redirected_head_after_backoff() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000;
+        // Five instructions put both attempts at the LDR after a 35-tick backoff.
+        let code = [0x3401u16, 0x6808, 0x3501, 0x3601, 0xe7fa];
+        sys.bus
+            .sram_mut()
+            .load(pc, &code.map(u16::to_le_bytes).concat());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.set_pc(pc + 2);
+        state.r[1] = 0x1000_0000;
+        sys.gpio_dirty = false;
+        let first = 2 * SELF_LOOP_CHUNK + 1;
+        let second = 2 * first + 1;
+        for end in [first, first + 8] {
+            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+            assert_eq!(sys.block_ticks(), 0);
             assert!(sys.block_cache.lookup(pc).unwrap().executable());
         }
+        assert_eq!(sys.self_loop_probe.countdown, second - 8);
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.r[1] = pc + 0x100;
+        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(first + second + 16)));
+        assert_eq!(sys.block_ticks(), 15);
     }
 
     #[test]
