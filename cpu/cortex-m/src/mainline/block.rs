@@ -549,18 +549,19 @@ pub fn execute_passes<
             let fp = (state.s, state.fpscr);
             #[cfg(debug_assertions)]
             let monitor = state.local_monitor;
-            let vfp = MIXED && InsnFlags::from_bits(entry.flags).has(InsnFlags::FAST_VFP);
-            if vfp && !fused.fp_ready {
-                return BlockRun {
-                    retired: retired + i as u64,
-                    stop: BlockStop::FpNotReady,
-                };
-            }
             // A forward jump or redirected entry can bypass the IT instruction.
             let predicated = !LINEAR && in_it_block(state);
-            let result = if predicated && !eval_condition(state.it_state >> 4, &state.apsr) {
+            let skipped = predicated && !eval_condition(state.it_state >> 4, &state.apsr);
+            let vfp = MIXED && InsnFlags::from_bits(entry.flags).has(InsnFlags::FAST_VFP);
+            let result = if skipped {
                 Ok(true)
             } else if vfp {
+                if !fused.fp_ready {
+                    return BlockRun {
+                        retired: retired + i as u64,
+                        stop: BlockStop::FpNotReady,
+                    };
+                }
                 execute_vfp_body(state, bus, ctx, ports, &entry.insn)
             } else if predicated {
                 execute_insn(state, bus, ctx, ports, &entry.insn)
@@ -569,7 +570,7 @@ pub fn execute_passes<
             };
             #[cfg(debug_assertions)]
             {
-                if !vfp || result.is_err() {
+                if skipped || !vfp || result.is_err() {
                     debug_assert_eq!((state.s, state.fpscr), fp);
                 }
                 // A decline that a body recovered from would hide a skipped access.
@@ -1200,6 +1201,32 @@ mod tests {
         fn write16(&mut self, _: &(), _: u32, _: u16) -> Result<(), BusError> {
             unreachable!()
         }
+    }
+
+    #[test]
+    fn skipped_vfp_does_not_require_fp_ready() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_pc(0x1000);
+        state.s[0] = 1.0f32.to_bits();
+        state.fpscr = 1;
+        let fp = (state.s, state.fpscr);
+        let code = bytes(&[0xbf08, 0xee30, 0x0a00, 0xe7fb]);
+        let block = Block::build::<TestProfile>(state.pc(), &code);
+        let run = execute_block::<true, _, _, _>(
+            &mut state,
+            &mut TestBlockBus::default(),
+            &(),
+            &mut (),
+            &block,
+            0,
+            8,
+            &mut FusedState::new(),
+        );
+        assert!(matches!(run.stop, BlockStop::Budget));
+        assert_eq!(run.retired, 8);
+        assert_eq!((state.s, state.fpscr), fp);
+        assert_eq!(state.pc(), 0x1006);
+        assert_eq!(state.it_state, 0);
     }
 
     #[test]
