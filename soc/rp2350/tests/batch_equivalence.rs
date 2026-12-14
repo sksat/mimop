@@ -6666,6 +6666,29 @@ fn blocks_scale_with_alternating_fp_results() {
 }
 
 #[test]
+fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
+    // FreeRTOS fp_task shape. The IT groups fill a 16-instruction prefix,
+    // leaving B, BL, a two-instruction helper and BX LR to consume the hop round.
+    let code = [
+        0xf000, 0xf81e, 0x1b43, 0x2b05, 0xd900, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
+        0x2014, 0x3801, 0xd1fd, // SUBS / BNE delay
+        0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0xbf18, 0x3301, 0x3401, 0xbf1c,
+        0x3301, 0x3301, 0x3401, 0x3401, 0x3401, 0x3401, 0xe7df, 0x2000, 0x2100, 0x4770,
+    ];
+    let s = block_case(
+        || {
+            single(&code, |s| {
+                let c = cpu(s, 0);
+                c.set_pc(0x2000_0018);
+                c.r[0] = 20;
+            })
+        },
+        40 + 31 + 40 + 2,
+    );
+    assert_eq!(s.block_ticks(), 2 * 40);
+}
+
+#[test]
 fn blocks_it_budgets_and_entry_phases() {
     // EORS alternates EQ. Narrow MOV and ADD preserve flags in IT, CMP changes them.
     for code in [

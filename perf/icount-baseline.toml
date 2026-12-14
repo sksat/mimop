@@ -226,12 +226,12 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 109438965
+ir = 106544039
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 260256822
+ir = 258221229
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]

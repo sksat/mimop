@@ -304,6 +304,9 @@ impl SelfLoopProbe {
                     // Hops only in the first round after entry or a loop exit:
                     // later rounds would rebuild unseen straight-line code.
                     if self.hops < SELF_LOOP_HOPS && self.stride == SELF_LOOP_CHUNK {
+                        // Short branches and calls can exhaust the hop round before
+                        // reaching the next loop. Space out successive probes.
+                        let hop = hop.max(1 << self.hops);
                         self.hops += 1;
                         hop
                     } else {
