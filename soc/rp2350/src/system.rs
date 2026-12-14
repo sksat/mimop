@@ -192,30 +192,30 @@ fn debug_assert_quiet<'a, 'm, const CORE: usize, Ctx, L, P>(
 }
 
 /// Shorter spans cannot amortize validation and the reserved deadline tail.
-const MIN_SELF_LOOP_BUDGET: u64 = 4;
+const MIN_CHAIN_BUDGET: u64 = 4;
 /// Limit speculative work while looking past a short prologue.
-const SELF_LOOP_HOPS: usize = 4;
+const CHAIN_HOPS: usize = 4;
 /// Initial spacing between attempts outside a known loop.
-const SELF_LOOP_CHUNK: u64 = 17;
+const CHAIN_CHUNK: u64 = 17;
 /// Cap exponential backoff so long straight-line runs cannot starve later loops.
-const SELF_LOOP_MAX_CHUNK: u64 = 4351;
+const CHAIN_MAX_CHUNK: u64 = 4351;
 
 /// When to look for a self-loop block. Persisted across quiet windows so the
 /// attempt cost follows executed ticks rather than window entries, and kept
 /// behind a reference so the per-tick loop's registers are untouched
 /// (DESIGN.md §10.13, §12.1). Results never depend on it.
 #[derive(Clone, Copy)]
-struct SelfLoopProbe {
+struct ChainProbe {
     countdown: u64,
     stride: u64,
     hops: usize,
     in_loop: bool,
 }
 
-impl SelfLoopProbe {
+impl ChainProbe {
     const INITIAL: Self = Self {
         countdown: 0,
-        stride: SELF_LOOP_CHUNK,
+        stride: CHAIN_CHUNK,
         hops: 0,
         in_loop: false,
     };
@@ -223,7 +223,7 @@ impl SelfLoopProbe {
     fn back_off(&mut self) -> u64 {
         self.in_loop = false;
         self.hops = 0;
-        self.stride = (self.stride * 2 + 1).min(SELF_LOOP_MAX_CHUNK);
+        self.stride = (self.stride * 2 + 1).min(CHAIN_MAX_CHUNK);
         self.stride
     }
 
@@ -255,7 +255,7 @@ impl SelfLoopProbe {
         };
         debug_assert!(until > tick.0);
         let budget = until - tick.0;
-        let chunk = if budget > MIN_SELF_LOOP_BUDGET
+        let chunk = if budget > MIN_CHAIN_BUDGET
             && state.it_state == 0
             && !cpu_bus.inner().effects.gpio_dirty
         {
@@ -293,7 +293,7 @@ impl SelfLoopProbe {
                         | BlockStop::FpNotReady => {
                             self.in_loop = true;
                             self.hops = 0;
-                            self.stride = SELF_LOOP_CHUNK;
+                            self.stride = CHAIN_CHUNK;
                             // Reserve one ordinary tick for the deadline, live fetch or FP gate.
                             1
                         }
@@ -303,7 +303,7 @@ impl SelfLoopProbe {
                     self.in_loop = false;
                     // Hops only in the first round after entry or a loop exit:
                     // later rounds would rebuild unseen straight-line code.
-                    if self.hops < SELF_LOOP_HOPS && self.stride == SELF_LOOP_CHUNK {
+                    if self.hops < CHAIN_HOPS && self.stride == CHAIN_CHUNK {
                         // Short branches and calls can exhaust the hop round before
                         // reaching the next loop. Space out successive probes.
                         let hop = hop.max(1 << self.hops);
@@ -314,7 +314,7 @@ impl SelfLoopProbe {
                     }
                 }
             }
-        } else if self.in_loop && budget <= MIN_SELF_LOOP_BUDGET {
+        } else if self.in_loop && budget <= MIN_CHAIN_BUDGET {
             // A short DMA slot after PIO must not hide the next usable span.
             budget
         } else {
@@ -1318,7 +1318,7 @@ pub struct Rp2350System {
     /// architectural state (snapshots / reset need not touch it).
     decode_cache: DecodeCache,
     block_cache: BlockCache<Rp2350M33>,
-    self_loop_probe: SelfLoopProbe,
+    chain_probe: ChainProbe,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -2353,7 +2353,7 @@ impl Rp2350System {
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),
-            self_loop_probe: SelfLoopProbe::INITIAL,
+            chain_probe: ChainProbe::INITIAL,
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -2735,7 +2735,7 @@ impl Rp2350System {
 
     fn clear_block_cache(&mut self) {
         self.block_cache.clear();
-        self.self_loop_probe = SelfLoopProbe::INITIAL;
+        self.chain_probe = ChainProbe::INITIAL;
     }
 
     pub fn debug_reset(&mut self) {
@@ -4950,7 +4950,7 @@ impl Rp2350System {
             // exceptions, privilege changes and lazy saves exit this loop;
             // the fact is discarded at each new loop entry.
             let mut fused = crate::cpu::execute::FusedState::new();
-            let mut probe = self.self_loop_probe;
+            let mut probe = self.chain_probe;
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
                 if tick >= chunk_end {
@@ -5072,7 +5072,7 @@ impl Rp2350System {
                 }
             }
             probe.countdown = chunk_end.0.saturating_sub(tick.0);
-            self.self_loop_probe = probe;
+            self.chain_probe = probe;
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks, dma_escaped)
         };
@@ -8045,7 +8045,7 @@ mod tests {
     #[test]
     fn block_budget_reserves_the_deadline_tail() {
         for (pio, spans) in [(false, 1), (true, 1), (true, 2)] {
-            for budget in [MIN_SELF_LOOP_BUDGET, MIN_SELF_LOOP_BUDGET + 1] {
+            for budget in [MIN_CHAIN_BUDGET, MIN_CHAIN_BUDGET + 1] {
                 let mut sys = Rp2350System::new();
                 let pc = 0x2000_0000;
                 sys.bus.sram_mut().load(pc, &0xe7feu16.to_le_bytes());
@@ -8064,7 +8064,7 @@ mod tests {
                 } else {
                     assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(budget)));
                 }
-                let attempted = budget > MIN_SELF_LOOP_BUDGET;
+                let attempted = budget > MIN_CHAIN_BUDGET;
                 assert_eq!(sys.block_cache.lookup(pc).is_some(), attempted);
                 assert_eq!(
                     sys.block_ticks(),
@@ -8099,13 +8099,13 @@ mod tests {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
         // One hop chain after entry, then one attempt per backoff round.
-        let mut expected: Vec<_> = (0..=SELF_LOOP_HOPS).map(|i| i * MAX_BLOCK_INSNS).collect();
-        let mut stride = SELF_LOOP_CHUNK as usize;
+        let mut expected: Vec<_> = (0..=CHAIN_HOPS).map(|i| i * MAX_BLOCK_INSNS).collect();
+        let mut stride = CHAIN_CHUNK as usize;
         for _ in 0..3 {
             stride = stride * 2 + 1;
             expected.push(expected.last().unwrap() + stride);
         }
-        let end = expected.last().unwrap() + MIN_SELF_LOOP_BUDGET as usize + 1;
+        let end = expected.last().unwrap() + MIN_CHAIN_BUDGET as usize + 1;
         // Each ADD has a distinct PC and cache slot, so tags count builds.
         sys.bus
             .sram_mut()
@@ -8137,16 +8137,16 @@ mod tests {
         // the one starting at the deadline may build a tag; the windows after
         // it end before the miss's hop (one 16-instruction block) is due.
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(4)));
-        assert_eq!(sys.self_loop_probe.countdown, SELF_LOOP_CHUNK - 4);
-        let mut ends: Vec<u64> = (11..SELF_LOOP_CHUNK).step_by(7).collect();
-        ends.extend([SELF_LOOP_CHUNK, SELF_LOOP_CHUNK + 7, SELF_LOOP_CHUNK + 14]);
+        assert_eq!(sys.chain_probe.countdown, CHAIN_CHUNK - 4);
+        let mut ends: Vec<u64> = (11..CHAIN_CHUNK).step_by(7).collect();
+        ends.extend([CHAIN_CHUNK, CHAIN_CHUNK + 7, CHAIN_CHUNK + 14]);
         for &end in &ends {
             assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
         }
-        let builds: Vec<_> = (0..SELF_LOOP_CHUNK as u32 + 14)
+        let builds: Vec<_> = (0..CHAIN_CHUNK as u32 + 14)
             .filter(|&i| sys.block_cache.lookup(pc + 2 * i).is_some())
             .collect();
-        assert_eq!(builds, [SELF_LOOP_CHUNK as u32]);
+        assert_eq!(builds, [CHAIN_CHUNK as u32]);
     }
 
     #[test]
@@ -8166,14 +8166,14 @@ mod tests {
         sys.gpio_dirty = false;
         let due = MAX_BLOCK_INSNS as u64;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(6)));
-        assert_eq!(sys.self_loop_probe.countdown, due - 6);
+        assert_eq!(sys.chain_probe.countdown, due - 6);
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
         state.set_pc(head);
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due)));
         assert!(sys.block_cache.lookup(head).is_none());
-        assert_eq!(sys.self_loop_probe.countdown, 0);
+        assert_eq!(sys.chain_probe.countdown, 0);
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due + 8)));
         assert_eq!(sys.block_ticks(), 7);
     }
@@ -8203,9 +8203,9 @@ mod tests {
     fn block_probe_resets_on_flash_load_and_processor_reset() {
         let mut sys = Rp2350System::new();
         for load in [true, false] {
-            sys.self_loop_probe = SelfLoopProbe {
+            sys.chain_probe = ChainProbe {
                 countdown: 12,
-                stride: SELF_LOOP_MAX_CHUNK,
+                stride: CHAIN_MAX_CHUNK,
                 hops: 3,
                 in_loop: true,
             };
@@ -8214,9 +8214,9 @@ mod tests {
             } else {
                 sys.apply_reset_domains(1 << 23, 0);
             }
-            let probe = sys.self_loop_probe;
+            let probe = sys.chain_probe;
             assert_eq!(probe.countdown, 0);
-            assert_eq!(probe.stride, SELF_LOOP_CHUNK);
+            assert_eq!(probe.stride, CHAIN_CHUNK);
             assert_eq!(probe.hops, 0);
             assert!(!probe.in_loop);
         }
@@ -8254,14 +8254,14 @@ mod tests {
         state.set_pc(pc + 2);
         state.r[1] = 0x1000_0000;
         sys.gpio_dirty = false;
-        let first = 2 * SELF_LOOP_CHUNK + 1;
+        let first = 2 * CHAIN_CHUNK + 1;
         let second = 2 * first + 1;
         for end in [first, first + 8] {
             assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
             assert_eq!(sys.block_ticks(), 0);
             assert!(sys.block_cache.lookup(pc).unwrap().executable());
         }
-        assert_eq!(sys.self_loop_probe.countdown, second - 8);
+        assert_eq!(sys.chain_probe.countdown, second - 8);
 
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
@@ -14839,9 +14839,9 @@ impl Rp2350System {
             boot_target,
             rcp,
             global_monitor,
-            self_loop_probe: _, // scheduling hint only, every block is validated against live bytes
-            block_cache: _,     // cache: blocks are validated against live bytes
-            decode_cache: _,    // cache: decode memo is keyed by raw encoding
+            chain_probe: _, // scheduling hint only, every block is validated against live bytes
+            block_cache: _, // cache: blocks are validated against live bytes
+            decode_cache: _, // cache: decode memo is keyed by raw encoding
             resolved_gpio,
             resolved_gpio_hi,
             gpio_dirty,

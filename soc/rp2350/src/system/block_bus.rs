@@ -159,7 +159,7 @@ impl<B: BusAccessor<()>> BusAccessor<()> for BlockBus<'_, B> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CpuCore, Rp2350System, SELF_LOOP_CHUNK, Tick};
+    use super::super::{CHAIN_CHUNK, CpuCore, Rp2350System, Tick};
 
     #[test]
     fn first_instruction_decline_skips_the_hop_round() {
@@ -174,7 +174,7 @@ mod tests {
         sys.gpio_dirty = false;
         assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(8)));
         assert_eq!(sys.block_ticks(), 0);
-        assert!(!sys.self_loop_probe.in_loop);
-        assert_eq!(sys.self_loop_probe.countdown, 2 * SELF_LOOP_CHUNK + 1 - 8);
+        assert!(!sys.chain_probe.in_loop);
+        assert_eq!(sys.chain_probe.countdown, 2 * CHAIN_CHUNK + 1 - 8);
     }
 }

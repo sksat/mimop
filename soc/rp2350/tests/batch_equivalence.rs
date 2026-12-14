@@ -7248,7 +7248,7 @@ fn blocks_idle_windows() {
             arm_pio(
                 &mut s.periph.pio0,
                 &[0xe081, 0xe001, 0xe000],
-                // Keep the divider at or below MIN_SELF_LOOP_BUDGET to prevent block attempts.
+                // Keep the divider at or below MIN_CHAIN_BUDGET to prevent block attempts.
                 2,
                 25,
                 Tick(0),
