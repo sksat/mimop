@@ -346,38 +346,56 @@ fn run_linear_alu_loop<B: BusAccessor<()>>(
     execute_passes::<false, true, _, _, _>(state, bus, &(), ports, block, start, budget, fused)
 }
 
-enum ComplexLoopBus<'b, 'chain, B> {
-    Mixed(&'b mut block_bus::BlockBus<'chain, B>),
-    Alu(&'b mut B),
-}
-
+// Keep the store guard local to the executor. Declines and code writes
+// stop the chain, so neither flag survives a block boundary.
 #[inline(never)]
-fn run_complex_loop<B: BusAccessor<()>>(
+fn run_complex_loop<'a, 'm, L, P>(
     state: &mut CpuState,
-    bus: ComplexLoopBus<'_, '_, B>,
+    cpu_bus: &mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
+    code: std::ops::Range<u32>,
     ports: &mut CoprocPorts<'_>,
     block: &Block,
     start: usize,
     budget: u64,
     fused: &mut FusedState,
-) -> BlockRun {
-    match bus {
-        ComplexLoopBus::Mixed(bus) => {
-            execute_block::<true, _, _, _>(state, bus, &(), ports, block, start, budget, fused)
-        }
-        ComplexLoopBus::Alu(bus) => execute_passes::<false, false, _, _, _>(
+) -> BlockRun
+where
+    L: CoreBusStorage<'a, ()>,
+    P: crate::mpu::MpuPolicyStorage<'m, ()>,
+{
+    if block.mixed() {
+        let mut bus = block_bus::BlockBus::new(cpu_bus, code);
+        execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
+    } else {
+        execute_passes::<false, false, _, _, _>(
             state,
-            bus,
+            cpu_bus,
             &(),
             ports,
             block,
             start,
             budget,
             fused,
-        ),
+        )
     }
 }
 
+/// Negative entries depend on live code just as loop heads do.
+#[inline(never)]
+fn validated_block<'a, B>(
+    cache: &'a mut BlockCache<Rp2350M33>,
+    window: &mut CachedFetchWindow,
+    bus: &B,
+    pc: u32,
+) -> Option<&'a Block>
+where
+    CachedFetchWindow: FetchPolicy<(), B>,
+{
+    let live = window.code_bytes(bus, &(), pc, MAX_BLOCK_BYTES as u32)?;
+    Some(cache.validated(pc, live))
+}
+
+// Only a validated loop head can confirm a suffix PC is an instruction boundary.
 #[inline(never)]
 fn run_block_chain<'a, 'm, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
@@ -394,77 +412,81 @@ where
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
     let probe = state.pc();
-    let Some(block) = window
-        .code_bytes(&*cpu_bus, &(), probe, MAX_BLOCK_BYTES as u32)
-        .map(|live| cache.validated(probe, live))
-        .filter(|block| block.runnable())
+    let Some(block) = validated_block(cache, window, &*cpu_bus, probe).filter(|b| b.runnable())
     else {
         return BlockRun {
             retired: 0,
             stop: BlockStop::Ended,
         };
     };
-    let mut hull = block.code_range();
-    // A deadline can leave us in a loop suffix. Protect both validations
-    // before the first mixed instruction, even though neither is stamped yet.
-    let entry = if block.self_loop() {
-        Some((block, 0))
-    } else if let Some(head) = block.loop_head_hint()
-        && let Some(live) = window.code_bytes(&*cpu_bus, &(), head, MAX_BLOCK_BYTES as u32)
-        && let candidate = cache.validated(head, live)
-        && candidate.self_loop()
-        && let Some(start) = candidate.entry_index(probe)
-    {
-        hull.start = head;
-        hull.end = hull.end.max(candidate.code_range().end);
-        Some((candidate, start))
+    let (block, start, suffix_end) = if block.self_loop() {
+        (block, 0, 0)
     } else {
-        None
-    };
-    let mut retired = 0;
-    if let Some((block, start)) = entry {
-        let run = if block.mixed() {
-            let mut bus = block_bus::BlockBus::new(cpu_bus, hull.clone());
-            run_complex_loop(
-                state,
-                ComplexLoopBus::Mixed(&mut bus),
-                ports,
-                block,
-                start,
-                budget,
-                fused,
-            )
-        } else if block.linear() {
-            run_linear_alu_loop(state, cpu_bus, ports, block, start, budget, fused)
+        // The suffix can validate bytes beyond the head's checked range.
+        // Both validations are reused after a successful redirect.
+        let suffix = block.code_range();
+        if let Some(head) = block.loop_head_hint()
+            && let Some(candidate) = validated_block(cache, window, &*cpu_bus, head)
+            && candidate.self_loop()
+            && let Some(start) = candidate.entry_index(probe)
+        {
+            (candidate, start, suffix.end)
         } else {
-            run_complex_loop(
-                state,
-                ComplexLoopBus::Alu(cpu_bus),
-                ports,
-                block,
-                start,
-                budget,
-                fused,
-            )
-        };
-        debug_assert!(
-            matches!(run.stop, BlockStop::CodeWritten)
-                || window
-                    .code_bytes(&*cpu_bus, &(), hull.start, block.validation_len())
-                    .is_some_and(|live| block.matches(live))
+            return run_chain_body(
+                cache, window, state, cpu_bus, ports, fused, budget, expected, suffix, probe, 0,
+            );
+        }
+    };
+
+    // Linear ALU loops need no hull until they leave the loop for another block.
+    let hull = || {
+        let code = block.code_range();
+        code.start..code.end.max(suffix_end)
+    };
+    let (run, code) = if !block.mixed() && block.linear() {
+        let run = run_linear_alu_loop(state, cpu_bus, ports, block, start, budget, fused);
+        (run, None)
+    } else {
+        let code = hull();
+        let run = run_complex_loop(
+            state,
+            cpu_bus,
+            code.clone(),
+            ports,
+            block,
+            start,
+            budget,
+            fused,
         );
-        debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
-        if !matches!(run.stop, BlockStop::Ended) {
-            return run;
-        }
-        debug_assert_eq!(state.it_state, 0);
-        if state.it_state != 0 {
-            return run;
-        }
-        retired = run.retired;
+        (run, Some(code))
+    };
+    debug_assert!(
+        matches!(run.stop, BlockStop::CodeWritten)
+            || window
+                .code_bytes(&*cpu_bus, &(), hull().start, block.validation_len())
+                .is_some_and(|live| block.matches(live))
+    );
+    debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
+    if !matches!(run.stop, BlockStop::Ended) {
+        return run;
     }
+    debug_assert_eq!(state.it_state, 0);
+    if state.it_state != 0 {
+        return run;
+    }
+    let hull = code.unwrap_or_else(hull);
     run_chain_body(
-        cache, window, state, cpu_bus, ports, fused, budget, expected, hull, probe, retired,
+        cache,
+        window,
+        state,
+        cpu_bus,
+        ports,
+        fused,
+        budget,
+        expected,
+        hull,
+        probe,
+        run.retired,
     )
 }
 
@@ -518,52 +540,43 @@ where
         }
 
         let remaining = budget - retired;
-        let (run, inner) = if block.mixed() {
+        let (run, inner) = if block.self_loop() {
+            let run = if !block.mixed() && block.linear() {
+                run_linear_alu_loop(state, inner, ports, block, 0, remaining, fused)
+            } else {
+                run_complex_loop(
+                    state,
+                    inner,
+                    hull.clone(),
+                    ports,
+                    block,
+                    0,
+                    remaining,
+                    fused,
+                )
+            };
+            (run, inner)
+        } else if block.mixed() {
             if let ChainBus::Plain(inner, code) = bus {
                 bus = ChainBus::Mixed(BlockBus::new(inner, code));
             }
             let ChainBus::Mixed(bus) = &mut bus else {
                 unreachable!()
             };
-            let run = if block.self_loop() {
-                run_complex_loop(
-                    state,
-                    ComplexLoopBus::Mixed(bus),
-                    ports,
-                    block,
-                    0,
-                    remaining,
-                    fused,
-                )
-            } else {
-                execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused)
-            };
+            let run =
+                execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused);
             (run, &mut *bus.inner)
         } else {
-            let run = if !block.self_loop() {
-                execute_block::<false, _, _, _>(
-                    state,
-                    inner,
-                    &(),
-                    ports,
-                    block,
-                    0,
-                    remaining,
-                    fused,
-                )
-            } else if block.linear() {
-                run_linear_alu_loop(state, inner, ports, block, 0, remaining, fused)
-            } else {
-                run_complex_loop(
-                    state,
-                    ComplexLoopBus::Alu(inner),
-                    ports,
-                    block,
-                    0,
-                    remaining,
-                    fused,
-                )
-            };
+            let run = execute_block::<false, _, _, _>(
+                state,
+                inner,
+                &(),
+                ports,
+                block,
+                0,
+                remaining,
+                fused,
+            );
             (run, inner)
         };
         debug_assert!(
