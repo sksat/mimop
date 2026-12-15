@@ -13,12 +13,17 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic. MPU accesses halt.
-- STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM. SoC and board saves use schema 3.
+- Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
+- The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.
+- STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM. SoC and board saves use schema 4.
+- STM32H743 LPUART1 with selectable kernel clock and fractional baud rates. DMAMUX2 routes LPUART1 RX/TX to BDMA, which also supports D3 memory copies.
+- Software-requested STM32H743 MDMA transfers include TCM access, data packing, repeated blocks and linked lists.
 - STM32H743 DMA1/2 memory copies, DMAMUX1 USART transfers, FMC startup registers and deterministic polling RNG. Nucleo tests cover ST SystemInit, CMSIS 6 cache operations, newlib double math and six more HAL examples.
 - Nucleo-H743ZI2 Embassy examples cover TIM2 at 64 and 480 MHz CPU clocks, EXTI, blocking and DMA virtual COM echo, and defmt over RTT. RCC_PLLCKSELR preserves the source and dividers of enabled PLLs.
-- A Nucleo-H743ZI2 HAL example enables both caches before switching to 480 MHz. The STM32H743 `fp64_loop` icount workload covers FPv5-D16 arithmetic and conversions.
-- CLI support for `--board nucleo-h743zi2`, including RTT in DTCM and AXI SRAM, fault injection and lenient MMIO. The web UI does not yet offer this board.
+- A Nucleo-H743ZI2 HAL example enables both caches before switching to 480 MHz.
+- STM32H743 icount workloads cover FPv5-D16 arithmetic and conversions (`fp64_loop`), DTCM accesses with the MPU off and on (`mem_loop` and `mpu_loop`) and 1 KiB AXI SRAM to DTCM transfers (`mdma_loop`).
+- CLI support for `--board nucleo-h743zi2`, including RTT in DTCM and AXI SRAM, fault injection and lenient MMIO.
+- Nucleo-H743ZI2 in the web UI with a Nucleo-144 board profile, Zio and morpho headers, three independent LEDs and three firmware samples.
 - STM32F446RE SoC (`essiun-stm32f446`) and Nucleo-F446RE board (`essiun-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM, RTT, lenient MMIO and versioned state save/restore. Available in the CLI (`--board nucleo-f446re`); the web UI does not offer it yet. `essiun-stm32f411` and `essiun-nucleo-f411re` become generic over the F4 chip (`F4Chip`, `Stm32f4System<C>`, `Nucleo64F4<B: NucleoProfile>`); the F411 type names remain as aliases.
 - STM32G071RB SoC (`essiun-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`essiun-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `essiun-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
 - STM32L476RG SoC (`essiun-stm32l476`, Cortex-M4F) and the Nucleo-L476RG board (`essiun-nucleo-l476rg`, `--board nucleo-l476rg`): MSI/HSI16/PLL/PLLSAI1/PLLSAI2 clocking with VOS and flash-latency checks, GPIO, EXTI, USART1–3, LPUART1, TIM1–8 and TIM15–17, DMA1/2 with CSELR request selection, ADC1–3 and Stop 0/1/2 with GPIO and serial wakeup. The board supports RTT, versioned state save/restore, lenient MMIO and fault injection; the web UI does not offer it yet. `essiun-st-ip` gains the L4 DMA request selector (`dma_cselr`), and `essiun-st-ip` / `essiun-stm32-mainline` gain hooks for Stop-mode clock gating, USART v2 kernel clock ratios and chip SRAM aliases.
@@ -69,6 +74,7 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- STM32H743 register behaviour now follows RM0433 Rev 9 and PM0253 Rev 6. SYST_CALIB changes from 60000 to `0x3E8`, EXTI SWIER self-clears and DMAMUX1 DMAREQ_ID/SYNC_ID/SIG_ID use 7/3/3 bits. A running PLL retains its fraction when FRACEN clears and latches FRACR on the next rising edge. AHBSCR resets to `0x800` and BOOT_CURR/BOOT_PRGR to `0x1FF0_0800`.
 - `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
   `essiun_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
   the generic types for the Cortex-M0+ profile. Existing paths keep working.

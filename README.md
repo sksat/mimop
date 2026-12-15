@@ -35,7 +35,7 @@ builds firmware you can load there.
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
 | STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`, CLI only) |
 | STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
-| STM32H743ZI | Cortex-M7 | Nucleo-H743ZI2 (`nucleo-h743zi2`, CLI only) |
+| STM32H743ZI | Cortex-M7 | Nucleo-H743ZI2 (`nucleo-h743zi2`) |
 | STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
 | STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`, CLI only) |
 
@@ -218,14 +218,17 @@ silicon yet (hardware-in-the-loop testing is planned).
 
 **STM32H743ZI / Nucleo-H743ZI2**
 
-- The CLI models rev V silicon and runs Cortex-M7 ELF firmware. The board starts
-  on the 64 MHz HSI and supplies an 8 MHz HSE from the ST-LINK MCO in
-  bypass mode. PLL1–3 support fractional N. Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
+- The CLI and web UI run Cortex-M7 ELF firmware on rev V silicon.
+  The web UI uses a Nucleo-144 profile with Zio and morpho headers.
+  The board starts on the 64 MHz HSI and supplies an 8 MHz HSE from the
+  ST-LINK MCO in bypass mode. PLL1–3 support fractional N.
+  Tests cover PLL1 at 400 MHz (VOS1) and 480 MHz (VOS0).
 - LD1, LD2 and LD3 use PB0, PE1 and PB14. B1 drives PC13 high when pressed.
   UART 0 is the ST-LINK virtual COM port on USART3 (PD8/PD9 AF7).
   `--rtt` scans 128 KiB of DTCM at `0x20000000`, then 512 KiB of AXI SRAM
   at `0x24000000`.
-- GPIO A–K, USART1/2/3/6, UART4/5/7/8, SysTick and the NVIC are modelled.
+- GPIO A–K, USART1/2/3/6, UART4/5/7/8, LPUART1, SysTick and the NVIC
+  are modelled.
   GPIO EXTI lines can trigger interrupts and wake WFE. TIM1–8 and TIM12–17
   support update interrupts, with compare and PWM on channel-equipped timers.
   Tests cover ST's GCC startup and SystemInit, CMSIS 6 cache operations,
@@ -238,12 +241,18 @@ silicon yet (hardware-in-the-loop testing is planned).
   Use AXI SRAM or SRAM1–4 for buffers. ITCM and DTCM cause transfer errors.
   FMC registers support startup configuration. External memory accesses halt.
   The polling RNG returns deterministic test data.
+- BDMA supports MEM2MEM and LPUART1 RX/TX through DMAMUX2. Use SRAM4 or
+  backup SRAM for buffers. Other D3 requests halt.
+  Software-requested MDMA can reach ITCM and DTCM. Hardware requests and
+  mask-data writes halt.
 - FPv5-D16 executes single-precision instructions and bit-exact
-  double-precision arithmetic. The `stm32h743/fp64_loop/run_until` icount
-  workload exercises double arithmetic and integer conversions. MPU accesses halt. Memory is always
-  coherent, so missing DMA buffer cache maintenance can go undetected.
-  Timer DMA, DMAMUX synchronization and request generators, BDMA, MDMA,
-  DMAMUX2, LPTIM and HRTIM remain unsupported.
+  double-precision arithmetic. The 16-region PMSAv7 MPU raises MemManage
+  faults on access violations. Memory is always coherent, so missing DMA
+  buffer cache maintenance can go undetected.
+- Timer DMA, DMAMUX synchronization and request generators, DMA1/2 bursts
+  and FIFO packing, LPTIM, HRTIM, SPI, ADC and RTC remain unsupported.
+  So do RNG interrupts and error detection, flash writes and erases,
+  option byte changes and rev Y silicon.
 
 **STM32G071RB / Nucleo-G071RB**
 
