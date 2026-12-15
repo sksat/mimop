@@ -8287,10 +8287,10 @@ mod tests {
             expected.push(expected.last().unwrap() + stride);
         }
         let end = expected.last().unwrap() + MIN_CHAIN_BUDGET as usize + 1;
-        // ADR is rejected at every PC, so each new tag counts a miss.
+        // YIELD is rejected at every PC, so each new tag counts a miss.
         sys.bus
             .sram_mut()
-            .load(pc, &[0, 0xa0].repeat(end + MAX_BLOCK_INSNS));
+            .load(pc, &[0x10, 0xbf].repeat(end + MAX_BLOCK_INSNS));
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
@@ -8308,9 +8308,9 @@ mod tests {
     fn block_probe_counts_the_chain_before_an_empty_successor() {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
-        // A BL and a short leaf together justify retrying past ADR.
+        // A BL and a short leaf together justify retrying past YIELD.
         let code = [
-            0xf000u16, 0xf802, 0xa000, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
+            0xf000u16, 0xf802, 0xbf10, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
             0x4770,
         ];
         sys.bus
@@ -8505,7 +8505,7 @@ mod tests {
 
     #[test]
     fn block_rebuilds_rewritten_negative_entries() {
-        for old in [0x4778u16, 0xa000] {
+        for old in [0x4778u16, 0xbf10] {
             let mut sys = Rp2350System::new();
             let pc = 0x2000_0000;
             assert!(!sys.block_cache.fill(pc, &old.to_le_bytes()).runnable());

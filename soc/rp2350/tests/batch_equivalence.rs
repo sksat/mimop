@@ -6626,6 +6626,43 @@ const CALL_TREE: [u16; 16] = [
 ];
 
 #[test]
+fn blocks_call_recursive_psp_frame() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    const PSP: u32 = 0x2003_0000;
+    // Each call saves its depth in a local slot and reloads it after recursion.
+    let code = [
+        0x2003, 0xf000, 0xf801, 0xe7fb, 0xb510, 0xb082, 0x9001,
+        0xb110, // The leaf skips the recursive call.
+        0x3801, 0xf7ff, 0xfff9, 0x9c01, 0x4427, 0xb002, 0xbd10,
+    ];
+    for irq in [false, true] {
+        let make = || {
+            single(&code, |s| {
+                cpu(s, 0).set_sp_process(PSP);
+                cpu(s, 0).set_control(2);
+                if irq {
+                    s.scs0.systick_write(SYST_RVR, 15, 0);
+                    s.scs0
+                        .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+                    load(&[0x3501, 0x4770], 0x2000_0200, s);
+                    vector(s, 15, 0x2000_0200);
+                }
+            })
+        };
+        let mut s = block_case(make, 80);
+        assert!(reg(&mut s, 0, 7) >= 6);
+        if irq {
+            let mut interrupted = make();
+            interrupted.run_until(Tick(17));
+            assert_eq!(interrupted.scs0.vectactive(), 15);
+            assert_eq!(cpu(&mut interrupted, 0).sp_process(), PSP - 3 * 16 - 32);
+        } else {
+            assert_eq!(s.block_ticks(), 78);
+        }
+    }
+}
+
+#[test]
 fn blocks_call_recursive_tree_and_deadlines() {
     let make = || single(&CALL_TREE, |_| {});
     let mut s = block_case(make, 332);

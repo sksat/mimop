@@ -6,13 +6,13 @@
 //! stable, report overlapping stores, and start outside an IT block.
 
 use super::MainlineProfile;
-use super::decode::{DecodedInsn, is_32bit_prefix};
+use super::decode::{DataProcOp, DecodedInsn, is_32bit_prefix};
 use super::decode_cache::{InsnFlags, decode_for};
 #[cfg(debug_assertions)]
 use super::execute::IntRegisters;
 use super::execute::{
-    FusedOutcome, FusedState, blx_write_pc, bx_write_pc, eval_condition, execute_hot_body,
-    execute_insn, execute_vfp_body, in_it_block, it_advance,
+    CpuError, FusedOutcome, FusedState, blx_write_pc, bx_write_pc, check_sp_limit, eval_condition,
+    execute_hot_body, execute_insn, execute_vfp_body, in_it_block, it_advance,
 };
 use super::state::CpuState;
 use super::uop::{self, Uop};
@@ -80,6 +80,32 @@ fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
 }
 
+// These bodies can change only the active SP and APSR. Unlike PUSH/POP,
+// their limit check belongs to the executor, so they cannot use FAST.
+fn sp_arithmetic(insn: &DecodedInsn) -> bool {
+    use DecodedInsn::*;
+    matches!(
+        insn,
+        AddSpSp { .. }
+            | SubSpSp { .. }
+            | AddwImm { rd: 13, .. }
+            | SubwImm { rd: 13, .. }
+            | DataProcImm {
+                op: DataProcOp::Add | DataProcOp::Sub,
+                rn: 13,
+                rd: 13,
+                ..
+            }
+            | DataProcReg {
+                op: DataProcOp::Add | DataProcOp::Sub,
+                rn: 13,
+                rd: 13,
+                rm: 0..=14,
+                ..
+            }
+    )
+}
+
 /// Non-branch instructions must fall through.
 /// A decline must precede all effects. Singles (including literals) have one
 /// access or probe_unaligned before splitting. Dual, multiple and FP transfers
@@ -90,13 +116,14 @@ fn eligible(flags: InsnFlags) -> bool {
 fn block_body(insn: &DecodedInsn, flags: InsnFlags) -> bool {
     use DecodedInsn::*;
     if !eligible(flags) {
-        return false;
+        return matches!(insn, AddSpImm { .. }) || sp_arithmetic(insn);
     }
     if flags.has(InsnFlags::FAST_VFP) {
         return ready_fp_body(insn);
     }
     match insn {
-        LdrImm { .. }
+        Adr { .. }
+        | LdrImm { .. }
         | StrImm { .. }
         | LdrbImm { .. }
         | StrbImm { .. }
@@ -616,6 +643,27 @@ pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Main
     }
 }
 
+// Match the per-tick post-check, including no-op writes below the limit.
+#[inline(always)]
+pub(super) fn check_sp_result<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    old_sp: u32,
+    old_apsr: super::state::Apsr<P>,
+) -> Result<(), CpuError<P>> {
+    let main = state.sp_is_main();
+    if state.sp() < state.sp_limit(main)
+        && state.sp() != old_sp
+        && let Err(error) = check_sp_limit(state, bus, ctx, main, state.sp())
+    {
+        state.set_sp(old_sp);
+        state.apsr = old_apsr;
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Like [`execute_block`] when the caller has already dispatched on [`Block::linear`].
 /// Share the jump and IT checks so each bus needs only two loop bodies.
 #[inline(always)]
@@ -680,6 +728,14 @@ pub fn execute_passes<
                     };
                 }
                 execute_vfp_body(state, bus, ctx, ports, &entry.insn)
+            } else if !InsnFlags::from_bits(entry.flags).has(InsnFlags::FAST)
+                && sp_arithmetic(&entry.insn)
+            {
+                let (sp, apsr) = (state.sp(), state.apsr);
+                execute_insn(state, bus, ctx, ports, &entry.insn).and_then(|advanced| {
+                    check_sp_result(state, bus, ctx, sp, apsr)?;
+                    Ok(advanced)
+                })
             } else if predicated {
                 execute_insn(state, bus, ctx, ports, &entry.insn)
             } else {
@@ -697,7 +753,10 @@ pub fn execute_passes<
                 if result.is_err() {
                     debug_assert!(IntRegisters::save(&state.reg) == saved);
                     debug_assert_eq!(state.local_monitor, monitor);
-                } else if skipped || !super::decode_cache::sp_checked_in_body(&entry.insn) {
+                } else if skipped
+                    || (!sp_arithmetic(&entry.insn)
+                        && !super::decode_cache::sp_checked_in_body(&entry.insn))
+                {
                     debug_assert_eq!(state.sp_main(), saved.sp_main());
                     debug_assert_eq!(state.sp_process(), saved.sp_process());
                 }
@@ -809,8 +868,8 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
     let stop = 'blocks: loop {
         let indirect = block.target == INDIRECT;
         let limit = block.count - u8::from(indirect);
-        // Keep calls out of the inner loop except for memory arms. On V8
-        // even a rare call forces spills because there are no callee saves.
+        // Keep calls off the common register path. On V8 even a rare call
+        // forces spills because there are no callee saves.
         while index < limit && retired < budget {
             let op = block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
             if MIXED && op.is_memory() {
@@ -849,7 +908,10 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
                     break 'blocks BlockStop::CodeWritten;
                 }
             } else {
-                index = op.execute(&mut state.reg, index + 1);
+                index = match op.execute(state, bus, ctx, index + 1) {
+                    Ok(next) => next,
+                    Err(error) => break 'blocks BlockStop::Fault(fused.fault(error)),
+                };
             }
             retired += 1;
         }
@@ -1078,7 +1140,6 @@ impl<P: MainlineProfile> BlockCache<P> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::execute::CpuError;
     use super::super::{CortexM3, CortexM4F, state::ExecMode, test_profile::TestProfile};
     use super::*;
     use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus, width_bytes};
@@ -1129,7 +1190,12 @@ mod tests {
     proptest! {
         #[test]
         fn uop_single(r in any::<[u32;16]>(), flags: u32, bits: u32, pc: u16) {
-            let state = alu_state(r, flags);
+            let mut state = alu_state(r, flags);
+            state.set_sp_process(bits);
+            state.set_control(flags as u8 & 2);
+            if flags & 1 != 0 {
+                state.set_mode(ExecMode::Handler);
+            }
             let pc = u32::from(pc) & !1;
             // Bias towards rare opcodes while varying operands and immediate fields.
             let check = |hw: u16, second: u16| {
@@ -1142,6 +1208,16 @@ mod tests {
                     differential(&block, &state, 3);
                 }
             };
+            for base in [0xa000, 0xa800, 0xb000, 0xb080] {
+                let hw = base | (bits as u16 & if base < 0xb000 { 0x7ff } else { 0x7f });
+                let block = Block::build::<TestProfile>(pc, &bytes(&[hw]));
+                differential(&block, &state, 1);
+            }
+            for hw in [0xf10d, 0xf1ad, 0xf11d, 0xf1bd, 0xf20d, 0xf2ad, 0xf204, 0xf2a4, 0xf20f, 0xf2af, 0xeb0d, 0xebbd] {
+                let second = 0x0d00 | (bits as u16 & if hw < 0xf000 { 0x70ee } else { 0x70ff });
+                let block = Block::build::<TestProfile>(pc, &bytes(&[hw, second]));
+                differential(&block, &state, 1);
+            }
             check(bits as u16, (bits >> 16) as u16);
             for base in [0,0x800,0x1000,0x1800,0x1a00,0x1c00,0x1e00,0x2000,0x2800,0x3000,0x3800,
                          0x4400,0x4500,0x4600,0xb100,0xb900,0xd000,0xe000] {
@@ -1488,8 +1564,7 @@ mod tests {
     #[test]
     fn excluded_instructions_leave_only_the_prefix() {
         for first in [
-            0x4778, 0x47f8, 0x4704, 0x4784, 0x4687, 0x4487, 0xb001, 0x4685, 0xb672, 0xbf30, 0xbf10,
-            0xa000, 0xde00,
+            0x4778, 0x47f8, 0x4704, 0x4784, 0x4687, 0x4487, 0x4685, 0xb672, 0xbf30, 0xbf10, 0xde00,
         ] {
             let live = bytes(&[0xbf00, first, 0xbf00]);
             assert_eq!(
@@ -1718,7 +1793,7 @@ mod tests {
 
         cache.begin_chain();
         assert!(cache.chain_block(head, || None).is_none());
-        assert!(!cache.validated(head, &bytes(&[0xa000])).runnable());
+        assert!(!cache.validated(head, &bytes(&[0xde00])).runnable());
         cache.begin_chain_with_entry(0x1002, head);
         assert!(cache.chain_block(head, || None).is_none());
     }
@@ -1763,7 +1838,7 @@ mod tests {
     fn chain_negative_hit_always_checks_live_bytes() {
         let mut cache = BlockCache::<TestProfile>::default();
         cache.begin_chain();
-        assert!(cache.chain_block(0, || Some(&[0, 0xa0])).is_none());
+        assert!(cache.chain_block(0, || Some(&[0, 0xde])).is_none());
         let (block, reused) = cache.chain_block(0, || Some(&[0xfe, 0xe7])).unwrap();
         assert!(!reused && block.self_loop());
     }
@@ -1778,7 +1853,7 @@ mod tests {
         assert!(!cache.lookup(0).unwrap().matches(&[0, 0]));
         let alias = 2 * 1024;
         assert!(cache.lookup(alias).is_none());
-        cache.fill(alias, &bytes(&[0xa000]));
+        cache.fill(alias, &bytes(&[0xde00]));
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
         assert!(cache.lookup(0).is_none());
         cache.fill(alias, &bytes(&[0xe7fe]));
@@ -1796,7 +1871,7 @@ mod tests {
             &[0x3801, 0xe7fc],
             &[0xb100],
             &[0xb900],
-            &[0xa000, 0xe7fd],
+            &[0xde00, 0xe7fd],
         ] {
             assert!(!Block::build::<TestProfile>(0x1000, &bytes(code)).self_loop());
         }
@@ -1819,8 +1894,8 @@ mod tests {
             assert!(Block::build::<TestProfile>(0x1000, &bytes(full)).self_loop());
         }
         // A rejected encoding inside the window keeps its entry on a longer window.
-        let rejected = Block::build::<TestProfile>(0x1000, &bytes(&[0x3001, 0xa000]));
-        assert!(rejected.matches(&bytes(&[0x3001, 0xa000, 0xe7fc])));
+        let rejected = Block::build::<TestProfile>(0x1000, &bytes(&[0x3001, 0xde00]));
+        assert!(rejected.matches(&bytes(&[0x3001, 0xde00, 0xe7fc])));
     }
 
     #[test]
@@ -1829,7 +1904,7 @@ mod tests {
         conditional[15] = 0xd100; // BNE beyond the cap
         for (code, end, count, next) in [
             (&[0x3401, 0x4770][..], BlockEnd::Indirect, 64, 0x1000),
-            (&[0x3401, 0xa000], BlockEnd::Fallthrough, 1, 0x1002),
+            (&[0x3401, 0xde00], BlockEnd::Fallthrough, 1, 0x1002),
             (&[0x3401, 0xf240], BlockEnd::Fallthrough, 1, 0x1002),
             (&[0x3401; 17], BlockEnd::Fallthrough, 16, 0x1020),
             (&conditional, BlockEnd::Direct(0x1022), 16, 0x1022),
@@ -2318,6 +2393,40 @@ mod tests {
 
     proptest! {
         #[test]
+        fn uop_frames_match_hot_body(r in any::<[u32; 16]>(), flags: u32,
+            body in prop::collection::vec(prop::sample::select(vec![
+                0xb082u16, 0xb002, 0x9001, 0x9901, 0xb403, 0xbc03, 0xa801, 0xa201,
+            ]), 0..9)) {
+            let mut code = vec![0xb510, 0xb082, 0x9001];
+            code.extend(body);
+            code.extend([0xa801, 0xa203, 0xb002, 0xbc10]);
+            let mut block = memory_block(RAM + 2, &code);
+            let mut state = alu_state(r, flags);
+            state.set_sp_main(0x1100);
+            state.set_sp_process(0x1180);
+            state.set_control(flags as u8 & 2);
+            if flags & 1 != 0 {
+                state.set_mode(ExecMode::Handler);
+            }
+            let mut expected = state.clone();
+            expected.set_pc(block.pc);
+            let mut bus = TestBlockBus::default();
+            for entry in block.instructions() {
+                assert!(execute_hot_body::<true, _, _, _>(&mut expected, &mut bus, &(), &mut (), &entry.insn).unwrap());
+                let pc = expected.pc().wrapping_add(entry.width.into());
+                expected.set_pc(pc);
+            }
+            for lowered in [true, false] {
+                block.lowered = lowered;
+                let (actual, retired, stop, actual_bus) = mixed_run(&block, &state, 0, 32, None);
+                assert_eq!(stop, Stop::Ended);
+                assert_eq!(retired as usize, code.len());
+                assert_eq!(actual, expected);
+                assert_eq!(actual_bus.ram.peek(RAM, SIZE), bus.ram.peek(RAM, SIZE));
+            }
+        }
+
+        #[test]
         fn uop_memory_passes(r in any::<[u32; 16]>(), flags: u32, target in indirect_target(),
             choices in prop::collection::vec(any::<u8>(), 1..14), end in 0..6u8, jump: bool) {
             let mut state = alu_state(r, flags);
@@ -2335,6 +2444,8 @@ mod tests {
 
             // Keep data in low registers so most sequences retain usable bases.
             let ops: &[&[u16]] = &[
+                &[0xb082], &[0xb002], &[0xa801], &[0xa103], &[0xeb0d, 0x0086],
+                &[0xf1ad, 0x0d08], &[0xf20d, 0x0d08], &[0xf2ad, 0x0104],
                 &[0x3001], &[0x4051], &[0x1c53], &[0x6860], &[0x6061], &[0x7062], &[0x7863],
                 &[0x8060], &[0x8861], &[0x51a0], &[0x53a1], &[0x55a2], &[0x57a3], &[0x59a0],
                 &[0x5ba1], &[0x5da2], &[0x5fa3], &[0x9001], &[0x9901], &[0x4a18], &[0x6828],
@@ -2371,6 +2482,39 @@ mod tests {
         let block = memory_block(RAM, code);
         mixed_differential(&block, state, 40);
         mixed_run(&block, state, 0, 40, None)
+    }
+
+    #[test]
+    fn frame_arithmetic_limit_rollback() {
+        for (mode, control) in [
+            (ExecMode::Thread, 0),
+            (ExecMode::Thread, 2),
+            (ExecMode::Handler, 2),
+        ] {
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_sp_main(0x1180);
+            state.set_sp_process(0x11c0);
+            state.set_control(control);
+            state.set_mode(mode);
+            state.msplim = 0x1188;
+            state.psplim = 0x11c8;
+            state.r[1] = 4;
+            for tail in [
+                &[0xb082][..],
+                &[0xb001],
+                &[0xf1bd, 0x0d08],
+                &[0xf2ad, 0x0d08],
+                &[0xeb0d, 0x0d01],
+            ] {
+                let mut code = vec![0x9001, 0xb000];
+                code.extend(tail);
+                let (actual, retired, stop, _) = check_memory(&code, &state);
+                assert_eq!(retired, 2);
+                assert!(matches!(stop, Stop::Fault(CpuError::StackLimit { .. })));
+                state.set_pc(RAM + 4);
+                assert_eq!(actual.reg, state.reg);
+            }
+        }
     }
 
     #[test]
