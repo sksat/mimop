@@ -292,12 +292,7 @@ fn indirect_end(insn: &DecodedInsn, flags: InsnFlags) -> bool {
         && match insn {
             Bx { rm } | Blx { rm } => *rm != 15,
             Pop { pc: true, .. } => true,
-            LdmW {
-                rn: 13,
-                wback: true,
-                decrement_before: false,
-                register_list,
-            } => register_list & 0xa000 == 0x8000,
+            LdmW { register_list, .. } => register_list & 0xa000 == 0x8000,
             _ => false,
         }
 }
@@ -1942,6 +1937,8 @@ mod tests {
             &[0xbd00],
             &[0xbd70],
             &[0xe8bd, 0x87f0],
+            &[0xe8b1, 0x8001],
+            &[0xe93d, 0x8030],
         ] {
             let mut stream = vec![0xbf00; MAX_BLOCK_INSNS - 1];
             stream.extend_from_slice(code);
@@ -1980,11 +1977,11 @@ mod tests {
             [0xed2d, 0x0a02], // VPUSH
             [0xee10, 0xda10], // VMOV SP, S0
             [0xec51, 0xda10], // VMOV SP, R1, S0, S1
-            [0xe8b1, 0x8001], // LDM with PC
+            [0xe8b1, 0x8002], // writeback with base in list
             [0xe8bd, 0x2030], // SP in list
             [0xe92d, 0x2030],
             [0xe8ad, 0x0030],
-            [0xe93d, 0x8030],
+            [0xe93d, 0xa030], // SP in list
             [0xe97f, 0xe97f], // SG
             [0xf8d1, 0xd000], // LDR.W SP
             [0xe851, 0x0f00], // LDREX
@@ -2349,6 +2346,7 @@ mod tests {
         declined: std::cell::Cell<bool>,
         code_written: bool,
         forbid_transfer: bool,
+        fast_reads: usize,
     }
 
     impl Default for TestBlockBus {
@@ -2364,6 +2362,7 @@ mod tests {
                 declined: false.into(),
                 code_written: false,
                 forbid_transfer: false,
+                fast_reads: 0,
             }
         }
     }
@@ -2426,6 +2425,7 @@ mod tests {
             if addr.wrapping_sub(RAM) > SIZE as u32 - 4 * out.len() as u32 {
                 return false;
             }
+            self.fast_reads += 1;
             for (i, word) in out.iter_mut().enumerate() {
                 *word = self.read32(ctx, addr + 4 * i as u32).unwrap();
             }
@@ -2937,6 +2937,11 @@ mod tests {
                 state.set_sp_main(0x1180);
                 state.set_lr(target);
                 state.r[3] = target;
+                state.r[7] = 0x1180;
+                state.local_monitor = Some(super::super::state::ExclusiveTag {
+                    addr: 0x1180,
+                    size: 4,
+                });
                 for (end, offset) in [
                     (&[0x4770][..], None),
                     (&[0x47f0], None),
@@ -2945,19 +2950,90 @@ mod tests {
                     (&[0xbd00], Some(0)),
                     (&[0xbd70], Some(12)),
                     (&[0xe8bd, 0x87f0], Some(28)),
+                    (&[0xe8b7, 0x8101], Some(8)), // LDMIA r7!, {r0,r8,pc}
+                    (&[0xe897, 0x8101], Some(8)),
+                    (&[0xe897, 0x8181], Some(12)), // base in list
+                    (&[0xe937, 0x8101], Some(-4)), // LDMDB r7!
+                    (&[0xe93d, 0x8030], Some(-4)),
                 ] {
                     for prefix in [&[][..], &[0xd100, 0x3001], &[0x9800, 0x3001]] {
                         let code = [prefix, end].concat();
                         let block = Block::build::<TestProfile>(RAM, &bytes(&code));
                         assert_eq!(block.end(), BlockEnd::Indirect);
                         if block.mixed() {
-                            compare_mixed(&block, &state, 40, offset.map(|n| (0x1180 + n, target)));
+                            compare_mixed(
+                                &block,
+                                &state,
+                                40,
+                                offset.map(|n| (0x1180u32.wrapping_add_signed(n), target)),
+                            );
                         } else {
                             differential(&block, &state, 40);
                         }
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn uop_pc_load_fast_and_slow_reads() {
+        for (code, span, db) in [
+            (&[0xbd70][..], 16, false),
+            (&[0xe8bd, 0x87f0], 32, false),
+            (&[0xe8b7, 0x8101], 12, false),
+            (&[0xe897, 0x8101], 12, false),
+            (&[0xe897, 0x8181], 16, false),
+            (&[0xe937, 0x8101], 12, true),
+        ] {
+            let block = memory_block(RAM, code);
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(RAM);
+            state.set_sp_main(0x1180);
+            state.r[7] = 0x1180;
+            let addr = if db { 0x1180 - span } else { 0x1180 };
+            for mode in [ExecMode::Thread, ExecMode::Handler] {
+                state.set_mode(mode);
+                let (after, _, _, bus) =
+                    mixed_run(&block, &state, 0, 1, Some((addr + span - 4, 0x2001)), false);
+                assert_eq!(after.pc(), 0x2000);
+                assert_eq!(bus.fast_reads, 1);
+            }
+
+            // MockBus declines even in-range fast reads.
+            for target in [0x2001u32, 0x2000] {
+                let run = |lowered| {
+                    let mut cpu = state.clone();
+                    let mut bus = MockBus::new(RAM, SIZE);
+                    bus.load(addr, &[0xaa; 32]);
+                    bus.load(addr + span - 4, &target.to_le_bytes());
+                    let result = if lowered {
+                        block.uops[0].execute_memory(&mut cpu, &mut bus, &())
+                    } else {
+                        execute_hot_body::<true, _, _, _>(
+                            &mut cpu,
+                            &mut bus,
+                            &(),
+                            &mut (),
+                            &block.entries[0].insn,
+                        )
+                        .map(|_| ())
+                    };
+                    (cpu, result, bus.access_log().to_vec())
+                };
+                assert_eq!(run(true), run(false));
+            }
+            state.set_sp_main(0x1181);
+            state.r[7] = 0x1181;
+            assert!(matches!(
+                check_memory(code, &state).2,
+                Stop::Fault(CpuError::BusError(BusError::Alignment { .. }))
+            ));
+            state.r[7] = if db { 0x1204 } else { 0x11fc };
+            state.set_sp_main(0x11fc);
+            let (after, retired, stop, bus) = check_memory(code, &state);
+            assert_eq!((after, retired, stop), (state, 0, Stop::Declined));
+            assert!(bus.ram.access_log().is_empty());
         }
     }
 
@@ -3068,7 +3144,7 @@ mod tests {
 
         #[test]
         fn uop_memory_passes(r in any::<[u32; 16]>(), flags: u32, target in indirect_target(),
-            choices in prop::collection::vec(any::<u8>(), 1..14), end in 0..6u8, jump: bool) {
+            choices in prop::collection::vec(any::<u8>(), 1..14), end in 0..8u8, jump: bool) {
             let mut state = alu_state(r, flags);
             state.r[3] = target;
             state.r[4] = 0x1100;
@@ -3104,11 +3180,15 @@ mod tests {
                 2 => code.push(0x4798),
                 3 => code.push(0xbd70),
                 4 => code.extend([0xe8bd, 0x87f0]),
+                5 => code.extend([0xe894, 0x8111]),
+                6 => code.extend([0xe934, 0x8101]),
                 _ => {}
             }
             let stack_pc = match end {
                 3 => Some((state.sp() + 12, target)),
                 4 => Some((state.sp() + 28, target)),
+                5 => Some((state.r[4] + 12, target)),
+                6 => Some((state.r[4] - 4, target)),
                 _ => None,
             };
             compare_mixed(&memory_block(RAM + (flags & 2), &code), &state, 40, stack_pc);
@@ -3202,14 +3282,22 @@ mod tests {
             Stop::Fault(CpuError::StackLimit { .. })
         ));
         assert_eq!(check_memory(&[0xbc01], &state).0.sp_main(), 0x1184);
-        for end in [&[0xbd70][..], &[0xe8bd, 0x87f0]] {
+        for end in [&[0xbd70][..], &[0xe8bd, 0x87f0], &[0xe93d, 0x8030]] {
             state.msplim = 0x11a8;
             state.set_sp_main(0x1180);
+            let mut bus = TestBlockBus {
+                forbid_transfer: true,
+                ..Default::default()
+            };
+            assert!(matches!(
+                memory_block(RAM, end).uops[0].execute_memory(&mut state.clone(), &mut bus, &()),
+                Err(CpuError::StackLimit { .. })
+            ));
             assert!(matches!(
                 check_memory(end, &state).2,
                 Stop::Fault(CpuError::StackLimit { .. })
             ));
-            state.set_sp_main(0x11fc);
+            state.set_sp_main(if end[0] == 0xe93d { 0x1204 } else { 0x11fc });
             assert_eq!(check_memory(end, &state).2, Stop::Declined);
         }
         state.set_sp_main(0x1180);

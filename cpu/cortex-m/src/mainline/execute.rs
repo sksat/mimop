@@ -386,10 +386,31 @@ impl LoweredMultiple {
         };
         let addr = if decrement_before { new_base } else { base };
 
+        if self.list & 0x8000 != 0 {
+            debug_assert!(load);
+            if self.flags & Self::CHECK_SP != 0 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
+            }
+            let mut buffer = [0; 16];
+            let words = &mut buffer[..usize::from(self.count)];
+            if !try_load_words(bus, ctx, addr, words) {
+                load_words_slow(bus, ctx, addr, words)?;
+            }
+            // INVSTATE must precede every register write. Neither the loaded
+            // registers nor writeback can change the mode used by BXWritePC.
+            let (&target, values) = words.split_last().unwrap();
+            let pc = interworking_pc(state, target, true)?;
+            self.commit_load(state, values);
+            if wback {
+                state.write_reg(rn, new_base);
+            }
+            state.set_pc(pc);
+            return Ok(());
+        }
+
         // Leave possible violations to check_sp_writeback so even a declined
-        // transfer reads CCR at most once. PC loads must validate before commit.
-        if self.list & 0x8000 == 0
-            && base.is_multiple_of(4)
+        // transfer reads CCR at most once.
+        if base.is_multiple_of(4)
             && (self.flags & Self::CHECK_SP == 0 || new_base >= state.sp_limit(state.sp_is_main()))
             && self.try_transfer(state, bus, ctx, addr, load)
         {
@@ -411,6 +432,14 @@ impl LoweredMultiple {
             },
         )
         .map(|_| ())
+    }
+
+    fn commit_load<P: MainlineProfile>(self, state: &mut CpuState<P>, values: &[u32]) {
+        let mut list = self.list;
+        for &value in values {
+            state.write_reg(list.trailing_zeros() as u8, value);
+            list &= list - 1;
+        }
     }
 
     #[inline(always)]
@@ -436,17 +465,14 @@ impl LoweredMultiple {
 
         let mut buffer = [0; 16];
         let words = &mut buffer[..count];
-        let mut list = self.list;
         if load {
             if !try_load_words(bus, ctx, addr, words) {
                 return false;
             }
-            for &value in words.iter() {
-                state.write_reg(list.trailing_zeros() as u8, value);
-                list &= list - 1;
-            }
+            self.commit_load(state, words);
             true
         } else {
+            let mut list = self.list;
             for value in words.iter_mut() {
                 *value = state.read_reg(list.trailing_zeros() as u8);
                 list &= list - 1;
