@@ -4,7 +4,7 @@ import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import { NUCLEO64_PROFILES } from "./nucleo64";
-import { MomentaryButton } from "../MomentaryButton";
+import { NucleoButton } from "./BoardParts";
 import svgRaw from "../../assets/board-nucleo-64.svg?raw";
 
 const layout = {
@@ -31,9 +31,6 @@ export interface Nucleo64BoardProps {
 
 export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps & { board: keyof typeof NUCLEO64_PROFILES }) {
   const profile = NUCLEO64_PROFILES[board];
-  const hasB1 = input?.caps?.buttons.includes("B1") ?? false;
-  const enabled = input?.enabled ?? false;
-  const onButton = input?.onButton;
   const config = useMemo<BoardConfig>(() => ({
     ...layout,
     ...profile.pins,
@@ -47,9 +44,7 @@ export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps 
       .replace("{{silkscreen}}", profile.silkscreen),
     ledLabel: profile.ledLabel,
     boardBadge: <div className="board-badge">{profile.boardName}</div>,
-    buttons: hasB1 && onButton
-      ? <MomentaryButton name="B1" label="B1 (user button)" className="btn" enabled={enabled} onButton={onButton} />
-      : undefined,
-  }), [board, profile, hasB1, enabled, onButton]);
+    buttons: <NucleoButton input={input} />,
+  }), [board, profile, input]);
   return <BoardRenderer ledOn={ledOn} gpio={gpio} input={input} config={config} />;
 }
