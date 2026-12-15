@@ -77,6 +77,7 @@ impl ClkDiv {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 struct DecodedCacheEntry {
     key: u32,
     decoded: Option<PioInstruction>,
@@ -92,6 +93,7 @@ impl DecodedCacheEntry {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 enum FastOp {
     None,
     SetPins(u8),
@@ -130,6 +132,7 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
 
 /// A single PIO block (PIO0 or PIO1).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(Debug))]
 pub struct PioBlock {
     /// Shared instruction memory (32 x 16-bit words).
     pub instr_mem: [u16; 32],
@@ -448,6 +451,61 @@ impl PioBlock {
     #[inline]
     pub fn next_due_or_max(&self) -> u64 {
         self.next_due_cached
+    }
+
+    /// A single instruction attempt at the scheduler deadline prevents
+    /// crossing it, even if another SM due there is in a delay cycle.
+    pub fn next_is_instruction_at(&self, due: u64) -> bool {
+        self.next_due_cached == due
+            && due != u64::MAX
+            && (0..4).any(|i| {
+                self.sm_next_due[i] == due
+                    && (self.sm[i].delay_remaining == 0 || self.sm[i].stall.is_some())
+            })
+    }
+
+    /// Earliest instruction attempt (including stall retries), or MAX if idle.
+    pub fn next_non_delay_or_max(&self) -> u64 {
+        let mut next = u64::MAX;
+        let mut enabled = self.ctrl & 0xf;
+        while enabled != 0 {
+            let i = enabled.trailing_zeros() as usize;
+            enabled &= enabled - 1;
+            let sm = &self.sm[i];
+            let due = self.sm_next_due[i];
+            if sm.delay_remaining == 0 || sm.stall.is_some() {
+                next = next.min(due);
+                continue;
+            }
+            // The accumulator already includes the period ending at due.
+            // Each carry over the remaining periods contributes one tick.
+            let div = &self.clkdiv[i];
+            let d = u64::from(sm.delay_remaining);
+            let int = if div.int == 0 {
+                65536
+            } else {
+                u64::from(div.int)
+            };
+            let carries = (u64::from(div.accum) + d * u64::from(div.frac)) >> 8;
+            next = next.min(due.saturating_add(d * int + carries));
+        }
+        next
+    }
+
+    /// Requires constant pins and an exclusive bound at or before
+    /// `next_non_delay_or_max`. Delay cycles have an empty GPIO commit.
+    pub fn catch_up_delays_before(&mut self, end: Tick, pins: u32) {
+        while self.next_due_cached < end.0 {
+            let due = self.next_due_cached;
+            self.last_gpio_in = pins;
+            for i in 0..4 {
+                if self.sm_next_due[i] == due {
+                    debug_assert!(self.sm[i].delay_remaining > 0 && self.sm[i].stall.is_none());
+                    self.sm[i].delay_remaining -= 1;
+                    self.schedule_next(i);
+                }
+            }
+        }
     }
 
     #[inline]
@@ -874,6 +932,73 @@ mod tests {
             side_set: None,
         };
         super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn delay_deadlines_and_stall_retries() {
+        let mut block = PioBlock::new();
+        assert_eq!(block.next_non_delay_or_max(), u64::MAX);
+        block.instr_mem[0] = encode_set_pins(1, 3);
+        block.instr_mem[1] = 0x80a0; // PULL BLOCK
+        block.clkdiv[0].int = 18;
+        block.clkdiv[0].frac = 192;
+        block.set_ctrl(1, Tick(0));
+        block.step(Tick(18), 0);
+        assert_eq!(block.next_non_delay_or_max(), 93);
+        block.catch_up_delays_before(Tick(56), 1);
+        assert_eq!(block.next_due(), Some(Tick(56)));
+        assert_eq!(block.last_gpio_in(), 1);
+        block.catch_up_delays_before(Tick(93), 2);
+        assert_eq!(block.next_due(), Some(Tick(93)));
+        assert_eq!(block.last_gpio_in(), 2);
+        block.step(Tick(93), 3);
+        assert!(block.sm[0].stall.is_some());
+        block.catch_up_delays_before(Tick(94), 4);
+        assert_eq!(block.last_gpio_in(), 3);
+        assert_eq!(block.next_non_delay_or_max(), 112);
+        block.set_ctrl(0, Tick(94));
+        assert_eq!(block.next_non_delay_or_max(), u64::MAX);
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn delay_catch_up_matches_step(
+            program in proptest::array::uniform8((0u8..32, 0u8..32)),
+            dividers in proptest::array::uniform4((0u16..10, prop_oneof![Just(0u8), any::<u8>()])),
+            enabled in 1u32..16,
+        ) {
+            let mut block = PioBlock::new();
+            for (word, (value, delay)) in block.instr_mem.iter_mut().zip(program) {
+                *word = encode_set_pins(value, delay);
+            }
+            for (i, (int, frac)) in dividers.into_iter().enumerate() {
+                block.clkdiv[i].int = int;
+                block.clkdiv[i].frac = frac;
+                block.sm_config[i].wrap_top = 7;
+            }
+            block.set_ctrl(enabled, Tick(0));
+            let mut reference = block.clone();
+            for pins in 1..=16 {
+                let deadline = loop {
+                    let due = reference.next_due().unwrap();
+                    if (0..4).any(|i| {
+                        reference.sm_next_due[i] == due.0 && reference.sm[i].delay_remaining == 0
+                    }) {
+                        break due;
+                    }
+                    reference.step(due, pins);
+                };
+                let first = block.next_due_or_max();
+                assert_eq!(block.next_is_instruction_at(first), first == deadline.0);
+                assert_eq!(block.next_non_delay_or_max(), deadline.0);
+                block.catch_up_delays_before(deadline, pins);
+                assert_eq!(format!("{block:?}"), format!("{reference:?}"));
+                block.step(deadline, !pins);
+                reference.step(deadline, !pins);
+            }
+        }
     }
 
     /// The decode cache must be re-keyed when only SIDE_EN (the optional

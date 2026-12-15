@@ -8255,6 +8255,113 @@ fn blocks_irq_deadlines_and_handler_bl() {
     }
 }
 
+fn delayed_pio(s: &mut Rp2350System) {
+    let pio = &mut s.periph.pio0;
+    pio.clkdiv[0].frac = 192;
+    arm_pio(pio, &[0xff01, 0xff00], 3, 0, Tick(0));
+}
+
+#[test]
+fn blocks_cross_fractional_pio_delays() {
+    let make = || single(&ALU_LOOP, delayed_pio);
+    let s = checked_run(make, 160);
+    // Every individual divider period is too short for a chain.
+    assert!(s.block_ticks() > 130, "{}", s.block_ticks());
+
+    checked_run(
+        || {
+            let mut s = make();
+            let pio = &mut s.periph.pio0;
+            pio.clkdiv[1].int = 2;
+            pio.clkdiv[1].frac = 85;
+            pio.sm_config[1].wrap_top = 1;
+            pio.set_ctrl(3, Tick(0));
+            s
+        },
+        160,
+    );
+}
+
+#[test]
+fn blocks_pio_gpio_wait_after_delays() {
+    let make = || {
+        single(&ALU_LOOP, |s| {
+            let pio = &mut s.periph.pio0;
+            pio.clkdiv[0].frac = 192;
+            // WAIT GPIO3 follows the window boundary at tick 26, still in SET's delay.
+            arm_pio(pio, &[0xe801, 0x2083, 0xc000], 3, 0, Tick(0));
+        })
+    };
+    compare_block_host_action(make, |s| s.set_external_gpio_input(8), true);
+    let mut s = make();
+    s.run_until(Tick(26));
+    s.set_external_gpio_input(8);
+    s.run_until(Tick(52));
+    assert_eq!(s.periph.pio0.irq_flags, 1);
+}
+
+#[test]
+fn blocks_dma_ws2812_delays() {
+    let make = || {
+        let mut s = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
+        load(&ALU_LOOP, 0x2000_0000, &mut s);
+        s.periph.io_bank0.write(0x4002_8004 + 16 * 8, 6);
+        let pio = &mut s.periph.pio0;
+        pio.clkdiv[0].frac = 192;
+        pio.write_reg(
+            0xd0,
+            (1 << 17) | (24 << 25) | (1 << 30),
+            WriteKind::Normal,
+            Tick(0),
+        );
+        pio.write_reg(
+            0xdc,
+            (1 << 29) | (16 << 10) | (16 << 5) | (1 << 26),
+            WriteKind::Normal,
+            Tick(0),
+        );
+        pio.write_reg(0xd8, 0xe081, WriteKind::Normal, Tick(0));
+        arm_pio(pio, &[0x6221, 0x1123, 0x1400, 0xa442], 18, 16, Tick(0));
+        s
+    };
+    let s = checked_run(make, 400);
+    assert!(s.block_ticks() > 340, "{}", s.block_ticks());
+}
+
+#[test]
+fn blocks_stop_during_pio_delay() {
+    // LDR r3, [r2] (SM_ADDR), STR r0, [r2, #4] (SM_INSTR), spin.
+    let tail = [0x6813, 0x6050, 0xe7fe];
+    for (op, address) in [
+        (0x680d, 0x5020_000c),
+        (0x8008, 0x2000_0030),
+        (0xc960, 0x2001_0001),
+    ] {
+        let mut code = vec![0x3401; 32];
+        code.push(op);
+        code.extend(tail);
+        let mut s = checked_run(
+            || {
+                single(&code, |s| {
+                    delayed_pio(s);
+                    cpu(s, 0).r[..3].copy_from_slice(&[0xe047, address, 0x5020_00d4]);
+                    s.scs0.write(0xd24, 1 << 18);
+                    load(&tail, 0x2000_0200, s);
+                    vector(s, 6, 0x2000_0200);
+                })
+            },
+            48,
+        );
+        assert!(s.block_ticks() >= 15);
+        assert_eq!(
+            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED != 0,
+            op == 0xc960
+        );
+        assert_eq!(reg(&mut s, 0, 3), 1);
+        assert_eq!(s.periph.pio0.sm[0].y, 7);
+    }
+}
+
 #[test]
 fn blocks_pio_and_host_input() {
     for divider in [4, 64] {
@@ -8300,6 +8407,12 @@ fn compare_block_host_action(
             assert_eq!(candidate.block_ticks() > before, expect_blocks);
         }
         assert_same(&reference, &candidate, &format!("host action tick {tick}"));
+        let (a, b) = (&reference.periph.pio0, &candidate.periph.pio0);
+        assert_eq!(
+            (a.next_due(), a.irq_flags, a.last_gpio_in()),
+            (b.next_due(), b.irq_flags, b.last_gpio_in()),
+            "host action tick {tick}"
+        );
     }
 }
 

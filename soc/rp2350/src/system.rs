@@ -233,8 +233,18 @@ impl ChainProbe {
         self.stride
     }
 
+    fn short_chunk(&mut self, budget: u64) -> u64 {
+        // Continuous DMA or fast PIO must not trigger a probe on every tick.
+        if self.slot_retries != 0 {
+            self.slot_retries -= 1;
+            budget
+        } else {
+            self.stride
+        }
+    }
+
     #[inline(never)]
-    fn next_chunk_end<'a, 'm, const INLINE_PIO: bool, L, P>(
+    fn run_chunk<'a, 'm, L, P>(
         &mut self,
         cache: &mut BlockCache<Rp2350M33>,
         window: &mut CachedFetchWindow,
@@ -245,90 +255,69 @@ impl ChainProbe {
         expected: &QuietExpected,
         profile: &mut ProfileCounters,
         block_ticks: &mut u64,
-        tick: &mut Tick,
-        fused_ticks: &mut u64,
-        end: Tick,
-        next_pio: u64,
-    ) -> Result<Tick, QuietExit>
+        budget: u64,
+    ) -> (u64, Result<u64, QuietExit>)
     where
         L: CoreBusStorage<'a, ()>,
         P: crate::mpu::MpuPolicyStorage<'m, ()>,
     {
-        let until = if INLINE_PIO {
-            end.0.min(next_pio)
-        } else {
-            end.0
+        debug_assert!(budget > MIN_CHAIN_BUDGET);
+        if state.it_state != 0 || cpu_bus.inner().effects.gpio_dirty {
+            return (0, Ok(self.stride));
+        }
+        // Reserve the deadline tick for PIO/DMA or window end.
+        let BlockRun { retired, stop } = run_block_chain(
+            cache,
+            window,
+            state,
+            cpu_bus,
+            ports,
+            fused,
+            budget - 1,
+            expected,
+        );
+        profile.add_total_steps(retired);
+        profile.add_cpu_steps(retired);
+        profile.add_timer_settles(retired);
+        profile.add_irq_checks(retired);
+        *block_ticks += retired;
+        let exit = match stop {
+            BlockStop::Fault(outcome) => Some((fused.finish(outcome), state.pc(), 0)),
+            BlockStop::Exit { pc_before } => Some((Ok(()), pc_before, 0)),
+            _ => None,
         };
-        debug_assert!(until > tick.0);
-        let budget = until - tick.0;
-        let chunk = if budget > MIN_CHAIN_BUDGET
-            && state.it_state == 0
-            && !cpu_bus.inner().effects.gpio_dirty
-        {
-            // Reserve the deadline tick for PIO/DMA or window end.
-            let BlockRun { retired, stop } = run_block_chain(
-                cache,
-                window,
-                state,
-                cpu_bus,
-                ports,
-                fused,
-                budget - 1,
-                expected,
-            );
-            profile.add_total_steps(retired);
-            profile.add_cpu_steps(retired);
-            profile.add_timer_settles(retired);
-            profile.add_irq_checks(retired);
-            *block_ticks += retired;
-            *fused_ticks += retired;
-            *tick = Tick(tick.0 + retired);
-            cpu_bus.inner_mut().tick = *tick;
-            let exit = match stop {
-                BlockStop::Fault(outcome) => Some((fused.finish(outcome), state.pc(), 0)),
-                BlockStop::Exit { pc_before } => Some((Ok(()), pc_before, 0)),
-                _ => None,
-            };
-            if let Some(exit) = exit {
-                profile.inc_total_steps();
-                *fused_ticks += 1;
-                return Err(exit);
-            }
-            if retired >= MIN_CHAIN_RETIRED {
-                self.slot_retries = SLOT_RETRIES;
-                self.hops = 0;
-                self.stride = CHAIN_CHUNK;
-                // Leave one ordinary tick for the deadline or the instruction that stopped us.
-                1
-            } else if retired == 0 && matches!(stop, BlockStop::Declined) {
-                // Polling loops can decline on every entry.
-                self.back_off()
-            } else if self.hops < CHAIN_HOPS && self.stride == CHAIN_CHUNK {
-                // Space out retries across short stretches of rejected instructions.
-                self.slot_retries = if matches!(stop, BlockStop::Budget) {
-                    SLOT_RETRIES
-                } else {
-                    0
-                };
-                // An overlapping store invalidates the code that informed earlier
-                // misses. Start a fresh hop round against the new bytes.
-                if matches!(stop, BlockStop::CodeWritten) {
-                    self.hops = 0;
-                }
-                let hop = 1 << self.hops;
-                self.hops += 1;
-                hop
+        if let Some(exit) = exit {
+            profile.inc_total_steps();
+            return (retired, Err(exit));
+        }
+        let chunk = if retired >= MIN_CHAIN_RETIRED {
+            self.slot_retries = SLOT_RETRIES;
+            self.hops = 0;
+            self.stride = CHAIN_CHUNK;
+            // Leave one ordinary tick for the deadline or the instruction that stopped us.
+            1
+        } else if retired == 0 && matches!(stop, BlockStop::Declined) {
+            // Polling loops can decline on every entry.
+            self.back_off()
+        } else if self.hops < CHAIN_HOPS && self.stride == CHAIN_CHUNK {
+            // Space out retries across short stretches of rejected instructions.
+            self.slot_retries = if matches!(stop, BlockStop::Budget) {
+                SLOT_RETRIES
             } else {
-                self.back_off()
+                0
+            };
+            // An overlapping store invalidates the code that informed earlier
+            // misses. Start a fresh hop round against the new bytes.
+            if matches!(stop, BlockStop::CodeWritten) {
+                self.hops = 0;
             }
-        } else if self.slot_retries != 0 && budget <= MIN_CHAIN_BUDGET {
-            // Continuous DMA or fast PIO must not trigger a probe on every tick.
-            self.slot_retries -= 1;
-            budget
+            let hop = 1 << self.hops;
+            self.hops += 1;
+            hop
         } else {
-            self.stride
+            self.back_off()
         };
-        Ok(Tick(tick.0.saturating_add(chunk)))
+        (retired, Ok(chunk))
     }
 }
 
@@ -1884,6 +1873,40 @@ struct QuietGpioResolve {
 }
 
 impl QuietGpioResolve {
+    // A fault or early exit still owes the PIO tail of every retired tick.
+    fn catch_up_delays<const PWM: bool>(
+        &mut self,
+        p: &mut Peripherals,
+        mut due: u64,
+        reached: u64,
+        gpio: &mut GpioState,
+        gpio_hi: &mut GpioState,
+        profile: &mut ProfileCounters,
+    ) -> u64 {
+        while due <= reached {
+            let pins = gpio_pin_level_lo_of(gpio);
+            for pio in [&mut p.pio0, &mut p.pio1, &mut p.pio2] {
+                if pio.next_due_or_max() == due {
+                    pio.catch_up_delays_before(Tick(due + 1), pins);
+                }
+            }
+            // The first settle can pick up host pokes. Later settles
+            // still count once per distinct due tick for profiling.
+            #[cfg(feature = "profile")]
+            profile.lazy_pwm_pio_post_resolve();
+            self.settle::<PWM>(
+                p,
+                #[cfg(debug_assertions)]
+                due,
+                gpio,
+                gpio_hi,
+                profile,
+            );
+            due = pio_next_due(p);
+        }
+        due
+    }
+
     fn new<const PWM: bool>(periph: &Peripherals, #[cfg(debug_assertions)] now: u64) -> Self {
         #[cfg(debug_assertions)]
         if PWM {
@@ -1952,6 +1975,24 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
         .next_due_or_max()
         .min(periph.pio1.next_due_or_max())
         .min(periph.pio2.next_due_or_max())
+}
+
+/// The combined PIO/DMA bound is exact unless every due SM is delaying.
+/// BlockBus excludes MMIO and SIO, and delays cannot change DREQ or pins.
+fn chain_deadline(p: &Peripherals, end: u64, next_pio: u64, dma: u64) -> u64 {
+    let bound = end.min(next_pio);
+    if bound == end
+        || bound == dma
+        || p.pio0.next_is_instruction_at(bound)
+        || p.pio1.next_is_instruction_at(bound)
+        || p.pio2.next_is_instruction_at(bound)
+    {
+        return bound;
+    }
+    end.min(dma)
+        .min(p.pio0.next_non_delay_or_max())
+        .min(p.pio1.next_non_delay_or_max())
+        .min(p.pio2.next_non_delay_or_max())
 }
 
 /// Value of a naturally aligned CPU read of `width` bytes at `address` when
@@ -5138,27 +5179,54 @@ impl Rp2350System {
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
                 if tick >= chunk_end {
-                    chunk_end = match probe.next_chunk_end::<INLINE_PIO, _, _>(
-                        &mut self.block_cache,
-                        &mut window,
-                        state,
-                        &mut cpu_bus,
-                        &mut ports,
-                        &mut fused,
-                        &expected,
-                        &mut self.profile,
-                        &mut self.block_ticks,
-                        &mut tick,
-                        &mut fused_ticks,
-                        end,
-                        next_pio,
-                    ) {
-                        Ok(chunk_end) => chunk_end,
-                        Err(exit) => {
-                            slow = Some(exit);
-                            break 'chunks;
-                        }
+                    let until = if INLINE_PIO {
+                        chain_deadline(cpu_bus.inner().periph, end.0, next_pio, batch_dma_next)
+                    } else {
+                        end.0
                     };
+                    debug_assert!(until > tick.0);
+                    let budget = until - tick.0;
+                    if budget <= MIN_CHAIN_BUDGET {
+                        chunk_end = Tick(tick.0.saturating_add(probe.short_chunk(budget)));
+                    } else {
+                        let (retired, result) = probe.run_chunk(
+                            &mut self.block_cache,
+                            &mut window,
+                            state,
+                            &mut cpu_bus,
+                            &mut ports,
+                            &mut fused,
+                            &expected,
+                            &mut self.profile,
+                            &mut self.block_ticks,
+                            budget,
+                        );
+                        tick = Tick(tick.0 + retired);
+                        fused_ticks += retired;
+                        cpu_bus.inner_mut().tick = tick;
+                        if INLINE_PIO && next_pio <= tick.0 {
+                            next_pio = quiet_gpio
+                                .as_mut()
+                                .unwrap()
+                                .catch_up_delays::<PWM>(
+                                    cpu_bus.inner_mut().periph,
+                                    next_pio,
+                                    tick.0,
+                                    &mut self.resolved_gpio,
+                                    &mut self.resolved_gpio_hi,
+                                    &mut self.profile,
+                                )
+                                .min(batch_dma_next);
+                        }
+                        chunk_end = match result {
+                            Ok(chunk) => Tick(tick.0.saturating_add(chunk)),
+                            Err(exit) => {
+                                fused_ticks += 1;
+                                slow = Some(exit);
+                                break 'chunks;
+                            }
+                        };
+                    }
                 }
                 // Only clip execution. Short windows must not advance the probe deadline.
                 let chunk_end = chunk_end.min(end);
