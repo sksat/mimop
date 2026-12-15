@@ -171,7 +171,6 @@ pub fn unmodelled_silicon(address: u32) -> bool {
 fn feature(address: u32) -> Option<(&'static str, u32)> {
     match address {
         0x1ff0_0000..=0x1fff_ffff => Some(("System memory, OTP or option bytes", 0x1ff0_0000)),
-        0xe000_ed90..=0xe000_edbb => Some(("Cortex-M7 MPU", 0xe000_ed90)),
         0xe000_0000..=0xe003_ffff => Some(("Cortex-M7 PPB", 0xe000_0000)),
         _ => crate::memory_map::fmc_external(address)
             .map(|base| ("FMC external memory", base))

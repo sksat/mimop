@@ -4,9 +4,7 @@ use essiun_cortex_m::mainline::CortexM7;
 /// STM32H743 Cortex-M7 r1p1 (PM0253).
 ///
 /// Stage 1 keeps memory coherent regardless of CCR.IC/DC, with no cache timing.
-/// ITCM, DTCM and the AHB peripheral port stay enabled. The chip must set
-/// `MPU_RAZ_WI = false` so MPU accesses reach the unmodelled-silicon halt.
-/// CubeH7 `MPU_Config` requires the stage 2 PMSAv7 MPU (16 regions).
+/// ITCM, DTCM and the AHB peripheral port stay enabled.
 ///
 /// 要確認 against the Arm Cortex-M7 TRM r1p1 / PM0253: CLIDR 0x0900_0003,
 /// CTR 0x8303_c003, CCR 0x0004_0200 (BP assumed RAO/WI), ITCMCR 0x39,
@@ -20,6 +18,7 @@ pub struct CortexM7r1p1Scs {
     dtcm_options: u32,
     cacr: u32,
     ahbscr: u32,
+    mpu: Pmsa<16>,
 }
 
 impl FpCore for CortexM7r1p1Scs {
@@ -33,6 +32,15 @@ impl FpCore for CortexM7r1p1Scs {
 
 impl CoreScs for CortexM7r1p1Scs {
     type Profile = CortexM7;
+    // PM0253 §2.2, Cortex-M7 memory map: the PPB includes external debug space.
+    const PRIVILEGED_PPB_END: u32 = 0xe010_0000;
+    const MPU_CAPACITY: usize = 16;
+    fn mpu(&self) -> &Pmsa<16> {
+        &self.mpu
+    }
+    fn mpu_mut(&mut self) -> &mut Pmsa<16> {
+        &mut self.mpu
+    }
     const CCR_RESET: u32 = 0x0004_0200;
     const VTOR_MASK: u32 = 0xffff_ff80; // PM0253 TBLOFF[31:7]
     fp_context!();

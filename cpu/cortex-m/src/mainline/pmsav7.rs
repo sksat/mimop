@@ -1,0 +1,212 @@
+//! ARMv7-M unified MPU (DDI 0403E B3.5, PM0253 §4.6).
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Execute,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Region {
+    base: u32,
+    attr: u32,
+}
+
+const ATTR: u32 = 0x173f_ffff;
+impl Region {
+    fn size(self) -> u64 {
+        2u64 << ((self.attr >> 1) & 31)
+    }
+    fn validate(self) -> Result<(), &'static str> {
+        if self.attr & 1 == 0 {
+            return Ok(());
+        }
+        if self.size() < 32 {
+            return Err("unsupported MPU SIZE below 32 bytes");
+        }
+        if self.attr >> 24 & 7 == 4 {
+            return Err("unsupported MPU AP=100");
+        }
+        if !u64::from(self.base).is_multiple_of(self.size()) {
+            return Err("unsupported MPU base alignment");
+        }
+        Ok(())
+    }
+    fn hit(self, a: u32) -> bool {
+        if self.attr & 1 == 0 {
+            return false;
+        }
+        let size = self.size();
+        // Between RBAR and RASR, misalignment is UNPREDICTABLE. Ignore low
+        // base bits for matching, preserving the written base for the new SIZE.
+        let base = u64::from(self.base) & !(size - 1);
+        let offset = u64::from(a).wrapping_sub(base);
+        offset < size && (size < 256 || self.attr & (1 << (8 + offset * 8 / size)) == 0)
+    }
+    fn allows(self, access: Access, p: bool) -> bool {
+        if access == Access::Execute && self.attr & (1 << 28) != 0 {
+            return false;
+        }
+        let read = access != Access::Write;
+        match self.attr >> 24 & 7 {
+            1 => p,
+            2 => p || read,
+            3 => true,
+            5 => p && read,
+            6 | 7 => read,
+            _ => false,
+        }
+    }
+}
+
+/// Register offsets are relative to MPU_TYPE. Attribute memory types are
+/// retained for readback, with coherent memory independent of cache policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(
+    serialize = "[Region; N]: Serialize",
+    deserialize = "[Region; N]: Deserialize<'de>"
+))]
+pub struct Pmsa<const N: usize> {
+    ctrl: u32,
+    rnr: u32,
+    regions: [Region; N],
+}
+impl<const N: usize> Default for Pmsa<N> {
+    fn default() -> Self {
+        assert!((1..=16).contains(&N));
+        Self {
+            ctrl: 0,
+            rnr: 0,
+            regions: [Region::default(); N],
+        }
+    }
+}
+impl<const N: usize> Pmsa<N> {
+    /// ENABLE is the cached decision for dispatch, independent of region contents.
+    pub fn enabled(&self) -> bool {
+        self.ctrl & 1 != 0
+    }
+    pub fn read(&self, offset: u32) -> u32 {
+        let r = self.regions[self.rnr as usize];
+        match offset {
+            0 => (N as u32) << 8,
+            4 => self.ctrl,
+            8 => self.rnr,
+            12 | 20 | 28 | 36 => r.base | self.rnr,
+            16 | 24 | 32 | 40 => r.attr,
+            _ => 0,
+        }
+    }
+    /// CMSIS can replace an enabled region with an STM of RBAR then RASR.
+    /// Only RASR and CTRL commit a configuration for validation.
+    pub fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
+        let mut next = self.clone();
+        match offset {
+            4 => {
+                next.ctrl = value & 7;
+                next.validate()?;
+            }
+            8 => {
+                next.rnr = value & 255;
+                if next.rnr as usize >= N {
+                    return Err("unsupported MPU RNR");
+                }
+            }
+            12 | 20 | 28 | 36 => {
+                if value & 16 != 0 {
+                    next.rnr = value & 15;
+                }
+                let r = next
+                    .regions
+                    .get_mut(next.rnr as usize)
+                    .ok_or("unsupported MPU RBAR.REGION")?;
+                r.base = value & !31;
+            }
+            16 | 24 | 32 | 40 => {
+                next.regions[self.rnr as usize].attr = value & ATTR;
+                next.validate()?;
+            }
+            _ => return Ok(()),
+        }
+        *self = next;
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.rnr as usize >= N {
+            return Err("unsupported MPU RNR");
+        }
+        if self.ctrl & !7 != 0 || self.ctrl & 3 == 2 {
+            return Err("unsupported MPU CTRL (HFNMIENA requires ENABLE)");
+        }
+        for r in self.regions {
+            if r.base & 31 != 0 || r.attr & !ATTR != 0 {
+                return Err("invalid MPU reserved bits");
+            }
+            if self.enabled() {
+                r.validate()?;
+            }
+        }
+        Ok(())
+    }
+    pub fn permits(
+        &self,
+        address: u32,
+        size: u32,
+        access: Access,
+        privileged: bool,
+        negative_priority: bool,
+    ) -> bool {
+        let Some(last) = size.checked_sub(1).and_then(|n| address.checked_add(n)) else {
+            return false;
+        };
+        let active = self.enabled() && (!negative_priority || self.ctrl & 2 != 0);
+        // The smallest region and smallest usable subregion are both 32 bytes.
+        let mut a = address;
+        loop {
+            // DDI 0403E B3.5.1 and B3.1 Table B3-1: System is always XN.
+            // Peripheral and Device inherit XN only on the default map.
+            let execute = access == Access::Execute;
+            if execute && a >= 0xe000_0000 {
+                return false;
+            }
+            let use_mpu = active && !(0xe000_0000..0xe010_0000).contains(&a);
+            if use_mpu && let Some(r) = self.regions.iter().rev().find(|r| r.hit(a)) {
+                if !r.allows(access, privileged) {
+                    return false;
+                }
+            } else if (use_mpu && (!privileged || self.ctrl & 4 == 0))
+                || (execute && default_map_xn(a))
+            {
+                return false;
+            }
+            if (a | 31) >= last {
+                return true;
+            }
+            a = (a | 31) + 1;
+        }
+    }
+}
+/// DDI 0403E Table B3-1, Peripheral, Device and System.
+pub fn default_map_xn(a: u32) -> bool {
+    (0x4000_0000..0x6000_0000).contains(&a) || a >= 0xa000_0000
+}
+
+#[test]
+fn restored_registers_must_be_representable() {
+    let mut m = Pmsa::<16> {
+        rnr: 16,
+        ..Default::default()
+    };
+    assert!(m.validate().is_err());
+    m.rnr = 0;
+    m.regions[15].attr = 1 << 31;
+    assert!(m.validate().is_err());
+    m.regions[15].attr = 1;
+    assert!(m.validate().is_ok());
+    assert!(m.write(4, 1).is_err());
+    assert!(!m.enabled());
+    m.ctrl = 1;
+    assert!(m.validate().is_err());
+}

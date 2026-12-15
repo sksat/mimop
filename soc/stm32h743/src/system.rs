@@ -7,7 +7,6 @@ use crate::usart::{TxFrame, UsartId};
 use crate::{
     bus::Stm32h743Bus,
     cpu::{CpuState, DecodeCache},
-    cpu_bus::CpuBus,
     elf::{ElfError, ElfLoadResult},
     exception,
     poll_ff::{self, Backoff},
@@ -23,11 +22,12 @@ use essiun_core::{
 use essiun_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
-    fetch_policy::DirectFetch,
+    fetch_policy::{DirectFetch, FetchPolicy},
     state::ExecMode,
 };
 use essiun_stm32_mainline::bus::{MainlineBus, PollBus};
 use essiun_stm32_mainline::{
+    cpu_bus::{AccessContext, CpuView},
     path_counters::PathCounters,
     system::{self, Exit},
 };
@@ -140,11 +140,18 @@ impl Stm32h743System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
+    fn negative_priority(&self) -> bool {
+        essiun_stm32_mainline::exception::execution_priority(&self.cpu, &self.scs) < 0
+    }
+    fn access_context<const CHECK: bool>(&self) -> AccessContext {
+        AccessContext {
+            mode: self.cpu.mode(),
+            control: self.cpu.control(),
+            negative_priority: CHECK && self.negative_priority(),
+        }
+    }
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
-        self.execute::<false>()
-    }
-    fn execute<const FUSED: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             self.bus.advance_to(self.tick);
             return false;
@@ -160,12 +167,19 @@ impl Stm32h743System {
             self.service_boundary();
             return self.halt.is_none();
         }
+        if self.scs.mpu_enabled() {
+            self.execute::<true>()
+        } else {
+            self.execute::<false>()
+        }
+    }
+    fn execute<const CHECK: bool>(&mut self) -> bool {
         let pc = self.cpu.pc();
-        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        let context = self.access_context::<CHECK>();
+        let mut wrapper = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
-        let outcome = crate::cpu::execute::execute_one_cached_classified::<FUSED, _, _, _>(
+        let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
             &mut self.cpu,
             &mut wrapper,
             &(),
@@ -244,76 +258,95 @@ impl Stm32h743System {
                 self.service_boundary();
                 continue;
             }
-            let before = self.executed;
-            let mut fused = FusedState::new();
-            let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
-            let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
-            let try_poll = self.poll_ff_backoff.try_batch();
-            if !try_poll {
-                batch_end = Tick(
-                    batch_end.0.min(
-                        self.tick
-                            .0
-                            .saturating_add(self.poll_ff_backoff.suppressed_batch_span()),
-                    ),
-                );
-            }
-            let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-            let exit_flags = if self.cpu.mode() == ExecMode::Handler {
-                InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
+            resumed = if self.scs.mpu_enabled() {
+                self.run_batch::<true, _, _>(limit, DirectFetch, self.access_context::<true>())
             } else {
-                InsnFlags::EXIT
+                let privileged =
+                    self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+                self.run_batch::<false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
             };
-            let (pc, cold, paused) = {
-                let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
-                wrapper.poll_hint_ends_batch = try_poll;
-                let (pc, cold) = loop {
-                    let pc = self.cpu.pc();
-                    wrapper.tick = self.tick;
-                    let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
-                        &mut self.cpu,
-                        &mut wrapper,
-                        &(),
-                        &mut (),
-                        &mut self.cache,
-                        &mut crate::cpu_bus::FlashFetch,
-                        &mut fused,
-                    );
-                    self.tick = Tick(self.tick.0 + 1);
-                    self.executed += 1;
-                    if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs
-                    {
-                        break (pc, Some(fused.finish(outcome)));
-                    }
-                    if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
-                        break (pc, None);
-                    }
-                    if self.tick >= batch_end {
-                        break (pc, None);
-                    }
-                };
-                (pc, cold, wrapper.poll_paused)
-            };
-            let ran = self.executed - before;
-            if cold.is_none() && paused && self.tick < batch_end {
-                self.poll_pause(batch_end);
-                // Pure reads cannot affect arbitration before the proven deadline.
-                if self.tick < batch_end {
-                    self.path_counters.batched_ticks += ran;
-                    resumed = true;
-                    continue;
-                }
-            }
-            self.path_counters.record_batch(ran);
-            if let Some(result) = cold {
-                self.handle_exit(result, pc);
-            }
-            self.scs.consume_systick(self.tick.0);
-            self.bus.advance_to(self.tick);
-            self.sample_irq_lines(pc);
-            self.sleep.observe_pending(&self.scs);
-            self.boundary_dirty |= self.scs.any_pending();
         }
+    }
+
+    /// Only a paused poll can resume without boundary arbitration.
+    fn run_batch<const CHECK: bool, F, P: Copy + Into<AccessContext>>(
+        &mut self,
+        limit: Tick,
+        mut fetch: F,
+        context: P,
+    ) -> bool
+    where
+        F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P>>,
+    {
+        let before = self.executed;
+        let mut fused = FusedState::new();
+        let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+        let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
+        let try_poll = !CHECK && self.poll_ff_backoff.try_batch();
+        if !CHECK && !try_poll {
+            batch_end = Tick(
+                batch_end.0.min(
+                    self.tick
+                        .0
+                        .saturating_add(self.poll_ff_backoff.suppressed_batch_span()),
+                ),
+            );
+        }
+        // CPS, MSR and SVC carry EXIT. Handler PC writes cover exception
+        // return, entry runs at boundaries, and SCS writes end the batch.
+        let exit_flags = if self.cpu.mode() == ExecMode::Handler {
+            InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
+        } else {
+            InsnFlags::EXIT
+        };
+        let (pc, cold, paused) = {
+            let mut wrapper = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
+            wrapper.poll_hint_ends_batch = try_poll;
+            let (pc, cold) = loop {
+                let pc = self.cpu.pc();
+                wrapper.tick = self.tick;
+                let outcome = crate::cpu::execute::execute_one_cached_classified::<true, _, _, _>(
+                    &mut self.cpu,
+                    &mut wrapper,
+                    &(),
+                    &mut (),
+                    &mut self.cache,
+                    &mut fetch,
+                    &mut fused,
+                );
+                self.tick = Tick(self.tick.0 + 1);
+                self.executed += 1;
+                if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
+                    break (pc, Some(fused.finish(outcome)));
+                }
+                if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
+                    break (pc, None);
+                }
+                if self.tick >= batch_end {
+                    break (pc, None);
+                }
+            };
+            (pc, cold, wrapper.poll_paused)
+        };
+        let ran = self.executed - before;
+        if !CHECK && cold.is_none() && paused && self.tick < batch_end {
+            self.poll_pause(batch_end);
+            // Pure reads cannot affect arbitration before the proven deadline.
+            if self.tick < batch_end {
+                self.path_counters.batched_ticks += ran;
+                return true;
+            }
+        }
+        self.path_counters.record_batch(ran);
+        if let Some(result) = cold {
+            self.handle_exit(result, pc);
+        }
+        self.scs.consume_systick(self.tick.0);
+        self.bus.advance_to(self.tick);
+        self.sample_irq_lines(pc);
+        self.sleep.observe_pending(&self.scs);
+        self.boundary_dirty |= self.scs.any_pending();
+        false
     }
 
     /// Prove and skip polling laps after a batch paused at a pollable read.
@@ -389,12 +422,12 @@ impl Stm32h743System {
 
     #[cold]
     #[inline(never)]
-    fn retry_unmapped_step(
+    fn retry_unmapped_step<const CHECK: bool>(
         &mut self,
         pc: u32,
     ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>> {
-        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
+        let context = self.access_context::<CHECK>();
+        let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
         let mut wrapper = LenientBus::new(
             inner,
@@ -426,7 +459,11 @@ impl Stm32h743System {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
-            self.retry_unmapped_step(pc)
+            if self.scs.mpu_enabled() {
+                self.retry_unmapped_step::<true>(pc)
+            } else {
+                self.retry_unmapped_step::<false>(pc)
+            }
         } else {
             Err(error)
         }
@@ -443,8 +480,6 @@ impl Stm32h743System {
         {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
-                && !(matches!(error, CpuError::FetchError(_))
-                    && essiun_stm32_mainline::exception::default_map_xn(*address))
                 && let Some(reason) = crate::silicon_map::unmodelled_reason(*address)
             {
                 self.halt = Some(format!("{reason} at PC {pc:#010x}"));

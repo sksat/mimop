@@ -35,3 +35,10 @@ fn dma_copy_serial_and_tcm_fault() {
         32 << 6
     );
 }
+
+#[test]
+fn memmanage_returns_to_thread() {
+    let Some(mut b) = boot("mpu") else { return };
+    run(&mut b, 150000);
+    assert_eq!(b.drain_uart_tx(0), b"00000082 24000000\n");
+}

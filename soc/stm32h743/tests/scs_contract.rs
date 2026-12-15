@@ -33,8 +33,6 @@ fn m7_ids() {
 #[test]
 fn unsupported_operations_stop_before_next_instruction() {
     for (op, addr, name) in [
-        (0x6808, 0xe000ed90, "MPU"),
-        (0x6008, 0xe000ed94, "MPU"),
         (0x6008, 0xe000ef90, "ITCMCR.EN=0"),
         (0x6008, common::F + 4, "FLASH_KEYR"),
     ] {

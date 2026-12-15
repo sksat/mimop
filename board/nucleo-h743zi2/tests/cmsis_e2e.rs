@@ -31,6 +31,7 @@ fn system_init_cache_and_fp64() {
         .map(|v| format!("{:016x}\n", v.to_bits()))
         .collect();
     assert_eq!(String::from_utf8(b.drain_uart_tx(0)).unwrap(), expected);
+    assert_eq!(b.soc_mut().cpu_read32(0xe000ed94), Ok(5));
     assert_eq!(b.snapshot().scs.ccr & 0x30000, 0x30000);
     assert_eq!(b.sys_clk_hz(), 64000000);
     b.soc_mut().cpu_write32(0x580244d4, 4096).unwrap();

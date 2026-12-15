@@ -35,6 +35,8 @@ pub trait MainlineChip: 'static {
     const SYSTICK_CALIB: u32;
     /// SoC can handle SLEEPDEEP after architectural sleep arbitration.
     const SUPPORTS_DEEP_SLEEP: bool = false;
+    /// Unified PMSAv7 regions, zero retains the legacy window policy.
+    const MPU_REGIONS: usize = 0;
     /// Whether the MPU window reads as zero and ignores writes.
     const MPU_RAZ_WI: bool;
 }

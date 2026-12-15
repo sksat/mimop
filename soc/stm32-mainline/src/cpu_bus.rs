@@ -8,15 +8,49 @@ use crate::{
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 use essiun_core::time::Tick;
+use essiun_cortex_m::mainline::pmsav7::Access;
+use essiun_cortex_m::mainline::state::ExecMode;
+
+/// Snapshot at an instruction boundary. With the MPU off, only PPB
+/// accesses need to resolve CONTROL.nPRIV against the execution mode.
+#[derive(Clone, Copy)]
+pub struct AccessContext {
+    pub mode: ExecMode,
+    pub control: u8,
+    pub negative_priority: bool,
+}
+
+impl AccessContext {
+    /// Exception transfers and debugger accesses have an explicit privilege.
+    pub fn fixed(privileged: bool, negative_priority: bool) -> Self {
+        Self {
+            mode: ExecMode::Thread,
+            control: u8::from(!privileged),
+            negative_priority,
+        }
+    }
+
+    fn privileged(self) -> bool {
+        self.mode == ExecMode::Handler || self.control & 1 == 0
+    }
+}
+
+impl From<bool> for AccessContext {
+    fn from(privileged: bool) -> Self {
+        Self::fixed(privileged, false)
+    }
+}
 
 /// CPU memory view with PPB and bit-band mapping.
-pub struct CpuBus<'a, B: MainlineBus> {
+pub type CpuBus<'a, B> = CpuView<'a, B, true>;
+/// CHECK=false is reserved for execution dispatched with the MPU disabled.
+pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool> {
     /// Memory and peripheral bus.
     pub bus: &'a mut B,
     /// System control register block.
     pub scs: &'a mut Scs<B::Chip>,
     /// Current CPU privilege for PPB accesses.
-    pub privileged: bool,
+    pub privileged: P,
     mode: CpuAccessMode,
     /// Whether the instruction wrote system control space.
     pub touched_scs: bool,
@@ -34,9 +68,12 @@ pub struct CpuBus<'a, B: MainlineBus> {
     /// batch may resume after the proof without a full boundary.
     pub poll_paused: bool,
 }
-impl<'a, B: MainlineBus> CpuBus<'a, B> {
+impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
+    CpuView<'a, B, CHECK, P>
+{
     /// Bind CPU-visible buses for one execution batch.
-    pub fn new(bus: &'a mut B, scs: &'a mut Scs<B::Chip>, privileged: bool) -> Self {
+    pub fn new(bus: &'a mut B, scs: &'a mut Scs<B::Chip>, privileged: P) -> Self {
+        debug_assert!(CHECK || !scs.mpu_enabled());
         Self {
             bus,
             scs,
@@ -50,8 +87,32 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
             poll_paused: false,
         }
     }
+    fn checked(&self) -> bool {
+        CHECK && self.scs.mpu_enabled()
+    }
+    fn check(&self, address: u32, width: AccessWidth, access: Access) -> Result<(), BusError> {
+        if CHECK
+            && let Some(mpu) = self.scs.mpu()
+            && mpu.enabled()
+        {
+            let context = self.privileged.into();
+            let (p, n) = match self.mode {
+                CpuAccessMode::VectorTable => return Ok(()),
+                CpuAccessMode::Current => (context.privileged(), context.negative_priority),
+                CpuAccessMode::Unprivileged => (false, context.negative_priority),
+                CpuAccessMode::LazyFp {
+                    privileged,
+                    negative_priority,
+                } => (privileged, negative_priority),
+            };
+            if !mpu.permits(address, essiun_core::bus::width_bytes(width), access, p, n) {
+                return Err(BusError::AccessViolation { address });
+            }
+        }
+        Ok(())
+    }
     fn sram_words(&mut self, addr: u32, count: usize) -> Option<&mut [[u8; 4]]> {
-        if !addr.is_multiple_of(4) || !(1..=16).contains(&count) {
+        if self.checked() || !addr.is_multiple_of(4) || !(1..=16).contains(&count) {
             return None;
         }
         let len = 4 * count as u32;
@@ -85,7 +146,9 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
     fn ppb(&self, address: u32, write: bool) -> Result<bool, BusError> {
-        let ppb = (0xe000_0000..0xe004_0000).contains(&address);
+        if !(0xe000_0000..<B::Chip as MainlineChip>::Core::PRIVILEGED_PPB_END).contains(&address) {
+            return Ok(false);
+        }
         let privileged = match self.mode {
             CpuAccessMode::Unprivileged => false,
             // Without an FPU the arm is dead; the guard removes it at compile
@@ -96,12 +159,12 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
             {
                 privileged
             }
-            _ => self.privileged,
+            _ => self.privileged.into().privileged(),
         };
-        if ppb && !privileged && !(write && address == 0xe000_ef00 && self.scs.usersetmpend()) {
+        if !(privileged || write && address == 0xe000_ef00 && self.scs.usersetmpend()) {
             return Err(BusError::PrivilegeViolation { address });
         }
-        Ok(ppb)
+        Ok(address < 0xe004_0000)
     }
     fn nvic_address(address: u32) -> bool {
         (0xe000_e100..0xe000_e800).contains(&address) || address == 0xe000_ef00
@@ -156,6 +219,7 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        self.check(address, width, Access::Read)?;
         if B::ordinary_memory(address) {
             return self.read_inner(address, width);
         }
@@ -204,6 +268,7 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        self.check(address, width, Access::Write)?;
         if !B::ordinary_memory(address)
             || (B::FLASH_STORE_MMIO
                 && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE)
@@ -246,7 +311,9 @@ impl<'a, B: MainlineBus> CpuBus<'a, B> {
         }
     }
 }
-impl<B: MainlineBus> BusAccessor<()> for CpuBus<'_, B> {
+impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccessor<()>
+    for CpuView<'_, B, CHECK, P>
+{
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
     }
@@ -290,13 +357,34 @@ impl<B: MainlineBus> BusAccessor<()> for CpuBus<'_, B> {
             self.read(a, AccessWidth::Word)
         }
     }
+    fn has_access_policy(&self) -> bool {
+        self.checked()
+    }
+    fn fetch16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
+        if self.checked() {
+            self.check(a, AccessWidth::HalfWord, Access::Execute)?;
+            return self.read_inner(a, AccessWidth::HalfWord).map(|v| v as u16);
+        }
+        self.read16(&(), a)
+    }
     fn fetch16_fast(&self, _: &(), a: u32) -> Option<u16> {
+        if self.checked() {
+            return None;
+        }
         self.bus.fetch16_fast(&(), a)
     }
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
         std::mem::replace(&mut self.mode, mode)
     }
     fn probe(&self, _: &(), a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
+        self.check(
+            a,
+            w,
+            match kind {
+                BusAccessKind::Read => Access::Read,
+                BusAccessKind::Write => Access::Write,
+            },
+        )?;
         let bytes = essiun_core::bus::width_bytes(w);
         if !a.is_multiple_of(bytes) && !B::normal_memory(a, bytes) {
             return Err(BusError::Alignment {

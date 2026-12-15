@@ -160,7 +160,8 @@ impl Stm32h743System {
     /// Read a word through the CPU memory view.
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
         self.boundary_dirty = true;
-        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        let context = AccessContext::fixed(true, self.negative_priority());
+        let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
@@ -180,7 +181,8 @@ impl Stm32h743System {
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
         self.boundary_dirty = true;
-        let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
+        let context = AccessContext::fixed(true, self.negative_priority());
+        let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {

@@ -2,7 +2,7 @@
 use crate::{
     MainlineChip,
     bus::MainlineBus,
-    cpu_bus::CpuBus,
+    cpu_bus::{AccessContext, CpuView},
     scs::{CoreScs, Scs},
 };
 use essiun_core::bus::BusError;
@@ -59,6 +59,7 @@ pub fn choose_for_wake<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>
         .min_by_key(|&n| (scs.priority(n), n))
 }
 
+// DDI 0403E B3.5.1: vector reads always use the default map.
 fn vector<C: MainlineChip, B: MainlineBus<Chip = C>>(
     bus: &mut B,
     scs: &mut Scs<C>,
@@ -110,8 +111,14 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
     let (lazy, capture) = C::Core::prepare_entry(cpu, scs, exec);
     // Entry and return sample CCR independently (DDI 0403E B1.5.6/B1.5.8).
     let stkalign = scs.stkalign();
-    let result = {
-        let mut wrapper = CpuBus::new(bus, scs, true);
+    let result = if scs.mpu_enabled() {
+        // DDI 0403E B1.5.6 PushStack uses the interrupted context.
+        let privileged = cpu.mode() == ExecMode::Handler || cpu.control() & 1 == 0;
+        let context = AccessContext::fixed(privileged, exec < 0);
+        let mut wrapper = CpuView::<_, true, _>::new(bus, scs, context);
+        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
+    } else {
+        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
         push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
     };
     match result {
@@ -121,13 +128,25 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
             Ok(())
         }
         Err(failure) => {
-            let target =
-                if n != 5 && scs.fault_enabled(5) && scs.group_priority(scs.priority(5)) < exec {
-                    5
-                } else {
-                    3
-                };
-            scs.latch_fault(1 << 12, None, target == 3);
+            let (primary, status) = if matches!(
+                failure.fault,
+                essiun_cortex_m::mainline::exception::StackingFault::Bus(
+                    BusError::AccessViolation { .. }
+                )
+            ) {
+                (4, 1 << 4)
+            } else {
+                (5, 1 << 12)
+            };
+            let target = if n != primary
+                && scs.fault_enabled(primary)
+                && scs.group_priority(scs.priority(primary)) < exec
+            {
+                primary
+            } else {
+                3
+            };
+            scs.latch_fault(status, None, target == 3);
             if target == n || exec <= scs.group_priority(scs.priority(target)) {
                 return Err(format!(
                     "lockup: stacking fault at PC {:#010x}: {:?}",
@@ -199,8 +218,15 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
     } else {
         cpu.sp_main()
     };
-    let result = {
-        let mut wrapper = CpuBus::new(bus, scs, true);
+    let result = if scs.mpu_enabled() {
+        // DDI 0403E B1.5.8 PopStack samples the return context.
+        let privileged = value & 8 == 0 || cpu.control() & 1 == 0;
+        let negative = execution_priority(cpu, scs) < 0;
+        let context = AccessContext::fixed(privileged, negative);
+        let mut wrapper = CpuView::<_, true, _>::new(bus, scs, context);
+        exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
+    } else {
+        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
         exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
     };
     C::Core::finish_pop(scs, lazy);
@@ -234,9 +260,15 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
         Ok(false) => Ok(()),
         Err(error) => {
             let exec = execution_priority(cpu, scs);
-            let busfault = scs.fault_enabled(5) && scs.group_priority(scs.priority(5)) < exec;
-            scs.latch_fault(1 << 11, None, !busfault);
-            let target = if busfault { 5 } else { 3 };
+            let (primary, status) = if matches!(error, BusError::AccessViolation { .. }) {
+                (4, 1 << 3)
+            } else {
+                (5, 1 << 11)
+            };
+            let enabled =
+                scs.fault_enabled(primary) && scs.group_priority(scs.priority(primary)) < exec;
+            scs.latch_fault(status, None, !enabled);
+            let target = if enabled { primary } else { 3 };
             if scs.group_priority(scs.priority(target)) >= exec {
                 return Err(format!(
                     "lockup: unstacking fault at PC {instruction_pc:#010x}: {error:?}"
@@ -260,12 +292,12 @@ pub fn fault<C: MainlineChip, B: MainlineBus<Chip = C>>(
     scs: &mut Scs<C>,
     primary: u16,
     bits: u32,
-    bfar: Option<u32>,
+    fault_address: Option<u32>,
 ) -> Result<(), String> {
     let enabled = primary == 11 || scs.fault_enabled(primary);
     let forced =
         !enabled || scs.group_priority(scs.priority(primary)) >= execution_priority(cpu, scs);
-    scs.latch_fault(bits, bfar, forced);
+    scs.latch_fault(bits, fault_address, forced);
     let target = if forced { 3 } else { primary };
     if scs.group_priority(scs.priority(target)) >= execution_priority(cpu, scs) {
         return Err(format!(
@@ -279,6 +311,26 @@ pub fn fault<C: MainlineChip, B: MainlineBus<Chip = C>>(
 /// Map CPU errors to configurable fault status and vectors.
 pub fn classify<P: MainlineProfile>(error: &CpuError<P>) -> Option<(u16, u32, Option<u32>)> {
     match error {
+        CpuError::FetchError(BusError::Unmapped { address }) if default_map_xn(*address) => {
+            Some((4, 1, None))
+        }
+        _ => classify_after_access_check(error),
+    }
+}
+
+/// Once fetch permissions have been checked, an unmapped target is an
+/// instruction bus fault even if the default map would have forbidden it.
+pub fn classify_after_access_check<P: MainlineProfile>(
+    error: &CpuError<P>,
+) -> Option<(u16, u32, Option<u32>)> {
+    match error {
+        CpuError::LazyFpSave(essiun_cortex_m::mainline::execute::LazyFpFault::Bus(
+            BusError::AccessViolation { .. },
+        )) => Some((4, 1 << 5, None)),
+        CpuError::BusError(BusError::AccessViolation { address }) => {
+            Some((4, 0x82, Some(*address)))
+        }
+        CpuError::FetchError(BusError::AccessViolation { .. }) => Some((4, 1, None)),
         CpuError::SvcCall { .. } => Some((11, 0, None)),
         CpuError::UndefinedInstruction { .. } => Some((6, 1 << 16, None)),
         CpuError::InvalidState { .. } => Some((6, 1 << 17, None)),
@@ -289,9 +341,6 @@ pub fn classify<P: MainlineProfile>(error: &CpuError<P>) -> Option<(u16, u32, Op
             Some((5, 1 << 9, Some(*address)))
         }
         CpuError::BusError(BusError::Unmapped { address }) => Some((5, 1 << 9, Some(*address))),
-        CpuError::FetchError(
-            BusError::Unmapped { address } | BusError::AccessViolation { address },
-        ) if default_map_xn(*address) => Some((4, 1, None)),
         CpuError::FetchError(BusError::Unmapped { .. }) => Some((5, 1 << 8, None)),
         _ => None,
     }
@@ -301,5 +350,5 @@ pub fn classify<P: MainlineProfile>(error: &CpuError<P>) -> Option<(u16, u32, Op
 /// memory map (DDI 0403E B3.1 Table B3-1), so fetches there are MemManage
 /// IACCVIOL whether or not a slave decodes the address.
 pub fn default_map_xn(address: u32) -> bool {
-    (0x4000_0000..=0x5fff_ffff).contains(&address) || address >= 0xa000_0000
+    essiun_cortex_m::mainline::pmsav7::default_map_xn(address)
 }

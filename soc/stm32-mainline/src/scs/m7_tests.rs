@@ -2,7 +2,7 @@ use super::{tests::TestChip, *};
 use essiun_core::bus::MockBus;
 use essiun_cortex_m::mainline::{CortexM7, execute::execute_one};
 
-type M7 = Scs<TestChip<CortexM7r1p1Scs>>;
+type M7 = Scs<TestChip<CortexM7r1p1Scs, 16>>;
 const CCR: u32 = BASE + 0xd14;
 const CCSIDR: u32 = BASE + 0xd80;
 const CSSELR: u32 = BASE + 0xd84;
@@ -152,12 +152,22 @@ fn control_masks_and_unsupported_disable() {
 }
 
 #[test]
-fn mpu_access_reaches_unmodelled_silicon_path() {
-    let mut scs = M7::new();
-    for address in (BASE + 0xd90..=BASE + 0xdb8).step_by(4) {
-        assert_eq!(scs.read(address), Err(BusError::Unmapped { address }));
-        assert_eq!(scs.write(address, 0), Err(BusError::Unmapped { address }));
-    }
+fn mpu_registers() {
+    let mut s = M7::new();
+    assert_eq!(s.read(BASE + 0xd90), Ok(4096));
+    s.write(BASE + 0xda4, 0x2400001f).unwrap();
+    s.write(BASE + 0xdb8, 0x03000009).unwrap();
+    assert_eq!(s.read(BASE + 0xd98), Ok(15));
+    assert_eq!(s.read(BASE + 0xd9c), Ok(0x2400000f));
+    assert_eq!(s.read(BASE + 0xda0), Ok(0x03000009));
+    s.write(BASE + 0xd98, 16).unwrap();
+    assert!(s.take_unsupported().unwrap().contains("RNR"));
+    let mut f4 = Scs::<TestChip<CortexM4r0p1Scs>>::new();
+    assert!(f4.write(BASE + 0xd94, 5).is_err());
+    assert!(f4.read(BASE + 0xd94).is_err());
+    let mut raz = Scs::<TestChip<CortexM3r1p1Scs, 0, true>>::new();
+    raz.write(BASE + 0xd94, 5).unwrap();
+    assert_eq!(raz.read(BASE + 0xd94), Ok(0));
 }
 
 #[test]
@@ -204,4 +214,25 @@ fn set_way_rejects_non_l1_and_reserved_bits() {
             );
         }
     }
+}
+
+#[test]
+fn rasr_halfwords_preserve_other_fields() {
+    let mut s = M7::new();
+    s.write_lane(BASE + 0xdba, 2, 0x1304).unwrap();
+    s.write_lane(BASE + 0xda0, 2, 0x870f).unwrap();
+    assert_eq!(s.read(BASE + 0xdb0), Ok(0x1304_870f));
+    assert_eq!(s.read_lane(BASE + 0xdaa, 2), Ok(0x1304));
+}
+
+#[test]
+fn fault_address_tracks_latest_precise_fault() {
+    let mut s = M7::new();
+    s.latch_fault(1 << 9, Some(0x2000_0000), false);
+    s.latch_fault(0x82, Some(0x2400_0000), false);
+    assert_eq!(s.read(BASE + 0xd28), Ok(0x282));
+    assert_eq!(s.read(BASE + 0xd34), Ok(0x2400_0000));
+    s.latch_fault(1 << 9, Some(0x2000_0020), false);
+    assert_eq!(s.read(BASE + 0xd28), Ok(0x8202));
+    assert_eq!(s.read(BASE + 0xd38), Ok(0x2000_0020));
 }

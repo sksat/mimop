@@ -1,11 +1,12 @@
 //! ARMv7-M system control registers (DDI 0403E B3.2, PM0056, PM0214, PM0253).
-//! MPU and most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
+//! Most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
 use crate::{
     MainlineChip,
     nvic::{Nvic, NvicGeometry},
 };
 use essiun_core::bus::BusError;
 use essiun_cortex_m::mainline::exception::LazyFpContext;
+use essiun_cortex_m::mainline::pmsav7::Pmsa;
 use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
 use essiun_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
 use essiun_cortex_m::v6m::systick::{self, SysTick};
@@ -17,11 +18,22 @@ const BASE: u32 = 0xe000_e000;
 /// Implementations require one physical MMFAR/BFAR register, as on all Cortex-M3
 /// and Cortex-M4 revisions (DDI 0403E B3.2.17-18, PM0056 / M3 DGUG 4.3.13-14,
 /// PM0214 4.4.15 / M4 DGUG 4.3.11). Separate registers require another storage
-/// field and a state-format version bump.
+/// field and a state-format version bump. For M7 we assume shared storage
+/// under DDI 0403E B3.2.17–18 pending confirmation against PM0253 §4.4
+/// (MMFAR and BFAR).
 pub trait CoreScs:
     Default + Clone + std::fmt::Debug + Serialize + for<'de> Deserialize<'de>
 {
     type Profile: MainlineProfile;
+    const PRIVILEGED_PPB_END: u32 = 0xe004_0000;
+    const MPU_CAPACITY: usize = 0;
+    // Core-local storage keeps the no-MPU profiles' postcard layout intact.
+    fn mpu(&self) -> &Pmsa<16> {
+        unreachable!("no PMSAv7 storage")
+    }
+    fn mpu_mut(&mut self) -> &mut Pmsa<16> {
+        unreachable!("no PMSAv7 storage")
+    }
     const CCR_RESET: u32;
     // PM0056 §4.4.4 and STM32F103.svd include TBLBASE in bits 29:9.
     const VTOR_MASK: u32 = 0x3fff_fe00;
@@ -381,7 +393,10 @@ impl<C: MainlineChip> Scs<C> {
     }
     /// Create reset system control state.
     pub fn new() -> Self {
-        const { assert!(C::SYSTICK_REFERENCE_DIVIDER != 0) }
+        const {
+            assert!(C::SYSTICK_REFERENCE_DIVIDER != 0);
+            assert!(C::MPU_REGIONS == 0 || C::MPU_REGIONS == C::Core::MPU_CAPACITY);
+        }
         Self {
             vtor: 0,
             prigroup: 0,
@@ -626,14 +641,21 @@ impl<C: MainlineChip> Scs<C> {
             })
             != 0
     }
+    pub fn mpu_enabled(&self) -> bool {
+        C::MPU_REGIONS != 0 && self.core.mpu().enabled()
+    }
+    pub fn mpu(&self) -> Option<&Pmsa<16>> {
+        (C::MPU_REGIONS != 0).then(|| self.core.mpu())
+    }
     /// Preserve precise fault status for guest software.
     #[doc(hidden)]
-    pub fn latch_fault(&mut self, cfsr: u32, bfar: Option<u32>, forced: bool) {
+    pub fn latch_fault(&mut self, cfsr: u32, fault_address: Option<u32>, forced: bool) {
         self.cfsr |= cfsr;
-        if let Some(address) = bfar {
+        if let Some(address) = fault_address {
             self.fault_address = address;
-            self.cfsr &= !(1 << 7);
-            self.cfsr |= 1 << 15;
+            let memory = cfsr & 2 != 0;
+            self.cfsr &= !((1 << 7) | (1 << 15));
+            self.cfsr |= if memory { 1 << 7 } else { 1 << 15 };
         }
         if forced {
             self.hfsr |= 1 << 30;
@@ -767,6 +789,9 @@ impl<C: MainlineChip> Scs<C> {
             0xd34 => self.fault_address,
             0xd38 => self.fault_address,
             0xd3c => 0,
+            0xd90..=0xdb8 if C::MPU_REGIONS != 0 && offset & 3 == 0 => {
+                self.core.mpu().read(offset - 0xd90)
+            }
             0xd90..=0xdb8 if C::MPU_RAZ_WI && offset & 3 == 0 => 0,
             0..=0xfff => {
                 return self.core.read(offset).ok_or(BusError::Unmapped { address });
@@ -843,6 +868,11 @@ impl<C: MainlineChip> Scs<C> {
             0xd34 => self.fault_address = value,
             0xd38 => self.fault_address = value,
             0xd3c => {}
+            0xd90..=0xdb8 if C::MPU_REGIONS != 0 && offset & 3 == 0 => {
+                if let Err(reason) = self.core.mpu_mut().write(offset - 0xd90, value) {
+                    self.unsupported = Some(reason);
+                }
+            }
             _ if self.core.write(offset, value) => {}
             _ if address == 0xe000_1fb0 => {}
             _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
@@ -854,12 +884,22 @@ impl<C: MainlineChip> Scs<C> {
         }
         Ok(())
     }
+    fn lane_supported(address: u32, bytes: u32) -> bool {
+        let base = address & !3;
+        // PM0253 §4.6 permits separate halfword accesses to the size and
+        // attribute halves of RASR, including its three aliases.
+        let rasr = C::MPU_REGIONS != 0
+            && bytes == 2
+            && address & 1 == 0
+            && matches!(base, 0xe000_eda0 | 0xe000_eda8 | 0xe000_edb0 | 0xe000_edb8);
+        rasr || (((0xe000_ed18..0xe000_ed24).contains(&base) || base == 0xe000_ed28)
+            && (address & 3) + bytes <= 4)
+    }
+
     /// Read a supported sub-register lane.
     pub fn read_lane(&self, address: u32, bytes: u32) -> Result<u32, BusError> {
         let base = address & !3;
-        if !((0xe000_ed18..0xe000_ed24).contains(&base) || base == 0xe000_ed28)
-            || (address & 3) + bytes > 4
-        {
+        if !Self::lane_supported(address, bytes) {
             return Err(BusError::Unmapped { address });
         }
         Ok((self.read(base)? >> ((address & 3) * 8)) & (u32::MAX >> (32 - bytes * 8)))
@@ -867,9 +907,7 @@ impl<C: MainlineChip> Scs<C> {
     /// Write a supported sub-register lane.
     pub fn write_lane(&mut self, address: u32, bytes: u32, value: u32) -> Result<(), BusError> {
         let base = address & !3;
-        if !((0xe000_ed18..0xe000_ed24).contains(&base) || base == 0xe000_ed28)
-            || (address & 3) + bytes > 4
-        {
+        if !Self::lane_supported(address, bytes) {
             return Err(BusError::Unmapped { address });
         }
         let shift = (address & 3) * 8;
@@ -926,14 +964,19 @@ impl<C: MainlineChip<Core: FpCore>> LazyFpContext for Scs<C> {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) struct TestChip<T>(std::marker::PhantomData<T>);
-    impl<T: CoreScs + 'static> MainlineChip for TestChip<T> {
+    pub(crate) struct TestChip<T, const REGIONS: usize = 0, const RAZ: bool = false>(
+        std::marker::PhantomData<T>,
+    );
+    impl<T: CoreScs + 'static, const REGIONS: usize, const RAZ: bool> MainlineChip
+        for TestChip<T, REGIONS, RAZ>
+    {
         type Profile = T::Profile;
         type Core = T;
         type Irqs = crate::nvic::FourWords;
         const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
         const SYSTICK_CALIB: u32 = 0;
-        const MPU_RAZ_WI: bool = false;
+        const MPU_REGIONS: usize = REGIONS;
+        const MPU_RAZ_WI: bool = RAZ;
     }
 
     type M4 = Scs<TestChip<CortexM4r0p1Scs>>;

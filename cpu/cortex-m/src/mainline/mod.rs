@@ -22,6 +22,7 @@ pub mod fp;
 pub mod fp64;
 pub mod fp_regs;
 pub mod fused;
+pub mod pmsav7;
 pub mod profile;
 pub mod softfp;
 pub mod softfp64;

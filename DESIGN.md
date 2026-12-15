@@ -1626,7 +1626,7 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 3 とし、PLL のラッチ、EXTI、TIM、DMA の転送位置、DMAMUX1、FMC と RNG の状態を含める。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 4 とし、MPU、PLL のラッチ、EXTI、TIM、DMA の転送位置、DMAMUX1、FMC と RNG の状態を含める。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
@@ -1634,7 +1634,7 @@ ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AH
 
 SCS は Arm Cortex-M7 TRM r1p1 の ID_PFR0〜1、ID_DFR0、ID_AFR0、ID_MMFR0〜3、ID_ISAR0〜4 (DDI0403E B4.1) を読み出し専用とし、書き込みを無視する。VTOR.TBLOFF は bit 31:7 (PM0253) である。FPv5-D16 の MVFR0〜2 (0x1011_0221、0x1200_0011、0x0000_0040) と L1 cache の構成を返す。I / D とも 16 KiB、line は 32 byte で、CSSELR に従い CCSIDR を D (4-way、0xF00F_E019) と I (2-way、0xF01F_E009) で切り替える。CCR.IC / DC は読み書きできるが cache 自体はモデル化せず、メモリは常に coherent とする。保守操作 (PM0253 §4.8) は引数を検査し、追加の tick を消費しない。DCISW / DCCSW / DCCISW では way (bit 31:30) と set (bit 11:5) のみを許し、level (bit 3:1) が L1 以外、または予約 bit が非 0 なら停止する。ICIALLU と BPIALL は書き込み値を無視し、MVA は任意のアドレスを許す。emulator の decode cache は毎回 fetch した halfword を照合するので、自己書き換え後の命令も直ちに見える。したがって自己書き換えコードや、DMA buffer で clean / invalidate を忘れた firmware が、実機では古い内容を読むのにここでは動くことがある。MPU 属性と CPU / DMA の書き込み、保守操作を追う整合性検査は将来の診断機能の候補とする。
 
-stage 1 では MPU を実装しない。`MPU_RAZ_WI = false` とし、MPU register のアクセスは lenient でも PC と理由を示して停止する。CubeH7 の `MPU_Config` を使う firmware は対象外である。
+PMSAv7 MPU (DDI 0403E B3.5、Table B3-1、PM0253 §4.6) は命令とデータで 16 領域を共有する。RBAR は VALID=1 なら REGION で RNR を更新してから基底アドレスを書き、VALID=0 なら現在の RNR を使う。RBAR / RASR の A1〜A3 は同じレジスタ対の別名で、RASR は上下の halfword も個別に読み書きできる。アクセス範囲全体について、有効な一致領域のうち番号が最大のものを優先する。256 B 以上の領域では SRD で 8 等分した各区画を一致判定から除外できる。AP の権限 (特権 / 非特権) は 000 が禁止 / 禁止、001 が RW / 禁止、010 が RW / RO、011 が RW / RW、101 が RO / 禁止、110 と 111 が RO / RO で、予約値 100 は停止する。命令取得には読み出し権限と XN=0 が必要で、System (0xE000_0000 以上) は常に XN とする。MPU が有効で一致領域がなければ、特権かつ PRIVDEFENA=1 の場合だけ背景の既定マップを使う。ENABLE=0 または実行優先度が負 (NMI、HardFault、FAULTMASK) で HFNMIENA=0 の場合も既定マップを使う。Peripheral と Device の既定の XN はこの既定マップを使う場合だけ適用する。PPB のデータアクセスと例外ベクタの読み出しは常に既定マップに従う。例外フレームの退避には割り込まれた側、復元には復帰先の特権を使う。MPU 違反は MemManage とし、命令取得は IACCVIOL、データは DACCVIOL + MMARVALID と MMFAR、退避は MSTKERR、復元は MUNSTKERR、遅延 FP 保存は MLSPERR を記録する。MemManage が無効または優先度により配送できなければ HFSR.FORCED を立てて HardFault に昇格し、これも配送できなければ lockup で停止する。RNR が 16 以上、または ENABLE=0 で HFNMIENA=1 なら停止する。UNPREDICTABLE な設定 (32 B 未満、予約 AP、領域サイズに対する基底の非整列) は RASR (別名を含む) と CTRL の書き込み時に MPU と領域がともに有効なら停止し、保存状態の復元時にも同じ検査を行う。STM で RBAR と RASR を順に更新できるよう、RBAR 単独では非整列でも停止せず、一致判定では現サイズ未満の基底の下位ビットを無視する。TEX / S / C / B は値だけを保持する。通常の `run_until` はバッチ開始時に ENABLE で経路を選び、無効時は FlashFetch、有効時は DirectFetch で各 halfword を検査し、poll の早送りと複数語の高速経路を使わない。MPU の状態は schema 4 に含める。
 
 **電源と flash** (RM0433 §§6.8.4、6.8.6、§4): PWR_CR3 の初期値は 0x46 で、POR 後に下位 byte を含む最初の書き込みで LDOEN / BYPASS を固定し SCUEN を落とす。上位 byte は何度でも書ける。SYSRESETREQ と NRST では CR3 とその書き込み済み状態を保持し、ほかの PWR register は初期値に戻す。外部電源の bypass と無効な組合せは停止する。LDO の設定を受け付けると CSR1.ACTVOSRDY が立つ。これと D3CR.VOS の書き込みで立つ D3CR.VOSRDY は別の待ち条件で、いずれも書き込み時に確定する。VOS0 には VOS1 にしてから RCC_APB4ENR.SYSCFGEN を立て、SYSCFG_PWRCR.ODEN を立てて入る。ODEN 中は D3CR.VOS を VOS1 に保ち、ODEN の解除や SYSCFG の reset で VOS1 の上限を再検査する。
 
@@ -1691,6 +1691,8 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 
 **要確認** (以下は実装で仮定した値):
 
+- MMFAR と BFAR は M3 / M4 と同じ物理レジスタを共有し、MMARVALID と BFARVALID は同時に立たないと仮定した。DDI 0403E B3.2.17〜18 では共有を許すが、M7 r1p1 での実装は PM0253 §4.4 と実機で要確認。独立なら保存領域の追加と schema の更新が必要になる。
+
 - DMAMUX1 は DMA1 / 2 のいずれかにクロックがあればアクセスでき、各 reset が対応する 8 本を、同時 reset が共通部も初期化するとした。DMAREQ_ID、SYNC_ID、SIG_ID の幅は SVD の 7、3、3 bit に対し ST の stm32h743xx.h と PAC に従い 8、5、5 bit。SVD に要求番号の列挙が無いため、TIM1〜4、8、5、6 / 7、15〜17 の番号 (11〜32、47〜53、55〜60、69 / 70、105〜112) は stm32h743v PAC と照合した。実機での確認は未実施。
 
 - Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
@@ -1704,7 +1706,6 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 
 **stage 2 以降**:
 
-- PMSAv7 MPU (16 region) の命令 fetch・データアクセスの権限検査と MemManage fault。
 - TIM の DMA 要求、DMAMUX1 の同期と要求生成、DMA の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
 - BDMA と DMAMUX2 (到達できる RAM は SRAM4 と backup SRAM のみ)、TCM にも届く MDMA。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。

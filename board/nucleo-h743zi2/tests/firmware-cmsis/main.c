@@ -29,7 +29,17 @@ __attribute__((noinline)) static double ratio(double a, double b) {
     return (a + b) / (a - b);
 }
 
+static void MPU_Config(void) {
+    ARM_MPU_Disable();
+    ARM_MPU_SetRegion(ARM_MPU_RBAR(0, 0),
+        ARM_MPU_RASR(1, ARM_MPU_AP_NONE, 0, 1, 0, 0, 0x87, ARM_MPU_REGION_SIZE_4GB));
+    ARM_MPU_SetRegion(ARM_MPU_RBAR(1, 0x24000000),
+        ARM_MPU_RASR(1, ARM_MPU_AP_FULL, 1, 1, 0, 0, 0, ARM_MPU_REGION_SIZE_512KB));
+    ARM_MPU_Enable(MPU_CTRL_PRIVDEFENA_Msk);
+}
+
 int main(void) {
+    MPU_Config();
     SCB_EnableICache();
     SCB_EnableDCache();
     SCB_CleanInvalidateDCache();

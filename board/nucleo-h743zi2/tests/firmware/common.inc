@@ -11,7 +11,10 @@
 
 .section .vectors,"a",%progbits
 .word 0x20020000, reset
-.space 13*4
+.space 2*4
+.word memmanage
+.weak memmanage
+.space 10*4
 .word systick
 .space 28*4
 .word tim_irq
