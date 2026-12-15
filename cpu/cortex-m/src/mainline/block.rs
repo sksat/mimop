@@ -479,9 +479,7 @@ impl Block {
         if block.lowered && block.self_loop() && !block.has_it() {
             block.countdown = Countdown::classify(&block.uops[..block.count as usize]);
         }
-        if block.lowered && block.countdown.is_none() {
-            block.chain_it = Some(block.has_it());
-        }
+        block.refresh_chain_it();
         block.words = block.checked_len.div_ceil(8);
         block.mask_shift = (block.words * 8 - block.checked_len) * 8;
         for (word, bytes) in block
@@ -535,6 +533,16 @@ impl Block {
     #[inline(always)]
     pub fn mixed(&self) -> bool {
         InsnFlags::from_bits(self.body_flags).has(InsnFlags::MEM | InsnFlags::FAST_VFP)
+    }
+
+    fn refresh_chain_it(&mut self) {
+        self.chain_it = (self.lowered && self.countdown.is_none()).then(|| self.has_it());
+    }
+
+    #[cfg(test)]
+    fn set_lowered(&mut self, lowered: bool) {
+        self.lowered = lowered;
+        self.refresh_chain_it();
     }
 
     fn has_it(&self) -> bool {
@@ -1119,6 +1127,7 @@ fn execute_lowered<
         if let Some(cache) = cache {
             let next = &cache.slots[BlockCache::<P>::index(pc)];
             if next.pc == pc && next.stamp == cache.epoch && next.chain_it == Some(IT) {
+                debug_assert!(next.lowered);
                 block = next;
                 continue;
             }
@@ -1327,7 +1336,7 @@ mod tests {
     fn differential(block: &Block, initial: &CpuState<TestProfile>, max_budget: u64) {
         assert!(block.lowered && block.runnable());
         let mut reference = block.clone();
-        reference.lowered = false;
+        reference.set_lowered(false);
         differential_budgets(block, &reference, initial, 1..=max_budget);
     }
 
@@ -1398,9 +1407,10 @@ mod tests {
                     block.uops[0] = Uop::SubI(0, 0, true, k);
                     reference.uops[0] = block.uops[0];
                     reference.countdown = None;
+                    reference.refresh_chain_it();
                 } else {
                     assert!(matches!(block.uops[0], Uop::SubI(0, 0, true, v) if v == k));
-                    reference.lowered = false;
+                    reference.set_lowered(false);
                 }
                 for r in [
                     0,
@@ -1439,7 +1449,7 @@ mod tests {
         fn uop_countdown(r: u32, k: u8, cond in 0u8..14, budget in 1u64..8192, flags: u32) {
             let block = countdown_block(cond, k);
             let mut reference = block.clone();
-            reference.lowered = false;
+            reference.set_lowered(false);
             let mut state = alu_state([0; 16], flags);
             state.r[0] = r;
             differential_budgets(&block, &reference, &state, std::iter::once(budget));
@@ -2505,7 +2515,7 @@ mod tests {
         loop {
             let remaining = budget - retired;
             let mut reference = block.clone();
-            reference.lowered = false;
+            reference.set_lowered(false);
             let run = if block.mixed() {
                 execute_block::<true, _, _, _>(
                     state,
@@ -2767,7 +2777,7 @@ mod tests {
         assert!(block.lowered && block.mixed());
         let vfp = InsnFlags::from_bits(block.body_flags).has(InsnFlags::FAST_VFP);
         let mut reference = block.clone();
-        reference.lowered = false;
+        reference.set_lowered(false);
         for &fp_ready in if vfp { &[false, true][..] } else { &[false] } {
             for start in 0..block.instructions().len() {
                 for budget in 1..=max_budget {
@@ -3133,7 +3143,7 @@ mod tests {
                 expected.set_pc(pc);
             }
             for lowered in [true, false] {
-                block.lowered = lowered;
+                block.set_lowered(lowered);
                 let (actual, retired, stop, actual_bus) = mixed_run(&block, &state, 0, 32, None, false);
                 assert_eq!(stop, Stop::Ended);
                 assert_eq!(retired as usize, code.len());
@@ -3509,7 +3519,7 @@ mod tests {
         let mut code = [0xbf08, 0x2001, 0xe000, 0x2102, 0x2203, 0xe7f9];
         let mut block = Block::build::<TestProfile>(0x1000, &bytes(&code));
         assert_eq!(block.instructions()[2].target_index, 4);
-        block.lowered = false; // The synthetic group violates the lowering invariant.
+        block.set_lowered(false); // The synthetic group violates the lowering invariant.
         code[0] = 0xbf04;
         block.entries[0].insn = decode_for::<TestProfile>(code[0], None).unwrap();
         let mut bus = MockBus::new(0x1000, 16);
