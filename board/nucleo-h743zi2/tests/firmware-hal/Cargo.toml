@@ -86,3 +86,11 @@ path = "fractional-p.rs"
 [[bin]]
 name = "cache480"
 path = "cache480.rs"
+
+[[bin]]
+name = "mdma"
+path = "../../../../third_party/stm32h7xx-hal/examples/mdma.rs"
+
+[[bin]]
+name = "mdma_bursts"
+path = "../../../../third_party/stm32h7xx-hal/examples/mdma_bursts.rs"

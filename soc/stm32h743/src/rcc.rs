@@ -528,6 +528,12 @@ impl Rcc {
 }
 
 impl Rcc {
+    pub(crate) fn mdma_enabled(&self) -> bool {
+        self.reg(AHB3ENR) & 1 != 0 && !self.mdma_reset()
+    }
+    pub(crate) fn mdma_reset(&self) -> bool {
+        self.reg(AHB3RSTR) & 1 != 0
+    }
     // RM0433 §8, stm32h743v AHB4ENR.BDMAEN gates BDMA and DMAMUX2 together.
     pub(crate) fn bdma_enabled(&self) -> bool {
         self.reg(AHB4ENR) & !self.reg(AHB4RSTR) & (1 << 21) != 0

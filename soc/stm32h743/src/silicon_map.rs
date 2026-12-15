@@ -149,8 +149,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     // A plain register must never shadow a real register or an unsupported operation.
     match b.name {
         "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
-        "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG" | "EXTI"
-        | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
+        "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG"
+        | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
         n if n.starts_with("TIM")
             || n.starts_with("GPIO")
             || n.starts_with("USART")
@@ -178,25 +178,9 @@ fn feature(address: u32) -> Option<(&'static str, u32)> {
     }
 }
 
-/// RM0433 MDMA_CxCR.EN / SWRQ.
-pub(crate) fn dma_control(address: u32) -> Option<(&'static str, u32, u32)> {
-    let (first, stride, count, kind, triggers) = match address {
-        0x5200_0000..=0x5200_0fff => (0x5200_004c, 0x40, 16, "channel", 1 | (1 << 16)),
-        _ => return None,
-    };
-    let offset = (address & !3).checked_sub(first)?;
-    let index = offset / stride;
-    (index < count && offset.is_multiple_of(stride)).then_some((kind, index, triggers))
-}
-
 /// Diagnostic for a system halt after BusError::Unmapped.
 pub fn unmodelled_reason(address: u32) -> Option<String> {
     let (name, base) = feature(address)?;
-    if let Some((kind, index, _)) = dma_control(address) {
-        return Some(format!(
-            "unmodelled silicon {name} {kind} {index} control (DMA transfers unsupported) at {address:#010x}"
-        ));
-    }
     Some(format!(
         "unmodelled silicon {name}+{:#x} at {address:#010x}",
         address - base

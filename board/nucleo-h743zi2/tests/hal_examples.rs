@@ -273,3 +273,50 @@ fn cache480() {
     assert_eq!(b.sys_clk_hz(), 480_000_000);
     assert_eq!(b.drain_uart_tx(0), b"480 MHz\r\n");
 }
+
+fn mdma_success(name: &str, elf: &[u8], channel: u32, fingerprint: &str, idle: u64) {
+    let mut b = boot(elf);
+    run(&mut b, 100000);
+    assert_eq!(
+        b.soc_mut().cpu_read32(0x52000054 + 64 * channel).unwrap() & 0x1ffff,
+        0
+    );
+    for _ in 0..8 {
+        let pc = b.snapshot().cpu.pc;
+        if b.soc().peek(pc, 2) == Some(0xbf00) {
+            check(
+                name,
+                elf,
+                &[KnownBuild {
+                    fingerprint,
+                    toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14)",
+                    values: &[("idle", idle)],
+                }],
+                &[("idle", pc as u64)],
+            );
+            return;
+        }
+        assert!(b.step_one());
+    }
+    panic!("{name} did not reach success loop {}", b.debug_summary());
+}
+
+#[test]
+fn mdma() {
+    if let Some(f) = firmware() {
+        mdma_success("mdma", &f.mdma, 1, "d2468a20f62d66ec", 0x0800_314a)
+    }
+}
+
+#[test]
+fn mdma_bursts() {
+    if let Some(f) = firmware() {
+        mdma_success(
+            "mdma_bursts",
+            &f.mdma_bursts,
+            2,
+            "d39583dc2f4782ab",
+            0x0800_35d2,
+        )
+    }
+}

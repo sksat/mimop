@@ -94,12 +94,12 @@ fn register_contracts() {
         }
         if matches!(
             n,
-            "DMA1" | "DMA2" | "DMAMUX1" | "BDMA" | "DMAMUX2" | "FMC" | "RNG"
+            "DMA1" | "DMA2" | "DMAMUX1" | "MDMA" | "BDMA" | "DMAMUX2" | "FMC" | "RNG"
         ) {
             assert_eq!(Stm32Policy::decode(a), None);
             w(&mut b, R + 0xd8, 3);
             w(&mut b, R + 0xe0, 1 << 21);
-            w(&mut b, R + 0xd4, 4096);
+            w(&mut b, R + 0xd4, 4097);
             w(&mut b, R + 0xdc, 64);
             for irq in x.children().filter(|c| c.has_tag_name("interrupt")) {
                 let name = field(irq, "name").unwrap();
@@ -117,6 +117,9 @@ fn register_contracts() {
                     w(&mut test, cr + 4, 1);
                     w(&mut test, cr, 0x85);
                     assert!(test.irq_line(i), "{name}");
+                } else if n == "MDMA" {
+                    assert_eq!(i, 122);
+                    assert!(!b.irq_line(i));
                 } else if n == "BDMA" {
                     assert_eq!(
                         i,
@@ -271,5 +274,5 @@ fn register_contracts() {
     assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(count, 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12);
+    assert_eq!(count, 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209);
 }

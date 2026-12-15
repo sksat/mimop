@@ -95,6 +95,8 @@ pub struct Stm32h743Snapshot {
     pub exticr: [u32; 4],
     pub exti: crate::exti::Exti,
     pub dma: [essiun_st_ip::dma::Dma; 2],
+    /// Channel words from CxISR through CxMDR, including the reserved slot.
+    pub mdma: [[u32; 14]; 16],
     pub bdma: essiun_st_ip::dma_channel::ChannelDma<8, 8>,
     pub dmamux2: essiun_st_ip::dmamux::Dmamux<8, 8>,
     pub dmamux1: essiun_st_ip::dmamux::Dmamux<16, 8>,
@@ -122,6 +124,7 @@ impl Stm32h743Snapshot {
             exticr: sys.bus().exticr,
             exti: sys.bus().exti.clone(),
             dma: sys.bus().dma.clone(),
+            mdma: sys.bus().mdma.registers(),
             bdma: sys.bus().bdma.clone(),
             dmamux2: sys.bus().mux2.clone(),
             dmamux1: sys.bus().mux.clone(),

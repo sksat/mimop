@@ -1628,7 +1628,7 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 4 とし、MPU、PLL のラッチ、EXTI、TIM、DMA1 / 2 と BDMA の転送位置・バッファ選択、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態を含める。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 4 とし、MPU、PLL のラッチ、EXTI、TIM、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態を含める。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
@@ -1671,6 +1671,12 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。通過モードのみで、同期と RG0〜7 の有効化では停止する。同期を使わないため SOF は立たず DMAMUX1_OVR (IRQ 102) は発生しない。USART1、2、3、UART4、5、USART6、UART7、8 の RX 要求番号は順に 41、43、45、63、65、71、79、81、TX はそれぞれ +1。CR3.DMAR / DMAT と RXNE / TXE に従い、RDR / TDR と方向を照合する。TIM の要求番号は識別するが転送しない。
 
+**MDMA** (RM0433 Rev 8 §§2.1、14、Table 99) は 0x5200_0000 に 16 channel を持ち、AHB3ENR.MDMAEN と AHB3RSTR.MDMARST で制御する。SWRM=1 で EN を立て、SWRQ で転送する。TRGM により 1 要求の範囲をバッファ (TLEN+1 byte)、ブロック、反復を含むブロック、連結リスト全体から選ぶ。BRC 回の反復では BRUR の値を転送元と転送先のアドレスに個別に加減する。CxLAR が 0 でなければ AXI 経由で次の CxTCR〜CxMDR を読み込む。データ幅は 1 / 2 / 4 / 8 byte で、アドレスの固定・増減と増減幅、詰め替え、拡張・切り捨て、byte / halfword / word の入れ替えを扱う。
+
+転送元は SBUS、転送先は DBUS でポートを選ぶ。1 は AHBS 経由の ITCM / DTCM (最大 4 byte)、0 は AXI SRAM、flash (読み出しのみ)、SRAM1〜4、backup SRAM と D1〜D3 の実装済み周辺に届く。ポート違い、到達不能、非整列などは CxESR に記録し、TEIF を立てて EN を落とす。TC / BT / BRT / CTC / TE の各フラグは CxIFCR で消去する。割り込みを許可したフラグの論理和を channel ごとに GISR0 に示し、全 channel の論理和を IRQ 122 に出す。要求が競合した場合は PL が高い順、同じなら channel 番号の小さい順とし、バッファ境界で再調停する。バス競合と burst 長による時間差は扱わず、要求を同一 tick 内で処理し、次の命令境界で割り込みを反映する。
+
+ハードウェア要求 (SWRM=0、TSEL)、CxMAR / CxMDR による転送後の書き込み、リスト全体の転送中の循環や TRGM の変更、65536 byte を超えるブロック、同一要求内の同じ channel の再起動、転送中の自 channel や RCC の AHB3ENR / AHB3RSTR への書き込みでは strict / lenient ともに channel 番号と対象フィールドを示して停止する。
+
 **BDMA と DMAMUX2** (RM0433 Rev 8 §§2.1、8、16、17、Table 1、Table 123) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10。要求 1〜8 (要求生成器)、11 / 12 (SPI6)、13 / 14 (I2C4)、15 / 16 (SAI4)、17 (ADC3) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
 
 BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る。範囲外では TEIF を立てて EN を落とし、TEIE があれば割り込みを出す。バス競合は扱わず、要求が続く間と MEM2MEM の転送中は同一 tick で処理する。DBM では各バッファの完了時に CT を反転して転送数を再ロードする。EN が立っている間、CM0AR / CM1AR は DBM の非選択側だけ更新できる。MEM2MEM と CIRC または DBM の併用では停止する。
@@ -1679,15 +1685,15 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-LPTIM / HRTIM、MDMA、DMA2D、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。ただし MDMA の channel の EN または SWRQ を立てる書き込みは lenient でも対象の種類と番号を示して停止する。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+LPTIM / HRTIM、DMA2D、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
 **基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI では「ST Nucleo-H743ZI2」を選択し、ELF を読み込める。Nucleo-144 の基板プロファイル (`nucleo144.ts`、UM2407 Rev 6 表 18〜22) に従って Zio と morpho の端子表示を切り替え、LD1〜LD3 を個別に表示する。外部から駆動できる GPIO は PA〜PD に限り、PC13 は B1 で操作する。
 
 **検証**: SoC の契約テストはメモリ窓、ELF、SCS、NVIC、SysTick、例外、各周辺、sleep と IRQ、早送り、一括実行と step の等価性、保存形式と復元を検査する。`soc/stm32h743/tests/svd_conformance.rs` は STM32H743.svd と周辺の base、IRQ の実装位置、優先度 bit 数、register の reset 値などを照合する。family SVD との差は同ファイルの `exception` 表に集めた。例えば SVD のコアは r0p1 で、ここでは r1p1 を使う。ほかに rev V の DBGMCU_IDC、PWR_CR3、安定後の RCC_CR、電源投入時の RSR、FLASH_CR1 と OPTCR / OPTSR、SYSCFG の package / boot と ODEN、GPIO の SWJ と端子の bias による差がある。基板の `pin_data_conformance.rs` は STM32_open_pin_data の STM32H743ZITx.xml と NUCLEO-H743ZI2 の .ioc で端子位置と配線を照合する。
 
-bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、B1 の立ち上がりによる EXTI15_10、HSI と PLL1 400 MHz での TIM2 の 1 ms 周期、HSE bypass から PLL1 400 / 480 MHz への切替後の SysTick による LD1 点滅と B1 の読み出し、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、strict / lenient、保存再開を通す。FPv5 の単精度と倍精度の演算結果は 16 進数で VCP に出力し、送信列全体を期待値と照合する。倍精度では `(a + b) * c / d` とその平方根の上位・下位各 32 bit を検査する。DMA2 の AXI SRAM → SRAM1 と DTCM 宛ての転送で TC / TE 割り込みを、DMA1 の要求 46 で VCP 出力を検査する。BDMA では SRAM4 の同じデータを分数 PLL3Q 駆動の LPUART1 と backup SRAM に送り、後者を VCP に出力して両方の送信列を検査する。C では ST の GCC startup と SystemInit、CMSIS 6 の cache 操作、倍精度演算と newlib の exp(1) の出力を検査する。
+bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、B1 の立ち上がりによる EXTI15_10、HSI と PLL1 400 MHz での TIM2 の 1 ms 周期、HSE bypass から PLL1 400 / 480 MHz への切替後の SysTick による LD1 点滅と B1 の読み出し、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、strict / lenient、保存再開を通す。FPv5 の単精度と倍精度の演算結果は 16 進数で VCP に出力し、送信列全体を期待値と照合する。倍精度では `(a + b) * c / d` とその平方根の上位・下位各 32 bit を検査する。DMA2 の AXI SRAM → SRAM1 と DTCM 宛ての転送で TC / TE 割り込みを、DMA1 の要求 46 で VCP 出力を検査する。MDMA は 2 個の記述子で AXI SRAM → DTCM → SRAM1 と転送し、CTC 割り込みから VCP に出力する。BDMA では SRAM4 の同じデータを分数 PLL3Q 駆動の LPUART1 と backup SRAM に送り、後者を VCP に出力して両方の送信列を検査する。C では ST の GCC startup と SystemInit、CMSIS 6 の cache 操作、倍精度演算と newlib の exp(1) の出力を検査する。
 
-stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` に加え、`vos0`、`blinky_timer`、`tick_timer` (TIM2 の 1 MHz 計数)、`exti_interrupt` (B1 を PC5 にも接続し PA1 を観測)、`dma` (SRAM4 → AXI SRAM)、`fractional-pll` を使う。最後の例は rev V で Q / R の分周比が 128 を超え、HAL の検査で止まる。P と FRACN の設定を P 出力だけの別 fixture と照合し、後者で PLL2P の約 12.288 MHz を検査する。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。自作の `cache480` では cortex-m の SCB API で I / D cache を有効化する。CCSIDR に基づく DCISW のループを経て VOS0、480 MHz に切り替え、CCR、SysTick delay による LD1 のエッジ間隔と VCP 出力を検査する。
+stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` に加え、`vos0`、`blinky_timer`、`tick_timer` (TIM2 の 1 MHz 計数)、`exti_interrupt` (B1 を PC5 にも接続し PA1 を観測)、`dma` (SRAM4 → AXI SRAM)、`mdma` と `mdma_bursts` (各例の検査後の NOP ループまで実行)、`fractional-pll` を使う。最後の例は rev V で Q / R の分周比が 128 を超え、HAL の検査で止まる。P と FRACN の設定を P 出力だけの別 fixture と照合し、後者で PLL2P の約 12.288 MHz を検査する。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。自作の `cache480` では cortex-m の SCB API で I / D cache を有効化する。CCSIDR に基づく DCISW のループを経て VOS0、480 MHz に切り替え、CCR、SysTick delay による LD1 のエッジ間隔と VCP 出力を検査する。
 
 embassy-stm32 0.6.0 の `blinky` と `blinky480` は HSI 64 MHz と HSE bypass 8 MHz → PLL1P 480 MHz (LDO、VOS0) で LD1 を点滅させる。TIM2 の入力はそれぞれ 64 / 240 MHz で、32,768 Hz 用の PSC は 1952 / 7323、10 ms の待ちは 328 カウントとなる。`button_exti` は PC13 の立ち上がりだけで LD1 を反転する。`usart` (blocking) と `usart_dma` (DMA1 stream 0 / 1、DMAMUX1 要求 46 / 45) は VCP で挨拶と echo を送る。AXI SRAM の RTT から defmt を復号し、LD1 のエッジ、VCP の frame 終了、defmt の時刻と WFE の早送り量を ELF fingerprint ごとに固定する。blocking 版では早送り量が 0 になる。
 
@@ -1712,8 +1718,8 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 
 **stage 2 以降**:
 
-- TIM の DMA 要求、DMAMUX1 の同期と要求生成、DMA の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
-- TCM にも届く MDMA。
+- TIM の DMA 要求、DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
+- MDMA のハードウェア要求と転送後のマスクデータ書き込み。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
 

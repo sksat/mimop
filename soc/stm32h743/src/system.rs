@@ -403,6 +403,7 @@ impl Stm32h743System {
             self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
         }
         if self.bus.take_line_change() {
+            self.scs.nvic.set_line(122, self.bus.mdma_line());
             let lp = UsartId::Lpuart1;
             self.scs.nvic.set_line(lp.irq(), self.bus.usart_irq(lp));
             for i in 0..8 {

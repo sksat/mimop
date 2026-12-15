@@ -2042,6 +2042,8 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
 pub struct H743HalElfs {
     pub cache480: Vec<u8>,
     pub dma: Vec<u8>,
+    pub mdma: Vec<u8>,
+    pub mdma_bursts: Vec<u8>,
     pub fractional_pll: Vec<u8>,
     pub fractional_p: Vec<u8>,
     pub tick_timer: Vec<u8>,
@@ -2121,6 +2123,8 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
     Some(H743HalElfs {
         cache480: read_elf(&bin.join("cache480")),
         dma: read_elf(&bin.join("dma")),
+        mdma: read_elf(&bin.join("mdma")),
+        mdma_bursts: read_elf(&bin.join("mdma_bursts")),
         fractional_pll: read_elf(&bin.join("fractional-pll")),
         fractional_p: read_elf(&bin.join("fractional-p")),
         tick_timer: read_elf(&bin.join("tick_timer")),

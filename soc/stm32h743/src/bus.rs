@@ -3,6 +3,7 @@
 mod bdma;
 pub(crate) mod dma;
 pub mod fmc;
+mod mdma;
 pub mod rng;
 use essiun_st_ip::{dma::Dma, dmamux::Dmamux};
 mod lifecycle;
@@ -47,6 +48,7 @@ enum Target {
     Dma(usize),
     Mux,
     Bdma,
+    Mdma,
     Mux2,
     Fmc,
     Rng,
@@ -66,6 +68,7 @@ pub struct Stm32h743Bus {
     #[serde(with = "memory_state")]
     memory: [Box<[u8]>; m::WINDOWS.len()],
     pub(crate) dma: [Dma; 2],
+    pub(crate) mdma: mdma::Mdma,
     pub(crate) bdma: bdma::Bdma,
     pub(crate) mux2: Dmamux<8, 8>,
     #[serde(skip)]
@@ -104,6 +107,7 @@ impl Stm32h743Bus {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             }),
             dma: Default::default(),
+            mdma: Default::default(),
             bdma: Default::default(),
             mux2: Default::default(),
             servicing_bdma: false,
@@ -254,6 +258,7 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         self.exti.irq(irq)
             || self.tim_irq(irq)
+            || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
                 .iter()
@@ -283,6 +288,7 @@ impl Stm32h743Bus {
         let base = address & !0x3ff;
         let offset = address & 0x3fc;
         Ok(match base {
+            0x5200_0000 | 0x5200_0400 if mdma::implemented(address & 0xffc) => Target::Mdma,
             m::BDMA_BASE if offset <= 0xa4 => Target::Bdma,
             m::DMAMUX2_BASE if matches!(offset,0..=0x1c|0x80|0x84|0x100..=0x11c|0x140|0x144) => {
                 Target::Mux2
@@ -338,6 +344,7 @@ impl Stm32h743Bus {
                 v
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => self.dma[i].read(offset),
+            Target::Mdma if self.rcc.mdma_enabled() => self.mdma.read(address & 0xffc),
             Target::Bdma if self.rcc.bdma_enabled() => self.bdma.read(offset),
             Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
             Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
@@ -387,6 +394,10 @@ impl Stm32h743Bus {
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
                 self.write_dma(i, offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Mdma if self.rcc.mdma_enabled() => {
+                self.write_mdma(address & 0xffc, shifted, lanes);
                 Ok(())
             }
             Target::Bdma if self.rcc.bdma_enabled() => self.write_bdma(offset, shifted, lanes),
@@ -479,6 +490,9 @@ impl Stm32h743Bus {
                     self.mux.write(channel as u32 * 4, 0, u32::MAX);
                 }
             }
+        }
+        if self.rcc.mdma_reset() {
+            self.mdma = Default::default();
         }
         if self.rcc.bdma_reset() {
             self.bdma = Default::default();

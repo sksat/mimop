@@ -204,3 +204,10 @@ fn bdma() {
         assert_eq!(f.end.0 - tx[0].end.0, deadline(i as u64 + 2) - deadline(2));
     }
 }
+
+#[test]
+fn mdma() {
+    let Some(mut b) = boot("mdma") else { return };
+    run(&mut b, 100000);
+    transcript(&mut b, b"MDMA", 5560);
+}
