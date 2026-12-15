@@ -101,6 +101,11 @@ fn stm32_workload_contract() {
         "stm32f446/embassy_blinky/run_until",
         "stm32h743/busy_loop/run_until",
         "stm32h743/busy_loop/step_one",
+        "stm32h743/mem_loop/run_until",
+        "stm32h743/mem_loop/step_one",
+        "stm32h743/mpu_loop/run_until",
+        "stm32h743/mpu_loop/step_one",
+        "stm32h743/mdma_loop/run_until",
         "stm32h743/clock400_systick/run_until",
         "stm32h743/freertos/run_until",
         "stm32h743/hal_blinky/run_until",
@@ -239,6 +244,33 @@ fn l476_workload_contract() {
             assert_eq!(result.path.counter, "sleep_ff_ticks/ticks");
             // Sleeping through every scheduled wake would also satisfy a lower bound.
             assert!(result.path.count < result.ticks);
+        }
+    }
+}
+
+// Keep the MPU and DMA path guards runnable with just the ARM toolchain.
+#[test]
+fn h743_loop_paths() {
+    use essiun_icount::workloads::{Path, run};
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-h743");
+    let dir = out.path().join("stm32h743");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["busy_loop", "mem_loop", "mpu_loop", "mdma_loop"] {
+        let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), name)
+        else {
+            return;
+        };
+        std::fs::write(dir.join(format!("{name}.elf")), elf).unwrap();
+        let id = format!("stm32h743/{name}/run_until");
+        let result = run(&id, out.path(), 2000, 1000).unwrap();
+        let min = if name == "mdma_loop" { 60.0 } else { 90.0 };
+        assert!(matches!(result.path.path, Path::Batched(p) if p == min));
+        assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+        if name != "mdma_loop" {
+            let id = format!("stm32h743/{name}/step_one");
+            let result = run(&id, out.path(), 2000, 1000).unwrap();
+            assert!(matches!(result.path.path, Path::StepOne));
+            assert_eq!(result.path.count, 0);
         }
     }
 }

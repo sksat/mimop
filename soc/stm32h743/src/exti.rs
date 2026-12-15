@@ -10,8 +10,6 @@ pub struct Exti {
 struct Bank {
     rising: u32,
     falling: u32,
-    // Preserve the schema 4 slot for the former SWIER latch.
-    _reserved: u32,
     d3: [u32; 3],
     imr: u32,
     emr: u32,

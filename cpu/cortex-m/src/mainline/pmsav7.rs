@@ -1,4 +1,5 @@
 //! ARMv7-M unified MPU (DDI 0403E B3.5, PM0253 §4.6).
+use core::sync::atomic::{AtomicU32, Ordering};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,25 @@ impl Region {
     }
 }
 
+// Each entry is a complete positive result. Relaxed accesses preserve Sync
+// without publishing any other data. Writes require exclusive access.
+#[derive(Default, Debug)]
+struct Permissions([AtomicU32; 3]);
+
+// Derived permissions are neither architectural state nor valid across the
+// clone-and-commit transaction in write().
+impl Clone for Permissions {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl PartialEq for Permissions {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Permissions {}
+
 /// Register offsets are relative to MPU_TYPE. Attribute memory types are
 /// retained for readback, with coherent memory independent of cache policy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +92,8 @@ pub struct Pmsa<const N: usize> {
     ctrl: u32,
     rnr: u32,
     regions: [Region; N],
+    #[serde(skip)]
+    permitted: Permissions,
 }
 impl<const N: usize> Default for Pmsa<N> {
     fn default() -> Self {
@@ -80,6 +102,7 @@ impl<const N: usize> Default for Pmsa<N> {
             ctrl: 0,
             rnr: 0,
             regions: [Region::default(); N],
+            permitted: Permissions::default(),
         }
     }
 }
@@ -161,6 +184,13 @@ impl<const N: usize> Pmsa<N> {
         let Some(last) = size.checked_sub(1).and_then(|n| address.checked_add(n)) else {
             return false;
         };
+        // Every region, SRD and default-map boundary is 32-byte aligned.
+        // Low bits distinguish privilege, exception priority and an empty slot.
+        let entry = &self.permitted.0[access as usize];
+        let key = (address & !31) | 4 | u32::from(privileged) | (u32::from(negative_priority) << 1);
+        if last <= (address | 31) && entry.load(Ordering::Relaxed) == key {
+            return true;
+        }
         let active = self.enabled() && (!negative_priority || self.ctrl & 2 != 0);
         // The smallest region and smallest usable subregion are both 32 bytes.
         let mut a = address;
@@ -182,6 +212,7 @@ impl<const N: usize> Pmsa<N> {
                 return false;
             }
             if (a | 31) >= last {
+                entry.store(key, Ordering::Relaxed);
                 return true;
             }
             a = (a | 31) + 1;

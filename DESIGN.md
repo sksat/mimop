@@ -1701,6 +1701,20 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 
 **性能** (2026-12-14、icount gate の container (yohanesu の Ryzen 7 3700X、ubuntu:24.04)、Callgrind): H743 の workload は busy_loop の `run_until` 91.27 Ir/tick、`step_one` 242.82 Ir/step、PLL1 400 MHz で SysTick が 1 ms ごとに WFI を起こす clock400_systick 0.055 Ir/tick、ARM_CM7 r0p1 の freertos 1.12 Ir/tick (task ごとに D9 の倍精度値を検査する版)、stm32h7xx-hal の blinky 0.041 Ir/tick、倍精度の `fp64_loop` 415.01 Ir/tick である。`fp64_loop` は正規化数で結果が厳密に表せる VADD、VMUL、VDIV、VSQRT、VFMA と F64 ↔ S32 の VCVT を `run_until` で 2,000,000 tick 実行し、§10.13 の `FAST_VFP` を通らない out of line の `fp64::execute` と `softfp64` の費用を測る。busy_loop の `run_until` は、EXTI / TIM / DMA を加える前の 114.84 から 91.27 (−20.5%) に減り、F446 (102.45) を下回った。fused loop が flash の命令を word 単位で取得するようにしたためで (flash は読み出しに副作用がなく、flash の末尾の halfword と RAM は従来どおり halfword 単位)、`step_one` は `DirectFetch` のままである。EXTI / TIM / DMA を加えたことで `step_one` は 238.82 → 242.82 (+1.7%)、freertos は 1.11 → 1.12 (+1.3%)、clock400_systick は 0.054 → 0.055、hal_blinky は 0.0410 → 0.0412 に増えた。周辺の IRQ 線の再評価と EXTI の line 変化の検査が tick の境界ごとに増えた分で、周辺は期限による event 駆動のまま命令ごとの処理には入れていない。ほかの workload (RP2040、RP2350、STM32F103 / F411 / F446 / G071、ATmega328P) は gate の許容範囲内で、F411 / G071 の Rust firmware は従来どおり build 環境で bytes が変わる (`FirmwareChanged`)。stm32h7xx-hal と embassy の ELF も同様で、embassy の例は CI の CARGO_HOME で作った fingerprint も記録した。
 
+2026-12-15 の **ホスト版 Valgrind 3.25.1 (Callgrind、profiling profile) による暫定値**。既存の icount gate の履歴を保つため、`busy_loop` は従来の ALU ループのままとする。`mem_loop` (MPU 無効) と `mpu_loop` (MPU 有効) は `mem_loop.inc` を共有し、各反復で DTCM への store と load を 1 回ずつ行う。最適化前 (`15361a5a` に同じ workload 登録を追加) と最適化後で各 fixture の ELF を揃え、200,000 tick のウォームアップ後に `run_until` は 2,000,000 tick、`step_one` は 500,000 step を測定した。単位は Ir/tick (`step_one` は 1 step = 1 tick)。
+
+| H743 workload | 最適化前 | 最適化後 |
+|---|---:|---:|
+| `busy_loop/run_until` | 90.48 | 91.48 |
+| `busy_loop/step_one` | 244.82 | 243.82 |
+| `mem_loop/run_until` | 150.08 | 151.08 |
+| `mem_loop/step_one` | 301.90 | 300.90 |
+| `mpu_loop/run_until` | 1140.57 | 312.62 |
+| `mpu_loop/step_one` | 1306.55 | 508.33 |
+| `mdma_loop/run_until` | 1271.74 | 1272.74 |
+
+`mpu_loop` は 4 GiB のアクセス禁止領域 (SRD=0x87、XN)、flash (RO、実行可)、DTCM と AXI SRAM を含む領域 (RW、XN) を設定し、PRIVDEFENA と ENABLE を立てる。領域と区画の境界はすべて 32 B 境界にあるため、命令取得・読み出し・書き込みごとに、最後に許可した 32 B 区画と特権・負の実行優先度の組を記憶する。区画をまたぐアクセスは全範囲を再検査し、MPU レジスタの更新と状態復元で記憶を破棄する。`DirectFetch` は各 halfword の実行許可を確認してから高速取得を試す。`run_until` の費用は 72.6% 減り、`mem_loop` の 7.60 倍から 2.07 倍になった。`mdma_loop` は SWRQ ごとに AXI SRAM から DTCM に 1 KiB を転送し、CTC をポーリングする。連続するレジスタ書き込みでバッチが切れ、複数命令のバッチで進む tick は 63.6% (gate 下限 60%) である。
+
 **rev V エラッタ** (ES0392 Rev 16 §1 Table 3 pp.2–6 の V 欄と各節の発生条件による。今回のエラッタ動作の追加はない。)
 
 - §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、実 cache と投機的な読み込みがないため再現しない。

@@ -163,6 +163,7 @@ fn fast_paths_and_privilege_overrides() {
     scs.write(CTRL, 5).unwrap();
     let mut cpu = CpuBus::new(&mut b, &mut scs, true);
     let denied = BusError::AccessViolation { address: RAM };
+    assert_eq!(cpu.fetch16_fast(&(), RAM + 32), Some(0));
     assert_eq!(cpu.fetch16_fast(&(), RAM), None);
     assert_eq!(cpu.fetch16(&(), RAM), Err(denied.clone()));
     cpu.set_access_mode(CpuAccessMode::Unprivileged);

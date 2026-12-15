@@ -92,14 +92,21 @@ proptest! {
             let attr = (xn as u32) << 28 | ap << 24 | (srd as u32) << 8 | size << 1 | 1;
             region(&mut m, i as u32, base / bytes * bytes, attr);
         }
-        let expected = (start..start + len).all(|address| {
-            regions.iter().rev().find(|&&(base, size, srd, _, _)| {
-                let bytes = 2 << size;
-                let subregion = address % bytes * 8 / bytes;
-                address / bytes == base / bytes && (bytes < 256 || srd & (1 << subregion) == 0)
-            }).is_some_and(|&(_, _, _, writable, xn)| [true, writable, !xn][op])
-        });
-        prop_assert_eq!(m.permits(start, len, [Read, Write, Execute][op], false, false), expected);
+        let access = [Read, Write, Execute][op];
+        let cold = m.clone();
+        for (a, n) in [(start, 1), (start, len), (start | 31, 2), (start, 1)] {
+            let expected = (a..a + n).all(|address| {
+                regions.iter().rev().find(|&&(base, size, srd, _, _)| {
+                    let bytes = 2 << size;
+                    let subregion = address % bytes * 8 / bytes;
+                    address / bytes == base / bytes && (bytes < 256 || srd & (1 << subregion) == 0)
+                }).is_some_and(|&(_, _, _, writable, xn)| [true, writable, !xn][op])
+            });
+            prop_assert_eq!(m.permits(a, n, access, false, false), expected);
+        }
+        prop_assert_eq!(&m, &cold);
+        region(&mut m, 15, start & !31, 9);
+        prop_assert!(!m.permits(start, 1, access, false, false));
     }
 }
 

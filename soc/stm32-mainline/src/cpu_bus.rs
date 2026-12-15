@@ -368,9 +368,9 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         self.read16(&(), a)
     }
     fn fetch16_fast(&self, _: &(), a: u32) -> Option<u16> {
-        if self.checked() {
-            return None;
-        }
+        // DirectFetch checks each halfword, including a wide instruction's
+        // second half. A denial falls back to fetch16 for fault reporting.
+        self.check(a, AccessWidth::HalfWord, Access::Execute).ok()?;
         self.bus.fetch16_fast(&(), a)
     }
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {

@@ -608,7 +608,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m3_asm",
         Path::SleepFastForward(75.0),
     ),
-    // Nucleo-H743ZI2 flash ALU loop through both Cortex-M7 drivers.
+    // Keep the H743 ALU baseline independent of the paired DTCM workloads.
     (
         "stm32h743",
         "busy_loop",
@@ -622,6 +622,30 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "step_one",
         "m7_asm",
         Path::StepOne,
+    ),
+    (
+        "stm32h743",
+        "mem_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(90.0),
+    ),
+    ("stm32h743", "mem_loop", "step_one", "m7_asm", Path::StepOne),
+    (
+        "stm32h743",
+        "mpu_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(90.0),
+    ),
+    ("stm32h743", "mpu_loop", "step_one", "m7_asm", Path::StepOne),
+    // Consecutive channel register writes end single-instruction batches.
+    (
+        "stm32h743",
+        "mdma_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(60.0),
     ),
     (
         "stm32h743",

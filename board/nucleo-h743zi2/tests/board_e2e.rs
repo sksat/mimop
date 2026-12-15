@@ -211,3 +211,36 @@ fn mdma() {
     run(&mut b, 100000);
     transcript(&mut b, b"MDMA", 5560);
 }
+
+#[test]
+fn mpu_loop() {
+    check_memory_loop("mpu_loop", 5);
+}
+
+#[test]
+fn mem_loop() {
+    check_memory_loop("mem_loop", 0);
+}
+
+fn check_memory_loop(name: &str, ctrl: u32) {
+    let Some(mut b) = boot(name) else {
+        return;
+    };
+    run(&mut b, 1000);
+    assert_eq!(b.soc_mut().cpu_read32(0xe000_ed94), Ok(ctrl));
+    let first = b.soc().peek(0x2000_0000, 4).unwrap();
+    run(&mut b, 2000);
+    assert_ne!(b.soc().peek(0x2000_0000, 4).unwrap(), first);
+}
+
+#[test]
+fn mdma_loop() {
+    let Some(mut b) = boot("mdma_loop") else {
+        return;
+    };
+    run(&mut b, 2000);
+    let first = b.soc().peek(0x2000_03fc, 4).unwrap();
+    assert!(first > 1);
+    run(&mut b, 4000);
+    assert!(b.soc().peek(0x2000_03fc, 4).unwrap() > first);
+}
