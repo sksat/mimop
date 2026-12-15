@@ -560,6 +560,12 @@ impl<'m, B, P> MpuCheckedBus<'m, B, P> {
     pub fn into_inner(self) -> B {
         self.inner
     }
+    pub(crate) fn can_forward_words<Ctx>(&self, ctx: &Ctx, addr: u32, count: u32) -> bool
+    where
+        P: MpuPolicyStorage<'m, Ctx>,
+    {
+        self.policy.policy(ctx).can_forward_words(addr, count)
+    }
     pub fn mpu_for<Ctx>(&self, ctx: &Ctx) -> &Mpu
     where
         P: MpuPolicyStorage<'m, Ctx>,

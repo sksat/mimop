@@ -1,8 +1,9 @@
 //! A block may retry an instruction on the ordinary bus only before any effect.
 //! SRAM mapping and writability are fixed for the duration of a quiet run.
 
-use super::{MpuCheckedBus, SystemBus};
+use super::{CoreBusStorage, Master, MpuCheckedBus, SystemBus};
 use crate::cpu::mainline::block::BlockMemory;
+use crate::mpu::MpuPolicyStorage;
 use essiun_core::bus::{
     AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
 };
@@ -12,6 +13,7 @@ struct SramWindow {
     base: u32,
     size: u64,
     writable: bool,
+    direct_words: bool,
 }
 
 /// The quiet deadline excludes DMA, PIO, host and other-core writes. Privilege
@@ -27,7 +29,9 @@ pub(super) struct BlockBus<'b, B> {
     code_written: bool,
 }
 
-impl<'b, 'm, 'a, L, P> BlockBus<'b, MpuCheckedBus<'m, SystemBus<'a, L>, P>> {
+impl<'b, 'm, 'a, L, P: MpuPolicyStorage<'m, ()>>
+    BlockBus<'b, MpuCheckedBus<'m, SystemBus<'a, L>, P>>
+{
     pub(super) fn new(
         inner: &'b mut MpuCheckedBus<'m, SystemBus<'a, L>, P>,
         code: Range<u32>,
@@ -37,6 +41,8 @@ impl<'b, 'm, 'a, L, P> BlockBus<'b, MpuCheckedBus<'m, SystemBus<'a, L>, P>> {
             base: ram.base(),
             size: ram.as_slice().len() as u64,
             writable: !ram.is_read_only(),
+            // Every address admitted by contains is in the SRAM decode window.
+            direct_words: inner.can_forward_words(&(), 0x2000_0000, 0x1000_0000 / 4),
         };
         Self {
             inner,
@@ -73,7 +79,10 @@ impl<B> BlockBus<'_, B> {
     }
 }
 
-impl<B: BusAccessor<()>> BlockMemory<()> for BlockBus<'_, B> {
+impl<B> BlockMemory<()> for BlockBus<'_, B>
+where
+    Self: BusAccessor<()>,
+{
     fn declined(&self) -> bool {
         self.declined.get()
     }
@@ -100,7 +109,9 @@ macro_rules! scalar {
 }
 
 // No fetch, TT or exclusive operation occurs in an admitted body.
-impl<B: BusAccessor<()>> BusAccessor<()> for BlockBus<'_, B> {
+impl<'a, 'm, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> BusAccessor<()>
+    for BlockBus<'_, MpuCheckedBus<'m, SystemBus<'a, L>, P>>
+{
     scalar!(read8, write8, u8);
     scalar!(read16, write16, u16);
     scalar!(read32, write32, u32);
@@ -139,20 +150,44 @@ impl<B: BusAccessor<()>> BusAccessor<()> for BlockBus<'_, B> {
     // A fast-path miss has no effects. Only the fallback probe may decline.
     #[inline(always)]
     fn read_words_fast(&mut self, ctx: &(), addr: u32, out: &mut [u32]) -> bool {
-        self.contains(addr, size_of_val(out) as u64, BusAccessKind::Read)
-            && self.inner.read_words_fast(ctx, addr, out)
+        if !self.contains(addr, size_of_val(out) as u64, BusAccessKind::Read) {
+            return false;
+        }
+        if !self.sram.direct_words {
+            return self.inner.read_words_fast(ctx, addr, out);
+        }
+        let offset = addr.wrapping_sub(self.sram.base) as usize;
+        let bytes = &self.inner.inner().bus.sram().as_slice()[offset..];
+        let src = bytes.as_chunks::<4>().0;
+        for (i, word) in out.iter_mut().enumerate() {
+            *word = u32::from_le_bytes(src[i]);
+        }
+        true
     }
     #[inline(always)]
     fn write_words_fast(&mut self, ctx: &(), addr: u32, words: &[u32]) -> bool {
         let len = size_of_val(words);
-        if self.contains(addr, len as u64, BusAccessKind::Write)
-            && self.inner.write_words_fast(ctx, addr, words)
-        {
-            self.written(addr, len as u32);
-            true
-        } else {
-            false
+        if !self.contains(addr, len as u64, BusAccessKind::Write) {
+            return false;
         }
+        if self.sram.direct_words {
+            let offset = addr.wrapping_sub(self.sram.base) as usize;
+            let system = self.inner.inner_mut();
+            let bytes = &mut system.bus.sram_mut().as_mut_slice()[offset..];
+            let dst = bytes.as_chunks_mut::<4>().0;
+            for (i, word) in words.iter().enumerate() {
+                dst[i] = word.to_le_bytes();
+            }
+            system.monitor.observe_write(
+                Master::Core(system.local.core(ctx).core_id),
+                addr,
+                len as u32,
+            );
+        } else if !self.inner.write_words_fast(ctx, addr, words) {
+            return false;
+        }
+        self.written(addr, len as u32);
+        true
     }
 
     fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
@@ -171,7 +206,104 @@ impl<B: BusAccessor<()>> BusAccessor<()> for BlockBus<'_, B> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CHAIN_CHUNK, CpuCore, Rp2350System, Tick};
+    use super::super::{
+        BusEffects, CHAIN_CHUNK, CpuCore, Rp2350System, Tick, host_input_contract_tests::test_bus,
+    };
+    use super::*;
+    use crate::mpu::{Mpu, ctrl, reg};
+    use essiun_rp_common::memory::FlatMemory;
+
+    const BASE: u32 = 0x2000_0000;
+
+    #[test]
+    fn restrictive_mpu_leaves_permission_fault_to_probe() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let mut mpu = Mpu::new();
+        // Only the first 32 bytes are accessible to unprivileged code.
+        mpu.write(reg::RBAR, BASE | (1 << 1));
+        mpu.write(reg::RLAR, BASE | 1);
+        mpu.write(reg::CTRL, ctrl::ENABLE);
+        let mut inner =
+            MpuCheckedBus::new(test_bus(&mut sys, &mut effects), &mut mpu, false, false);
+        let mut bus = BlockBus::new(&mut inner, BASE..BASE + 32);
+        assert!(!bus.sram.direct_words);
+        let mut out = [7; 2];
+        for addr in [BASE, BASE + 28] {
+            assert!(!bus.read_words_fast(&(), addr, &mut out));
+            assert!(!bus.write_words_fast(&(), addr, &[1, 2]));
+        }
+        assert_eq!(out, [7; 2]);
+        assert!(!bus.declined.get() && !bus.code_written);
+        for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+            assert_eq!(bus.probe_words(&(), BASE, 2, kind), Ok(()));
+            assert_eq!(
+                bus.probe_words(&(), BASE + 28, 2, kind),
+                Err(BusError::AccessViolation { address: BASE + 32 })
+            );
+        }
+    }
+
+    #[test]
+    fn direct_words_respect_sram_edges_and_read_only_memory() {
+        for read_only in [false, true] {
+            let mut sys = Rp2350System::new();
+            let mut effects = BusEffects::default();
+            let mut mpu = Mpu::new();
+            *sys.bus.sram_mut() = FlatMemory::new(BASE, 64, read_only);
+            sys.bus.sram_mut().load(BASE + 60, &[1, 2, 3, 4]);
+            let mut inner =
+                MpuCheckedBus::new(test_bus(&mut sys, &mut effects), &mut mpu, true, false);
+            let mut bus = BlockBus::new(&mut inner, BASE..BASE + 64);
+            assert!(bus.sram.direct_words);
+            let mut out = [7; 2];
+            for addr in [BASE - 4, BASE + 60, BASE + 64, 0x1000_0000] {
+                assert!(!bus.read_words_fast(&(), addr, &mut out));
+                assert!(!bus.write_words_fast(&(), addr, &[1, 2]));
+            }
+            assert_eq!(out, [7; 2]);
+            assert!(!bus.declined.get() && !bus.code_written);
+            assert!(bus.read_words_fast(&(), BASE + 56, &mut out));
+            assert_eq!(out, [0, 0x04030201]);
+            for addr in [BASE, BASE + 56] {
+                assert_eq!(
+                    bus.write_words_fast(&(), addr, &[0x12345678, 9]),
+                    !read_only
+                );
+                assert!(bus.read_words_fast(&(), addr, &mut out));
+                if !read_only {
+                    assert_eq!(out, [0x12345678, 9]);
+                }
+            }
+            assert_eq!(bus.code_written, !read_only);
+            if read_only {
+                assert_eq!(out, [0, 0x04030201]);
+            }
+        }
+    }
+
+    #[test]
+    fn direct_write_checks_hull_and_observes_both_granules() {
+        for writer in [0, 1] {
+            let mut sys = Rp2350System::new();
+            let mut effects = BusEffects::default();
+            let mut mpu = Mpu::new();
+            let mut system = test_bus(&mut sys, &mut effects);
+            system.local.core_id = writer;
+            assert!(system.monitor.exclusive_read(0, BASE + 12, 4));
+            assert!(system.monitor.exclusive_read(1, BASE + 16, 4));
+            let mut inner = MpuCheckedBus::new(system, &mut mpu, true, false);
+            let mut bus = BlockBus::new(&mut inner, BASE + 16..BASE + 32);
+            assert!(bus.sram.direct_words);
+            assert!(bus.write_words_fast(&(), BASE + 32, &[1]));
+            assert!(!bus.code_written);
+            assert!(bus.write_words_fast(&(), BASE + 12, &[2, 3]));
+            assert!(bus.code_written);
+            let monitor = &bus.inner.inner().monitor;
+            assert!(monitor.reservation(writer).is_some());
+            assert!(monitor.reservation(1 - writer).is_none());
+        }
+    }
 
     #[test]
     fn first_instruction_decline_skips_the_hop_round() {
