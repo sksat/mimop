@@ -1269,11 +1269,14 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// ITSTATE to 0. Otherwise shift `ITSTATE[4:0]` left by 1 (bit 0 becomes 0).
 #[inline(always)]
 pub(crate) fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
-    if state.it_state & 0b111 == 0 {
-        state.it_state = 0;
+    state.it_state = next_it_state(state.it_state);
+}
+
+pub(super) fn next_it_state(it: u8) -> u8 {
+    if it & 0b111 == 0 {
+        0
     } else {
-        let low5 = state.it_state & 0x1F;
-        state.it_state = (state.it_state & 0xE0) | ((low5 << 1) & 0x1F);
+        (it & 0xe0) | ((it << 1) & 0x1f)
     }
 }
 

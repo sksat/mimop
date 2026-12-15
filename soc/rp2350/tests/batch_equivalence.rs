@@ -7301,6 +7301,32 @@ fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
 }
 
 #[test]
+fn blocks_it_systick_resumes_mid_group() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    // The first 32-tick period ends four instructions into a seven-tick loop.
+    let make = || {
+        single(
+            &[0x4058, 0xbf0b, 0x3101, 0x3201, 0x3401, 0x3501, 0xe7f8],
+            |s| {
+                cpu(s, 0).r[3] = 1;
+                s.scs0.systick_write(SYST_RVR, 31, 0);
+                s.scs0
+                    .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+                load(&[0x3601, 0x4770], 0x2000_0200, s);
+                vector(s, 15, 0x2000_0200);
+            },
+        )
+    };
+    block_case(make, 128);
+    let mut s = make();
+    s.run_until(Tick(32));
+    assert_eq!(s.scs0.vectactive(), 15);
+    s.run_until(Tick(34));
+    assert_eq!(s.scs0.vectactive(), 0);
+    assert_eq!(cpu(&mut s, 0).it_state, 0x0c);
+}
+
+#[test]
 fn blocks_it_budgets_and_entry_phases() {
     // EORS alternates EQ. Narrow MOV and ADD preserve flags in IT, CMP changes them.
     for code in [

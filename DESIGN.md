@@ -2317,6 +2317,8 @@ WASM (release の nodejs package、wasm-opt なし、Node 26 の `run_slice`、4
 
 テストは、`block.rs` の差分 test (下ろした block と同じ block を下ろさずに実行した結果を、全 entry index と budget 1..=40 (連鎖は 1..=80) で比べる。state、memory、retired、止まり方、fault の中身を比べ、ALU、memory、VFP (NaN / inf / denormal、FZ / DN / RMode、fp_ready の有無)、間接分岐の終端 (INVSTATE、EXC_RETURN、Thread / Handler)、SP 演算 (MSP / PSP、stack limit)、LDM / STM (連続 / 疎な list、base を含む list、SRAM の端、未整列) を含む) と、`tests/batch_equivalence.rs` の tick ごとの `step_one` との比較 (PSP の再帰 frame に SysTick が入る形を追加) である。
 
+**IT group の micro-op 化**: 完結した IT group も下ろせるようにした。各命令の直前の ITSTATE を `Block` の `it_before` に 1 byte ずつ持つ (480 → 496 byte、1024 slot で 16 KiB 増)。上位 4 bit が条件で、ITSTATE が 0 なら無条件である。IT 自体は 1 tick の NOP とし、狭い ALU 命令の暗黙の flag 更新は group 内では抑える。IT を含む block 専用の `execute_lowered` は VFP の準備の検査より先に現在の APSR で条件を判定し、PC を書き戻すときに最初の未実行命令の ITSTATE も復元する。内部の前方分岐が group の途中に入る block と、ITSTATE が 0 のまま途中から実行を始める場合は従来の executor を使う。連鎖で IT の有無が変わる境界では、stamp 済みでも `Ended` で呼び出し側に戻る。
+
 **残っている課題 (micro-op)**: (1) multiword_loop は WASM で 0.99 倍とまだ実時間の境目で、dma_ws2812 は 0.81 倍である。dma_ws2812 の残りは per-tick の loop と probe の入口 (`run_core0_quiet`、`ChainProbe::next_chunk_end`、`validated_block` で WASM の時間の約 4 割) で、DMA の slot ごとに連鎖が短く切れることによる。block の中ではなく scheduling の側の課題である。(2) dual core (`run_dual_quiet`) は block を使わないので、WASM では 0.4〜0.6 倍のままである。(3) native の fp_loop と dual core の悪化 (上記)。(4) `Uop` は 8 byte の enum で、`Block` は 344 → 480 byte になった (1024 slot で約 140 KB 増)。
 
 **遅延フラグ評価**: APSR フラグの計算を実際に読まれるまで遅延する。オペランドと演算種別を保存し、条件分岐等でフラグが参照された時点で再計算する。Cortex-M0+ の Thumb 命令は大半がフラグを常に更新するため、x86 エミュレータほどの効果は期待しにくいが、C/V フラグの再計算スキップは有効な可能性がある。

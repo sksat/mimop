@@ -106,7 +106,13 @@ pub(super) enum Uop {
     SignedExtract(u8, u8, u8, u8),
 }
 
-pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Option<Uop> {
+pub(super) fn lower(
+    insn: &DecodedInsn,
+    addr: u32,
+    width: u8,
+    dest: u8,
+    in_it: bool,
+) -> Option<Uop> {
     use DecodedInsn::*;
     const PLAIN: ImmShift = ImmShift::None;
     use Uop as U;
@@ -214,7 +220,7 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
             U::Multiple(LoweredMultiple::lower(insn))
         }
 
-        Nop => U::Nop,
+        Nop | It { .. } => U::Nop,
         BranchCond { cond, .. } | BranchCondWide { cond, .. } => U::Cond(cond, dest),
         BranchUncond { .. } | BranchUncondWide { .. } => U::Jump(dest),
         Cbz { rn, .. } => U::CompareZero(rn, true, dest),
@@ -223,47 +229,55 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
         Blx { rm } => U::Blx(rm, addr.wrapping_add(width.into()) | 1),
         Bl { .. } => U::Link(addr.wrapping_add(width.into()) | 1, dest),
 
-        MovsImm8 { rd, imm8 } => U::MovI(rd, LogicFlags::KeepCarry, imm8.into()),
+        MovsImm8 { rd, imm8 } => U::MovI(
+            rd,
+            if in_it {
+                LogicFlags::None
+            } else {
+                LogicFlags::KeepCarry
+            },
+            imm8.into(),
+        ),
         MovRegHigh { rd, rm } if rm != 15 => U::Mov(rd, rm, PLAIN, false),
         AddRegHigh { rd, rm } if rm != 15 => U::Add(rd, rd, rm, PLAIN, false),
         CmpRegHigh { rn, rm } if rn != 15 && rm != 15 => U::Cmp(rn, rm),
-        AddReg3 { rd, rn, rm } => U::Add(rd, rn, rm, PLAIN, true),
-        SubReg3 { rd, rn, rm } => U::Sub(rd, rn, rm, PLAIN, true),
-        AddImm3 { rd, rn, imm3 } => U::AddI(rd, rn, true, imm3.into()),
-        SubImm3 { rd, rn, imm3 } => U::SubI(rd, rn, true, imm3.into()),
-        AddImm8 { rdn, imm8 } => U::AddI(rdn, rdn, true, imm8.into()),
-        SubImm8 { rdn, imm8 } => U::SubI(rdn, rdn, true, imm8.into()),
+        AddReg3 { rd, rn, rm } => U::Add(rd, rn, rm, PLAIN, !in_it),
+        SubReg3 { rd, rn, rm } => U::Sub(rd, rn, rm, PLAIN, !in_it),
+        AddImm3 { rd, rn, imm3 } => U::AddI(rd, rn, !in_it, imm3.into()),
+        SubImm3 { rd, rn, imm3 } => U::SubI(rd, rn, !in_it, imm3.into()),
+        AddImm8 { rdn, imm8 } => U::AddI(rdn, rdn, !in_it, imm8.into()),
+        SubImm8 { rdn, imm8 } => U::SubI(rdn, rdn, !in_it, imm8.into()),
         CmpImm8 { rn, imm8 } => U::CmpI(rn, imm8.into()),
         CmpReg { rn, rm } => U::Cmp(rn, rm),
         CmnReg { rn, rm } => U::Cmn(rn, rm),
         TstReg { rn, rm } => U::Tst(rn, rm),
-        AndReg { rdn, rm } => U::And(rdn, rdn, rm, PLAIN, true),
-        EorReg { rdn, rm } => U::Eor(rdn, rdn, rm, PLAIN, true),
-        OrrReg { rdn, rm } => U::Orr(rdn, rdn, rm, PLAIN, true),
-        BicReg { rdn, rm } => U::Bic(rdn, rdn, rm, PLAIN, true),
-        MvnReg { rd, rm } => U::Mvn(rd, rm, PLAIN, true),
-        AdcReg { rdn, rm } => U::Adc(rdn, rdn, rm, PLAIN, true),
-        SbcReg { rdn, rm } => U::Sbc(rdn, rdn, rm, PLAIN, true),
-        RsbImm { rd, rn } => U::RsbI(rd, rn, true, 0),
-        MulReg { rdn, rn } => U::Mul(rdn, rdn, rn, true),
-        LslImm { rd, rm, imm5: 0 } => U::Mov(rd, rm, PLAIN, true),
-        LslImm { rd, rm, imm5 } => U::Mov(rd, rm, ImmShift::Lsl(imm5), true),
+        AndReg { rdn, rm } => U::And(rdn, rdn, rm, PLAIN, !in_it),
+        EorReg { rdn, rm } => U::Eor(rdn, rdn, rm, PLAIN, !in_it),
+        OrrReg { rdn, rm } => U::Orr(rdn, rdn, rm, PLAIN, !in_it),
+        BicReg { rdn, rm } => U::Bic(rdn, rdn, rm, PLAIN, !in_it),
+        MvnReg { rd, rm } => U::Mvn(rd, rm, PLAIN, !in_it),
+        AdcReg { rdn, rm } => U::Adc(rdn, rdn, rm, PLAIN, !in_it),
+        SbcReg { rdn, rm } => U::Sbc(rdn, rdn, rm, PLAIN, !in_it),
+        RsbImm { rd, rn } => U::RsbI(rd, rn, !in_it, 0),
+        MulReg { rdn, rn } => U::Mul(rdn, rdn, rn, !in_it),
+        LslImm { rd, rm, imm5: 0 } => U::Mov(rd, rm, PLAIN, !in_it),
+        LslImm { rd, rm, imm5 } => U::Mov(rd, rm, ImmShift::Lsl(imm5), !in_it),
         LsrImm { rd, rm, imm5 } => U::Mov(
             rd,
             rm,
             ImmShift::Lsr(if imm5 == 0 { 32 } else { imm5 }),
-            true,
+            !in_it,
         ),
         AsrImm { rd, rm, imm5 } => U::Mov(
             rd,
             rm,
             ImmShift::Asr(if imm5 == 0 { 32 } else { imm5 }),
-            true,
+            !in_it,
         ),
-        LslReg { rdn, rs } => U::Lsl(rdn, rdn, rs, true),
-        LsrReg { rdn, rs } => U::Lsr(rdn, rdn, rs, true),
-        AsrReg { rdn, rs } => U::Asr(rdn, rdn, rs, true),
-        RorReg { rdn, rs } => U::Ror(rdn, rdn, rs, true),
+        LslReg { rdn, rs } => U::Lsl(rdn, rdn, rs, !in_it),
+        LsrReg { rdn, rs } => U::Lsr(rdn, rdn, rs, !in_it),
+        AsrReg { rdn, rs } => U::Asr(rdn, rdn, rs, !in_it),
+        RorReg { rdn, rs } => U::Ror(rdn, rdn, rs, !in_it),
         ShiftRegW {
             shift_type,
             rd,

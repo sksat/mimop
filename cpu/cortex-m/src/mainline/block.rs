@@ -12,7 +12,7 @@ use super::decode_cache::{InsnFlags, decode_for};
 use super::execute::IntRegisters;
 use super::execute::{
     CpuError, FusedOutcome, FusedState, blx_write_pc, bx_write_pc, check_sp_limit, eval_condition,
-    execute_hot_body, execute_insn, execute_vfp_body, in_it_block, it_advance,
+    execute_hot_body, execute_insn, execute_vfp_body, in_it_block, it_advance, next_it_state,
 };
 use super::state::CpuState;
 use super::uop::{self, Uop};
@@ -69,12 +69,14 @@ pub struct Block {
     uops: [Uop; MAX_BLOCK_INSNS],
     fallthrough: u32,
     entries: [BlockInsn; MAX_BLOCK_INSNS],
+    // Zero is unconditional. Otherwise the high nibble is the current condition.
+    it_before: [u8; MAX_BLOCK_INSNS],
 }
 
 const _: () = assert!(MAX_BLOCK_INSNS.is_power_of_two());
 const _: () = assert!(size_of::<Uop>() == 8);
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
-const _: () = assert!(size_of::<Block>() <= 480);
+const _: () = assert!(size_of::<Block>() <= 496);
 
 fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
@@ -334,6 +336,7 @@ impl Block {
         window_cut: false,
         body_flags: 0,
         lowered: false,
+        it_before: [0; MAX_BLOCK_INSNS],
         fallthrough: 0,
         uops: [Uop::Nop; MAX_BLOCK_INSNS],
         saved: [0; MAX_BLOCK_BYTES / 8],
@@ -353,7 +356,7 @@ impl Block {
         let mut forwards = [(0, 0); MAX_BLOCK_INSNS];
         let mut pending = 0;
         let mut it_start = 0;
-        let mut it_remaining = 0;
+        let mut it = 0;
         let mut halfwords = live
             .chunks_exact(2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()));
@@ -380,14 +383,15 @@ impl Block {
             let addr = pc.wrapping_add(block.len.into());
             let branch = terminator_target(addr, &insn);
             let indirect = indirect_end(&insn, flags);
-            if it_remaining != 0 {
+            block.it_before[block.count as usize] = it;
+            if it != 0 {
                 if !block_body(&insn, flags) {
                     break;
                 }
-                it_remaining -= 1;
-            } else if let DecodedInsn::It { mask, .. } = insn {
+                it = next_it_state(it);
+            } else if let DecodedInsn::It { firstcond, mask } = insn {
                 it_start = block.count;
-                it_remaining = 4 - mask.trailing_zeros();
+                it = (firstcond << 4) | mask;
             } else if branch.is_none() && !indirect && !block_body(&insn, flags) {
                 break;
             }
@@ -417,7 +421,7 @@ impl Block {
             }
         }
         // An incomplete group must leave the IT itself for the per-tick path.
-        if it_remaining != 0 {
+        if it != 0 {
             block.count = it_start;
             block.len = block.entries[it_start as usize].offset;
         }
@@ -442,19 +446,30 @@ impl Block {
             .fold(0, |flags, entry| flags | entry.flags);
         // Only the final prefix determines which jumps stay inside the block.
         block.fallthrough = pc.wrapping_add(block.len.into());
-        if block.runnable() && !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT) {
+        if block.runnable() {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
             block.lowered = block.entries[..block.count as usize]
                 .iter()
                 .zip(&mut block.uops)
-                .all(|(entry, slot)| {
+                .enumerate()
+                .all(|(i, (entry, slot))| {
+                    // A jump past IT would enter the group with a different ITSTATE.
+                    if block.it_before[entry.target_index as usize] != 0 {
+                        return false;
+                    }
                     let dest = if entry.target_index == 0 {
                         end
                     } else {
                         entry.target_index
                     };
                     let addr = pc.wrapping_add(entry.offset.into());
-                    let Some(op) = uop::lower(&entry.insn, addr, entry.width, dest) else {
+                    let Some(op) = uop::lower(
+                        &entry.insn,
+                        addr,
+                        entry.width,
+                        dest,
+                        block.it_before[i] != 0,
+                    ) else {
                         return false;
                     };
                     *slot = op;
@@ -516,10 +531,14 @@ impl Block {
         InsnFlags::from_bits(self.body_flags).has(InsnFlags::MEM | InsnFlags::FAST_VFP)
     }
 
+    fn has_it(&self) -> bool {
+        InsnFlags::from_bits(self.body_flags).has(InsnFlags::IT)
+    }
+
     /// Linear passes need neither internal jumps nor IT predication.
     #[inline(always)]
     pub fn linear(&self) -> bool {
-        !self.has_internal_branch && !InsnFlags::from_bits(self.body_flags).has(InsnFlags::IT)
+        !self.has_internal_branch && !self.has_it()
     }
 
     #[inline(always)]
@@ -693,10 +712,17 @@ pub fn execute_passes<
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     if block.lowered {
-        debug_assert!(!InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT));
-        return execute_lowered::<MIXED, _, _, _>(
-            state, bus, ctx, None, block, start, budget, fused,
-        );
+        if LINEAR || !block.has_it() {
+            return execute_lowered::<MIXED, false, _, _, _>(
+                state, bus, ctx, None, block, start, budget, fused,
+            );
+        }
+        // Entry with ITSTATE zero bypasses the IT and its flag suppression.
+        if block.it_before[start] == 0 {
+            return execute_lowered::<MIXED, true, _, _, _>(
+                state, bus, ctx, None, block, start, budget, fused,
+            );
+        }
     }
     let body = block.instructions();
     let mut pass = &body[start..];
@@ -839,6 +865,7 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
+    ports: &mut P::Ports<'_>,
     cache: &BlockCache<P>,
     block: &Block,
     start: usize,
@@ -848,11 +875,51 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
     debug_assert!(block.lowered && budget > 0 && state.epsr_t);
     debug_assert_eq!(state.it_state, 0);
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
-    execute_lowered::<true, _, _, _>(state, bus, ctx, Some(cache), block, start, budget, fused)
+    if block.has_it() {
+        // RP2350 chains enter at zero, so their caller can omit both fallback bodies.
+        if start != 0 && block.it_before[start] != 0 {
+            return if block.mixed() {
+                execute_passes::<true, false, _, _, _>(
+                    state, bus, ctx, ports, block, start, budget, fused,
+                )
+            } else {
+                execute_passes::<false, false, _, _, _>(
+                    state, bus, ctx, ports, block, start, budget, fused,
+                )
+            };
+        }
+        return execute_lowered::<true, true, _, _, _>(
+            state,
+            bus,
+            ctx,
+            Some(cache),
+            block,
+            start,
+            budget,
+            fused,
+        );
+    }
+    execute_lowered::<true, false, _, _, _>(
+        state,
+        bus,
+        ctx,
+        Some(cache),
+        block,
+        start,
+        budget,
+        fused,
+    )
 }
 
 #[inline(never)]
-fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: MainlineProfile>(
+fn execute_lowered<
+    'a,
+    const MIXED: bool,
+    const IT: bool,
+    Ctx,
+    B: BlockMemory<Ctx, MIXED>,
+    P: MainlineProfile,
+>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -871,6 +938,14 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
         // forces spills because there are no callee saves.
         // Jumps can skip instructions or loop back to zero within this pass.
         while index < limit && retired < budget {
+            if IT {
+                let it = block.it_before[index as usize & (MAX_BLOCK_INSNS - 1)];
+                if it != 0 && !eval_condition(it >> 4, &state.apsr) {
+                    index += 1;
+                    retired += 1;
+                    continue;
+                }
+            }
             let op = &block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
             if MIXED && op.is_memory() {
                 let vfp = op.is_vfp();
@@ -924,6 +999,8 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
             retired += 1;
         }
 
+        // Only complete groups reach a terminator or fallthrough. ITSTATE
+        // stays zero across transitions, including indirect exits.
         let pc = if retired == budget {
             break BlockStop::Budget;
         } else if indirect {
@@ -933,6 +1010,9 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
             }
             retired += 1;
             if MIXED && block.uops[usize::from(limit)].is_memory() && bus.code_written() {
+                if IT {
+                    state.it_state = 0;
+                }
                 return BlockRun {
                     retired,
                     stop: BlockStop::CodeWritten,
@@ -947,6 +1027,9 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
 
         if retired == budget || pc >= 0xf000_0000 || pc & 1 != 0 || state.it_state != 0 {
             state.set_pc(pc);
+            if IT {
+                state.it_state = 0;
+            }
             return finish_pass(block, pc, retired, budget, indirect);
         }
         index = 0;
@@ -957,12 +1040,15 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
         // changes to the caller, keeping PC implicit on direct transitions.
         if let Some(cache) = cache {
             let next = &cache.slots[BlockCache::<P>::index(pc)];
-            if next.pc == pc && next.stamp == cache.epoch && next.lowered {
+            if next.pc == pc && next.stamp == cache.epoch && next.lowered && next.has_it() == IT {
                 block = next;
                 continue;
             }
         }
         state.set_pc(pc);
+        if IT {
+            state.it_state = 0;
+        }
         return BlockRun {
             retired,
             stop: BlockStop::Ended,
@@ -978,6 +1064,13 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
             .wrapping_add(block.entries[i as usize].offset.into()),
     };
     state.set_pc(pc);
+    if IT {
+        state.it_state = if index < block.count {
+            block.it_before[index as usize]
+        } else {
+            0
+        };
+    }
     BlockRun { retired, stop }
 }
 
@@ -1314,18 +1407,102 @@ mod tests {
     }
 
     #[test]
+    fn uop_it_flags_and_entry_phases() {
+        for code in [
+            &[0xbf08, 0x2001, 0xe7fc][..],
+            &[0xbf0c, 0x3101, 0x3a01, 0xe7fb],
+            &[0xbf04, 0x2801, 0x3101, 0xe7fb],
+            &[0xbf02, 0x4008, 0x0049, 0x3a01, 0xe7fa],
+            &[0xbf0b, 0x2001, 0x3101, 0x3a01, 0x2801, 0xe7f9],
+            &[0xbf04, 0xf111, 0x0101, 0x3201, 0xe7fa],
+            &[0xbf1c, 0xf05f, 0x0100, 0x3201, 0xe7fa],
+            &[0xb900, 0x3201, 0xbf18, 0x3101, 0xe7fa],
+            &[0xbf08, 0xb081, 0x4770],
+        ] {
+            let block = Block::build::<TestProfile>(RAM, &bytes(code));
+            assert_eq!(block.byte_len(), 2 * code.len());
+            assert!(block.lowered(), "{code:x?}");
+            for z in [false, true] {
+                let mut state = CpuState::default();
+                state.apsr.z = z;
+                state.set_sp_main(0x1180);
+                state.msplim = 0x1180;
+                state.set_lr(0xffff_fff9);
+                differential(&block, &state, 40);
+            }
+        }
+    }
+
+    #[test]
+    fn uop_it_memory_stops() {
+        let block = memory_block(RAM, &[0xbf02, 0xcc03, 0x6028, 0x3101, 0xe7fa]);
+        for addr in [0x1100, 0x1101, 0x4000_0000] {
+            for z in [false, true] {
+                let mut state = CpuState::default();
+                state.apsr.z = z;
+                state.r[4] = addr;
+                state.r[5] = RAM;
+                mixed_differential(&block, &state, 40);
+                let (s, n, stop, _) = mixed_run(&block, &state, 0, 4, None, false);
+                if !z {
+                    assert_eq!((n, stop), (4, Stop::Budget));
+                } else if addr == 0x1100 {
+                    assert_eq!((s.it_state, n, stop), (8, 3, Stop::CodeWritten));
+                } else {
+                    assert_eq!((s.it_state, n), (2, 1));
+                    assert!(matches!(
+                        (addr, stop),
+                        (0x1101, Stop::Fault(_)) | (0x4000_0000, Stop::Declined)
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uop_it_vfp_and_fp_loop() {
+        let block = memory_block(RAM, &[0xbf04, 0xee31, 0x0a02, 0x3101]);
+        let mut state = CpuState::default();
+        for z in [false, true] {
+            state.apsr.z = z;
+            mixed_differential(&block, &state, 40);
+            let (s, n, stop, _) = mixed_run(&block, &state, 0, 40, None, false);
+            assert_eq!(
+                (s.it_state, n, stop),
+                if z {
+                    (4, 1, Stop::FpNotReady)
+                } else {
+                    (0, 3, Stop::Ended)
+                }
+            );
+        }
+        let block = memory_block(
+            RAM,
+            &[
+                0xecb0, 0x7a01, 0xeef0, 0x7a46, 0xeee7, 0x7a07, 0xeef4, 0x7ae6, 0xeef1, 0xfa10,
+                0xbfc8, 0xee77, 0x7ae6, 0x4298, 0xed40, 0x7a01, 0xd1ee,
+            ],
+        );
+        assert!(block.self_loop());
+        state.r[0] = 0x1100;
+        state.r[3] = 0x1110;
+        state.s[13] = 1.0f32.to_bits();
+        mixed_differential(&block, &state, 40);
+    }
+
+    #[test]
     fn uop_fallback_is_whole_block() {
         for tail in [
-            &[0xbf08, 0x2001][..],     // IT
-            &[0xbf08, 0xee30, 0x0a00], // predicated VFP
-            &[0xf851, 0x0e04],         // LDRT
-            &[0xf841, 0x0e04],         // STRT
-            &[0x6808, 0xfbb1, 0xf2f0], // load and UDIV
-            &[0xfbb1, 0xf2f0, 0x4770], // UDIV and BX LR
-            &[0x4678],                 // MOV from PC
-            &[0xfbb1, 0xf2f0],         // UDIV
-            &[0xfb91, 0xf2f0],         // SDIV
-            &[0xea81, 0x020f],         // EOR with PC
+            &[0xbf08, 0xfbb1, 0xf2f0][..], // predicated UDIV
+            &[0xb900, 0xbf08, 0x3101],     // CBNZ bypasses IT
+            &[0xf851, 0x0e04],             // LDRT
+            &[0xf841, 0x0e04],             // STRT
+            &[0x6808, 0xfbb1, 0xf2f0],     // load and UDIV
+            &[0xfbb1, 0xf2f0, 0x4770],     // UDIV and BX LR
+            &[0x4678],                     // MOV from PC
+            &[0xfbb1, 0xf2f0],             // UDIV
+            &[0xfb91, 0xf2f0],             // SDIV
+            &[0xea81, 0x020f],             // EOR with PC
         ] {
             let mut code = vec![0x3001];
             code.extend(tail);
@@ -2116,13 +2293,15 @@ mod tests {
         let mut retired = 0;
         loop {
             let remaining = budget - retired;
+            let mut reference = block.clone();
+            reference.lowered = false;
             let run = if block.mixed() {
                 execute_block::<true, _, _, _>(
                     state,
                     bus,
                     &(),
                     &mut (),
-                    block,
+                    &reference,
                     start,
                     remaining,
                     fused,
@@ -2133,14 +2312,15 @@ mod tests {
                     bus,
                     &(),
                     &mut (),
-                    block,
+                    &reference,
                     start,
                     remaining,
                     fused,
                 )
             };
             retired += run.retired;
-            if !matches!(run.stop, BlockStop::Ended)
+            if block.it_before[start] != 0
+                || !matches!(run.stop, BlockStop::Ended)
                 || state.it_state != 0
                 || state.pc() >= 0xf000_0000
             {
@@ -2151,7 +2331,7 @@ mod tests {
             }
             let Some(next) = cache
                 .lookup(state.pc())
-                .filter(|b| b.stamp == cache.epoch && b.lowered)
+                .filter(|b| b.stamp == cache.epoch && b.lowered && b.has_it() == block.has_it())
             else {
                 return BlockRun {
                     retired,
@@ -2189,6 +2369,7 @@ mod tests {
                     &mut state,
                     &mut bus,
                     &(),
+                    &mut (),
                     cache,
                     first,
                     start,
@@ -2217,6 +2398,28 @@ mod tests {
         }
         let (state, retired, stop, ..) = snapshot(true, 0, 80);
         (state.pc(), retired, stop)
+    }
+
+    #[test]
+    fn lowered_chain_it_transitions() {
+        let state = CpuState::default();
+        let it = &[0xbf18, 0x3101][..];
+        let plain = &[0x3001, 0x3101][..];
+        for (first, second) in [(it, plain), (plain, it)] {
+            let cache = stamped(&[(RAM, first), (RAM + 4, second)]);
+            assert!(cache.lookup(RAM + 4).unwrap().lowered());
+            assert_eq!(compare_chain(&cache, &state), (RAM + 4, 2, Stop::Ended));
+        }
+        let cache = stamped(&[(RAM, it), (RAM + 4, &[0xbf18, 0x3201, 0xe7fa])]);
+        assert_eq!(compare_chain(&cache, &state).2, Stop::Budget);
+        let cache = stamped(&[
+            (RAM, &[0xbf08, 0x6820]),
+            (RAM + 4, &[0xbf18, 0xee31, 0x0a02]),
+        ]);
+        assert_eq!(
+            compare_chain(&cache, &state),
+            (RAM + 6, 3, Stop::FpNotReady)
+        );
     }
 
     #[test]
@@ -2994,6 +3197,7 @@ mod tests {
         let mut code = [0xbf08, 0x2001, 0xe000, 0x2102, 0x2203, 0xe7f9];
         let mut block = Block::build::<TestProfile>(0x1000, &bytes(&code));
         assert_eq!(block.instructions()[2].target_index, 4);
+        block.lowered = false; // The synthetic group violates the lowering invariant.
         code[0] = 0xbf04;
         block.entries[0].insn = decode_for::<TestProfile>(code[0], None).unwrap();
         let mut bus = MockBus::new(0x1000, 16);

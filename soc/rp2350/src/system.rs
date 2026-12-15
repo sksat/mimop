@@ -568,7 +568,7 @@ where
                 unreachable!()
             };
             let run = if block.lowered() {
-                execute_lowered_chain(state, bus, &(), cache, block, 0, remaining, fused)
+                execute_lowered_chain(state, bus, &(), ports, cache, block, 0, remaining, fused)
             } else {
                 execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused)
             };
