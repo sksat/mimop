@@ -898,21 +898,17 @@ fn step_dma_with<const INLINE: bool>(
 }
 
 #[inline(never)]
-fn step_quiet_dma_slot<L>(
-    inner: &mut SystemBus<'_, L>,
-    tick: Tick,
-    batch_dma_next: &mut u64,
-) -> bool {
+fn step_quiet_dma_slot<L>(inner: &mut SystemBus<'_, L>, tick: Tick) -> (u64, bool) {
     let outcome = step_dma_with::<true>(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
     // An inline slot never leaves settle work behind (pending work escapes
     // before the slot runs), so an idle outcome means nothing is ready.
     debug_assert!(outcome.escape || !inner.dma.has_pending_settle());
-    *batch_dma_next = if outcome.transferred {
+    let next = if outcome.transferred {
         tick.0 + 1
     } else {
         u64::MAX
     };
-    outcome.escape
+    (next, outcome.escape)
 }
 
 /// Settle the quiet peripherals after advancing a complete tick.
@@ -949,11 +945,12 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
             );
         }
         if *next_pio == tick.0 {
-            if inline_dma
-                && *batch_dma_next == tick.0
-                && step_quiet_dma_slot(inner, tick, batch_dma_next)
-            {
-                return true;
+            if inline_dma && *batch_dma_next == tick.0 {
+                let (next, escape) = step_quiet_dma_slot(inner, tick);
+                *batch_dma_next = next;
+                if escape {
+                    return true;
+                }
             }
             if !inline_dma || pio_next_due(inner.periph) == tick.0 {
                 if inner.effects.gpio_dirty {
@@ -1863,6 +1860,7 @@ impl Peripherals {
 
 /// Non-PIO GPIO inputs are fixed for one quiet window. CPU writes to SIO,
 /// IO_BANK0 and HSTX exit; active HSTX and DMA refuse the window.
+#[derive(Clone, Copy)]
 struct QuietGpioResolve {
     base_out: u32,
     base_oe: u32,
@@ -5205,9 +5203,10 @@ impl Rp2350System {
                         fused_ticks += retired;
                         cpu_bus.inner_mut().tick = tick;
                         if INLINE_PIO && next_pio <= tick.0 {
-                            next_pio = quiet_gpio
-                                .as_mut()
-                                .unwrap()
+                            // Keep the hot resolver register-promotable. A stack store to
+                            // primed can stall overlapping mask loads on the next tick.
+                            let mut catch_up = quiet_gpio.unwrap();
+                            next_pio = catch_up
                                 .catch_up_delays::<PWM>(
                                     cpu_bus.inner_mut().periph,
                                     next_pio,
@@ -5217,6 +5216,7 @@ impl Rp2350System {
                                     &mut self.profile,
                                 )
                                 .min(batch_dma_next);
+                            quiet_gpio = Some(catch_up);
                         }
                         chunk_end = match result {
                             Ok(chunk) => Tick(tick.0.saturating_add(chunk)),
@@ -5299,22 +5299,28 @@ impl Rp2350System {
                     }
                     if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
                         cpu_bus.inner_mut().effects.poll_hint = false;
-                        if let Some(new_tick) = poll_fast_forward(
+                        // Only the polling copies may escape the per-tick loop.
+                        let mut poll_next = next_pio;
+                        let mut poll_gpio = quiet_gpio;
+                        let advanced = poll_fast_forward(
                             state,
                             &mut self.decode_cache,
                             &mut cpu_bus,
                             &mut self.resolved_gpio,
                             &mut self.resolved_gpio_hi,
                             &mut self.profile,
-                            &mut next_pio,
-                            &mut quiet_gpio,
+                            &mut poll_next,
+                            &mut poll_gpio,
                             tick,
                             end,
                             privileged,
                             negative,
                             &mut self.poll_ff_backoff,
                             &mut self.poll_lap_cache,
-                        ) {
+                        );
+                        next_pio = poll_next;
+                        quiet_gpio = poll_gpio;
+                        if let Some(new_tick) = advanced {
                             let skipped = new_tick.0 - tick.0;
                             fused_ticks += skipped;
                             self.poll_ff_ticks += skipped;
