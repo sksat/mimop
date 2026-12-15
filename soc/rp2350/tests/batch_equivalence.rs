@@ -7301,6 +7301,24 @@ fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
 }
 
 #[test]
+fn blocks_countdown_systick_matches_step_one() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    // blink_sio delay with a handler that preserves the interrupted r2 in r5.
+    let make = || {
+        single(&[0xf240, 0x02c8, 0x3a01, 0xd1fd, 0x3401, 0xe7f9], |s| {
+            s.scs0.systick_write(SYST_RVR, 255, 0);
+            s.scs0
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+            load(&[0x4615, 0x4770], 0x2000_0200, s);
+            vector(s, 15, 0x2000_0200);
+        })
+    };
+    let mut s = block_case(make, 420);
+    assert!((1..200).contains(&reg(&mut s, 0, 5)));
+    assert_eq!(reg(&mut s, 0, 4), 1);
+}
+
+#[test]
 fn blocks_it_systick_resumes_mid_group() {
     use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     // The first 32-tick period ends four instructions into a seven-tick loop.

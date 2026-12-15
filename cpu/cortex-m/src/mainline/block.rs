@@ -65,6 +65,9 @@ pub struct Block {
     window_cut: bool,
     body_flags: u8,
     lowered: bool,
+    countdown: Option<Countdown>,
+    // Only generic lowered blocks can join a chain with the same IT mode.
+    chain_it: Option<bool>,
     saved: [u64; MAX_BLOCK_BYTES / 8],
     uops: [Uop; MAX_BLOCK_INSNS],
     fallthrough: u32,
@@ -336,6 +339,8 @@ impl Block {
         window_cut: false,
         body_flags: 0,
         lowered: false,
+        countdown: None,
+        chain_it: None,
         it_before: [0; MAX_BLOCK_INSNS],
         fallthrough: 0,
         uops: [Uop::Nop; MAX_BLOCK_INSNS],
@@ -475,6 +480,12 @@ impl Block {
                     *slot = op;
                     true
                 });
+        }
+        if block.lowered && block.self_loop() && !block.has_it() {
+            block.countdown = Countdown::classify(&block.uops[..block.count as usize]);
+        }
+        if block.lowered && block.countdown.is_none() {
+            block.chain_it = Some(block.has_it());
         }
         block.words = block.checked_len.div_ceil(8);
         block.mask_shift = (block.words * 8 - block.checked_len) * 8;
@@ -712,6 +723,9 @@ pub fn execute_passes<
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     if block.lowered {
+        if let Some(countdown) = block.countdown {
+            return countdown.execute(state, block, start, budget);
+        }
         if LINEAR || !block.has_it() {
             return execute_lowered::<MIXED, false, _, _, _>(
                 state, bus, ctx, None, block, start, budget, fused,
@@ -875,6 +889,9 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
     debug_assert!(block.lowered && budget > 0 && state.epsr_t);
     debug_assert_eq!(state.it_state, 0);
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
+    if let Some(countdown) = block.countdown {
+        return countdown.execute(state, block, start, budget);
+    }
     if block.has_it() {
         // RP2350 chains enter at zero, so their caller can omit both fallback bodies.
         if start != 0 && block.it_before[start] != 0 {
@@ -909,6 +926,72 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
         budget,
         fused,
     )
+}
+
+#[derive(Clone, Copy)]
+enum Countdown {
+    Unsigned,
+    Signed,
+}
+
+impl Countdown {
+    fn classify(ops: &[Uop]) -> Option<Self> {
+        let &[Uop::SubI(d, n, true, k), Uop::Cond(cond, 0)] = ops else {
+            return None;
+        };
+        if d != n || matches!(d, 13 | 15) || k == 0 {
+            return None;
+        }
+        match cond {
+            1 | 2 | 8 => Some(Self::Unsigned),
+            5 | 10 | 12 => Some(Self::Signed),
+            _ => None,
+        }
+    }
+
+    fn execute<P: MainlineProfile>(
+        self,
+        state: &mut CpuState<P>,
+        block: &Block,
+        start: usize,
+        budget: u64,
+    ) -> BlockRun {
+        let mut index = start as u8;
+        let mut retired = 0;
+        let Uop::SubI(d, _, _, k) = block.uops[0] else {
+            unreachable!()
+        };
+        while index < 2 && retired < budget {
+            let remaining = budget - retired;
+            if index == 0 && remaining >= 4 {
+                let r = state.read_reg(d);
+                // For i <= (r-1)/k, r-i*k is nonzero without borrow.
+                // NE: !Z     CS: C       HI: C && !Z
+                // With r < 2^31 and k < r, results stay positive without overflow.
+                // PL: !N     GE: N == V  GT: N == V && !Z
+                if r > k && (matches!(self, Self::Unsigned) || r < 1 << 31) {
+                    let m = (r - 1) / k;
+                    // Reserve a full iteration so SUBS restores NZCV before any stop.
+                    let j = u64::from(m - 1).min((remaining - 2) / 2);
+                    if j != 0 {
+                        state.write_reg(d, r - j as u32 * k);
+                        retired += 2 * j;
+                    }
+                }
+            }
+            index = block.uops[index as usize].execute(&mut state.reg, index + 1);
+            retired += 1;
+        }
+        let pc = if index == block.count {
+            block.fallthrough
+        } else {
+            block
+                .pc
+                .wrapping_add(block.entries[index as usize].offset.into())
+        };
+        state.set_pc(pc);
+        finish_pass(block, pc, retired, budget, false)
+    }
 }
 
 #[inline(never)]
@@ -1040,7 +1123,7 @@ fn execute_lowered<
         // changes to the caller, keeping PC implicit on direct transitions.
         if let Some(cache) = cache {
             let next = &cache.slots[BlockCache::<P>::index(pc)];
-            if next.pc == pc && next.stamp == cache.epoch && next.lowered && next.has_it() == IT {
+            if next.pc == pc && next.stamp == cache.epoch && next.chain_it == Some(IT) {
                 block = next;
                 continue;
             }
@@ -1250,11 +1333,20 @@ mod tests {
         assert!(block.lowered && block.runnable());
         let mut reference = block.clone();
         reference.lowered = false;
+        differential_budgets(block, &reference, initial, 1..=max_budget);
+    }
+
+    fn differential_budgets(
+        block: &Block,
+        reference: &Block,
+        initial: &CpuState<TestProfile>,
+        budgets: impl Iterator<Item = u64> + Clone,
+    ) {
         let mut bus = MockBus::new(0, 4);
         for entry in block.instructions() {
             let pc = block.pc.wrapping_add(entry.offset.into());
             let start = block.entry_index(pc).unwrap();
-            for budget in 1..=max_budget {
+            for budget in budgets.clone() {
                 let mut run = |b: &Block| {
                     let mut state = initial.clone();
                     state.set_pc(pc);
@@ -1273,12 +1365,131 @@ mod tests {
                 };
                 assert_eq!(
                     run(block),
-                    run(&reference),
+                    run(reference),
                     "pc={pc:#x} budget={budget} {:?}",
                     entry.insn
                 );
             }
         }
+    }
+
+    fn countdown_block(cond: u8, k: u8) -> Block {
+        let branch = 0xd0fd | (u16::from(cond) << 8);
+        Block::build::<TestProfile>(RAM, &bytes(&[0x3800 | u16::from(k), branch]))
+    }
+
+    #[test]
+    fn uop_countdown_boundaries() {
+        for cond in 0..14 {
+            for k in [1u32, 3, 7, 0x8000_0000, 0x8000_0001] {
+                let mut block = if k < 256 {
+                    countdown_block(cond, k as u8)
+                } else {
+                    // SUBS.W r0,r0,#0x80000000
+                    Block::build::<TestProfile>(
+                        RAM,
+                        &bytes(&[0xf1b0, 0x4000, 0xd0fc | (u16::from(cond) << 8)]),
+                    )
+                };
+                assert!(block.lowered && block.self_loop());
+                assert_eq!(
+                    block.countdown.is_some(),
+                    matches!(cond, 1 | 2 | 5 | 8 | 10 | 12)
+                );
+                let mut reference = block.clone();
+                if k == 0x8000_0001 {
+                    // ThumbExpandImm cannot encode this step. Use individual
+                    // register uops as the oracle for the synthetic immediate.
+                    block.uops[0] = Uop::SubI(0, 0, true, k);
+                    reference.uops[0] = block.uops[0];
+                    reference.countdown = None;
+                } else {
+                    assert!(matches!(block.uops[0], Uop::SubI(0, 0, true, v) if v == k));
+                    reference.lowered = false;
+                }
+                for r in [
+                    0,
+                    1,
+                    k - 1,
+                    k,
+                    k + 1,
+                    k.wrapping_mul(2),
+                    0x7fff_ffff,
+                    0x8000_0000,
+                    u32::MAX,
+                    0xc53a_1847,
+                ] {
+                    let mut state = alu_state([0; 16], r.rotate_left(29));
+                    state.r[0] = r;
+                    differential_budgets(&block, &reference, &state, (1..=12).chain([1024, 4097]));
+                }
+            }
+        }
+        assert!(countdown_block(1, 0).countdown.is_none());
+        for code in [
+            &[0x1e48, 0xd1fd][..],
+            &[0x3801, 0xd1fe],
+            &[0x3801, 0x3101, 0xd1fc],
+        ] {
+            assert!(
+                Block::build::<TestProfile>(RAM, &bytes(code))
+                    .countdown
+                    .is_none()
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn uop_countdown(r: u32, k: u8, cond in 0u8..14, budget in 1u64..8192, flags: u32) {
+            let block = countdown_block(cond, k);
+            let mut reference = block.clone();
+            reference.lowered = false;
+            let mut state = alu_state([0; 16], flags);
+            state.r[0] = r;
+            differential_budgets(&block, &reference, &state, std::iter::once(budget));
+        }
+    }
+
+    #[test]
+    fn uop_countdown_across_two_wraps() {
+        // The first zero for 1 - 3*i occurs at 3*i = 2*2^32 + 1.
+        let block = countdown_block(1, 3);
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_pc(RAM);
+        state.r[0] = 1;
+        let run = execute_block::<false, _, _, _>(
+            &mut state,
+            &mut MockBus::new(0, 4),
+            &(),
+            &mut (),
+            &block,
+            0,
+            u64::MAX,
+            &mut FusedState::new(),
+        );
+        assert_eq!(run.retired, 2 * 0xaaaa_aaab);
+        assert!(matches!(run.stop, BlockStop::Ended));
+        assert_eq!(state.pc(), RAM + 4);
+        assert_eq!(state.r[0], 0);
+        assert!(state.apsr.z && state.apsr.c && !state.apsr.n && !state.apsr.v);
+    }
+
+    #[test]
+    fn lowered_chain_countdown() {
+        let cache = stamped(&[
+            (RAM, &[0x221e, 0xe7ff]),
+            (RAM + 4, &[0x3a03, 0xd8fd]),
+            (RAM + 8, &[0x3401, 0xe7f9]),
+        ]);
+        assert!(cache.lookup(RAM + 4).unwrap().countdown.is_some());
+        let mut state = CpuState::default();
+        assert_eq!(compare_chain(&cache, &state), (RAM + 4, 2, Stop::Ended));
+        state.r[2] = 30;
+        assert_eq!(
+            compare_chain_from(&cache, &state, RAM + 4),
+            (RAM + 8, 20, Stop::Ended)
+        );
     }
 
     fn alu_state(r: [u32; 16], flags: u32) -> CpuState<TestProfile> {
@@ -2281,15 +2492,15 @@ mod tests {
         cache
     }
 
-    fn reference_chain(
-        cache: &BlockCache<TestProfile>,
+    fn reference_chain<'a>(
+        cache: &'a BlockCache<TestProfile>,
+        mut block: &'a Block,
         state: &mut CpuState<TestProfile>,
         bus: &mut TestBlockBus,
         mut start: usize,
         budget: u64,
         fused: &mut FusedState<TestProfile>,
     ) -> BlockRun {
-        let mut block = cache.lookup(RAM).unwrap();
         let mut retired = 0;
         loop {
             let remaining = budget - retired;
@@ -2319,7 +2530,8 @@ mod tests {
                 )
             };
             retired += run.retired;
-            if block.it_before[start] != 0
+            if block.countdown.is_some()
+                || block.it_before[start] != 0
                 || !matches!(run.stop, BlockStop::Ended)
                 || state.it_state != 0
                 || state.pc() >= 0xf000_0000
@@ -2329,10 +2541,12 @@ mod tests {
                     stop: run.stop,
                 };
             }
-            let Some(next) = cache
-                .lookup(state.pc())
-                .filter(|b| b.stamp == cache.epoch && b.lowered && b.has_it() == block.has_it())
-            else {
+            let Some(next) = cache.lookup(state.pc()).filter(|b| {
+                b.stamp == cache.epoch
+                    && b.lowered
+                    && b.countdown.is_none()
+                    && b.has_it() == block.has_it()
+            }) else {
                 return BlockRun {
                     retired,
                     stop: BlockStop::Ended,
@@ -2347,7 +2561,15 @@ mod tests {
         cache: &BlockCache<TestProfile>,
         initial: &CpuState<TestProfile>,
     ) -> (u32, u64, Stop) {
-        let first = cache.lookup(RAM).unwrap();
+        compare_chain_from(cache, initial, RAM)
+    }
+
+    fn compare_chain_from(
+        cache: &BlockCache<TestProfile>,
+        initial: &CpuState<TestProfile>,
+        pc: u32,
+    ) -> (u32, u64, Stop) {
+        let first = cache.lookup(pc).unwrap();
         assert!(first.lowered);
         let end = cache
             .slots
@@ -2358,7 +2580,7 @@ mod tests {
             .unwrap();
         let snapshot = |chain, start: usize, budget| {
             let mut state = initial.clone();
-            state.set_pc(RAM + u32::from(first.entries[start].offset));
+            state.set_pc(pc + u32::from(first.entries[start].offset));
             let mut bus = TestBlockBus {
                 code: RAM..end,
                 ..Default::default()
@@ -2377,7 +2599,9 @@ mod tests {
                     &mut fused,
                 )
             } else {
-                reference_chain(cache, &mut state, &mut bus, start, budget, &mut fused)
+                reference_chain(
+                    cache, first, &mut state, &mut bus, start, budget, &mut fused,
+                )
             };
             (
                 state,
@@ -2436,8 +2660,8 @@ mod tests {
         }
         let cache = stamped(&[
             (RAM, &[0x3001, 0x2103]),
-            (0x1004, &[0x3901, 0xd1fd]), // SUBS, BNE 0x1004
-            (0x1008, &[0x3201, 0xe7f9]),
+            (0x1004, &[0x3301, 0x3901, 0xd1fc]), // ADDS keeps this self-loop on the generic path.
+            (0x100a, &[0x3201, 0xe7f8]),
         ]);
         assert_eq!(compare_chain(&cache, &state).2, Stop::Budget);
     }
