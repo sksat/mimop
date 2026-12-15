@@ -866,8 +866,9 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
         let limit = block.count - u8::from(indirect);
         // Keep calls off the common register path. On V8 even a rare call
         // forces spills because there are no callee saves.
+        // Jumps can skip instructions or loop back to zero within this pass.
         while index < limit && retired < budget {
-            let op = block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
+            let op = &block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
             if MIXED && op.is_memory() {
                 let vfp = op.is_vfp();
                 if vfp && !fused.fp_ready {
@@ -909,11 +910,13 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
                     retired += 1;
                     break 'blocks BlockStop::CodeWritten;
                 }
+            } else if op.is_checked_sp() {
+                if let Err(error) = op.execute_checked_sp(state, bus, ctx) {
+                    break 'blocks BlockStop::Fault(fused.fault(error));
+                }
+                index += 1;
             } else {
-                index = match op.execute(state, bus, ctx, index + 1) {
-                    Ok(next) => next,
-                    Err(error) => break 'blocks BlockStop::Fault(fused.fault(error)),
-                };
+                index = op.execute(&mut state.reg, index + 1);
             }
             retired += 1;
         }

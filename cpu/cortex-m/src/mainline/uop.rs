@@ -46,6 +46,8 @@ pub(super) enum Uop {
     FpscrImm(u32),
     FpOffset(fp::Transfer, u8, u8, u32),
     FpMultiple(fp::Multiple),
+    SpImm(u8, bool, bool, u32),
+    SpReg(u8, ImmShift, bool, bool),
     Bx(u8),
     Blx(u8, u32),
     Nop,
@@ -69,8 +71,6 @@ pub(super) enum Uop {
     CmpI(u8, u32),
     Cmp(u8, u8),
     Cmn(u8, u8),
-    SpImm(u8, bool, bool, u32),
-    SpReg(u8, ImmShift, bool, bool),
     AddI(u8, u8, bool, u32),
     SubI(u8, u8, bool, u32),
     AdcI(u8, u8, bool, u32),
@@ -434,28 +434,6 @@ fn arithmetic<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn adjust_sp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
-    state: &mut CpuState<P>,
-    bus: &mut B,
-    ctx: &Ctx,
-    base: u32,
-    v: u32,
-    sub: bool,
-    flags: bool,
-) -> Result<(), CpuError<P>> {
-    let (sp, apsr) = (state.sp(), state.apsr);
-    arithmetic(
-        &mut state.reg,
-        Some(13),
-        base,
-        if sub { !v } else { v },
-        sub,
-        flags,
-    );
-    super::block::check_sp_result(state, bus, ctx, sp, apsr)
-}
-
-#[inline(always)]
 fn logic<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, v: u32, flags: LogicFlags) {
     r.write_reg(rd, v);
     if !matches!(flags, LogicFlags::None) {
@@ -508,7 +486,7 @@ fn acc<P: MainlineProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
 
 impl Uop {
     #[inline(always)]
-    pub(super) fn is_vfp(self) -> bool {
+    pub(super) fn is_vfp(&self) -> bool {
         use Uop::*;
         matches!(
             self,
@@ -518,7 +496,7 @@ impl Uop {
 
     // All VFP instructions carry MEM in the reference executor.
     #[inline(always)]
-    pub(super) fn is_memory(self) -> bool {
+    pub(super) fn is_memory(&self) -> bool {
         use Uop::*;
         matches!(
             self,
@@ -534,13 +512,13 @@ impl Uop {
 
     #[inline(always)]
     pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
-        self,
+        &self,
         state: &mut CpuState<P>,
         bus: &mut B,
         ctx: &Ctx,
     ) -> Result<(), CpuError<P>> {
         use Uop::*;
-        let (op, rt, addr) = match self {
+        let (op, rt, addr) = match *self {
             Fp(op) => {
                 op.execute(state);
                 return Ok(());
@@ -596,37 +574,66 @@ impl Uop {
     }
 
     #[inline(always)]
-    pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
-        self,
+    pub(super) fn is_checked_sp(&self) -> bool {
+        matches!(self, Uop::SpImm(..) | Uop::SpReg(..))
+    }
+
+    #[inline(always)]
+    pub(super) fn execute_checked_sp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+        &self,
         state: &mut CpuState<P>,
         bus: &mut B,
         ctx: &Ctx,
-        next: u8,
-    ) -> Result<u8, CpuError<P>> {
-        let r = &mut state.reg;
+    ) -> Result<(), CpuError<P>> {
+        let (sp, apsr) = (state.sp(), state.apsr);
+        let (base, v, sub, flags) = match *self {
+            Uop::SpImm(n, sub, s, v) => {
+                // PC-relative forms already include the aligned instruction address.
+                let base = if n == 15 { 0 } else { state.read_reg(n) };
+                (base, v, sub, s)
+            }
+            Uop::SpReg(m, h, sub, s) => {
+                let v = apply_imm_shift_c(h, state.read_reg(m), apsr.c).0;
+                (sp, v, sub, s)
+            }
+            _ => unreachable!("expected checked SP arithmetic"),
+        };
+        arithmetic(
+            &mut state.reg,
+            Some(13),
+            base,
+            if sub { !v } else { v },
+            sub,
+            flags,
+        );
+        super::block::check_sp_result(state, bus, ctx, sp, apsr)
+    }
+
+    #[inline(always)]
+    pub(super) fn execute<P: MainlineProfile>(&self, r: &mut Registers<P>, next: u8) -> u8 {
         use Uop::*;
         let c = r.apsr.c;
-        match self {
+        match *self {
             Offset(..) | Immediate(..) | Register(..) | Literal(..) | DualLiteral(..)
             | Dual(..) | Multiple(..) | Fp(..) | FpImm(..) | FpscrImm(..) | FpOffset(..)
-            | FpMultiple(..) | Bx(..) | Blx(..) => {
+            | FpMultiple(..) | SpImm(..) | SpReg(..) | Bx(..) | Blx(..) => {
                 unreachable!("expected register operation")
             }
             Nop => {}
-            Jump(dest) => return Ok(dest),
+            Jump(dest) => return dest,
             Cond(cond, dest) => {
                 if eval_condition(cond, &r.apsr) {
-                    return Ok(dest);
+                    return dest;
                 }
             }
             CompareZero(n, zero, dest) => {
                 if (r.read_reg(n) == 0) == zero {
-                    return Ok(dest);
+                    return dest;
                 }
             }
             Link(link, dest) => {
                 r.set_lr(link);
-                return Ok(dest);
+                return dest;
             }
             MovTop(d, v) => r.write_reg(d, (r.read_reg(d) & 0xffff) | v),
             MovI(d, f, v) => logic(r, d, v, f),
@@ -681,15 +688,6 @@ impl Uop {
             CmpI(n, v) => arithmetic(r, None, r.read_reg(n), !v, true, true),
             Cmp(n, m) => arithmetic(r, None, r.read_reg(n), !r.read_reg(m), true, true),
             Cmn(n, m) => arithmetic(r, None, r.read_reg(n), r.read_reg(m), false, true),
-            SpImm(n, sub, s, v) => {
-                // PC-relative forms already include the aligned instruction address.
-                let base = if n == 15 { 0 } else { r.read_reg(n) };
-                adjust_sp(state, bus, ctx, base, v, sub, s)?;
-            }
-            SpReg(m, h, sub, s) => {
-                let v = apply_imm_shift_c(h, r.read_reg(m), c).0;
-                adjust_sp(state, bus, ctx, state.sp(), v, sub, s)?;
-            }
             AddI(d, n, s, v) => arithmetic(r, Some(d), r.read_reg(n), v, false, s),
             SubI(d, n, s, v) => arithmetic(r, Some(d), r.read_reg(n), !v, true, s),
             AdcI(d, n, s, v) => arithmetic(r, Some(d), r.read_reg(n), v, c, s),
@@ -798,6 +796,6 @@ impl Uop {
                 r.write_reg(d, (((r.read_reg(n) >> lsb) << pad) as i32 >> pad) as u32)
             }
         }
-        Ok(next)
+        next
     }
 }
