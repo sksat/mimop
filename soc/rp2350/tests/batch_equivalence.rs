@@ -8262,6 +8262,30 @@ fn delayed_pio(s: &mut Rp2350System) {
 }
 
 #[test]
+fn blocks_cross_pio_delays_with_lazy_pwm() {
+    for frac in [192, 0, 85] {
+        let s = block_case(
+            || {
+                single(&ALU_LOOP, |s| {
+                    s.periph.io_bank0.write(0x4002_8004, 4);
+                    let pwm = s.periph.pwm_mut();
+                    pwm.write(4, 2 << 4);
+                    pwm.write(0x0c, 16);
+                    pwm.write(0x10, 39);
+                    pwm.write(0, 1);
+                    let pio = &mut s.periph.pio0;
+                    pio.clkdiv[0].frac = frac;
+                    // Alternating WAIT polarities require both phases of GPIO0.
+                    arm_pio(pio, &[0x2780, 0x2f00], 3, 0, Tick(0));
+                })
+            },
+            192,
+        );
+        assert!(s.block_ticks() > 80, "frac {frac}: {}", s.block_ticks());
+    }
+}
+
+#[test]
 fn blocks_cross_fractional_pio_delays() {
     let make = || single(&ALU_LOOP, delayed_pio);
     let s = checked_run(make, 160);

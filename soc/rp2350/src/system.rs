@@ -5740,6 +5740,11 @@ impl Rp2350System {
         let now = self.current_tick.0;
         let mut due = limit.0;
         if self.periph.apb_active {
+            // A host PWM write can leave the pads stale until the first full
+            // settle. Lazy windows assume PIO can sample them before any edge.
+            if self.periph.pwm_written && self.periph.io_bank0.func_mask(FUNCSEL_PWM) != 0 {
+                return None;
+            }
             if self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted() {
                 return None;
             }
