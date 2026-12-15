@@ -6,9 +6,8 @@ use super::decode::{
     ReverseOp, ShiftType, thumb_expand_imm_c,
 };
 use super::execute::{
-    CpuError, MultipleTransfer, add_with_carry, apply_imm_shift_c, asr_c, bitfield_mask,
+    CpuError, LoweredMultiple, add_with_carry, apply_imm_shift_c, asr_c, bitfield_mask,
     eval_condition, execute_load_store_at, execute_load_store_imm, lsl_c, lsr_c, ror_c,
-    transfer_registers,
 };
 use super::execute_int::{execute_dual, load_dual_at};
 use super::state::{CpuState, Registers};
@@ -41,7 +40,7 @@ pub(super) enum Uop {
     Literal(M, u8, u32),
     DualLiteral(u8, u8, u32),
     Dual(bool, u8, u8, u8, i16, DualMode),
-    Multiple(MultipleTransfer),
+    Multiple(LoweredMultiple),
     Fp(fp::FpReg),
     FpImm(u8, u32),
     FpscrImm(u32),
@@ -212,7 +211,7 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
             U::Dual(load, rt, rt2, rn, imm as i16, mode)
         }
         Push { .. } | Pop { .. } | Ldm { .. } | Stm { .. } | LdmW { .. } | StmW { .. } => {
-            U::Multiple(MultipleTransfer::decode(insn))
+            U::Multiple(LoweredMultiple::lower(insn))
         }
 
         Nop => U::Nop,
@@ -589,7 +588,7 @@ impl Uop {
                 );
             }
             Multiple(transfer) => {
-                return transfer_registers(state, bus, ctx, transfer).map(|_| ());
+                return transfer.execute(state, bus, ctx);
             }
             _ => unreachable!("expected memory operation"),
         };

@@ -220,16 +220,25 @@ pub(super) fn load_words_slow<Ctx, B: BusAccessor<Ctx>>(
 }
 
 #[inline(always)]
+fn try_store_words<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    words: &[u32],
+) -> bool {
+    addr.is_multiple_of(4)
+        && (1..=16).contains(&words.len())
+        && bus.write_words_fast(ctx, addr, words)
+}
+
+#[inline(always)]
 pub(super) fn store_words<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,
     words: &[u32],
 ) -> Result<(), BusError> {
-    if addr.is_multiple_of(4)
-        && (1..=16).contains(&words.len())
-        && bus.write_words_fast(ctx, addr, words)
-    {
+    if try_store_words(bus, ctx, addr, words) {
         return Ok(());
     }
     store_words_slow(bus, ctx, addr, words)
@@ -310,6 +319,139 @@ impl MultipleTransfer {
             list,
             wback,
             decrement_before,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LoweredMultiple {
+    list: u16,
+    rn: u8,
+    count: u8,
+    first: u8,
+    flags: u8,
+}
+
+impl LoweredMultiple {
+    const SPARSE: u8 = u8::MAX;
+    const LOAD: u8 = 1;
+    const WRITEBACK: u8 = 2;
+    const DECREMENT: u8 = 4;
+    const CHECK_SP: u8 = 8;
+
+    pub(super) fn lower(insn: &DecodedInsn) -> Self {
+        let MultipleTransfer {
+            load,
+            rn,
+            list,
+            wback,
+            decrement_before,
+        } = MultipleTransfer::decode(insn);
+        let count = list.count_ones() as u8;
+        let first = list.trailing_zeros() as u8;
+        let end = (u16::BITS - list.leading_zeros()) as u8;
+        Self {
+            list,
+            rn,
+            count,
+            first: if first + count == end {
+                first
+            } else {
+                Self::SPARSE
+            },
+            flags: (u8::from(load) * Self::LOAD)
+                | (u8::from(wback) * Self::WRITEBACK)
+                | (u8::from(decrement_before) * Self::DECREMENT)
+                | (u8::from(rn == 13 && wback) * Self::CHECK_SP),
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+        self,
+        state: &mut CpuState<P>,
+        bus: &mut B,
+        ctx: &Ctx,
+    ) -> Result<(), CpuError<P>> {
+        let load = self.flags & Self::LOAD != 0;
+        let wback = self.flags & Self::WRITEBACK != 0;
+        let decrement_before = self.flags & Self::DECREMENT != 0;
+        let rn = self.rn;
+        let base = state.read_reg(rn);
+        let span = u32::from(self.count) * 4;
+        let new_base = if decrement_before {
+            base.wrapping_sub(span)
+        } else {
+            base.wrapping_add(span)
+        };
+        let addr = if decrement_before { new_base } else { base };
+
+        // Leave possible violations to check_sp_writeback so even a declined
+        // transfer reads CCR at most once. PC loads must validate before commit.
+        if self.list & 0x8000 == 0
+            && base.is_multiple_of(4)
+            && (self.flags & Self::CHECK_SP == 0 || new_base >= state.sp_limit(state.sp_is_main()))
+            && self.try_transfer(state, bus, ctx, addr, load)
+        {
+            if wback {
+                state.write_reg(rn, new_base);
+            }
+            return Ok(());
+        }
+        transfer_registers(
+            state,
+            bus,
+            ctx,
+            MultipleTransfer {
+                load,
+                rn,
+                list: self.list,
+                wback,
+                decrement_before,
+            },
+        )
+        .map(|_| ())
+    }
+
+    #[inline(always)]
+    fn try_transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+        self,
+        state: &mut CpuState<P>,
+        bus: &mut B,
+        ctx: &Ctx,
+        addr: u32,
+        load: bool,
+    ) -> bool {
+        let count = usize::from(self.count);
+        if self.first != Self::SPARSE {
+            let first = usize::from(self.first);
+            let regs = &mut state.r[first..first + count];
+            // A declined fast read leaves its destination untouched.
+            return if load {
+                try_load_words(bus, ctx, addr, regs)
+            } else {
+                try_store_words(bus, ctx, addr, regs)
+            };
+        }
+
+        let mut buffer = [0; 16];
+        let words = &mut buffer[..count];
+        let mut list = self.list;
+        if load {
+            if !try_load_words(bus, ctx, addr, words) {
+                return false;
+            }
+            for &value in words.iter() {
+                state.write_reg(list.trailing_zeros() as u8, value);
+                list &= list - 1;
+            }
+            true
+        } else {
+            for value in words.iter_mut() {
+                *value = state.read_reg(list.trailing_zeros() as u8);
+                list &= list - 1;
+            }
+            try_store_words(bus, ctx, addr, words)
         }
     }
 }

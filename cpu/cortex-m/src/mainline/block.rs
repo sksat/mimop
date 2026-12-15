@@ -72,7 +72,7 @@ pub struct Block {
 }
 
 const _: () = assert!(MAX_BLOCK_INSNS.is_power_of_two());
-const _: () = assert!(size_of::<Uop>() <= 8);
+const _: () = assert!(size_of::<Uop>() == 8);
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
 const _: () = assert!(size_of::<Block>() <= 480);
 
@@ -2026,12 +2026,30 @@ mod tests {
         ) -> Result<(), BusError> {
             self.check(addr, width_bytes(width))
         }
-        fn write_words_fast(&mut self, _: &(), _: u32, _: &[u32]) -> bool {
+        fn read_words_fast(&mut self, ctx: &(), addr: u32, out: &mut [u32]) -> bool {
+            assert!(!self.forbid_transfer, "stack limit must precede fast loads");
+            assert!(addr.is_multiple_of(4) && (1..=16).contains(&out.len()));
+            if addr.wrapping_sub(RAM) > SIZE as u32 - 4 * out.len() as u32 {
+                return false;
+            }
+            for (i, word) in out.iter_mut().enumerate() {
+                *word = self.read32(ctx, addr + 4 * i as u32).unwrap();
+            }
+            true
+        }
+        fn write_words_fast(&mut self, ctx: &(), addr: u32, words: &[u32]) -> bool {
             assert!(
                 !self.forbid_transfer,
                 "stack limit must precede fast stores"
             );
-            false
+            assert!(addr.is_multiple_of(4) && (1..=16).contains(&words.len()));
+            if addr.wrapping_sub(RAM) > SIZE as u32 - 4 * words.len() as u32 {
+                return false;
+            }
+            for (i, &word) in words.iter().enumerate() {
+                self.write32(ctx, addr + 4 * i as u32, word).unwrap();
+            }
+            true
         }
         fn probe_words(
             &self,
@@ -2515,6 +2533,69 @@ mod tests {
         assert_eq!(block.byte_len(), 2 * code.len(), "{code:x?}");
         assert!(block.lowered && block.mixed(), "{code:x?}");
         block
+    }
+
+    #[test]
+    fn uop_multiple_copy_loop() {
+        let mut state = CpuState::default();
+        state.r[0] = RAM + 256;
+        state.r[1] = RAM + 16;
+        for mask in [0x78, 0xac] {
+            let block = memory_block(RAM, &[0xc900 | mask, 0xc000 | mask, 0xe7fc]);
+            mixed_differential(&block, &state, 40);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        #[test]
+        fn uop_multiple_transfers(r in any::<[u32; 16]>(), flags: u32,
+            ops in prop::collection::vec((0..8u16, any::<u16>(), 0..8u16), 1..8)) {
+            let mut state = alu_state(r, flags);
+            state.r[..7].copy_from_slice(&[0x1080, 0x1100, RAM, 0x1141, 0x11fc, 0x1204, 0x1140]);
+            state.set_sp_main(0x1180);
+            state.set_sp_process(0x1180);
+            state.set_control(flags as u8 & 2);
+
+            // Starting at each entry guarantees coverage even after a fault or code write.
+            let mut code = vec![
+                0xc641, 0xce70, // R6 in the store and load lists
+                0xc20f, 0xcb03, // overlapping store and unaligned load
+                0xc403, 0xe925, 0x4101, // cross RAM end in both directions
+                0xb510, 0xe8bd, 0x4101, // both writebacks fall below the raised limit
+            ];
+            for (kind, bits, rn) in ops {
+                let base = rn << 8;
+                let narrow = if bits & 0x8000 == 0 {
+                    (bits & 0xff) | (1 << rn)
+                } else {
+                    let first = bits % (rn + 1);
+                    (1 << (rn + 1)) - (1 << first)
+                };
+                let wide = if bits & 0x8000 == 0 {
+                    (bits & 0x5fff) | 3
+                } else {
+                    (1 << (rn + 2)) - 1
+                };
+                code.extend(match kind {
+                    0 => vec![0xc800 | base | narrow],
+                    1 => vec![0xc000 | base | narrow],
+                    2 => vec![0xb400 | (bits & 0x100) | narrow],
+                    3 => vec![0xbc00 | narrow],
+                    4 => vec![0xe8bd, wide],
+                    5 => vec![0xe92d, wide],
+                    6 => vec![0xe890 | rn, wide],
+                    _ => vec![0xe900 | rn, wide],
+                });
+            }
+            code.push(0xe800 - code.len() as u16 - 2);
+            let block = memory_block(RAM, &code);
+            for limit in [0, 0x1190] {
+                state.msplim = limit;
+                state.psplim = limit;
+                mixed_differential(&block, &state, 40);
+            }
+        }
     }
 
     proptest! {
