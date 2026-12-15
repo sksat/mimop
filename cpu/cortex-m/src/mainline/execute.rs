@@ -398,7 +398,7 @@ impl LoweredMultiple {
             }
             return Ok(());
         }
-        transfer_registers(
+        transfer_decoded_registers(
             state,
             bus,
             ctx,
@@ -456,8 +456,31 @@ impl LoweredMultiple {
     }
 }
 
+// The per-tick caller passes the instruction, as before the micro-ops: handing
+// the decoded struct across the call changed the inlined per-tick loops
+// (stm32l476 call_loop +2.7% Callgrind Ir).
 #[inline(never)]
-pub(super) fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError<P>> {
+    transfer_registers_body(state, bus, ctx, MultipleTransfer::decode(insn))
+}
+
+#[inline(never)]
+pub(super) fn transfer_decoded_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    transfer: MultipleTransfer,
+) -> Result<bool, CpuError<P>> {
+    transfer_registers_body(state, bus, ctx, transfer)
+}
+
+#[inline(always)]
+fn transfer_registers_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2538,9 +2561,7 @@ fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::Push { .. }
         | DecodedInsn::Pop { .. }
         | DecodedInsn::LdmW { .. }
-        | DecodedInsn::StmW { .. } => {
-            transfer_registers(state, bus, ctx, MultipleTransfer::decode(insn))
-        }
+        | DecodedInsn::StmW { .. } => transfer_registers(state, bus, ctx, insn),
         vfp_memory_kinds!() | vfp_register_kinds!() => {
             execute_vfp_body(state, bus, ctx, ports, insn)
         }
